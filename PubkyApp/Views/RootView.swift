@@ -1,0 +1,57 @@
+import SwiftUI
+
+struct RootView: View {
+    @Bindable var model: AppSessionModel
+
+    var body: some View {
+        Group {
+            switch model.state {
+            case .launching, .restoring:
+                RestoringView()
+            case .signedOut(let notice):
+                SignInView(notice: notice) {
+                    Task { await model.signIn() }
+                }
+            case .starting:
+                SignInView(notice: nil, isStarting: true) {}
+            case .waitingForRing(_, let awaiting):
+                WaitingForRingView(isFinishing: awaiting) {
+                    model.cancelSignIn()
+                }
+            case .finishingPrevious:
+                FinishingPreviousView()
+            case .restoreFailed(let message):
+                RestoreFailedView(
+                    message: message,
+                    retry: { Task { await model.retryRestore() } },
+                    signOut: { Task { await model.signOut() } }
+                )
+            case .unsupportedSession:
+                UnsupportedSessionView {
+                    Task { await model.signOut() }
+                }
+            case .authenticated(let pubky, let profile):
+                ProfileView(
+                    pubky: pubky,
+                    profile: profile,
+                    retry: { model.retryProfile() },
+                    signOut: { Task { await model.signOut() } }
+                )
+            }
+        }
+        .animation(.default, value: stateKey)
+    }
+
+    /// Coarse key so screen switches animate without re-animating every detail change.
+    private var stateKey: String {
+        switch model.state {
+        case .launching, .restoring: return "restoring"
+        case .signedOut, .starting: return "signedOut"
+        case .waitingForRing: return "waiting"
+        case .finishingPrevious: return "finishingPrevious"
+        case .restoreFailed: return "restoreFailed"
+        case .unsupportedSession: return "unsupportedSession"
+        case .authenticated: return "authenticated"
+        }
+    }
+}

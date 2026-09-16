@@ -1,0 +1,30 @@
+import Foundation
+
+/// Stable identifiers shared by views and XCUITests.
+enum AccessibilityID {
+    static let signInScreen = "screen.signIn"
+    static let signInButton = "signIn.button"
+    static let signInNotice = "signIn.notice"
+    static let ringStoreLink = "signIn.ringStoreLink"
+
+    static let waitingScreen = "screen.waiting"
+    static let waitingCancelButton = "waiting.cancel"
+
+    static let finishingPreviousScreen = "screen.finishingPrevious"
+    static let restoringScreen = "screen.restoring"
+
+    static let restoreFailedScreen = "screen.restoreFailed"
+    static let restoreRetryButton = "restoreFailed.retry"
+    static let restoreSignOutButton = "restoreFailed.signOut"
+
+    static let unsupportedSessionScreen = "screen.unsupportedSession"
+    static let unsupportedSignOutButton = "unsupportedSession.signOut"
+
+    static let profileScreen = "screen.profile"
+    static let profileName = "profile.name"
+    static let profilePubky = "profile.pubky"
+    static let profileAvatar = "profile.avatar"
+    static let profileStatus = "profile.status"
+    static let profileRetryButton = "profile.retry"
+    static let profileSignOutButton = "profile.signOut"
+}

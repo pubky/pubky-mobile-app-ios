@@ -1,0 +1,90 @@
+#if DEBUG
+import Foundation
+
+/// UI-test journeys selected with the `-uiFixture <name>` launch argument. Debug builds only;
+/// release builds contain no fixture path.
+enum DebugFixture: String, CaseIterable {
+    static let launchArgument = "-uiFixture"
+
+    /// Empty Keychain: lands on the sign-in screen.
+    case signedOut
+    /// Sign-in opens a fake Ring that never answers: waiting screen.
+    case waiting
+    /// Blocked-worker cap already reached: tapping sign-in shows the lockout screen.
+    case finishingPrevious
+    /// Ring cannot be opened: sign-in notice with the App Store link.
+    case error
+    /// A stored session whose revalidation never completes: restoring screen.
+    case restoring
+    /// Fake Ring approves immediately: full sign-in through to the profile.
+    case authenticated
+    /// A stored session that revalidates: profile without any approval.
+    case restored
+
+    static func fromLaunchArguments(_ arguments: [String]) -> DebugFixture? {
+        guard let index = arguments.firstIndex(of: launchArgument), arguments.indices.contains(index + 1) else {
+            return nil
+        }
+        return DebugFixture(rawValue: arguments[index + 1])
+    }
+
+    @MainActor
+    func makeDependencies() -> AppDependencies {
+        let clock = SystemDeadlineClock()
+        let sdk: FakePubkySDKClient
+        let store: InMemorySessionStore
+        var policy = AuthPolicy.production
+        let opener = FakeURLOpener()
+        let http = FakeHTTPClient(status: 200, body: FakeHTTPClient.userDetailsJSON())
+
+        switch self {
+        case .signedOut:
+            sdk = FakePubkySDKClient(awaitBehavior: .hang)
+            store = InMemorySessionStore()
+        case .waiting:
+            sdk = FakePubkySDKClient(awaitBehavior: .hang)
+            store = InMemorySessionStore()
+        case .finishingPrevious:
+            sdk = FakePubkySDKClient(awaitBehavior: .hang)
+            store = InMemorySessionStore()
+            policy.maxBlockedAwaits = 0
+        case .error:
+            sdk = FakePubkySDKClient(awaitBehavior: .hang)
+            store = InMemorySessionStore()
+            opener.result = false
+        case .restoring:
+            sdk = FakePubkySDKClient(revalidateBehavior: .hang)
+            store = InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
+        case .authenticated:
+            sdk = FakePubkySDKClient(awaitBehavior: .immediate(SDKFixtures.sessionResponse()))
+            store = InMemorySessionStore()
+        case .restored:
+            sdk = FakePubkySDKClient()
+            store = InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
+        }
+
+        let auth = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
+        let profile = ProfileService(configuration: .production, http: http)
+        let model = AppSessionModel(
+            auth: auth,
+            profile: profile,
+            urlOpener: opener,
+            backgroundActivity: NoopBackgroundActivity(),
+            clock: clock
+        )
+
+        if case .authenticated = self {
+            // Simulate Ring: approve, then open the x-success callback back into the app.
+            opener.onOpen = { url in
+                guard let callback = FakeURLOpener.callbackURL(in: url, key: "x-success") else { return }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(300))
+                    await model.handle(url: callback)
+                }
+            }
+        }
+
+        return AppDependencies(model: model)
+    }
+}
+#endif
