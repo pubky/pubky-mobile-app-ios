@@ -48,6 +48,10 @@ struct PostCardView: View {
                     PostTextView(content: post.details.content, lineLimit: isExpanded ? nil : 12)
                 }
 
+                if post.post.relationships.reposted != nil {
+                    RepostPreviewCard(original: post.original, endpoints: endpoints)
+                }
+
                 if !post.attachments.isEmpty {
                     MediaAttachmentsView(files: post.attachments, endpoints: endpoints)
                 } else if let attachments = post.details.attachments, !attachments.isEmpty {
@@ -199,5 +203,82 @@ struct FlowLayout: Layout {
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
+    }
+}
+
+/// Web `PostPreviewCard` (`bg-muted`): the reposted post nested in the repost, read-only and
+/// tappable into the original. Collections render their collection card. A missing original shows
+/// the web's "Post not found." row.
+struct RepostPreviewCard: View {
+    let original: EmbeddedPost?
+    let endpoints: NexusEndpoints
+
+    @Environment(\.postLinkHandler) private var linkHandler
+
+    var body: some View {
+        Group {
+            if let original {
+                let post = original.asTimelinePost
+                VStack(alignment: .leading, spacing: Spacing.s3) {
+                    HStack(alignment: .center, spacing: Spacing.s2) {
+                        AvatarView(url: avatarURL(post), name: post.author?.name, size: 32)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(post.author?.name.isEmpty == false ? post.author!.name : post.details.author.shortPubky.uppercased())
+                                .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
+                                .foregroundStyle(Color.baseForeground)
+                                .lineLimit(1)
+                            HStack(spacing: Spacing.s2) {
+                                Text(post.details.author.shortPubky.uppercased())
+                                HStack(spacing: Spacing.s1) {
+                                    Image(.iconClock).resizable().frame(width: 12, height: 12)
+                                    Text(RelativeTime.string(fromMilliseconds: post.details.indexedAt))
+                                }
+                            }
+                            .font(PubkyFont.label)
+                            .tracking(1.2)
+                            .foregroundStyle(Color.baseMutedForeground)
+                            .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+
+                    if let collection = CollectionContent.parse(post.details.content), post.details.kind == "collection" {
+                        CollectionCardView(collection: collection, post: post, endpoints: endpoints)
+                    } else if let article = ArticleContent.parse(post.details.content), post.details.kind == "long" {
+                        ArticleCardView(article: article, attachments: post.attachments, endpoints: endpoints)
+                    } else {
+                        if !post.details.content.isEmpty {
+                            PostTextView(content: post.details.content, lineLimit: 8)
+                        }
+                        if !post.attachments.isEmpty {
+                            MediaAttachmentsView(files: post.attachments, endpoints: endpoints)
+                        }
+                        if let url = PostContentParser.firstExternalURL(in: post.details.content) {
+                            LinkPreviewView(url: url)
+                        }
+                    }
+                }
+                .padding(Spacing.s4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.baseSecondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                .contentShape(Rectangle())
+                .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier(AccessibilityID.repostPreview)
+            } else {
+                Text("Post not found.")
+                    .font(PubkyFont.caption)
+                    .foregroundStyle(Color.baseMutedForeground)
+                    .padding(Spacing.s4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.baseSecondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityIdentifier(AccessibilityID.repostPreview)
+            }
+        }
+    }
+
+    private func avatarURL(_ post: TimelinePost) -> URL? {
+        guard let author = post.author, author.image != nil else { return nil }
+        return endpoints.avatarURL(pubky: author.id, indexedAt: author.indexedAt)
     }
 }

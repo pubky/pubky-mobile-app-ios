@@ -225,7 +225,8 @@ enum NexusFixtures {
         attachments: [String] = [],
         replies: Int = 0,
         tags: [(String, Int)] = [],
-        replied: String? = nil
+        replied: String? = nil,
+        reposted: String? = nil
     ) -> [String: Any] {
         [
             "details": [
@@ -234,7 +235,7 @@ enum NexusFixtures {
             ],
             "counts": ["tags": tags.count, "unique_tags": tags.count, "replies": replies, "reposts": 0],
             "tags": tags.map { ["label": $0.0, "taggers": [SDKFixtures.pubky], "taggers_count": $0.1, "relationship": false] },
-            "relationships": ["replied": (replied as Any?) ?? NSNull(), "reposted": NSNull(), "mentioned": []],
+            "relationships": ["replied": (replied as Any?) ?? NSNull(), "reposted": (reposted as Any?) ?? NSNull(), "mentioned": []],
             "bookmark": NSNull(),
         ]
     }
@@ -275,6 +276,7 @@ enum NexusFixtures {
         postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "Second author checking in.", indexedAt: 1_789_400_000_000),
         postJSON(id: "0035Q0ART1CLE", content: articleContent, indexedAt: 1_789_300_000_000, kind: "long", attachments: [fileURI], tags: [("pubky-weekly", 1)]),
         postJSON(id: "0035Q0C0LLECT", content: collectionContent, indexedAt: 1_789_200_000_000, kind: "collection", tags: [("bitcoin", 4)]),
+        postJSON(id: "0035Q0REP0ST0", author: SDKFixtures.pubky, content: "", indexedAt: 1_789_100_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/0035Q2WK2N3QG"),
         ]
     }
 

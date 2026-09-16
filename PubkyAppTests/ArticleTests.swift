@@ -151,3 +151,19 @@ struct CollectionItemsTests {
         #expect(byIDs.count == 1)
     }
 }
+
+struct RepostHydrationTests {
+    @Test func repostsCarryTheirHydratedOriginal() async throws {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let repo = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let page = try await repo.fetchTimeline(FeedFilter(reach: .all), viewer: SDKFixtures.pubky, useBootstrap: false)
+        let repost = try #require(page.posts.first { $0.details.id == "0035Q0REP0ST0" })
+        #expect(repost.isPlainRepost)
+        let original = try #require(repost.original)
+        #expect(original.post.details.id == "0035Q2WK2N3QG")
+        #expect(original.author?.name == "Fixture Author", "the original's author is hydrated")
+        #expect(original.attachments.count == 1, "the original's attachments are hydrated")
+        #expect(page.posts.first { $0.details.id == "0035Q4D3H1SF0" }?.original == nil)
+        #expect(http.requests.filter { $0.url?.path.hasSuffix("/posts/by_ids") == true }.count == 1, "one by_ids call per page")
+    }
+}

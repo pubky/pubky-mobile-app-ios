@@ -6,9 +6,27 @@ struct TimelinePost: Identifiable, Equatable, Sendable, Codable {
     let post: NexusPost
     let author: NexusUserDetails?
     let attachments: [NexusFileDetails]
+    /// For reposts: the reposted post, hydrated one level deep (web `PostPreviewCard`). `nil` when
+    /// the post is not a repost or the original is gone from Nexus.
+    var original: EmbeddedPost? = nil
 
     var id: String { post.details.compositeID }
     var details: NexusPostDetails { post.details }
+
+    /// A repost with no text and no attachments of its own.
+    var isPlainRepost: Bool {
+        post.relationships.reposted != nil && details.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (details.attachments ?? []).isEmpty
+    }
+}
+
+/// A post nested in another (the original of a repost). Same shape as `TimelinePost` minus the
+/// nesting, so previews never recurse.
+struct EmbeddedPost: Equatable, Sendable, Codable {
+    let post: NexusPost
+    let author: NexusUserDetails?
+    let attachments: [NexusFileDetails]
+
+    var asTimelinePost: TimelinePost { TimelinePost(post: post, author: author, attachments: attachments) }
 }
 
 /// Who-to-follow and hot tags for the discovery drawer.
@@ -259,6 +277,26 @@ struct NexusRepository: Sendable {
     /// Attaches author details and attachment metadata. Users come from the cache when fresh,
     /// otherwise from one `users/by_ids` call; files from one `files/by_ids` call.
     func hydrate(_ posts: [NexusPost], viewer: String?) async throws(NexusError) -> [TimelinePost] {
+        var hydrated = try await hydrateShallow(posts, viewer: viewer)
+        let originalIDs = Self.compositeIDs(fromPostURIs: posts.compactMap(\.relationships.reposted))
+        guard !originalIDs.isEmpty else { return hydrated }
+
+        var originals: [String: EmbeddedPost] = [:]
+        for chunk in stride(from: 0, to: originalIDs.count, by: NexusPolicy.byIDsChunk).map({ Array(originalIDs[$0..<min($0 + NexusPolicy.byIDsChunk, originalIDs.count)]) }) {
+            let fetched = try await client.postLossy(NexusPost.self, to: endpoints.postsByIDs, body: NexusPostsByIDsBody(postIDs: chunk, viewerID: viewer, includeAttachmentMetadata: false))
+            for item in try await hydrateShallow(fetched, viewer: viewer) {
+                originals[item.id] = EmbeddedPost(post: item.post, author: item.author, attachments: item.attachments)
+            }
+        }
+        for index in hydrated.indices {
+            guard let uri = hydrated[index].post.relationships.reposted, let id = Self.compositeIDs(fromPostURIs: [uri]).first else { continue }
+            hydrated[index].original = originals[id]
+        }
+        return hydrated
+    }
+
+    /// Authors and attachments only; no nested originals.
+    private func hydrateShallow(_ posts: [NexusPost], viewer: String?) async throws(NexusError) -> [TimelinePost] {
         guard !posts.isEmpty else { return [] }
 
         var authors: [String: NexusUserDetails] = [:]

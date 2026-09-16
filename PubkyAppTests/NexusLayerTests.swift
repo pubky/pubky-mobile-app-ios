@@ -145,7 +145,7 @@ struct NexusRepositoryTests {
         let repo = makeRepository(http: http)
 
         let page = try await repo.fetchTimeline(FeedFilter(reach: .following), viewer: SDKFixtures.pubky, useBootstrap: true)
-        #expect(page.posts.count == 5)
+        #expect(page.posts.count == 6)
         #expect(page.posts[0].author?.name == "Fixture Author")
         #expect(page.posts[1].attachments.first?.urls.feed == "\(NexusFixtures.author)/0035Q2WK2N3QG/feed")
         #expect(page.posts[2].author?.name == "Satoshi")
@@ -153,7 +153,7 @@ struct NexusRepositoryTests {
         let paths = requestPaths(http)
         #expect(paths.contains { $0.hasSuffix("/v0/bootstrap/\(SDKFixtures.pubky)") }, "cold following feed tries bootstrap first")
         #expect(paths.filter { $0.hasSuffix("/v0/stream/users/by_ids") }.count == 1, "authors are hydrated in one batch")
-        #expect(paths.filter { $0.hasSuffix("/v0/files/by_ids") }.count == 1)
+        #expect(paths.filter { $0.hasSuffix("/v0/files/by_ids") }.count == 2, "one batch for the page, one for the reposted originals")
 
         guard case .fresh(let cached) = await repo.cachedTimeline(FeedFilter(reach: .following), viewer: SDKFixtures.pubky) else { Issue.record("expected fresh cache"); return }
         #expect(cached == page)
@@ -203,7 +203,7 @@ struct HomeTimelineModelTests {
         #expect(model.phase == .idle)
         await model.onAppear()
         #expect(model.phase == .loaded)
-        #expect(model.posts.count == 5)
+        #expect(model.posts.count == 6)
         #expect(model.reachedEnd, "fewer than a page means the end")
     }
 
@@ -215,7 +215,7 @@ struct HomeTimelineModelTests {
 
         let (model, _) = (HomeTimelineModel(repository: repo, viewer: SDKFixtures.pubky), repo)
         await model.onAppear()
-        #expect(model.posts.count == 5)
+        #expect(model.posts.count == 6)
         #expect(http.requests.count == requests, "a fresh cache hit is never refreshed")
     }
 
@@ -231,7 +231,7 @@ struct HomeTimelineModelTests {
         let requests = http.requests.count
         let model = HomeTimelineModel(repository: repo, viewer: SDKFixtures.pubky)
         await model.onAppear()
-        #expect(model.posts.count == 5)
+        #expect(model.posts.count == 6)
         #expect(http.requests.count > requests, "stale cache triggers a refresh")
         #expect(!model.isRefreshing)
     }
@@ -260,11 +260,11 @@ struct HomeTimelineModelTests {
         await model.onAppear()
         await model.apply(filter: FeedFilter(reach: .all))
         #expect(model.filter.reach == .all)
-        #expect(model.posts.count == 5)
+        #expect(model.posts.count == 6)
 
         await model.apply(filter: FeedFilter(reach: .friends, sort: .popularity))
         #expect(model.filter.sort == .popularity)
-        #expect(model.posts.count == 5)
+        #expect(model.posts.count == 6)
         let popularityRequest = http.requests.compactMap { $0.url }.last { $0.path.hasSuffix("/v0/stream/posts") }
             .flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         #expect(popularityRequest?.queryItems?.first { $0.name == "sorting" }?.value == "total_engagement")
