@@ -1,0 +1,126 @@
+# Architecture
+
+## Layers
+
+```
+SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
+                     ├──▶ PubkyAuthService ──▶ SessionStore (KeychainSessionStore)
+                     │          └──────────▶ PubkySDKClient (LivePubkySDKClient) ──▶ PubkyCoreKit (uniffi bindings)
+                     └──▶ ProfileService ──▶ HTTPClient (URLSession) ──▶ Nexus
+```
+
+- **Views** render `AppSessionState` and call model methods. No IO.
+- **AppSessionModel** owns the state machine `launching | signedOut | starting | waitingForRing | finishingPrevious |
+  restoring | restoreFailed | unsupportedSession | authenticated`. Every transition happens on the main actor.
+- **PubkyAuthService** owns attempts, the lazy await, restore, persist-before-publish and sign-out.
+- **PubkySDKClient** is the only place that touches the generated bindings. It returns the SDK's raw
+  `[flag, payload]` arrays; **SDKResponseDecoder** turns them into `Session`, `URL` or `SDKFailure`.
+- **SessionStore** persists `{ schema: 1, strategy: "cookie", pubky, sessionSecret }` in the Keychain
+  (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
+- **ProfileService** reads `GET {nexus}/v0/user/{pubky}/details` and builds `{cdn}/avatar/{pubky}?v={indexed_at}`
+  only when `image` is non-null.
+
+Everything is constructor-injected (`AppDependencies.live()`); tests and `-uiFixture` journeys swap in the fakes
+under `PubkyApp/Debug/` (compiled only in Debug).
+
+## Facts about the pinned SDK the design depends on
+
+pubky-core-ffi `74fea507`, `pubky` 0.10.0:
+
+- Responses are `[error.to_string(), payload]`; `"true"` at index 0 means **error**.
+- Session JSON keys are snake_case: `pubky` (z32), `capabilities`, `session_secret`.
+- `startCookieAuthFlow` stores the flow in a process-wide slot and **spawns the relay poller immediately**.
+  `awaitCookieAuthApproval` takes the flow and blocks the calling thread until approval or three consecutive relay
+  transport failures (a 408 long-poll timeout is normal and resets the counter). There is no timeout and no cancel.
+- Storing a new flow drops the previous un-awaited flow, whose `Drop` aborts its poller.
+- The inbox relay (`https://httprelay.pubky.app/inbox`, the SDK default) keeps a delivered token for about five
+  minutes.
+- `revalidateSession` failure strings, exact: `Session is no longer valid (expired or invalidated)`,
+  `Failed to import session: …`, `Failed to revalidate session: …`.
+- The generated Swift wraps every call in `try!`; a Rust panic is a `fatalError`. Nothing catches it.
+- `uniffiEnsureInitialized()` runs on the first call and `fatalError`s on a contract mismatch; the
+  `PubkyCoreKit` test target calls `parseDeepLink` to trigger it deliberately.
+- `PubkyCookieAuthFlow` is `#[deprecated]` upstream in favour of the grant flow. This app uses the cookie flow on
+  purpose, like the web app; the grant migration is out of scope.
+
+## Execution lanes
+
+Every FFI call runs on a `Thread`, never on the main actor or the cooperative pool:
+
+- **General lane** (`SerialLane`): one thread, FIFO, for `startCookieAuthFlow`, `revalidateSession`, `signOut`.
+- **Detached workers** (`DetachedBlockingWorker`): one throwaway thread per `awaitCookieAuthApproval`.
+
+Concurrent `block_on` calls on the FFI's multi-thread Tokio runtime are supported, so a blocked await never delays
+restore, sign-out or late-session revocation.
+
+## Sign-in: lazy await
+
+```
+signIn ─▶ startCookieAuthFlow (general lane) ─▶ append x-callbacks ─▶ open Ring
+                                                                        │
+              x-success(attempt) ─────────┐                             │  x-cancel / x-error / Cancel /
+              scene active (manual return)┴─▶ awaitCookieAuthApproval   │  Ring 60 s auto-deny / 5 min deadline
+                                              (detached worker)         └─▶ invalidate attempt id, back to signedOut
+                                                    │
+                       session ─▶ persist to Keychain ─▶ authenticated ─▶ load profile
+```
+
+`awaitCookieAuthApproval` is **not** called after start. It is called only when there is evidence of approval:
+
+1. a valid `x-success` callback for the live attempt, or
+2. the scene becomes active while the attempt is live and not yet awaited (manual return from Ring).
+
+Because the token is already sitting in the relay inbox at that point, the await returns after one relay GET plus
+the homeserver exchange. Cancel, `x-cancel`, `x-error`, Ring's 60-second auto-deny and the deadline all just
+invalidate the attempt id; nothing is blocked, and the next `startCookieAuthFlow` replaces the stored flow so the old
+poller dies.
+
+Rules:
+
+- One live attempt at a time; duplicate starts are refused. This is what prevents a start from racing an await for
+  the SDK's single stored flow.
+- Callbacks only navigate or cancel. **Only the SDK approval establishes identity.** `errorCode` (`AUTH_FAILED`,
+  `AUTH_ERROR`) maps to static copy; `errorMessage` is never rendered.
+- The deadline is measured with `ContinuousClock`, so time spent suspended counts.
+- Persist before publish: the Keychain record is written before the model becomes `authenticated`; if the write
+  fails the fresh session is revoked and an error is shown.
+- A late result for an invalidated attempt is discarded, never persisted or logged, and its session is revoked
+  best-effort on the general lane.
+
+### x-callback encoding
+
+The SDK's own `XCallbackParams::append_to_url` uses `encodeURIComponent` semantics: unreserved plus `-_.!~*'()`
+pass through, a space is `%20` (never `+`), everything else is percent-encoded. Ring decodes each value exactly once.
+`URLComponents` does not produce this encoding, so `XCallbackURLBuilder` assembles the query by hand and emits keys in
+the SDK's order (`x-source`, `x-success`, `x-error`, `x-cancel`). Callback URLs carry exactly one query parameter
+(`attempt=<uuid>`) and no `&`, so they survive Ring's repeated whole-URL decoding and Ring's own `appendParams` on
+the error callback.
+
+## The accepted limitation: blocked workers
+
+The only way to reach a permanently blocked worker is: return to the app manually **without** having approved (which
+starts the await), then cancel. That worker stays blocked in Rust while the relay is healthy. `PubkyAuthService`
+counts such abandoned workers; when `AuthPolicy.maxBlockedAwaits` (3) are outstanding, `canStartAttempt` is false and
+the model shows `finishingPrevious`, whose copy says that quitting and reopening the app is how to start a new
+sign-in. The state releases by itself if a worker returns (relay failure or late approval).
+
+Never spawn extra workers to bypass the cap, and never claim `Task.cancel()` cancels Rust work.
+
+## Session restore
+
+Launch → record present → `restoring` (not the signed-out screen; `revalidateSession` does PKARR resolution plus a
+homeserver round trip) → compare returned `pubky` with the stored one.
+
+- `Session is no longer valid (expired or invalidated)` → clear, signed out.
+- `Failed to import session: …`, `Failed to revalidate session: …`, anything unknown → keep credentials,
+  `restoreFailed` with Retry and Sign Out.
+- Identity mismatch → clear, signed out.
+- `errSecInteractionNotAllowed` → stay in `restoring`, retry on the next scene activation.
+- Unsupported `schema`/`strategy` → `unsupportedSession` with Sign Out only; never overwritten.
+
+Sign-out clears the Keychain and UI first and revokes remotely afterwards; the network never blocks local sign-out.
+
+## Later upgrade path
+
+When pubky-core-ffi gains `try_poll_cookie_auth_once` / `cancel_cookie_auth_flow`, only `LivePubkySDKClient`
+changes (a poll loop with real cancellation). `PubkyAuthService`, the state machine and the views stay as they are.
