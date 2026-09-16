@@ -345,6 +345,15 @@ enum NexusFixtures {
                 let pubky = path.split(separator: "/").last.map(String.init) ?? ""
                 return .http(status: 200, body: data(userJSON(id: pubky, name: pubky == author ? "Fixture Author" : "Satoshi")))
             }
+            if path.hasSuffix("/v0/stream/posts/by_ids") {
+                let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+                let ids = Set(body?["post_ids"] as? [String] ?? [])
+                let posts = (timelinePosts + replyPosts).filter { post in
+                    guard let details = post["details"] as? [String: Any], let id = details["id"] as? String, let author = details["author"] as? String else { return false }
+                    return ids.contains("\(author):\(id)")
+                }
+                return .http(status: 200, body: data(posts))
+            }
             if path.hasSuffix("/v0/stream/users/by_ids") {
                 return .http(status: 200, body: data([
                     userJSON(id: author, name: "Fixture Author"),

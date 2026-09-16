@@ -1,7 +1,8 @@
 import Foundation
 import Observation
 
-/// Post detail: the post (seeded from the timeline card when available) plus its replies.
+/// Post detail: the post (seeded from the timeline card when available) plus its replies, or for
+/// a `kind: collection` post its member posts (web `/collections/[user]/[post]`).
 @MainActor
 @Observable
 final class PostDetailModel {
@@ -12,12 +13,20 @@ final class PostDetailModel {
     private(set) var postPhase: LoadPhase = .idle
     private(set) var replies: [TimelinePost] = []
     private(set) var repliesPhase: LoadPhase = .idle
+    private(set) var items: [TimelinePost] = []
+    private(set) var itemsPhase: LoadPhase = .idle
     private(set) var isRefreshing = false
 
     private let repository: NexusRepository
     private let viewer: String?
 
     var compositeID: String { "\(author):\(postID)" }
+
+    /// Parsed envelope when the post is a collection.
+    var collection: CollectionContent? {
+        guard let post, post.details.kind == "collection" else { return nil }
+        return CollectionContent.parse(post.details.content)
+    }
 
     init(repository: NexusRepository, author: String, postID: String, viewer: String?, seed: TimelinePost? = nil) {
         self.repository = repository
@@ -31,18 +40,47 @@ final class PostDetailModel {
     }
 
     func onAppear() async {
-        guard case .idle = repliesPhase else { return }
-        async let postLoad: Void = loadPost(force: false)
-        async let repliesLoad: Void = loadReplies(force: false)
-        _ = await (postLoad, repliesLoad)
+        guard case .idle = repliesPhase, case .idle = itemsPhase else { return }
+        await loadPost(force: false)
+        if let collection {
+            await loadItems(collection, force: false)
+        } else {
+            await loadReplies(force: false)
+        }
     }
 
     func refresh() async {
         isRefreshing = true
         defer { isRefreshing = false }
-        async let postLoad: Void = loadPost(force: true)
-        async let repliesLoad: Void = loadReplies(force: true)
-        _ = await (postLoad, repliesLoad)
+        await loadPost(force: true)
+        if let collection {
+            await loadItems(collection, force: true)
+        } else {
+            await loadReplies(force: true)
+        }
+    }
+
+    private func loadItems(_ collection: CollectionContent, force: Bool) async {
+        if !force {
+            switch await repository.cachedCollectionItems(compositeID) {
+            case .fresh(let page):
+                items = page.posts
+                itemsPhase = .loaded
+                return
+            case .stale(let page):
+                items = page.posts
+                itemsPhase = .loaded
+            case .miss:
+                itemsPhase = .loading
+            }
+        }
+        do {
+            let page = try await repository.fetchCollectionItems(collection, compositeID: compositeID, viewer: viewer)
+            items = page.posts
+            itemsPhase = .loaded
+        } catch {
+            if items.isEmpty { itemsPhase = .failed(error) }
+        }
     }
 
     private func loadPost(force: Bool) async {

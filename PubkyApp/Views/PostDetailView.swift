@@ -10,14 +10,18 @@ struct PostDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Spacing.s3) {
                 postSection
-                repliesSection
+                if let collection = model.collection {
+                    itemsSection(collection)
+                } else {
+                    repliesSection
+                }
             }
             .padding(.horizontal, Spacing.s4)
             .padding(.vertical, Spacing.s3)
         }
         .background(Color.baseBackground)
         .refreshable { await model.refresh() }
-        .navigationTitle("Post")
+        .navigationTitle(model.collection == nil ? "Post" : "Collection")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.baseBackground, for: .navigationBar)
         .task { await model.onAppear() }
@@ -40,6 +44,37 @@ struct PostDetailView: View {
             default:
                 HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }
                     .padding(.vertical, Spacing.s8)
+            }
+        }
+    }
+
+    /// The collection's member posts, in envelope order.
+    @ViewBuilder
+    private func itemsSection(_ collection: CollectionContent) -> some View {
+        SectionTitle(text: "Posts (\(collection.items.count))")
+            .padding(.top, Spacing.s3)
+            .accessibilityIdentifier(AccessibilityID.collectionItems)
+
+        switch model.itemsPhase {
+        case .idle, .loading:
+            HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }
+                .padding(.vertical, Spacing.s4)
+        case .failed(let error):
+            Text(PostListView.message(for: error))
+                .font(PubkyFont.caption)
+                .foregroundStyle(Color.baseMutedForeground)
+        case .loaded:
+            if model.items.isEmpty {
+                Text(collection.items.isEmpty ? "This collection is empty." : "The posts in this collection aren't available.")
+                    .font(PubkyFont.body)
+                    .foregroundStyle(Color.baseMutedForeground)
+                    .padding(.vertical, Spacing.s2)
+            } else {
+                ForEach(model.items) { item in
+                    PostCardView(post: item, endpoints: endpoints)
+                        .contentShape(Rectangle())
+                        .onTapGesture { linkHandler.open(.post(author: item.details.author, id: item.details.id)) }
+                }
             }
         }
     }

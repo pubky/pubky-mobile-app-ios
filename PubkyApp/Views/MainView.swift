@@ -35,7 +35,7 @@ struct MainView: View {
     var body: some View {
         NavigationStack(path: $path) {
             HomeTimelineView(model: home, discovery: discovery, endpoints: nexus.endpoints) { route in
-                path.append(route)
+                push(route)
             }
             .navigationDestination(for: AppRoute.self) { route in
                 destination(for: route)
@@ -51,15 +51,22 @@ struct MainView: View {
         .environment(\.postLinkHandler, PostLinkHandler { link in
             switch link {
             case .profile(let target):
-                path.append(target == pubky ? .profile : .user(pubky: target))
+                push(target == pubky ? .profile : .user(pubky: target))
             case .tag(let label):
-                path.append(.tag(label: label))
+                push(.tag(label: label))
             case .post(let author, let id):
-                path.append(.post(author: author, id: id))
+                push(.post(author: author, id: id))
             case .external:
                 break
             }
         })
+    }
+
+    /// Pushes unless the same screen is already on top, so tapping the tag of the tag feed you are
+    /// on (or the author on their own profile) does not stack duplicates.
+    private func push(_ route: AppRoute) {
+        guard path.last != route else { return }
+        path.append(route)
     }
 
     /// Which bottom-bar button reflects the screen on top of the stack.

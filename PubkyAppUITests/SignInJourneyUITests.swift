@@ -132,4 +132,17 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["First reply."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Second reply."].exists)
     }
+
+    func testCollectionCardOpensItsPosts() {
+        let app = launch("restored")
+        XCTAssertTrue(element(app, "home.profile").waitForExistence(timeout: 15))
+        element(app, "home.profile").tap()
+        XCTAssertTrue(element(app, "profile.tab.collections").waitForExistence(timeout: 10))
+        element(app, "profile.tab.collections").tap()
+        XCTAssertTrue(app.staticTexts["Lightning Leaders"].waitForExistence(timeout: 10))
+        app.staticTexts["Lightning Leaders"].tap()
+        XCTAssertTrue(element(app, "collection.items").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Posts (2)"].exists)
+        XCTAssertTrue(text(app, containing: "A picture is worth a thousand words").waitForExistence(timeout: 10))
+    }
 }

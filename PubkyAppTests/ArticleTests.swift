@@ -123,3 +123,31 @@ struct CollectionContentTests {
         #expect(CollectionContent(name: "c", description: nil, items: [], coverImage: "  ").coverURL(endpoints: endpoints) == nil)
     }
 }
+
+struct CollectionItemsTests {
+    @Test func postURIsBecomeOrderedUniqueCompositeIDs() {
+        let a = NexusFixtures.author
+        let ids = NexusRepository.compositeIDs(fromPostURIs: [
+            "pubky://\(a)/pub/pubky.app/posts/0035B",
+            "pubky://\(a)/pub/pubky.app/posts/0035A",
+            "pubky://\(a)/pub/pubky.app/posts/0035B",
+            "pubky://\(a)/pub/pubky.app/files/0035X",
+            "https://pubky.app/post/\(a)/0035C",
+        ])
+        #expect(ids == ["\(a):0035B", "\(a):0035A"])
+    }
+
+    @MainActor
+    @Test func collectionDetailLoadsMembersInEnvelopeOrder() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let repo = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let model = PostDetailModel(repository: repo, author: NexusFixtures.author, postID: "0035Q0C0LLECT", viewer: SDKFixtures.pubky)
+        await model.onAppear()
+        #expect(model.collection?.name == "Lightning Leaders")
+        #expect(model.itemsPhase == .loaded)
+        #expect(model.items.map(\.details.id) == ["0035Q4D3H1SF0", "0035Q2WK2N3QG"])
+        #expect(model.repliesPhase == .idle, "collections list members, not replies")
+        let byIDs = http.requests.filter { $0.url?.path.hasSuffix("/posts/by_ids") == true }
+        #expect(byIDs.count == 1)
+    }
+}

@@ -165,6 +165,8 @@ enum NexusPolicy {
     /// `NEXUS_USERS_PER_PAGE`: followers / following / friends lists.
     static let usersPerPage = 10
     static let streamMaxLimit = 50
+    /// Ids per `*/by_ids` request when resolving collection members.
+    static let byIDsChunk = 20
     /// `ttlPostMs`: posts and post streams.
     static let postTTL: Duration = .seconds(300)
     /// `ttlUserMs`.

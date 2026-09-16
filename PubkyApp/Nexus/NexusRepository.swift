@@ -44,6 +44,7 @@ struct NexusRepository: Sendable {
         static func discovery(viewer: String) -> String { "discovery:\(viewer)" }
         static func post(_ compositeID: String) -> String { "post:\(compositeID)" }
         static func replies(_ compositeID: String) -> String { "replies:\(compositeID)" }
+        static func collectionItems(_ compositeID: String) -> String { "collection:\(compositeID)" }
         static func user(_ pubky: String) -> String { "user:\(pubky)" }
         static func userView(_ pubky: String) -> String { "userview:\(pubky)" }
         static func users(_ source: UserStreamSource, of pubky: String) -> String { "users:\(source.rawValue):\(pubky)" }
@@ -217,6 +218,40 @@ struct NexusRepository: Sendable {
         let page = TimelinePage(posts: try await hydrate(posts, viewer: viewer))
         await cache.write(page, key: Key.replies("\(author):\(postID)"))
         return page
+    }
+
+    // MARK: Collections
+
+    func cachedCollectionItems(_ compositeID: String) async -> LocalFirstRead<TimelinePage> {
+        await cache.localFirst(TimelinePage.self, key: Key.collectionItems(compositeID), ttl: NexusPolicy.postTTL)
+    }
+
+    /// The collection's member posts in envelope order, from `posts/by_ids` (the envelope is the
+    /// source of truth for membership and ordering, like the web's `sortPostIdsByMembership`).
+    func fetchCollectionItems(_ collection: CollectionContent, compositeID: String, viewer: String?) async throws(NexusError) -> TimelinePage {
+        let ids = Self.compositeIDs(fromPostURIs: collection.items)
+        var found: [String: NexusPost] = [:]
+        for chunk in stride(from: 0, to: ids.count, by: NexusPolicy.byIDsChunk).map({ Array(ids[$0..<min($0 + NexusPolicy.byIDsChunk, ids.count)]) }) {
+            let posts = try await client.postLossy(NexusPost.self, to: endpoints.postsByIDs, body: NexusPostsByIDsBody(postIDs: chunk, viewerID: viewer, includeAttachmentMetadata: false))
+            for post in posts { found[post.details.compositeID] = post }
+        }
+        let ordered = ids.compactMap { found[$0] }
+        let page = TimelinePage(posts: try await hydrate(ordered, viewer: viewer))
+        await cache.write(page, key: Key.collectionItems(compositeID))
+        return page
+    }
+
+    /// `pubky://{author}/pub/pubky.app/posts/{id}` → `author:id`, dropping malformed URIs and
+    /// duplicates while keeping order (web `collectionItemsToPostIds`).
+    static func compositeIDs(fromPostURIs uris: [String]) -> [String] {
+        var seen = Set<String>()
+        return uris.compactMap { uri -> String? in
+            guard uri.hasPrefix("pubky://") else { return nil }
+            let parts = uri.dropFirst("pubky://".count).split(separator: "/").map(String.init)
+            guard parts.count == 5, parts[1] == "pub", parts[2] == "pubky.app", parts[3] == "posts", !parts[0].isEmpty, !parts[4].isEmpty else { return nil }
+            let id = "\(parts[0]):\(parts[4])"
+            return seen.insert(id).inserted ? id : nil
+        }
     }
 
     // MARK: Hydration
