@@ -46,6 +46,7 @@ struct NexusRepository: Sendable {
         static func replies(_ compositeID: String) -> String { "replies:\(compositeID)" }
         static func user(_ pubky: String) -> String { "user:\(pubky)" }
         static func userView(_ pubky: String) -> String { "userview:\(pubky)" }
+        static func users(_ source: UserStreamSource, of pubky: String) -> String { "users:\(source.rawValue):\(pubky)" }
     }
 
     // MARK: Home timeline
@@ -92,6 +93,48 @@ struct NexusRepository: Sendable {
         await cache.write(user, key: Key.userView(pubky))
         await cache.write(user.details, key: Key.user(pubky))
         return user
+    }
+
+    // MARK: User lists (profile followers / following / friends)
+
+    func cachedUsers(_ source: UserStreamSource, of pubky: String) async -> LocalFirstRead<[NexusUser]> {
+        await cache.localFirst([NexusUser].self, key: Key.users(source, of: pubky), ttl: NexusPolicy.userTTL)
+    }
+
+    /// First page of `v0/stream/users?source=…&user_id=…`, cached as the resumable unit.
+    func fetchUsers(_ source: UserStreamSource, of pubky: String, viewer: String) async throws(NexusError) -> [NexusUser] {
+        let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage))
+        await cache.write(users, key: Key.users(source, of: pubky))
+        for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
+        return users
+    }
+
+    /// Next page by offset; not cached.
+    func fetchMoreUsers(_ source: UserStreamSource, of pubky: String, viewer: String, skip: Int) async throws(NexusError) -> [NexusUser] {
+        let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage, skip: skip))
+        for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
+        return users
+    }
+
+    /// Details for a set of users (taggers), cache-first with one `users/by_ids` call for the rest.
+    func fetchUserDetails(_ pubkys: [String], viewer: String?) async throws(NexusError) -> [String: NexusUserDetails] {
+        var found: [String: NexusUserDetails] = [:]
+        var missing: [String] = []
+        for pubky in Set(pubkys) {
+            if case .fresh(let details) = await cache.localFirst(NexusUserDetails.self, key: Key.user(pubky), ttl: NexusPolicy.userTTL) {
+                found[pubky] = details
+            } else {
+                missing.append(pubky)
+            }
+        }
+        if !missing.isEmpty {
+            let users = try await client.postLossy(NexusUser.self, to: endpoints.usersByIDs, body: NexusUsersByIDsBody(userIDs: missing.sorted(), viewerID: viewer, depth: 0))
+            for user in users {
+                found[user.details.id] = user.details
+                await cache.write(user.details, key: Key.user(user.details.id))
+            }
+        }
+        return found
     }
 
     // MARK: Discovery (right drawer)

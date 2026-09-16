@@ -101,11 +101,12 @@ struct NexusEndpoints: Sendable {
     var postsByIDs: URL { nexus("v0/stream/posts/by_ids") }
 
     /// `v0/stream/users?source=…&user_id=…` (recommended, influencers, followers, …).
-    func userStream(source: UserStreamSource, userID: String?, viewerID: String?, limit: Int) -> URL {
+    func userStream(source: UserStreamSource, userID: String?, viewerID: String?, limit: Int, skip: Int? = nil) -> URL {
         var items = [URLQueryItem(name: "source", value: source.rawValue)]
         if let userID { items.append(URLQueryItem(name: "user_id", value: userID)) }
         if let viewerID { items.append(URLQueryItem(name: "viewer_id", value: viewerID)) }
         items.append(URLQueryItem(name: "limit", value: String(limit)))
+        if let skip { items.append(URLQueryItem(name: "skip", value: String(skip))) }
         return nexus("v0/stream/users", query: items)
     }
 
@@ -161,6 +162,8 @@ struct NexusEndpoints: Sendable {
 /// Product-wide read policy, mirroring `src/config/nexus.ts` and the runtime TTL defaults.
 enum NexusPolicy {
     static let postsPerPage = 10
+    /// `NEXUS_USERS_PER_PAGE`: followers / following / friends lists.
+    static let usersPerPage = 10
     static let streamMaxLimit = 50
     /// `ttlPostMs`: posts and post streams.
     static let postTTL: Duration = .seconds(300)

@@ -40,7 +40,9 @@ enum AccessibilityID {
     static let profileName = "profile.name"
     static let profilePubky = "profile.pubky"
     static let profileAvatar = "profile.avatar"
-    static let profileStatus = "profile.status"
+    static let profileUserList = "profile.userList"
+    static let profileTaggedList = "profile.taggedList"
+    static func profileTab(_ tab: ProfileTab) -> String { "profile.tab.\(tab.rawValue)" }
     static let profileRetryButton = "profile.retry"
     static let profileSignOutButton = "profile.signOut"
 }

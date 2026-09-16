@@ -1,0 +1,89 @@
+import Foundation
+import Testing
+@testable import PubkyApp
+
+struct ProfileTabQueryTests {
+    @Test func repliesTabUsesAuthorRepliesSource() {
+        var filter = FeedFilter.default
+        filter.author = "abc"
+        filter.authorReplies = true
+        let items = filter.query(viewer: SDKFixtures.pubky).queryItems
+        #expect(items.contains(URLQueryItem(name: "source", value: "author_replies")))
+        #expect(items.contains(URLQueryItem(name: "author_id", value: "abc")))
+        #expect(filter.cacheKeyComponent != { var f = filter; f.authorReplies = false; return f.cacheKeyComponent }())
+    }
+
+    @Test func userStreamPagesByOffset() {
+        let endpoints = NexusEndpoints(configuration: .production)
+        let url = endpoints.userStream(source: .followers, userID: "abc", viewerID: SDKFixtures.pubky, limit: 10, skip: 20)
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        #expect(url.path.hasSuffix("/v0/stream/users"))
+        #expect(items.contains(URLQueryItem(name: "source", value: "followers")))
+        #expect(items.contains(URLQueryItem(name: "user_id", value: "abc")))
+        #expect(items.contains(URLQueryItem(name: "skip", value: "20")))
+    }
+
+    @Test func tabCountsMapToNexusCounts() throws {
+        let counts = try JSONDecoder().decode(NexusUserCounts.self, from: Data(#"{"tagged":7,"tags":3,"unique_tags":2,"posts":128,"replies":11,"collections":4,"following":40,"followers":12,"friends":8,"bookmarks":0}"#.utf8))
+        #expect(ProfileTab.posts.count(in: counts) == 128)
+        #expect(ProfileTab.replies.count(in: counts) == 11)
+        #expect(ProfileTab.followers.count(in: counts) == 12)
+        #expect(ProfileTab.following.count(in: counts) == 40)
+        #expect(ProfileTab.friends.count(in: counts) == 8)
+        #expect(ProfileTab.tagged.count(in: counts) == 2)
+        #expect(ProfileTab.collections.count(in: counts) == 4)
+    }
+}
+
+@MainActor
+struct UserListModelTests {
+    private func make(http: FakeHTTPClient, source: UserStreamSource = .followers) -> (UserListModel, NexusRepository) {
+        let repo = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        return (UserListModel(repository: repo, source: source, pubky: NexusFixtures.author, viewer: SDKFixtures.pubky), repo)
+    }
+
+    @Test func loadsFollowersAndCachesFirstPage() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let (model, repo) = make(http: http)
+        await model.onAppear()
+        #expect(model.phase == .loaded)
+        #expect(model.users.map(\.details.name) == ["Metamick"])
+        #expect(model.reachedEnd, "one user is less than a page")
+        let requests = http.requests.count
+
+        let again = UserListModel(repository: repo, source: .followers, pubky: NexusFixtures.author, viewer: SDKFixtures.pubky)
+        await again.onAppear()
+        #expect(again.users.count == 1)
+        #expect(http.requests.count == requests, "fresh cache hit makes no request")
+    }
+
+    @Test func emptyFriendsListIsLoadedNotFailed() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let (model, _) = make(http: http, source: .friends)
+        await model.onAppear()
+        #expect(model.phase == .loaded)
+        #expect(model.users.isEmpty)
+    }
+
+    @Test func networkFailureWithoutCacheFails() async {
+        let http = FakeHTTPClient { _ in .failure }
+        let (model, _) = make(http: http)
+        await model.onAppear()
+        #expect(model.phase == .failed(.network))
+    }
+}
+
+@MainActor
+struct ProfileScreenModelTests {
+    @Test func ownProfileIsDetectedAndTabModelsAreReused() {
+        let repo = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let own = ProfileScreenModel(repository: repo, pubky: SDKFixtures.pubky, viewer: SDKFixtures.pubky)
+        let other = ProfileScreenModel(repository: repo, pubky: NexusFixtures.author, viewer: SDKFixtures.pubky)
+        #expect(own.isOwnProfile)
+        #expect(!other.isOwnProfile)
+        #expect(other.feed(for: .posts) === other.feed(for: .posts))
+        #expect(other.feed(for: .replies).filter.authorReplies)
+        #expect(other.feed(for: .collections).filter.kind == .collections)
+        #expect(other.list(for: .followers, tab: .followers) === other.list(for: .followers, tab: .followers))
+    }
+}

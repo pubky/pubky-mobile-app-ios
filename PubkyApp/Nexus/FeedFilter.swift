@@ -102,6 +102,8 @@ struct FeedFilter: Equatable, Hashable, Sendable, Codable {
     var tags: [String] = []
     /// When set, the feed is that user's posts regardless of `reach` (profile screens).
     var author: String? = nil
+    /// With `author`: their replies (`source=author_replies`) instead of their posts.
+    var authorReplies = false
 
     static let `default` = FeedFilter()
 
@@ -109,11 +111,11 @@ struct FeedFilter: Equatable, Hashable, Sendable, Codable {
     var pagesByOffset: Bool { sort == .popularity }
 
     var cacheKeyComponent: String {
-        "\(author ?? reach.rawValue):\(sort.rawValue):\(kind.rawValue):\(tags.joined(separator: ","))"
+        "\(author ?? reach.rawValue)\(authorReplies ? ":replies" : ""):\(sort.rawValue):\(kind.rawValue):\(tags.joined(separator: ","))"
     }
 
     func query(viewer: String) -> PostStreamQuery {
-        var query = PostStreamQuery(source: author == nil ? reach.source : .author)
+        var query = PostStreamQuery(source: author == nil ? reach.source : (authorReplies ? .authorReplies : .author))
         query.viewerID = viewer
         query.sorting = sort.sorting
         query.kind = kind.kind

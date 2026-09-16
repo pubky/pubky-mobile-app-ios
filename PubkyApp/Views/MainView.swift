@@ -61,12 +61,7 @@ struct MainView: View {
         case .post(let author, let id):
             PostDetailScreen(nexus: nexus, author: author, postID: id, viewer: pubky, seed: home.posts.first { $0.id == "\(author):\(id)" })
         case .profile:
-            ProfileView(
-                pubky: pubky,
-                profile: profile,
-                retry: { session.retryProfile() },
-                signOut: { Task { await session.signOut() } }
-            )
+            UserProfileScreen(nexus: nexus, pubky: pubky, viewer: pubky) { Task { await session.signOut() } }
         case .user(let target):
             UserProfileScreen(nexus: nexus, pubky: target, viewer: pubky)
         case .tag(let label):
@@ -92,23 +87,20 @@ private struct PostDetailScreen: View {
     }
 }
 
+/// Owns a `ProfileScreenModel` per pushed profile; the viewer's own pubky gets the sign-out action.
 private struct UserProfileScreen: View {
     let nexus: NexusRepository
-    let viewer: String
-    @State private var model: UserProfileModel
-    @State private var posts: HomeTimelineModel
+    var signOut: (() -> Void)?
+    @State private var model: ProfileScreenModel
 
-    init(nexus: NexusRepository, pubky: String, viewer: String) {
+    init(nexus: NexusRepository, pubky: String, viewer: String, signOut: (() -> Void)? = nil) {
         self.nexus = nexus
-        self.viewer = viewer
-        _model = State(initialValue: UserProfileModel(repository: nexus, pubky: pubky, viewer: viewer))
-        var filter = FeedFilter.default
-        filter.author = pubky
-        _posts = State(initialValue: HomeTimelineModel(repository: nexus, viewer: viewer, filter: filter))
+        self.signOut = signOut
+        _model = State(initialValue: ProfileScreenModel(repository: nexus, pubky: pubky, viewer: viewer))
     }
 
     var body: some View {
-        UserProfileView(model: model, posts: posts, endpoints: nexus.endpoints, viewer: viewer)
+        UserProfileView(model: model, endpoints: nexus.endpoints, signOut: signOut)
     }
 }
 

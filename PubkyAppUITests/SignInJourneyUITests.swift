@@ -74,6 +74,18 @@ final class SignInJourneyUITests: XCTestCase {
         element(app, "home.profile").tap()
         XCTAssertTrue(element(app, "screen.profile").waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Satoshi"].waitForExistence(timeout: 10))
+        XCTAssertTrue(text(app, containing: "Hello from the fixture feed").waitForExistence(timeout: 10), "Posts tab shows a post list")
+
+        element(app, "profile.tab.followers").tap()
+        XCTAssertTrue(app.staticTexts["Metamick"].waitForExistence(timeout: 10))
+        element(app, "profile.tab.following").tap()
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 10))
+        element(app, "profile.tab.friends").tap()
+        XCTAssertTrue(app.staticTexts["No friends yet"].waitForExistence(timeout: 10))
+        element(app, "profile.tab.friends").swipeLeft()
+        element(app, "profile.tab.tagged").tap()
+        XCTAssertTrue(app.staticTexts["seems-human"].waitForExistence(timeout: 10))
+
         element(app, "profile.signOut").tap()
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
     }

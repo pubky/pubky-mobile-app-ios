@@ -1,0 +1,187 @@
+import Foundation
+import Observation
+
+/// Profile sections, in the web's `PROFILE_ROUTES` order.
+enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
+    case posts
+    case replies
+    case followers
+    case following
+    case friends
+    case tagged
+    case collections
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .posts: return "Posts"
+        case .replies: return "Replies"
+        case .followers: return "Followers"
+        case .following: return "Following"
+        case .friends: return "Friends"
+        case .tagged: return "Tagged"
+        case .collections: return "Collections"
+        }
+    }
+
+    func count(in counts: NexusUserCounts) -> Int {
+        switch self {
+        case .posts: return counts.posts
+        case .replies: return counts.replies
+        case .followers: return counts.followers
+        case .following: return counts.following
+        case .friends: return counts.friends
+        case .tagged: return counts.uniqueTags
+        case .collections: return counts.collections
+        }
+    }
+
+    /// The user-stream source behind the list tabs; `nil` for post and tag tabs.
+    var userSource: UserStreamSource? {
+        switch self {
+        case .followers: return .followers
+        case .following: return .following
+        case .friends: return .friends
+        case .posts, .replies, .tagged, .collections: return nil
+        }
+    }
+}
+
+/// A paged list of users from `v0/stream/users` (followers, following, friends).
+@MainActor
+@Observable
+final class UserListModel {
+    private(set) var users: [NexusUser] = []
+    private(set) var phase: LoadPhase = .idle
+    private(set) var isLoadingMore = false
+    private(set) var reachedEnd = false
+
+    private let repository: NexusRepository
+    private let source: UserStreamSource
+    private let pubky: String
+    private let viewer: String
+
+    init(repository: NexusRepository, source: UserStreamSource, pubky: String, viewer: String) {
+        self.repository = repository
+        self.source = source
+        self.pubky = pubky
+        self.viewer = viewer
+    }
+
+    func onAppear() async {
+        guard case .idle = phase else { return }
+        await load(force: false)
+    }
+
+    func refresh() async { await load(force: true) }
+
+    private func load(force: Bool) async {
+        if !force {
+            switch await repository.cachedUsers(source, of: pubky) {
+            case .fresh(let cached):
+                users = cached
+                phase = .loaded
+                reachedEnd = cached.count < NexusPolicy.usersPerPage
+                return
+            case .stale(let cached):
+                users = cached
+                phase = .loaded
+            case .miss:
+                phase = .loading
+            }
+        }
+        do {
+            let page = try await repository.fetchUsers(source, of: pubky, viewer: viewer)
+            users = page
+            reachedEnd = page.count < NexusPolicy.usersPerPage
+            phase = .loaded
+        } catch {
+            if users.isEmpty { phase = .failed(error) } else { phase = .loaded }
+        }
+    }
+
+    func loadMoreIfNeeded(currentItem: NexusUser) async {
+        guard !isLoadingMore, !reachedEnd, case .loaded = phase, currentItem.details.id == users.last?.details.id else { return }
+        isLoadingMore = true
+        defer { isLoadingMore = false }
+        do {
+            let more = try await repository.fetchMoreUsers(source, of: pubky, viewer: viewer, skip: users.count)
+            let known = Set(users.map(\.details.id))
+            users.append(contentsOf: more.filter { !known.contains($0.details.id) })
+            if more.count < NexusPolicy.usersPerPage { reachedEnd = true }
+        } catch {
+            reachedEnd = true
+        }
+    }
+}
+
+/// Tagger details for the Tagged tab: the user view already carries the tags and tagger ids.
+@MainActor
+@Observable
+final class TaggersModel {
+    private(set) var taggers: [String: NexusUserDetails] = [:]
+
+    private let repository: NexusRepository
+    private let viewer: String
+    private var requested: Set<String> = []
+
+    init(repository: NexusRepository, viewer: String) {
+        self.repository = repository
+        self.viewer = viewer
+    }
+
+    func load(ids: [String]) async {
+        let pending = ids.filter { !requested.contains($0) }
+        guard !pending.isEmpty else { return }
+        requested.formUnion(pending)
+        guard let found = try? await repository.fetchUserDetails(pending, viewer: viewer) else { return }
+        taggers.merge(found) { _, new in new }
+    }
+}
+
+/// One user's profile screen: the header plus lazily created models per tab.
+@MainActor
+@Observable
+final class ProfileScreenModel {
+    let pubky: String
+    let isOwnProfile: Bool
+    let user: UserProfileModel
+    let taggers: TaggersModel
+    var tab: ProfileTab = .posts
+
+    private let repository: NexusRepository
+    private let viewer: String
+    private var feeds: [ProfileTab: HomeTimelineModel] = [:]
+    private var lists: [ProfileTab: UserListModel] = [:]
+
+    init(repository: NexusRepository, pubky: String, viewer: String) {
+        self.repository = repository
+        self.pubky = pubky
+        self.viewer = viewer
+        self.isOwnProfile = pubky == viewer
+        self.user = UserProfileModel(repository: repository, pubky: pubky, viewer: viewer)
+        self.taggers = TaggersModel(repository: repository, viewer: viewer)
+    }
+
+    func feed(for tab: ProfileTab) -> HomeTimelineModel {
+        if let existing = feeds[tab] { return existing }
+        var filter = FeedFilter.default
+        filter.author = pubky
+        switch tab {
+        case .replies: filter.authorReplies = true
+        case .collections: filter.kind = .collections
+        case .posts, .followers, .following, .friends, .tagged: break
+        }
+        let model = HomeTimelineModel(repository: repository, viewer: viewer, filter: filter)
+        feeds[tab] = model
+        return model
+    }
+
+    func list(for source: UserStreamSource, tab: ProfileTab) -> UserListModel {
+        if let existing = lists[tab] { return existing }
+        let model = UserListModel(repository: repository, source: source, pubky: pubky, viewer: viewer)
+        lists[tab] = model
+        return model
+    }
+}

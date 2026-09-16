@@ -242,8 +242,8 @@ enum NexusFixtures {
     static func userJSON(id: String, name: String, image: String? = nil) -> [String: Any] {
         [
             "details": ["name": name, "bio": "", "id": id, "links": [], "status": NSNull(), "image": (image as Any?) ?? NSNull(), "indexed_at": 1_757_000_000_000],
-            "counts": ["tagged": 0, "tags": 0, "unique_tags": 0, "posts": 1, "replies": 0, "collections": 0, "following": 1, "followers": 1, "friends": 1, "bookmarks": 0],
-            "tags": [],
+            "counts": ["tagged": 1, "tags": 0, "unique_tags": 1, "posts": 1, "replies": 0, "collections": 0, "following": 1, "followers": 1, "friends": 1, "bookmarks": 0],
+            "tags": [["label": "seems-human", "taggers": [author], "taggers_count": 1, "relationship": false]],
             "relationship": ["following": true, "followed_by": false],
         ]
     }
@@ -310,23 +310,13 @@ enum NexusFixtures {
                 return .http(status: 200, body: data(timelinePosts))
             }
             if path.hasSuffix("/v0/stream/users") {
-                return .http(status: 200, body: data([
-                    userJSON(id: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", name: "Metamick"),
-                    userJSON(id: author, name: "Fixture Author"),
-                ]))
-            }
-            if path.hasSuffix("/v0/tags/hot") {
-                return .http(status: 200, body: data([
-                    ["label": "bitcoin", "taggers_id": [author], "tagged_count": 16, "taggers_count": 4],
-                    ["label": "keys", "taggers_id": [author], "tagged_count": 176, "taggers_count": 40],
-                    ["label": "pubky", "taggers_id": [author], "tagged_count": 149, "taggers_count": 30],
-                ]))
-            }
-            if path.contains("/v0/user/"), !path.hasSuffix("/details") {
-                let pubky = path.split(separator: "/").last.map(String.init) ?? ""
-                return .http(status: 200, body: data(userJSON(id: pubky, name: pubky == author ? "Fixture Author" : "Satoshi")))
-            }
-            if path.hasSuffix("/v0/stream/users") {
+                if param("skip") != nil { return .http(status: 200, body: data([])) }
+                switch param("source") {
+                case "followers": return .http(status: 200, body: data([userJSON(id: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", name: "Metamick")]))
+                case "following": return .http(status: 200, body: data([userJSON(id: author, name: "Fixture Author")]))
+                case "friends": return .http(status: 200, body: data([]))
+                default: break
+                }
                 return .http(status: 200, body: data([
                     userJSON(id: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", name: "Metamick"),
                     userJSON(id: author, name: "Fixture Author"),
