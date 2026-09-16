@@ -1,9 +1,10 @@
 import Foundation
 
-/// Everything the root model needs, wired once at launch.
+/// Everything the root views need, wired once at launch.
 @MainActor
 struct AppDependencies {
     let model: AppSessionModel
+    let nexus: NexusRepository
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
@@ -13,7 +14,8 @@ struct AppDependencies {
             clock: clock,
             policy: .production
         )
-        let profile = ProfileService(configuration: .production, http: URLSessionHTTPClient())
+        let http = URLSessionHTTPClient()
+        let profile = ProfileService(configuration: .production, http: http)
         let model = AppSessionModel(
             auth: auth,
             profile: profile,
@@ -21,7 +23,12 @@ struct AppDependencies {
             backgroundActivity: UIApplicationBackgroundActivity(),
             clock: clock
         )
-        return AppDependencies(model: model)
+        let nexus = NexusRepository(
+            client: NexusClient(http: http),
+            endpoints: NexusEndpoints(configuration: .production),
+            cache: NexusCache()
+        )
+        return AppDependencies(model: model, nexus: nexus)
     }
 
     /// Production builds always use the live wiring. Debug builds honour `-uiFixture <name>`.

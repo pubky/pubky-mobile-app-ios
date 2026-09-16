@@ -58,9 +58,11 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   SDK/                      PubkySDKClient, LivePubkySDKClient, execution lanes, SDKResponseDecoder
   Auth/                     PubkyAuthService, x-callback URL builder, callback validation, deadline clock
   Session/                  SessionStore, KeychainSessionStore, InMemorySessionStore
+  Nexus/                    Nexus models, endpoints, client, TTL cache, local-first repository
   Profile/                  ProfileService (Nexus details + avatar URL)
-  Model/                    AppSessionModel state machine
-  Views/                    SwiftUI screens
+  Model/                    AppSessionModel state machine, HomeTimelineModel, PostDetailModel
+  DesignSystem/             Figma tokens: fonts, spacing, button styles
+  Views/                    SwiftUI screens (sign-in, home timeline, post detail, profile, states)
   Debug/                    #if DEBUG fakes and -uiFixture journeys
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys

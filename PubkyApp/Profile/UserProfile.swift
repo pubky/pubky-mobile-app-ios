@@ -1,8 +1,8 @@
 import Foundation
 
 /// `GET {nexus}/v0/user/{id}/details` response, mirroring the web app's `NexusUserDetails`.
-struct NexusUserDetails: Decodable, Equatable, Sendable {
-    struct Link: Decodable, Equatable, Sendable {
+struct NexusUserDetails: Codable, Equatable, Sendable {
+    struct Link: Codable, Equatable, Sendable {
         let title: String
         let url: String
     }

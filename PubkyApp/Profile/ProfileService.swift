@@ -2,64 +2,47 @@ import Foundation
 
 /// Reads the signed-in user's public profile from Nexus. Profile failures never touch the session.
 struct ProfileService: Sendable {
-    let configuration: AppConfiguration
-    let http: any HTTPClient
+    let endpoints: NexusEndpoints
+    let client: NexusClient
 
     init(configuration: AppConfiguration, http: any HTTPClient) {
-        self.configuration = configuration
-        self.http = http
+        endpoints = NexusEndpoints(configuration: configuration)
+        client = NexusClient(http: http)
     }
 
     func detailsURL(pubky: String) -> URL {
-        configuration.nexusURL
-            .appending(path: "v0/user")
-            .appending(component: pubky)
-            .appending(path: "details")
+        endpoints.userDetails(pubky)
     }
 
     /// `{cdn}/avatar/{pubky}?v={indexed_at}`, matching the web app's `filesApi.getAvatarUrl`.
     func avatarURL(pubky: String, indexedAt: Int64) -> URL {
-        var components = URLComponents(
-            url: configuration.cdnURL.appending(path: "avatar").appending(component: pubky),
-            resolvingAgainstBaseURL: false
-        )
-        components?.queryItems = [URLQueryItem(name: "v", value: String(indexedAt))]
-        return components?.url ?? configuration.cdnURL
+        endpoints.avatarURL(pubky: pubky, indexedAt: indexedAt)
     }
 
     func fetchProfile(pubky: String) async -> ProfileFetchOutcome {
-        var request = URLRequest(url: detailsURL(pubky: pubky))
-        request.httpMethod = "GET"
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.timeoutInterval = 20
-
-        let data: Data
-        let response: HTTPURLResponse
+        let details: NexusUserDetails
         do {
-            (data, response) = try await http.data(for: request)
+            details = try await client.get(NexusUserDetails.self, from: detailsURL(pubky: pubky))
         } catch {
-            return .failure(.network)
-        }
-
-        switch response.statusCode {
-        case 200:
-            break
-        case 404:
-            return .notFound
-        default:
-            return .failure(.badStatus(response.statusCode))
-        }
-
-        guard let details = try? JSONDecoder().decode(NexusUserDetails.self, from: data) else {
-            return .failure(.decoding)
+            switch error {
+            case .notFound: return .notFound
+            case .network: return .failure(.network)
+            case .badStatus(let status): return .failure(.badStatus(status))
+            case .decoding, .encoding: return .failure(.decoding)
+            }
         }
         guard details.id == pubky else { return .failure(.identityMismatch) }
+        return .found(UserProfile(details: details, endpoints: endpoints))
+    }
+}
 
+extension UserProfile {
+    init(details: NexusUserDetails, endpoints: NexusEndpoints) {
         let trimmedName = details.name.trimmingCharacters(in: .whitespacesAndNewlines)
-        return .found(UserProfile(
-            pubky: pubky,
+        self.init(
+            pubky: details.id,
             name: trimmedName.isEmpty ? nil : trimmedName,
-            avatarURL: details.image == nil ? nil : avatarURL(pubky: pubky, indexedAt: details.indexedAt)
-        ))
+            avatarURL: details.image == nil ? nil : endpoints.avatarURL(pubky: details.id, indexedAt: details.indexedAt)
+        )
     }
 }

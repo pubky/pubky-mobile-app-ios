@@ -16,15 +16,22 @@
 		26E2832AEACF83A01C7CBB84 /* AuthCallback.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED493667EF15C926739CC932 /* AuthCallback.swift */; };
 		282EF3A534AD1B02B80D7563 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FEE84F31FB8A1FDA59FD65B /* Session.swift */; };
 		2943FA4F38FFCDC734871F32 /* AppSessionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2F8E654E25E8A18203717A30 /* AppSessionModel.swift */; };
+		2B400BFCE9839AF5BE6219DC /* PostCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C264FDB97C834A296A00CC7 /* PostCardView.swift */; };
 		2E4E2E0C1A05A9FF3B1BC4FD /* PubkyApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15ED1E5168979AC1507C5E04 /* PubkyApp.swift */; };
 		2F09B0784259797D8BEDE8EC /* OFL.txt in Resources */ = {isa = PBXBuildFile; fileRef = 57E196F10B17B64E46032245 /* OFL.txt */; };
 		375D33A06FB158C9101B09D5 /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0FC84811D750A221EE7BB01 /* Theme.swift */; };
 		3D4C1991DEAC4FB41CCC29FF /* PubkyAuthServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3872B81FDB91714B3F2511DB /* PubkyAuthServiceTests.swift */; };
 		3E8C6671D67829A747EA7526 /* AppDependencies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AE805E289AC322098016390 /* AppDependencies.swift */; };
 		43E997247405DFC3A269BD72 /* XCallbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C289ED0F117E5D18C5E069 /* XCallbackTests.swift */; };
+		47F1C3E0C6970977AC07DEBB /* NexusCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 032CA13BC094DF04E654FF67 /* NexusCache.swift */; };
 		4C602F71B6AF979EA0190B44 /* StatusViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCC1A0EDD424F7E3E80F375 /* StatusViews.swift */; };
+		4F7E5C1260C634D537D8D311 /* HomeTimelineModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C16F57689C5E979FE5BE559 /* HomeTimelineModel.swift */; };
 		51A2978FBD45283403C5C5C3 /* AppSessionState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23B92A61F23ADB1296CB7F98 /* AppSessionState.swift */; };
 		52FE4AB3C82B0AAF4355B041 /* DesignSystemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D422F24E3311BFB53E1C9B90 /* DesignSystemTests.swift */; };
+		5499438B9FAE383BDBA25182 /* NexusModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C891A4F63FC6D4B64FAABE8 /* NexusModels.swift */; };
+		54FFD5584083D8C30287AE44 /* NexusEndpoints.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07126EC814EF73AB31D6ED62 /* NexusEndpoints.swift */; };
+		55F0451CD352C9D6A47E2728 /* RelativeTime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40AFC768A7E8F337700931F /* RelativeTime.swift */; };
+		5FADD6012AB6A1D4B46C5BEA /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 566ADEAE6D6FBBF1C3605693 /* MainView.swift */; };
 		66B048811EFF68F379729B05 /* PubkyCoreKit in Frameworks */ = {isa = PBXBuildFile; productRef = 31F416433F6DD7A22BBB7578 /* PubkyCoreKit */; };
 		6AF31A6864BF5A022944547E /* ProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9500A893D59ECEA152AFA6D8 /* ProfileView.swift */; };
 		6B620897FD692FB5C36F2782 /* HTTPClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B8F3E301158B85B8567DDD3 /* HTTPClient.swift */; };
@@ -33,27 +40,34 @@
 		80C738E2412CA976FED43A22 /* BlockingWorkers.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6F19AED216C337DDC31477 /* BlockingWorkers.swift */; };
 		81E5DB3AC16C07652ED121FF /* BackgroundActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDAA5AB9B5F3A1FAD84356D0 /* BackgroundActivity.swift */; };
 		83F9551997D3FF818F6F632A /* InterTight-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3FEAE7264C6AE18BE8DB0D41 /* InterTight-Regular.ttf */; };
+		8406CAA195440C986BE39177 /* NexusRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E9EB19E37D98E99FBD77E4 /* NexusRepository.swift */; };
 		861DFC79E1196BD111825DD1 /* ProfileServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 380630DF3521D48E89AD91E4 /* ProfileServiceTests.swift */; };
 		88F990C8E364076359F20AE3 /* Fakes.swift in Sources */ = {isa = PBXBuildFile; fileRef = F887CF2A8C13C6C101ED25EB /* Fakes.swift */; };
 		9E14B28595C750F90C0B49F8 /* LivePubkySDKClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68BFAABCBC7C3ADB02E2CED2 /* LivePubkySDKClient.swift */; };
 		9FAB55C0E8ACC3F76253DE25 /* SDKResponseDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3786A39A2CCB2B0B770F609 /* SDKResponseDecoder.swift */; };
 		A0B81AC030063C0872154253 /* URLOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E7B03203F9432E10879133F /* URLOpener.swift */; };
+		AA9BC81609CF63D1F06F7531 /* NexusLayerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = ACB82F342D84F1958CF2F42A /* NexusLayerTests.swift */; };
 		AB86F57EA052D8D8AF32F472 /* SessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D9E4296D07E3DBFEAC3AF09 /* SessionStore.swift */; };
 		B0EF835CA02412F6D0D3D7AA /* UserProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D901FA918F3FC5782BF256A /* UserProfile.swift */; };
 		B2C698FAF298092D8A6346AD /* AuthPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A726A5795F7DEF347959B40 /* AuthPolicy.swift */; };
+		B56BD8584C7A93A757F19F17 /* PostDetailModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A4D3102098049ABC9D93C3 /* PostDetailModel.swift */; };
 		B9E347C024C98636A1F1CE9C /* PubkySDKClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F6EE055FDCB48197F383E8D /* PubkySDKClient.swift */; };
 		BAAC4C29040D86AF47114329 /* DeadlineClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84B19E9FE71FFFD7078F16FE /* DeadlineClock.swift */; };
 		BE01DA2AD01E70833D73B800 /* ProfileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F90820E6D9EB6A3025DC843 /* ProfileService.swift */; };
 		BEE9530D8EE7FD158043A881 /* XCallbackURLBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4C722F794970DAC6B21230D /* XCallbackURLBuilder.swift */; };
+		C36B47DAD664B71E8DF64DDC /* HomeTimelineView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67907AA2F43AE23C702B2357 /* HomeTimelineView.swift */; };
+		C624A5B39AF07CC9A41DA50A /* NexusClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63020A6673950A686E719A45 /* NexusClient.swift */; };
 		CA38C9CAE9A1009E42FC0273 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99E4AF4FE2B83EF35053AEFD /* RootView.swift */; };
 		D325BC4A157FBE8C5ED775FB /* AuthAttempt.swift in Sources */ = {isa = PBXBuildFile; fileRef = 71C9D13B153F965C9518CD87 /* AuthAttempt.swift */; };
 		DB19FFD38D6417E89404C829 /* PubkyButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4156C42C28BE797E958BBC88 /* PubkyButtonStyle.swift */; };
 		DC07FF81FA9F003024835596 /* SessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84BDBBDAA8B02D4455EFBA3C /* SessionStoreTests.swift */; };
 		DD0DE31B111A86CB9C520D76 /* DebugFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8C3C58F8BC953E5E628AF09 /* DebugFixture.swift */; };
 		DDD525BAB57921D256EE6B4B /* InterTight-Light.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FE12406E80EC6C4FC4443348 /* InterTight-Light.ttf */; };
+		DFA5B23EA3D299690FB1F798 /* AvatarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D11851475CBC1C88CBDBB59C /* AvatarView.swift */; };
 		E36DFBA44D836B3CB774F847 /* AppConfiguration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47580D58E1F0ABA010C54B47 /* AppConfiguration.swift */; };
 		E5C04C1D8CF1A11983F39297 /* InMemorySessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F54BBC8E7699B9B6890C031 /* InMemorySessionStore.swift */; };
 		E8AFD8B1736AF20DB1017D6A /* WaitingForRingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80E7B6569DD65F7B107978E /* WaitingForRingView.swift */; };
+		EAC28716A991549519B8524E /* PostDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6358C5EDCD9B765936518C0 /* PostDetailView.swift */; };
 		EBD5A2F2089609C7B08AB57C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F37E365E52042C0E6D3955FE /* Assets.xcassets */; };
 		ED2C917CE9B6A718EC720343 /* InterTight-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D413CADA9DA510CA25AC3D75 /* InterTight-Medium.ttf */; };
 		F9D2616ABC15407404219CB3 /* PubkyCoreKitContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 62905DBCA73E178E7B4C0E18 /* PubkyCoreKitContractTests.swift */; };
@@ -78,26 +92,36 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
+		032CA13BC094DF04E654FF67 /* NexusCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusCache.swift; sourceTree = "<group>"; };
 		040C81CC174F5C4808BF91A3 /* AppSessionModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionModelTests.swift; sourceTree = "<group>"; };
+		07126EC814EF73AB31D6ED62 /* NexusEndpoints.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusEndpoints.swift; sourceTree = "<group>"; };
 		0C407C41925B7BBD45504027 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
 		0D901FA918F3FC5782BF256A /* UserProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfile.swift; sourceTree = "<group>"; };
 		100BA7D07F2EB54D4008A72F /* SignInJourneyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInJourneyUITests.swift; sourceTree = "<group>"; };
 		15ED1E5168979AC1507C5E04 /* PubkyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubkyApp.swift; sourceTree = "<group>"; };
+		1C16F57689C5E979FE5BE559 /* HomeTimelineModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeTimelineModel.swift; sourceTree = "<group>"; };
+		21E9EB19E37D98E99FBD77E4 /* NexusRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusRepository.swift; sourceTree = "<group>"; };
 		23B92A61F23ADB1296CB7F98 /* AppSessionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionState.swift; sourceTree = "<group>"; };
 		2DCC1A0EDD424F7E3E80F375 /* StatusViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusViews.swift; sourceTree = "<group>"; };
 		2F8E654E25E8A18203717A30 /* AppSessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionModel.swift; sourceTree = "<group>"; };
+		30A4D3102098049ABC9D93C3 /* PostDetailModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostDetailModel.swift; sourceTree = "<group>"; };
 		380630DF3521D48E89AD91E4 /* ProfileServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileServiceTests.swift; sourceTree = "<group>"; };
 		3872B81FDB91714B3F2511DB /* PubkyAuthServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubkyAuthServiceTests.swift; sourceTree = "<group>"; };
 		3AE805E289AC322098016390 /* AppDependencies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDependencies.swift; sourceTree = "<group>"; };
+		3C264FDB97C834A296A00CC7 /* PostCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostCardView.swift; sourceTree = "<group>"; };
+		3C891A4F63FC6D4B64FAABE8 /* NexusModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusModels.swift; sourceTree = "<group>"; };
 		3FEAE7264C6AE18BE8DB0D41 /* InterTight-Regular.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "InterTight-Regular.ttf"; sourceTree = "<group>"; };
 		4156C42C28BE797E958BBC88 /* PubkyButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubkyButtonStyle.swift; sourceTree = "<group>"; };
 		47580D58E1F0ABA010C54B47 /* AppConfiguration.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppConfiguration.swift; sourceTree = "<group>"; };
 		4A726A5795F7DEF347959B40 /* AuthPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthPolicy.swift; sourceTree = "<group>"; };
 		4F90820E6D9EB6A3025DC843 /* ProfileService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileService.swift; sourceTree = "<group>"; };
 		4FEE84F31FB8A1FDA59FD65B /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
+		566ADEAE6D6FBBF1C3605693 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
 		57E196F10B17B64E46032245 /* OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL.txt; sourceTree = "<group>"; };
 		62905DBCA73E178E7B4C0E18 /* PubkyCoreKitContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubkyCoreKitContractTests.swift; sourceTree = "<group>"; };
+		63020A6673950A686E719A45 /* NexusClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusClient.swift; sourceTree = "<group>"; };
 		643E8CC82FD8ED7B3E444FD3 /* KeychainSessionStoreTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainSessionStoreTests.swift; sourceTree = "<group>"; };
+		67907AA2F43AE23C702B2357 /* HomeTimelineView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeTimelineView.swift; sourceTree = "<group>"; };
 		684FF2507B71B68F3D02CD73 /* PubkyAppTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PubkyAppTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		68BFAABCBC7C3ADB02E2CED2 /* LivePubkySDKClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePubkySDKClient.swift; sourceTree = "<group>"; };
 		6B8F3E301158B85B8567DDD3 /* HTTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPClient.swift; sourceTree = "<group>"; };
@@ -114,7 +138,9 @@
 		9B92EFEC2AD48D413639AA62 /* PubkyAuthService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubkyAuthService.swift; sourceTree = "<group>"; };
 		9E7B03203F9432E10879133F /* URLOpener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = URLOpener.swift; sourceTree = "<group>"; };
 		A3786A39A2CCB2B0B770F609 /* SDKResponseDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDKResponseDecoder.swift; sourceTree = "<group>"; };
+		A40AFC768A7E8F337700931F /* RelativeTime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RelativeTime.swift; sourceTree = "<group>"; };
 		A7B83087F3756CF88AFDF27E /* Shared.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Shared.xcconfig; sourceTree = "<group>"; };
+		ACB82F342D84F1958CF2F42A /* NexusLayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusLayerTests.swift; sourceTree = "<group>"; };
 		AFE49DE69D37033D27B48FE4 /* PubkyCoreKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PubkyCoreKit; path = Packages/PubkyCoreKit; sourceTree = SOURCE_ROOT; };
 		B0FC84811D750A221EE7BB01 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		B7C289ED0F117E5D18C5E069 /* XCallbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XCallbackTests.swift; sourceTree = "<group>"; };
@@ -124,10 +150,12 @@
 		C4C722F794970DAC6B21230D /* XCallbackURLBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XCallbackURLBuilder.swift; sourceTree = "<group>"; };
 		CA05DC1631AC75E1389E2AF2 /* InterTight-Bold.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "InterTight-Bold.ttf"; sourceTree = "<group>"; };
 		CC6F19AED216C337DDC31477 /* BlockingWorkers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BlockingWorkers.swift; sourceTree = "<group>"; };
+		D11851475CBC1C88CBDBB59C /* AvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarView.swift; sourceTree = "<group>"; };
 		D413CADA9DA510CA25AC3D75 /* InterTight-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "InterTight-Medium.ttf"; sourceTree = "<group>"; };
 		D422F24E3311BFB53E1C9B90 /* DesignSystemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystemTests.swift; sourceTree = "<group>"; };
 		D588C5A6E14ABC95CB659D9F /* SDKResponseDecoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDKResponseDecoderTests.swift; sourceTree = "<group>"; };
 		DA67A4197A52BB920A23E205 /* PubkyAppUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PubkyAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E6358C5EDCD9B765936518C0 /* PostDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostDetailView.swift; sourceTree = "<group>"; };
 		E8C3C58F8BC953E5E628AF09 /* DebugFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DebugFixture.swift; sourceTree = "<group>"; };
 		ED493667EF15C926739CC932 /* AuthCallback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthCallback.swift; sourceTree = "<group>"; };
 		F37E365E52042C0E6D3955FE /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -193,7 +221,11 @@
 		361FECFEBC5AAD75CF95275E /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				BBBC58202211078ED264F36D /* Components */,
 				BEF95E4AFF7920D2D5E4D4B2 /* AccessibilityID.swift */,
+				67907AA2F43AE23C702B2357 /* HomeTimelineView.swift */,
+				566ADEAE6D6FBBF1C3605693 /* MainView.swift */,
+				E6358C5EDCD9B765936518C0 /* PostDetailView.swift */,
 				9500A893D59ECEA152AFA6D8 /* ProfileView.swift */,
 				99E4AF4FE2B83EF35053AEFD /* RootView.swift */,
 				0C407C41925B7BBD45504027 /* SignInView.swift */,
@@ -268,9 +300,21 @@
 				2F8E654E25E8A18203717A30 /* AppSessionModel.swift */,
 				23B92A61F23ADB1296CB7F98 /* AppSessionState.swift */,
 				BDAA5AB9B5F3A1FAD84356D0 /* BackgroundActivity.swift */,
+				1C16F57689C5E979FE5BE559 /* HomeTimelineModel.swift */,
+				30A4D3102098049ABC9D93C3 /* PostDetailModel.swift */,
 				9E7B03203F9432E10879133F /* URLOpener.swift */,
 			);
 			path = Model;
+			sourceTree = "<group>";
+		};
+		BBBC58202211078ED264F36D /* Components */ = {
+			isa = PBXGroup;
+			children = (
+				D11851475CBC1C88CBDBB59C /* AvatarView.swift */,
+				3C264FDB97C834A296A00CC7 /* PostCardView.swift */,
+				A40AFC768A7E8F337700931F /* RelativeTime.swift */,
+			);
+			path = Components;
 			sourceTree = "<group>";
 		};
 		BE1649D2D5B43699832F6C02 /* PubkyApp */ = {
@@ -282,6 +326,7 @@
 				FE392A63DEA9E660FB200905 /* Debug */,
 				E74885EA58480F16ECE8508F /* DesignSystem */,
 				BA39982C8B90DDCA255D7D6D /* Model */,
+				FBBAEB8FB21370E35350A2C5 /* Nexus */,
 				C982A0C6EA02B5C056A4D451 /* Profile */,
 				CF41CC76936AB0BEA4CFAD81 /* Resources */,
 				46BD11F113D5994ECE3DBE65 /* SDK */,
@@ -327,12 +372,25 @@
 			path = DesignSystem;
 			sourceTree = "<group>";
 		};
+		FBBAEB8FB21370E35350A2C5 /* Nexus */ = {
+			isa = PBXGroup;
+			children = (
+				032CA13BC094DF04E654FF67 /* NexusCache.swift */,
+				63020A6673950A686E719A45 /* NexusClient.swift */,
+				07126EC814EF73AB31D6ED62 /* NexusEndpoints.swift */,
+				3C891A4F63FC6D4B64FAABE8 /* NexusModels.swift */,
+				21E9EB19E37D98E99FBD77E4 /* NexusRepository.swift */,
+			);
+			path = Nexus;
+			sourceTree = "<group>";
+		};
 		FC2AE4FFEF2ADCC5350D56A2 /* PubkyAppTests */ = {
 			isa = PBXGroup;
 			children = (
 				040C81CC174F5C4808BF91A3 /* AppSessionModelTests.swift */,
 				D422F24E3311BFB53E1C9B90 /* DesignSystemTests.swift */,
 				643E8CC82FD8ED7B3E444FD3 /* KeychainSessionStoreTests.swift */,
+				ACB82F342D84F1958CF2F42A /* NexusLayerTests.swift */,
 				380630DF3521D48E89AD91E4 /* ProfileServiceTests.swift */,
 				3872B81FDB91714B3F2511DB /* PubkyAuthServiceTests.swift */,
 				62905DBCA73E178E7B4C0E18 /* PubkyCoreKitContractTests.swift */,
@@ -485,21 +543,34 @@
 				D325BC4A157FBE8C5ED775FB /* AuthAttempt.swift in Sources */,
 				26E2832AEACF83A01C7CBB84 /* AuthCallback.swift in Sources */,
 				B2C698FAF298092D8A6346AD /* AuthPolicy.swift in Sources */,
+				DFA5B23EA3D299690FB1F798 /* AvatarView.swift in Sources */,
 				81E5DB3AC16C07652ED121FF /* BackgroundActivity.swift in Sources */,
 				80C738E2412CA976FED43A22 /* BlockingWorkers.swift in Sources */,
 				BAAC4C29040D86AF47114329 /* DeadlineClock.swift in Sources */,
 				DD0DE31B111A86CB9C520D76 /* DebugFixture.swift in Sources */,
 				88F990C8E364076359F20AE3 /* Fakes.swift in Sources */,
 				6B620897FD692FB5C36F2782 /* HTTPClient.swift in Sources */,
+				4F7E5C1260C634D537D8D311 /* HomeTimelineModel.swift in Sources */,
+				C36B47DAD664B71E8DF64DDC /* HomeTimelineView.swift in Sources */,
 				E5C04C1D8CF1A11983F39297 /* InMemorySessionStore.swift in Sources */,
 				15832262D6798444E0FC94FC /* KeychainSessionStore.swift in Sources */,
 				9E14B28595C750F90C0B49F8 /* LivePubkySDKClient.swift in Sources */,
+				5FADD6012AB6A1D4B46C5BEA /* MainView.swift in Sources */,
+				47F1C3E0C6970977AC07DEBB /* NexusCache.swift in Sources */,
+				C624A5B39AF07CC9A41DA50A /* NexusClient.swift in Sources */,
+				54FFD5584083D8C30287AE44 /* NexusEndpoints.swift in Sources */,
+				5499438B9FAE383BDBA25182 /* NexusModels.swift in Sources */,
+				8406CAA195440C986BE39177 /* NexusRepository.swift in Sources */,
+				2B400BFCE9839AF5BE6219DC /* PostCardView.swift in Sources */,
+				B56BD8584C7A93A757F19F17 /* PostDetailModel.swift in Sources */,
+				EAC28716A991549519B8524E /* PostDetailView.swift in Sources */,
 				BE01DA2AD01E70833D73B800 /* ProfileService.swift in Sources */,
 				6AF31A6864BF5A022944547E /* ProfileView.swift in Sources */,
 				2E4E2E0C1A05A9FF3B1BC4FD /* PubkyApp.swift in Sources */,
 				7520BB2DB6331F0538797B7D /* PubkyAuthService.swift in Sources */,
 				DB19FFD38D6417E89404C829 /* PubkyButtonStyle.swift in Sources */,
 				B9E347C024C98636A1F1CE9C /* PubkySDKClient.swift in Sources */,
+				55F0451CD352C9D6A47E2728 /* RelativeTime.swift in Sources */,
 				CA38C9CAE9A1009E42FC0273 /* RootView.swift in Sources */,
 				9FAB55C0E8ACC3F76253DE25 /* SDKResponseDecoder.swift in Sources */,
 				282EF3A534AD1B02B80D7563 /* Session.swift in Sources */,
@@ -529,6 +600,7 @@
 				79097E6B534A1DAB64EBE2F8 /* AppSessionModelTests.swift in Sources */,
 				52FE4AB3C82B0AAF4355B041 /* DesignSystemTests.swift in Sources */,
 				FE4668EBA520CAA50772FC51 /* KeychainSessionStoreTests.swift in Sources */,
+				AA9BC81609CF63D1F06F7531 /* NexusLayerTests.swift in Sources */,
 				861DFC79E1196BD111825DD1 /* ProfileServiceTests.swift in Sources */,
 				3D4C1991DEAC4FB41CCC29FF /* PubkyAuthServiceTests.swift in Sources */,
 				F9D2616ABC15407404219CB3 /* PubkyCoreKitContractTests.swift in Sources */,

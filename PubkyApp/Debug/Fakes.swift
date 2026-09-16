@@ -199,6 +199,118 @@ final class FakeHTTPClient: HTTPClient {
     }
 }
 
+/// Canned Nexus payloads and a path-based responder for fixtures and tests.
+enum NexusFixtures {
+    static let author = "ihgjy51fdnaingcp8rum1omfzd6p8bhm7usune41grd97dho5cwy"
+    static let fileURI = "pubky://\(author)/pub/pubky.app/files/0035Q2WK2N3QG"
+
+    static func postJSON(
+        id: String,
+        author: String = author,
+        content: String,
+        indexedAt: Int64,
+        kind: String = "short",
+        attachments: [String] = [],
+        replies: Int = 0,
+        tags: [(String, Int)] = [],
+        replied: String? = nil
+    ) -> [String: Any] {
+        [
+            "details": [
+                "id": id, "content": content, "indexed_at": indexedAt, "author": author, "kind": kind,
+                "uri": "pubky://\(author)/pub/pubky.app/posts/\(id)", "attachments": attachments,
+            ],
+            "counts": ["tags": tags.count, "unique_tags": tags.count, "replies": replies, "reposts": 0],
+            "tags": tags.map { ["label": $0.0, "taggers": [SDKFixtures.pubky], "taggers_count": $0.1, "relationship": false] },
+            "relationships": ["replied": (replied as Any?) ?? NSNull(), "reposted": NSNull(), "mentioned": []],
+            "bookmark": NSNull(),
+        ]
+    }
+
+    static func userJSON(id: String, name: String, image: String? = nil) -> [String: Any] {
+        [
+            "details": ["name": name, "bio": "", "id": id, "links": [], "status": NSNull(), "image": (image as Any?) ?? NSNull(), "indexed_at": 1_757_000_000_000],
+            "counts": ["tagged": 0, "tags": 0, "unique_tags": 0, "posts": 1, "replies": 0, "collections": 0, "following": 1, "followers": 1, "friends": 1, "bookmarks": 0],
+            "tags": [],
+            "relationship": ["following": true, "followed_by": false],
+        ]
+    }
+
+    static func fileJSON(uri: String = fileURI, owner: String = author, id: String = "0035Q2WK2N3QG", urlsAsString: Bool = true) -> [String: Any] {
+        let urls: [String: String] = ["main": "\(owner)/\(id)/main", "feed": "\(owner)/\(id)/feed", "small": "\(owner)/\(id)/small"]
+        let urlsValue: Any
+        if urlsAsString {
+            urlsValue = String(decoding: try! JSONSerialization.data(withJSONObject: urls), as: UTF8.self)
+        } else {
+            urlsValue = urls
+        }
+        return [
+            "id": id, "uri": uri, "owner_id": owner, "indexed_at": 1_789_504_888_072, "created_at": 1_789_504_886_490_000,
+            "src": "pubky://\(owner)/pub/pubky.app/blobs/8DRN1DN5GFVPVKDPFR2GA0744R", "name": "photo.png",
+            "size": 563_263, "content_type": "image/png", "urls": urlsValue, "metadata": NSNull(),
+        ]
+    }
+
+    static func data(_ object: Any) -> Data {
+        try! JSONSerialization.data(withJSONObject: object)
+    }
+
+    /// Timeline of three posts (one with an image, one reply-tagged) by two authors.
+    static var timelinePosts: [[String: Any]] {
+        [
+        postJSON(id: "0035Q4D3H1SF0", content: "Hello from the fixture feed.", indexedAt: 1_789_530_927_344, replies: 2, tags: [("pubky", 3)]),
+        postJSON(id: "0035Q2WK2N3QG", content: "A picture is worth a thousand words.", indexedAt: 1_789_504_888_072, kind: "image", attachments: [fileURI]),
+        postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "Second author checking in.", indexedAt: 1_789_400_000_000),
+        ]
+    }
+
+    static var replyPosts: [[String: Any]] {
+        [
+        postJSON(id: "0035Q4E00R3P0", author: SDKFixtures.pubky, content: "First reply.", indexedAt: 1_789_531_000_000, replied: "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"),
+        postJSON(id: "0035Q4E00R3P1", author: SDKFixtures.pubky, content: "Second reply.", indexedAt: 1_789_531_100_000, replied: "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"),
+        ]
+    }
+
+    /// Responds to the Nexus routes the read side uses; anything else is a 404.
+    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON()) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
+        { request in
+            guard let url = request.url else { return .http(status: 404, body: Data()) }
+            let path = url.path
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            func param(_ name: String) -> String? { query.first { $0.name == name }?.value }
+
+            if path.hasSuffix("/details") {
+                return .http(status: 200, body: profileDetails)
+            }
+            if path.hasSuffix("/v0/bootstrap/\(SDKFixtures.pubky)") {
+                return .http(status: 404, body: Data())
+            }
+            if path.hasSuffix("/v0/stream/posts") {
+                if param("source") == "post_replies" { return .http(status: 200, body: data(replyPosts)) }
+                if param("end") != nil { return .http(status: 200, body: data([])) }
+                return .http(status: 200, body: data(timelinePosts))
+            }
+            if path.hasSuffix("/v0/stream/users/by_ids") {
+                return .http(status: 200, body: data([
+                    userJSON(id: author, name: "Fixture Author"),
+                    userJSON(id: SDKFixtures.pubky, name: "Satoshi"),
+                ]))
+            }
+            if path.hasSuffix("/v0/files/by_ids") {
+                return .http(status: 200, body: data([fileJSON()]))
+            }
+            if path.contains("/v0/post/") {
+                let parts = path.split(separator: "/")
+                if let id = parts.last, let post = (timelinePosts + replyPosts).first(where: { ($0["details"] as? [String: Any])?["id"] as? String == String(id) }) {
+                    return .http(status: 200, body: data(post))
+                }
+                return .http(status: 404, body: Data())
+            }
+            return .http(status: 404, body: Data())
+        }
+    }
+}
+
 /// `URLOpener` that records opens and optionally simulates Ring by calling back with a URL.
 @MainActor
 final class FakeURLOpener: URLOpener {

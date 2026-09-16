@@ -54,20 +54,32 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertFalse(element(app, "signIn.button").exists)
     }
 
-    func testAuthenticatedJourneyThroughFakeRing() {
+    func testAuthenticatedJourneyThroughFakeRingLandsOnHome() {
         let app = launch("authenticated")
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
         element(app, "signIn.button").tap()
-        XCTAssertTrue(element(app, "screen.profile").waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Satoshi"].waitForExistence(timeout: 10))
-        XCTAssertTrue(element(app, "profile.pubky").exists)
+        XCTAssertTrue(element(app, "screen.home").waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Hello from the fixture feed."].waitForExistence(timeout: 10))
     }
 
-    func testRestoredSessionShowsProfileAndSignOut() {
+    func testRestoredSessionShowsHomeThenProfileAndSignOut() {
         let app = launch("restored")
-        XCTAssertTrue(element(app, "screen.profile").waitForExistence(timeout: 15))
+        XCTAssertTrue(element(app, "screen.home").waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 10))
+
+        element(app, "home.profile").tap()
+        XCTAssertTrue(element(app, "screen.profile").waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Satoshi"].waitForExistence(timeout: 10))
         element(app, "profile.signOut").tap()
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
+    }
+
+    func testPostDetailShowsReplies() {
+        let app = launch("restored")
+        XCTAssertTrue(app.staticTexts["Hello from the fixture feed."].waitForExistence(timeout: 15))
+        app.staticTexts["Hello from the fixture feed."].tap()
+        XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["First reply."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Second reply."].exists)
     }
 }

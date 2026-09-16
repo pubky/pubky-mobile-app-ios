@@ -1,0 +1,259 @@
+import Foundation
+
+// Nexus API response types, mirroring the web app's `src/core/services/nexus/nexus.types.ts`.
+// Keys are spelled out explicitly so the wire format is visible at a glance and independent of a
+// decoder strategy. `NexusUserDetails` lives in `Profile/UserProfile.swift`.
+
+/// Epoch milliseconds, as Nexus reports `indexed_at`.
+typealias NexusTimestamp = Int64
+
+// MARK: Posts
+
+struct NexusPostDetails: Codable, Equatable, Sendable {
+    let id: String
+    let content: String
+    let indexedAt: NexusTimestamp
+    let author: String
+    /// Post kind as a string (`short`, `long`, `image`, `video`, `link`, `file`, `collection`).
+    let kind: String
+    let uri: String
+    /// `pubky://` file URIs; `nil` or empty when the post has no attachments.
+    let attachments: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, content, author, kind, uri, attachments
+        case indexedAt = "indexed_at"
+    }
+
+    /// `author:postId`, the composite id the web app uses everywhere.
+    var compositeID: String { "\(author):\(id)" }
+}
+
+struct NexusPostCounts: Codable, Equatable, Sendable {
+    let tags: Int
+    let uniqueTags: Int
+    let replies: Int
+    let reposts: Int
+
+    enum CodingKeys: String, CodingKey {
+        case tags, replies, reposts
+        case uniqueTags = "unique_tags"
+    }
+}
+
+struct NexusTag: Codable, Equatable, Sendable {
+    let label: String
+    let taggers: [String]
+    let taggersCount: Int
+    /// Whether the viewer has a relationship with any tagger.
+    let relationship: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case label, taggers, relationship
+        case taggersCount = "taggers_count"
+    }
+}
+
+struct NexusPostRelationships: Codable, Equatable, Sendable {
+    /// URI of the post this one replies to.
+    let replied: String?
+    /// URI of the post this one reposts.
+    let reposted: String?
+    let mentioned: [String]
+}
+
+struct NexusBookmark: Codable, Equatable, Sendable {
+    let id: String
+    let indexedAt: NexusTimestamp
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case indexedAt = "indexed_at"
+    }
+}
+
+struct NexusPost: Codable, Equatable, Sendable {
+    let details: NexusPostDetails
+    let counts: NexusPostCounts
+    let tags: [NexusTag]
+    let relationships: NexusPostRelationships
+    let bookmark: NexusBookmark?
+}
+
+// MARK: Users
+
+struct NexusUserCounts: Codable, Equatable, Sendable {
+    let tagged: Int
+    let tags: Int
+    let uniqueTags: Int
+    let posts: Int
+    let replies: Int
+    let collections: Int
+    let following: Int
+    let followers: Int
+    let friends: Int
+    let bookmarks: Int
+
+    enum CodingKeys: String, CodingKey {
+        case tagged, tags, posts, replies, collections, following, followers, friends, bookmarks
+        case uniqueTags = "unique_tags"
+    }
+}
+
+struct NexusUserRelationship: Codable, Equatable, Sendable {
+    let following: Bool
+    let followedBy: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case following
+        case followedBy = "followed_by"
+    }
+}
+
+struct NexusUser: Codable, Equatable, Sendable {
+    let details: NexusUserDetails
+    let counts: NexusUserCounts
+    let tags: [NexusTag]
+    let relationship: NexusUserRelationship
+    /// `new`, `networked`, `established`, or `nil`/absent when Nexus has no ranking.
+    let socialGraphStatus: String?
+
+    enum CodingKeys: String, CodingKey {
+        case details, counts, tags, relationship
+        case socialGraphStatus = "social_graph_status"
+    }
+}
+
+// MARK: Files
+
+/// CDN variants. Nexus returns these as paths relative to `{cdn}/files/`, and (on current
+/// builds) as a JSON-encoded string rather than an object; both encodings are accepted.
+struct NexusFileURLs: Codable, Equatable, Sendable {
+    let feed: String
+    let main: String
+    let small: String
+}
+
+struct NexusFileDetails: Codable, Equatable, Sendable {
+    let id: String
+    let name: String
+    let src: String
+    /// MIME type, e.g. `image/png`.
+    let contentType: String
+    let size: Int64
+    let createdAt: Int64
+    let indexedAt: NexusTimestamp
+    let ownerID: String
+    let uri: String
+    let urls: NexusFileURLs
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, src, size, uri, urls
+        case contentType = "content_type"
+        case createdAt = "created_at"
+        case indexedAt = "indexed_at"
+        case ownerID = "owner_id"
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        src = try container.decode(String.self, forKey: .src)
+        contentType = try container.decode(String.self, forKey: .contentType)
+        size = try container.decode(Int64.self, forKey: .size)
+        createdAt = try container.decode(Int64.self, forKey: .createdAt)
+        indexedAt = try container.decode(NexusTimestamp.self, forKey: .indexedAt)
+        ownerID = try container.decode(String.self, forKey: .ownerID)
+        uri = try container.decode(String.self, forKey: .uri)
+        if let object = try? container.decode(NexusFileURLs.self, forKey: .urls) {
+            urls = object
+        } else {
+            let encoded = try container.decode(String.self, forKey: .urls)
+            urls = try JSONDecoder().decode(NexusFileURLs.self, from: Data(encoded.utf8))
+        }
+    }
+
+    init(id: String, name: String, src: String, contentType: String, size: Int64, createdAt: Int64, indexedAt: NexusTimestamp, ownerID: String, uri: String, urls: NexusFileURLs) {
+        self.id = id
+        self.name = name
+        self.src = src
+        self.contentType = contentType
+        self.size = size
+        self.createdAt = createdAt
+        self.indexedAt = indexedAt
+        self.ownerID = ownerID
+        self.uri = uri
+        self.urls = urls
+    }
+
+    var isImage: Bool { contentType.hasPrefix("image/") }
+}
+
+// MARK: Bootstrap
+
+struct NexusHotTag: Codable, Equatable, Sendable {
+    let label: String
+    let taggersID: [String]
+    let taggedCount: Int
+    let taggersCount: Int
+
+    enum CodingKeys: String, CodingKey {
+        case label
+        case taggersID = "taggers_id"
+        case taggedCount = "tagged_count"
+        case taggersCount = "taggers_count"
+    }
+}
+
+struct NexusBootstrapList: Codable, Equatable, Sendable {
+    /// Composite post ids for the user's home stream.
+    let stream: [String]
+    let influencers: [String]
+    let recommended: [String]
+    let hotTags: [NexusHotTag]
+
+    enum CodingKeys: String, CodingKey {
+        case stream, influencers, recommended
+        case hotTags = "hot_tags"
+    }
+}
+
+struct NexusBootstrap: Decodable, Equatable, Sendable {
+    let users: [NexusUser]
+    let posts: [NexusPost]
+    let files: [NexusFileDetails]
+    let ids: NexusBootstrapList
+    /// Whether Nexus has indexed this user yet.
+    let indexed: Bool
+}
+
+// MARK: Request bodies
+
+struct NexusPostsByIDsBody: Encodable, Sendable {
+    let postIDs: [String]
+    let viewerID: String?
+    let includeAttachmentMetadata: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case postIDs = "post_ids"
+        case viewerID = "viewer_id"
+        case includeAttachmentMetadata = "include_attachment_metadata"
+    }
+}
+
+struct NexusUsersByIDsBody: Encodable, Sendable {
+    let userIDs: [String]
+    let viewerID: String?
+    let depth: Int
+
+    enum CodingKeys: String, CodingKey {
+        case userIDs = "user_ids"
+        case viewerID = "viewer_id"
+        case depth
+    }
+}
+
+struct NexusFilesByIDsBody: Encodable, Sendable {
+    let uris: [String]
+}

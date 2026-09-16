@@ -20,6 +20,16 @@ enum AccessibilityID {
     static let unsupportedSessionScreen = "screen.unsupportedSession"
     static let unsupportedSignOutButton = "unsupportedSession.signOut"
 
+    static let homeScreen = "screen.home"
+    static let homeReachPicker = "home.reach"
+    static let homeProfileButton = "home.profile"
+    static let homeList = "home.list"
+    static let homeRetryButton = "home.retry"
+    static let postCard = "post.card"
+    static let postAuthor = "post.author"
+    static let postDetailScreen = "screen.postDetail"
+    static let postDetailReplies = "postDetail.replies"
+
     static let profileScreen = "screen.profile"
     static let profileName = "profile.name"
     static let profilePubky = "profile.pubky"

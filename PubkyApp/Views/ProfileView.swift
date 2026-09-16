@@ -7,7 +7,7 @@ struct ProfileView: View {
     let signOut: () -> Void
 
     var body: some View {
-        NavigationStack {
+        Group {
             ScrollView {
                 VStack(spacing: 24) {
                     avatar
@@ -51,8 +51,10 @@ struct ProfileView: View {
                 .padding(.horizontal)
                 .padding(.bottom)
             }
+            .background(Color.baseBackground)
             .navigationTitle("You")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Color.baseBackground, for: .navigationBar)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.profileScreen)

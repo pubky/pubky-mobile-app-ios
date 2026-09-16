@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @Bindable var model: AppSessionModel
+    let nexus: NexusRepository
 
     var body: some View {
         Group {
@@ -31,12 +32,8 @@ struct RootView: View {
                     Task { await model.signOut() }
                 }
             case .authenticated(let pubky, let profile):
-                ProfileView(
-                    pubky: pubky,
-                    profile: profile,
-                    retry: { model.retryProfile() },
-                    signOut: { Task { await model.signOut() } }
-                )
+                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus)
+                    .id(pubky)
             }
         }
         .animation(.default, value: stateKey)

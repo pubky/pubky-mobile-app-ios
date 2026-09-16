@@ -35,7 +35,7 @@ enum DebugFixture: String, CaseIterable {
         let store: InMemorySessionStore
         var policy = AuthPolicy.production
         let opener = FakeURLOpener()
-        let http = FakeHTTPClient(status: 200, body: FakeHTTPClient.userDetailsJSON())
+        let http = FakeHTTPClient(NexusFixtures.responder())
 
         switch self {
         case .signedOut:
@@ -84,7 +84,12 @@ enum DebugFixture: String, CaseIterable {
             }
         }
 
-        return AppDependencies(model: model)
+        let nexus = NexusRepository(
+            client: NexusClient(http: http),
+            endpoints: NexusEndpoints(configuration: .production),
+            cache: .inMemoryOnly()
+        )
+        return AppDependencies(model: model, nexus: nexus)
     }
 }
 #endif

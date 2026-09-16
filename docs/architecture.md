@@ -120,6 +120,26 @@ homeserver round trip) → compare returned `pubky` with the stored one.
 
 Sign-out clears the Keychain and UI first and revokes remotely afterwards; the network never blocks local sign-out.
 
+## Nexus read side
+
+Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at all (`PubkyApp/Nexus/`):
+
+- `NexusModels`: `Codable` mirrors of the web app's `nexus.types.ts` with explicit snake_case keys. `NexusFileDetails.urls`
+  accepts both the JSON-string and object encodings Nexus has shipped.
+- `NexusEndpoints`: URL builders for streams (`v0/stream/posts` with `PostStreamQuery`), post view, user details,
+  `bootstrap`, the `by_ids` batch endpoints and the CDN (`avatar/{pubky}?v=`, `files/{owner}/{id}/{variant}`).
+- `NexusClient`: typed GET/POST over `HTTPClient` with `NexusError` (`network`, `notFound`, `badStatus`, `decoding`).
+- `NexusCache`: actor-backed TTL cache (memory + JSON files in Caches). `localFirst(key, ttl)` answers
+  `fresh | stale | miss`; a fresh hit is never refreshed, a stale hit is shown while the refresh runs. TTLs mirror the
+  web runtime defaults (`NexusPolicy`: posts and streams 5 min, users 10 min).
+- `NexusRepository`: local-first reads that hydrate posts with author details (cached per user, otherwise one
+  `users/by_ids` call) and attachment metadata (one `files/by_ids` call). A cold following feed is filled from
+  `v0/bootstrap/{pubky}`, which returns posts, authors and files in one round trip. Older pages use `end=<oldest indexed_at>`
+  and are deduplicated by composite id.
+
+Models (`HomeTimelineModel`, `PostDetailModel`) own phase/refresh/paging state; views (`MainView` → `HomeTimelineView`,
+`PostDetailView`, `PostCardView`) render design tokens only.
+
 ## Later upgrade path
 
 When pubky-core-ffi gains `try_poll_cookie_auth_once` / `cancel_cookie_auth_flow`, only `LivePubkySDKClient`
