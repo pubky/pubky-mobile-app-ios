@@ -27,6 +27,7 @@ targets:
   PubkyApp:
     type: application
     platform: iOS
+    productName: Pubky
     sources:
       - path: PubkyApp
         excludes:
@@ -77,8 +78,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.pubky.ios.tests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Pubky.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Pubky"
-        BUNDLE_LOADER: "$(TEST_HOST)"
 
   PubkyAppUITests:
     type: bundle.ui-testing

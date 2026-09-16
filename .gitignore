@@ -1,4 +1,5 @@
 # Project-specific
+.DS_Store
 Config/Local.xcconfig
 Packages/PubkyCoreKit/Vendor/
 DerivedData/

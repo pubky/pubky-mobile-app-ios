@@ -74,7 +74,6 @@
 		0D901FA918F3FC5782BF256A /* UserProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfile.swift; sourceTree = "<group>"; };
 		100BA7D07F2EB54D4008A72F /* SignInJourneyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInJourneyUITests.swift; sourceTree = "<group>"; };
 		15ED1E5168979AC1507C5E04 /* PubkyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubkyApp.swift; sourceTree = "<group>"; };
-		1B5B9CA5800B7A377BF02653 /* PubkyApp.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = PubkyApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		23B92A61F23ADB1296CB7F98 /* AppSessionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionState.swift; sourceTree = "<group>"; };
 		2DCC1A0EDD424F7E3E80F375 /* StatusViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusViews.swift; sourceTree = "<group>"; };
 		2F8E654E25E8A18203717A30 /* AppSessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionModel.swift; sourceTree = "<group>"; };
@@ -93,6 +92,7 @@
 		6CC4FC03464A79BAD20C1BBB /* KeychainSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainSessionStore.swift; sourceTree = "<group>"; };
 		6F54BBC8E7699B9B6890C031 /* InMemorySessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InMemorySessionStore.swift; sourceTree = "<group>"; };
 		71C9D13B153F965C9518CD87 /* AuthAttempt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthAttempt.swift; sourceTree = "<group>"; };
+		7588EDAE16BDBDED731039B5 /* Pubky.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = Pubky.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		7D9E4296D07E3DBFEAC3AF09 /* SessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionStore.swift; sourceTree = "<group>"; };
 		7F6EE055FDCB48197F383E8D /* PubkySDKClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubkySDKClient.swift; sourceTree = "<group>"; };
 		84B19E9FE71FFFD7078F16FE /* DeadlineClock.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeadlineClock.swift; sourceTree = "<group>"; };
@@ -196,7 +196,7 @@
 		5D8DBD0EDB4252E4CA022444 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				1B5B9CA5800B7A377BF02653 /* PubkyApp.app */,
+				7588EDAE16BDBDED731039B5 /* Pubky.app */,
 				684FF2507B71B68F3D02CD73 /* PubkyAppTests.xctest */,
 				DA67A4197A52BB920A23E205 /* PubkyAppUITests.xctest */,
 			);
@@ -356,7 +356,7 @@
 				31F416433F6DD7A22BBB7578 /* PubkyCoreKit */,
 			);
 			productName = PubkyApp;
-			productReference = 1B5B9CA5800B7A377BF02653 /* PubkyApp.app */;
+			productReference = 7588EDAE16BDBDED731039B5 /* Pubky.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -593,7 +593,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pubky.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Pubky";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pubky.app/Pubky";
 			};
 			name = Debug;
 		};
@@ -675,7 +675,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pubky.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Pubky";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pubky.app/Pubky";
 			};
 			name = Release;
 		};

@@ -16,7 +16,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "755DBA853FE7E8D8E6EF85F9"
-               BuildableName = "PubkyApp.app"
+               BuildableName = "Pubky.app"
                BlueprintName = "PubkyApp"
                ReferencedContainer = "container:PubkyApp.xcodeproj">
             </BuildableReference>
@@ -61,7 +61,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "755DBA853FE7E8D8E6EF85F9"
-            BuildableName = "PubkyApp.app"
+            BuildableName = "Pubky.app"
             BlueprintName = "PubkyApp"
             ReferencedContainer = "container:PubkyApp.xcodeproj">
          </BuildableReference>
@@ -108,7 +108,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "755DBA853FE7E8D8E6EF85F9"
-            BuildableName = "PubkyApp.app"
+            BuildableName = "Pubky.app"
             BlueprintName = "PubkyApp"
             ReferencedContainer = "container:PubkyApp.xcodeproj">
          </BuildableReference>
@@ -127,7 +127,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "755DBA853FE7E8D8E6EF85F9"
-            BuildableName = "PubkyApp.app"
+            BuildableName = "Pubky.app"
             BlueprintName = "PubkyApp"
             ReferencedContainer = "container:PubkyApp.xcodeproj">
          </BuildableReference>
