@@ -28,6 +28,7 @@
 		3E764E2DF7F7257C45885323 /* InAppLinkResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A11BE5D5A63A074C50B910B /* InAppLinkResolverTests.swift */; };
 		3E8C6671D67829A747EA7526 /* AppDependencies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AE805E289AC322098016390 /* AppDependencies.swift */; };
 		43E997247405DFC3A269BD72 /* XCallbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C289ED0F117E5D18C5E069 /* XCallbackTests.swift */; };
+		46CCCB85824334AB1B4635CF /* PubkyAppSpecsKit in Frameworks */ = {isa = PBXBuildFile; productRef = 60CF547A1F1303B23F16EF02 /* PubkyAppSpecsKit */; };
 		47F1C3E0C6970977AC07DEBB /* NexusCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 032CA13BC094DF04E654FF67 /* NexusCache.swift */; };
 		4C602F71B6AF979EA0190B44 /* StatusViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCC1A0EDD424F7E3E80F375 /* StatusViews.swift */; };
 		4F7E5C1260C634D537D8D311 /* HomeTimelineModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C16F57689C5E979FE5BE559 /* HomeTimelineModel.swift */; };
@@ -61,6 +62,7 @@
 		B24C18803D0DF66DCB15B7F2 /* LinkPreviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB5F0D512920CF2820682105 /* LinkPreviewView.swift */; };
 		B2C698FAF298092D8A6346AD /* AuthPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A726A5795F7DEF347959B40 /* AuthPolicy.swift */; };
 		B56BD8584C7A93A757F19F17 /* PostDetailModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A4D3102098049ABC9D93C3 /* PostDetailModel.swift */; };
+		B8D0721DDC306A86E562B119 /* PubkyAppSpecsKitContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1518DC70648A24343AEDDC38 /* PubkyAppSpecsKitContractTests.swift */; };
 		B9E347C024C98636A1F1CE9C /* PubkySDKClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F6EE055FDCB48197F383E8D /* PubkySDKClient.swift */; };
 		BAAC4C29040D86AF47114329 /* DeadlineClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84B19E9FE71FFFD7078F16FE /* DeadlineClock.swift */; };
 		BE01DA2AD01E70833D73B800 /* ProfileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F90820E6D9EB6A3025DC843 /* ProfileService.swift */; };
@@ -112,9 +114,11 @@
 		0C407C41925B7BBD45504027 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
 		0D901FA918F3FC5782BF256A /* UserProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfile.swift; sourceTree = "<group>"; };
 		100BA7D07F2EB54D4008A72F /* SignInJourneyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInJourneyUITests.swift; sourceTree = "<group>"; };
+		1518DC70648A24343AEDDC38 /* PubkyAppSpecsKitContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubkyAppSpecsKitContractTests.swift; sourceTree = "<group>"; };
 		15ED1E5168979AC1507C5E04 /* PubkyApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PubkyApp.swift; sourceTree = "<group>"; };
 		1A11BE5D5A63A074C50B910B /* InAppLinkResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = InAppLinkResolverTests.swift; sourceTree = "<group>"; };
 		1C16F57689C5E979FE5BE559 /* HomeTimelineModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeTimelineModel.swift; sourceTree = "<group>"; };
+		1D88E2873DF6EDFDD931C860 /* PubkyAppSpecsKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PubkyAppSpecsKit; path = Packages/PubkyAppSpecsKit; sourceTree = SOURCE_ROOT; };
 		21E9EB19E37D98E99FBD77E4 /* NexusRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusRepository.swift; sourceTree = "<group>"; };
 		23B92A61F23ADB1296CB7F98 /* AppSessionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionState.swift; sourceTree = "<group>"; };
 		24B593C31B49D6F9B3788283 /* PostContentParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostContentParser.swift; sourceTree = "<group>"; };
@@ -197,6 +201,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				66B048811EFF68F379729B05 /* PubkyCoreKit in Frameworks */,
+				46CCCB85824334AB1B4635CF /* PubkyAppSpecsKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -396,6 +401,7 @@
 		DB6A75436D9377BC3E5BC1AC /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				1D88E2873DF6EDFDD931C860 /* PubkyAppSpecsKit */,
 				AFE49DE69D37033D27B48FE4 /* PubkyCoreKit */,
 			);
 			path = Packages;
@@ -434,6 +440,7 @@
 				ACB82F342D84F1958CF2F42A /* NexusLayerTests.swift */,
 				B742CE9EADD4BEB124081096 /* PostContentTests.swift */,
 				380630DF3521D48E89AD91E4 /* ProfileServiceTests.swift */,
+				1518DC70648A24343AEDDC38 /* PubkyAppSpecsKitContractTests.swift */,
 				3872B81FDB91714B3F2511DB /* PubkyAuthServiceTests.swift */,
 				62905DBCA73E178E7B4C0E18 /* PubkyCoreKitContractTests.swift */,
 				D588C5A6E14ABC95CB659D9F /* SDKResponseDecoderTests.swift */,
@@ -506,6 +513,7 @@
 			name = PubkyApp;
 			packageProductDependencies = (
 				31F416433F6DD7A22BBB7578 /* PubkyCoreKit */,
+				60CF547A1F1303B23F16EF02 /* PubkyAppSpecsKit */,
 			);
 			productName = PubkyApp;
 			productReference = 7588EDAE16BDBDED731039B5 /* Pubky.app */;
@@ -542,6 +550,7 @@
 			mainGroup = 0EC465AF4B880FD4B1D45735;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				6F0B964022EA2F492490B28F /* XCLocalSwiftPackageReference "Packages/PubkyAppSpecsKit" */,
 				94483F9F457FE332769D3E1D /* XCLocalSwiftPackageReference "Packages/PubkyCoreKit" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -658,6 +667,7 @@
 				AA9BC81609CF63D1F06F7531 /* NexusLayerTests.swift in Sources */,
 				2EEAA968D19BFEFC1A2232E8 /* PostContentTests.swift in Sources */,
 				861DFC79E1196BD111825DD1 /* ProfileServiceTests.swift in Sources */,
+				B8D0721DDC306A86E562B119 /* PubkyAppSpecsKitContractTests.swift in Sources */,
 				3D4C1991DEAC4FB41CCC29FF /* PubkyAuthServiceTests.swift in Sources */,
 				F9D2616ABC15407404219CB3 /* PubkyCoreKitContractTests.swift in Sources */,
 				245C243680D5010103C5A2B4 /* SDKResponseDecoderTests.swift in Sources */,
@@ -959,6 +969,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		6F0B964022EA2F492490B28F /* XCLocalSwiftPackageReference "Packages/PubkyAppSpecsKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/PubkyAppSpecsKit;
+		};
 		94483F9F457FE332769D3E1D /* XCLocalSwiftPackageReference "Packages/PubkyCoreKit" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/PubkyCoreKit;
@@ -969,6 +983,10 @@
 		31F416433F6DD7A22BBB7578 /* PubkyCoreKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PubkyCoreKit;
+		};
+		60CF547A1F1303B23F16EF02 /* PubkyAppSpecsKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = PubkyAppSpecsKit;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

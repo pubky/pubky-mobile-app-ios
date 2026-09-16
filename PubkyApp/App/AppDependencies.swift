@@ -8,12 +8,9 @@ struct AppDependencies {
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
-        let auth = PubkyAuthService(
-            sdk: LivePubkySDKClient(),
-            store: KeychainSessionStore(),
-            clock: clock,
-            policy: .production
-        )
+        let sdk = LivePubkySDKClient()
+        let store = KeychainSessionStore()
+        let auth = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: .production)
         let http = URLSessionHTTPClient()
         let profile = ProfileService(configuration: .production, http: http)
         let model = AppSessionModel(

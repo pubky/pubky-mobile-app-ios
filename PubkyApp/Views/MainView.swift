@@ -94,11 +94,13 @@ private struct PostDetailScreen: View {
 
 private struct UserProfileScreen: View {
     let nexus: NexusRepository
+    let viewer: String
     @State private var model: UserProfileModel
     @State private var posts: HomeTimelineModel
 
     init(nexus: NexusRepository, pubky: String, viewer: String) {
         self.nexus = nexus
+        self.viewer = viewer
         _model = State(initialValue: UserProfileModel(repository: nexus, pubky: pubky, viewer: viewer))
         var filter = FeedFilter.default
         filter.author = pubky
@@ -106,7 +108,7 @@ private struct UserProfileScreen: View {
     }
 
     var body: some View {
-        UserProfileView(model: model, posts: posts, endpoints: nexus.endpoints)
+        UserProfileView(model: model, posts: posts, endpoints: nexus.endpoints, viewer: viewer)
     }
 }
 

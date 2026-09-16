@@ -28,6 +28,7 @@ final class FakePubkySDKClient: PubkySDKClient {
         var awaitCalls = 0
         var revalidateCalls: [String] = []
         var signOutCalls: [String] = []
+        var writeCalls: [(method: String, url: String, content: String)] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -88,12 +89,23 @@ final class FakePubkySDKClient: PubkySDKClient {
         }
     }
 
+    func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] {
+        state.withLock { $0.writeCalls.append(("PUT", url, content)) }
+        return ["false", url]
+    }
+
+    func deleteWithSession(url: String, sessionSecret: String) async -> [String] {
+        state.withLock { $0.writeCalls.append(("DELETE", url, "")) }
+        return ["false", "Deleted successfully"]
+    }
+
     // MARK: Test controls
 
     var startCalls: [String] { state.withLock { $0.startCalls } }
     var awaitCalls: Int { state.withLock { $0.awaitCalls } }
     var revalidateCalls: [String] { state.withLock { $0.revalidateCalls } }
     var signOutCalls: [String] { state.withLock { $0.signOutCalls } }
+    var writeCalls: [(method: String, url: String, content: String)] { state.withLock { $0.writeCalls } }
     var pendingAwaitCount: Int { state.withLock { $0.pendingAwaits.count } }
 
     func setStartResponse(_ response: [String]) { state.withLock { $0.startResponse = response } }

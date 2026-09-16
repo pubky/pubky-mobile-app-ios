@@ -43,6 +43,7 @@ struct UserProfileView: View {
     @Bindable var model: UserProfileModel
     @Bindable var posts: HomeTimelineModel
     let endpoints: NexusEndpoints
+    let viewer: String
 
     var body: some View {
         VStack(spacing: 0) {
@@ -121,3 +122,4 @@ struct UserProfileView: View {
         }
     }
 }
+

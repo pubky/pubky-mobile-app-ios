@@ -140,6 +140,27 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
 Models (`HomeTimelineModel`, `PostDetailModel`) own phase/refresh/paging state; views (`MainView` → `HomeTimelineView`,
 `PostDetailView`, `PostCardView`) render design tokens only.
 
+## Write side: pubky-app-specs as a second package
+
+Writes need two things: the object to PUT (validated JSON, id, homeserver path) and the transport. The transport is
+pubky-core-ffi's `putWithSession` / `deleteWithSession`, exposed through `PubkySDKClient`. The objects come from
+`pubky-app-specs`, wrapped by UniFFI in `Packages/PubkyAppSpecsKit` (`createFollow`, `createTag`, `createPost`,
+`parseUri`, `validationLimitsJson`), so ids and sanitization are byte-identical to the web app (verified against the
+npm package in `PubkyAppSpecsKitContractTests`).
+
+Two constraints were found while proving this on device:
+
+- **The specs framework must be a dynamic framework.** Both libraries are Rust; two static libraries would duplicate
+  the Rust runtime and the `pubky` crate in one binary. A `cdylib` keeps its runtime private and exports only its
+  `uniffi_*` symbols, so it coexists with `PubkyCore`'s static library.
+- **Both bindings must use the same UniFFI version** (0.25.3 today). UniFFI 0.29 changed the C `struct RustBuffer`
+  layout; two different definitions of that struct in one build fail to compile.
+
+The framework's module is named after the framework (`ffi_module_name = "PubkyAppSpecs"`) so Clang's framework
+lookup finds it. Interim build: the `pubky-app-specs-ffi-spike` crate (outside this repo) and
+`scripts/vendor-specs-kit.sh`; target state: `pubky-app-specs` publishes `bindings/ios` and it becomes a second
+entry in `Dependencies.lock`.
+
 ## Later upgrade path
 
 When pubky-core-ffi gains `try_poll_cookie_auth_once` / `cancel_cookie_auth_flow`, only `LivePubkySDKClient`

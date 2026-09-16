@@ -26,6 +26,18 @@ places it under the git-ignored `Packages/PubkyCoreKit/Vendor/`, and refuses to 
 Until it has run, the `PubkyCoreKit` package cannot resolve and the project does not build. With a local checkout of
 the FFI repo you can skip the network: `scripts/bootstrap.sh --from-local ../pubky-core-ffi`.
 
+The second package, `PubkyAppSpecsKit` (pubky-app-specs write-object builders), is vendored the same way into the
+ignored `Packages/PubkyAppSpecsKit/Vendor/`. Until the `pubky-app-specs` repository publishes iOS bindings, build them
+from the interim crate and copy them in:
+
+```sh
+(cd ../pubky-app-specs-ffi-spike && ./build_ios.sh)   # needs rustup targets aarch64-apple-ios{,-sim}
+scripts/vendor-specs-kit.sh ../pubky-app-specs-ffi-spike
+```
+
+That framework is deliberately **dynamic** and built with the same UniFFI version as pubky-core-ffi (0.25.3); see
+`docs/architecture.md` for why.
+
 ## Build and test
 
 ```sh

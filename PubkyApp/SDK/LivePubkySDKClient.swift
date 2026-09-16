@@ -32,4 +32,12 @@ final class LivePubkySDKClient: PubkySDKClient {
     func signOut(sessionSecret: String) async -> [String] {
         await generalLane.run { PubkyCoreKit.signOut(sessionSecret: sessionSecret) }
     }
+
+    func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] {
+        await generalLane.run { PubkyCoreKit.putWithSession(url: url, content: content, sessionSecret: sessionSecret) }
+    }
+
+    func deleteWithSession(url: String, sessionSecret: String) async -> [String] {
+        await generalLane.run { PubkyCoreKit.deleteWithSession(url: url, sessionSecret: sessionSecret) }
+    }
 }

@@ -20,4 +20,10 @@ protocol PubkySDKClient: Sendable {
 
     /// Restores a session from its secret and signs it out on the homeserver.
     func signOut(sessionSecret: String) async -> [String]
+
+    /// PUTs UTF-8 content at a `pubky://…/pub/…` URL owned by the session's user.
+    func putWithSession(url: String, content: String, sessionSecret: String) async -> [String]
+
+    /// DELETEs a `pubky://…/pub/…` URL owned by the session's user.
+    func deleteWithSession(url: String, sessionSecret: String) async -> [String]
 }
