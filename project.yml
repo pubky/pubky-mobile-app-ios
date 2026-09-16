@@ -41,7 +41,13 @@ targets:
         CFBundleDisplayName: Pubky
         CFBundleShortVersionString: "0.1.0"
         CFBundleVersion: "1"
-        UILaunchScreen: {}
+        UILaunchScreen:
+          UIColorName: BaseBackground
+        UIAppFonts:
+          - InterTight-Light.ttf
+          - InterTight-Regular.ttf
+          - InterTight-Medium.ttf
+          - InterTight-Bold.ttf
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: false
         UISupportedInterfaceOrientations:
@@ -64,7 +70,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MACCATALYST: NO
         SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
-        INFOPLIST_KEY_UIUserInterfaceStyle: Automatic
+        INFOPLIST_KEY_UIUserInterfaceStyle: Dark
         OTHER_LDFLAGS: "$(inherited) -ObjC"
 
   PubkyAppTests:

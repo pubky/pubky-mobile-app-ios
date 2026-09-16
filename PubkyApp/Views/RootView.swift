@@ -40,6 +40,9 @@ struct RootView: View {
             }
         }
         .animation(.default, value: stateKey)
+        .background(Color.baseBackground.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .tint(Color.baseBrand)
     }
 
     /// Coarse key so screen switches animate without re-animating every detail change.

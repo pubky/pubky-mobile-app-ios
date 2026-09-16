@@ -1,5 +1,8 @@
 import SwiftUI
 
+/// Landing / sign-in screen, from the "Home - 375px" frame of the Pubky SHADCN library.
+/// Only the hero is implemented: logo, title, lead text and the primary action, which signs in
+/// with Pubky Ring. The web landing page's secondary actions and marketing sections are omitted.
 struct SignInView: View {
     let notice: SignInNotice?
     var isStarting = false
@@ -8,45 +11,71 @@ struct SignInView: View {
     private static let ringStoreURL = URL(string: "https://pubkyring.app/")!
 
     var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
+        ZStack(alignment: .bottomTrailing) {
+            Color.baseBackground
+                .ignoresSafeArea()
 
-            VStack(spacing: 12) {
-                Text("Pubky")
-                    .font(.largeTitle.bold())
-                Text("Pubky is a social app where you own your identity. Sign in with Pubky Ring, the key manager that holds your account, and approve this app's request to read and write your Pubky App data.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.horizontal)
+            Image(.swirl)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 300)
+                .rotationEffect(.degrees(7))
+                .scaleEffect(x: 1, y: -1)
+                .offset(x: 130, y: 60)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
 
-            if let notice {
-                NoticeView(notice: notice)
-            }
+            VStack(alignment: .leading, spacing: 0) {
+                Image(.pubkyLogo)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 109, height: 36)
+                    .accessibilityLabel("Pubky")
+                    .padding(.top, Spacing.s6)
 
-            Spacer()
+                // Figma: container padding-top 96 + section padding-top 32, header overlaid at 24.
+                (Text("Unlock ").foregroundStyle(Color.baseBrand)
+                    + Text("the web.").foregroundStyle(Color.baseForeground))
+                    .font(PubkyFont.title)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.top, Spacing.s24 + Spacing.s8 - Spacing.s6 - 36)
 
-            Button {
-                signIn()
-            } label: {
-                HStack {
-                    if isStarting {
-                        ProgressView().tint(.white)
-                    }
-                    Text(isStarting ? "Preparing…" : "Sign in with Pubky Ring")
-                        .fontWeight(.semibold)
+                Text("Your keys, your content, your rules.")
+                    .font(PubkyFont.lead)
+                    .foregroundStyle(Color.baseMutedForeground)
+                    .padding(.top, Spacing.s6)
+
+                if let notice {
+                    NoticeView(notice: notice)
+                        .padding(.top, Spacing.s6)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
+
+                Button(action: signIn) {
+                    if isStarting {
+                        HStack(spacing: Spacing.s2) {
+                            ProgressView().tint(Color.basePrimaryForeground)
+                            Text("Preparing…")
+                        }
+                    } else {
+                        Label {
+                            Text("Sign in with Pubky Ring")
+                        } icon: {
+                            Image(.iconLogIn).resizable()
+                        }
+                    }
+                }
+                .buttonStyle(.pubky(.action, size: .large))
+                .disabled(isStarting)
+                .accessibilityIdentifier(AccessibilityID.signInButton)
+                .padding(.top, Spacing.s6)
+
+                Spacer()
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(isStarting)
-            .accessibilityIdentifier(AccessibilityID.signInButton)
-            .padding(.horizontal)
-            .padding(.bottom)
+            .padding(.horizontal, Spacing.s4)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .clipped()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.signInScreen)
     }
@@ -55,34 +84,27 @@ struct SignInView: View {
         let notice: SignInNotice
 
         var body: some View {
-            VStack(spacing: 8) {
-                Label(title, systemImage: symbol)
-                    .font(.subheadline.weight(.medium))
+            VStack(alignment: .leading, spacing: Spacing.s2) {
+                Text(title)
+                    .font(PubkyFont.caption)
+                    .foregroundStyle(Color.baseForeground)
                 Text(detail)
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                    .font(PubkyFont.caption)
+                    .foregroundStyle(Color.baseMutedForeground)
+                    .fixedSize(horizontal: false, vertical: true)
                 if case .ringUnavailable = notice {
                     Link("Get Pubky Ring", destination: SignInView.ringStoreURL)
-                        .font(.footnote.weight(.semibold))
+                        .font(PubkyFont.caption)
+                        .foregroundStyle(Color.baseBrand)
                         .accessibilityIdentifier(AccessibilityID.ringStoreLink)
                 }
             }
-            .padding()
-            .frame(maxWidth: .infinity)
-            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
-            .padding(.horizontal)
+            .padding(Spacing.s4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.baseForeground.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseBorder, lineWidth: 1))
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AccessibilityID.signInNotice)
-        }
-
-        private var symbol: String {
-            switch notice {
-            case .ringUnavailable: return "arrow.down.app"
-            case .cancelled, .staleCallback: return "xmark.circle"
-            case .expired: return "clock"
-            case .ringDeclined, .sdkFailed, .persistenceFailed: return "exclamationmark.triangle"
-            }
         }
 
         private var title: String {
@@ -115,4 +137,12 @@ struct SignInView: View {
             }
         }
     }
+}
+
+#Preview("Signed out") {
+    SignInView(notice: nil) {}
+}
+
+#Preview("Ring unavailable") {
+    SignInView(notice: .ringUnavailable) {}
 }
