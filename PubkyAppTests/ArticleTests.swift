@@ -100,3 +100,26 @@ struct ForeignPubkyURITests {
         #expect(attributed.runs.allSatisfy { $0.link == nil })
     }
 }
+
+struct CollectionContentTests {
+    @Test func parsesEnvelopeAndCountsItems() {
+        let collection = CollectionContent.parse(NexusFixtures.collectionContent)
+        #expect(collection?.name == "Lightning Leaders")
+        #expect(collection?.items.count == 2)
+        #expect(collection?.description?.hasPrefix("Recent") == true)
+        #expect(CollectionContent.parse("{\"description\":\"x\"}") == nil, "name is required")
+        #expect(CollectionContent.parse("not json") == nil)
+    }
+
+    @Test func coverImageResolvesHomeserverFileURIsThroughTheCDN() {
+        let endpoints = NexusEndpoints(configuration: .production)
+        let owner = NexusFixtures.author
+        let fromFile = CollectionContent(name: "c", description: nil, items: [], coverImage: "pubky://\(owner)/pub/pubky.app/files/0035ABC")
+        #expect(fromFile.coverURL(endpoints: endpoints)?.path.hasSuffix("/files/\(owner)/0035ABC/feed") == true)
+        let fromWeb = CollectionContent(name: "c", description: nil, items: [], coverImage: "https://example.com/cover.png")
+        #expect(fromWeb.coverURL(endpoints: endpoints)?.absoluteString == "https://example.com/cover.png")
+        let junk = CollectionContent(name: "c", description: nil, items: [], coverImage: "pubky://\(owner)/pub/pubky.app/blobs/x")
+        #expect(junk.coverURL(endpoints: endpoints) == nil)
+        #expect(CollectionContent(name: "c", description: nil, items: [], coverImage: "  ").coverURL(endpoints: endpoints) == nil)
+    }
+}

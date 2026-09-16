@@ -15,7 +15,21 @@ struct PostCardView: View {
         return ArticleContent.parse(post.details.content)
     }
 
+    /// Parsed collection envelope for `kind: collection` posts.
+    private var collection: CollectionContent? {
+        guard post.details.kind == "collection" else { return nil }
+        return CollectionContent.parse(post.details.content)
+    }
+
     var body: some View {
+        if let collection {
+            CollectionCardView(collection: collection, post: post, endpoints: endpoints)
+        } else {
+            regularCard
+        }
+    }
+
+    private var regularCard: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
             if post.post.relationships.reposted != nil {
                 repostHeader

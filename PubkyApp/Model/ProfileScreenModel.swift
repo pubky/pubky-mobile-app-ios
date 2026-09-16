@@ -1,8 +1,12 @@
 import Foundation
 import Observation
+import SwiftUI
 
-/// Profile sections, in the web's `PROFILE_ROUTES` order.
+/// Profile sections, in the web's `PROFILE_ROUTES` order (Notifications excepted: it needs the
+/// signed-in user's notification stream, which arrives with a later milestone).
 enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
+    /// Header, "Tagged as", links and the latest posts (web `/profile`).
+    case overview
     case posts
     case replies
     case followers
@@ -15,6 +19,7 @@ enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
+        case .overview: return "Profile"
         case .posts: return "Posts"
         case .replies: return "Replies"
         case .followers: return "Followers"
@@ -25,8 +30,23 @@ enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    func count(in counts: NexusUserCounts) -> Int {
+    /// Figma "Pro Blocks / Tab Nav Link" glyphs.
+    var icon: ImageResource {
         switch self {
+        case .overview: return .iconCircleUserRound
+        case .posts: return .iconStickyNote
+        case .replies: return .iconMessageCircle
+        case .followers: return .iconUsersRound
+        case .following: return .iconUserRoundCheck
+        case .friends: return .iconHeartHandshake
+        case .tagged: return .iconTag
+        case .collections: return .iconLibrary
+        }
+    }
+
+    func count(in counts: NexusUserCounts) -> Int? {
+        switch self {
+        case .overview: return nil
         case .posts: return counts.posts
         case .replies: return counts.replies
         case .followers: return counts.followers
@@ -37,13 +57,13 @@ enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// The user-stream source behind the list tabs; `nil` for post and tag tabs.
+    /// The user-stream source behind the list tabs; `nil` for the other tabs.
     var userSource: UserStreamSource? {
         switch self {
         case .followers: return .followers
         case .following: return .following
         case .friends: return .friends
-        case .posts, .replies, .tagged, .collections: return nil
+        case .overview, .posts, .replies, .tagged, .collections: return nil
         }
     }
 }
@@ -148,7 +168,7 @@ final class ProfileScreenModel {
     let isOwnProfile: Bool
     let user: UserProfileModel
     let taggers: TaggersModel
-    var tab: ProfileTab = .posts
+    var tab: ProfileTab = .overview
 
     private let repository: NexusRepository
     private let viewer: String
@@ -171,7 +191,7 @@ final class ProfileScreenModel {
         switch tab {
         case .replies: filter.authorReplies = true
         case .collections: filter.kind = .collections
-        case .posts, .followers, .following, .friends, .tagged: break
+        case .overview, .posts, .followers, .following, .friends, .tagged: break
         }
         let model = HomeTimelineModel(repository: repository, viewer: viewer, filter: filter)
         feeds[tab] = model

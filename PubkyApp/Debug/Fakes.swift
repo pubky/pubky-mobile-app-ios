@@ -241,7 +241,7 @@ enum NexusFixtures {
 
     static func userJSON(id: String, name: String, image: String? = nil) -> [String: Any] {
         [
-            "details": ["name": name, "bio": "", "id": id, "links": [], "status": NSNull(), "image": (image as Any?) ?? NSNull(), "indexed_at": 1_757_000_000_000],
+            "details": ["name": name, "bio": "", "id": id, "links": [["title": "bitcoin.org", "url": "https://bitcoin.org"]], "status": "🌴 Vacationing", "image": (image as Any?) ?? NSNull(), "indexed_at": 1_757_000_000_000],
             "counts": ["tagged": 1, "tags": 0, "unique_tags": 1, "posts": 1, "replies": 0, "collections": 0, "following": 1, "followers": 1, "friends": 1, "bookmarks": 0],
             "tags": [["label": "seems-human", "taggers": [author], "taggers_count": 1, "relationship": false]],
             "relationship": ["following": true, "followed_by": false],
@@ -274,6 +274,7 @@ enum NexusFixtures {
         postJSON(id: "0035Q2WK2N3QG", content: "A picture is worth a thousand words.", indexedAt: 1_789_504_888_072, kind: "image", attachments: [fileURI]),
         postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "Second author checking in.", indexedAt: 1_789_400_000_000),
         postJSON(id: "0035Q0ART1CLE", content: articleContent, indexedAt: 1_789_300_000_000, kind: "long", attachments: [fileURI], tags: [("pubky-weekly", 1)]),
+        postJSON(id: "0035Q0C0LLECT", content: collectionContent, indexedAt: 1_789_200_000_000, kind: "collection", tags: [("bitcoin", 4)]),
         ]
     }
 
@@ -282,6 +283,14 @@ enum NexusFixtures {
         let body = "Public posts from the last seven days across tracked Pubky-ecosystem projects.\n\n## Loopky\n\n- Loopky is used as a flashcard app on Pubky, see [the post](https://pubky.app/post/\(author)/0035Q4D3H1SF0).\n- Another **bold** item.\n\n> Claimant posts, not a changelog.\n\nRead more at https://pubky.app/about."
         return String(decoding: try! JSONSerialization.data(withJSONObject: ["title": "Pubky weekly, 7 Sep 2026", "body": body]), as: UTF8.self)
     }()
+
+    /// `kind: collection` envelope with two items and no cover.
+    static let collectionContent: String = String(decoding: try! JSONSerialization.data(withJSONObject: [
+        "name": "Lightning Leaders",
+        "description": "Recent developments from Lightning Network pioneers.",
+        "items": ["pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0", "pubky://\(author)/pub/pubky.app/posts/0035Q2WK2N3QG"],
+        "layout": "list",
+    ]), as: UTF8.self)
 
     static var replyPosts: [[String: Any]] {
         [
@@ -307,6 +316,9 @@ enum NexusFixtures {
             if path.hasSuffix("/v0/stream/posts") {
                 if param("source") == "post_replies" { return .http(status: 200, body: data(replyPosts)) }
                 if param("start") != nil || param("skip") != nil { return .http(status: 200, body: data([])) }
+                if let kind = param("kind") {
+                    return .http(status: 200, body: data(timelinePosts.filter { ($0["details"] as? [String: Any])?["kind"] as? String == kind }))
+                }
                 return .http(status: 200, body: data(timelinePosts))
             }
             if path.hasSuffix("/v0/stream/users") {
