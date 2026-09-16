@@ -1,0 +1,21 @@
+import SwiftUI
+
+@main
+struct PubkyApp: App {
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var dependencies = AppDependencies.forCurrentProcess()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView(model: dependencies.model)
+                .task { await dependencies.model.start() }
+                .onOpenURL { url in
+                    Task { await dependencies.model.handle(url: url) }
+                }
+                .onChange(of: scenePhase) { _, phase in
+                    guard phase == .active else { return }
+                    Task { await dependencies.model.sceneDidBecomeActive() }
+                }
+        }
+    }
+}

@@ -1,0 +1,4 @@
+// Copy this file to Config/Local.xcconfig (git-ignored) and set your Apple Developer team.
+// Simulator builds work without it; physical-device builds need a team for automatic signing.
+
+DEVELOPMENT_TEAM = ABCDE12345

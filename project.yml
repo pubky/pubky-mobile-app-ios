@@ -1,0 +1,122 @@
+name: PubkyApp
+options:
+  bundleIdPrefix: app.pubky
+  deploymentTarget:
+    iOS: "17.0"
+  xcodeVersion: "26.6"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  groupSortPosition: top
+
+configFiles:
+  Debug: Config/Shared.xcconfig
+  Release: Config/Shared.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
+
+packages:
+  PubkyCoreKit:
+    path: Packages/PubkyCoreKit
+
+targets:
+  PubkyApp:
+    type: application
+    platform: iOS
+    sources:
+      - path: PubkyApp
+        excludes:
+          - "Info.plist"
+    dependencies:
+      - package: PubkyCoreKit
+        product: PubkyCoreKit
+    info:
+      path: PubkyApp/Info.plist
+      properties:
+        CFBundleDisplayName: Pubky
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIRequiresFullScreen: true
+        ITSAppUsesNonExemptEncryption: false
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: app.pubky.ios
+            CFBundleURLSchemes:
+              - pubkyapp
+        LSApplicationQueriesSchemes:
+          - pubkyauth
+          - pubkyring
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.pubky.ios
+        PRODUCT_NAME: Pubky
+        PRODUCT_MODULE_NAME: PubkyApp
+        TARGETED_DEVICE_FAMILY: "1"
+        SUPPORTS_MACCATALYST: NO
+        SUPPORTED_PLATFORMS: "iphoneos iphonesimulator"
+        INFOPLIST_KEY_UIUserInterfaceStyle: Automatic
+        OTHER_LDFLAGS: "$(inherited) -ObjC"
+
+  PubkyAppTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - PubkyAppTests
+    dependencies:
+      - target: PubkyApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.pubky.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Pubky.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Pubky"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+
+  PubkyAppUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - PubkyAppUITests
+    dependencies:
+      - target: PubkyApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.pubky.ios.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: PubkyApp
+
+schemes:
+  PubkyApp:
+    build:
+      targets:
+        PubkyApp: all
+        PubkyAppTests: [test]
+        PubkyAppUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - PubkyAppTests
+        - PubkyAppUITests
+    archive:
+      config: Release
+
+  # UniFFI contract gate: runs the PubkyCoreKit package tests on their own.
+  PubkyCoreKitContract:
+    build:
+      targets:
+        PubkyApp: [build]
+    test:
+      config: Debug
+      targets:
+        - package: PubkyCoreKit/PubkyCoreKitTests
