@@ -11,36 +11,17 @@ struct TimelinePost: Identifiable, Equatable, Sendable, Codable {
     var details: NexusPostDetails { post.details }
 }
 
+/// Who-to-follow and hot tags for the discovery drawer.
+struct DiscoveryPage: Equatable, Sendable, Codable {
+    var suggestions: [NexusUserDetails]
+    var hotTags: [NexusHotTag]
+}
+
 /// One page of a stream, cached as a unit so the first screen renders without any request.
 struct TimelinePage: Equatable, Sendable, Codable {
     var posts: [TimelinePost]
     /// `indexed_at` of the oldest post, used as the `end` cursor of the next page.
     var oldestIndexedAt: NexusTimestamp? { posts.map(\.details.indexedAt).min() }
-}
-
-/// Home feed reach, the subset of `StreamSource` the home screen offers (web `REACH`).
-enum HomeReach: String, CaseIterable, Identifiable, Sendable {
-    case following
-    case friends
-    case all
-
-    var id: String { rawValue }
-
-    var title: String {
-        switch self {
-        case .following: return "Following"
-        case .friends: return "Friends"
-        case .all: return "All"
-        }
-    }
-
-    var source: StreamSource {
-        switch self {
-        case .following: return .following
-        case .friends: return .friends
-        case .all: return .all
-        }
-    }
 }
 
 /// Reads from Nexus with a local-first cache in front. Every public method is pure IO plus cache
@@ -59,45 +40,84 @@ struct NexusRepository: Sendable {
     // MARK: Cache keys
 
     enum Key {
-        static func timeline(reach: HomeReach, viewer: String) -> String { "timeline:\(reach.rawValue):\(viewer)" }
+        static func timeline(_ filter: FeedFilter, viewer: String) -> String { "timeline:\(filter.cacheKeyComponent):\(viewer)" }
+        static func discovery(viewer: String) -> String { "discovery:\(viewer)" }
         static func post(_ compositeID: String) -> String { "post:\(compositeID)" }
         static func replies(_ compositeID: String) -> String { "replies:\(compositeID)" }
         static func user(_ pubky: String) -> String { "user:\(pubky)" }
+        static func userView(_ pubky: String) -> String { "userview:\(pubky)" }
     }
 
     // MARK: Home timeline
 
-    func cachedTimeline(reach: HomeReach, viewer: String) async -> LocalFirstRead<TimelinePage> {
-        await cache.localFirst(TimelinePage.self, key: Key.timeline(reach: reach, viewer: viewer), ttl: NexusPolicy.postTTL)
+    func cachedTimeline(_ filter: FeedFilter, viewer: String) async -> LocalFirstRead<TimelinePage> {
+        await cache.localFirst(TimelinePage.self, key: Key.timeline(filter, viewer: viewer), ttl: NexusPolicy.postTTL)
     }
 
-    /// First page. For the following feed a cold cache is filled from `v0/bootstrap`, which
-    /// returns posts, authors and files in one round trip.
-    func fetchTimeline(reach: HomeReach, viewer: String, useBootstrap: Bool) async throws(NexusError) -> TimelinePage {
-        let key = Key.timeline(reach: reach, viewer: viewer)
-        if reach == .following, useBootstrap, let page = try await bootstrapTimeline(viewer: viewer) {
+    /// First page. For the default following feed a cold cache is filled from `v0/bootstrap`,
+    /// which returns posts, authors and files in one round trip.
+    func fetchTimeline(_ filter: FeedFilter, viewer: String, useBootstrap: Bool) async throws(NexusError) -> TimelinePage {
+        let key = Key.timeline(filter, viewer: viewer)
+        if useBootstrap, filter == FeedFilter(reach: .following), let page = try await bootstrapTimeline(viewer: viewer) {
             await cache.write(page, key: key)
             return page
         }
-        let posts = try await client.get([NexusPost].self, from: endpoints.postStream(timelineQuery(reach: reach, viewer: viewer)))
+        let posts = try await client.get([NexusPost].self, from: endpoints.postStream(filter.query(viewer: viewer)))
         let page = TimelinePage(posts: try await hydrate(posts, viewer: viewer))
         await cache.write(page, key: key)
         return page
     }
 
-    /// Posts older than `before`. Not cached: the first page is the resumable unit.
-    func fetchOlderTimeline(reach: HomeReach, viewer: String, before: NexusTimestamp) async throws(NexusError) -> [TimelinePost] {
-        var query = timelineQuery(reach: reach, viewer: viewer)
-        query.end = before
+    /// Next page: by `end` cursor for timeline sorts, by `skip` offset for popularity.
+    /// Not cached: the first page is the resumable unit.
+    func fetchMoreTimeline(_ filter: FeedFilter, viewer: String, before: NexusTimestamp?, skip: Int) async throws(NexusError) -> [TimelinePost] {
+        var query = filter.query(viewer: viewer)
+        if filter.pagesByOffset {
+            query.skip = skip
+        } else {
+            query.end = before
+        }
         let posts = try await client.get([NexusPost].self, from: endpoints.postStream(query))
         return try await hydrate(posts, viewer: viewer)
     }
 
-    private func timelineQuery(reach: HomeReach, viewer: String) -> PostStreamQuery {
-        var query = PostStreamQuery(source: reach.source)
-        query.viewerID = viewer
-        if reach != .all { query.observerID = viewer }
-        return query
+    // MARK: Users
+
+    func cachedUser(_ pubky: String) async -> LocalFirstRead<NexusUser> {
+        await cache.localFirst(NexusUser.self, key: Key.userView(pubky), ttl: NexusPolicy.userTTL)
+    }
+
+    func fetchUser(_ pubky: String, viewer: String?) async throws(NexusError) -> NexusUser {
+        let user = try await client.get(NexusUser.self, from: endpoints.userView(pubky, viewerID: viewer))
+        await cache.write(user, key: Key.userView(pubky))
+        await cache.write(user.details, key: Key.user(pubky))
+        return user
+    }
+
+    // MARK: Discovery (right drawer)
+
+    func cachedDiscovery(viewer: String) async -> LocalFirstRead<DiscoveryPage> {
+        await cache.localFirst(DiscoveryPage.self, key: Key.discovery(viewer: viewer), ttl: NexusPolicy.userTTL)
+    }
+
+    func fetchDiscovery(viewer: String) async throws(NexusError) -> DiscoveryPage {
+        async let usersTask = client.get([NexusUser].self, from: endpoints.userStream(source: .recommended, userID: viewer, viewerID: viewer, limit: NexusPolicy.suggestionsCount))
+        async let tagsTask = client.get([NexusHotTag].self, from: endpoints.hotTags(limit: NexusPolicy.hotTagsCount))
+        let users: [NexusUser]
+        let tags: [NexusHotTag]
+        do {
+            (users, tags) = try await (usersTask, tagsTask)
+        } catch let error as NexusError {
+            throw error
+        } catch {
+            throw NexusError.network
+        }
+        let page = DiscoveryPage(suggestions: users.map(\.details), hotTags: tags)
+        await cache.write(page, key: Key.discovery(viewer: viewer))
+        for details in page.suggestions {
+            await cache.write(details, key: Key.user(details.id))
+        }
+        return page
     }
 
     private func bootstrapTimeline(viewer: String) async throws(NexusError) -> TimelinePage? {

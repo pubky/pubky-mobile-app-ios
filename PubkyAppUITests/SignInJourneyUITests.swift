@@ -13,6 +13,10 @@ final class SignInJourneyUITests: XCTestCase {
         app.descendants(matching: .any)[id]
     }
 
+    private func text(_ app: XCUIApplication, containing fragment: String) -> XCUIElement {
+        app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+    }
+
     func testSignedOutShowsSignInScreen() {
         let app = launch("signedOut")
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
@@ -59,7 +63,7 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
         element(app, "signIn.button").tap()
         XCTAssertTrue(element(app, "screen.home").waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Hello from the fixture feed."].waitForExistence(timeout: 10))
+        XCTAssertTrue(text(app, containing: "Hello from the fixture feed").waitForExistence(timeout: 10))
     }
 
     func testRestoredSessionShowsHomeThenProfileAndSignOut() {
@@ -74,10 +78,42 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
     }
 
+    func testFilterDrawerChangesReach() {
+        let app = launch("restored")
+        XCTAssertTrue(element(app, "home.filters").waitForExistence(timeout: 15))
+        element(app, "home.filters").tap()
+        XCTAssertTrue(element(app, "drawer.filters").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Reach"].exists)
+        element(app, "filter.Popularity").tap()
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 10))
+    }
+
+    func testDiscoveryDrawerShowsSuggestionsAndHotTags() {
+        let app = launch("restored")
+        XCTAssertTrue(element(app, "home.discovery").waitForExistence(timeout: 15))
+        element(app, "home.discovery").tap()
+        XCTAssertTrue(element(app, "drawer.discovery").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Who to follow"].exists)
+        XCTAssertTrue(app.staticTexts["Hot tags"].exists)
+        XCTAssertTrue(app.staticTexts["Metamick"].waitForExistence(timeout: 10))
+    }
+
+    func testTagChipOpensTagFeedAndAuthorOpensProfile() {
+        let app = launch("restored")
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 15))
+        app.buttons["Tag bitcoin, 21"].firstMatch.tap()
+        XCTAssertTrue(element(app, "screen.tagFeed").waitForExistence(timeout: 10))
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 10))
+        app.buttons["Open profile of Fixture Author"].firstMatch.tap()
+        XCTAssertTrue(element(app, "screen.userProfile").waitForExistence(timeout: 10))
+    }
+
     func testPostDetailShowsReplies() {
         let app = launch("restored")
-        XCTAssertTrue(app.staticTexts["Hello from the fixture feed."].waitForExistence(timeout: 15))
-        app.staticTexts["Hello from the fixture feed."].tap()
+        XCTAssertTrue(text(app, containing: "Hello from the fixture feed").waitForExistence(timeout: 15))
+        app.buttons["2 replies"].firstMatch.tap()
         XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["First reply."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Second reply."].exists)

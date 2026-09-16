@@ -124,7 +124,7 @@ struct NexusRepositoryTests {
         let http = FakeHTTPClient(NexusFixtures.responder())
         let repo = makeRepository(http: http)
 
-        let page = try await repo.fetchTimeline(reach: .following, viewer: SDKFixtures.pubky, useBootstrap: true)
+        let page = try await repo.fetchTimeline(FeedFilter(reach: .following), viewer: SDKFixtures.pubky, useBootstrap: true)
         #expect(page.posts.count == 3)
         #expect(page.posts[0].author?.name == "Fixture Author")
         #expect(page.posts[1].attachments.first?.urls.feed == "\(NexusFixtures.author)/0035Q2WK2N3QG/feed")
@@ -135,17 +135,17 @@ struct NexusRepositoryTests {
         #expect(paths.filter { $0.hasSuffix("/v0/stream/users/by_ids") }.count == 1, "authors are hydrated in one batch")
         #expect(paths.filter { $0.hasSuffix("/v0/files/by_ids") }.count == 1)
 
-        guard case .fresh(let cached) = await repo.cachedTimeline(reach: .following, viewer: SDKFixtures.pubky) else { Issue.record("expected fresh cache"); return }
+        guard case .fresh(let cached) = await repo.cachedTimeline(FeedFilter(reach: .following), viewer: SDKFixtures.pubky) else { Issue.record("expected fresh cache"); return }
         #expect(cached == page)
     }
 
     @Test func hydrationReusesFreshUserCache() async throws {
         let http = FakeHTTPClient(NexusFixtures.responder())
         let repo = makeRepository(http: http)
-        _ = try await repo.fetchTimeline(reach: .all, viewer: SDKFixtures.pubky, useBootstrap: false)
+        _ = try await repo.fetchTimeline(FeedFilter(reach: .all), viewer: SDKFixtures.pubky, useBootstrap: false)
         let before = requestPaths(http).filter { $0.hasSuffix("/users/by_ids") }.count
 
-        _ = try await repo.fetchOlderTimeline(reach: .all, viewer: SDKFixtures.pubky, before: 1)
+        _ = try await repo.fetchMoreTimeline(FeedFilter(reach: .all), viewer: SDKFixtures.pubky, before: 1, skip: 3)
         #expect(requestPaths(http).filter { $0.hasSuffix("/users/by_ids") }.count == before, "no user request when all authors are cached")
     }
 
@@ -166,7 +166,7 @@ struct NexusRepositoryTests {
         await #expect(throws: NexusError.notFound) { try await repo.fetchPost(author: "a", postID: "p", viewer: nil) }
 
         let offline = makeRepository(http: FakeHTTPClient { _ in .failure })
-        await #expect(throws: NexusError.network) { try await offline.fetchTimeline(reach: .all, viewer: "v", useBootstrap: false) }
+        await #expect(throws: NexusError.network) { try await offline.fetchTimeline(FeedFilter(reach: .all), viewer: "v", useBootstrap: false) }
     }
 }
 
@@ -238,12 +238,15 @@ struct HomeTimelineModelTests {
         }
         let (model, _) = make(http: http)
         await model.onAppear()
-        await model.select(reach: .all)
-        #expect(model.reach == .all)
+        await model.apply(filter: FeedFilter(reach: .all))
+        #expect(model.filter.reach == .all)
         #expect(model.posts.count == 3)
 
-        // Force paging even though the first page was short.
-        await model.select(reach: .friends)
+        await model.apply(filter: FeedFilter(reach: .friends, sort: .popularity))
+        #expect(model.filter.sort == .popularity)
         #expect(model.posts.count == 3)
+        let popularityRequest = http.requests.compactMap { $0.url }.last { $0.path.hasSuffix("/v0/stream/posts") }
+            .flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
+        #expect(popularityRequest?.queryItems?.first { $0.name == "sorting" }?.value == "total_engagement")
     }
 }

@@ -19,6 +19,14 @@ enum StreamSorting: String, Sendable {
     case engagement = "total_engagement"
 }
 
+enum UserStreamSource: String, Sendable {
+    case recommended
+    case influencers
+    case followers
+    case following
+    case friends
+}
+
 enum StreamOrder: String, Sendable {
     case ascending
     case descending
@@ -87,6 +95,20 @@ struct NexusEndpoints: Sendable {
     }
 
     var postsByIDs: URL { nexus("v0/stream/posts/by_ids") }
+
+    /// `v0/stream/users?source=…&user_id=…` (recommended, influencers, followers, …).
+    func userStream(source: UserStreamSource, userID: String?, viewerID: String?, limit: Int) -> URL {
+        var items = [URLQueryItem(name: "source", value: source.rawValue)]
+        if let userID { items.append(URLQueryItem(name: "user_id", value: userID)) }
+        if let viewerID { items.append(URLQueryItem(name: "viewer_id", value: viewerID)) }
+        items.append(URLQueryItem(name: "limit", value: String(limit)))
+        return nexus("v0/stream/users", query: items)
+    }
+
+    /// `v0/tags/hot?limit=…`.
+    func hotTags(limit: Int) -> URL {
+        nexus("v0/tags/hot", query: [URLQueryItem(name: "limit", value: String(limit))])
+    }
     var usersByIDs: URL { nexus("v0/stream/users/by_ids") }
     var filesByIDs: URL { nexus("v0/files/by_ids") }
 
@@ -140,4 +162,7 @@ enum NexusPolicy {
     static let postTTL: Duration = .seconds(300)
     /// `ttlUserMs`.
     static let userTTL: Duration = .seconds(600)
+    /// "Who to follow" entries in the discovery drawer (Figma shows three).
+    static let suggestionsCount = 3
+    static let hotTagsCount = 3
 }

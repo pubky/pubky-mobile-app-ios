@@ -1,0 +1,184 @@
+import Foundation
+
+/// In-app destinations produced by post text, carried as URLs so `Text` can make them tappable.
+enum PostLink: Equatable, Sendable {
+    case profile(pubky: String)
+    case tag(label: String)
+    case post(author: String, id: String)
+    case external(URL)
+
+    static let scheme = "pubkyapp"
+
+    var url: URL {
+        switch self {
+        case .profile(let pubky):
+            return URL(string: "\(Self.scheme)://profile/\(pubky)")!
+        case .tag(let label):
+            var components = URLComponents()
+            components.scheme = Self.scheme
+            components.host = "tag"
+            components.queryItems = [URLQueryItem(name: "label", value: label)]
+            return components.url!
+        case .post(let author, let id):
+            return URL(string: "\(Self.scheme)://post/\(author)/\(id)")!
+        case .external(let url):
+            return url
+        }
+    }
+
+    init?(url: URL) {
+        guard url.scheme == Self.scheme else {
+            self = .external(url)
+            return
+        }
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        switch url.host {
+        case "profile":
+            let pubky = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            guard !pubky.isEmpty else { return nil }
+            self = .profile(pubky: pubky)
+        case "tag":
+            guard let label = components?.queryItems?.first(where: { $0.name == "label" })?.value, !label.isEmpty else { return nil }
+            self = .tag(label: label)
+        case "post":
+            let parts = url.path.split(separator: "/").map(String.init)
+            guard parts.count == 2 else { return nil }
+            self = .post(author: parts[0], id: parts[1])
+        default:
+            return nil
+        }
+    }
+}
+
+/// Turns post content into an `AttributedString` the way the web app's `PostText` does:
+/// inline markdown (bold, italic, code, strikethrough), hashtags → tag feeds, `pk:`/`pubky`
+/// mentions → profiles, bare URLs → external links shown as their host ("compact URLs").
+/// Markdown links (`[text](url)`) are not honoured, matching `remarkDisallowMarkdownLinks`; the
+/// URL is kept visible so it still gets linkified.
+enum PostContentParser {
+    /// `#tag` preceded by start or whitespace; the label stops at the tag-invalid characters
+    /// (`,`, `:`, whitespace), per pubky-app-specs `tagInvalidChars`.
+    static let hashtagPattern = try! NSRegularExpression(pattern: "(^|\\s)(#[a-zA-Z0-9][^,:\\s]*)", options: [])
+    /// `pk:` or `pubky` followed by exactly 52 z-base32 characters (web `PUBKY_IDENTIFIER_WITH_PREFIX_SOURCE`).
+    static let mentionPattern = try! NSRegularExpression(pattern: "(^|\\s)((?:pk:|pubky)[a-z0-9]{52})", options: [])
+    private static let markdownLinkPattern = try! NSRegularExpression(pattern: "\\[([^\\]]*)\\]\\(([^()\\s]*(?:\\([^()]*\\)[^()\\s]*)*)\\)", options: [])
+    private static let detector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    static func attributedString(for content: String) -> AttributedString {
+        let prepared = neutralizeMarkdownLinks(content)
+        var base: AttributedString
+        if let parsed = try? AttributedString(markdown: prepared, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)) {
+            base = parsed
+        } else {
+            base = AttributedString(prepared)
+        }
+
+        var result = AttributedString()
+        for run in base.runs {
+            let slice = AttributedString(base[run.range])
+            if let link = run.link {
+                // The markdown parser autolinks bare URLs; show those compacted like our own matches.
+                let text = String(slice.characters)
+                if text == link.absoluteString || link.absoluteString.hasSuffix(text) {
+                    var compact = AttributedString(compactLabel(for: link))
+                    compact.link = link
+                    result.append(compact)
+                } else {
+                    result.append(slice)
+                }
+                continue
+            }
+            result.append(linkify(slice))
+        }
+        return result
+    }
+
+    /// The first external URL in the content, for the link preview card.
+    static func firstExternalURL(in content: String) -> URL? {
+        let text = neutralizeMarkdownLinks(content)
+        let matches = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
+        for match in matches {
+            guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { continue }
+            return url
+        }
+        return nil
+    }
+
+    /// Host shown in place of a raw URL, e.g. `github.com` for `https://www.github.com/pubky`.
+    static func compactLabel(for url: URL) -> String {
+        guard var host = url.host?.lowercased(), !host.isEmpty else { return url.absoluteString }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        return host
+    }
+
+    // MARK: Internals
+
+    private static func neutralizeMarkdownLinks(_ content: String) -> String {
+        markdownLinkPattern.stringByReplacingMatches(in: content, range: NSRange(content.startIndex..., in: content), withTemplate: "$1 ($2)")
+    }
+
+    private struct Token {
+        let range: Range<String.Index>
+        let display: String
+        let link: PostLink
+    }
+
+    private static func linkify(_ slice: AttributedString) -> AttributedString {
+        let text = String(slice.characters)
+        guard !text.isEmpty else { return slice }
+        let nsRange = NSRange(text.startIndex..., in: text)
+        var tokens: [Token] = []
+
+        for match in detector.matches(in: text, range: nsRange) {
+            guard let range = Range(match.range, in: text), let url = match.url else { continue }
+            let scheme = url.scheme?.lowercased() ?? ""
+            guard scheme == "http" || scheme == "https" else { continue }
+            tokens.append(Token(range: range, display: compactLabel(for: url), link: .external(url)))
+        }
+        for match in mentionPattern.matches(in: text, range: nsRange) {
+            guard let range = Range(match.range(at: 2), in: text) else { continue }
+            let mention = String(text[range])
+            let pubky = mention.hasPrefix("pk:") ? String(mention.dropFirst(3)) : String(mention.dropFirst(5))
+            tokens.append(Token(range: range, display: "@" + pubky.shortPubky, link: .profile(pubky: pubky)))
+        }
+        for match in hashtagPattern.matches(in: text, range: nsRange) {
+            guard let range = Range(match.range(at: 2), in: text) else { continue }
+            let label = String(text[range].dropFirst())
+            tokens.append(Token(range: range, display: String(text[range]), link: .tag(label: label)))
+        }
+
+        // Earliest first; drop overlaps (a URL containing '#' wins over a hashtag inside it).
+        tokens.sort { $0.range.lowerBound < $1.range.lowerBound }
+        var kept: [Token] = []
+        for token in tokens {
+            if let last = kept.last, token.range.lowerBound < last.range.upperBound { continue }
+            kept.append(token)
+        }
+        guard !kept.isEmpty else { return slice }
+
+        var result = AttributedString()
+        var cursor = text.startIndex
+        for token in kept {
+            if cursor < token.range.lowerBound {
+                result.append(attributedSubstring(of: slice, text: text, range: cursor..<token.range.lowerBound))
+            }
+            var linked = AttributedString(token.display)
+            linked.link = token.link.url
+            result.append(linked)
+            cursor = token.range.upperBound
+        }
+        if cursor < text.endIndex {
+            result.append(attributedSubstring(of: slice, text: text, range: cursor..<text.endIndex))
+        }
+        return result
+    }
+
+    /// Slices `slice` (which has uniform attributes) by a `String.Index` range of its characters.
+    private static func attributedSubstring(of slice: AttributedString, text: String, range: Range<String.Index>) -> AttributedString {
+        let startOffset = text.distance(from: text.startIndex, to: range.lowerBound)
+        let length = text.distance(from: range.lowerBound, to: range.upperBound)
+        let start = slice.characters.index(slice.startIndex, offsetBy: startOffset)
+        let end = slice.characters.index(start, offsetBy: length)
+        return AttributedString(slice[start..<end])
+    }
+}

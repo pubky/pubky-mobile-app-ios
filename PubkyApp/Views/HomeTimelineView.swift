@@ -1,69 +1,155 @@
 import SwiftUI
 
+/// Figma "Explore - 375px": signed-in navbar, feeds tab bar, post list, floating bottom bar,
+/// with the filter drawer (left) and discovery drawer (right).
 struct HomeTimelineView: View {
     @Bindable var model: HomeTimelineModel
+    let discovery: DiscoveryModel
     let endpoints: NexusEndpoints
     let profile: ProfileState
-    let openProfile: () -> Void
+    let navigate: (AppRoute) -> Void
+
+    @State private var showsFilters = false
+    @State private var showsDiscovery = false
+    @State private var draftFilter: FeedFilter = .default
 
     var body: some View {
-        VStack(spacing: 0) {
-            header
-                .padding(.horizontal, Spacing.s4)
-                .padding(.top, Spacing.s3)
+        ZStack(alignment: .bottom) {
+            VStack(spacing: 0) {
+                navbar
+                    .padding(.horizontal, Spacing.s4)
+                    .padding(.top, Spacing.s6)
+                    .padding(.bottom, Spacing.s6)
 
-            reachPicker
-                .padding(.horizontal, Spacing.s4)
-                .padding(.vertical, Spacing.s3)
+                FeedTabsBar()
+                    .padding(.horizontal, Spacing.s4)
 
-            content
+                PostListView(model: model, endpoints: endpoints, bottomInset: 120)
+            }
+
+            BottomBar(profile: profile, endpoints: endpoints, navigate: navigate)
         }
         .background(Color.baseBackground)
         .toolbar(.hidden, for: .navigationBar)
+        .overlay {
+            SideDrawer(isPresented: $showsFilters, edge: .leading, width: 224) {
+                FilterDrawerView(filter: $draftFilter)
+            }
+        }
+        .overlay {
+            SideDrawer(isPresented: $showsDiscovery, edge: .trailing, width: 228) {
+                DiscoveryDrawerView(
+                    model: discovery,
+                    endpoints: endpoints,
+                    openUser: { showsDiscovery = false; navigate(.user(pubky: $0)) },
+                    openTag: { showsDiscovery = false; navigate(.tag(label: $0)) }
+                )
+            }
+        }
         .task { await model.onAppear() }
+        .onChange(of: draftFilter) { _, newValue in
+            Task { await model.apply(filter: newValue) }
+        }
+        .onAppear { draftFilter = model.filter }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.homeScreen)
     }
 
-    /// Figma "Pubky / Navbar / Home": logo left, account on the right.
-    private var header: some View {
+    /// Figma "Pubky / Navbar / Signed in": filters (ghost icon), centered logo, feed tips (ghost icon).
+    private var navbar: some View {
         HStack {
+            GhostIconButton(icon: .iconSlidersHorizontal, label: "Filters") { showsFilters = true }
+                .accessibilityIdentifier(AccessibilityID.homeFiltersButton)
+            Spacer()
             Image(.pubkyLogo)
                 .resizable()
                 .scaledToFit()
                 .frame(width: 109, height: 36)
                 .accessibilityLabel("Pubky")
             Spacer()
-            Button(action: openProfile) {
-                AvatarView(url: profileAvatarURL, name: profileName, size: 36)
-            }
-            .accessibilityLabel("Your profile")
-            .accessibilityIdentifier(AccessibilityID.homeProfileButton)
+            GhostIconButton(icon: .iconLightbulb, label: "Discover") { showsDiscovery = true }
+                .accessibilityIdentifier(AccessibilityID.homeDiscoveryButton)
         }
-        .frame(height: 36)
+        .frame(height: 48)
     }
+}
 
-    private var reachPicker: some View {
-        Picker("Feed", selection: Binding(
-            get: { model.reach },
-            set: { newValue in Task { await model.select(reach: newValue) } }
-        )) {
-            ForEach(HomeReach.allCases) { reach in
-                Text(reach.title).tag(reach)
-            }
+/// Figma "Variant=Ghost, Size=icon": 48pt hit area, 20pt icon.
+struct GhostIconButton: View {
+    let icon: ImageResource
+    let label: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(icon)
+                .resizable()
+                .frame(width: 20, height: 20)
+                .foregroundStyle(Color.baseForeground)
+                .frame(width: 48, height: 48)
+                .contentShape(Circle())
         }
-        .pickerStyle(.segmented)
-        .accessibilityIdentifier(AccessibilityID.homeReachPicker)
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
+}
 
-    @ViewBuilder
-    private var content: some View {
+/// Figma "Pubky / Navbar / Feeds": the built-in "All" feed. Custom feeds and "Create Feed" need
+/// homeserver reads/writes and arrive with the feeds milestone.
+struct FeedTabsBar: View {
+    var body: some View {
+        HStack(spacing: 0) {
+            VStack(spacing: 0) {
+                HStack(spacing: Spacing.s2) {
+                    Image(.iconRadio).resizable().frame(width: 20, height: 20)
+                    Text("All")
+                        .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+                }
+                .foregroundStyle(Color.baseForeground)
+                .padding(.horizontal, 10)
+                .padding(.vertical, Spacing.s2)
+                .padding(.vertical, 6)
+                Rectangle().fill(Color.baseForeground).frame(height: 1)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityAddTraits(.isSelected)
+
+            VStack(spacing: 0) {
+                HStack(spacing: Spacing.s2) {
+                    Image(.iconCirclePlus).resizable().frame(width: 20, height: 20)
+                    Text("Create Feed")
+                        .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+                }
+                .foregroundStyle(Color.baseMutedForeground.opacity(0.5))
+                .padding(.horizontal, 10)
+                .padding(.vertical, Spacing.s2)
+                .padding(.vertical, 6)
+                Rectangle().fill(Color.baseBorder).frame(height: 1)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("Create Feed (coming soon)")
+        }
+        .frame(height: 48)
+    }
+}
+
+/// The scrolling post list with loading / empty / error states, shared by home, tag and profile feeds.
+struct PostListView: View {
+    @Bindable var model: HomeTimelineModel
+    let endpoints: NexusEndpoints
+    var bottomInset: CGFloat = 0
+    var emptyTitle = "Nothing here yet"
+    var emptyDetail: String?
+
+    @Environment(\.postLinkHandler) private var linkHandler
+
+    var body: some View {
         switch model.phase {
         case .idle, .loading:
             VStack(spacing: Spacing.s3) {
                 Spacer()
                 ProgressView().tint(Color.baseBrand)
-                Text("Loading your feed…")
+                Text("Loading posts…")
                     .font(PubkyFont.caption)
                     .foregroundStyle(Color.baseMutedForeground)
                 Spacer()
@@ -79,10 +165,10 @@ struct HomeTimelineView: View {
             if model.posts.isEmpty {
                 VStack(spacing: Spacing.s3) {
                     Spacer()
-                    Text("Nothing here yet")
+                    Text(emptyTitle)
                         .font(PubkyFont.heading)
                         .foregroundStyle(Color.baseForeground)
-                    Text(emptyDetail)
+                    Text(emptyDetail ?? defaultEmptyDetail)
                         .font(PubkyFont.body)
                         .foregroundStyle(Color.baseMutedForeground)
                         .multilineTextAlignment(.center)
@@ -101,20 +187,21 @@ struct HomeTimelineView: View {
                     }
                     ForEach(model.posts) { post in
                         PostCardView(post: post, endpoints: endpoints)
-                            .background(
-                                NavigationLink(value: AppRoute.post(author: post.details.author, id: post.details.id)) { EmptyView() }
-                                    .opacity(0)
-                            )
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: Spacing.s1, leading: Spacing.s4, bottom: Spacing.s1, trailing: Spacing.s4))
-                        .task { await model.loadMoreIfNeeded(currentItem: post) }
+                            .contentShape(Rectangle())
+                            .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: 6, leading: Spacing.s4, bottom: 6, trailing: Spacing.s4))
+                            .task { await model.loadMoreIfNeeded(currentItem: post) }
                     }
                     if model.isLoadingMore {
                         HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     }
+                    Color.clear.frame(height: bottomInset)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
@@ -124,22 +211,14 @@ struct HomeTimelineView: View {
         }
     }
 
-    private var emptyDetail: String {
-        switch model.reach {
+    private var defaultEmptyDetail: String {
+        switch model.filter.reach {
+        case .network: return "Posts from your network will show up here."
         case .following: return "Posts from people you follow will show up here."
         case .friends: return "Posts from people who follow you back will show up here."
-        case .all: return "No posts have been indexed yet."
+        case .me: return "Your posts will show up here."
+        case .all: return "No posts match these filters yet."
         }
-    }
-
-    private var profileName: String? {
-        if case .loaded(let userProfile) = profile { return userProfile.name }
-        return nil
-    }
-
-    private var profileAvatarURL: URL? {
-        if case .loaded(let userProfile) = profile { return userProfile.avatarURL }
-        return nil
     }
 
     static func message(for error: NexusError) -> String {
@@ -172,5 +251,74 @@ struct FeedErrorView: View {
             Spacer()
         }
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Figma "Pubky / Bottombar": round 48pt buttons over a bottom gradient; the active tab uses the
+/// secondary fill, the others the outline style; the avatar opens the profile. Compose (the
+/// floating "+") is a homeserver write and is not shown yet.
+struct BottomBar: View {
+    let profile: ProfileState
+    let endpoints: NexusEndpoints
+    let navigate: (AppRoute) -> Void
+
+    var body: some View {
+        HStack(spacing: Spacing.s3) {
+            RoundBarButton(icon: .iconHouse, label: "Home", isActive: true) {}
+            RoundBarButton(icon: .iconSearch, label: "Search") { navigate(.comingSoon(title: "Search")) }
+            RoundBarButton(icon: .iconFlame, label: "Hot") { navigate(.comingSoon(title: "Hot")) }
+            RoundBarButton(icon: .iconLibrary, label: "Collections") { navigate(.comingSoon(title: "Collections")) }
+            RoundBarButton(icon: .iconSettings, label: "Settings") { navigate(.comingSoon(title: "Settings")) }
+            Button { navigate(.profile) } label: {
+                AvatarView(url: avatarURL, name: name, size: 48)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Your profile")
+            .accessibilityIdentifier(AccessibilityID.homeProfileButton)
+        }
+        .padding(.horizontal, Spacing.s6)
+        .padding(.vertical, Spacing.s3)
+        .frame(maxWidth: .infinity)
+        .background(
+            LinearGradient(colors: [Color.baseBackground.opacity(0), Color.baseBackground], startPoint: .top, endPoint: .bottom)
+                .padding(.top, -Spacing.s8)
+                .ignoresSafeArea(edges: .bottom)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.bottomBar)
+    }
+
+    private var name: String? {
+        if case .loaded(let userProfile) = profile { return userProfile.name }
+        return nil
+    }
+
+    private var avatarURL: URL? {
+        if case .loaded(let userProfile) = profile { return userProfile.avatarURL }
+        return nil
+    }
+}
+
+private struct RoundBarButton: View {
+    let icon: ImageResource
+    let label: String
+    var isActive = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(icon)
+                .resizable()
+                .frame(width: 24, height: 24)
+                .foregroundStyle(Color.baseForeground)
+                .frame(width: 48, height: 48)
+                .background(isActive ? Color.baseSecondary : Color.baseForeground.opacity(0.05), in: Circle())
+                .overlay {
+                    if !isActive { Circle().strokeBorder(Color.baseBorder, lineWidth: 1) }
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(isActive ? .isSelected : [])
     }
 }

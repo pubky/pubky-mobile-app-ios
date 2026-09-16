@@ -10,11 +10,13 @@ enum LoadPhase: Equatable, Sendable {
     case failed(NexusError)
 }
 
-/// Home feed: local-first first page, pull-to-refresh, and cursor paging by `indexed_at`.
+/// A post stream driven by a `FeedFilter`: local-first first page, pull-to-refresh, and paging
+/// (by `indexed_at` cursor for recent, by offset for popularity). Used by the home feed and by
+/// hashtag feeds.
 @MainActor
 @Observable
 final class HomeTimelineModel {
-    private(set) var reach: HomeReach = .following
+    private(set) var filter: FeedFilter
     private(set) var posts: [TimelinePost] = []
     private(set) var phase: LoadPhase = .idle
     /// A background refresh (stale cache or pull) is in flight while posts are already visible.
@@ -28,9 +30,10 @@ final class HomeTimelineModel {
     private let viewer: String
     private var loadTask: Task<Void, Never>?
 
-    init(repository: NexusRepository, viewer: String) {
+    init(repository: NexusRepository, viewer: String, filter: FeedFilter = .default) {
         self.repository = repository
         self.viewer = viewer
+        self.filter = filter
     }
 
     func onAppear() async {
@@ -38,9 +41,9 @@ final class HomeTimelineModel {
         await load(force: false)
     }
 
-    func select(reach: HomeReach) async {
-        guard reach != self.reach else { return }
-        self.reach = reach
+    func apply(filter newFilter: FeedFilter) async {
+        guard newFilter != filter else { return }
+        filter = newFilter
         posts = []
         reachedEnd = false
         lastError = nil
@@ -65,24 +68,24 @@ final class HomeTimelineModel {
 
     private func load(force: Bool) async {
         loadTask?.cancel()
-        let reach = reach
+        let filter = filter
         let task = Task { [weak self] in
             guard let self else { return }
-            await self.performLoad(reach: reach, force: force)
+            await self.performLoad(filter: filter, force: force)
         }
         loadTask = task
         await task.value
     }
 
-    private func performLoad(reach: HomeReach, force: Bool) async {
+    private func performLoad(filter: FeedFilter, force: Bool) async {
         var showedCache = false
         if !force {
-            switch await repository.cachedTimeline(reach: reach, viewer: viewer) {
+            switch await repository.cachedTimeline(filter, viewer: viewer) {
             case .fresh(let page):
-                apply(page, reach: reach)
+                apply(page, filter: filter)
                 return
             case .stale(let page):
-                apply(page, reach: reach)
+                apply(page, filter: filter)
                 showedCache = true
             case .miss:
                 break
@@ -97,12 +100,12 @@ final class HomeTimelineModel {
         defer { isRefreshing = false }
 
         do {
-            let page = try await repository.fetchTimeline(reach: reach, viewer: viewer, useBootstrap: !force)
-            guard !Task.isCancelled, self.reach == reach else { return }
-            apply(page, reach: reach)
+            let page = try await repository.fetchTimeline(filter, viewer: viewer, useBootstrap: !force)
+            guard !Task.isCancelled, self.filter == filter else { return }
+            apply(page, filter: filter)
             lastError = nil
         } catch {
-            guard !Task.isCancelled, self.reach == reach else { return }
+            guard !Task.isCancelled, self.filter == filter else { return }
             if posts.isEmpty {
                 phase = .failed(error)
             } else {
@@ -111,29 +114,66 @@ final class HomeTimelineModel {
         }
     }
 
-    private func apply(_ page: TimelinePage, reach: HomeReach) {
-        guard self.reach == reach else { return }
+    private func apply(_ page: TimelinePage, filter: FeedFilter) {
+        guard self.filter == filter else { return }
         posts = page.posts
         reachedEnd = page.posts.count < NexusPolicy.postsPerPage
         phase = .loaded
     }
 
     private func loadMore() async {
-        guard !isLoadingMore, !reachedEnd, case .loaded = phase, let oldest = posts.last?.details.indexedAt else { return }
+        guard !isLoadingMore, !reachedEnd, case .loaded = phase, !posts.isEmpty else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
-        let reach = reach
+        let filter = filter
         do {
-            let older = try await repository.fetchOlderTimeline(reach: reach, viewer: viewer, before: oldest)
-            guard self.reach == reach else { return }
+            let older = try await repository.fetchMoreTimeline(filter, viewer: viewer, before: posts.last?.details.indexedAt, skip: posts.count)
+            guard self.filter == filter else { return }
             let known = Set(posts.map(\.id))
             let fresh = older.filter { !known.contains($0.id) }
             posts.append(contentsOf: fresh)
             if fresh.isEmpty || older.count < NexusPolicy.postsPerPage { reachedEnd = true }
             lastError = nil
         } catch {
-            guard self.reach == reach else { return }
+            guard self.filter == filter else { return }
             lastError = error
+        }
+    }
+}
+
+/// Backing model for the discovery (right) drawer.
+@MainActor
+@Observable
+final class DiscoveryModel {
+    private(set) var page: DiscoveryPage?
+    private(set) var phase: LoadPhase = .idle
+
+    private let repository: NexusRepository
+    private let viewer: String
+
+    init(repository: NexusRepository, viewer: String) {
+        self.repository = repository
+        self.viewer = viewer
+    }
+
+    func load() async {
+        if case .loading = phase { return }
+        switch await repository.cachedDiscovery(viewer: viewer) {
+        case .fresh(let cached):
+            page = cached
+            phase = .loaded
+            return
+        case .stale(let cached):
+            page = cached
+            phase = .loaded
+        case .miss:
+            phase = .loading
+        }
+        do {
+            page = try await repository.fetchDiscovery(viewer: viewer)
+            phase = .loaded
+        } catch {
+            if page == nil { phase = .failed(error) }
         }
     }
 }

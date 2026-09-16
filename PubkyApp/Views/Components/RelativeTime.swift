@@ -7,16 +7,16 @@ enum RelativeTime {
         Date(timeIntervalSince1970: TimeInterval(ms) / 1000)
     }
 
-    /// "5m ago", "2h ago", falling back to an absolute date after a week.
+    /// Figma "Pubky / Post / Time": "now", "5m", "2h", "3d", then an absolute date after a week.
     static func string(fromMilliseconds ms: NexusTimestamp, now: Date = Date()) -> String {
-        let date = date(fromMilliseconds: ms)
-        if now.timeIntervalSince(date) > 7 * 24 * 3600 {
-            return accessibleString(fromMilliseconds: ms)
+        let seconds = max(0, now.timeIntervalSince(date(fromMilliseconds: ms)))
+        switch seconds {
+        case ..<60: return "now"
+        case ..<3600: return "\(Int(seconds / 60))m"
+        case ..<86_400: return "\(Int(seconds / 3600))h"
+        case ..<(7 * 86_400): return "\(Int(seconds / 86_400))d"
+        default: return date(fromMilliseconds: ms).formatted(date: .abbreviated, time: .omitted)
         }
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        formatter.dateTimeStyle = .numeric
-        return formatter.localizedString(for: date, relativeTo: now)
     }
 
     static func accessibleString(fromMilliseconds ms: NexusTimestamp) -> String {

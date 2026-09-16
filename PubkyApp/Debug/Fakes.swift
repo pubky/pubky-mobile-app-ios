@@ -258,7 +258,7 @@ enum NexusFixtures {
     /// Timeline of three posts (one with an image, one reply-tagged) by two authors.
     static var timelinePosts: [[String: Any]] {
         [
-        postJSON(id: "0035Q4D3H1SF0", content: "Hello from the fixture feed.", indexedAt: 1_789_530_927_344, replies: 2, tags: [("pubky", 3)]),
+        postJSON(id: "0035Q4D3H1SF0", content: "Hello from the fixture feed. Read https://pubky.app/about and follow #pubky and pk:\(SDKFixtures.pubky)", indexedAt: 1_789_530_927_344, replies: 2, tags: [("pubky", 3), ("bitcoin", 21)]),
         postJSON(id: "0035Q2WK2N3QG", content: "A picture is worth a thousand words.", indexedAt: 1_789_504_888_072, kind: "image", attachments: [fileURI]),
         postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "Second author checking in.", indexedAt: 1_789_400_000_000),
         ]
@@ -289,6 +289,40 @@ enum NexusFixtures {
                 if param("source") == "post_replies" { return .http(status: 200, body: data(replyPosts)) }
                 if param("end") != nil { return .http(status: 200, body: data([])) }
                 return .http(status: 200, body: data(timelinePosts))
+            }
+            if path.hasSuffix("/v0/stream/users") {
+                return .http(status: 200, body: data([
+                    userJSON(id: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", name: "Metamick"),
+                    userJSON(id: author, name: "Fixture Author"),
+                ]))
+            }
+            if path.hasSuffix("/v0/tags/hot") {
+                return .http(status: 200, body: data([
+                    ["label": "bitcoin", "taggers_id": [author], "tagged_count": 16, "taggers_count": 4],
+                    ["label": "keys", "taggers_id": [author], "tagged_count": 176, "taggers_count": 40],
+                    ["label": "pubky", "taggers_id": [author], "tagged_count": 149, "taggers_count": 30],
+                ]))
+            }
+            if path.contains("/v0/user/"), !path.hasSuffix("/details") {
+                let pubky = path.split(separator: "/").last.map(String.init) ?? ""
+                return .http(status: 200, body: data(userJSON(id: pubky, name: pubky == author ? "Fixture Author" : "Satoshi")))
+            }
+            if path.hasSuffix("/v0/stream/users") {
+                return .http(status: 200, body: data([
+                    userJSON(id: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", name: "Metamick"),
+                    userJSON(id: author, name: "Fixture Author"),
+                ]))
+            }
+            if path.hasSuffix("/v0/tags/hot") {
+                return .http(status: 200, body: data([
+                    ["label": "bitcoin", "taggers_id": [author], "tagged_count": 16, "taggers_count": 4],
+                    ["label": "keys", "taggers_id": [author], "tagged_count": 176, "taggers_count": 40],
+                    ["label": "pubky", "taggers_id": [author], "tagged_count": 149, "taggers_count": 30],
+                ]))
+            }
+            if path.contains("/v0/user/"), !path.hasSuffix("/details") {
+                let pubky = path.split(separator: "/").last.map(String.init) ?? ""
+                return .http(status: 200, body: data(userJSON(id: pubky, name: pubky == author ? "Fixture Author" : "Satoshi")))
             }
             if path.hasSuffix("/v0/stream/users/by_ids") {
                 return .http(status: 200, body: data([

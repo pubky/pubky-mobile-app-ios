@@ -4,6 +4,8 @@ struct PostDetailView: View {
     @Bindable var model: PostDetailModel
     let endpoints: NexusEndpoints
 
+    @Environment(\.postLinkHandler) private var linkHandler
+
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Spacing.s3) {
@@ -30,7 +32,7 @@ struct PostDetailView: View {
         } else {
             switch model.postPhase {
             case .failed(let error):
-                Text(HomeTimelineView.message(for: error))
+                Text(PostListView.message(for: error))
                     .font(PubkyFont.body)
                     .foregroundStyle(Color.baseMutedForeground)
                     .frame(maxWidth: .infinity)
@@ -57,7 +59,7 @@ struct PostDetailView: View {
             HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }
                 .padding(.vertical, Spacing.s4)
         case .failed(let error):
-            Text(HomeTimelineView.message(for: error))
+            Text(PostListView.message(for: error))
                 .font(PubkyFont.caption)
                 .foregroundStyle(Color.baseMutedForeground)
         case .loaded:
@@ -68,10 +70,9 @@ struct PostDetailView: View {
                     .padding(.vertical, Spacing.s2)
             } else {
                 ForEach(model.replies) { reply in
-                    NavigationLink(value: AppRoute.post(author: reply.details.author, id: reply.details.id)) {
-                        PostCardView(post: reply, endpoints: endpoints)
-                    }
-                    .buttonStyle(.plain)
+                    PostCardView(post: reply, endpoints: endpoints)
+                        .contentShape(Rectangle())
+                        .onTapGesture { linkHandler.open(.post(author: reply.details.author, id: reply.details.id)) }
                 }
             }
         }

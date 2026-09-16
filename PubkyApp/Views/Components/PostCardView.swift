@@ -1,102 +1,130 @@
 import SwiftUI
 
-/// A post as rendered in timelines and at the top of the detail screen.
+/// Figma "Pubky / Post": `base/card` surface, radius 8, 24pt padding, 16pt gaps.
 struct PostCardView: View {
     let post: TimelinePost
     let endpoints: NexusEndpoints
-    /// Detail mode: full content, larger type, absolute timestamp.
+    /// Detail mode: full content, absolute timestamp.
     var isExpanded = false
 
+    @Environment(\.postLinkHandler) private var linkHandler
+
     var body: some View {
-        VStack(alignment: .leading, spacing: Spacing.s3) {
+        VStack(alignment: .leading, spacing: Spacing.s4) {
+            if post.post.relationships.reposted != nil {
+                repostHeader
+            }
+
             header
 
             if !post.details.content.isEmpty {
-                Text(post.details.content)
-                    .font(isExpanded ? PubkyFont.lead : PubkyFont.body)
-                    .foregroundStyle(Color.baseForeground)
-                    .lineLimit(isExpanded ? nil : 12)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
+                PostTextView(content: post.details.content, lineLimit: isExpanded ? nil : 12)
             }
 
-            let images = post.attachments.filter(\.isImage)
-            if !images.isEmpty {
-                AttachmentsView(files: images, endpoints: endpoints)
+            if !post.attachments.isEmpty {
+                MediaAttachmentsView(files: post.attachments, endpoints: endpoints)
             } else if let attachments = post.details.attachments, !attachments.isEmpty {
-                Label("\(attachments.count) attachment\(attachments.count == 1 ? "" : "s")", systemImage: "paperclip")
-                    .font(PubkyFont.caption)
-                    .foregroundStyle(Color.baseMutedForeground)
+                HStack(spacing: Spacing.s2) {
+                    Image(.iconPaperclip).resizable().frame(width: 16, height: 16)
+                    Text("\(attachments.count) attachment\(attachments.count == 1 ? "" : "s")")
+                }
+                .font(PubkyFont.caption)
+                .foregroundStyle(Color.baseMutedForeground)
             }
 
-            if !post.post.tags.isEmpty {
-                TagsRow(tags: post.post.tags)
+            if let url = PostContentParser.firstExternalURL(in: post.details.content) {
+                LinkPreviewView(url: url)
             }
 
             if isExpanded {
                 Text(RelativeTime.accessibleString(fromMilliseconds: post.details.indexedAt))
-                    .font(PubkyFont.caption)
+                    .font(PubkyFont.label)
                     .foregroundStyle(Color.baseMutedForeground)
             }
 
-            countsRow
+            interactRow
         }
-        .padding(Spacing.s4)
-        .background(Color.baseForeground.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.baseBorder, lineWidth: 1))
+        .padding(Spacing.s6)
+        .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.postCard)
     }
 
+    // MARK: Header
+
+    private var repostHeader: some View {
+        HStack(spacing: Spacing.s2) {
+            Image(.iconRepeat).resizable().frame(width: 16, height: 16)
+            Text("Reposted")
+                .font(.custom(PubkyFont.Family.bold, size: 16, relativeTo: .body))
+            Spacer()
+        }
+        .foregroundStyle(Color.baseForeground)
+    }
+
     private var header: some View {
-        HStack(alignment: .center, spacing: Spacing.s3) {
-            AvatarView(url: avatarURL, name: post.author?.name, size: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(displayName)
-                    .font(PubkyFont.buttonLabel)
-                    .foregroundStyle(Color.baseForeground)
-                    .lineLimit(1)
-                    .accessibilityIdentifier(AccessibilityID.postAuthor)
-                HStack(spacing: Spacing.s1) {
-                    Text(post.details.author.shortPubky)
-                    if !isExpanded {
-                        Text("·")
-                        Text(RelativeTime.string(fromMilliseconds: post.details.indexedAt))
-                            .accessibilityLabel(RelativeTime.accessibleString(fromMilliseconds: post.details.indexedAt))
+        HStack(alignment: .top, spacing: Spacing.s2) {
+            Button {
+                linkHandler.open(.profile(pubky: post.details.author))
+            } label: {
+                HStack(spacing: Spacing.s2) {
+                    AvatarView(url: avatarURL, name: post.author?.name, size: 40)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(displayName)
+                            .font(.custom(PubkyFont.Family.bold, size: 16, relativeTo: .body))
+                            .foregroundStyle(Color.baseForeground)
+                            .lineLimit(1)
+                            .accessibilityIdentifier(AccessibilityID.postAuthor)
+                        Text(post.details.author.shortPubky.uppercased())
+                            .font(PubkyFont.label)
+                            .tracking(1.2)
+                            .foregroundStyle(Color.baseMutedForeground)
+                            .lineLimit(1)
                     }
                 }
-                .font(PubkyFont.label)
-                .foregroundStyle(Color.baseMutedForeground)
-                .lineLimit(1)
             }
-            Spacer(minLength: 0)
-            if post.post.relationships.replied != nil {
-                Image(systemName: "arrowshape.turn.up.left")
-                    .font(.caption)
-                    .foregroundStyle(Color.baseMutedForeground)
-                    .accessibilityLabel("Reply")
-            } else if post.post.relationships.reposted != nil {
-                Image(systemName: "arrow.2.squarepath")
-                    .font(.caption)
-                    .foregroundStyle(Color.baseMutedForeground)
-                    .accessibilityLabel("Repost")
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open profile of \(displayName)")
+
+            Spacer(minLength: Spacing.s2)
+
+            if !isExpanded {
+                HStack(spacing: Spacing.s1) {
+                    Image(.iconClock).resizable().frame(width: 16, height: 16)
+                    Text(RelativeTime.string(fromMilliseconds: post.details.indexedAt))
+                        .font(PubkyFont.label)
+                        .tracking(1.2)
+                }
+                .foregroundStyle(Color.baseMutedForeground)
+                .accessibilityLabel(RelativeTime.accessibleString(fromMilliseconds: post.details.indexedAt))
             }
         }
     }
 
-    private var countsRow: some View {
-        HStack(spacing: Spacing.s5) {
-            Label("\(post.post.counts.replies)", systemImage: "bubble.left")
-                .accessibilityLabel("\(post.post.counts.replies) replies")
-            Label("\(post.post.counts.reposts)", systemImage: "arrow.2.squarepath")
-                .accessibilityLabel("\(post.post.counts.reposts) reposts")
-            Label("\(post.post.counts.tags)", systemImage: "tag")
-                .accessibilityLabel("\(post.post.counts.tags) tags")
-            Spacer()
+    // MARK: Interact row
+
+    private var interactRow: some View {
+        VStack(alignment: .leading, spacing: Spacing.s4) {
+            if !post.post.tags.isEmpty {
+                FlowLayout(spacing: Spacing.s2) {
+                    ForEach(post.post.tags, id: \.label) { tag in
+                        TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship) {
+                            linkHandler.open(.tag(label: tag.label))
+                        }
+                    }
+                }
+            }
+            HStack(spacing: Spacing.s2) {
+                Spacer(minLength: 0)
+                PostActionPill(icon: .iconTag, count: post.post.counts.tags, accessibilityLabel: "\(post.post.counts.tags) tags")
+                PostActionPill(icon: .iconMessageCircle, count: post.post.counts.replies, accessibilityLabel: "\(post.post.counts.replies) replies") {
+                    linkHandler.open(.post(author: post.details.author, id: post.details.id))
+                }
+                PostActionPill(icon: .iconRepeat, count: post.post.counts.reposts, accessibilityLabel: "\(post.post.counts.reposts) reposts")
+                PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
+                PostActionPill(icon: .iconEllipsis, accessibilityLabel: "More")
+            }
         }
-        .font(PubkyFont.label)
-        .foregroundStyle(Color.baseMutedForeground)
-        .labelStyle(.titleAndIcon)
     }
 
     private var displayName: String {
@@ -110,59 +138,38 @@ struct PostCardView: View {
     }
 }
 
-/// Image attachments in a 1–4 tile grid using the CDN `feed` variant.
-struct AttachmentsView: View {
-    let files: [NexusFileDetails]
-    let endpoints: NexusEndpoints
+/// Left-aligned wrapping row, for tag chips (Figma `flex-wrap`).
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 8
 
-    var body: some View {
-        let shown = Array(files.prefix(4))
-        let columns = shown.count == 1 ? 1 : 2
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.s2), count: columns), spacing: Spacing.s2) {
-            ForEach(shown, id: \.uri) { file in
-                Color.baseSecondary
-                    .aspectRatio(shown.count == 1 ? 16 / 10 : 1, contentMode: .fit)
-                    .overlay {
-                        AsyncImage(url: endpoints.fileURL(relativePath: file.urls.feed)) { phase in
-                            switch phase {
-                            case .success(let image):
-                                image.resizable().scaledToFill()
-                            case .empty:
-                                ProgressView().tint(Color.baseMutedForeground)
-                            case .failure:
-                                Image(systemName: "photo").foregroundStyle(Color.baseMutedForeground)
-                            @unknown default:
-                                EmptyView()
-                            }
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .accessibilityLabel(file.name)
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > width {
+                x = 0
+                y += rowHeight + spacing
+                rowHeight = 0
             }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
         }
+        return CGSize(width: width == .infinity ? x : width, height: y + rowHeight)
     }
-}
 
-struct TagsRow: View {
-    let tags: [NexusTag]
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: Spacing.s2) {
-                ForEach(tags, id: \.label) { tag in
-                    HStack(spacing: Spacing.s1) {
-                        Text(tag.label)
-                        Text("\(tag.taggersCount)")
-                            .foregroundStyle(Color.baseMutedForeground)
-                    }
-                    .font(PubkyFont.label)
-                    .foregroundStyle(tag.relationship ? Color.baseBrand : Color.baseForeground)
-                    .padding(.horizontal, Spacing.s3)
-                    .padding(.vertical, 6)
-                    .background(Color.baseSecondary, in: Capsule())
-                    .accessibilityLabel("Tag \(tag.label), \(tag.taggersCount)")
-                }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + spacing
+                rowHeight = 0
             }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
         }
     }
 }
