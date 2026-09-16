@@ -64,7 +64,7 @@ enum PostContentParser {
     private static let markdownLinkPattern = try! NSRegularExpression(pattern: "\\[([^\\]]*)\\]\\(([^()\\s]*(?:\\([^()]*\\)[^()\\s]*)*)\\)", options: [])
     private static let detector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
-    static func attributedString(for content: String) -> AttributedString {
+    static func attributedString(for content: String, resolver: InAppLinkResolver = .production) -> AttributedString {
         let prepared = neutralizeMarkdownLinks(content)
         var base: AttributedString
         if let parsed = try? AttributedString(markdown: prepared, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)) {
@@ -77,28 +77,32 @@ enum PostContentParser {
         for run in base.runs {
             let slice = AttributedString(base[run.range])
             if let link = run.link {
-                // The markdown parser autolinks bare URLs; show those compacted like our own matches.
+                // The markdown parser autolinks bare URLs; show those compacted like our own matches,
+                // and route app links in-app.
                 let text = String(slice.characters)
                 if text == link.absoluteString || link.absoluteString.hasSuffix(text) {
-                    var compact = AttributedString(compactLabel(for: link))
-                    compact.link = link
+                    let target = resolver.resolve(link) ?? .external(link)
+                    var compact = AttributedString(resolver.label(for: target, original: link))
+                    compact.link = target.url
                     result.append(compact)
                 } else {
                     result.append(slice)
                 }
                 continue
             }
-            result.append(linkify(slice))
+            result.append(linkify(slice, resolver: resolver))
         }
         return result
     }
 
-    /// The first external URL in the content, for the link preview card.
-    static func firstExternalURL(in content: String) -> URL? {
+    /// The first external URL in the content, for the link preview card. In-app links are skipped:
+    /// they navigate instead (the web renders a post preview card for those; a follow-up here).
+    static func firstExternalURL(in content: String, resolver: InAppLinkResolver = .production) -> URL? {
         let text = neutralizeMarkdownLinks(content)
         let matches = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
         for match in matches {
             guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { continue }
+            if resolver.resolve(url) != nil { continue }
             return url
         }
         return nil
@@ -123,7 +127,7 @@ enum PostContentParser {
         let link: PostLink
     }
 
-    private static func linkify(_ slice: AttributedString) -> AttributedString {
+    private static func linkify(_ slice: AttributedString, resolver: InAppLinkResolver) -> AttributedString {
         let text = String(slice.characters)
         guard !text.isEmpty else { return slice }
         let nsRange = NSRange(text.startIndex..., in: text)
@@ -133,7 +137,12 @@ enum PostContentParser {
             guard let range = Range(match.range, in: text), let url = match.url else { continue }
             let scheme = url.scheme?.lowercased() ?? ""
             guard scheme == "http" || scheme == "https" else { continue }
-            tokens.append(Token(range: range, display: compactLabel(for: url), link: .external(url)))
+            let target = resolver.resolve(url) ?? .external(url)
+            tokens.append(Token(range: range, display: resolver.label(for: target, original: url), link: target))
+        }
+        for match in InAppLinkResolver.pubkyURIPattern.matches(in: text, range: nsRange) {
+            guard let range = Range(match.range, in: text), let url = URL(string: String(text[range])), let target = resolver.resolve(url) else { continue }
+            tokens.append(Token(range: range, display: resolver.label(for: target, original: url), link: target))
         }
         for match in mentionPattern.matches(in: text, range: nsRange) {
             guard let range = Range(match.range(at: 2), in: text) else { continue }
