@@ -1,10 +1,9 @@
 // swift-tools-version: 6.0
 //
 // PubkyAppSpecsKit wraps the pubky-app-specs UniFFI bindings (write-object builders, URI helpers,
-// validation limits). Spike: Vendor/ is produced by the pubky-app-specs-ffi-spike crate's
-// build_ios.sh; the real artifact should be published by the pubky-app-specs repository and fetched
-// by scripts/bootstrap.sh like PubkyCoreKit. The xcframework is a *dynamic* framework on purpose so
-// its Rust runtime stays separate from PubkyCore's static library.
+// validation limits). Vendor/ is git-ignored and produced by rust/pubky-app-specs-ffi/build_ios.sh,
+// which scripts/bootstrap.sh runs. The xcframework is a *dynamic* framework on purpose so its Rust
+// runtime stays separate from PubkyCore's static library.
 import PackageDescription
 
 let package = Package(

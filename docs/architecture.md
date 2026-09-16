@@ -157,9 +157,8 @@ Two constraints were found while proving this on device:
   layout; two different definitions of that struct in one build fail to compile.
 
 The framework's module is named after the framework (`ffi_module_name = "PubkyAppSpecs"`) so Clang's framework
-lookup finds it. Interim build: the `pubky-app-specs-ffi-spike` crate (outside this repo) and
-`scripts/vendor-specs-kit.sh`; target state: `pubky-app-specs` publishes `bindings/ios` and it becomes a second
-entry in `Dependencies.lock`.
+lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the published `pubky-app-specs` crate
+(no code is copied), so following a specs release is a version bump plus `bootstrap.sh`.
 
 ## Later upgrade path
 

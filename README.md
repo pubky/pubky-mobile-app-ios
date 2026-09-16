@@ -11,6 +11,7 @@ your pubky, name and avatar**, with Keychain session persistence and sign-out, o
 - A physical iPhone with [Pubky Ring](https://pubkyring.app/) installed for the end-to-end sign-in; the simulator
   can build and run every screen through debug fixtures but cannot open Ring.
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) only if you change `project.yml` (`brew install xcodegen`).
+- Rust via [rustup](https://rustup.rs) to build `PubkyAppSpecsKit` (`bootstrap.sh` adds the iOS targets).
 
 ## Clean checkout, in this order
 
@@ -26,17 +27,12 @@ places it under the git-ignored `Packages/PubkyCoreKit/Vendor/`, and refuses to 
 Until it has run, the `PubkyCoreKit` package cannot resolve and the project does not build. With a local checkout of
 the FFI repo you can skip the network: `scripts/bootstrap.sh --from-local ../pubky-core-ffi`.
 
-The second package, `PubkyAppSpecsKit` (pubky-app-specs write-object builders), is vendored the same way into the
-ignored `Packages/PubkyAppSpecsKit/Vendor/`. Until the `pubky-app-specs` repository publishes iOS bindings, build them
-from the interim crate and copy them in:
-
-```sh
-(cd ../pubky-app-specs-ffi-spike && ./build_ios.sh)   # needs rustup targets aarch64-apple-ios{,-sim}
-scripts/vendor-specs-kit.sh ../pubky-app-specs-ffi-spike
-```
-
-That framework is deliberately **dynamic** and built with the same UniFFI version as pubky-core-ffi (0.25.3); see
-`docs/architecture.md` for why.
+The second package, `PubkyAppSpecsKit` (write-object builders from the `pubky-app-specs` crate), is built by the
+same `bootstrap.sh` run from `rust/pubky-app-specs-ffi/` and vendored into the ignored
+`Packages/PubkyAppSpecsKit/Vendor/`. That step needs Rust (`rustup`; the script adds the iOS targets) and takes a
+couple of minutes the first time. `SKIP_SPECS_KIT=1 scripts/bootstrap.sh` skips it. The framework is deliberately
+**dynamic** and built with the same UniFFI version as pubky-core-ffi (0.25.3); see `docs/architecture.md` for why.
+To track a new `pubky-app-specs` release, bump the version in `rust/pubky-app-specs-ffi/Cargo.toml` and rerun.
 
 ## Build and test
 
@@ -63,8 +59,10 @@ path. The XCUITests in `PubkyAppUITests` use these fixtures.
 ```
 project.yml                 XcodeGen spec; regenerate PubkyApp.xcodeproj with `xcodegen generate`
 Config/                     Shared.xcconfig (committed) includes Local.xcconfig (ignored, team id)
-scripts/bootstrap.sh        SDK fetch + verification;  Dependencies.lock = revision + SHA-256 per artifact
-Packages/PubkyCoreKit/      Swift 5-mode package wrapping the vendored xcframework and generated bindings
+scripts/bootstrap.sh        SDK fetch + verification (Dependencies.lock = revision + SHA-256 per artifact), then specs build
+rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs; build_ios.sh produces PubkyAppSpecsKit's framework
+Packages/PubkyCoreKit/      Swift 5-mode package wrapping the vendored pubky-core-ffi xcframework and bindings
+Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)
   App/                      @main, dependency wiring
   SDK/                      PubkySDKClient, LivePubkySDKClient, execution lanes, SDKResponseDecoder

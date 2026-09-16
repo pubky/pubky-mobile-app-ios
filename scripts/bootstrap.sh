@@ -4,6 +4,8 @@
 # Packages/PubkyCoreKit/Vendor/ directory and verifies every artifact against
 # Dependencies.lock. Idempotent: artifacts that already match are left alone.
 #
+# Then builds the second package, PubkyAppSpecsKit, from rust/pubky-app-specs-ffi (needs Rust).
+#
 # Usage:
 #   scripts/bootstrap.sh                 # download from GitHub at the pinned revision
 #   scripts/bootstrap.sh --from-local DIR  # extract from a local pubky-core-ffi git checkout
@@ -11,6 +13,7 @@
 #
 # Environment:
 #   PUBKY_CORE_FFI_LOCAL   same as --from-local
+#   SKIP_SPECS_KIT=1       do not build PubkyAppSpecsKit
 #
 set -euo pipefail
 
@@ -27,7 +30,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --write-lock) WRITE_LOCK=1; shift ;;
     --from-local) LOCAL_CHECKOUT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
     *) echo "bootstrap: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
@@ -134,3 +137,13 @@ if [[ $mismatch -ne 0 ]]; then
 fi
 
 echo "bootstrap: vendored SDK ready at $VENDOR_DIR"
+
+# Second package: pubky-app-specs through UniFFI, built locally from rust/pubky-app-specs-ffi.
+if [[ "${SKIP_SPECS_KIT:-0}" == "1" ]]; then
+  echo "bootstrap: skipping PubkyAppSpecsKit (SKIP_SPECS_KIT=1)"
+elif ! command -v cargo >/dev/null 2>&1; then
+  echo "bootstrap: cargo not found; install Rust (https://rustup.rs) to build PubkyAppSpecsKit" >&2
+  exit 1
+else
+  "$REPO_ROOT/rust/pubky-app-specs-ffi/build_ios.sh"
+fi

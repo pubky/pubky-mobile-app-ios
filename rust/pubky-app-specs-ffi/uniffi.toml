@@ -1,0 +1,4 @@
+[bindings.swift]
+# The FFI module must be named after the framework so Clang's framework lookup finds it.
+ffi_module_name = "PubkyAppSpecs"
+module_name = "PubkyAppSpecsBindings"
