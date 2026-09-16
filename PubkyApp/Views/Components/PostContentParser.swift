@@ -66,25 +66,34 @@ enum PostContentParser {
 
     static func attributedString(for content: String, resolver: InAppLinkResolver = .production) -> AttributedString {
         let prepared = neutralizeMarkdownLinks(content)
-        var base: AttributedString
+        let base: AttributedString
         if let parsed = try? AttributedString(markdown: prepared, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)) {
             base = parsed
         } else {
             base = AttributedString(prepared)
         }
+        return enrich(base, resolver: resolver, allowMarkdownLinks: false)
+    }
 
+    /// Adds links, hashtags, mentions and in-app routing to already-parsed markdown text.
+    /// With `allowMarkdownLinks` (articles) `[text](url)` runs keep their text and are routed in-app
+    /// when the URL is a Pubky one; otherwise they are expected to have been neutralised upstream.
+    static func enrich(_ base: AttributedString, resolver: InAppLinkResolver, allowMarkdownLinks: Bool) -> AttributedString {
         var result = AttributedString()
         for run in base.runs {
             let slice = AttributedString(base[run.range])
             if let link = run.link {
-                // The markdown parser autolinks bare URLs; show those compacted like our own matches,
-                // and route app links in-app.
                 let text = String(slice.characters)
-                if text == link.absoluteString || link.absoluteString.hasSuffix(text) {
+                if Self.isBareURLText(text, for: link) {
+                    // The markdown parser autolinks bare URLs; show those compacted like our own matches.
                     let target = resolver.resolve(link) ?? .external(link)
                     var compact = AttributedString(resolver.label(for: target, original: link))
                     compact.link = target.url
                     result.append(compact)
+                } else if allowMarkdownLinks, let target = resolver.resolve(link) {
+                    var routed = slice
+                    routed.link = target.url
+                    result.append(routed)
                 } else {
                     result.append(slice)
                 }
@@ -115,6 +124,19 @@ enum PostContentParser {
         return host
     }
 
+    /// Whether a linked run is the URL itself (autolinked bare URL, possibly without its scheme) as
+    /// opposed to `[text](url)` with its own label.
+    private static func isBareURLText(_ text: String, for link: URL) -> Bool {
+        let url = link.absoluteString
+        return text == url || url == "http://" + text || url == "https://" + text || url == text + "/"
+    }
+
+    /// `pubky://3jubj…4rjo/pub/loopky/decks/…` for URIs that point at other Pubky apps.
+    static func compactPubkyURI(_ url: URL) -> String {
+        guard let host = url.host else { return url.absoluteString }
+        return "pubky://" + host.shortPubky + url.path
+    }
+
     // MARK: Internals
 
     private static func neutralizeMarkdownLinks(_ content: String) -> String {
@@ -124,7 +146,8 @@ enum PostContentParser {
     private struct Token {
         let range: Range<String.Index>
         let display: String
-        let link: PostLink
+        /// `nil` for display-only rewrites (a raw `pubky://` URI to another app, shown compact).
+        let link: PostLink?
     }
 
     private static func linkify(_ slice: AttributedString, resolver: InAppLinkResolver) -> AttributedString {
@@ -141,8 +164,12 @@ enum PostContentParser {
             tokens.append(Token(range: range, display: resolver.label(for: target, original: url), link: target))
         }
         for match in InAppLinkResolver.pubkyURIPattern.matches(in: text, range: nsRange) {
-            guard let range = Range(match.range, in: text), let url = URL(string: String(text[range])), let target = resolver.resolve(url) else { continue }
-            tokens.append(Token(range: range, display: resolver.label(for: target, original: url), link: target))
+            guard let range = Range(match.range, in: text), let url = URL(string: String(text[range])) else { continue }
+            if let target = resolver.resolve(url) {
+                tokens.append(Token(range: range, display: resolver.label(for: target, original: url), link: target))
+            } else {
+                tokens.append(Token(range: range, display: compactPubkyURI(url), link: nil))
+            }
         }
         for match in mentionPattern.matches(in: text, range: nsRange) {
             guard let range = Range(match.range(at: 2), in: text) else { continue }
@@ -172,7 +199,7 @@ enum PostContentParser {
                 result.append(attributedSubstring(of: slice, text: text, range: cursor..<token.range.lowerBound))
             }
             var linked = AttributedString(token.display)
-            linked.link = token.link.url
+            if let link = token.link { linked.link = link.url }
             result.append(linked)
             cursor = token.range.upperBound
         }

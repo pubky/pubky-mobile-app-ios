@@ -9,6 +9,12 @@ struct PostCardView: View {
 
     @Environment(\.postLinkHandler) private var linkHandler
 
+    /// Parsed `{title, body}` for `kind: long` posts; nil renders the content as a regular post.
+    private var article: ArticleContent? {
+        guard post.details.kind == "long" else { return nil }
+        return ArticleContent.parse(post.details.content)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
             if post.post.relationships.reposted != nil {
@@ -17,23 +23,31 @@ struct PostCardView: View {
 
             header
 
-            if !post.details.content.isEmpty {
-                PostTextView(content: post.details.content, lineLimit: isExpanded ? nil : 12)
-            }
-
-            if !post.attachments.isEmpty {
-                MediaAttachmentsView(files: post.attachments, endpoints: endpoints)
-            } else if let attachments = post.details.attachments, !attachments.isEmpty {
-                HStack(spacing: Spacing.s2) {
-                    Image(.iconPaperclip).resizable().frame(width: 16, height: 16)
-                    Text("\(attachments.count) attachment\(attachments.count == 1 ? "" : "s")")
+            if let article {
+                if isExpanded {
+                    ArticleDetailView(article: article, attachments: post.attachments, endpoints: endpoints)
+                } else {
+                    ArticleCardView(article: article, attachments: post.attachments, endpoints: endpoints)
                 }
-                .font(PubkyFont.caption)
-                .foregroundStyle(Color.baseMutedForeground)
-            }
+            } else {
+                if !post.details.content.isEmpty {
+                    PostTextView(content: post.details.content, lineLimit: isExpanded ? nil : 12)
+                }
 
-            if let url = PostContentParser.firstExternalURL(in: post.details.content) {
-                LinkPreviewView(url: url)
+                if !post.attachments.isEmpty {
+                    MediaAttachmentsView(files: post.attachments, endpoints: endpoints)
+                } else if let attachments = post.details.attachments, !attachments.isEmpty {
+                    HStack(spacing: Spacing.s2) {
+                        Image(.iconPaperclip).resizable().frame(width: 16, height: 16)
+                        Text("\(attachments.count) attachment\(attachments.count == 1 ? "" : "s")")
+                    }
+                    .font(PubkyFont.caption)
+                    .foregroundStyle(Color.baseMutedForeground)
+                }
+
+                if let url = PostContentParser.firstExternalURL(in: post.details.content) {
+                    LinkPreviewView(url: url)
+                }
             }
 
             if isExpanded {

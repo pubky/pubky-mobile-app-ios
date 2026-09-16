@@ -273,8 +273,15 @@ enum NexusFixtures {
         postJSON(id: "0035Q4D3H1SF0", content: "Hello from the fixture feed. Read https://pubky.app/about and follow #pubky and pk:\(SDKFixtures.pubky)", indexedAt: 1_789_530_927_344, replies: 2, tags: [("pubky", 3), ("bitcoin", 21)]),
         postJSON(id: "0035Q2WK2N3QG", content: "A picture is worth a thousand words.", indexedAt: 1_789_504_888_072, kind: "image", attachments: [fileURI]),
         postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "Second author checking in.", indexedAt: 1_789_400_000_000),
+        postJSON(id: "0035Q0ART1CLE", content: articleContent, indexedAt: 1_789_300_000_000, kind: "long", attachments: [fileURI], tags: [("pubky-weekly", 1)]),
         ]
     }
+
+    /// `kind: long` envelope with a heading, list, link and an inline image in slot 1 (slot 0 is the cover).
+    static let articleContent: String = {
+        let body = "Public posts from the last seven days across tracked Pubky-ecosystem projects.\n\n## Loopky\n\n- Loopky is used as a flashcard app on Pubky, see [the post](https://pubky.app/post/\(author)/0035Q4D3H1SF0).\n- Another **bold** item.\n\n> Claimant posts, not a changelog.\n\nRead more at https://pubky.app/about."
+        return String(decoding: try! JSONSerialization.data(withJSONObject: ["title": "Pubky weekly, 7 Sep 2026", "body": body]), as: UTF8.self)
+    }()
 
     static var replyPosts: [[String: Any]] {
         [
