@@ -20,21 +20,25 @@ after 60 seconds, which several steps rely on.
 | Field | Value |
 |-------|-------|
 | Date | 2026-09-15 |
-| iPhone model / iOS version | iPhone 15 Pro (paired, not yet used) |
-| Pubky Ring version | not yet recorded (latest release at time of writing: v1.19, 2026-09-04) |
-| App build (commit) | initial milestone commit |
-| Xcode | 26.6 (17F113), iOS 26.5 SDK, Swift 6.3.3 |
+| iPhone model / iOS version | iPhone 15 Pro (iPhone16,1); iOS version not recorded |
+| Pubky Ring version | not recorded (latest App Store release at time of testing: v1.19, 2026-09-04) |
+| App build (commit) | 58a7abb (milestone commits 184903f..58a7abb) |
+| Xcode | 26.6 (17F113), iOS 26.5 SDK, Swift 6.3.3; Personal Team `M2WLPY92FY`, automatic signing |
+| Account | Warlando, `h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy` (no avatar uploaded, so the placeholder is the expected rendering; the web app's facehash fallback is client-side only) |
 
 | # | Result (pass / fail / pending) | Notes |
 |---|-------------------------------|-------|
-| 1 | pending | Blocked on signing: no Apple ID account in Xcode for team `M2WLPY92FY`, so no development provisioning profile for `app.pubky.ios`. Sign in under Xcode > Settings > Accounts, then build to the device. |
-| 2 | pending | Same as 1. |
-| 3 | pending | Same as 1. |
-| 4 | pending | Same as 1. |
-| 5 | pending | Same as 1. |
-| 6 | pending | Same as 1. |
-| 7 | pending | Same as 1. |
-| 8 | pending | Same as 1. |
+| 1 | pass | Automatic return via `x-success` (iOS back link shows "Pubky Ring") and manual return both land on the profile with the correct pubky and name. |
+| 2 | pass | Approval after ~45 s in Ring succeeds. |
+| 3 | pass | Ring's 60 s auto-deny returns to the app with "Sign-in cancelled"; the next sign-in starts immediately. |
+| 4 | pass | Terminate and reopen restores the session through "Restoring your session…" without a new approval. |
+| 5 | pass | Sign out persists across relaunch. |
+| 6 | pass | Cancel in-app, then late approval in Ring: no session created, next sign-in works. |
+| 7 | pass | Three manual-return-then-cancel cycles reach "A previous sign-in is still finishing"; quit and reopen recovers. |
+| 8 | pass | With Ring unavailable the sign-in screen shows the explanation and the Get Pubky Ring link. |
+
+First device install required trusting the developer certificate once (Settings > General > VPN & Device
+Management), as expected for a Personal Team build.
 
 Verified without the device (2026-09-15): UniFFI contract gate on the iOS 26.5 simulator (arm64); 80 unit tests
 including the app-hosted Keychain test; 7 XCUITest journeys; `build-for-testing` for `generic/platform=iOS` with
