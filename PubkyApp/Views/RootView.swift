@@ -3,6 +3,7 @@ import SwiftUI
 struct RootView: View {
     @Bindable var model: AppSessionModel
     let nexus: NexusRepository
+    let preferences: PreferencesStore
 
     var body: some View {
         Group {
@@ -32,7 +33,7 @@ struct RootView: View {
                     Task { await model.signOut() }
                 }
             case .authenticated(let pubky, let profile):
-                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus)
+                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences)
                     .id(pubky)
             }
         }

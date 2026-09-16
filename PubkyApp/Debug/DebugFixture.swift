@@ -89,7 +89,7 @@ enum DebugFixture: String, CaseIterable {
             endpoints: NexusEndpoints(configuration: .production),
             cache: .inMemoryOnly()
         )
-        return AppDependencies(model: model, nexus: nexus)
+        return AppDependencies(model: model, nexus: nexus, preferences: InMemoryPreferencesStore())
     }
 }
 #endif

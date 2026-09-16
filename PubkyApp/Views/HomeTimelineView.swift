@@ -138,6 +138,13 @@ struct PostListView: View {
     var emptyDetail: String?
 
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
+
+    /// Posts by muted authors are hidden on this device (web `muted`).
+    private var visiblePosts: [TimelinePost] {
+        guard let muted = preferences?.mutedSet, !muted.isEmpty else { return model.posts }
+        return model.posts.filter { !muted.contains($0.details.author) }
+    }
 
     var body: some View {
         switch model.phase {
@@ -181,7 +188,7 @@ struct PostListView: View {
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     }
-                    ForEach(model.posts) { post in
+                    ForEach(visiblePosts) { post in
                         PostCardView(post: post, endpoints: endpoints)
                             .contentShape(Rectangle())
                             .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }

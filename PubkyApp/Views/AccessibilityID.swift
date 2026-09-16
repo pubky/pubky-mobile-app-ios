@@ -45,6 +45,12 @@ enum AccessibilityID {
     static let profileSeeAllTags = "profile.seeAllTags"
     static let collectionItems = "collection.items"
     static let repostPreview = "post.repostPreview"
+    static let settingsScreen = "screen.settings"
+    static func settingsTab(_ section: SettingsSection) -> String { "settings.tab.\(section.rawValue)" }
+    static let unmuteAllButton = "settings.unmuteAll"
+    static func settingsSection(_ section: SettingsSection) -> String { "screen.settings.\(section.rawValue)" }
+    static func unmuteButton(_ pubky: String) -> String { "settings.unmute.\(pubky)" }
+    static let profileMuteButton = "profile.mute"
     static func profileTab(_ tab: ProfileTab) -> String { "profile.tab.\(tab.rawValue)" }
     static let profileRetryButton = "profile.retry"
     static let profileSignOutButton = "profile.signOut"

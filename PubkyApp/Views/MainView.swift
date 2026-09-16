@@ -8,6 +8,8 @@ enum AppRoute: Hashable {
     case user(pubky: String)
     /// Posts tagged with a label.
     case tag(label: String)
+    /// Settings root or one of its sections.
+    case settings(SettingsSection?)
     /// Bottom-bar destinations that arrive with later milestones.
     case comingSoon(title: String)
 }
@@ -22,14 +24,18 @@ struct MainView: View {
     @State private var path: [AppRoute] = []
     @State private var home: HomeTimelineModel
     @State private var discovery: DiscoveryModel
+    @State private var preferences: PreferencesModel
+    /// External URL awaiting the "Show confirmation before redirecting" prompt.
+    @State private var pendingExternalURL: URL?
 
-    init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository) {
+    init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore) {
         self.session = session
         self.pubky = pubky
         self.profile = profile
         self.nexus = nexus
         _home = State(initialValue: HomeTimelineModel(repository: nexus, viewer: pubky))
         _discovery = State(initialValue: DiscoveryModel(repository: nexus, viewer: pubky))
+        _preferences = State(initialValue: PreferencesModel(store: preferencesStore, pubky: pubky))
     }
 
     var body: some View {
@@ -47,6 +53,24 @@ struct MainView: View {
         }
         .overlay(alignment: .bottom) {
             BottomBar(profile: profile, endpoints: nexus.endpoints, active: activeTab, select: select)
+        }
+        .environment(preferences)
+        // Privacy setting "Show confirmation before redirecting": web links ask first.
+        .environment(\.openURL, OpenURLAction { url in
+            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", preferences.preferences.privacy.showConfirm else {
+                return .systemAction
+            }
+            pendingExternalURL = url
+            return .handled
+        })
+        .confirmationDialog("Leave Pubky?", isPresented: Binding(get: { pendingExternalURL != nil }, set: { if !$0 { pendingExternalURL = nil } }), titleVisibility: .visible, presenting: pendingExternalURL) { url in
+            Button("Open \(url.host ?? url.absoluteString)") {
+                UIApplication.shared.open(url)
+                pendingExternalURL = nil
+            }
+            Button("Cancel", role: .cancel) { pendingExternalURL = nil }
+        } message: { url in
+            Text(url.absoluteString)
         }
         .environment(\.postLinkHandler, PostLinkHandler { link in
             switch link {
@@ -74,12 +98,12 @@ struct MainView: View {
         switch path.last {
         case nil: return .home
         case .profile: return .profile
+        case .settings: return .settings
         case .comingSoon(let title):
             switch title {
             case "Search": return .search
             case "Hot": return .hot
             case "Collections": return .collections
-            case "Settings": return .settings
             default: return nil
             }
         case .post, .user, .tag: return nil
@@ -95,7 +119,7 @@ struct MainView: View {
         case .search: path = [.comingSoon(title: "Search")]
         case .hot: path = [.comingSoon(title: "Hot")]
         case .collections: path = [.comingSoon(title: "Collections")]
-        case .settings: path = [.comingSoon(title: "Settings")]
+        case .settings: path = [.settings(nil)]
         }
     }
 
@@ -110,6 +134,8 @@ struct MainView: View {
             UserProfileScreen(nexus: nexus, pubky: target, viewer: pubky)
         case .tag(let label):
             TagFeedScreen(nexus: nexus, label: label, viewer: pubky)
+        case .settings(let section):
+            SettingsScreen(initial: section ?? .account, preferences: preferences, nexus: nexus) { Task { await session.signOut() } }
         case .comingSoon(let title):
             ComingSoonView(title: title)
         }
@@ -128,6 +154,25 @@ private struct PostDetailScreen: View {
 
     var body: some View {
         PostDetailView(model: model, endpoints: nexus.endpoints)
+    }
+}
+
+/// Owns the selected settings tab per pushed settings screen.
+private struct SettingsScreen: View {
+    @Bindable var preferences: PreferencesModel
+    let nexus: NexusRepository
+    let signOut: () -> Void
+    @State private var section: SettingsSection
+
+    init(initial: SettingsSection, preferences: PreferencesModel, nexus: NexusRepository, signOut: @escaping () -> Void) {
+        self.preferences = preferences
+        self.nexus = nexus
+        self.signOut = signOut
+        _section = State(initialValue: initial)
+    }
+
+    var body: some View {
+        SettingsView(section: $section, preferences: preferences, repository: nexus, signOut: signOut)
     }
 }
 

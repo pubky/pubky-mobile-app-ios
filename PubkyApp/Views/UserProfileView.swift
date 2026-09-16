@@ -61,7 +61,7 @@ struct UserProfileView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ProfileTabsBar(selected: $model.tab)
+            IconTabsBar(tabs: ProfileTab.allCases, selected: $model.tab, icon: \.icon, title: \.title) { AccessibilityID.profileTab($0) }
             content
                 .id(model.tab)
         }
@@ -141,40 +141,6 @@ struct SectionTitle: View {
             .foregroundStyle(Color.baseMutedForeground)
             .lineLimit(1)
             .accessibilityAddTraits(.isHeader)
-    }
-}
-
-/// Figma "Pro Blocks / Tab Nav Links": equal-width icon tabs, 20pt glyphs, hairline underline
-/// (foreground when selected, border otherwise).
-struct ProfileTabsBar: View {
-    @Binding var selected: ProfileTab
-
-    var body: some View {
-        HStack(spacing: 0) {
-            ForEach(ProfileTab.allCases) { tab in
-                let isSelected = tab == selected
-                Button {
-                    selected = tab
-                } label: {
-                    VStack(spacing: 0) {
-                        Image(tab.icon)
-                            .resizable()
-                            .frame(width: 20, height: 20)
-                            .foregroundStyle(isSelected ? Color.baseForeground : Color.baseMutedForeground)
-                            .padding(.vertical, 14)
-                            .frame(maxWidth: .infinity)
-                        Rectangle().fill(isSelected ? Color.baseForeground : Color.baseBorder).frame(height: 1)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(tab.title)
-                .accessibilityIdentifier(AccessibilityID.profileTab(tab))
-                .accessibilityAddTraits(isSelected ? [.isSelected] : [])
-            }
-        }
-        .frame(height: 48)
-        .background(Color.baseBackground)
     }
 }
 
@@ -347,6 +313,7 @@ struct ProfileHeaderView: View {
     var signOut: (() -> Void)?
 
     @State private var copiedPubky = false
+    @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
@@ -410,6 +377,13 @@ struct ProfileHeaderView: View {
                 } else {
                     HeaderPill(icon: user.relationship.following ? .iconUserRoundCheck : .iconUserRoundPlus, title: user.relationship.following ? "Following" : "Follow", action: nil)
                         .accessibilityLabel(user.relationship.following ? "Following (coming soon)" : "Follow (coming soon)")
+                    if let preferences {
+                        let muted = preferences.isMuted(user.details.id)
+                        HeaderPill(icon: .iconMegaphoneOff, title: muted ? "Unmute" : "Mute") {
+                            preferences.setMuted(user.details.id, !muted)
+                        }
+                        .accessibilityIdentifier(AccessibilityID.profileMuteButton)
+                    }
                 }
             }
 

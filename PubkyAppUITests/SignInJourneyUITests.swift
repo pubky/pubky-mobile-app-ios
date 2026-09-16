@@ -145,4 +145,39 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Posts (2)"].exists)
         XCTAssertTrue(text(app, containing: "A picture is worth a thousand words").waitForExistence(timeout: 10))
     }
+
+    func testSettingsTabsMuteAndUnmute() {
+        let app = launch("restored")
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 15))
+
+        // Mute the fixture author from their profile; their posts leave the feed.
+        app.buttons["Open profile of Fixture Author"].firstMatch.tap()
+        XCTAssertTrue(element(app, "profile.mute").waitForExistence(timeout: 10))
+        element(app, "profile.mute").tap()
+        app.buttons["Home"].tap()
+        XCTAssertTrue(element(app, "screen.home").waitForExistence(timeout: 10))
+        XCTAssertFalse(text(app, containing: "Hello from the fixture feed").waitForExistence(timeout: 2))
+
+        // Settings: tabs, a toggle, then unmute from the Muted users tab.
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(element(app, "screen.settings").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Account"].exists)
+        element(app, "settings.tab.notifications").tap()
+        XCTAssertTrue(app.staticTexts["Platform notifications"].waitForExistence(timeout: 5))
+        element(app, "settings.tab.privacy").tap()
+        XCTAssertTrue(app.staticTexts["Privacy and Safety"].waitForExistence(timeout: 5))
+        element(app, "settings.tab.mutedUsers").tap()
+        XCTAssertTrue(app.staticTexts["Muted users"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 10))
+        element(app, "settings.unmuteAll").tap()
+        XCTAssertTrue(app.staticTexts["You haven't muted anyone."].waitForExistence(timeout: 5))
+        element(app, "settings.tab.help").tap()
+        XCTAssertTrue(app.staticTexts["FAQ"].waitForExistence(timeout: 5))
+
+        // Account tab signs out.
+        element(app, "settings.tab.account").tap()
+        XCTAssertTrue(element(app, "profile.signOut").waitForExistence(timeout: 5))
+        element(app, "profile.signOut").tap()
+        XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
+    }
 }
