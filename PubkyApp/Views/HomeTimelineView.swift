@@ -1,12 +1,12 @@
 import SwiftUI
 
-/// Figma "Explore - 375px": signed-in navbar, feeds tab bar, post list, floating bottom bar,
-/// with the filter drawer (left) and discovery drawer (right).
+/// Figma "Explore - 375px": signed-in navbar, feeds tab bar and post list, with the filter drawer
+/// (left) and discovery drawer (right). The floating bottom bar is hosted by `MainView` so it stays
+/// on every screen.
 struct HomeTimelineView: View {
     @Bindable var model: HomeTimelineModel
     let discovery: DiscoveryModel
     let endpoints: NexusEndpoints
-    let profile: ProfileState
     let navigate: (AppRoute) -> Void
 
     @State private var showsFilters = false
@@ -14,20 +14,16 @@ struct HomeTimelineView: View {
     @State private var draftFilter: FeedFilter = .default
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                navbar
-                    .padding(.horizontal, Spacing.s4)
-                    .padding(.top, Spacing.s6)
-                    .padding(.bottom, Spacing.s6)
+        VStack(spacing: 0) {
+            navbar
+                .padding(.horizontal, Spacing.s4)
+                .padding(.top, Spacing.s6)
+                .padding(.bottom, Spacing.s6)
 
-                FeedTabsBar()
-                    .padding(.horizontal, Spacing.s4)
+            FeedTabsBar()
+                .padding(.horizontal, Spacing.s4)
 
-                PostListView(model: model, endpoints: endpoints, bottomInset: 120)
-            }
-
-            BottomBar(profile: profile, endpoints: endpoints, navigate: navigate)
+            PostListView(model: model, endpoints: endpoints)
         }
         .background(Color.baseBackground)
         .toolbar(.hidden, for: .navigationBar)
@@ -256,24 +252,34 @@ struct FeedErrorView: View {
 
 /// Figma "Pubky / Bottombar": round 48pt buttons over a bottom gradient; the active tab uses the
 /// secondary fill, the others the outline style; the avatar opens the profile. Compose (the
-/// floating "+") is a homeserver write and is not shown yet.
+/// floating "+") is a homeserver write and is not shown yet. Shown on every screen by `MainView`.
 struct BottomBar: View {
+    enum Tab: Equatable { case home, search, hot, collections, settings, profile }
+
     let profile: ProfileState
     let endpoints: NexusEndpoints
-    let navigate: (AppRoute) -> Void
+    let active: Tab?
+    let select: (Tab) -> Void
+
+    /// Space the bar occupies above the safe area, for content insets.
+    static let height: CGFloat = 48 + Spacing.s3 * 2
 
     var body: some View {
         HStack(spacing: Spacing.s3) {
-            RoundBarButton(icon: .iconHouse, label: "Home", isActive: true) {}
-            RoundBarButton(icon: .iconSearch, label: "Search") { navigate(.comingSoon(title: "Search")) }
-            RoundBarButton(icon: .iconFlame, label: "Hot") { navigate(.comingSoon(title: "Hot")) }
-            RoundBarButton(icon: .iconLibrary, label: "Collections") { navigate(.comingSoon(title: "Collections")) }
-            RoundBarButton(icon: .iconSettings, label: "Settings") { navigate(.comingSoon(title: "Settings")) }
-            Button { navigate(.profile) } label: {
+            RoundBarButton(icon: .iconHouse, label: "Home", isActive: active == .home) { select(.home) }
+            RoundBarButton(icon: .iconSearch, label: "Search", isActive: active == .search) { select(.search) }
+            RoundBarButton(icon: .iconFlame, label: "Hot", isActive: active == .hot) { select(.hot) }
+            RoundBarButton(icon: .iconLibrary, label: "Collections", isActive: active == .collections) { select(.collections) }
+            RoundBarButton(icon: .iconSettings, label: "Settings", isActive: active == .settings) { select(.settings) }
+            Button { select(.profile) } label: {
                 AvatarView(url: avatarURL, name: name, size: 48)
+                    .overlay {
+                        if active == .profile { Circle().strokeBorder(Color.baseForeground, lineWidth: 2) }
+                    }
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Your profile")
+            .accessibilityAddTraits(active == .profile ? .isSelected : [])
             .accessibilityIdentifier(AccessibilityID.homeProfileButton)
         }
         .padding(.horizontal, Spacing.s6)

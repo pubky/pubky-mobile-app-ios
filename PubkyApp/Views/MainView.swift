@@ -34,12 +34,19 @@ struct MainView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            HomeTimelineView(model: home, discovery: discovery, endpoints: nexus.endpoints, profile: profile) { route in
+            HomeTimelineView(model: home, discovery: discovery, endpoints: nexus.endpoints) { route in
                 path.append(route)
             }
             .navigationDestination(for: AppRoute.self) { route in
                 destination(for: route)
             }
+        }
+        // Content scrolls under the floating bar, with room reserved so the last item clears it.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Color.clear.frame(height: BottomBar.height)
+        }
+        .overlay(alignment: .bottom) {
+            BottomBar(profile: profile, endpoints: nexus.endpoints, active: activeTab, select: select)
         }
         .environment(\.postLinkHandler, PostLinkHandler { link in
             switch link {
@@ -53,6 +60,36 @@ struct MainView: View {
                 break
             }
         })
+    }
+
+    /// Which bottom-bar button reflects the screen on top of the stack.
+    private var activeTab: BottomBar.Tab? {
+        switch path.last {
+        case nil: return .home
+        case .profile: return .profile
+        case .comingSoon(let title):
+            switch title {
+            case "Search": return .search
+            case "Hot": return .hot
+            case "Collections": return .collections
+            case "Settings": return .settings
+            default: return nil
+            }
+        case .post, .user, .tag: return nil
+        }
+    }
+
+    /// Bottom bar taps replace the stack with the destination; Home pops to the root.
+    private func select(_ tab: BottomBar.Tab) {
+        guard tab != activeTab else { return }
+        switch tab {
+        case .home: path = []
+        case .profile: path = [.profile]
+        case .search: path = [.comingSoon(title: "Search")]
+        case .hot: path = [.comingSoon(title: "Hot")]
+        case .collections: path = [.comingSoon(title: "Collections")]
+        case .settings: path = [.comingSoon(title: "Settings")]
+        }
     }
 
     @ViewBuilder
