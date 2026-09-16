@@ -20,8 +20,24 @@ struct NexusModelsTests {
         let asObject = try JSONDecoder().decode(NexusFileDetails.self, from: NexusFixtures.data(NexusFixtures.fileJSON(urlsAsString: false)))
         #expect(asString.urls == asObject.urls)
         #expect(asString.urls.feed == "\(NexusFixtures.author)/0035Q2WK2N3QG/feed")
+
+        // Non-image files carry null feed/small variants (seen on production for audio/mpeg).
+        var audio = NexusFixtures.fileJSON(urlsAsString: true)
+        audio["content_type"] = "audio/mpeg"
+        audio["urls"] = "{\"main\":\"o/f/main\",\"feed\":null,\"small\":null}"
+        let decodedAudio = try JSONDecoder().decode(NexusFileDetails.self, from: NexusFixtures.data(audio))
+        #expect(decodedAudio.urls.feed == nil)
+        #expect(decodedAudio.urls.feedOrMain == "o/f/main")
         #expect(asString.isImage)
         #expect(asString.createdAt == 1_789_504_886_490_000)
+    }
+
+    @Test func lossyArrayDropsOnlyTheBrokenElements() throws {
+        let json = """
+        [\(String(decoding: NexusFixtures.data(NexusFixtures.userJSON(id: "a", name: "A")), as: UTF8.self)), {"details": "broken"}, 42, \(String(decoding: NexusFixtures.data(NexusFixtures.userJSON(id: "b", name: "B")), as: UTF8.self))]
+        """
+        let users = try JSONDecoder().decode(LossyArray<NexusUser>.self, from: Data(json.utf8)).elements
+        #expect(users.map(\.details.id) == ["a", "b"])
     }
 
     @Test func decodesUserAndOptionalSocialGraphStatus() throws {
@@ -51,6 +67,10 @@ struct NexusEndpointsTests {
         let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
         #expect(url.path == "/v0/stream/posts")
         #expect(items.map(\.name) == ["source", "observer_id", "viewer_id", "sorting", "limit", "end"])
+        var older = PostStreamQuery(source: .all)
+        older.start = 999
+        let olderItems = try #require(URLComponents(url: endpoints.postStream(older), resolvingAgainstBaseURL: false)?.queryItems)
+        #expect(olderItems.first { $0.name == "start" }?.value == "999")
         #expect(items.first { $0.name == "source" }?.value == "following")
         #expect(items.first { $0.name == "limit" }?.value == "10")
     }
@@ -227,7 +247,7 @@ struct HomeTimelineModelTests {
         let http = FakeHTTPClient { request in
             let url = request.url!
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            if url.path.hasSuffix("/v0/stream/posts"), query.contains(where: { $0.name == "end" }) {
+            if url.path.hasSuffix("/v0/stream/posts"), query.contains(where: { $0.name == "start" || $0.name == "skip" }) {
                 // Older page: one duplicate and one new post.
                 return .http(status: 200, body: NexusFixtures.data([
                     NexusFixtures.postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "dup", indexedAt: 1_789_400_000_000),

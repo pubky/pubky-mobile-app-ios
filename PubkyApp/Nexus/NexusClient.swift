@@ -42,6 +42,16 @@ struct NexusClient: Sendable {
         return try await send(request, decoding: type)
     }
 
+    /// GET a JSON array, skipping elements that fail to decode.
+    func getLossy<T: Decodable & Sendable>(_ element: T.Type, from url: URL) async throws(NexusError) -> [T] {
+        try await get(LossyArray<T>.self, from: url).elements
+    }
+
+    /// POST for a JSON array, skipping elements that fail to decode.
+    func postLossy<Body: Encodable, T: Decodable & Sendable>(_ element: T.Type, to url: URL, body: Body) async throws(NexusError) -> [T] {
+        try await post(LossyArray<T>.self, to: url, body: body).elements
+    }
+
     private func send<T: Decodable>(_ request: URLRequest, decoding type: T.Type) async throws(NexusError) -> T {
         let data: Data
         let response: HTTPURLResponse
@@ -62,6 +72,38 @@ struct NexusClient: Sendable {
             return try Self.decoder.decode(type, from: data)
         } catch {
             throw NexusError.decoding(String(describing: error))
+        }
+    }
+}
+
+/// Decodes a JSON array element by element, dropping entries that fail to decode instead of
+/// failing the whole response. One malformed post, user or file record must not blank a page.
+struct LossyArray<Element: Decodable & Sendable>: Decodable, Sendable {
+    let elements: [Element]
+
+    init(from decoder: any Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var elements: [Element] = []
+        while !container.isAtEnd {
+            if let element = try? container.decode(Element.self) {
+                elements.append(element)
+            } else {
+                _ = try? container.decode(AnyJSONValue.self)
+            }
+        }
+        self.elements = elements
+    }
+
+    /// Consumes one arbitrary JSON value so the container advances past a bad element.
+    private struct AnyJSONValue: Decodable {
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            if container.decodeNil() { return }
+            if (try? container.decode(Bool.self)) != nil { return }
+            if (try? container.decode(Double.self)) != nil { return }
+            if (try? container.decode(String.self)) != nil { return }
+            if (try? container.decode([AnyJSONValue].self)) != nil { return }
+            _ = try container.decode([String: AnyJSONValue].self)
         }
     }
 }

@@ -62,22 +62,22 @@ struct NexusRepository: Sendable {
             await cache.write(page, key: key)
             return page
         }
-        let posts = try await client.get([NexusPost].self, from: endpoints.postStream(filter.query(viewer: viewer)))
+        let posts = try await client.getLossy(NexusPost.self, from: endpoints.postStream(filter.query(viewer: viewer)))
         let page = TimelinePage(posts: try await hydrate(posts, viewer: viewer))
         await cache.write(page, key: key)
         return page
     }
 
-    /// Next page: by `end` cursor for timeline sorts, by `skip` offset for popularity.
+    /// Next page: `start = oldest - 1` for timeline sorts, `skip` offset for popularity.
     /// Not cached: the first page is the resumable unit.
     func fetchMoreTimeline(_ filter: FeedFilter, viewer: String, before: NexusTimestamp?, skip: Int) async throws(NexusError) -> [TimelinePost] {
         var query = filter.query(viewer: viewer)
         if filter.pagesByOffset {
             query.skip = skip
-        } else {
-            query.end = before
+        } else if let before {
+            query.start = before - 1
         }
-        let posts = try await client.get([NexusPost].self, from: endpoints.postStream(query))
+        let posts = try await client.getLossy(NexusPost.self, from: endpoints.postStream(query))
         return try await hydrate(posts, viewer: viewer)
     }
 
@@ -101,8 +101,8 @@ struct NexusRepository: Sendable {
     }
 
     func fetchDiscovery(viewer: String) async throws(NexusError) -> DiscoveryPage {
-        async let usersTask = client.get([NexusUser].self, from: endpoints.userStream(source: .recommended, userID: viewer, viewerID: viewer, limit: NexusPolicy.suggestionsCount))
-        async let tagsTask = client.get([NexusHotTag].self, from: endpoints.hotTags(limit: NexusPolicy.hotTagsCount))
+        async let usersTask = client.getLossy(NexusUser.self, from: endpoints.userStream(source: .recommended, userID: viewer, viewerID: viewer, limit: NexusPolicy.suggestionsCount))
+        async let tagsTask = client.getLossy(NexusHotTag.self, from: endpoints.hotTags(limit: NexusPolicy.hotTagsCount))
         let users: [NexusUser]
         let tags: [NexusHotTag]
         do {
@@ -170,7 +170,7 @@ struct NexusRepository: Sendable {
         query.viewerID = viewer
         query.limit = NexusPolicy.streamMaxLimit
         query.order = .ascending
-        let posts = try await client.get([NexusPost].self, from: endpoints.postStream(query))
+        let posts = try await client.getLossy(NexusPost.self, from: endpoints.postStream(query))
         let page = TimelinePage(posts: try await hydrate(posts, viewer: viewer))
         await cache.write(page, key: Key.replies("\(author):\(postID)"))
         return page
@@ -193,8 +193,8 @@ struct NexusRepository: Sendable {
             }
         }
         if !missingAuthors.isEmpty {
-            let users = try await client.post(
-                [NexusUser].self,
+            let users = try await client.postLossy(
+                NexusUser.self,
                 to: endpoints.usersByIDs,
                 body: NexusUsersByIDsBody(userIDs: missingAuthors.sorted(), viewerID: viewer, depth: 0)
             )
@@ -207,7 +207,7 @@ struct NexusRepository: Sendable {
         let uris = Array(Set(posts.flatMap { $0.details.attachments ?? [] })).sorted()
         var files: [String: NexusFileDetails] = [:]
         if !uris.isEmpty {
-            let fetched = try await client.post([NexusFileDetails].self, to: endpoints.filesByIDs, body: NexusFilesByIDsBody(uris: uris))
+            let fetched = try await client.postLossy(NexusFileDetails.self, to: endpoints.filesByIDs, body: NexusFilesByIDsBody(uris: uris))
             for file in fetched { files[file.uri] = file }
         }
 

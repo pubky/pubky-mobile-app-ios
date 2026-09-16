@@ -41,7 +41,7 @@ private struct VisualGrid: View {
                         if file.isVideo {
                             VideoAttachment(url: endpoints.fileURL(relativePath: file.urls.main))
                         } else {
-                            RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feed))
+                            RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain))
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 8))

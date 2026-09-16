@@ -128,10 +128,21 @@ struct NexusUser: Codable, Equatable, Sendable {
 
 /// CDN variants. Nexus returns these as paths relative to `{cdn}/files/`, and (on current
 /// builds) as a JSON-encoded string rather than an object; both encodings are accepted.
+/// Only images have `feed`/`small` variants; other files carry `null` there.
 struct NexusFileURLs: Codable, Equatable, Sendable {
-    let feed: String
     let main: String
-    let small: String
+    let feed: String?
+    let small: String?
+
+    init(main: String, feed: String?, small: String?) {
+        self.main = main
+        self.feed = feed
+        self.small = small
+    }
+
+    /// The feed-sized rendition, falling back to the original.
+    var feedOrMain: String { feed ?? main }
+    var smallOrMain: String { small ?? main }
 }
 
 struct NexusFileDetails: Codable, Equatable, Sendable {

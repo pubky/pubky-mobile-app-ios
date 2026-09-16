@@ -299,7 +299,7 @@ enum NexusFixtures {
             }
             if path.hasSuffix("/v0/stream/posts") {
                 if param("source") == "post_replies" { return .http(status: 200, body: data(replyPosts)) }
-                if param("end") != nil { return .http(status: 200, body: data([])) }
+                if param("start") != nil || param("skip") != nil { return .http(status: 200, body: data([])) }
                 return .http(status: 200, body: data(timelinePosts))
             }
             if path.hasSuffix("/v0/stream/users") {

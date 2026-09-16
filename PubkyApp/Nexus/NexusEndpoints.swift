@@ -45,7 +45,10 @@ struct PostStreamQuery: Equatable, Sendable {
     var tags: [String] = []
     var limit: Int = NexusPolicy.postsPerPage
     var skip: Int?
-    /// Upper bound (exclusive) on `indexed_at` for timeline paging.
+    /// Timeline streams are descending: `start` is the newest `indexed_at` to return (inclusive),
+    /// `end` the oldest. Paging older uses `start = oldest - 1`, like the web app's
+    /// `setStreamPagination`; fetching newer uses `end = newest + 1`.
+    var start: NexusTimestamp?
     var end: NexusTimestamp?
 
     var queryItems: [URLQueryItem] {
@@ -63,6 +66,7 @@ struct PostStreamQuery: Equatable, Sendable {
         add("tags", tags.isEmpty ? nil : tags.joined(separator: ","))
         add("limit", String(limit))
         add("skip", skip.map(String.init))
+        add("start", start.map(String.init))
         add("end", end.map(String.init))
         return items
     }
