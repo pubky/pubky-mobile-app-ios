@@ -24,14 +24,16 @@ struct SideDrawer<Content: View>: View {
                     content()
                         .padding(Spacing.s6)
                 }
+                .scrollIndicators(.hidden)
                 .frame(width: width)
                 .frame(maxHeight: .infinity)
-                .background(Color.baseBackground)
+                // The panel paints edge to edge, but its content stays inside the safe area so it
+                // never sits under the status bar or the home indicator.
+                .background(Color.baseBackground.ignoresSafeArea())
                 .overlay(alignment: edge == .leading ? .trailing : .leading) {
-                    Rectangle().fill(Color.baseBorder).frame(width: 1)
+                    Rectangle().fill(Color.baseBorder).frame(width: 1).ignoresSafeArea()
                 }
                 .shadow(color: Color.baseBackground.opacity(0.75), radius: 50, x: 0, y: 50)
-                .ignoresSafeArea(edges: .vertical)
                 .offset(x: dragOffset)
                 .gesture(
                     DragGesture()
