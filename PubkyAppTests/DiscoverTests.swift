@@ -120,23 +120,51 @@ struct HotAndSearchModelTests {
         let defaults = UserDefaults(suiteName: suite)
         defer { defaults?.removePersistentDomain(forName: suite) }
         let model = SearchModel(repository: makeRepository(http), viewer: SDKFixtures.pubky, defaults: defaults)
-        model.query = "#Bit"
+        model.query = "Bit"
         await model.submit()
         let results = model.results
-        #expect(results?.tags == ["bitcoin"], "hashtag prefix is stripped and lower-cased")
+        #expect(results?.tags == ["bitcoin"], "tag prefixes are matched lower-cased")
         #expect(results?.people.map(\.name) == ["Fixture Author"])
         #expect(results?.posts.map(\.details.id) == ["0035Q4D3H1SF0"])
-        #expect(model.recent == ["#Bit"])
+        #expect(model.recent == ["Bit"])
 
         model.query = "keys"
         await model.submit()
-        model.query = "#bit"
+        model.query = "bit"
         await model.submit()
-        #expect(model.recent == ["#bit", "keys"], "case-insensitive dedupe, newest first")
-        #expect(SearchModel(repository: makeRepository(http), viewer: SDKFixtures.pubky, defaults: defaults).recent == ["#bit", "keys"])
+        #expect(model.recent == ["bit", "keys"], "case-insensitive dedupe, newest first")
+        #expect(SearchModel(repository: makeRepository(http), viewer: SDKFixtures.pubky, defaults: defaults).recent == ["bit", "keys"])
 
         model.query = ""
         model.queryChanged()
         #expect(model.results == nil)
+    }
+
+    @Test func tagModeCollectsChipsAndLoadsPeopleCollectionsAndPosts() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let model = SearchModel(repository: makeRepository(http), viewer: SDKFixtures.pubky, defaults: nil)
+        await model.addTag("#Bitcoin")
+        #expect(model.selectedTags == ["bitcoin"], "chips are lower-case without the hash")
+        #expect(model.isTagMode)
+        #expect(model.query.isEmpty, "the field clears after adding a chip")
+        #expect(model.tagPeople.map(\.name) == ["Fixture Author"])
+        #expect(model.tagCollections.map(\.details.kind) == ["collection"])
+        #expect(model.tagPosts?.phase == .loaded)
+        let stream = http.requests.compactMap(\.url).last { $0.path.hasSuffix("/v0/stream/posts") && URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "kind" } == false }
+        #expect(URLComponents(url: stream!, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "tags", value: "bitcoin")) == true)
+        #expect(model.recent == ["#bitcoin"])
+
+        model.query = "keys"
+        await model.submit()
+        #expect(model.selectedTags == ["bitcoin", "keys"], "in tag mode, Return adds another chip")
+        let combined = http.requests.compactMap(\.url).last { $0.path.hasSuffix("/v0/search/users/by_tags") }
+        #expect(URLComponents(url: combined!, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "tags", value: "bitcoin,keys")) == true)
+
+        await model.addTag("bitcoin")
+        #expect(model.selectedTags == ["bitcoin", "keys"], "duplicates are ignored")
+        await model.removeTag("bitcoin")
+        #expect(model.selectedTags == ["keys"])
+        await model.removeTag("keys")
+        #expect(!model.isTagMode && model.tagPosts == nil, "removing the last chip leaves tag mode")
     }
 }

@@ -279,6 +279,14 @@ struct NexusRepository: Sendable {
         return ids.compactMap { found[$0] }
     }
 
+    /// People tagged with all of `tags`, best score first.
+    func searchUsers(byTags tags: [String], viewer: String) async throws(NexusError) -> [NexusUserDetails] {
+        let hits = try await client.getLossy(NexusUserTagSearchHit.self, from: endpoints.searchUsers(byTags: tags, limit: NexusPolicy.searchResultsPerSection))
+        let ids = hits.map(\.userID)
+        let found = try await fetchUserDetails(ids, viewer: viewer)
+        return ids.compactMap { found[$0] }
+    }
+
     func searchPosts(query: String, viewer: String) async throws(NexusError) -> [TimelinePost] {
         let hits = try await client.getLossy(NexusContentSearchHit.self, from: endpoints.searchPosts(query: query, limit: NexusPolicy.searchResultsPerSection))
         let ids = hits.map(\.postKey)

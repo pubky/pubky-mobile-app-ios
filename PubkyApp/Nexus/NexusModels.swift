@@ -252,6 +252,17 @@ struct NexusContentSearchHit: Codable, Equatable, Sendable {
     }
 }
 
+/// `v0/search/users/by_tags` hit.
+struct NexusUserTagSearchHit: Codable, Equatable, Sendable {
+    let userID: String
+    let score: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case userID = "user_id"
+        case score
+    }
+}
+
 /// `v0/user/{id}/notifications` entry: `{timestamp, body: {type, …}}`. Body fields are optional so
 /// types this version does not know still decode.
 struct NexusNotification: Codable, Equatable, Sendable, Identifiable {

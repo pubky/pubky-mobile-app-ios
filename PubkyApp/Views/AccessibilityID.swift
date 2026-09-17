@@ -60,6 +60,10 @@ enum AccessibilityID {
     static let searchField = "search.field"
     static let searchRecent = "search.recent"
     static let searchClearRecent = "search.clearRecent"
+    static let searchBar = "search.bar"
+    static let searchClear = "search.clear"
+    static let searchTagPosts = "search.tagPosts"
+    static func searchRemoveTag(_ label: String) -> String { "search.removeTag.\(label)" }
     static let notificationsList = "profile.notifications"
     static let notificationsFilter = "notifications.filter"
     static let notificationsBadge = "home.notificationsBadge"

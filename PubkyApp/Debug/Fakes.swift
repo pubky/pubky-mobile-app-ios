@@ -390,6 +390,9 @@ enum NexusFixtures {
             if path.contains("/v0/search/users/by_name/") {
                 return .http(status: 200, body: data([author]))
             }
+            if path.hasSuffix("/v0/search/users/by_tags") {
+                return .http(status: 200, body: data([["user_id": author, "score": 5]]))
+            }
             if path.hasSuffix("/v0/search/posts/by_content") {
                 return .http(status: 200, body: data([["post_key": "\(author):0035Q4D3H1SF0", "score": 1.0]]))
             }

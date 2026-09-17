@@ -166,6 +166,11 @@ struct NexusEndpoints: Sendable {
         nexus("v0/search/users/by_name/\(prefix)", query: [URLQueryItem(name: "limit", value: String(limit))])
     }
 
+    /// `v0/search/users/by_tags?tags=a,b` → `{user_id, score}` hits, people tagged with those labels.
+    func searchUsers(byTags tags: [String], limit: Int) -> URL {
+        nexus("v0/search/users/by_tags", query: [URLQueryItem(name: "tags", value: tags.joined(separator: ",")), URLQueryItem(name: "limit", value: String(limit))])
+    }
+
     /// `v0/search/posts/by_content?q=…` → `{post_key, score}` hits.
     func searchPosts(query: String, limit: Int, skip: Int? = nil) -> URL {
         var items = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: String(limit))]
@@ -242,7 +247,8 @@ enum NexusPolicy {
     static let suggestionsCount = 3
     static let hotTagsCount = 3
     /// Hot page: `DEFAULT_TAGS_LIMIT`, featured cards, tagger avatars per card, `DEFAULT_USERS_LIMIT`.
-    static let hotPageTagsCount = 50
+    /// Nexus caps `v0/tags/hot` at 40 (the web asks for 50 and gets a 400 as well).
+    static let hotPageTagsCount = 40
     static let hotFeaturedTagsCount = 3
     static let hotTaggersPerTag = 3
     static let hotUsersCount = 10

@@ -208,6 +208,18 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["bitcoin"].firstMatch.exists)
         XCTAssertTrue(text(app, containing: "Hello from the fixture feed").exists)
 
+        // Tapping a tag result turns it into a chip; typing another and pressing Return adds a second.
+        app.buttons["Tag bitcoin, 0"].firstMatch.tap()
+        XCTAssertTrue(element(app, "search.removeTag.bitcoin").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "search.tagPosts").waitForExistence(timeout: 10))
+        element(app, "search.field").tap()
+        element(app, "search.field").typeText("keys\n")
+        XCTAssertTrue(element(app, "search.removeTag.keys").waitForExistence(timeout: 10))
+        element(app, "search.removeTag.bitcoin").tap()
+        XCTAssertFalse(element(app, "search.removeTag.bitcoin").exists)
+        element(app, "search.clear").tap()
+        XCTAssertTrue(app.staticTexts["RECENT SEARCHES"].waitForExistence(timeout: 5))
+
         // Notifications badge and list on the own profile.
         if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
         XCTAssertTrue(element(app, "home.profile").waitForExistence(timeout: 10))

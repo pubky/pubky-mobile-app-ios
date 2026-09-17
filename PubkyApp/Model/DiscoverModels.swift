@@ -122,8 +122,9 @@ final class HotModel {
 
 // MARK: - Search
 
-/// Search screen: recent searches (this device), hot tags as suggestions, and results grouped as
-/// tags, people and posts once there is a query.
+/// Search screen (web `Search` template): a full-text query shows tag prefix matches, people and
+/// posts; selected tags (chips in the search bar) show people tagged with them, matching
+/// collections and the tagged post stream. Recent searches live on this device.
 @MainActor
 @Observable
 final class SearchModel {
@@ -141,6 +142,16 @@ final class SearchModel {
     private(set) var recent: [String]
     private(set) var hotTags: [NexusHotTag] = []
 
+    /// Tag mode: the chips in the search bar.
+    private(set) var selectedTags: [String] = []
+    private(set) var tagPeople: [NexusUserDetails] = []
+    private(set) var tagCollections: [TimelinePost] = []
+    private(set) var tagPeoplePhase: LoadPhase = .idle
+    /// Posts tagged with every selected tag, paged like any feed.
+    private(set) var tagPosts: HomeTimelineModel?
+    /// Prefix matches while typing in tag mode, offered as chips to add.
+    private(set) var tagSuggestions: [String] = []
+
     private let repository: NexusRepository
     private let viewer: String
     private let defaults: UserDefaults?
@@ -155,6 +166,8 @@ final class SearchModel {
         self.recent = defaults?.stringArray(forKey: "recentSearches.\(viewer)") ?? []
     }
 
+    var isTagMode: Bool { !selectedTags.isEmpty }
+
     func onAppear() async {
         guard hotTags.isEmpty else { return }
         if case .fresh(let page) = await repository.cachedDiscovery(viewer: viewer) {
@@ -168,18 +181,23 @@ final class SearchModel {
     func queryChanged() {
         searchTask?.cancel()
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { results = nil; isSearching = false; error = nil; return }
+        guard !text.isEmpty else { results = nil; tagSuggestions = []; isSearching = false; error = nil; return }
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(300))
             guard !Task.isCancelled else { return }
-            await search(text)
+            if isTagMode { await suggestTags(text) } else { await search(text) }
         }
     }
 
+    /// Return: in tag mode a `#word` (or any word) becomes a chip; otherwise a full-text search.
     func submit() async {
         searchTask?.cancel()
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
+        if isTagMode || text.hasPrefix("#") {
+            await addTag(text)
+            return
+        }
         remember(text)
         await search(text)
     }
@@ -202,11 +220,80 @@ final class SearchModel {
         if failures == 3 { self.error = .network }
     }
 
+    // MARK: Tag mode
+
+    private func suggestTags(_ text: String) async {
+        let prefix = (text.hasPrefix("#") ? String(text.dropFirst()) : text).lowercased()
+        let found = (try? await repository.searchTags(prefix: prefix)) ?? []
+        guard query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
+        tagSuggestions = found.filter { !selectedTags.contains($0) }
+    }
+
+    /// Adds a chip (normalised like the web: lower-case, no `#`), clears the field and reloads.
+    func addTag(_ raw: String) async {
+        let label = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: "#", with: "")
+        guard !label.isEmpty else { return }
+        query = ""
+        results = nil
+        tagSuggestions = []
+        guard !selectedTags.contains(label) else { return }
+        selectedTags.append(label)
+        remember("#" + label)
+        await loadTagResults()
+    }
+
+    func removeTag(_ label: String) async {
+        selectedTags.removeAll { $0 == label }
+        if selectedTags.isEmpty { clearTags() } else { await loadTagResults() }
+    }
+
+    func clearTags() {
+        selectedTags = []
+        tagPeople = []
+        tagCollections = []
+        tagPeoplePhase = .idle
+        tagPosts = nil
+        tagSuggestions = []
+    }
+
+    private func loadTagResults() async {
+        let tags = selectedTags
+        var postsFilter = FeedFilter(reach: .all)
+        postsFilter.tags = tags
+        let posts = HomeTimelineModel(repository: repository, viewer: viewer, filter: postsFilter)
+        tagPosts = posts
+        tagPeoplePhase = .loading
+        var collectionsFilter = postsFilter
+        collectionsFilter.kind = .collections
+        async let peopleLoad = repository.searchUsers(byTags: tags, viewer: viewer)
+        async let collectionsLoad = repository.fetchTimeline(collectionsFilter, viewer: viewer, useBootstrap: false)
+        async let postsLoad: Void = posts.onAppear()
+        let people = try? await peopleLoad
+        let collections = try? await collectionsLoad
+        _ = await postsLoad
+        guard selectedTags == tags else { return }
+        tagPeople = people ?? []
+        tagCollections = collections?.posts ?? []
+        tagPeoplePhase = .loaded
+    }
+
+    // MARK: Recent
+
     func remember(_ text: String) {
         var next = recent.filter { $0.caseInsensitiveCompare(text) != .orderedSame }
         next.insert(text, at: 0)
         recent = Array(next.prefix(NexusPolicy.recentSearchesCount))
         defaults?.set(recent, forKey: recentKey)
+    }
+
+    /// A recent entry: `#tag` becomes a chip, anything else a full-text search.
+    func recall(_ term: String) async {
+        if term.hasPrefix("#") {
+            await addTag(term)
+        } else {
+            query = term
+            await submit()
+        }
     }
 
     func clearRecent() {

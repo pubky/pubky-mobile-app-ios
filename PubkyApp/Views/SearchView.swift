@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Figma "Search - 375px" / "Search Results - 375px": a capsule search field, recent searches and
-/// hot tags while empty; tags, people and posts once there is a query.
+/// Figma "Search - 375px" / "Search Results - 375px": a capsule search field that holds the
+/// selected tags as chips, recent searches and hot tags while empty; full-text results (tags,
+/// people, posts) or tag results (people, collections, posts) otherwise.
 struct SearchView: View {
     @Bindable var model: SearchModel
     let endpoints: NexusEndpoints
@@ -13,7 +14,9 @@ struct SearchView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.s6) {
                 field
-                if let results = model.results {
+                if model.isTagMode {
+                    tagResults
+                } else if let results = model.results {
                     resultsView(results)
                 } else {
                     suggestions
@@ -28,44 +31,70 @@ struct SearchView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.baseBackground, for: .navigationBar)
         .task { await model.onAppear() }
-        .onAppear { if model.results == nil { focused = true } }
+        .onAppear { if model.results == nil, !model.isTagMode { focused = true } }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.searchScreen)
     }
 
-    /// Figma "Pubky / Search": 48pt capsule, border, blurred fill, search glyph at the trailing end.
+    // MARK: Field
+
+    /// Figma "Pubky / Search" (Type=Tags): 48pt capsule; selected tags as chips with an X, the text
+    /// field, "Save" (saving a feed is a homeserver write, disabled) and an X clearing everything.
     private var field: some View {
-        HStack(spacing: Spacing.s3) {
-            TextField("Search", text: $model.query)
-                .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
-                .foregroundStyle(Color.baseForeground)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.search)
-                .focused($focused)
-                .onSubmit { Task { await model.submit() } }
-                .onChange(of: model.query) { _, _ in model.queryChanged() }
-                .accessibilityIdentifier(AccessibilityID.searchField)
-            if model.isSearching {
-                ProgressView().tint(Color.baseMutedForeground)
-            } else if !model.query.isEmpty {
-                Button {
-                    model.query = ""
-                    model.queryChanged()
-                } label: {
-                    Image(.iconX).resizable().frame(width: 16, height: 16).foregroundStyle(Color.baseMutedForeground)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: Spacing.s2) {
+                ForEach(model.selectedTags, id: \.self) { label in
+                    SearchTagChip(label: label) { Task { await model.removeTag(label) } }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Clear search")
-            } else {
-                Image(.iconSearch).resizable().frame(width: 16, height: 16).foregroundStyle(Color.baseMutedForeground)
+                TextField(model.isTagMode ? "Add tag" : "Search", text: $model.query)
+                    .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
+                    .foregroundStyle(Color.baseForeground)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.search)
+                    .focused($focused)
+                    .onSubmit { Task { await model.submit() } }
+                    .onChange(of: model.query) { _, _ in model.queryChanged() }
+                    .frame(minWidth: model.isTagMode ? 96 : 200)
+                    .accessibilityIdentifier(AccessibilityID.searchField)
+                if model.isTagMode {
+                    Text("Save")
+                        .font(.custom(PubkyFont.Family.bold, size: 12, relativeTo: .caption))
+                        .foregroundStyle(Color.baseSecondaryForeground)
+                        .padding(.horizontal, 14)
+                        .frame(height: 32)
+                        .background(Color.baseSecondary, in: Capsule())
+                        .opacity(0.5)
+                        .accessibilityLabel("Save as feed (coming soon)")
+                }
+                if model.isSearching {
+                    ProgressView().tint(Color.baseMutedForeground)
+                } else if model.isTagMode || !model.query.isEmpty {
+                    Button {
+                        model.query = ""
+                        model.clearTags()
+                        model.queryChanged()
+                    } label: {
+                        Image(.iconX).resizable().frame(width: 16, height: 16).foregroundStyle(Color.baseMutedForeground.opacity(0.7))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Clear search")
+                    .accessibilityIdentifier(AccessibilityID.searchClear)
+                } else {
+                    Image(.iconSearch).resizable().frame(width: 16, height: 16).foregroundStyle(Color.baseMutedForeground)
+                }
             }
+            .padding(.horizontal, Spacing.s5)
+            .frame(minWidth: UIScreen.main.bounds.width - Spacing.s4 * 2)
         }
-        .padding(.horizontal, Spacing.s5)
         .frame(height: 48)
         .background(Color.baseForeground.opacity(0.05), in: Capsule())
         .overlay(Capsule().strokeBorder(Color.baseBorder, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.searchBar)
     }
+
+    // MARK: Empty state
 
     private var suggestions: some View {
         VStack(alignment: .leading, spacing: Spacing.s6) {
@@ -81,9 +110,8 @@ struct SearchView: View {
                     }
                     FlowLayout(spacing: Spacing.s2) {
                         ForEach(model.recent, id: \.self) { term in
-                            TagChipView(label: term, count: 0) {
-                                model.query = term
-                                Task { await model.submit() }
+                            TagChipView(label: term.hasPrefix("#") ? String(term.dropFirst()) : term, count: 0) {
+                                Task { await model.recall(term) }
                             }
                         }
                     }
@@ -95,7 +123,7 @@ struct SearchView: View {
                     SearchLabel(text: "HOT TAGS")
                     FlowLayout(spacing: Spacing.s2) {
                         ForEach(model.hotTags, id: \.label) { tag in
-                            TagChipView(label: tag.label, count: 0) { linkHandler.open(.tag(label: tag.label)) }
+                            TagChipView(label: tag.label, count: 0) { Task { await model.addTag(tag.label) } }
                         }
                     }
                 }
@@ -103,51 +131,27 @@ struct SearchView: View {
         }
     }
 
+    // MARK: Full-text results
+
     @ViewBuilder
     private func resultsView(_ results: SearchModel.Results) -> some View {
         if let error = model.error {
             FeedErrorView(message: PostListView.message(for: error)) { Task { await model.search(results.query) } }
                 .frame(height: 240)
         } else if results.tags.isEmpty, results.people.isEmpty, results.posts.isEmpty, !model.isSearching {
-            VStack(spacing: Spacing.s3) {
-                Text("No results").font(PubkyFont.heading).foregroundStyle(Color.baseForeground)
-                Text("Nothing matches “\(results.query)” yet.")
-                    .font(PubkyFont.body)
-                    .foregroundStyle(Color.baseMutedForeground)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.top, Spacing.s8)
+            emptyState("Nothing matches “\(results.query)” yet.")
         } else {
             if !results.tags.isEmpty {
                 VStack(alignment: .leading, spacing: Spacing.s3) {
                     SectionTitle(text: "Tags")
                     FlowLayout(spacing: Spacing.s2) {
                         ForEach(results.tags, id: \.self) { label in
-                            TagChipView(label: label, count: 0) {
-                                model.remember(results.query)
-                                linkHandler.open(.tag(label: label))
-                            }
+                            TagChipView(label: label, count: 0) { Task { await model.addTag(label) } }
                         }
                     }
                 }
             }
-            if !results.people.isEmpty {
-                VStack(alignment: .leading, spacing: Spacing.s3) {
-                    SectionTitle(text: "People")
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.s3), GridItem(.flexible(), spacing: Spacing.s3)], spacing: Spacing.s3) {
-                        ForEach(results.people, id: \.id) { user in
-                            UserRow(user: user, endpoints: endpoints, showsFollowButton: false) {
-                                model.remember(results.query)
-                                linkHandler.open(.profile(pubky: user.id))
-                            }
-                            .padding(Spacing.s4)
-                            .frame(height: 84)
-                            .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
-                        }
-                    }
-                }
-            }
+            if !results.people.isEmpty { peopleSection(results.people) }
             if !results.posts.isEmpty {
                 VStack(alignment: .leading, spacing: Spacing.s3) {
                     SectionTitle(text: "Posts")
@@ -164,6 +168,123 @@ struct SearchView: View {
                 }
             }
         }
+    }
+
+    // MARK: Tag results (web `SearchPeople`, `SearchCollections`, tagged stream)
+
+    @ViewBuilder
+    private var tagResults: some View {
+        if !model.tagSuggestions.isEmpty {
+            FlowLayout(spacing: Spacing.s2) {
+                ForEach(model.tagSuggestions, id: \.self) { label in
+                    TagChipView(label: label, count: 0) { Task { await model.addTag(label) } }
+                }
+            }
+        }
+        switch model.tagPeoplePhase {
+        case .idle, .loading:
+            HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 80)
+        case .failed, .loaded:
+            if !model.tagPeople.isEmpty { peopleSection(model.tagPeople) }
+            if !model.tagCollections.isEmpty {
+                VStack(alignment: .leading, spacing: Spacing.s3) {
+                    SectionTitle(text: "Collections")
+                    LazyVStack(spacing: Spacing.s3) {
+                        ForEach(model.tagCollections) { post in
+                            PostCardView(post: post, endpoints: endpoints)
+                                .contentShape(Rectangle())
+                                .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
+                        }
+                    }
+                }
+            }
+        }
+        if let posts = model.tagPosts {
+            VStack(alignment: .leading, spacing: Spacing.s3) {
+                SectionTitle(text: "Posts")
+                switch posts.phase {
+                case .idle, .loading:
+                    HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 80)
+                case .failed(let error):
+                    FeedErrorView(message: PostListView.message(for: error)) { Task { await posts.retry() } }.frame(height: 200)
+                case .loaded:
+                    if posts.posts.isEmpty {
+                        emptyState("No posts tagged \(model.selectedTags.map { "#\($0)" }.joined(separator: " ")) yet.")
+                    } else {
+                        LazyVStack(spacing: Spacing.s3) {
+                            ForEach(posts.posts) { post in
+                                PostCardView(post: post, endpoints: endpoints)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
+                                    .task { await posts.loadMoreIfNeeded(currentItem: post) }
+                            }
+                            if posts.isLoadingMore { ProgressView().tint(Color.baseBrand) }
+                        }
+                    }
+                }
+            }
+            .accessibilityIdentifier(AccessibilityID.searchTagPosts)
+        }
+    }
+
+    /// Figma "Pubky / Feed / People": two-column 84pt cards.
+    private func peopleSection(_ people: [NexusUserDetails]) -> some View {
+        VStack(alignment: .leading, spacing: Spacing.s3) {
+            SectionTitle(text: "People")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.s3), GridItem(.flexible(), spacing: Spacing.s3)], spacing: Spacing.s3) {
+                ForEach(people, id: \.id) { user in
+                    UserRow(user: user, endpoints: endpoints, showsFollowButton: false) {
+                        if let results = model.results { model.remember(results.query) }
+                        linkHandler.open(.profile(pubky: user.id))
+                    }
+                    .padding(Spacing.s4)
+                    .frame(height: 84)
+                    .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
+                }
+            }
+        }
+    }
+
+    private func emptyState(_ detail: String) -> some View {
+        VStack(spacing: Spacing.s3) {
+            Text("No results").font(PubkyFont.heading).foregroundStyle(Color.baseForeground)
+            Text(detail)
+                .font(PubkyFont.body)
+                .foregroundStyle(Color.baseMutedForeground)
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.s8)
+    }
+}
+
+/// Figma "Pubky / Post / Tag" with a close glyph: a selected search tag.
+private struct SearchTagChip: View {
+    let label: String
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: Spacing.s1) {
+            Text(label)
+                .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
+                .foregroundStyle(Color.baseForeground)
+                .lineLimit(1)
+            Button(action: remove) {
+                Image(.iconX).resizable().frame(width: 16, height: 16).foregroundStyle(Color.baseForeground.opacity(0.7))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove #\(label)")
+            .accessibilityIdentifier(AccessibilityID.searchRemoveTag(label))
+        }
+        .padding(.horizontal, Spacing.s3)
+        .frame(height: 32)
+        .background {
+            ZStack {
+                TagColor.color(for: label)
+                Color.baseBackground.opacity(0.7)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
