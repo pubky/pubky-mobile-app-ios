@@ -199,6 +199,21 @@ struct PostListView: View {
     }
 
     var body: some View {
+        content
+            // When the newest page ends on a hidden (muted) post, the row-driven trigger never fires:
+            // keep fetching until a visible post lands at the tail or the stream ends.
+            .task(id: model.posts.count) {
+                guard case .loaded = model.phase, let last = model.posts.last, !model.reachedEnd else { return }
+                if isHidden(last) { await model.loadMore() }
+            }
+    }
+
+    private func isHidden(_ post: TimelinePost) -> Bool {
+        preferences?.mutedSet.contains(post.details.author) ?? false
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch model.phase {
         case .idle, .loading:
             VStack(spacing: Spacing.s3) {
@@ -238,8 +253,6 @@ struct PostListView: View {
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
-                // A page made only of muted authors would otherwise never trigger paging.
-                .task(id: model.posts.count) { if !model.posts.isEmpty, !model.reachedEnd { await model.loadMore() } }
             } else {
                 List {
                     if let error = model.lastError {
