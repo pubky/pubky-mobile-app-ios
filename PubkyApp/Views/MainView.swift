@@ -10,6 +10,8 @@ enum AppRoute: Hashable {
     case tag(label: String)
     /// Settings root or one of its sections.
     case settings(SettingsSection?)
+    case hot
+    case search
     /// Bottom-bar destinations that arrive with later milestones.
     case comingSoon(title: String)
 }
@@ -25,10 +27,14 @@ struct MainView: View {
     @State private var home: HomeTimelineModel
     @State private var discovery: DiscoveryModel
     @State private var preferences: PreferencesModel
+    @State private var hot: HotModel
+    @State private var search: SearchModel
+    @State private var notifications: NotificationsModel
+    @State private var feeds: CustomFeedsModel
     /// External URL awaiting the "Show confirmation before redirecting" prompt.
     @State private var pendingExternalURL: URL?
 
-    init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore) {
+    init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository) {
         self.session = session
         self.pubky = pubky
         self.profile = profile
@@ -36,11 +42,15 @@ struct MainView: View {
         _home = State(initialValue: HomeTimelineModel(repository: nexus, viewer: pubky))
         _discovery = State(initialValue: DiscoveryModel(repository: nexus, viewer: pubky))
         _preferences = State(initialValue: PreferencesModel(store: preferencesStore, pubky: pubky))
+        _hot = State(initialValue: HotModel(repository: nexus, viewer: pubky))
+        _search = State(initialValue: SearchModel(repository: nexus, viewer: pubky))
+        _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
+        _feeds = State(initialValue: CustomFeedsModel(repository: feeds, pubky: pubky))
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            HomeTimelineView(model: home, discovery: discovery, endpoints: nexus.endpoints) { route in
+            HomeTimelineView(model: home, discovery: discovery, feeds: feeds, endpoints: nexus.endpoints) { route in
                 push(route)
             }
             .navigationDestination(for: AppRoute.self) { route in
@@ -52,8 +62,9 @@ struct MainView: View {
             Color.clear.frame(height: BottomBar.height)
         }
         .overlay(alignment: .bottom) {
-            BottomBar(profile: profile, endpoints: nexus.endpoints, active: activeTab, select: select)
+            BottomBar(profile: profile, endpoints: nexus.endpoints, active: activeTab, badge: notifications.unreadCount, select: select)
         }
+        .task { await notifications.onAppear() }
         .environment(preferences)
         // Privacy setting "Show confirmation before redirecting": web links ask first.
         .environment(\.openURL, OpenURLAction { url in
@@ -99,10 +110,10 @@ struct MainView: View {
         case nil: return .home
         case .profile: return .profile
         case .settings: return .settings
+        case .hot: return .hot
+        case .search: return .search
         case .comingSoon(let title):
             switch title {
-            case "Search": return .search
-            case "Hot": return .hot
             case "Collections": return .collections
             default: return nil
             }
@@ -116,8 +127,8 @@ struct MainView: View {
         switch tab {
         case .home: path = []
         case .profile: path = [.profile]
-        case .search: path = [.comingSoon(title: "Search")]
-        case .hot: path = [.comingSoon(title: "Hot")]
+        case .search: path = [.search]
+        case .hot: path = [.hot]
         case .collections: path = [.comingSoon(title: "Collections")]
         case .settings: path = [.settings(nil)]
         }
@@ -129,11 +140,15 @@ struct MainView: View {
         case .post(let author, let id):
             PostDetailScreen(nexus: nexus, author: author, postID: id, viewer: pubky, seed: home.posts.first { $0.id == "\(author):\(id)" })
         case .profile:
-            UserProfileScreen(nexus: nexus, pubky: pubky, viewer: pubky) { Task { await session.signOut() } }
+            UserProfileScreen(nexus: nexus, pubky: pubky, viewer: pubky, notifications: notifications) { Task { await session.signOut() } }
         case .user(let target):
             UserProfileScreen(nexus: nexus, pubky: target, viewer: pubky)
         case .tag(let label):
             TagFeedScreen(nexus: nexus, label: label, viewer: pubky)
+        case .hot:
+            HotView(model: hot, endpoints: nexus.endpoints)
+        case .search:
+            SearchView(model: search, endpoints: nexus.endpoints)
         case .settings(let section):
             SettingsScreen(initial: section ?? .account, preferences: preferences, nexus: nexus) { Task { await session.signOut() } }
         case .comingSoon(let title):
@@ -182,10 +197,10 @@ private struct UserProfileScreen: View {
     var signOut: (() -> Void)?
     @State private var model: ProfileScreenModel
 
-    init(nexus: NexusRepository, pubky: String, viewer: String, signOut: (() -> Void)? = nil) {
+    init(nexus: NexusRepository, pubky: String, viewer: String, notifications: NotificationsModel? = nil, signOut: (() -> Void)? = nil) {
         self.nexus = nexus
         self.signOut = signOut
-        _model = State(initialValue: ProfileScreenModel(repository: nexus, pubky: pubky, viewer: viewer))
+        _model = State(initialValue: ProfileScreenModel(repository: nexus, pubky: pubky, viewer: viewer, notifications: notifications))
     }
 
     var body: some View {

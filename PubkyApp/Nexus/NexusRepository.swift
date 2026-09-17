@@ -63,6 +63,9 @@ struct NexusRepository: Sendable {
         static func post(_ compositeID: String) -> String { "post:\(compositeID)" }
         static func replies(_ compositeID: String) -> String { "replies:\(compositeID)" }
         static func collectionItems(_ compositeID: String) -> String { "collection:\(compositeID)" }
+        static func hotTags(_ filter: HotFilter, viewer: String) -> String { "hot:tags:\(filter.cacheKeyComponent):\(viewer)" }
+        static func hotUsers(_ filter: HotFilter, viewer: String) -> String { "hot:users:\(filter.cacheKeyComponent):\(viewer)" }
+        static func notifications(_ pubky: String) -> String { "notifications:\(pubky)" }
         static func user(_ pubky: String) -> String { "user:\(pubky)" }
         static func userView(_ pubky: String) -> String { "userview:\(pubky)" }
         static func users(_ source: UserStreamSource, of pubky: String) -> String { "users:\(source.rawValue):\(pubky)" }
@@ -236,6 +239,66 @@ struct NexusRepository: Sendable {
         let page = TimelinePage(posts: try await hydrate(posts, viewer: viewer))
         await cache.write(page, key: Key.replies("\(author):\(postID)"))
         return page
+    }
+
+    // MARK: Hot (web `HotTagsCardsSection`, `HotTagsOverview`, `HotActiveUsers`)
+
+    func cachedHotTags(_ filter: HotFilter, viewer: String) async -> LocalFirstRead<[NexusHotTag]> {
+        await cache.localFirst([NexusHotTag].self, key: Key.hotTags(filter, viewer: viewer), ttl: NexusPolicy.hotTTL)
+    }
+
+    func fetchHotTags(_ filter: HotFilter, viewer: String) async throws(NexusError) -> [NexusHotTag] {
+        let url = endpoints.hotTags(limit: NexusPolicy.hotPageTagsCount, taggersLimit: NexusPolicy.hotTaggersPerTag, timeframe: filter.timeframe, reach: filter.reach.hotReachParameter, userID: viewer)
+        let tags = try await client.getLossy(NexusHotTag.self, from: url)
+        await cache.write(tags, key: Key.hotTags(filter, viewer: viewer))
+        return tags
+    }
+
+    func cachedHotUsers(_ filter: HotFilter, viewer: String) async -> LocalFirstRead<[NexusUser]> {
+        await cache.localFirst([NexusUser].self, key: Key.hotUsers(filter, viewer: viewer), ttl: NexusPolicy.hotTTL)
+    }
+
+    /// `source=influencers` scoped by reach and timeframe.
+    func fetchHotUsers(_ filter: HotFilter, viewer: String) async throws(NexusError) -> [NexusUser] {
+        let url = endpoints.userStream(source: .influencers, userID: viewer, viewerID: viewer, limit: NexusPolicy.hotUsersCount, reach: filter.reach.hotReachParameter, timeframe: filter.timeframe)
+        let users = try await client.getLossy(NexusUser.self, from: url)
+        await cache.write(users, key: Key.hotUsers(filter, viewer: viewer))
+        for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
+        return users
+    }
+
+    // MARK: Search (web `search.api.ts`; results are ids, hydrated here)
+
+    func searchTags(prefix: String) async throws(NexusError) -> [String] {
+        try await client.get([String].self, from: endpoints.searchTags(prefix: prefix, limit: NexusPolicy.searchResultsPerSection))
+    }
+
+    func searchUsers(prefix: String, viewer: String) async throws(NexusError) -> [NexusUserDetails] {
+        let ids = try await client.get([String].self, from: endpoints.searchUsers(prefix: prefix, limit: NexusPolicy.searchResultsPerSection))
+        let found = try await fetchUserDetails(ids, viewer: viewer)
+        return ids.compactMap { found[$0] }
+    }
+
+    func searchPosts(query: String, viewer: String) async throws(NexusError) -> [TimelinePost] {
+        let hits = try await client.getLossy(NexusContentSearchHit.self, from: endpoints.searchPosts(query: query, limit: NexusPolicy.searchResultsPerSection))
+        let ids = hits.map(\.postKey)
+        guard !ids.isEmpty else { return [] }
+        let posts = try await client.postLossy(NexusPost.self, to: endpoints.postsByIDs, body: NexusPostsByIDsBody(postIDs: ids, viewerID: viewer, includeAttachmentMetadata: false))
+        let byID = Dictionary(uniqueKeysWithValues: posts.map { ($0.details.compositeID, $0) })
+        return try await hydrate(ids.compactMap { byID[$0] }, viewer: viewer)
+    }
+
+    // MARK: Notifications
+
+    func cachedNotifications(_ pubky: String) async -> LocalFirstRead<[NexusNotification]> {
+        await cache.localFirst([NexusNotification].self, key: Key.notifications(pubky), ttl: NexusPolicy.hotTTL)
+    }
+
+    /// Newest page, cached; `before` pages older and is not cached.
+    func fetchNotifications(_ pubky: String, before: NexusTimestamp? = nil) async throws(NexusError) -> [NexusNotification] {
+        let items = try await client.getLossy(NexusNotification.self, from: endpoints.notifications(pubky, limit: NexusPolicy.notificationsPerPage, end: before.map { $0 - 1 }))
+        if before == nil { await cache.write(items, key: Key.notifications(pubky)) }
+        return items
     }
 
     // MARK: Collections

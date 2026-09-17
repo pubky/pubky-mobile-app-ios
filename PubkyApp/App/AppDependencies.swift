@@ -6,6 +6,7 @@ struct AppDependencies {
     let model: AppSessionModel
     let nexus: NexusRepository
     let preferences: PreferencesStore
+    let feeds: CustomFeedsRepository
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
@@ -21,12 +22,13 @@ struct AppDependencies {
             backgroundActivity: UIApplicationBackgroundActivity(),
             clock: clock
         )
+        let cache = NexusCache()
         let nexus = NexusRepository(
             client: NexusClient(http: http),
             endpoints: NexusEndpoints(configuration: .production),
-            cache: NexusCache()
+            cache: cache
         )
-        return AppDependencies(model: model, nexus: nexus, preferences: UserDefaultsPreferencesStore())
+        return AppDependencies(model: model, nexus: nexus, preferences: UserDefaultsPreferencesStore(), feeds: CustomFeedsRepository(sdk: sdk, cache: cache))
     }
 
     /// Production builds always use the live wiring. Debug builds honour `-uiFixture <name>`.

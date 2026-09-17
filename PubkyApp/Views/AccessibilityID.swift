@@ -51,6 +51,19 @@ enum AccessibilityID {
     static func settingsSection(_ section: SettingsSection) -> String { "screen.settings.\(section.rawValue)" }
     static func unmuteButton(_ pubky: String) -> String { "settings.unmute.\(pubky)" }
     static let profileMuteButton = "profile.mute"
+    static let hotScreen = "screen.hot"
+    static let hotFilters = "hot.filters"
+    static let hotFilterDrawer = "drawer.hotFilters"
+    static func hotTab(_ section: HotModel.Section) -> String { "hot.tab.\(section.rawValue)" }
+    static func hotTagCard(_ rank: Int) -> String { "hot.card.\(rank)" }
+    static let searchScreen = "screen.search"
+    static let searchField = "search.field"
+    static let searchRecent = "search.recent"
+    static let searchClearRecent = "search.clearRecent"
+    static let notificationsList = "profile.notifications"
+    static let notificationsFilter = "notifications.filter"
+    static let notificationsBadge = "home.notificationsBadge"
+    static func feedTab(_ id: String) -> String { "home.feed.\(id)" }
     static func profileTab(_ tab: ProfileTab) -> String { "profile.tab.\(tab.rawValue)" }
     static let profileRetryButton = "profile.retry"
     static let profileSignOutButton = "profile.signOut"

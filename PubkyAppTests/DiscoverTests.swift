@@ -1,0 +1,142 @@
+import Foundation
+import Testing
+@testable import PubkyApp
+
+private func makeRepository(_ http: FakeHTTPClient, cache: NexusCache = .inMemoryOnly()) -> NexusRepository {
+    NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: cache)
+}
+
+struct CustomFeedTests {
+    @Test func parsesTheHomeserverEnvelopeIntoAFeedFilter() {
+        let json = #"{"name":"Mining","icon":"pickaxe","created_at":1789000000000,"feed":{"tags":["mining","bitcoin"],"reach":"wot","sort":"popularity","layout":"columns","content":"image"}}"#
+        let feed = CustomFeed.parse(id: "FEED1", json: json)
+        #expect(feed?.name == "Mining")
+        #expect(feed?.assetName == "IconPickaxe")
+        #expect(feed?.filter.tags == ["mining", "bitcoin"])
+        #expect(feed?.filter.reach == .network)
+        #expect(feed?.filter.sort == .popularity)
+        #expect(feed?.filter.kind == .images)
+        #expect(feed?.createdAt == 1_789_000_000_000)
+    }
+
+    @Test func unknownValuesFallBackToDefaultsAndBadJSONIsDropped() {
+        let feed = CustomFeed.parse(id: "x", json: #"{"name":"Odd","feed":{"reach":"galaxy","sort":"weird","content":"hologram"}}"#)
+        #expect(feed?.filter == FeedFilter(reach: .all, sort: .recent, kind: .all))
+        #expect(feed?.icon == nil && feed?.assetName == nil)
+        #expect(CustomFeed.parse(id: "x", json: #"{"feed":{}}"#) == nil, "name is required")
+        #expect(CustomFeed.parse(id: "x", json: "nope") == nil)
+    }
+
+    @Test func repositoryListsReadsSortsAndCaches() async throws {
+        let sdk = FakePubkySDKClient()
+        sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
+        let cache = NexusCache.inMemoryOnly()
+        let repo = CustomFeedsRepository(sdk: sdk, cache: cache)
+        let feeds = try await repo.fetch(SDKFixtures.pubky)
+        #expect(feeds.map(\.name) == ["Mining", "Bitcoin"], "oldest first")
+        guard case .fresh(let cached) = await repo.cached(SDKFixtures.pubky) else { Issue.record("expected cached feeds"); return }
+        #expect(cached == feeds)
+
+        let empty = try await CustomFeedsRepository(sdk: FakePubkySDKClient(), cache: .inMemoryOnly()).fetch(NexusFixtures.author)
+        #expect(empty.isEmpty, "a missing feeds directory is an empty list")
+    }
+}
+
+struct NotificationPresentationTests {
+    private func notification(_ body: [String: Any], at timestamp: Int64 = 1) throws -> NexusNotification {
+        try JSONDecoder().decode(NexusNotification.self, from: JSONSerialization.data(withJSONObject: ["timestamp": timestamp, "body": body]))
+    }
+
+    @Test func mapsTypesToCopyAndDestinations() throws {
+        let a = NexusFixtures.author
+        let follow = NotificationPresentation(try notification(["type": "follow", "followed_by": a]), actorName: "Sarah", viewer: SDKFixtures.pubky)
+        #expect(follow.text == "Sarah followed you")
+        #expect(follow.destination == .profile(pubky: a))
+
+        let reply = NotificationPresentation(try notification(["type": "reply", "replied_by": a, "reply_uri": "pubky://\(a)/pub/pubky.app/posts/R1", "parent_post_uri": "pubky://\(SDKFixtures.pubky)/pub/pubky.app/posts/P1", "post_kind": "long"]), actorName: "John", viewer: SDKFixtures.pubky)
+        #expect(reply.text == "John replied to your article")
+        #expect(reply.destination == .post(author: SDKFixtures.pubky, id: "P1"), "replies open the parent thread")
+
+        let deleted = NotificationPresentation(try notification(["type": "post_deleted", "deleted_by": a]), actorName: nil, viewer: SDKFixtures.pubky)
+        #expect(deleted.text.hasSuffix("deleted a post"))
+        #expect(deleted.destination == nil)
+
+        let tagProfile = NotificationPresentation(try notification(["type": "tag_profile", "tagged_by": a, "tag_label": "x"]), actorName: "Anna", viewer: SDKFixtures.pubky)
+        #expect(tagProfile.destination == .profile(pubky: SDKFixtures.pubky))
+
+        let unknown = NotificationPresentation(try notification(["type": "invite_code"]), actorName: nil, viewer: SDKFixtures.pubky)
+        #expect(unknown.text.contains("invite code"), "unknown types still render")
+    }
+
+    @MainActor
+    @Test func modelLoadsHydratesActorsAndTracksUnread() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let suite = "NotificationsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)
+        defer { defaults?.removePersistentDomain(forName: suite) }
+        let model = NotificationsModel(repository: makeRepository(http), pubky: SDKFixtures.pubky, defaults: defaults)
+        await model.onAppear()
+        #expect(model.phase == .loaded)
+        #expect(model.items.count == 3)
+        #expect(model.unreadCount == 3)
+        #expect(model.actors[NexusFixtures.author]?.name == "Fixture Author")
+        model.markSeen()
+        #expect(model.unreadCount == 0)
+
+        let again = NotificationsModel(repository: makeRepository(http), pubky: SDKFixtures.pubky, defaults: defaults)
+        await again.onAppear()
+        #expect(again.unreadCount == 0, "last seen persists")
+        again.typeFilter = "follow"
+        #expect(again.visible.count == 1)
+    }
+}
+
+@MainActor
+struct HotAndSearchModelTests {
+    @Test func hotLoadsTagsUsersAndPostsForTheFilter() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let model = HotModel(repository: makeRepository(http), viewer: SDKFixtures.pubky)
+        await model.onAppear()
+        #expect(model.tagsPhase == .loaded)
+        #expect(model.featured.map(\.label) == ["bitcoin", "keys", "pubky"])
+        #expect(model.usersPhase == .loaded)
+        #expect(model.users.count == 2)
+        #expect(model.posts.filter.sort == .popularity)
+        let hot = http.requests.compactMap(\.url).first { $0.path.hasSuffix("/v0/tags/hot") }
+        let items = hot.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        #expect(items.contains(URLQueryItem(name: "timeframe", value: "this_month")))
+        #expect(!items.contains { $0.name == "reach" }, "reach=all omits the parameter")
+
+        await model.apply(filter: HotFilter(reach: .friends, timeframe: .today))
+        let latest = http.requests.compactMap(\.url).last { $0.path.hasSuffix("/v0/tags/hot") }
+        let latestItems = latest.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        #expect(latestItems.contains(URLQueryItem(name: "reach", value: "friends")))
+        #expect(latestItems.contains(URLQueryItem(name: "timeframe", value: "today")))
+    }
+
+    @Test func searchGroupsTagsPeopleAndPostsAndRemembersQueries() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let suite = "SearchTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)
+        defer { defaults?.removePersistentDomain(forName: suite) }
+        let model = SearchModel(repository: makeRepository(http), viewer: SDKFixtures.pubky, defaults: defaults)
+        model.query = "#Bit"
+        await model.submit()
+        let results = model.results
+        #expect(results?.tags == ["bitcoin"], "hashtag prefix is stripped and lower-cased")
+        #expect(results?.people.map(\.name) == ["Fixture Author"])
+        #expect(results?.posts.map(\.details.id) == ["0035Q4D3H1SF0"])
+        #expect(model.recent == ["#Bit"])
+
+        model.query = "keys"
+        await model.submit()
+        model.query = "#bit"
+        await model.submit()
+        #expect(model.recent == ["#bit", "keys"], "case-insensitive dedupe, newest first")
+        #expect(SearchModel(repository: makeRepository(http), viewer: SDKFixtures.pubky, defaults: defaults).recent == ["#bit", "keys"])
+
+        model.query = ""
+        model.queryChanged()
+        #expect(model.results == nil)
+    }
+}

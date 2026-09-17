@@ -29,6 +29,9 @@ final class FakePubkySDKClient: PubkySDKClient {
         var revalidateCalls: [String] = []
         var signOutCalls: [String] = []
         var writeCalls: [(method: String, url: String, content: String)] = []
+        /// Public homeserver reads: directory URL → child URLs, file URL → content.
+        var publicDirectories: [String: [String]] = [:]
+        var publicFiles: [String: String] = [:]
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -97,6 +100,26 @@ final class FakePubkySDKClient: PubkySDKClient {
     func deleteWithSession(url: String, sessionSecret: String) async -> [String] {
         state.withLock { $0.writeCalls.append(("DELETE", url, "")) }
         return ["false", "Deleted successfully"]
+    }
+
+    func listPublic(url: String) async -> [String] {
+        let key = url.hasSuffix("/") ? url : url + "/"
+        guard let children = state.withLock({ $0.publicDirectories[key] }) else { return ["true", "Request failed: 404"] }
+        return ["false", String(decoding: try! JSONSerialization.data(withJSONObject: children), as: UTF8.self)]
+    }
+
+    func getPublic(url: String) async -> [String] {
+        guard let content = state.withLock({ $0.publicFiles[url] }) else { return ["true", "Request failed: 404"] }
+        return ["false", content]
+    }
+
+    /// Seeds a public directory and its files for `listPublic` / `getPublic`.
+    func seedPublic(directory: String, files: [String: String]) {
+        let dir = directory.hasSuffix("/") ? directory : directory + "/"
+        state.withLock {
+            $0.publicDirectories[dir] = files.keys.sorted()
+            for (url, content) in files { $0.publicFiles[url] = content }
+        }
     }
 
     // MARK: Test controls
@@ -301,6 +324,26 @@ enum NexusFixtures {
         ]
     }
 
+    /// Two saved feeds on the fixture user's homeserver.
+    static var customFeedFiles: [String: String] {
+        let dir = CustomFeedsRepository.directory(for: SDKFixtures.pubky)
+        func file(_ id: String, _ object: [String: Any]) -> (String, String) {
+            (dir + id, String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self))
+        }
+        return Dictionary(uniqueKeysWithValues: [
+            file("FEED0000000001", ["name": "Mining", "icon": "pickaxe", "created_at": 1_789_000_000_000, "feed": ["tags": ["mining"], "reach": "all", "sort": "recent", "layout": "columns", "content": NSNull()]]),
+            file("FEED0000000002", ["name": "Bitcoin", "icon": "bitcoin", "created_at": 1_789_100_000_000, "feed": ["tags": ["bitcoin"], "reach": "following", "sort": "popularity", "layout": "columns", "content": "image"]]),
+        ])
+    }
+
+    static var notificationsJSON: [[String: Any]] {
+        [
+            ["timestamp": 1_789_600_000_000, "body": ["type": "follow", "followed_by": author]],
+            ["timestamp": 1_789_590_000_000, "body": ["type": "mention", "mentioned_by": author, "post_uri": "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0", "post_kind": "short"]],
+            ["timestamp": 1_789_580_000_000, "body": ["type": "tag_profile", "tagged_by": author, "tag_label": "seems-human"]],
+        ]
+    }
+
     /// Responds to the Nexus routes the read side uses; anything else is a 404.
     static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON()) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
         { request in
@@ -335,6 +378,20 @@ enum NexusFixtures {
                     userJSON(id: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", name: "Metamick"),
                     userJSON(id: author, name: "Fixture Author"),
                 ]))
+            }
+            if path.hasSuffix("/notifications") {
+                if param("end") != nil { return .http(status: 200, body: data([])) }
+                return .http(status: 200, body: data(notificationsJSON))
+            }
+            if path.contains("/v0/search/tags/by_prefix/") {
+                let prefix = path.split(separator: "/").last.map(String.init) ?? ""
+                return .http(status: 200, body: data(["bitcoin", "pubky", "seems-human"].filter { $0.hasPrefix(prefix.lowercased()) }))
+            }
+            if path.contains("/v0/search/users/by_name/") {
+                return .http(status: 200, body: data([author]))
+            }
+            if path.hasSuffix("/v0/search/posts/by_content") {
+                return .http(status: 200, body: data([["post_key": "\(author):0035Q4D3H1SF0", "score": 1.0]]))
             }
             if path.hasSuffix("/v0/tags/hot") {
                 return .http(status: 200, body: data([

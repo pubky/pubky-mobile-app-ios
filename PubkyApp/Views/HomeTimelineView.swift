@@ -6,6 +6,7 @@ import SwiftUI
 struct HomeTimelineView: View {
     @Bindable var model: HomeTimelineModel
     let discovery: DiscoveryModel
+    @Bindable var feeds: CustomFeedsModel
     let endpoints: NexusEndpoints
     let navigate: (AppRoute) -> Void
 
@@ -20,8 +21,10 @@ struct HomeTimelineView: View {
                 .padding(.top, Spacing.s6)
                 .padding(.bottom, Spacing.s6)
 
-            FeedTabsBar()
-                .padding(.horizontal, Spacing.s4)
+            FeedTabsBar(drawerFilter: draftFilter, feeds: feeds.feeds, selected: model.filter) { filter in
+                Task { await model.apply(filter: filter) }
+            }
+            .padding(.horizontal, Spacing.s4)
 
             PostListView(model: model, endpoints: endpoints)
         }
@@ -43,6 +46,7 @@ struct HomeTimelineView: View {
             }
         }
         .task { await model.onAppear() }
+        .task { await feeds.onAppear() }
         .onChange(of: draftFilter) { _, newValue in
             Task { await model.apply(filter: newValue) }
         }
@@ -90,42 +94,90 @@ struct GhostIconButton: View {
     }
 }
 
-/// Figma "Pubky / Navbar / Feeds": the built-in "All" feed. Custom feeds and "Create Feed" need
-/// homeserver reads/writes and arrive with the feeds milestone.
+/// Figma "Pubky / Navbar / Feeds": the drawer-driven feed first, then the user's saved feeds
+/// (read from their homeserver, read-only), then "Create Feed" which is a homeserver write and
+/// stays disabled. Scrolls horizontally when the feeds overflow.
 struct FeedTabsBar: View {
-    var body: some View {
-        HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                HStack(spacing: Spacing.s2) {
-                    Image(.iconRadio).resizable().frame(width: 20, height: 20)
-                    Text("All")
-                        .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
-                }
-                .foregroundStyle(Color.baseForeground)
-                .padding(.horizontal, 10)
-                .padding(.vertical, Spacing.s2)
-                .padding(.vertical, 6)
-                Rectangle().fill(Color.baseForeground).frame(height: 1)
-            }
-            .frame(maxWidth: .infinity)
-            .accessibilityAddTraits(.isSelected)
+    let drawerFilter: FeedFilter
+    let feeds: [CustomFeed]
+    let selected: FeedFilter
+    let select: (FeedFilter) -> Void
 
-            VStack(spacing: 0) {
-                HStack(spacing: Spacing.s2) {
-                    Image(.iconCirclePlus).resizable().frame(width: 20, height: 20)
-                    Text("Create Feed")
-                        .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    tab(id: "default", title: drawerFilter.tags.first.map { "#\($0)" } ?? drawerFilter.reach.title, image: Image(icon(for: drawerFilter.reach)), isSelected: selected == drawerFilter || !feeds.contains { $0.filter == selected }) {
+                        select(drawerFilter)
+                    }
+                    ForEach(feeds) { feed in
+                        tab(id: feed.id, title: feed.name, image: feedIcon(feed), isSelected: selected == feed.filter && selected != drawerFilter) {
+                            select(feed.filter)
+                        }
+                    }
+                    VStack(spacing: 0) {
+                        HStack(spacing: Spacing.s2) {
+                            Image(.iconCirclePlus).resizable().frame(width: 20, height: 20)
+                            if feeds.isEmpty {
+                                Text("Create Feed").font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+                            }
+                        }
+                        .foregroundStyle(Color.baseMutedForeground.opacity(0.5))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 14)
+                        .frame(minWidth: 48)
+                        Rectangle().fill(Color.baseBorder).frame(height: 1)
+                    }
+                    .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
+                    .accessibilityLabel("Create Feed (coming soon)")
                 }
-                .foregroundStyle(Color.baseMutedForeground.opacity(0.5))
-                .padding(.horizontal, 10)
-                .padding(.vertical, Spacing.s2)
-                .padding(.vertical, 6)
-                Rectangle().fill(Color.baseBorder).frame(height: 1)
+                .frame(minWidth: UIScreen.main.bounds.width - Spacing.s4 * 2)
             }
-            .frame(maxWidth: .infinity)
-            .accessibilityLabel("Create Feed (coming soon)")
+            .onChange(of: selected) { _, newValue in
+                if let feed = feeds.first(where: { $0.filter == newValue }) { withAnimation { proxy.scrollTo(feed.id, anchor: .center) } }
+            }
         }
         .frame(height: 48)
+    }
+
+    private func tab(id: String, title: String, image: Image, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 0) {
+                HStack(spacing: Spacing.s2) {
+                    image.resizable().frame(width: 20, height: 20)
+                    Text(title)
+                        .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+                        .lineLimit(1)
+                }
+                .foregroundStyle(isSelected ? Color.baseForeground : Color.baseMutedForeground)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 14)
+                .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
+                Rectangle().fill(isSelected ? Color.baseForeground : Color.baseBorder).frame(height: 1)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
+        .id(id)
+        .accessibilityIdentifier(AccessibilityID.feedTab(id))
+        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+    }
+
+    /// The feed's Lucide icon when it is in the asset catalogue, otherwise a tag.
+    private func feedIcon(_ feed: CustomFeed) -> Image {
+        if let name = feed.assetName, UIImage(named: name) != nil { return Image(name) }
+        return Image(.iconTag)
+    }
+
+    private func icon(for reach: FeedReach) -> ImageResource {
+        switch reach {
+        case .network: return .iconWaypoints
+        case .following: return .iconUsersRound
+        case .friends: return .iconHeartHandshake
+        case .me: return .iconUserRound
+        case .all: return .iconRadio
+        }
     }
 }
 
@@ -266,6 +318,8 @@ struct BottomBar: View {
     let profile: ProfileState
     let endpoints: NexusEndpoints
     let active: Tab?
+    /// Unread notifications, shown as the brand badge on the avatar (Figma "Bottombar" with count).
+    var badge = 0
     let select: (Tab) -> Void
 
     /// Space the bar occupies above the safe area, for content insets.
@@ -283,9 +337,21 @@ struct BottomBar: View {
                     .overlay {
                         if active == .profile { Circle().strokeBorder(Color.baseForeground, lineWidth: 2) }
                     }
+                    .overlay(alignment: .bottomTrailing) {
+                        if badge > 0 {
+                            Text(badge > 99 ? "99+" : "\(badge)")
+                                .font(.custom(PubkyFont.Family.bold, size: 12, relativeTo: .caption))
+                                .foregroundStyle(Color.baseBackground)
+                                .padding(.horizontal, 6)
+                                .frame(minWidth: 20, minHeight: 20)
+                                .background(Color.baseBrand, in: Capsule())
+                                .offset(x: 4, y: 2)
+                                .accessibilityIdentifier(AccessibilityID.notificationsBadge)
+                        }
+                    }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Your profile")
+            .accessibilityLabel(badge > 0 ? "Your profile, \(badge) new notifications" : "Your profile")
             .accessibilityAddTraits(active == .profile ? .isSelected : [])
             .accessibilityIdentifier(AccessibilityID.homeProfileButton)
         }

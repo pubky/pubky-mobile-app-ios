@@ -40,4 +40,12 @@ final class LivePubkySDKClient: PubkySDKClient {
     func deleteWithSession(url: String, sessionSecret: String) async -> [String] {
         await generalLane.run { PubkyCoreKit.deleteWithSession(url: url, sessionSecret: sessionSecret) }
     }
+
+    func listPublic(url: String) async -> [String] {
+        await generalLane.run { PubkyCoreKit.list(url: url) }
+    }
+
+    func getPublic(url: String) async -> [String] {
+        await generalLane.run { PubkyCoreKit.get(url: url) }
+    }
 }

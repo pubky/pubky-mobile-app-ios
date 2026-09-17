@@ -26,4 +26,10 @@ protocol PubkySDKClient: Sendable {
 
     /// DELETEs a `pubky://…/pub/…` URL owned by the session's user.
     func deleteWithSession(url: String, sessionSecret: String) async -> [String]
+
+    /// Lists a public `pubky://…/pub/…/` directory; payload is a JSON array of `pubky://` URLs.
+    func listPublic(url: String) async -> [String]
+
+    /// Reads a public `pubky://…/pub/…` file; payload is its UTF-8 text (or `base64:` for binary).
+    func getPublic(url: String) async -> [String]
 }

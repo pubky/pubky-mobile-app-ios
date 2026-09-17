@@ -241,6 +241,79 @@ struct NexusBootstrap: Decodable, Equatable, Sendable {
 
 // MARK: Request bodies
 
+/// `v0/search/posts/by_content` hit.
+struct NexusContentSearchHit: Codable, Equatable, Sendable {
+    let postKey: String
+    let score: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case postKey = "post_key"
+        case score
+    }
+}
+
+/// `v0/user/{id}/notifications` entry: `{timestamp, body: {type, …}}`. Body fields are optional so
+/// types this version does not know still decode.
+struct NexusNotification: Codable, Equatable, Sendable, Identifiable {
+    struct Body: Codable, Equatable, Sendable {
+        let type: String
+        let followedBy: String?
+        let unfollowedBy: String?
+        let taggedBy: String?
+        let tagLabel: String?
+        let postURI: String?
+        let postKind: String?
+        let repliedBy: String?
+        let replyURI: String?
+        let parentPostURI: String?
+        let repostedBy: String?
+        let repostURI: String?
+        let embedURI: String?
+        let mentionedBy: String?
+        let deletedBy: String?
+        let deletedURI: String?
+        let editedBy: String?
+        let editedURI: String?
+        let linkedURI: String?
+        let deleteSource: String?
+        let editSource: String?
+
+        enum CodingKeys: String, CodingKey {
+            case type
+            case followedBy = "followed_by"
+            case unfollowedBy = "unfollowed_by"
+            case taggedBy = "tagged_by"
+            case tagLabel = "tag_label"
+            case postURI = "post_uri"
+            case postKind = "post_kind"
+            case repliedBy = "replied_by"
+            case replyURI = "reply_uri"
+            case parentPostURI = "parent_post_uri"
+            case repostedBy = "reposted_by"
+            case repostURI = "repost_uri"
+            case embedURI = "embed_uri"
+            case mentionedBy = "mentioned_by"
+            case deletedBy = "deleted_by"
+            case deletedURI = "deleted_uri"
+            case editedBy = "edited_by"
+            case editedURI = "edited_uri"
+            case linkedURI = "linked_uri"
+            case deleteSource = "delete_source"
+            case editSource = "edit_source"
+        }
+    }
+
+    let timestamp: NexusTimestamp
+    let body: Body
+
+    var id: String { "\(timestamp):\(body.type):\(actor ?? "")" }
+
+    /// Who did it (web `getActorPubky`).
+    var actor: String? {
+        body.followedBy ?? body.unfollowedBy ?? body.taggedBy ?? body.repliedBy ?? body.repostedBy ?? body.mentionedBy ?? body.deletedBy ?? body.editedBy
+    }
+}
+
 struct NexusPostsByIDsBody: Encodable, Sendable {
     let postIDs: [String]
     let viewerID: String?

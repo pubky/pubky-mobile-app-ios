@@ -61,7 +61,7 @@ struct UserProfileView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            IconTabsBar(tabs: ProfileTab.allCases, selected: $model.tab, icon: \.icon, title: \.title) { AccessibilityID.profileTab($0) }
+            IconTabsBar(tabs: ProfileTab.tabs(isOwnProfile: model.isOwnProfile), selected: $model.tab, icon: \.icon, title: \.title) { AccessibilityID.profileTab($0) }
             content
                 .id(model.tab)
         }
@@ -84,6 +84,12 @@ struct UserProfileView: View {
     @ViewBuilder
     private var content: some View {
         switch model.tab {
+        case .notifications:
+            if let notifications = model.notifications {
+                NotificationsView(model: notifications, endpoints: endpoints)
+            } else {
+                ProfileOverviewView(model: model, endpoints: endpoints, signOut: signOut)
+            }
         case .overview:
             ProfileOverviewView(model: model, endpoints: endpoints, signOut: signOut)
         case .posts:

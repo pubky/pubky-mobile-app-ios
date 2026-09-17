@@ -94,6 +94,34 @@ enum FeedKind: String, CaseIterable, Identifiable, Sendable, Codable {
     }
 }
 
+extension FeedReach {
+    /// Nexus `reach` for hot tags / influencers; `nil` (all) omits the parameter. `me` is not a
+    /// reach Nexus knows for these streams and falls back to all.
+    var hotReachParameter: String? {
+        switch self {
+        case .network: return "wot"
+        case .following: return "following"
+        case .friends: return "friends"
+        case .all, .me: return nil
+        }
+    }
+}
+
+/// Hot page filters (web `useHotStore`): reach and timeframe.
+struct HotFilter: Equatable, Hashable, Sendable, Codable {
+    var reach: FeedReach = .all
+    var timeframe: HotTimeframe = .thisMonth
+
+    static let `default` = HotFilter()
+
+    var cacheKeyComponent: String { "\(reach.rawValue):\(timeframe.rawValue)" }
+
+    /// Trending posts: engagement sort over the reach (web `useHotStreamId`).
+    var postsFilter: FeedFilter {
+        FeedFilter(reach: reach == .me ? .all : reach, sort: .popularity)
+    }
+}
+
 /// The complete state of the filter drawer plus an optional tag scope (hashtag feeds).
 struct FeedFilter: Equatable, Hashable, Sendable, Codable {
     var reach: FeedReach = .network

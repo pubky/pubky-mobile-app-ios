@@ -15,9 +15,11 @@ struct TagChipView: View {
             HStack(spacing: 6) {
                 Text(label)
                     .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
-                Text("\(count)")
-                    .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
-                    .opacity(0.5)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+                        .opacity(0.5)
+                }
             }
             .foregroundStyle(Color.baseForeground)
             .lineLimit(1)

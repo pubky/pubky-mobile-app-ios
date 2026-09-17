@@ -2,9 +2,10 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// Profile sections, in the web's `PROFILE_ROUTES` order (Notifications excepted: it needs the
-/// signed-in user's notification stream, which arrives with a later milestone).
+/// Profile sections, in the web's `PROFILE_ROUTES` order. Notifications only exists on the
+/// signed-in user's own profile.
 enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
+    case notifications
     /// Header, "Tagged as", links and the latest posts (web `/profile`).
     case overview
     case posts
@@ -19,6 +20,7 @@ enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
 
     var title: String {
         switch self {
+        case .notifications: return "Notifications"
         case .overview: return "Profile"
         case .posts: return "Posts"
         case .replies: return "Replies"
@@ -33,6 +35,7 @@ enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
     /// Figma "Pro Blocks / Tab Nav Link" glyphs.
     var icon: ImageResource {
         switch self {
+        case .notifications: return .iconBell
         case .overview: return .iconCircleUserRound
         case .posts: return .iconStickyNote
         case .replies: return .iconMessageCircle
@@ -46,7 +49,7 @@ enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
 
     func count(in counts: NexusUserCounts) -> Int? {
         switch self {
-        case .overview: return nil
+        case .notifications, .overview: return nil
         case .posts: return counts.posts
         case .replies: return counts.replies
         case .followers: return counts.followers
@@ -63,8 +66,13 @@ enum ProfileTab: String, CaseIterable, Identifiable, Sendable {
         case .followers: return .followers
         case .following: return .following
         case .friends: return .friends
-        case .overview, .posts, .replies, .tagged, .collections: return nil
+        case .notifications, .overview, .posts, .replies, .tagged, .collections: return nil
         }
+    }
+
+    /// Tabs shown for a profile: the bell only on your own.
+    static func tabs(isOwnProfile: Bool) -> [ProfileTab] {
+        isOwnProfile ? allCases : allCases.filter { $0 != .notifications }
     }
 }
 
@@ -168,6 +176,8 @@ final class ProfileScreenModel {
     let isOwnProfile: Bool
     let user: UserProfileModel
     let taggers: TaggersModel
+    /// Only on the signed-in user's own profile.
+    let notifications: NotificationsModel?
     var tab: ProfileTab = .overview
 
     private let repository: NexusRepository
@@ -175,13 +185,14 @@ final class ProfileScreenModel {
     private var feeds: [ProfileTab: HomeTimelineModel] = [:]
     private var lists: [ProfileTab: UserListModel] = [:]
 
-    init(repository: NexusRepository, pubky: String, viewer: String) {
+    init(repository: NexusRepository, pubky: String, viewer: String, notifications: NotificationsModel? = nil) {
         self.repository = repository
         self.pubky = pubky
         self.viewer = viewer
         self.isOwnProfile = pubky == viewer
         self.user = UserProfileModel(repository: repository, pubky: pubky, viewer: viewer)
         self.taggers = TaggersModel(repository: repository, viewer: viewer)
+        self.notifications = notifications
     }
 
     func feed(for tab: ProfileTab) -> HomeTimelineModel {
@@ -191,7 +202,7 @@ final class ProfileScreenModel {
         switch tab {
         case .replies: filter.authorReplies = true
         case .collections: filter.kind = .collections
-        case .overview, .posts, .followers, .following, .friends, .tagged: break
+        case .notifications, .overview, .posts, .followers, .following, .friends, .tagged: break
         }
         let model = HomeTimelineModel(repository: repository, viewer: viewer, filter: filter)
         feeds[tab] = model

@@ -4,6 +4,7 @@ struct RootView: View {
     @Bindable var model: AppSessionModel
     let nexus: NexusRepository
     let preferences: PreferencesStore
+    let feeds: CustomFeedsRepository
 
     var body: some View {
         Group {
@@ -33,7 +34,7 @@ struct RootView: View {
                     Task { await model.signOut() }
                 }
             case .authenticated(let pubky, let profile):
-                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences)
+                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds)
                     .id(pubky)
             }
         }

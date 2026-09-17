@@ -1,0 +1,87 @@
+import Foundation
+
+/// A saved feed from `pubky://{owner}/pub/pubky.app/feeds/{id}` (`PubkyAppFeed` in pubky-app-specs):
+/// `{name, icon?, feed: {tags, domain_tags?, reach, sort, content, layout}, created_at}`.
+/// Read-only here; creating and editing feeds is a homeserver write.
+struct CustomFeed: Identifiable, Equatable, Sendable, Codable {
+    let id: String
+    let name: String
+    /// Lucide icon name in kebab-case (feeds older than specs 0.7 have none).
+    let icon: String?
+    let filter: FeedFilter
+    let createdAt: Int64
+
+    /// Parses the homeserver JSON. Unknown reach/sort/content values fall back to the web's defaults
+    /// (`all`, `recent`, any kind) rather than dropping the feed.
+    static func parse(id: String, json: String) -> CustomFeed? {
+        guard let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let name = object["name"] as? String,
+              let config = object["feed"] as? [String: Any]
+        else { return nil }
+        var filter = FeedFilter()
+        filter.tags = (config["tags"] as? [Any])?.compactMap { $0 as? String } ?? []
+        switch (config["reach"] as? String)?.lowercased() {
+        case "following", "followers": filter.reach = .following
+        case "friends": filter.reach = .friends
+        case "wot": filter.reach = .network
+        case "me": filter.reach = .me
+        default: filter.reach = .all
+        }
+        filter.sort = (config["sort"] as? String)?.lowercased() == "popularity" ? .popularity : .recent
+        filter.kind = FeedKind.allCases.first { $0.kind == (config["content"] as? String)?.lowercased() } ?? .all
+        let createdAt = (object["created_at"] as? NSNumber)?.int64Value ?? 0
+        return CustomFeed(id: id, name: name, icon: object["icon"] as? String, filter: filter, createdAt: createdAt)
+    }
+
+    /// The `Icon<PascalCase>` asset name for `icon`, e.g. `pickaxe` → `IconPickaxe`.
+    var assetName: String? {
+        guard let icon, !icon.isEmpty else { return nil }
+        return "Icon" + icon.split(separator: "-").map { $0.prefix(1).uppercased() + $0.dropFirst() }.joined()
+    }
+}
+
+/// Reads the signed-in user's feeds from their homeserver through the SDK's public reads, with the
+/// Nexus cache in front so the tabs render offline.
+struct CustomFeedsRepository: Sendable {
+    let sdk: PubkySDKClient
+    let cache: NexusCache
+
+    enum Key {
+        static func feeds(_ pubky: String) -> String { "feeds:\(pubky)" }
+    }
+
+    static func directory(for pubky: String) -> String { "pubky://\(pubky)/pub/pubky.app/feeds/" }
+
+    func cached(_ pubky: String) async -> LocalFirstRead<[CustomFeed]> {
+        await cache.localFirst([CustomFeed].self, key: Key.feeds(pubky), ttl: NexusPolicy.userTTL)
+    }
+
+    /// Lists the directory and reads each file; unreadable or malformed entries are skipped. A
+    /// missing directory (no feeds yet) is an empty list, not an error.
+    func fetch(_ pubky: String) async throws(CustomFeedsError) -> [CustomFeed] {
+        let listed = await sdk.listPublic(url: Self.directory(for: pubky))
+        guard listed.count == 2 else { throw .transport("malformed response") }
+        if listed[0] == "true" {
+            if listed[1].contains("404") { await cache.write([CustomFeed](), key: Key.feeds(pubky)); return [] }
+            throw .transport(listed[1])
+        }
+        guard let data = listed[1].data(using: .utf8), let urls = try? JSONDecoder().decode([String].self, from: data) else {
+            throw .transport("malformed listing")
+        }
+        var feeds: [CustomFeed] = []
+        for url in urls {
+            let response = await sdk.getPublic(url: url)
+            guard response.count == 2, response[0] == "false" else { continue }
+            let id = url.split(separator: "/").last.map(String.init) ?? url
+            if let feed = CustomFeed.parse(id: id, json: response[1]) { feeds.append(feed) }
+        }
+        feeds.sort { $0.createdAt < $1.createdAt }
+        await cache.write(feeds, key: Key.feeds(pubky))
+        return feeds
+    }
+}
+
+enum CustomFeedsError: Error, Equatable, Sendable {
+    case transport(String)
+}

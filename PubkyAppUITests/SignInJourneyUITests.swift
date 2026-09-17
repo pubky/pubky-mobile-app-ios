@@ -180,4 +180,42 @@ final class SignInJourneyUITests: XCTestCase {
         element(app, "profile.signOut").tap()
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
     }
+
+    func testHotSearchNotificationsAndCustomFeeds() {
+        let app = launch("restored")
+        XCTAssertTrue(element(app, "screen.home").waitForExistence(timeout: 15))
+
+        // Custom feeds from the homeserver appear as tabs and apply their filter.
+        XCTAssertTrue(element(app, "home.feed.FEED0000000001").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Mining"].exists)
+        element(app, "home.feed.FEED0000000001").tap()
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 10))
+
+        // Hot: featured cards, then the users tab.
+        app.buttons["Hot"].tap()
+        XCTAssertTrue(element(app, "screen.hot").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "hot.card.1").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(app, containing: "posts this month").exists)
+        element(app, "hot.tab.users").tap()
+        XCTAssertTrue(app.staticTexts["Metamick"].waitForExistence(timeout: 10))
+
+        // Search: type, see tags, people and posts.
+        app.buttons["Search"].tap()
+        XCTAssertTrue(element(app, "search.field").waitForExistence(timeout: 10))
+        element(app, "search.field").tap()
+        element(app, "search.field").typeText("bit")
+        XCTAssertTrue(app.staticTexts["People"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["bitcoin"].firstMatch.exists)
+        XCTAssertTrue(text(app, containing: "Hello from the fixture feed").exists)
+
+        // Notifications badge and list on the own profile.
+        if app.buttons["Continue"].exists { app.buttons["Continue"].tap() }
+        XCTAssertTrue(element(app, "home.profile").waitForExistence(timeout: 10))
+        element(app, "home.profile").tap()
+        XCTAssertTrue(element(app, "profile.tab.notifications").waitForExistence(timeout: 10))
+        element(app, "profile.tab.notifications").tap()
+        XCTAssertTrue(element(app, "profile.notifications").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Notifications (3)"].waitForExistence(timeout: 10))
+        XCTAssertTrue(text(app, containing: "Fixture Author followed you").waitForExistence(timeout: 10))
+    }
 }

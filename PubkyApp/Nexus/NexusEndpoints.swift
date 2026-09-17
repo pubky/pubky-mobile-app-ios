@@ -27,6 +27,35 @@ enum UserStreamSource: String, Sendable {
     case friends
 }
 
+/// `timeframe` accepted by hot tags and the influencers stream (`UserStreamTimeframe`).
+enum HotTimeframe: String, CaseIterable, Identifiable, Sendable, Codable {
+    case today
+    case thisWeek = "this_week"
+    case thisMonth = "this_month"
+    case allTime = "all_time"
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .today: return "Today"
+        case .thisWeek: return "This week"
+        case .thisMonth: return "This month"
+        case .allTime: return "All time"
+        }
+    }
+
+    /// Web `TIMEFRAME_POST_COUNT_LABEL`.
+    func postsLabel(_ count: Int) -> String {
+        switch self {
+        case .today: return "\(count) posts today."
+        case .thisWeek: return "\(count) posts this week."
+        case .thisMonth: return "\(count) posts this month."
+        case .allTime: return "\(count) posts."
+        }
+    }
+}
+
 enum StreamOrder: String, Sendable {
     case ascending
     case descending
@@ -100,19 +129,57 @@ struct NexusEndpoints: Sendable {
 
     var postsByIDs: URL { nexus("v0/stream/posts/by_ids") }
 
-    /// `v0/stream/users?source=…&user_id=…` (recommended, influencers, followers, …).
-    func userStream(source: UserStreamSource, userID: String?, viewerID: String?, limit: Int, skip: Int? = nil) -> URL {
+    /// `v0/stream/users?source=…&user_id=…` (recommended, influencers, followers, …). `reach` and
+    /// `timeframe` scope the influencers source; `reach` needs `user_id`.
+    func userStream(source: UserStreamSource, userID: String?, viewerID: String?, limit: Int, skip: Int? = nil, reach: String? = nil, timeframe: HotTimeframe? = nil) -> URL {
         var items = [URLQueryItem(name: "source", value: source.rawValue)]
         if let userID { items.append(URLQueryItem(name: "user_id", value: userID)) }
         if let viewerID { items.append(URLQueryItem(name: "viewer_id", value: viewerID)) }
+        if let reach { items.append(URLQueryItem(name: "reach", value: reach)) }
+        if let timeframe { items.append(URLQueryItem(name: "timeframe", value: timeframe.rawValue)) }
         items.append(URLQueryItem(name: "limit", value: String(limit)))
         if let skip { items.append(URLQueryItem(name: "skip", value: String(skip))) }
         return nexus("v0/stream/users", query: items)
     }
 
-    /// `v0/tags/hot?limit=…`.
-    func hotTags(limit: Int) -> URL {
-        nexus("v0/tags/hot", query: [URLQueryItem(name: "limit", value: String(limit))])
+    /// `v0/tags/hot?limit=…&taggers_limit=…&timeframe=…&reach=…&user_id=…`.
+    func hotTags(limit: Int, taggersLimit: Int? = nil, timeframe: HotTimeframe? = nil, reach: String? = nil, userID: String? = nil) -> URL {
+        var items = [URLQueryItem(name: "limit", value: String(limit))]
+        if let taggersLimit { items.append(URLQueryItem(name: "taggers_limit", value: String(taggersLimit))) }
+        if let timeframe { items.append(URLQueryItem(name: "timeframe", value: timeframe.rawValue)) }
+        if let reach, let userID {
+            items.append(URLQueryItem(name: "reach", value: reach))
+            items.append(URLQueryItem(name: "user_id", value: userID))
+        }
+        return nexus("v0/tags/hot", query: items)
+    }
+
+    // MARK: Search (web `search.api.ts`)
+
+    /// `v0/search/tags/by_prefix/{prefix}` → labels.
+    func searchTags(prefix: String, limit: Int) -> URL {
+        nexus("v0/search/tags/by_prefix/\(prefix)", query: [URLQueryItem(name: "limit", value: String(limit))])
+    }
+
+    /// `v0/search/users/by_name/{prefix}` → user ids.
+    func searchUsers(prefix: String, limit: Int) -> URL {
+        nexus("v0/search/users/by_name/\(prefix)", query: [URLQueryItem(name: "limit", value: String(limit))])
+    }
+
+    /// `v0/search/posts/by_content?q=…` → `{post_key, score}` hits.
+    func searchPosts(query: String, limit: Int, skip: Int? = nil) -> URL {
+        var items = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: String(limit))]
+        if let skip { items.append(URLQueryItem(name: "skip", value: String(skip))) }
+        return nexus("v0/search/posts/by_content", query: items)
+    }
+
+    // MARK: Notifications
+
+    /// `v0/user/{id}/notifications?limit=…&end=…` (descending by timestamp; `end` pages older).
+    func notifications(_ pubky: String, limit: Int, end: NexusTimestamp? = nil) -> URL {
+        var items = [URLQueryItem(name: "limit", value: String(limit))]
+        if let end { items.append(URLQueryItem(name: "end", value: String(end))) }
+        return nexus("v0/user/\(pubky)/notifications", query: items)
     }
     var usersByIDs: URL { nexus("v0/stream/users/by_ids") }
     var filesByIDs: URL { nexus("v0/files/by_ids") }
@@ -174,4 +241,14 @@ enum NexusPolicy {
     /// "Who to follow" entries in the discovery drawer (Figma shows three).
     static let suggestionsCount = 3
     static let hotTagsCount = 3
+    /// Hot page: `DEFAULT_TAGS_LIMIT`, featured cards, tagger avatars per card, `DEFAULT_USERS_LIMIT`.
+    static let hotPageTagsCount = 50
+    static let hotFeaturedTagsCount = 3
+    static let hotTaggersPerTag = 3
+    static let hotUsersCount = 10
+    static let searchResultsPerSection = 10
+    static let recentSearchesCount = 8
+    static let notificationsPerPage = 20
+    /// Hot/search/notification streams refresh like posts.
+    static let hotTTL: Duration = .seconds(300)
 }

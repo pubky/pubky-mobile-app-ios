@@ -84,12 +84,14 @@ enum DebugFixture: String, CaseIterable {
             }
         }
 
+        let cache = NexusCache.inMemoryOnly()
         let nexus = NexusRepository(
             client: NexusClient(http: http),
             endpoints: NexusEndpoints(configuration: .production),
-            cache: .inMemoryOnly()
+            cache: cache
         )
-        return AppDependencies(model: model, nexus: nexus, preferences: InMemoryPreferencesStore())
+        sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
+        return AppDependencies(model: model, nexus: nexus, preferences: InMemoryPreferencesStore(), feeds: CustomFeedsRepository(sdk: sdk, cache: cache))
     }
 }
 #endif
