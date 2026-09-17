@@ -7,7 +7,7 @@
 uniffi::setup_scaffolding!();
 
 use pubky_app_specs::{
-    follow_uri_builder, mute_uri_builder, post_uri_builder, tag_uri_builder,
+    follow_uri_builder, mute_uri_builder, post_uri_builder, tag_uri_builder, user_uri_builder,
     traits::{HasIdPath, HashId, TimestampId, Validatable},
     ParsedUri, PubkyAppFollow, PubkyAppMute, PubkyAppPost, PubkyAppPostKind, PubkyAppTag, PubkyId,
     VALIDATION_LIMITS,
@@ -67,6 +67,18 @@ pub fn create_mute(author: String, mutee: String) -> Result<SpecsObject, SpecsEr
         url: mute_uri_builder(author, mutee_id.to_string()),
         json: to_json(&mute)?,
     })
+}
+
+/// `pubky://<user>/pub/pubky.app/profile.json`: the URI a profile tag points at.
+#[uniffi::export]
+pub fn user_uri(user_id: String) -> String {
+    user_uri_builder(user_id)
+}
+
+/// `pubky://<author>/pub/pubky.app/posts/<id>`: the URI a post tag points at.
+#[uniffi::export]
+pub fn post_uri(author: String, post_id: String) -> String {
+    post_uri_builder(author, post_id)
 }
 
 /// `/pub/pubky.app/tags/<hash(uri + label)>`.

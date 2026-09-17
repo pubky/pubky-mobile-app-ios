@@ -200,17 +200,14 @@ private struct ProfileOverviewView: View {
         .task { await model.feed(for: .posts).onAppear() }
     }
 
-    /// Figma "Pubky / Sidebar / Sections" (Tagged as): tags grouped by who applied them, each with
-    /// a search button opening the tag feed, then "See all" switching to the Tagged tab.
+    /// Figma "Pubky / Sidebar / Sections" (Tagged as): the profile's tags, tappable to add or remove
+    /// the viewer's own, a "+" to add a new one, then "See all" switching to the Tagged tab.
     @ViewBuilder
     private func taggedAs(_ user: NexusUser) -> some View {
-        if !user.tags.isEmpty {
-            VStack(alignment: .leading, spacing: Spacing.s2) {
-                SectionTitle(text: "Tagged as")
-                let network = user.tags.filter(\.relationship)
-                let others = user.tags.filter { !$0.relationship }
-                if !network.isEmpty { tagGroup(label: "BY MY NETWORK", tags: Array(network.prefix(3))) }
-                if !others.isEmpty { tagGroup(label: network.isEmpty ? "BY OTHERS" : "BY OTHERS", tags: Array(others.prefix(3))) }
+        VStack(alignment: .leading, spacing: Spacing.s3) {
+            SectionTitle(text: "Tagged as")
+            TagsEditor(uri: SocialWriteService.profileURI(user.details.id), nexusTags: user.tags, limit: 6)
+            if !user.tags.isEmpty {
                 Button {
                     model.tab = .tagged
                 } label: {
@@ -220,19 +217,6 @@ private struct ProfileOverviewView: View {
                 .accessibilityIdentifier(AccessibilityID.profileSeeAllTags)
             }
         }
-    }
-
-    private func tagGroup(label: String, tags: [NexusTag]) -> some View {
-        VStack(alignment: .leading, spacing: Spacing.s2) {
-            Text(label)
-                .font(PubkyFont.label)
-                .tracking(1.2)
-                .foregroundStyle(Color.baseMutedForeground)
-            ForEach(tags, id: \.label) { tag in
-                TagSearchRow(tag: tag) { linkHandler.open(.tag(label: tag.label)) }
-            }
-        }
-        .padding(.vertical, Spacing.s1)
     }
 
     /// Figma "Pubky / Sidebar / Sections" (Links): link icon, title, chevron.
@@ -441,14 +425,17 @@ private struct HeaderPill: View {
     }
 }
 
-/// Figma "Pubky / Search tag": the tag chip plus a 32pt secondary circle with a search glyph.
+/// Figma "Pubky / Search tag": the tag chip (toggles the viewer's tag when `toggle` is given,
+/// otherwise opens the feed) plus a 32pt secondary circle with a search glyph opening the feed.
 private struct TagSearchRow: View {
     let tag: NexusTag
+    var toggle: (() -> Void)? = nil
     let open: () -> Void
 
     var body: some View {
         HStack(spacing: Spacing.s2) {
-            TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship, onTap: open)
+            TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship, onTap: toggle ?? open)
+                .accessibilityIdentifier(AccessibilityID.tagChip(tag.label))
             Button(action: open) {
                 Image(.iconSearch)
                     .resizable()
@@ -576,6 +563,11 @@ struct TaggedTabView: View {
     let endpoints: NexusEndpoints
 
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(TagModel.self) private var tagModel: TagModel?
+
+    private func mergedTags(_ user: NexusUser) -> [NexusTag] {
+        tagModel?.tags(for: SocialWriteService.profileURI(user.details.id), nexus: user.tags) ?? user.tags
+    }
 
     var body: some View {
         Group {
@@ -594,9 +586,9 @@ struct TaggedTabView: View {
                     .frame(maxWidth: .infinity)
                 } else {
                     List {
-                        ForEach(user.tags, id: \.label) { tag in
+                        ForEach(mergedTags(user), id: \.label) { tag in
                             HStack(alignment: .center, spacing: Spacing.s3) {
-                                TagSearchRow(tag: tag) { linkHandler.open(.tag(label: tag.label)) }
+                                TagSearchRow(tag: tag, toggle: tagModel == nil ? nil : { Task { await tagModel?.toggle(uri: SocialWriteService.profileURI(user.details.id), label: tag.label, nexusRelationship: user.tags.first { $0.label == tag.label }?.relationship ?? false) } }) { linkHandler.open(.tag(label: tag.label)) }
                                 Spacer(minLength: 0)
                                 HStack(spacing: -8) {
                                     ForEach(tag.taggers.prefix(5), id: \.self) { tagger in

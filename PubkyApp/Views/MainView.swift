@@ -32,8 +32,10 @@ struct MainView: View {
     @State private var notifications: NotificationsModel
     @State private var feeds: CustomFeedsModel
     @State private var follows: FollowModel
+    @State private var tagWrites: TagModel
     /// External URL awaiting the "Show confirmation before redirecting" prompt.
     @State private var pendingExternalURL: URL?
+    @State private var keyboardVisible = false
 
     init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository, writes: SocialWriteService, preferencesSync: PreferencesSyncService) {
         self.session = session
@@ -48,6 +50,7 @@ struct MainView: View {
         _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
         _feeds = State(initialValue: CustomFeedsModel(repository: feeds, pubky: pubky))
         _follows = State(initialValue: FollowModel(service: writes, repository: nexus))
+        _tagWrites = State(initialValue: TagModel(service: writes, repository: nexus))
     }
 
     var body: some View {
@@ -64,18 +67,37 @@ struct MainView: View {
             Color.clear.frame(height: BottomBar.height)
         }
         .overlay(alignment: .bottom) {
-            BottomBar(profile: profile, endpoints: nexus.endpoints, active: activeTab, badge: notifications.unreadCount, select: select)
+            // Hidden while the keyboard is up: it would otherwise ride on top of the keyboard and
+            // cover whatever field is being edited.
+            if !keyboardVisible {
+                BottomBar(profile: profile, endpoints: nexus.endpoints, active: activeTab, badge: notifications.unreadCount, select: select)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: keyboardVisible)
+        // The keyboard shows up as a bottom safe-area inset far taller than the home indicator.
+        .background {
+            GeometryReader { proxy in
+                Color.clear
+                    .onChange(of: proxy.safeAreaInsets.bottom, initial: true) { _, inset in keyboardVisible = inset > 100 }
+            }
         }
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
         .environment(preferences)
         .environment(follows)
+        .environment(tagWrites)
         .overlay(alignment: .top) {
             if let error = follows.lastError {
                 WriteErrorBanner(error: error, undone: true) { follows.dismissError() }
                     .padding(.top, Spacing.s2)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .task { try? await Task.sleep(for: .seconds(5)); follows.dismissError() }
+            } else if let error = tagWrites.lastError {
+                WriteErrorBanner(error: error, undone: true) { tagWrites.dismissError() }
+                    .padding(.top, Spacing.s2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task { try? await Task.sleep(for: .seconds(5)); tagWrites.dismissError() }
             } else if let error = preferences.lastError {
                 WriteErrorBanner(error: error, undone: false) { preferences.dismissError() }
                     .padding(.top, Spacing.s2)
@@ -84,6 +106,7 @@ struct MainView: View {
             }
         }
         .animation(.default, value: follows.lastError)
+        .animation(.default, value: tagWrites.lastError)
         .animation(.default, value: preferences.lastError)
         // Privacy setting "Show confirmation before redirecting": web links ask first.
         .environment(\.openURL, OpenURLAction { url in

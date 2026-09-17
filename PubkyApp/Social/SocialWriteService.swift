@@ -42,6 +42,47 @@ struct SocialWriteService: Sendable {
         try Self.check(await sdk.deleteWithSession(url: object.url, sessionSecret: secret))
     }
 
+    /// `PUT /pub/pubky.app/tags/{hash(uri + label)}`. Returns the sanitized label specs will index.
+    @discardableResult
+    func tag(uri: String, label: String) async throws(SocialWriteError) -> String {
+        let object = try Self.tagObject(author: pubky, uri: uri, label: label)
+        let secret = try sessionSecret()
+        try Self.check(await sdk.putWithSession(url: object.url, content: object.json, sessionSecret: secret))
+        return Self.label(in: object.json) ?? label
+    }
+
+    /// `DELETE` of the same object: the id is a hash of `uri + label`, so it can be rebuilt.
+    func untag(uri: String, label: String) async throws(SocialWriteError) {
+        let object = try Self.tagObject(author: pubky, uri: uri, label: label)
+        let secret = try sessionSecret()
+        try Self.check(await sdk.deleteWithSession(url: object.url, sessionSecret: secret))
+    }
+
+    /// The URI a tag on a profile points at (`pubky://…/pub/pubky.app/profile.json`).
+    static func profileURI(_ pubky: String) -> String { userUri(userId: pubky) }
+
+    /// The URI a tag on a post points at.
+    static func postURI(author: String, id: String) -> String { postUri(author: author, postId: id) }
+
+    /// What `pubky-app-specs` will store for `label` (trimmed, lower-cased), or nil when invalid.
+    static func sanitizedLabel(_ label: String) -> String? {
+        guard let object = try? createTag(author: "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo", uri: "pubky://x", label: label) else { return nil }
+        return Self.label(in: object.json)
+    }
+
+    private static func tagObject(author: String, uri: String, label: String) throws(SocialWriteError) -> SpecsObject {
+        do {
+            return try createTag(author: author, uri: uri, label: label)
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
+    private static func label(in json: String) -> String? {
+        guard let data = json.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        return object["label"] as? String
+    }
+
     private func sessionSecret() throws(SocialWriteError) -> String {
         guard case .supported(let stored)? = try? store.read(), stored.pubky == pubky else { throw .notSignedIn }
         return stored.sessionSecret

@@ -112,12 +112,16 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Metamick"].waitForExistence(timeout: 10))
     }
 
-    func testTagChipOpensTagFeedAndAuthorOpensProfile() {
+    func testHotTagOpensTagFeedAndAuthorOpensProfile() {
         let app = launch("restored")
         XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 15))
-        app.buttons["Tag bitcoin, 21"].firstMatch.tap()
+        // Post tag chips toggle your own tag (like the web); tag feeds open from Hot, Search and profiles.
+        app.buttons["Hot"].tap()
+        XCTAssertTrue(element(app, "hot.card.1").waitForExistence(timeout: 10))
+        element(app, "hot.card.1").tap()
         XCTAssertTrue(element(app, "screen.tagFeed").waitForExistence(timeout: 10))
         app.navigationBars.buttons.element(boundBy: 0).tap()
+        app.buttons["Home"].tap()
 
         XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 10))
         app.buttons["Open profile of Fixture Author"].firstMatch.tap()
@@ -250,5 +254,29 @@ final class SignInJourneyUITests: XCTestCase {
         element(app, "profile.tab.following").tap()
         XCTAssertTrue(element(app, "follow.\(author)").waitForExistence(timeout: 10))
         XCTAssertEqual(element(app, "follow.\(author)").label, "Following")
+    }
+
+    func testTaggingAPostAndAProfile() {
+        let app = launch("restored")
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 15))
+
+        // Toggle an existing tag on the first post: count goes 21 → 22 and the chip highlights.
+        app.buttons["Tag bitcoin, 21"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Tag bitcoin, 22"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons["Tag bitcoin, 22"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Tag bitcoin, 21"].firstMatch.waitForExistence(timeout: 5))
+
+        // Add a new tag through the "+" field; specs lower-cases it.
+        element(app, "tag.add").firstMatch.tap()
+        XCTAssertTrue(element(app, "tag.addField").waitForExistence(timeout: 5))
+        element(app, "tag.addField").typeText("Pubky-iOS\n")
+        XCTAssertTrue(app.buttons["Tag pubky-ios, 1"].waitForExistence(timeout: 5))
+
+        // Tag a profile from "Tagged as".
+        app.buttons["Open profile of Fixture Author"].firstMatch.tap()
+        XCTAssertTrue(element(app, "screen.userProfile").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Tagged as"].waitForExistence(timeout: 10))
+        app.buttons["Tag seems-human, 1"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["Tag seems-human, 2"].firstMatch.waitForExistence(timeout: 5))
     }
 }

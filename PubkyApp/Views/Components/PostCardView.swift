@@ -137,15 +137,7 @@ struct PostCardView: View {
 
     private var interactRow: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
-            if !post.post.tags.isEmpty {
-                FlowLayout(spacing: Spacing.s2) {
-                    ForEach(post.post.tags, id: \.label) { tag in
-                        TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship) {
-                            linkHandler.open(.tag(label: tag.label))
-                        }
-                    }
-                }
-            }
+            TagsEditor(uri: SocialWriteService.postURI(author: post.details.author, id: post.details.id), nexusTags: post.post.tags)
             HStack(spacing: Spacing.s2) {
                 Spacer(minLength: 0)
                 PostActionPill(icon: .iconTag, count: post.post.counts.tags, accessibilityLabel: "\(post.post.counts.tags) tags")

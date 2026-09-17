@@ -88,7 +88,7 @@ struct WriteErrorBanner: View {
     private var message: String {
         switch error {
         case .notSignedIn: return "Your session expired. Sign in again to save changes."
-        case .invalid: return "That change was rejected."
+        case .invalid: return "That tag isn't allowed: 1–20 characters, no spaces or slashes."
         case .homeserver: return undone ? "Couldn't reach your homeserver. Your change was undone." : "Couldn't reach your homeserver. Your change is saved on this device and will sync next time."
         }
     }

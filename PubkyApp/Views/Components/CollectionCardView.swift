@@ -63,15 +63,7 @@ struct CollectionCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !post.post.tags.isEmpty {
-                FlowLayout(spacing: Spacing.s2) {
-                    ForEach(post.post.tags, id: \.label) { tag in
-                        TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship) {
-                            linkHandler.open(.tag(label: tag.label))
-                        }
-                    }
-                }
-            }
+            TagsEditor(uri: SocialWriteService.postURI(author: post.details.author, id: post.details.id), nexusTags: post.post.tags)
         }
         .padding(Spacing.s6)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -1,0 +1,97 @@
+import Foundation
+import Observation
+
+/// The viewer's tags on posts and profiles, layered over what Nexus reports: an optimistic
+/// override per `(uri, label)` while a write is in flight or until Nexus catches up, rolled back on
+/// failure. Lives in the environment so every chip agrees.
+@MainActor
+@Observable
+final class TagModel {
+    struct Key: Hashable, Sendable {
+        let uri: String
+        let label: String
+    }
+
+    /// `true`: the viewer has this tag on the target; `false`: they removed it.
+    private(set) var overrides: [Key: Bool] = [:]
+    private(set) var pending: Set<Key> = []
+    private(set) var lastError: SocialWriteError?
+
+    private let service: SocialWriteService
+    private let repository: NexusRepository
+    let pubky: String
+
+    init(service: SocialWriteService, repository: NexusRepository) {
+        self.service = service
+        self.repository = repository
+        self.pubky = service.pubky
+    }
+
+    /// Nexus's tag list with the viewer's local writes applied: relationship and tagger count
+    /// adjusted, and labels the viewer just added appended as new chips.
+    func tags(for uri: String, nexus: [NexusTag]) -> [NexusTag] {
+        var result = nexus.map { tag -> NexusTag in
+            guard let mine = overrides[Key(uri: uri, label: tag.label)], mine != tag.relationship else { return tag }
+            let taggers = mine ? tag.taggers + [pubky] : tag.taggers.filter { $0 != pubky }
+            return NexusTag(label: tag.label, taggers: taggers, taggersCount: max(0, tag.taggersCount + (mine ? 1 : -1)), relationship: mine)
+        }
+        let known = Set(nexus.map(\.label))
+        for (key, mine) in overrides where key.uri == uri && mine && !known.contains(key.label) {
+            result.append(NexusTag(label: key.label, taggers: [pubky], taggersCount: 1, relationship: true))
+        }
+        return result
+    }
+
+    func isPending(uri: String, label: String) -> Bool { pending.contains(Key(uri: uri, label: label)) }
+
+    /// Adds the viewer's tag when they don't have it, removes it when they do.
+    func toggle(uri: String, label: String, nexusRelationship: Bool) async {
+        let key = Key(uri: uri, label: label)
+        guard !pending.contains(key) else { return }
+        let had = overrides[key] ?? nexusRelationship
+        await write(key, tagged: !had, previous: had, nexus: nexusRelationship)
+    }
+
+    /// Adds a new label typed by the viewer. Returns the label specs stored (sanitized), or nil when
+    /// specs rejected it.
+    func add(uri: String, rawLabel: String) async -> String? {
+        guard let label = SocialWriteService.sanitizedLabel(rawLabel), !label.isEmpty else {
+            lastError = .invalid("label")
+            return nil
+        }
+        let key = Key(uri: uri, label: label)
+        guard !pending.contains(key), overrides[key] != true else { return label }
+        await write(key, tagged: true, previous: overrides[key] ?? false, nexus: false)
+        return lastError == nil ? label : nil
+    }
+
+    private func write(_ key: Key, tagged: Bool, previous: Bool, nexus: Bool) async {
+        lastError = nil
+        pending.insert(key)
+        overrides[key] = tagged
+        defer { pending.remove(key) }
+        do {
+            if tagged {
+                try await service.tag(uri: key.uri, label: key.label)
+            } else {
+                try await service.untag(uri: key.uri, label: key.label)
+            }
+            await invalidate(key.uri)
+        } catch {
+            overrides[key] = previous == nexus ? nil : previous
+            lastError = error
+        }
+    }
+
+    /// The target's cached view carries its tags; drop it so the next open refetches.
+    private func invalidate(_ uri: String) async {
+        let ids = NexusRepository.compositeIDs(fromPostURIs: [uri])
+        if let id = ids.first {
+            await repository.cache.remove(key: NexusRepository.Key.post(id))
+        } else if let owner = uri.dropFirst("pubky://".count).split(separator: "/").first {
+            await repository.cache.remove(key: NexusRepository.Key.userView(String(owner)))
+        }
+    }
+
+    func dismissError() { lastError = nil }
+}
