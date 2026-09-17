@@ -31,10 +31,11 @@ struct MainView: View {
     @State private var search: SearchModel
     @State private var notifications: NotificationsModel
     @State private var feeds: CustomFeedsModel
+    @State private var follows: FollowModel
     /// External URL awaiting the "Show confirmation before redirecting" prompt.
     @State private var pendingExternalURL: URL?
 
-    init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository) {
+    init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository, writes: SocialWriteService) {
         self.session = session
         self.pubky = pubky
         self.profile = profile
@@ -46,6 +47,7 @@ struct MainView: View {
         _search = State(initialValue: SearchModel(repository: nexus, viewer: pubky))
         _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
         _feeds = State(initialValue: CustomFeedsModel(repository: feeds, pubky: pubky))
+        _follows = State(initialValue: FollowModel(service: writes, repository: nexus))
     }
 
     var body: some View {
@@ -66,6 +68,16 @@ struct MainView: View {
         }
         .task { await notifications.onAppear() }
         .environment(preferences)
+        .environment(follows)
+        .overlay(alignment: .top) {
+            if let error = follows.lastError {
+                WriteErrorBanner(error: error) { follows.dismissError() }
+                    .padding(.top, Spacing.s2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task { try? await Task.sleep(for: .seconds(5)); follows.dismissError() }
+            }
+        }
+        .animation(.default, value: follows.lastError)
         // Privacy setting "Show confirmation before redirecting": web links ask first.
         .environment(\.openURL, OpenURLAction { url in
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", preferences.preferences.privacy.showConfirm else {

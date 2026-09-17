@@ -91,7 +91,13 @@ enum DebugFixture: String, CaseIterable {
             cache: cache
         )
         sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
-        return AppDependencies(model: model, nexus: nexus, preferences: InMemoryPreferencesStore(), feeds: CustomFeedsRepository(sdk: sdk, cache: cache))
+        return AppDependencies(
+            model: model,
+            nexus: nexus,
+            preferences: InMemoryPreferencesStore(),
+            feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
+            writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) }
+        )
     }
 }
 #endif

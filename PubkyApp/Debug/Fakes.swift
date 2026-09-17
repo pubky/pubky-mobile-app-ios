@@ -32,6 +32,8 @@ final class FakePubkySDKClient: PubkySDKClient {
         /// Public homeserver reads: directory URL → child URLs, file URL → content.
         var publicDirectories: [String: [String]] = [:]
         var publicFiles: [String: String] = [:]
+        /// When set, PUT/DELETE answer with this SDK error message.
+        var writeFailure: String?
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -94,12 +96,19 @@ final class FakePubkySDKClient: PubkySDKClient {
 
     func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] {
         state.withLock { $0.writeCalls.append(("PUT", url, content)) }
+        if let failure = state.withLock({ $0.writeFailure }) { return ["true", failure] }
         return ["false", url]
     }
 
     func deleteWithSession(url: String, sessionSecret: String) async -> [String] {
         state.withLock { $0.writeCalls.append(("DELETE", url, "")) }
+        if let failure = state.withLock({ $0.writeFailure }) { return ["true", failure] }
         return ["false", "Deleted successfully"]
+    }
+
+    /// Makes every write fail with `message` (nil restores success).
+    func setWriteFailure(_ message: String?) {
+        state.withLock { $0.writeFailure = message }
     }
 
     func listPublic(url: String) async -> [String] {

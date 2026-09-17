@@ -5,6 +5,7 @@ struct RootView: View {
     let nexus: NexusRepository
     let preferences: PreferencesStore
     let feeds: CustomFeedsRepository
+    let writes: (String) -> SocialWriteService
 
     var body: some View {
         Group {
@@ -34,7 +35,7 @@ struct RootView: View {
                     Task { await model.signOut() }
                 }
             case .authenticated(let pubky, let profile):
-                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds)
+                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds, writes: writes(pubky))
                     .id(pubky)
             }
         }

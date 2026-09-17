@@ -51,6 +51,8 @@ enum AccessibilityID {
     static func settingsSection(_ section: SettingsSection) -> String { "screen.settings.\(section.rawValue)" }
     static func unmuteButton(_ pubky: String) -> String { "settings.unmute.\(pubky)" }
     static let profileMuteButton = "profile.mute"
+    static func followButton(_ pubky: String) -> String { "follow.\(pubky)" }
+    static let writeErrorBanner = "write.error"
     static let hotScreen = "screen.hot"
     static let hotFilters = "hot.filters"
     static let hotFilterDrawer = "drawer.hotFilters"

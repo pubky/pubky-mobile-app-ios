@@ -381,8 +381,7 @@ struct ProfileHeaderView: View {
                             .accessibilityIdentifier(AccessibilityID.profileSignOutButton)
                     }
                 } else {
-                    HeaderPill(icon: user.relationship.following ? .iconUserRoundCheck : .iconUserRoundPlus, title: user.relationship.following ? "Following" : "Follow", action: nil)
-                        .accessibilityLabel(user.relationship.following ? "Following (coming soon)" : "Follow (coming soon)")
+                    FollowButton(target: user.details.id, nexusFollowing: user.relationship.following, shape: .pill)
                     if let preferences {
                         let muted = preferences.isMuted(user.details.id)
                         HeaderPill(icon: .iconMegaphoneOff, title: muted ? "Unmute" : "Mute") {
@@ -549,14 +548,7 @@ struct UserCardView: View {
                     }
                 }
                 Spacer(minLength: 0)
-                Image(user.relationship.following ? .iconCheck : .iconUserRoundPlus)
-                    .resizable()
-                    .frame(width: 20, height: 20)
-                    .foregroundStyle(Color.baseSecondaryForeground)
-                    .frame(width: 32, height: 32)
-                    .background(Color.baseSecondary, in: Circle())
-                    .opacity(0.5)
-                    .accessibilityLabel(user.relationship.following ? "Following (coming soon)" : "Follow (coming soon)")
+                FollowButton(target: user.details.id, nexusFollowing: user.relationship.following)
             }
         }
         .padding(Spacing.s6)

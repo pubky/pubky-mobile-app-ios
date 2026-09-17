@@ -230,4 +230,25 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Notifications (3)"].waitForExistence(timeout: 10))
         XCTAssertTrue(text(app, containing: "Fixture Author followed you").waitForExistence(timeout: 10))
     }
+
+    func testFollowAndUnfollowFromProfileAndLists() {
+        let app = launch("restored")
+        XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 15))
+        app.buttons["Open profile of Fixture Author"].firstMatch.tap()
+        let author = "ihgjy51fdnaingcp8rum1omfzd6p8bhm7usune41grd97dho5cwy"
+        let follow = element(app, "follow.\(author)")
+        XCTAssertTrue(follow.waitForExistence(timeout: 10))
+        XCTAssertEqual(follow.label, "Following", "fixture relationship says the viewer follows")
+        follow.tap()
+        XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "follow.\(author)").matching(NSPredicate(format: "label == 'Follow'")).firstMatch.waitForExistence(timeout: 5), "unfollowed optimistically")
+        follow.tap()
+        XCTAssertEqual(element(app, "follow.\(author)").label, "Following")
+
+        // The same state shows in the followers list on the own profile.
+        element(app, "home.profile").tap()
+        XCTAssertTrue(element(app, "profile.tab.following").waitForExistence(timeout: 10))
+        element(app, "profile.tab.following").tap()
+        XCTAssertTrue(element(app, "follow.\(author)").waitForExistence(timeout: 10))
+        XCTAssertEqual(element(app, "follow.\(author)").label, "Following")
+    }
 }

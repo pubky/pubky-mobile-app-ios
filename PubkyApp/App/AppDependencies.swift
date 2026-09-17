@@ -7,6 +7,8 @@ struct AppDependencies {
     let nexus: NexusRepository
     let preferences: PreferencesStore
     let feeds: CustomFeedsRepository
+    /// Homeserver writes for the signed-in pubky (session read from the store at write time).
+    let writes: (String) -> SocialWriteService
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
@@ -28,7 +30,13 @@ struct AppDependencies {
             endpoints: NexusEndpoints(configuration: .production),
             cache: cache
         )
-        return AppDependencies(model: model, nexus: nexus, preferences: UserDefaultsPreferencesStore(), feeds: CustomFeedsRepository(sdk: sdk, cache: cache))
+        return AppDependencies(
+            model: model,
+            nexus: nexus,
+            preferences: UserDefaultsPreferencesStore(),
+            feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
+            writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) }
+        )
     }
 
     /// Production builds always use the live wiring. Debug builds honour `-uiFixture <name>`.

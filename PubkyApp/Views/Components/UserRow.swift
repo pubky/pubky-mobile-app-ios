@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// Figma "Pubky / User / Suggestion": 32pt avatar, bold name, uppercase short pubky, follow button.
-/// Following is a homeserver write, out of scope until the specs/FFI work lands, so the button is
-/// shown disabled; `isFollowing` picks the muted "following" glyph for people the viewer follows.
+/// `isFollowing` is Nexus's view; `FollowButton` layers the viewer's own writes on top.
 struct UserRow: View {
     let user: NexusUserDetails
     let endpoints: NexusEndpoints
@@ -33,14 +32,7 @@ struct UserRow: View {
             .accessibilityLabel("Open profile of \(user.name)")
 
             if showsFollowButton {
-                Image(isFollowing ? .iconUserRound : .iconUserRoundPlus)
-                    .resizable()
-                    .frame(width: 20, height: 20)
-                    .foregroundStyle(Color.baseSecondaryForeground)
-                    .frame(width: 32, height: 32)
-                    .background(Color.baseSecondary, in: Circle())
-                    .opacity(0.5)
-                    .accessibilityLabel(isFollowing ? "Following (coming soon)" : "Follow (coming soon)")
+                FollowButton(target: user.id, nexusFollowing: isFollowing)
             }
         }
     }
