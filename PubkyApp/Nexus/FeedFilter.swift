@@ -132,6 +132,8 @@ struct FeedFilter: Equatable, Hashable, Sendable, Codable {
     var author: String? = nil
     /// With `author`: their replies (`source=author_replies`) instead of their posts.
     var authorReplies = false
+    /// The viewer's bookmarks (`source=bookmarks&observer_id=viewer`) regardless of `reach`.
+    var bookmarks = false
 
     static let `default` = FeedFilter()
 
@@ -139,15 +141,19 @@ struct FeedFilter: Equatable, Hashable, Sendable, Codable {
     var pagesByOffset: Bool { sort == .popularity }
 
     var cacheKeyComponent: String {
-        "\(author ?? reach.rawValue)\(authorReplies ? ":replies" : ""):\(sort.rawValue):\(kind.rawValue):\(tags.joined(separator: ","))"
+        "\(bookmarks ? "bookmarks" : (author ?? reach.rawValue))\(authorReplies ? ":replies" : ""):\(sort.rawValue):\(kind.rawValue):\(tags.joined(separator: ","))"
     }
 
     func query(viewer: String) -> PostStreamQuery {
-        var query = PostStreamQuery(source: author == nil ? reach.source : (authorReplies ? .authorReplies : .author))
+        var query = PostStreamQuery(source: bookmarks ? .bookmarks : (author == nil ? reach.source : (authorReplies ? .authorReplies : .author)))
         query.viewerID = viewer
         query.sorting = sort.sorting
         query.kind = kind.kind
         query.tags = tags
+        if bookmarks {
+            query.observerID = viewer
+            return query
+        }
         if let author {
             query.authorID = author
             return query

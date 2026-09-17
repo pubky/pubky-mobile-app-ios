@@ -279,4 +279,18 @@ final class SignInJourneyUITests: XCTestCase {
         app.buttons["Tag seems-human, 1"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Tag seems-human, 2"].firstMatch.waitForExistence(timeout: 5))
     }
+
+    func testCollectionsScreenAndBookmarks() {
+        let app = launch("restored")
+        XCTAssertTrue(app.buttons["Collections"].waitForExistence(timeout: 15))
+        app.buttons["Collections"].tap()
+        XCTAssertTrue(element(app, "screen.collections").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["My Collections"].exists)
+        XCTAssertTrue(app.staticTexts["Followed Collections"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Discover Collections"].exists)
+        XCTAssertTrue(app.staticTexts["Lightning Leaders"].firstMatch.waitForExistence(timeout: 10))
+        element(app, "collections.bookmarks").tap()
+        XCTAssertTrue(element(app, "screen.bookmarks").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(app, containing: "A picture is worth a thousand words").waitForExistence(timeout: 10))
+    }
 }

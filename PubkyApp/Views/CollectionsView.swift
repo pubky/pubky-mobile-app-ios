@@ -1,0 +1,180 @@
+import SwiftUI
+
+/// Web `/collections` (`CollectionsSections`): My Collections (pinned Bookmarks card + your own
+/// `kind: collection` posts), Followed Collections (collections you bookmarked) and Discover
+/// Collections (engagement-sorted global collections), each with a "Show more" (web
+/// `COLLECTIONS_SECTION_PAGE_SIZE` paging). Creating a collection is a homeserver write, disabled.
+@MainActor
+@Observable
+final class CollectionsModel {
+    let mine: HomeTimelineModel
+    let followed: HomeTimelineModel
+    let discover: HomeTimelineModel
+    private(set) var bookmarkCount: Int?
+
+    private let repository: NexusRepository
+    private let viewer: String
+
+    init(repository: NexusRepository, viewer: String) {
+        self.repository = repository
+        self.viewer = viewer
+        var mine = FeedFilter.default
+        mine.author = viewer
+        mine.kind = .collections
+        self.mine = HomeTimelineModel(repository: repository, viewer: viewer, filter: mine)
+        var followed = FeedFilter(reach: .all, kind: .collections)
+        followed.bookmarks = true
+        self.followed = HomeTimelineModel(repository: repository, viewer: viewer, filter: followed)
+        self.discover = HomeTimelineModel(repository: repository, viewer: viewer, filter: FeedFilter(reach: .all, sort: .popularity, kind: .collections))
+    }
+
+    func onAppear() async {
+        async let a: Void = mine.onAppear()
+        async let b: Void = followed.onAppear()
+        async let c: Void = discover.onAppear()
+        async let d: Void = loadBookmarkCount()
+        _ = await (a, b, c, d)
+    }
+
+    func refresh() async {
+        async let a: Void = mine.refresh()
+        async let b: Void = followed.refresh()
+        async let c: Void = discover.refresh()
+        async let d: Void = loadBookmarkCount()
+        _ = await (a, b, c, d)
+    }
+
+    private func loadBookmarkCount() async {
+        if case .fresh(let user) = await repository.cachedUser(viewer) {
+            bookmarkCount = user.counts.bookmarks
+            return
+        }
+        bookmarkCount = try? await repository.fetchUser(viewer, viewer: viewer).counts.bookmarks
+    }
+}
+
+struct CollectionsView: View {
+    @Bindable var model: CollectionsModel
+    let endpoints: NexusEndpoints
+    let openBookmarks: () -> Void
+
+    @Environment(\.postLinkHandler) private var linkHandler
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.s6) {
+                VStack(alignment: .leading, spacing: Spacing.s3) {
+                    SectionTitle(text: "My Collections")
+                    BookmarksCard(count: model.bookmarkCount, open: openBookmarks)
+                    section(model.mine, empty: "Collections you create will show up here.")
+                    newCollectionCTA
+                }
+                VStack(alignment: .leading, spacing: Spacing.s3) {
+                    SectionTitle(text: "Followed Collections")
+                    section(model.followed, empty: "Bookmark a collection to follow it here.")
+                }
+                VStack(alignment: .leading, spacing: Spacing.s3) {
+                    SectionTitle(text: "Discover Collections")
+                    section(model.discover, empty: "No collections to discover yet.")
+                }
+            }
+            .padding(.horizontal, Spacing.s4)
+            .padding(.vertical, Spacing.s6)
+        }
+        .background(Color.baseBackground)
+        .refreshable { await model.refresh() }
+        .navigationTitle("Collections")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Color.baseBackground, for: .navigationBar)
+        .task { await model.onAppear() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.collectionsScreen)
+    }
+
+    @ViewBuilder
+    private func section(_ feed: HomeTimelineModel, empty: String) -> some View {
+        switch feed.phase {
+        case .idle, .loading:
+            HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 80)
+        case .failed(let error):
+            Text(PostListView.message(for: error))
+                .font(PubkyFont.caption)
+                .foregroundStyle(Color.baseMutedForeground)
+        case .loaded:
+            if feed.posts.isEmpty {
+                Text(empty)
+                    .font(PubkyFont.body)
+                    .foregroundStyle(Color.baseMutedForeground)
+            } else {
+                LazyVStack(spacing: Spacing.s3) {
+                    ForEach(feed.posts) { post in
+                        PostCardView(post: post, endpoints: endpoints)
+                            .contentShape(Rectangle())
+                            .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
+                    }
+                }
+                if !feed.reachedEnd {
+                    Button {
+                        Task { await feed.loadMore() }
+                    } label: {
+                        if feed.isLoadingMore { ProgressView().tint(Color.baseMutedForeground) } else { Text("Show more") }
+                    }
+                    .buttonStyle(.pubky(.outline, size: .small))
+                    .disabled(feed.isLoadingMore)
+                }
+            }
+        }
+    }
+
+    /// Figma "Pubky / Collection / Add": dashed 156pt card with a "New Collection" button.
+    private var newCollectionCTA: some View {
+        HStack(spacing: Spacing.s2) {
+            Image(.iconPlus).resizable().frame(width: 16, height: 16)
+            Text("New Collection").font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
+        }
+        .foregroundStyle(Color.baseForeground)
+        .frame(maxWidth: .infinity)
+        .frame(height: 156)
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseMutedForeground.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4])))
+        .opacity(0.5)
+        .accessibilityLabel("New Collection (coming soon)")
+    }
+}
+
+/// Figma "Pubky / Post / Collection" (Bookmarks variant): bookmark icon, "Bookmarks", the saved
+/// count and "Everything you saved for later."
+struct BookmarksCard: View {
+    let count: Int?
+    let open: () -> Void
+
+    var body: some View {
+        Button(action: open) {
+            VStack(alignment: .leading, spacing: Spacing.s3) {
+                HStack(spacing: Spacing.s2) {
+                    Image(.iconBookmark).resizable().frame(width: 24, height: 24)
+                    Text("Bookmarks").font(.custom(PubkyFont.Family.bold, size: 20, relativeTo: .title3))
+                }
+                .foregroundStyle(Color.baseForeground)
+                HStack(spacing: Spacing.s1) {
+                    Image(.iconStickyNote).resizable().frame(width: 16, height: 16)
+                    Text(count.map { "\($0) POST\($0 == 1 ? "" : "S")" } ?? "SAVED POSTS")
+                        .font(PubkyFont.label)
+                        .tracking(1.2)
+                }
+                .foregroundStyle(Color.baseMutedForeground)
+                .padding(.horizontal, Spacing.s2)
+                .frame(height: 24)
+                .background(Color.baseBackground, in: Capsule())
+                Text("Everything you saved for later.")
+                    .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
+                    .foregroundStyle(Color.baseSecondaryForeground)
+            }
+            .padding(Spacing.s6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(AccessibilityID.bookmarksCard)
+    }
+}

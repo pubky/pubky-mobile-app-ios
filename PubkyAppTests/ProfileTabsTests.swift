@@ -13,6 +13,16 @@ struct ProfileTabQueryTests {
         #expect(filter.cacheKeyComponent != { var f = filter; f.authorReplies = false; return f.cacheKeyComponent }())
     }
 
+    @Test func bookmarksFilterQueriesTheViewersBookmarks() {
+        var filter = FeedFilter(reach: .following, kind: .collections)
+        filter.bookmarks = true
+        let items = filter.query(viewer: SDKFixtures.pubky).queryItems
+        #expect(items.contains(URLQueryItem(name: "source", value: "bookmarks")))
+        #expect(items.contains(URLQueryItem(name: "observer_id", value: SDKFixtures.pubky)))
+        #expect(items.contains(URLQueryItem(name: "kind", value: "collection")))
+        #expect(filter.cacheKeyComponent.hasPrefix("bookmarks:"))
+    }
+
     @Test func userStreamPagesByOffset() {
         let endpoints = NexusEndpoints(configuration: .production)
         let url = endpoints.userStream(source: .followers, userID: "abc", viewerID: SDKFixtures.pubky, limit: 10, skip: 20)

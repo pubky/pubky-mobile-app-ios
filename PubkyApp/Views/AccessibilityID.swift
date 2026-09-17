@@ -56,6 +56,9 @@ enum AccessibilityID {
     static func tagChip(_ label: String) -> String { "tag.\(label)" }
     static let addTagButton = "tag.add"
     static let addTagField = "tag.addField"
+    static let collectionsScreen = "screen.collections"
+    static let bookmarksCard = "collections.bookmarks"
+    static let bookmarksScreen = "screen.bookmarks"
     static let hotScreen = "screen.hot"
     static let hotFilters = "hot.filters"
     static let hotFilterDrawer = "drawer.hotFilters"

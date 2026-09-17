@@ -369,6 +369,10 @@ enum NexusFixtures {
             }
             if path.hasSuffix("/v0/stream/posts") {
                 if param("source") == "post_replies" { return .http(status: 200, body: data(replyPosts)) }
+                if param("source") == "bookmarks" {
+                    let saved = timelinePosts.filter { ($0["details"] as? [String: Any])?["id"] as? String == "0035Q2WK2N3QG" || ($0["details"] as? [String: Any])?["kind"] as? String == "collection" }
+                    return .http(status: 200, body: data(param("kind") == nil ? saved : saved.filter { ($0["details"] as? [String: Any])?["kind"] as? String == param("kind") }))
+                }
                 if param("start") != nil || param("skip") != nil { return .http(status: 200, body: data([])) }
                 if let kind = param("kind") {
                     return .http(status: 200, body: data(timelinePosts.filter { ($0["details"] as? [String: Any])?["kind"] as? String == kind }))

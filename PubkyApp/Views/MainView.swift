@@ -12,6 +12,8 @@ enum AppRoute: Hashable {
     case settings(SettingsSection?)
     case hot
     case search
+    case collections
+    case bookmarks
     /// Bottom-bar destinations that arrive with later milestones.
     case comingSoon(title: String)
 }
@@ -31,6 +33,7 @@ struct MainView: View {
     @State private var search: SearchModel
     @State private var notifications: NotificationsModel
     @State private var feeds: CustomFeedsModel
+    @State private var collections: CollectionsModel
     @State private var follows: FollowModel
     @State private var tagWrites: TagModel
     /// External URL awaiting the "Show confirmation before redirecting" prompt.
@@ -49,6 +52,7 @@ struct MainView: View {
         _search = State(initialValue: SearchModel(repository: nexus, viewer: pubky))
         _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
         _feeds = State(initialValue: CustomFeedsModel(repository: feeds, pubky: pubky))
+        _collections = State(initialValue: CollectionsModel(repository: nexus, viewer: pubky))
         _follows = State(initialValue: FollowModel(service: writes, repository: nexus))
         _tagWrites = State(initialValue: TagModel(service: writes, repository: nexus))
     }
@@ -154,11 +158,8 @@ struct MainView: View {
         case .settings: return .settings
         case .hot: return .hot
         case .search: return .search
-        case .comingSoon(let title):
-            switch title {
-            case "Collections": return .collections
-            default: return nil
-            }
+        case .collections, .bookmarks: return .collections
+        case .comingSoon: return nil
         case .post, .user, .tag: return nil
         }
     }
@@ -171,7 +172,7 @@ struct MainView: View {
         case .profile: path = [.profile]
         case .search: path = [.search]
         case .hot: path = [.hot]
-        case .collections: path = [.comingSoon(title: "Collections")]
+        case .collections: path = [.collections]
         case .settings: path = [.settings(nil)]
         }
     }
@@ -189,6 +190,10 @@ struct MainView: View {
             TagFeedScreen(nexus: nexus, label: label, viewer: pubky)
         case .hot:
             HotView(model: hot, endpoints: nexus.endpoints)
+        case .collections:
+            CollectionsView(model: collections, endpoints: nexus.endpoints) { push(.bookmarks) }
+        case .bookmarks:
+            BookmarksScreen(nexus: nexus, viewer: pubky)
         case .search:
             SearchView(model: search, endpoints: nexus.endpoints)
         case .settings(let section):
@@ -247,6 +252,29 @@ private struct UserProfileScreen: View {
 
     var body: some View {
         UserProfileView(model: model, endpoints: nexus.endpoints, signOut: signOut)
+    }
+}
+
+/// Web `/collections/bookmarks`: everything the viewer saved, newest first.
+private struct BookmarksScreen: View {
+    let nexus: NexusRepository
+    @State private var posts: HomeTimelineModel
+
+    init(nexus: NexusRepository, viewer: String) {
+        self.nexus = nexus
+        var filter = FeedFilter(reach: .all)
+        filter.bookmarks = true
+        _posts = State(initialValue: HomeTimelineModel(repository: nexus, viewer: viewer, filter: filter))
+    }
+
+    var body: some View {
+        PostListView(model: posts, endpoints: nexus.endpoints, emptyTitle: "No bookmarks yet", emptyDetail: "Posts you save will show up here.")
+            .background(Color.baseBackground)
+            .navigationTitle("Bookmarks")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Color.baseBackground, for: .navigationBar)
+            .task { await posts.onAppear() }
+            .accessibilityIdentifier(AccessibilityID.bookmarksScreen)
     }
 }
 
