@@ -35,14 +35,14 @@ struct MainView: View {
     /// External URL awaiting the "Show confirmation before redirecting" prompt.
     @State private var pendingExternalURL: URL?
 
-    init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository, writes: SocialWriteService) {
+    init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository, writes: SocialWriteService, preferencesSync: PreferencesSyncService) {
         self.session = session
         self.pubky = pubky
         self.profile = profile
         self.nexus = nexus
         _home = State(initialValue: HomeTimelineModel(repository: nexus, viewer: pubky))
         _discovery = State(initialValue: DiscoveryModel(repository: nexus, viewer: pubky))
-        _preferences = State(initialValue: PreferencesModel(store: preferencesStore, pubky: pubky))
+        _preferences = State(initialValue: PreferencesModel(store: preferencesStore, pubky: pubky, sync: preferencesSync))
         _hot = State(initialValue: HotModel(repository: nexus, viewer: pubky))
         _search = State(initialValue: SearchModel(repository: nexus, viewer: pubky))
         _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
@@ -67,17 +67,24 @@ struct MainView: View {
             BottomBar(profile: profile, endpoints: nexus.endpoints, active: activeTab, badge: notifications.unreadCount, select: select)
         }
         .task { await notifications.onAppear() }
+        .task { await preferences.syncFromHomeserver() }
         .environment(preferences)
         .environment(follows)
         .overlay(alignment: .top) {
             if let error = follows.lastError {
-                WriteErrorBanner(error: error) { follows.dismissError() }
+                WriteErrorBanner(error: error, undone: true) { follows.dismissError() }
                     .padding(.top, Spacing.s2)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .task { try? await Task.sleep(for: .seconds(5)); follows.dismissError() }
+            } else if let error = preferences.lastError {
+                WriteErrorBanner(error: error, undone: false) { preferences.dismissError() }
+                    .padding(.top, Spacing.s2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task { try? await Task.sleep(for: .seconds(5)); preferences.dismissError() }
             }
         }
         .animation(.default, value: follows.lastError)
+        .animation(.default, value: preferences.lastError)
         // Privacy setting "Show confirmation before redirecting": web links ask first.
         .environment(\.openURL, OpenURLAction { url in
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", preferences.preferences.privacy.showConfirm else {

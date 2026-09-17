@@ -7,9 +7,10 @@
 uniffi::setup_scaffolding!();
 
 use pubky_app_specs::{
-    follow_uri_builder, post_uri_builder, tag_uri_builder,
+    follow_uri_builder, mute_uri_builder, post_uri_builder, tag_uri_builder,
     traits::{HasIdPath, HashId, TimestampId, Validatable},
-    ParsedUri, PubkyAppFollow, PubkyAppPost, PubkyAppPostKind, PubkyAppTag, PubkyId, VALIDATION_LIMITS,
+    ParsedUri, PubkyAppFollow, PubkyAppMute, PubkyAppPost, PubkyAppPostKind, PubkyAppTag, PubkyId,
+    VALIDATION_LIMITS,
 };
 use std::str::FromStr;
 
@@ -50,6 +51,21 @@ pub fn create_follow(author: String, followee: String) -> Result<SpecsObject, Sp
         path: PubkyAppFollow::create_path(followee_id.as_ref()),
         url: follow_uri_builder(author, followee_id.to_string()),
         json: to_json(&follow)?,
+    })
+}
+
+/// `/pub/pubky.app/mutes/<mutee>`.
+#[uniffi::export]
+pub fn create_mute(author: String, mutee: String) -> Result<SpecsObject, SpecsError> {
+    PubkyId::try_from(author.as_str())?;
+    let mutee_id = PubkyId::try_from(mutee.as_str())?;
+    let mute = PubkyAppMute::new();
+    mute.validate(Some(mutee_id.as_ref()))?;
+    Ok(SpecsObject {
+        id: mutee_id.to_string(),
+        path: PubkyAppMute::create_path(mutee_id.as_ref()),
+        url: mute_uri_builder(author, mutee_id.to_string()),
+        json: to_json(&mute)?,
     })
 }
 

@@ -96,7 +96,8 @@ enum DebugFixture: String, CaseIterable {
             nexus: nexus,
             preferences: InMemoryPreferencesStore(),
             feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
-            writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) }
+            writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
+            preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) }
         )
     }
 }

@@ -392,7 +392,7 @@ struct MutedUsersCard: View {
     @Environment(\.postLinkHandler) private var linkHandler
 
     var body: some View {
-        SettingsCard(section: .mutedUsers, description: "Here is an overview of all users you muted on this device. You can choose to unmute users if you want.") {
+        SettingsCard(section: .mutedUsers, description: "Here is an overview of all users you muted. You can choose to unmute users if you want.") {
             SettingsDivider()
             if preferences.preferences.muted.isEmpty {
                 SettingsParagraph(text: "You haven't muted anyone.")
@@ -438,7 +438,7 @@ struct MutedUsersCard: View {
                     }
                 }
                 SettingsButton(title: "Unmute all users", icon: .iconMegaphoneOff) {
-                    preferences.update { $0.muted = [] }
+                    preferences.unmuteAll()
                 }
                 .accessibilityIdentifier(AccessibilityID.unmuteAllButton)
             }

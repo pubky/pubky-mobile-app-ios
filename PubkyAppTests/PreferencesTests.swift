@@ -64,3 +64,118 @@ struct PreferencesModelTests {
         #expect(store.read(pubky: "x")?.privacy.showConfirm == false)
     }
 }
+
+private let syncViewer = SDKFixtures.pubky
+private let syncTarget = NexusFixtures.author
+
+private func syncService(_ sdk: FakePubkySDKClient) -> PreferencesSyncService {
+    PreferencesSyncService(sdk: sdk, store: InMemorySessionStore(initial: StoredSession(pubky: syncViewer, sessionSecret: SDKFixtures.sessionSecret)), pubky: syncViewer)
+}
+
+struct SettingsDocumentTests {
+    @Test func encodesTheWebDocumentWithoutMutedAndKeepsModerationBot() throws {
+        var prefs = LocalPreferences.default
+        prefs.muted = ["x"]
+        prefs.privacy.moderationBot = "bot"
+        prefs.updatedAt = 42
+        let json = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SettingsDocument(prefs))) as? [String: Any]
+        #expect(json?["muted"] == nil)
+        #expect((json?["privacy"] as? [String: Any])?["moderationBot"] as? String == "bot")
+        #expect(json?["updatedAt"] as? Int == 42)
+        #expect(json?["version"] as? Int == 1)
+
+        let plain = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SettingsDocument(.default))) as? [String: Any]
+        #expect((plain?["privacy"] as? [String: Any])?["moderationBot"] == nil, "absent when unset")
+    }
+
+    @Test func parsesLenientlyAndComparesLikeTheWeb() {
+        let remote = SettingsDocument.parse(#"{"notifications":{"follow":false},"privacy":{"showConfirm":false,"moderationBot":"bot","legacyField":1},"updatedAt":10,"version":1,"language":"en"}"#)
+        #expect(remote?.notifications.follow == false)
+        #expect(remote?.notifications.reply == true, "missing fields keep defaults")
+        #expect(remote?.privacy.showConfirm == false)
+        #expect(remote?.privacy.moderationBot == "bot")
+        var local = SettingsDocument(.default)
+        local.updatedAt = 5
+        #expect(remote!.isNewer(than: local))
+        local.updatedAt = 20
+        #expect(!remote!.isNewer(than: local))
+        local.version = 0
+        #expect(remote!.isNewer(than: local), "a higher version wins regardless of the stamp")
+        #expect(SettingsDocument.parse("nope") == nil)
+    }
+}
+
+@MainActor
+struct PreferencesSyncTests {
+    @Test func adoptsANewerRemoteDocumentAndTheHomeserverMuteList() async {
+        let sdk = FakePubkySDKClient()
+        let service = syncService(sdk)
+        sdk.seedPublic(directory: "pubky://\(syncViewer)/pub/pubky.app/", files: [service.settingsURL: #"{"notifications":{"follow":false},"privacy":{"showConfirm":false},"updatedAt":9999999999999,"version":1}"#])
+        sdk.seedPublic(directory: service.mutesDirectory, files: [service.mutesDirectory + syncTarget: #"{"created_at":1}"#])
+        let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer, sync: service)
+        model.update { $0.notifications.reply = false }
+        await model.syncFromHomeserver()
+        #expect(model.preferences.notifications.follow == false, "remote toggles adopted")
+        #expect(model.preferences.notifications.reply == true, "remote replaces local when newer")
+        #expect(model.preferences.muted == [syncTarget], "homeserver mutes are the truth")
+        #expect(model.lastError == nil)
+    }
+
+    @Test func pushesWhenLocalIsNewerCarryingTheModerationBot() async {
+        let sdk = FakePubkySDKClient()
+        let service = syncService(sdk)
+        sdk.seedPublic(directory: "pubky://\(syncViewer)/pub/pubky.app/", files: [service.settingsURL: #"{"notifications":{},"privacy":{"moderationBot":"bot"},"updatedAt":1,"version":1}"#])
+        let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer, sync: service)
+        model.update { $0.privacy.showConfirm = false }
+        await model.syncFromHomeserver()
+        let put = sdk.writeCalls.last { $0.url == service.settingsURL }
+        #expect(put?.method == "PUT")
+        #expect(put?.content.contains("\"moderationBot\":\"bot\"") == true)
+        #expect(put?.content.contains("\"showConfirm\":false") == true)
+        #expect(model.preferences.privacy.moderationBot == "bot")
+    }
+
+    @Test func firstRunWithoutARemoteDocumentPushesStampedDefaults() async {
+        let sdk = FakePubkySDKClient()
+        let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer, sync: syncService(sdk))
+        await model.syncFromHomeserver()
+        #expect(model.preferences.updatedAt > 0)
+        #expect(sdk.writeCalls.contains { $0.method == "PUT" && $0.url.hasSuffix("/settings.json") })
+        #expect(model.preferences.muted.isEmpty)
+    }
+
+    @Test func toggleChangesArePushedAfterADebounce() async throws {
+        let sdk = FakePubkySDKClient()
+        let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer, sync: syncService(sdk))
+        model.update { $0.notifications.follow = false }
+        model.update { $0.notifications.reply = false }
+        #expect(sdk.writeCalls.isEmpty, "not yet")
+        try await Task.sleep(for: .milliseconds(900))
+        let puts = sdk.writeCalls.filter { $0.url.hasSuffix("/settings.json") }
+        #expect(puts.count == 1, "coalesced into one document write")
+        #expect(puts.first?.content.contains("\"reply\":false") == true)
+    }
+
+    @Test func muteWritesTheMuteObjectAndRollsBackOnFailure() async throws {
+        let sdk = FakePubkySDKClient()
+        let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer, sync: syncService(sdk))
+        model.setMuted(syncTarget, true)
+        #expect(model.isMuted(syncTarget), "optimistic")
+        try await Task.sleep(for: .milliseconds(200))
+        let put = sdk.writeCalls.last
+        #expect(put?.method == "PUT")
+        #expect(put?.url == "pubky://\(syncViewer)/pub/pubky.app/mutes/\(syncTarget)")
+        #expect(put?.content.contains("created_at") == true)
+
+        model.setMuted(syncTarget, false)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(sdk.writeCalls.last?.method == "DELETE")
+        #expect(!model.isMuted(syncTarget))
+
+        sdk.setWriteFailure("Request failed: 500")
+        model.setMuted(syncTarget, true)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!model.isMuted(syncTarget), "rolled back")
+        #expect(model.lastError == .homeserver("Request failed: 500"))
+    }
+}

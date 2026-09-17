@@ -7,7 +7,7 @@ struct PubkyApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: dependencies.model, nexus: dependencies.nexus, preferences: dependencies.preferences, feeds: dependencies.feeds, writes: dependencies.writes)
+            RootView(model: dependencies.model, nexus: dependencies.nexus, preferences: dependencies.preferences, feeds: dependencies.feeds, writes: dependencies.writes, preferencesSync: dependencies.preferencesSync)
                 .task { await dependencies.model.start() }
                 .onOpenURL { url in
                     Task { await dependencies.model.handle(url: url) }

@@ -103,6 +103,7 @@
 		E8AFD8B1736AF20DB1017D6A /* WaitingForRingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B80E7B6569DD65F7B107978E /* WaitingForRingView.swift */; };
 		E95CF945D37ABC8D35ED45B4 /* PreferencesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4CDB9470D2FFC3A9E4E8E47 /* PreferencesTests.swift */; };
 		EAC28716A991549519B8524E /* PostDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E6358C5EDCD9B765936518C0 /* PostDetailView.swift */; };
+		EBCE736B27087A588EDEEAAD /* PreferencesSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DF4843C54B51C870DB55741 /* PreferencesSync.swift */; };
 		EBD5A2F2089609C7B08AB57C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F37E365E52042C0E6D3955FE /* Assets.xcassets */; };
 		ED2C917CE9B6A718EC720343 /* InterTight-Medium.ttf in Resources */ = {isa = PBXBuildFile; fileRef = D413CADA9DA510CA25AC3D75 /* InterTight-Medium.ttf */; };
 		ED8FE765CA4379631584902A /* MediaAttachmentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = DB79B1B75300AD54BC76B4B7 /* MediaAttachmentsView.swift */; };
@@ -149,6 +150,7 @@
 		24B593C31B49D6F9B3788283 /* PostContentParser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostContentParser.swift; sourceTree = "<group>"; };
 		24D1CF7A32A0EA7F3EA0B213 /* FollowModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowModel.swift; sourceTree = "<group>"; };
 		2DCC1A0EDD424F7E3E80F375 /* StatusViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusViews.swift; sourceTree = "<group>"; };
+		2DF4843C54B51C870DB55741 /* PreferencesSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesSync.swift; sourceTree = "<group>"; };
 		2F8E654E25E8A18203717A30 /* AppSessionModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionModel.swift; sourceTree = "<group>"; };
 		30A4D3102098049ABC9D93C3 /* PostDetailModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostDetailModel.swift; sourceTree = "<group>"; };
 		359BA8B4373BF1D7BFE33CB3 /* CustomFeeds.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomFeeds.swift; sourceTree = "<group>"; };
@@ -254,6 +256,7 @@
 			isa = PBXGroup;
 			children = (
 				0E7103088C462A1C724B4BF5 /* LocalPreferences.swift */,
+				2DF4843C54B51C870DB55741 /* PreferencesSync.swift */,
 			);
 			path = Settings;
 			sourceTree = "<group>";
@@ -714,6 +717,7 @@
 				B56BD8584C7A93A757F19F17 /* PostDetailModel.swift in Sources */,
 				EAC28716A991549519B8524E /* PostDetailView.swift in Sources */,
 				557F21C5AEF2707BB2EDF84B /* PostTextView.swift in Sources */,
+				EBCE736B27087A588EDEEAAD /* PreferencesSync.swift in Sources */,
 				C87E15B7039BB49E641B9421 /* ProfileScreenModel.swift in Sources */,
 				BE01DA2AD01E70833D73B800 /* ProfileService.swift in Sources */,
 				2E4E2E0C1A05A9FF3B1BC4FD /* PubkyApp.swift in Sources */,

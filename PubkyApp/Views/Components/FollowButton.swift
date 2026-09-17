@@ -61,6 +61,8 @@ struct FollowButton: View {
 /// Transient notice for a failed write, shown at the top of the screen (web `toast`).
 struct WriteErrorBanner: View {
     let error: SocialWriteError
+    /// Whether the optimistic change was rolled back (follows) or kept locally (settings).
+    var undone = true
     let dismiss: () -> Void
 
     var body: some View {
@@ -85,9 +87,9 @@ struct WriteErrorBanner: View {
 
     private var message: String {
         switch error {
-        case .notSignedIn: return "Your session expired. Sign in again to follow people."
-        case .invalid: return "That profile can't be followed."
-        case .homeserver: return "Couldn't reach your homeserver. Your change was undone."
+        case .notSignedIn: return "Your session expired. Sign in again to save changes."
+        case .invalid: return "That change was rejected."
+        case .homeserver: return undone ? "Couldn't reach your homeserver. Your change was undone." : "Couldn't reach your homeserver. Your change is saved on this device and will sync next time."
         }
     }
 }

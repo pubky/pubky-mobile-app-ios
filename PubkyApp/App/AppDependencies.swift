@@ -9,6 +9,7 @@ struct AppDependencies {
     let feeds: CustomFeedsRepository
     /// Homeserver writes for the signed-in pubky (session read from the store at write time).
     let writes: (String) -> SocialWriteService
+    let preferencesSync: (String) -> PreferencesSyncService
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
@@ -35,7 +36,8 @@ struct AppDependencies {
             nexus: nexus,
             preferences: UserDefaultsPreferencesStore(),
             feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
-            writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) }
+            writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
+            preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) }
         )
     }
 
