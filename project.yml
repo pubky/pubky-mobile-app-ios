@@ -89,6 +89,20 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: app.pubky.ios.tests
         GENERATE_INFOPLIST_FILE: YES
 
+  # Read-only checks against the real Nexus and homeserver. Not part of the PubkyApp scheme; run
+  # the PubkyAppLive scheme by hand before a device build (see README).
+  PubkyAppLiveTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - PubkyAppLiveTests
+    dependencies:
+      - target: PubkyApp
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.pubky.ios.livetests
+        GENERATE_INFOPLIST_FILE: YES
+
   PubkyAppUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -119,6 +133,20 @@ schemes:
         - PubkyAppUITests
     archive:
       config: Release
+
+  # Live contract gate: real Nexus + homeserver reads for a public account. Network required.
+  PubkyAppLive:
+    build:
+      targets:
+        PubkyApp: all
+        PubkyAppLiveTests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - PubkyAppLiveTests
+      environmentVariables:
+        PUBKY_LIVE_ACCOUNT: h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy
 
   # UniFFI contract gate: runs the PubkyCoreKit package tests on their own.
   PubkyCoreKitContract:

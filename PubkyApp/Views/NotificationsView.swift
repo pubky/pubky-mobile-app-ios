@@ -35,6 +35,10 @@ struct NotificationPresentation {
             icon = .iconTag; destination = post(body.postURI)
         case "tag_profile":
             text = "\(name) tagged your profile"; icon = .iconTag; destination = .profile(pubky: viewer)
+        case "untag_profile":
+            text = "\(name) removed a tag from your profile"; icon = .iconTag; destination = .profile(pubky: viewer)
+        case "untag_post":
+            text = "\(name) removed a tag from your post"; icon = .iconTag; destination = post(body.postURI)
         case "reply":
             text = "\(name) \(subject("replied to your post", collection: "replied to your collection", article: "replied to your article"))"
             icon = .iconMessageCircle; destination = post(body.parentPostURI) ?? post(body.replyURI)
@@ -66,6 +70,7 @@ struct NotificationsView: View {
     private static let filters: [(title: String, type: String?)] = [
         ("Show All", nil), ("Follows", "follow"), ("Friends", "new_friend"), ("Tags", "tag_post"), ("Profile tags", "tag_profile"),
         ("Mentions", "mention"), ("Replies", "reply"), ("Reposts", "repost"), ("Deleted", "post_deleted"), ("Edited", "post_edited"),
+        ("Removed tags", "untag_profile"),
     ]
 
     var body: some View {

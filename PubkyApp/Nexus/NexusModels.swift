@@ -271,6 +271,7 @@ struct NexusNotification: Codable, Equatable, Sendable, Identifiable {
         let followedBy: String?
         let unfollowedBy: String?
         let taggedBy: String?
+        let untaggedBy: String?
         let tagLabel: String?
         let postURI: String?
         let postKind: String?
@@ -294,6 +295,7 @@ struct NexusNotification: Codable, Equatable, Sendable, Identifiable {
             case followedBy = "followed_by"
             case unfollowedBy = "unfollowed_by"
             case taggedBy = "tagged_by"
+            case untaggedBy = "untagged_by"
             case tagLabel = "tag_label"
             case postURI = "post_uri"
             case postKind = "post_kind"
@@ -321,7 +323,7 @@ struct NexusNotification: Codable, Equatable, Sendable, Identifiable {
 
     /// Who did it (web `getActorPubky`).
     var actor: String? {
-        body.followedBy ?? body.unfollowedBy ?? body.taggedBy ?? body.repliedBy ?? body.repostedBy ?? body.mentionedBy ?? body.deletedBy ?? body.editedBy
+        body.followedBy ?? body.unfollowedBy ?? body.taggedBy ?? body.untaggedBy ?? body.repliedBy ?? body.repostedBy ?? body.mentionedBy ?? body.deletedBy ?? body.editedBy
     }
 }
 

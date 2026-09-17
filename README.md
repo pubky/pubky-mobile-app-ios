@@ -45,6 +45,12 @@ xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp \
 xcodebuild -project PubkyApp.xcodeproj -scheme PubkyCoreKit \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 
+# Live contract checks: real Nexus + homeserver reads for a public account (network required).
+# Run before a device build; not part of the PubkyApp scheme. Override the account with
+# PUBKY_LIVE_ACCOUNT in the scheme's environment.
+xcodebuild -project PubkyApp.xcodeproj -scheme PubkyAppLive \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+
 # Device build of the app and its tests (does not run them)
 xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp \
   -destination 'generic/platform=iOS' build-for-testing
