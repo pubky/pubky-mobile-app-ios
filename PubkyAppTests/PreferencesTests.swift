@@ -179,3 +179,31 @@ struct PreferencesSyncTests {
         #expect(model.lastError == .homeserver("Request failed: 500"))
     }
 }
+
+@MainActor
+struct MutedPagingTests {
+    /// Regression: with the last loaded post hidden (muted author), the list must still page.
+    @Test func loadMoreDoesNotDependOnTheLastRowBeingVisible() async {
+        let http = FakeHTTPClient { request in
+            let url = request.url!
+            if url.path.hasSuffix("/v0/stream/posts") {
+                let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                if query.contains(where: { $0.name == "start" }) {
+                    return .http(status: 200, body: NexusFixtures.data((0..<10).map { NexusFixtures.postJSON(id: "OLD\($0)", author: SDKFixtures.pubky, content: "older \($0)", indexedAt: 1_000_000 - Int64($0)) }))
+                }
+                return .http(status: 200, body: NexusFixtures.data((0..<10).map { NexusFixtures.postJSON(id: "NEW\($0)", content: "muted author \($0)", indexedAt: 2_000_000 - Int64($0)) }))
+            }
+            return NexusFixtures.responder()(request)
+        }
+        let repo = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let model = HomeTimelineModel(repository: repo, viewer: SDKFixtures.pubky, filter: FeedFilter(reach: .all))
+        await model.onAppear()
+        #expect(model.posts.count == 10)
+        #expect(!model.reachedEnd)
+        // The view hides all ten (muted author) and asks for more without naming the last row.
+        await model.loadMore()
+        #expect(model.posts.count == 20)
+        #expect(model.posts.suffix(10).allSatisfy { $0.details.author == SDKFixtures.pubky })
+        #expect(http.requests.filter { $0.url?.path.hasSuffix("/v0/stream/posts") == true }.count == 2)
+    }
+}

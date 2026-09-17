@@ -217,20 +217,29 @@ struct PostListView: View {
             }
 
         case .loaded:
-            if model.posts.isEmpty {
+            if visiblePosts.isEmpty {
                 VStack(spacing: Spacing.s3) {
                     Spacer()
-                    Text(emptyTitle)
-                        .font(PubkyFont.heading)
-                        .foregroundStyle(Color.baseForeground)
-                    Text(emptyDetail ?? defaultEmptyDetail)
-                        .font(PubkyFont.body)
-                        .foregroundStyle(Color.baseMutedForeground)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, Spacing.s8)
+                    if model.posts.isEmpty || model.reachedEnd {
+                        Text(emptyTitle)
+                            .font(PubkyFont.heading)
+                            .foregroundStyle(Color.baseForeground)
+                        Text(model.posts.isEmpty ? (emptyDetail ?? defaultEmptyDetail) : "Every post loaded here is from someone you muted.")
+                            .font(PubkyFont.body)
+                            .foregroundStyle(Color.baseMutedForeground)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, Spacing.s8)
+                    } else {
+                        ProgressView().tint(Color.baseBrand)
+                        Text("Skipping muted accounts…")
+                            .font(PubkyFont.caption)
+                            .foregroundStyle(Color.baseMutedForeground)
+                    }
                     Spacer()
                 }
                 .frame(maxWidth: .infinity)
+                // A page made only of muted authors would otherwise never trigger paging.
+                .task(id: model.posts.count) { if !model.posts.isEmpty, !model.reachedEnd { await model.loadMore() } }
             } else {
                 List {
                     if let error = model.lastError {
@@ -247,7 +256,8 @@ struct PostListView: View {
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 6, leading: Spacing.s4, bottom: 6, trailing: Spacing.s4))
-                            .task { await model.loadMoreIfNeeded(currentItem: post) }
+                            // Page from the last *visible* row: the last loaded one may be hidden (muted).
+                            .task { if post.id == visiblePosts.last?.id { await model.loadMore() } }
                     }
                     if model.isLoadingMore {
                         HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }

@@ -64,6 +64,12 @@ final class HomeTimelineModel {
         await loadMore()
     }
 
+    /// Fetches the next page regardless of which row asked. Used when the caller hides some posts
+    /// (muted authors) and the last *visible* row is not the last loaded one.
+    func loadMore() async {
+        await loadNextPage()
+    }
+
     // MARK: Loading
 
     private func load(force: Bool) async {
@@ -121,7 +127,7 @@ final class HomeTimelineModel {
         phase = .loaded
     }
 
-    private func loadMore() async {
+    private func loadNextPage() async {
         guard !isLoadingMore, !reachedEnd, case .loaded = phase, !posts.isEmpty else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
