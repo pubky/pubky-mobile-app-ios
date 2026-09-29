@@ -3,8 +3,19 @@ import SwiftUI
 struct PostDetailView: View {
     @Bindable var model: PostDetailModel
     let endpoints: NexusEndpoints
+    /// The viewer, for the reply bar's avatar.
+    var viewer: UserProfile?
+    /// Room the reply bar leaves below itself for the floating bottom bar `MainView` overlays. That bar's own
+    /// inset reaches scrolling content but not a bar pinned to the bottom edge, which would sit under it.
+    var bottomInset: CGFloat = 0
 
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
+
+    /// The loaded replies, then the viewer's own that Nexus has not returned yet (replies load ascending).
+    private var displayedReplies: [TimelinePost] {
+        model.replies + (localPosts?.replies(to: model.compositeID, excluding: model.replies) ?? [])
+    }
 
     var body: some View {
         ScrollView {
@@ -21,6 +32,15 @@ struct PostDetailView: View {
         }
         .background(Color.baseBackground)
         .refreshable { await model.refresh() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let post = model.post, model.collection == nil {
+                ReplyBar(post: post, viewer: viewer)
+                    .padding(.bottom, bottomInset)
+                    .background(Color.baseBackground)
+            }
+        }
+        // Forget the local replies Nexus now returns (here, not in `body`: it changes observable state).
+        .onChange(of: model.replies, initial: true) { _, replies in localPosts?.reconcile(with: replies) }
         .navigationTitle(model.collection == nil ? "Post" : "Collection")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.baseBackground, for: .navigationBar)
@@ -98,13 +118,14 @@ struct PostDetailView: View {
                 .font(PubkyFont.caption)
                 .foregroundStyle(Color.baseMutedForeground)
         case .loaded:
-            if model.replies.isEmpty {
+            let replies = displayedReplies
+            if replies.isEmpty {
                 Text("No replies yet.")
                     .font(PubkyFont.body)
                     .foregroundStyle(Color.baseMutedForeground)
                     .padding(.vertical, Spacing.s2)
             } else {
-                ForEach(model.replies) { reply in
+                ForEach(replies) { reply in
                     PostCardView(post: reply, endpoints: endpoints)
                         .contentShape(Rectangle())
                         .onTapGesture { linkHandler.open(.post(author: reply.details.author, id: reply.details.id)) }
@@ -114,8 +135,9 @@ struct PostDetailView: View {
     }
 
     private var repliesTitle: String {
-        if case .loaded = model.repliesPhase, !model.replies.isEmpty {
-            return "Replies · \(model.replies.count)"
+        let count = displayedReplies.count
+        if case .loaded = model.repliesPhase, count > 0 {
+            return "Replies · \(count)"
         }
         return "Replies"
     }

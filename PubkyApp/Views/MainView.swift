@@ -36,6 +36,13 @@ struct MainView: View {
     @State private var collections: CollectionsModel
     @State private var follows: FollowModel
     @State private var tagWrites: TagModel
+    /// What the viewer published this session, shown until Nexus indexes it.
+    @State private var localPosts: LocalPostsModel
+    /// Which composer is on screen; entry points reach it through `\.compose`.
+    @State private var composer = ComposePresenter()
+    /// The confirmation of the last publish, on its way out after a few seconds.
+    @State private var publishNotice: PublishNotice?
+    private let postWrites: PostWriteService
     /// External URL awaiting the "Show confirmation before redirecting" prompt.
     @State private var pendingExternalURL: URL?
     @State private var keyboardVisible = false
@@ -55,11 +62,13 @@ struct MainView: View {
         _collections = State(initialValue: CollectionsModel(repository: nexus, viewer: pubky))
         _follows = State(initialValue: FollowModel(service: writes, repository: nexus))
         _tagWrites = State(initialValue: TagModel(service: writes, repository: nexus))
+        _localPosts = State(initialValue: LocalPostsModel(viewer: pubky, repository: nexus))
+        postWrites = PostWriteService(service: writes)
     }
 
     var body: some View {
         NavigationStack(path: $path) {
-            HomeTimelineView(model: home, discovery: discovery, feeds: feeds, endpoints: nexus.endpoints) { route in
+            HomeTimelineView(model: home, discovery: discovery, feeds: feeds, endpoints: nexus.endpoints, showsComposeButton: !keyboardVisible) { route in
                 push(route)
             }
             .navigationDestination(for: AppRoute.self) { route in
@@ -88,9 +97,16 @@ struct MainView: View {
         }
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
+        .sheet(item: $composer.context) { context in
+            ComposerScreen(context: context, nexus: nexus, writes: postWrites, localPosts: localPosts, viewer: pubky, profile: profile) { published in
+                didPublish(published, from: context)
+            }
+        }
         .environment(preferences)
         .environment(follows)
         .environment(tagWrites)
+        .environment(localPosts)
+        .environment(\.compose, ComposeAction(presenter: composer))
         .overlay(alignment: .top) {
             if let error = follows.lastError {
                 WriteErrorBanner(error: error, undone: true) { follows.dismissError() }
@@ -107,11 +123,21 @@ struct MainView: View {
                     .padding(.top, Spacing.s2)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .task { try? await Task.sleep(for: .seconds(5)); preferences.dismissError() }
+            } else if let notice = publishNotice {
+                // Last in the chain: a write error is more important and takes the spot; the notice waits.
+                PublishNoticeBanner(notice: notice, view: { viewPublished(notice) }, dismiss: { publishNotice = nil })
+                    .padding(.top, Spacing.s2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task(id: notice.id) {
+                        try? await Task.sleep(for: .seconds(4))
+                        if publishNotice?.id == notice.id { publishNotice = nil }
+                    }
             }
         }
         .animation(.default, value: follows.lastError)
         .animation(.default, value: tagWrites.lastError)
         .animation(.default, value: preferences.lastError)
+        .animation(.default, value: publishNotice)
         // Privacy setting "Show confirmation before redirecting": web links ask first.
         .environment(\.openURL, OpenURLAction { url in
             guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", preferences.preferences.privacy.showConfirm else {
@@ -141,6 +167,18 @@ struct MainView: View {
                 break
             }
         })
+    }
+
+    /// After a publish: remember it for the banner, unless the reply is already in front of the reader (its
+    /// thread is on top of the stack) and nothing else needs saying.
+    private func didPublish(_ published: ComposerModel.Published, from context: ComposeContext) {
+        let notice = PublishNotice(published: published, context: context)
+        publishNotice = notice.isVisible(onTopOf: path.last) && !notice.someTagsFailed ? nil : notice
+    }
+
+    private func viewPublished(_ notice: PublishNotice) {
+        publishNotice = nil
+        push(notice.target)
     }
 
     /// Pushes unless the same screen is already on top, so tapping the tag of the tag feed you are
@@ -181,7 +219,9 @@ struct MainView: View {
     private func destination(for route: AppRoute) -> some View {
         switch route {
         case .post(let author, let id):
-            PostDetailScreen(nexus: nexus, author: author, postID: id, viewer: pubky, seed: home.posts.first { $0.id == "\(author):\(id)" })
+            let compositeID = "\(author):\(id)"
+            let loaded = home.posts.first { $0.id == compositeID }
+            PostDetailScreen(nexus: nexus, author: author, postID: id, viewer: pubky, profile: profile, seed: loaded ?? localPosts.post(compositeID), seedIsLocal: loaded == nil && localPosts.post(compositeID) != nil)
         case .profile:
             UserProfileScreen(nexus: nexus, pubky: pubky, viewer: pubky, notifications: notifications) { Task { await session.signOut() } }
         case .user(let target):
@@ -207,15 +247,17 @@ struct MainView: View {
 /// Owns a `PostDetailModel` per pushed destination.
 private struct PostDetailScreen: View {
     let nexus: NexusRepository
+    let viewer: UserProfile?
     @State private var model: PostDetailModel
 
-    init(nexus: NexusRepository, author: String, postID: String, viewer: String, seed: TimelinePost?) {
+    init(nexus: NexusRepository, author: String, postID: String, viewer: String, profile: ProfileState, seed: TimelinePost?, seedIsLocal: Bool) {
         self.nexus = nexus
-        _model = State(initialValue: PostDetailModel(repository: nexus, author: author, postID: postID, viewer: viewer, seed: seed))
+        if case .loaded(let userProfile) = profile { self.viewer = userProfile } else { self.viewer = nil }
+        _model = State(initialValue: PostDetailModel(repository: nexus, author: author, postID: postID, viewer: viewer, seed: seed, seedIsLocal: seedIsLocal))
     }
 
     var body: some View {
-        PostDetailView(model: model, endpoints: nexus.endpoints)
+        PostDetailView(model: model, endpoints: nexus.endpoints, viewer: viewer, bottomInset: BottomBar.height)
     }
 }
 

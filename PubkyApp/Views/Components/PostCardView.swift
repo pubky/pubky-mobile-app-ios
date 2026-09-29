@@ -8,6 +8,8 @@ struct PostCardView: View {
     var isExpanded = false
 
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(\.compose) private var compose
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
 
     /// Parsed `{title, body}` for `kind: long` posts; nil renders the content as a regular post.
     private var article: ArticleContent? {
@@ -141,14 +143,19 @@ struct PostCardView: View {
             HStack(spacing: Spacing.s2) {
                 Spacer(minLength: 0)
                 PostActionPill(icon: .iconTag, count: post.post.counts.tags, accessibilityLabel: "\(post.post.counts.tags) tags")
-                PostActionPill(icon: .iconMessageCircle, count: post.post.counts.replies, accessibilityLabel: "\(post.post.counts.replies) replies") {
-                    linkHandler.open(.post(author: post.details.author, id: post.details.id))
+                // Replies the viewer just wrote count at once, and once (see `displayedReplyCount`).
+                PostActionPill(icon: .iconMessageCircle, count: replyCount, accessibilityLabel: "\(replyCount) replies", hint: "Reply to this post", identifier: AccessibilityID.replyPill) {
+                    compose(.reply(to: post))
                 }
                 PostActionPill(icon: .iconRepeat, count: post.post.counts.reposts, accessibilityLabel: "\(post.post.counts.reposts) reposts")
                 PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
                 PostActionPill(icon: .iconEllipsis, accessibilityLabel: "More")
             }
         }
+    }
+
+    private var replyCount: Int {
+        localPosts?.displayedReplyCount(for: post) ?? post.post.counts.replies
     }
 
     private var displayName: String {

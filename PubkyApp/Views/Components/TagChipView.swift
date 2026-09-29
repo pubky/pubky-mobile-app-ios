@@ -49,6 +49,8 @@ struct PostActionPill: View {
     let icon: ImageResource
     var count: Int?
     let accessibilityLabel: String
+    var hint: String?
+    var identifier: String?
     var action: (() -> Void)?
 
     var body: some View {
@@ -70,5 +72,7 @@ struct PostActionPill: View {
         .buttonStyle(.plain)
         .disabled(action == nil)
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint(hint ?? "")
+        .accessibilityIdentifier(identifier ?? "")
     }
 }

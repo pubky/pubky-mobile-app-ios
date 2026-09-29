@@ -19,6 +19,9 @@ final class PostDetailModel {
 
     private let repository: NexusRepository
     private let viewer: String?
+    /// The post is a local copy of something the viewer just published, which Nexus may not know yet: its
+    /// missing replies stream is "no replies yet", not an error. Cleared once Nexus returns the post.
+    @ObservationIgnored private var postIsLocalOnly = false
 
     var compositeID: String { "\(author):\(postID)" }
 
@@ -28,7 +31,9 @@ final class PostDetailModel {
         return CollectionContent.parse(post.details.content)
     }
 
-    init(repository: NexusRepository, author: String, postID: String, viewer: String?, seed: TimelinePost? = nil) {
+    /// `seedIsLocal`: the seed is the local copy of the viewer's own new post (see `LocalPostsModel`), so a
+    /// fetch that fails because Nexus has not indexed it yet keeps the seed and shows no replies.
+    init(repository: NexusRepository, author: String, postID: String, viewer: String?, seed: TimelinePost? = nil, seedIsLocal: Bool = false) {
         self.repository = repository
         self.author = author
         self.postID = postID
@@ -36,6 +41,7 @@ final class PostDetailModel {
         if let seed, seed.id == "\(author):\(postID)" {
             post = seed
             postPhase = .loaded
+            postIsLocalOnly = seedIsLocal
         }
     }
 
@@ -89,10 +95,12 @@ final class PostDetailModel {
             case .fresh(let cached):
                 post = cached
                 postPhase = .loaded
+                postIsLocalOnly = false
                 return
             case .stale(let cached):
                 post = cached
                 postPhase = .loaded
+                postIsLocalOnly = false
             case .miss:
                 if post == nil { postPhase = .loading }
             }
@@ -100,6 +108,7 @@ final class PostDetailModel {
         do {
             post = try await repository.fetchPost(author: author, postID: postID, viewer: viewer)
             postPhase = .loaded
+            postIsLocalOnly = false
         } catch {
             if post == nil { postPhase = .failed(error) }
         }
@@ -124,7 +133,7 @@ final class PostDetailModel {
             replies = page.posts
             repliesPhase = .loaded
         } catch {
-            if replies.isEmpty { repliesPhase = .failed(error) }
+            if replies.isEmpty { repliesPhase = postIsLocalOnly ? .loaded : .failed(error) }
         }
     }
 }

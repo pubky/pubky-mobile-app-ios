@@ -1,0 +1,50 @@
+import Foundation
+import Testing
+@testable import PubkyApp
+
+private let viewer = SDKFixtures.pubky
+private let parentAuthor = NexusFixtures.author
+private let parentID = "0035Q4D3H1SF0"
+
+private func timelinePost(id: String, author: String) throws -> TimelinePost {
+    let object = NexusFixtures.postJSON(id: id, author: author, content: "content", indexedAt: 1_789_530_927_344)
+    return TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
+}
+
+/// What a publish hands back, without going through a composer.
+private func published(id: String, tagsFailed: [String] = []) throws -> ComposerModel.Published {
+    ComposerModel.Published(post: try timelinePost(id: id, author: viewer), tags: TagWriteOutcome(written: [], failed: tagsFailed))
+}
+
+struct PublishNoticeTests {
+    @Test func aPostSaysPublishedAndViewOpensIt() throws {
+        let notice = PublishNotice(published: try published(id: "0035Q4D3H1SF1"), context: .post)
+        #expect(notice.message == "Post published")
+        #expect(notice.target == .post(author: viewer, id: "0035Q4D3H1SF1"))
+        #expect(!notice.isVisible(onTopOf: nil), "a root post is never already on screen")
+    }
+
+    @Test func aReplySaysPublishedAndViewOpensTheParentThread() throws {
+        let context = ComposeContext.reply(to: try timelinePost(id: parentID, author: parentAuthor))
+        let notice = PublishNotice(published: try published(id: "0035Q4D3H1SF1"), context: context)
+        #expect(notice.message == "Reply published")
+        #expect(notice.target == .post(author: parentAuthor, id: parentID))
+        #expect(notice.isVisible(onTopOf: .post(author: parentAuthor, id: parentID)), "the thread is on top: the reply is right there")
+        #expect(!notice.isVisible(onTopOf: nil))
+        #expect(!notice.isVisible(onTopOf: .profile))
+        #expect(!notice.isVisible(onTopOf: .post(author: parentAuthor, id: "0035Q4D3H1SF9")), "another post's thread")
+    }
+
+    @Test func failedTagsChangeTheMessageForBothKinds() throws {
+        let result = try published(id: "0035Q4D3H1SF1", tagsFailed: ["pubky"])
+        #expect(result.someTagsFailed)
+        #expect(PublishNotice(published: result, context: .post).message == "Posted, but some tags couldn't be added.")
+        let reply = ComposeContext.reply(to: try timelinePost(id: parentID, author: parentAuthor))
+        #expect(PublishNotice(published: result, context: reply).message == "Posted, but some tags couldn't be added.")
+    }
+
+    @Test func eachNoticeIsItsOwn() throws {
+        let result = try published(id: "0035Q4D3H1SF1")
+        #expect(PublishNotice(published: result, context: .post) != PublishNotice(published: result, context: .post), "a new id restarts the dismiss timer")
+    }
+}

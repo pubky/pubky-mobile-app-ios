@@ -8,6 +8,8 @@ struct HomeTimelineView: View {
     let discovery: DiscoveryModel
     @Bindable var feeds: CustomFeedsModel
     let endpoints: NexusEndpoints
+    /// The floating "+" is hidden while the keyboard is up (`MainView` knows).
+    var showsComposeButton = true
     let navigate: (AppRoute) -> Void
 
     @State private var showsFilters = false
@@ -30,6 +32,16 @@ struct HomeTimelineView: View {
         }
         .background(Color.baseBackground)
         .toolbar(.hidden, for: .navigationBar)
+        // Below the drawers, so an open drawer covers it, and above the floating bar `MainView` overlays.
+        .overlay(alignment: .bottomTrailing) {
+            if showsComposeButton {
+                ComposeButton()
+                    .padding(.trailing, Spacing.s4)
+                    .padding(.bottom, BottomBar.height + Spacing.s2)
+                    .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: showsComposeButton)
         .overlay {
             SideDrawer(isPresented: $showsFilters, edge: .leading, width: 224) {
                 FilterDrawerView(filter: $draftFilter)
@@ -333,8 +345,8 @@ struct FeedErrorView: View {
 }
 
 /// Figma "Pubky / Bottombar": round 48pt buttons over a bottom gradient; the active tab uses the
-/// secondary fill, the others the outline style; the avatar opens the profile. Compose (the
-/// floating "+") is a homeserver write and is not shown yet. Shown on every screen by `MainView`.
+/// secondary fill, the others the outline style; the avatar opens the profile. Compose is the floating
+/// "+" of the Home screen (`ComposeButton`), above this bar. Shown on every screen by `MainView`.
 struct BottomBar: View {
     enum Tab: Equatable { case home, search, hot, collections, settings, profile }
 
