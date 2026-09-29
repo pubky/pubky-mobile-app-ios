@@ -58,6 +58,23 @@ struct SocialWriteService: Sendable {
         try Self.check(await sdk.deleteWithSession(url: object.url, sessionSecret: secret))
     }
 
+    /// A post or reply object from `pubky-app-specs`: trims the content, mints a new timestamp id and
+    /// validates. Nothing is written; `put(url:json:)` sends it, and may send it again.
+    func postObject(content: String, kind: String, parent: String?) throws(SocialWriteError) -> SpecsObject {
+        do {
+            return try createPost(author: pubky, content: content, kind: kind, parent: parent, attachments: nil)
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
+    /// `PUT`s an object built earlier at its own URL. The object carries its id, so sending the same one
+    /// again after a lost response overwrites it instead of creating a second.
+    func put(url: String, json: String) async throws(SocialWriteError) {
+        let secret = try sessionSecret()
+        try Self.check(await sdk.putWithSession(url: url, content: json, sessionSecret: secret))
+    }
+
     /// The URI a tag on a profile points at (`pubky://…/pub/pubky.app/profile.json`).
     static func profileURI(_ pubky: String) -> String { userUri(userId: pubky) }
 

@@ -34,6 +34,8 @@ final class FakePubkySDKClient: PubkySDKClient {
         var publicFiles: [String: String] = [:]
         /// When set, PUT/DELETE answer with this SDK error message.
         var writeFailure: String?
+        /// With `writeFailure`: only for URLs containing this fragment (nil: every write fails).
+        var writeFailureFragment: String?
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -96,19 +98,31 @@ final class FakePubkySDKClient: PubkySDKClient {
 
     func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] {
         state.withLock { $0.writeCalls.append(("PUT", url, content)) }
-        if let failure = state.withLock({ $0.writeFailure }) { return ["true", failure] }
+        if let failure = writeFailure(for: url) { return ["true", failure] }
         return ["false", url]
     }
 
     func deleteWithSession(url: String, sessionSecret: String) async -> [String] {
         state.withLock { $0.writeCalls.append(("DELETE", url, "")) }
-        if let failure = state.withLock({ $0.writeFailure }) { return ["true", failure] }
+        if let failure = writeFailure(for: url) { return ["true", failure] }
         return ["false", "Deleted successfully"]
     }
 
-    /// Makes every write fail with `message` (nil restores success).
-    func setWriteFailure(_ message: String?) {
-        state.withLock { $0.writeFailure = message }
+    /// Makes every write fail with `message` (nil restores success). With `fragment`, only writes to URLs
+    /// containing it fail (e.g. `/tags/` to fail tags but not the post).
+    func setWriteFailure(_ message: String?, forURLsContaining fragment: String? = nil) {
+        state.withLock {
+            $0.writeFailure = message
+            $0.writeFailureFragment = fragment
+        }
+    }
+
+    private func writeFailure(for url: String) -> String? {
+        state.withLock { state in
+            guard let failure = state.writeFailure else { return nil }
+            if let fragment = state.writeFailureFragment, !url.contains(fragment) { return nil }
+            return failure
+        }
     }
 
     func listPublic(url: String) async -> [String] {
