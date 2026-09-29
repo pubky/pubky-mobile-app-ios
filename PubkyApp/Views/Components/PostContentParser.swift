@@ -26,8 +26,10 @@ enum PostLink: Equatable, Sendable {
         }
     }
 
+    /// `nil` for anything the app does not follow: only `pubkyapp:` routes and web URLs are links.
     init?(url: URL) {
-        guard url.scheme == Self.scheme else {
+        guard url.scheme?.lowercased() == Self.scheme else {
+            guard url.isWebURL else { return nil }
             self = .external(url)
             return
         }
@@ -87,24 +89,36 @@ enum PostContentParser {
     /// Adds links, hashtags, mentions and in-app routing to already-parsed markdown text.
     /// With `allowMarkdownLinks` (articles) `[text](url)` runs keep their text and are routed in-app
     /// when the URL is a Pubky one; otherwise they are expected to have been neutralised upstream.
+    /// Only web and Pubky URLs stay links. A run linking anything else (`pubkyauth:`, `tel:`, a
+    /// schemeless target) is plain text, and in articles its destination is spelled out after it.
     static func enrich(_ base: AttributedString, resolver: InAppLinkResolver, allowMarkdownLinks: Bool) -> AttributedString {
         var result = AttributedString()
         for run in base.runs {
             let slice = AttributedString(base[run.range])
             if let link = run.link {
                 let text = String(slice.characters)
+                let target = Self.target(for: link, resolver: resolver)
                 if Self.isBareURLText(text, for: link) {
+                    guard let target else {
+                        result.append(Self.unlinked(slice))
+                        continue
+                    }
                     // The markdown parser autolinks bare URLs; show those compacted like our own matches.
-                    let target = resolver.resolve(link) ?? .external(link)
                     var compact = AttributedString(resolver.label(for: target, original: link))
                     compact.link = target.url
                     result.append(compact)
-                } else if allowMarkdownLinks, let target = resolver.resolve(link) {
+                } else if allowMarkdownLinks {
+                    guard let target else {
+                        // Nothing hidden: the text as written, then where it pointed.
+                        result.append(Self.unlinked(slice))
+                        result.append(AttributedString(" (\(link.absoluteString))"))
+                        continue
+                    }
                     var routed = slice
                     routed.link = target.url
                     result.append(routed)
                 } else {
-                    result.append(slice)
+                    result.append(target == nil ? Self.unlinked(slice) : slice)
                 }
                 continue
             }
@@ -120,7 +134,7 @@ enum PostContentParser {
         let text = neutralizeMarkdownLinks(content)
         let matches = detector.matches(in: text, range: NSRange(text.startIndex..., in: text))
         for match in matches {
-            guard let url = match.url, let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { continue }
+            guard let url = match.url, url.isWebURL else { continue }
             if resolver.resolve(url) != nil { continue }
             return url
         }
@@ -139,6 +153,18 @@ enum PostContentParser {
     private static func isBareURLText(_ text: String, for link: URL) -> Bool {
         let url = link.absoluteString
         return text == url || url == "http://" + text || url == "https://" + text || url == text + "/"
+    }
+
+    /// Where a link found in author-written text may lead: a Pubky screen, the web, or nowhere.
+    private static func target(for url: URL, resolver: InAppLinkResolver) -> PostLink? {
+        if let inApp = resolver.resolve(url) { return inApp }
+        return url.isWebURL ? .external(url) : nil
+    }
+
+    private static func unlinked(_ slice: AttributedString) -> AttributedString {
+        var plain = slice
+        plain.link = nil
+        return plain
     }
 
     /// `pubky://3jubj…4rjo/pub/loopky/decks/…` for URIs that point at other Pubky apps.
@@ -204,9 +230,7 @@ enum PostContentParser {
         var tokens: [Token] = []
 
         for match in detector.matches(in: text, range: nsRange) {
-            guard let range = Range(match.range, in: text), let url = match.url else { continue }
-            let scheme = url.scheme?.lowercased() ?? ""
-            guard scheme == "http" || scheme == "https" else { continue }
+            guard let range = Range(match.range, in: text), let url = match.url, url.isWebURL else { continue }
             let target = resolver.resolve(url) ?? .external(url)
             tokens.append(Token(range: range, display: resolver.label(for: target, original: url), link: target))
         }

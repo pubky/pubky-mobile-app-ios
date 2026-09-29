@@ -138,13 +138,21 @@ struct MainView: View {
         .animation(.default, value: tagWrites.lastError)
         .animation(.default, value: preferences.lastError)
         .animation(.default, value: publishNotice)
-        // Privacy setting "Show confirmation before redirecting": web links ask first.
+        // Privacy setting "Show confirmation before redirecting": web links ask first. Nothing but web
+        // links and the app's own routes goes any further, whatever put it in front of `openURL`.
         .environment(\.openURL, OpenURLAction { url in
-            guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https", preferences.preferences.privacy.showConfirm else {
+            switch ExternalLinkPolicy.decision(for: url, showConfirm: preferences.preferences.privacy.showConfirm) {
+            case .confirm(let destination):
+                pendingExternalURL = destination
+                return .handled
+            case .openInBrowser:
                 return .systemAction
+            case .route(let link):
+                route(link)
+                return .handled
+            case .discard:
+                return .discarded
             }
-            pendingExternalURL = url
-            return .handled
         })
         .confirmationDialog("Leave Pubky?", isPresented: Binding(get: { pendingExternalURL != nil }, set: { if !$0 { pendingExternalURL = nil } }), titleVisibility: .visible, presenting: pendingExternalURL) { url in
             Button("Open \(url.host ?? url.absoluteString)") {
@@ -155,18 +163,21 @@ struct MainView: View {
         } message: { url in
             Text(url.absoluteString)
         }
-        .environment(\.postLinkHandler, PostLinkHandler { link in
-            switch link {
-            case .profile(let target):
-                push(target == pubky ? .profile : .user(pubky: target))
-            case .tag(let label):
-                push(.tag(label: label))
-            case .post(let author, let id):
-                push(.post(author: author, id: id))
-            case .external:
-                break
-            }
-        })
+        .environment(\.postLinkHandler, PostLinkHandler { link in route(link) })
+    }
+
+    /// Where a tapped in-app link goes; external links are the `openURL` action's business.
+    private func route(_ link: PostLink) {
+        switch link {
+        case .profile(let target):
+            push(target == pubky ? .profile : .user(pubky: target))
+        case .tag(let label):
+            push(.tag(label: label))
+        case .post(let author, let id):
+            push(.post(author: author, id: id))
+        case .external:
+            break
+        }
     }
 
     /// After a publish: remember it for the banner, unless the reply is already in front of the reader (its
