@@ -1,0 +1,166 @@
+import Foundation
+import PubkyAppSpecsKit
+
+/// The kind of a text post, as `pubky-app-specs` stores it in `kind`. Attachment kinds (`image`, `file`)
+/// and articles (`long`) come with their own composers and are not inferred here.
+enum PostKind: String, Equatable, Sendable {
+    case short
+    case link
+    case video
+}
+
+/// The rules of writing a post, ported from the web app (`post.kind.ts`, `videoUrl.ts`, `hashtags.ts`,
+/// `utils.ts`): what counts as a character, which kind a text infers, which hashtags become tags and how
+/// they merge with the explicit ones. Pure: no IO, no state.
+enum ComposeRules {
+    // MARK: Limits
+
+    /// `postShortContentMaxLength` from `pubky-app-specs` (2000 today), read once so a specs bump follows.
+    /// Also the limit of `link` and `video` posts.
+    static let postMaxLength: Int = specsLimit("postShortContentMaxLength") ?? 2000
+
+    /// `feedTagsMaxCount` (web `POST_MAX_TAGS`): explicit plus hashtag-derived tags on one post.
+    static let maxTags: Int = specsLimit("feedTagsMaxCount") ?? 5
+
+    /// Characters as specs counts them: Rust `content.trim().chars().count()`, i.e. Unicode scalars of the
+    /// trimmed text. Not `String.count` (grapheme clusters: a family emoji is 1, specs counts 5) and not
+    /// UTF-16. Trimming uses the Unicode `White_Space` property, the set of Rust's `char::is_whitespace`.
+    static func characterCount(_ text: String) -> Int {
+        let scalars = text.unicodeScalars
+        guard let first = scalars.firstIndex(where: { !$0.properties.isWhitespace }),
+              let last = scalars.lastIndex(where: { !$0.properties.isWhitespace })
+        else { return 0 }
+        return scalars.distance(from: first, to: last) + 1
+    }
+
+    // MARK: Kind (web `inferContentKind` for text-only posts)
+
+    /// A video URL in the text → `video`, any other URL → `link`, none → `short`.
+    static func inferKind(_ content: String) -> PostKind {
+        guard let url = firstLink(in: content) else { return .short }
+        return isVideoURL(url) ? .video : .link
+    }
+
+    /// The first link in `content` as typed (no scheme added), or nil. Ignores `[text](url)` (web strips
+    /// them first), anything that is not http(s) (linkify-it is told to drop `mailto:` and `ftp:`, and knows
+    /// no other schemes) and text the renderer shows as a hashtag or mention (`#foo.com` is a tag).
+    /// Bare domains (`example.com`) count, like linkify-it's `fuzzyLink`.
+    static func firstLink(in content: String) -> String? {
+        let text = markdownLinkPattern.stringByReplacingMatches(in: content, range: NSRange(content.startIndex..., in: content), withTemplate: "<stripped-link>")
+        let whole = NSRange(text.startIndex..., in: text)
+        let claimed = (PostContentParser.hashtagPattern.matches(in: text, range: whole) + PostContentParser.mentionPattern.matches(in: text, range: whole))
+            .map { $0.range(at: 2) }
+        for match in linkDetector.matches(in: text, range: whole) {
+            guard let range = Range(match.range, in: text), let scheme = match.url?.scheme?.lowercased(), scheme == "http" || scheme == "https" else { continue }
+            if claimed.contains(where: { NSIntersectionRange($0, match.range).length > 0 }) { continue }
+            return String(text[range])
+        }
+        return nil
+    }
+
+    /// Web `isVideoUrl`: a YouTube or Vimeo URL that carries a video id (a channel or profile page stays a
+    /// link), or a direct video file. `value` may lack its scheme.
+    static func isVideoURL(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let whole = NSRange(trimmed.startIndex..., in: trimmed)
+        guard let parts = urlPartsPattern.firstMatch(in: trimmed, range: whole) else { return false }
+        func group(_ index: Int) -> String? { Range(parts.range(at: index), in: trimmed).map { String(trimmed[$0]) } }
+        if let scheme = group(1)?.lowercased(), scheme != "http", scheme != "https" { return false }
+        guard let host = group(2)?.lowercased(), !host.isEmpty else { return false }
+
+        if youtubeDomains.contains(host) {
+            return youtubePatterns.contains { $0.firstMatch(in: trimmed, range: whole) != nil }
+        }
+        if vimeoDomains.contains(host) {
+            return vimeoPatterns.contains { $0.firstMatch(in: trimmed, range: whole) != nil }
+        }
+        let path = (group(3) ?? "").lowercased()
+        return videoExtensions.contains { path.hasSuffix($0) }
+    }
+
+    // MARK: Tags (web `hashtags.ts`)
+
+    /// Canonical labels of the hashtags the renderer shows as tappable, in order of first appearance and
+    /// without duplicates. Extraction is `PostContentParser`'s own tokenizer (inline code, autolinked URLs
+    /// and in-app links are skipped), so a tag written always has a visible hashtag behind it and vice
+    /// versa. Labels specs would reject (over 20 characters, banned characters) stay plain hashtags.
+    /// Canonical is specs' own `trim().lowercased()`, the form stored and indexed.
+    static func hashtagLabels(in content: String) -> [String] {
+        var seen = Set<String>()
+        var labels: [String] = []
+        for raw in PostContentParser.hashtagLabels(in: content) {
+            guard let label = SocialWriteService.sanitizedLabel(raw), seen.insert(label).inserted else { continue }
+            labels.append(label)
+        }
+        return labels
+    }
+
+    /// Web `mergeTagLabels`: the explicit labels first (the user's own choice, never dropped), then the
+    /// extracted ones until `max` labels, deduplicated case-insensitively (`trim().lowercased()`).
+    static func mergeTagLabels(explicit: [String], extracted: [String], max: Int) -> [String] {
+        var merged: [String] = []
+        var seen = Set<String>()
+        for label in explicit where seen.insert(canonicalLabel(label)).inserted {
+            merged.append(label)
+        }
+        for label in extracted {
+            if merged.count >= max { break }
+            if seen.insert(canonicalLabel(label)).inserted { merged.append(label) }
+        }
+        return merged
+    }
+
+    /// Web `canonicalizeTagLabel`.
+    static func canonicalLabel(_ label: String) -> String {
+        label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    // MARK: Internals
+
+    private static func specsLimit(_ key: String) -> Int? {
+        guard let data = validationLimitsJson().data(using: .utf8),
+              let limits = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = limits[key] as? Int, value > 0
+        else { return nil }
+        return value
+    }
+
+    private static func regex(_ pattern: String, caseInsensitive: Bool = false) -> NSRegularExpression {
+        // Literal patterns below; a typo fails the first test run.
+        try! NSRegularExpression(pattern: pattern, options: caseInsensitive ? [.caseInsensitive] : [])
+    }
+
+    private static let linkDetector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+    /// Web `stripMarkdownLinks`.
+    private static let markdownLinkPattern = regex("\\[([^\\]]*)\\]\\(([^()]*(?:\\([^()]*\\)[^()]*)*)\\)")
+
+    /// scheme (optional), host, path of a URL. Hosts are matched here rather than through `URL`, which is
+    /// stricter than the WHATWG parser the web uses.
+    private static let urlPartsPattern = regex("^(?:([a-z][a-z0-9+.-]*)://)?(?:[^/?#@]*@)?([^/?#:]*)(?::\\d*)?([^?#]*)", caseInsensitive: true)
+
+    /// Web `YOUTUBE_DOMAINS` and `VIMEO_DOMAINS`.
+    private static let youtubeDomains: Set<String> = ["youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com"]
+    private static let vimeoDomains: Set<String> = ["vimeo.com", "www.vimeo.com", "player.vimeo.com"]
+    private static let videoExtensions = [".mp4", ".webm", ".mov", ".m4v", ".ogv"]
+
+    /// Web `extractYouTubeVideoId`: an id is exactly 11 characters of `[a-zA-Z0-9_-]`. The web lower-cases
+    /// the URL for the domain part; matching case-insensitively is the same, the id class already has both cases.
+    private static let youtubePatterns: [NSRegularExpression] = [
+        "youtube\\.com/watch\\?v=([a-zA-Z0-9_-]{11})(?:[&#\\s]|$)",
+        "youtu\\.be/([a-zA-Z0-9_-]{11})(?:[?&#\\s]|$)",
+        "youtube(?:-nocookie)?\\.com/embed/([a-zA-Z0-9_-]{11})(?:[?&#\\s]|$)",
+        "youtube\\.com/shorts/([a-zA-Z0-9_-]{11})(?:[?&#\\s]|$)",
+        "youtube\\.com/live/([a-zA-Z0-9_-]{11})(?:[?&#\\s]|$)",
+        "music\\.youtube\\.com/watch\\?v=([a-zA-Z0-9_-]{11})(?:[&#\\s]|$)",
+        "youtube\\.com/v/([a-zA-Z0-9_-]{11})(?:[?&#\\s]|$)",
+    ].map { regex($0, caseInsensitive: true) }
+
+    /// Web `extractVimeoVideoId`: numeric ids only; the first three forms are case-sensitive on the host, like the web.
+    private static let vimeoPatterns: [NSRegularExpression] = [
+        regex("vimeo\\.com/([0-9]+)(?:[?#\\s]|$)"),
+        regex("player\\.vimeo\\.com/video/([0-9]+)(?:[?#\\s]|$)"),
+        regex("vimeo\\.com/channels/([a-z0-9_-]{1,100})/([0-9]+)(?:[?#\\s]|$)", caseInsensitive: true),
+        regex("vimeo\\.com/groups/([a-z0-9_-]{1,100})/videos/([0-9]+)(?:[?#\\s]|$)", caseInsensitive: true),
+        regex("vimeo\\.com/album/([0-9]+)/video/([0-9]+)(?:[?#\\s]|$)"),
+    ]
+}

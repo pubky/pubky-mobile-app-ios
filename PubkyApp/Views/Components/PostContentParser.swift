@@ -65,14 +65,23 @@ enum PostContentParser {
     private static let detector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     static func attributedString(for content: String, resolver: InAppLinkResolver = .production) -> AttributedString {
-        let prepared = neutralizeMarkdownLinks(content)
-        let base: AttributedString
-        if let parsed = try? AttributedString(markdown: prepared, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)) {
-            base = parsed
-        } else {
-            base = AttributedString(prepared)
+        enrich(parseInline(content), resolver: resolver, allowMarkdownLinks: false)
+    }
+
+    /// Labels (as typed, without `#`) of the hashtags `attributedString(for:)` turns into tag links, in
+    /// order of appearance and with repeats. The composer derives a post's tags from this so every tag
+    /// written has a visible hashtag behind it: same markdown pass, same runs, same tokenizer, and inline
+    /// code, autolinked URLs and in-app links (`pubky.app/search?tags=`) never count.
+    static func hashtagLabels(in content: String, resolver: InAppLinkResolver = .production) -> [String] {
+        let base = parseInline(content)
+        var labels: [String] = []
+        for run in base.runs where run.link == nil && !isCode(run) {
+            let text = String(base[run.range].characters)
+            for token in tokens(in: text, resolver: resolver, hashtags: true) where token.isHashtag {
+                labels.append(String(text[token.range].dropFirst()))
+            }
         }
-        return enrich(base, resolver: resolver, allowMarkdownLinks: false)
+        return labels
     }
 
     /// Adds links, hashtags, mentions and in-app routing to already-parsed markdown text.
@@ -99,7 +108,8 @@ enum PostContentParser {
                 }
                 continue
             }
-            result.append(linkify(slice, resolver: resolver))
+            // Code is literal: `#tag` inside backticks is not a hashtag (web `remarkHashtags` only visits text).
+            result.append(linkify(slice, resolver: resolver, hashtags: !isCode(run)))
         }
         return result
     }
@@ -143,16 +153,53 @@ enum PostContentParser {
         markdownLinkPattern.stringByReplacingMatches(in: content, range: NSRange(content.startIndex..., in: content), withTemplate: "$1 ($2)")
     }
 
+    /// Inline markdown with links neutralised, before any linkifying.
+    private static func parseInline(_ content: String) -> AttributedString {
+        let prepared = neutralizeMarkdownLinks(content)
+        if let parsed = try? AttributedString(markdown: prepared, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)) {
+            return parsed
+        }
+        return AttributedString(prepared)
+    }
+
+    private static func isCode(_ run: AttributedString.Runs.Run) -> Bool {
+        run.inlinePresentationIntent?.contains(.code) == true
+    }
+
     private struct Token {
         let range: Range<String.Index>
         let display: String
         /// `nil` for display-only rewrites (a raw `pubky://` URI to another app, shown compact).
         let link: PostLink?
+        var isHashtag = false
     }
 
-    private static func linkify(_ slice: AttributedString, resolver: InAppLinkResolver) -> AttributedString {
+    private static func linkify(_ slice: AttributedString, resolver: InAppLinkResolver, hashtags: Bool) -> AttributedString {
         let text = String(slice.characters)
         guard !text.isEmpty else { return slice }
+        let kept = tokens(in: text, resolver: resolver, hashtags: hashtags)
+        guard !kept.isEmpty else { return slice }
+
+        var result = AttributedString()
+        var cursor = text.startIndex
+        for token in kept {
+            if cursor < token.range.lowerBound {
+                result.append(attributedSubstring(of: slice, text: text, range: cursor..<token.range.lowerBound))
+            }
+            var linked = AttributedString(token.display)
+            if let link = token.link { linked.link = link.url }
+            result.append(linked)
+            cursor = token.range.upperBound
+        }
+        if cursor < text.endIndex {
+            result.append(attributedSubstring(of: slice, text: text, range: cursor..<text.endIndex))
+        }
+        return result
+    }
+
+    /// The URL, `pubky://`, mention and (when `hashtags`) hashtag tokens of a text run, earliest first
+    /// with overlaps dropped: the one place that decides what a run links.
+    private static func tokens(in text: String, resolver: InAppLinkResolver, hashtags: Bool) -> [Token] {
         let nsRange = NSRange(text.startIndex..., in: text)
         var tokens: [Token] = []
 
@@ -177,10 +224,12 @@ enum PostContentParser {
             let pubky = mention.hasPrefix("pk:") ? String(mention.dropFirst(3)) : String(mention.dropFirst(5))
             tokens.append(Token(range: range, display: "@" + pubky.shortPubky, link: .profile(pubky: pubky)))
         }
-        for match in hashtagPattern.matches(in: text, range: nsRange) {
-            guard let range = Range(match.range(at: 2), in: text) else { continue }
-            let label = String(text[range].dropFirst())
-            tokens.append(Token(range: range, display: String(text[range]), link: .tag(label: label)))
+        if hashtags {
+            for match in hashtagPattern.matches(in: text, range: nsRange) {
+                guard let range = Range(match.range(at: 2), in: text) else { continue }
+                let label = String(text[range].dropFirst())
+                tokens.append(Token(range: range, display: String(text[range]), link: .tag(label: label), isHashtag: true))
+            }
         }
 
         // Earliest first; drop overlaps (a URL containing '#' wins over a hashtag inside it).
@@ -190,23 +239,7 @@ enum PostContentParser {
             if let last = kept.last, token.range.lowerBound < last.range.upperBound { continue }
             kept.append(token)
         }
-        guard !kept.isEmpty else { return slice }
-
-        var result = AttributedString()
-        var cursor = text.startIndex
-        for token in kept {
-            if cursor < token.range.lowerBound {
-                result.append(attributedSubstring(of: slice, text: text, range: cursor..<token.range.lowerBound))
-            }
-            var linked = AttributedString(token.display)
-            if let link = token.link { linked.link = link.url }
-            result.append(linked)
-            cursor = token.range.upperBound
-        }
-        if cursor < text.endIndex {
-            result.append(attributedSubstring(of: slice, text: text, range: cursor..<text.endIndex))
-        }
-        return result
+        return kept
     }
 
     /// Slices `slice` (which has uniform attributes) by a `String.Index` range of its characters.
