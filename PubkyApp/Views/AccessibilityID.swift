@@ -81,4 +81,26 @@ enum AccessibilityID {
     static let profileSignOutButton = "profile.signOut"
     static let mentionSuggestions = "mentionSuggestions"
     static func mentionSuggestion(_ index: Int) -> String { "mentionSuggestion.\(index)" }
+
+    // Composing.
+    static let composeButton = "home.compose"
+    static let replyPill = "post.reply"
+    static let replyBar = "postDetail.replyBar"
+    static let composerScreen = "screen.composer"
+    static let composerText = "composer.text"
+    static let composerPostButton = "composer.post"
+    static let composerCancelButton = "composer.cancel"
+    static let composerCounter = "composer.counter"
+    static let composerError = "composer.error"
+    static let composerTagField = "composer.tagField"
+    static let composerTagButton = "composer.tagButton"
+    static let composerMentionButton = "composer.mentionButton"
+    static let composerDiscardButton = "composer.discard"
+    static let composerKeepEditingButton = "composer.keepEditing"
+    static let composerParentPreview = "composer.parent"
+    static let composerTagMessage = "composer.tagMessage"
+    static func composerTag(_ label: String) -> String { "composer.tag.\(label)" }
+    static func composerDerivedTag(_ label: String) -> String { "composer.derivedTag.\(label)" }
+    static let publishNotice = "publish.notice"
+    static let publishNoticeView = "publish.notice.view"
 }

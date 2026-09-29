@@ -1,0 +1,186 @@
+import SwiftUI
+
+/// Owns one composer per presentation: `MainView` presents this from `.sheet(item:)`, so every time the
+/// sheet opens it gets a fresh model, and dismissing throws it away.
+struct ComposerScreen: View {
+    let endpoints: NexusEndpoints
+    /// Called once when a publish succeeds, just before the sheet closes: the app shows its banner.
+    let onPublished: (ComposerModel.Published) -> Void
+
+    @State private var model: ComposerModel
+
+    init(
+        context: ComposeContext,
+        nexus: NexusRepository,
+        writes: PostWriteService,
+        localPosts: LocalPostsModel,
+        viewer: String,
+        profile: ProfileState,
+        onPublished: @escaping (ComposerModel.Published) -> Void
+    ) {
+        endpoints = nexus.endpoints
+        self.onPublished = onPublished
+        var known: NexusUserDetails?
+        if case .loaded(let userProfile) = profile { known = NexusUserDetails(profile: userProfile) }
+        _model = State(initialValue: ComposerModel(
+            context: context,
+            writes: writes,
+            localPosts: localPosts,
+            mentions: MentionSearchModel(repository: nexus, viewer: viewer),
+            author: known,
+            loadAuthor: { try? await nexus.fetchUserDetails([viewer], viewer: viewer)[viewer] }
+        ))
+    }
+
+    var body: some View {
+        ComposerView(model: model, endpoints: endpoints, onPublished: onPublished)
+    }
+}
+
+/// The composer sheet (web `PostInput` / `DialogReply`): a navigation bar with Cancel and Post, the parent
+/// post for a reply, the viewer's avatar beside a growing text view, the tags row, and above the keyboard the
+/// mention suggestions or the toolbar. Renders `ComposerModel`; every decision is the model's.
+struct ComposerView: View {
+    @Bindable var model: ComposerModel
+    let endpoints: NexusEndpoints
+    var onPublished: (ComposerModel.Published) -> Void = { _ in }
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var showsDiscard = false
+    @FocusState private var isTagFieldFocused: Bool
+
+    /// Avatar diameter, and so the text's leading offset for what hangs under it.
+    private let avatarSize: CGFloat = 40
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if let parent = model.parent {
+                        ComposerParentPreview(post: parent, endpoints: endpoints)
+                    }
+                    HStack(alignment: .top, spacing: Spacing.s3) {
+                        AvatarView(url: authorAvatarURL, name: model.author?.name, size: avatarSize)
+                        ComposerTextView(
+                            text: $model.text,
+                            selection: $model.selection,
+                            isFocused: $model.isFocused,
+                            placeholder: model.isReply ? "Post your reply" : "What's on your mind?",
+                            isEditable: model.isEditable,
+                            accessibilityIdentifier: AccessibilityID.composerText
+                        )
+                        // Centre the first line on the avatar.
+                        .padding(.top, 10)
+                    }
+                    ComposerTagsRow(model: model, isFieldFocused: $isTagFieldFocused)
+                        .padding(.top, Spacing.s4)
+                        .padding(.leading, avatarSize + Spacing.s3)
+                }
+                .padding(.horizontal, Spacing.s4)
+                .padding(.top, Spacing.s4)
+                .padding(.bottom, Spacing.s6)
+                .frame(maxWidth: .infinity, minHeight: 240, alignment: .topLeading)
+                // Empty space below the text puts the caret back in it; behind the content, so the tag field
+                // and chips keep their own taps.
+                .background { Color.clear.contentShape(Rectangle()).onTapGesture { model.isFocused = true } }
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .background(Color.baseBackground)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                ComposerAccessoryBar(model: model, endpoints: endpoints, focusTagField: focusTagField)
+            }
+            .navigationTitle(model.isReply ? "Reply" : "New post")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Color.baseBackground, for: .navigationBar)
+            .toolbar { toolbar }
+        }
+        .presentationDetents([.large])
+        .presentationBackground(Color.baseBackground)
+        .interactiveDismissDisabled(model.hasContent || model.isPublishing)
+        .confirmationDialog(model.isReply ? "Discard reply?" : "Discard post?", isPresented: $showsDiscard, titleVisibility: .visible) {
+            Button("Discard", role: .destructive) { dismiss() }
+                .accessibilityIdentifier(AccessibilityID.composerDiscardButton)
+            // No `.cancel` role: iOS 26 shows this dialog as a popover, which leaves out cancel-role buttons.
+            Button("Keep editing") {}
+                .accessibilityIdentifier(AccessibilityID.composerKeepEditingButton)
+        }
+        .sensoryFeedback(.success, trigger: model.published)
+        .onChange(of: model.published) { _, published in
+            guard let published else { return }
+            onPublished(published)
+            dismiss()
+        }
+        // One search per keystroke: the text and the caret it moved to arrive together.
+        .onChange(of: model.mentionInput) { _, _ in model.syncMentions() }
+        .onChange(of: model.errorMessage) { _, message in
+            if let message { AccessibilityNotification.Announcement(message).post() }
+        }
+        .task { await model.loadAuthor() }
+        .preferredColorScheme(.dark)
+        .tint(Color.baseBrand)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.composerScreen)
+    }
+
+    // MARK: Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel", action: cancel)
+                .disabled(model.isPublishing)
+                .accessibilityIdentifier(AccessibilityID.composerCancelButton)
+        }
+        // On iOS 26 toolbar items sit on a shared glass background; the brand capsule brings its own fill.
+        if #available(iOS 26, *) {
+            ToolbarItem(placement: .confirmationAction) { ComposerPostButton(model: model) }
+                .sharedBackgroundVisibility(.hidden)
+        } else {
+            ToolbarItem(placement: .confirmationAction) { ComposerPostButton(model: model) }
+        }
+    }
+
+    // MARK: Actions
+
+    /// Nothing to lose closes at once; otherwise ask first.
+    private func cancel() {
+        if model.hasContent {
+            showsDiscard = true
+        } else {
+            dismiss()
+        }
+    }
+
+    /// The text view gives up the keyboard to the tag field; both would otherwise ask for it.
+    private func focusTagField() {
+        model.isFocused = false
+        isTagFieldFocused = true
+    }
+
+    private var authorAvatarURL: URL? {
+        guard let author = model.author, author.image != nil else { return nil }
+        return endpoints.avatarURL(pubky: author.id, indexedAt: author.indexedAt)
+    }
+}
+
+/// Post, as the brand capsule of the Figma action button; a spinner replaces the label while publishing.
+private struct ComposerPostButton: View {
+    let model: ComposerModel
+
+    var body: some View {
+        Button {
+            Task { await model.publish() }
+        } label: {
+            Text("Post")
+                .opacity(model.isPublishing ? 0 : 1)
+                .overlay {
+                    if model.isPublishing { ProgressView().tint(Color.basePrimaryForeground) }
+                }
+        }
+        .buttonStyle(.pubky(.action, size: .small, fullWidth: false))
+        // While publishing the button keeps its full colour (the spinner says why it does nothing).
+        .disabled(!model.canPublish && !model.isPublishing)
+        .accessibilityLabel(model.postAccessibilityLabel)
+        .accessibilityIdentifier(AccessibilityID.composerPostButton)
+    }
+}

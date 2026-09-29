@@ -4,6 +4,8 @@ import SwiftUI
 // as named color sets (`BaseBackground`, `BaseBrand`, …). Xcode generates `Color.baseBackground`,
 // `Color.baseBrand`, etc. from them, so the value stays editable and round-trips by name. The app is
 // dark-only, like the web app. Image assets are likewise `Image(.pubkyLogo)`, `.iconLogIn`, `.swirl`.
+// `base/destructive` is the web's `--destructive` (`oklch(0.628 0.258 29.234)`, outside sRGB) as its nearest
+// in-gamut colour, #FB2C36: the over-limit counter and inline errors.
 
 /// Inter Tight, the design system's `font/font-sans`. Bundled as the four static OFL weights the
 /// designs use (iOS does not expose a variable font's named instances by name). Every style is
