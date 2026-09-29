@@ -22,6 +22,9 @@ enum ComposeRules {
     /// `feedTagsMaxCount` (web `POST_MAX_TAGS`): explicit plus hashtag-derived tags on one post.
     static let maxTags: Int = specsLimit("feedTagsMaxCount") ?? 5
 
+    /// `tagLabelMaxLength` (web `TAG_MAX_LENGTH`): the longest tag label, in the same characters as content.
+    static let tagMaxLength: Int = specsLimit("tagLabelMaxLength") ?? 20
+
     /// Characters as specs counts them: Rust `content.trim().chars().count()`, i.e. Unicode scalars of the
     /// trimmed text. Not `String.count` (grapheme clusters: a family emoji is 1, specs counts 5) and not
     /// UTF-16. Trimming uses the Unicode `White_Space` property, the set of Rust's `char::is_whitespace`.
