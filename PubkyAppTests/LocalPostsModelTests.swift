@@ -1,0 +1,401 @@
+import Foundation
+import Observation
+import os
+import Testing
+@testable import PubkyApp
+
+private let viewer = SDKFixtures.pubky
+private let other = NexusFixtures.author
+private let parentID = "0035Q4D3H1SF0"
+private let parent = "\(other):\(parentID)"
+private let otherParent = "\(other):0035Q4D3H1SF9"
+
+/// A clock the test moves by hand.
+private final class TestClock: Sendable {
+    private let time = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_800_000_000))
+    var now: Date { time.withLock { $0 } }
+    func advance(_ seconds: TimeInterval) { time.withLock { $0 = $0.addingTimeInterval(seconds) } }
+}
+
+private func prepared(_ id: String, content: String = "Hello", kind: PostKind = .short, replyingTo parentComposite: String? = nil, tags: [String] = []) -> PreparedPost {
+    let url = "pubky://\(viewer)/pub/pubky.app/posts/\(id)"
+    return PreparedPost(
+        id: id,
+        path: "/pub/pubky.app/posts/\(id)",
+        url: url,
+        json: "{}",
+        content: content,
+        kind: kind,
+        parentURI: parentComposite.map { composite in
+            let parts = composite.split(separator: ":").map(String.init)
+            return SocialWriteService.postURI(author: parts[0], id: parts[1])
+        },
+        parentCompositeID: parentComposite,
+        tagLabels: tags,
+        authorPubky: viewer
+    )
+}
+
+/// A post as a loaded Nexus list would return it.
+private func nexusPost(_ id: String, author: String = viewer, replied: String? = nil) throws -> TimelinePost {
+    let object = NexusFixtures.postJSON(id: id, author: author, content: "from nexus", indexedAt: 1_800_000_000_500, replied: replied)
+    return TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
+}
+
+@MainActor
+private struct Rig {
+    let model: LocalPostsModel
+    let repository: NexusRepository
+    let clock: TestClock
+
+    init() {
+        let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let clock = TestClock()
+        self.repository = repository
+        self.clock = clock
+        model = LocalPostsModel(viewer: viewer, repository: repository, now: { clock.now })
+    }
+
+    /// Whether the cache still holds `key` (every seeded value is an empty page).
+    func isCached(_ key: String) async -> Bool {
+        await repository.cache.read(TimelinePage.self, key: key) != nil
+    }
+
+    func seed(_ key: String) async {
+        await repository.cache.write(TimelinePage(posts: []), key: key)
+    }
+}
+
+private let userDetails = NexusUserDetails(id: viewer, name: "Satoshi", bio: "", image: nil, links: nil, status: nil, indexedAt: 1_757_000_000_000)
+
+@MainActor
+struct LocalPostsRecordingTests {
+    @Test func recordSynthesizesWhatNexusWillReport() async throws {
+        let rig = Rig()
+        let post = prepared("0035Q4D3H1SF1", content: "Hello #pubky #nostr", tags: ["pubky", "nostr"])
+        let local = await rig.model.record(post, writtenTags: ["pubky"], author: userDetails)
+
+        #expect(local.id == "\(viewer):0035Q4D3H1SF1")
+        #expect(local.author == userDetails)
+        #expect(local.attachments.isEmpty && local.original == nil)
+        let details = local.details
+        #expect(details.id == "0035Q4D3H1SF1")
+        #expect(details.content == "Hello #pubky #nostr")
+        #expect(details.author == viewer)
+        #expect(details.kind == "short")
+        #expect(details.uri == "pubky://\(viewer)/pub/pubky.app/posts/0035Q4D3H1SF1")
+        #expect(details.attachments == nil)
+        #expect(details.indexedAt == 1_800_000_000_000, "now in milliseconds")
+
+        let counts = local.post.counts
+        #expect(counts.replies == 0 && counts.reposts == 0)
+        #expect(counts.tags == 1 && counts.uniqueTags == 1, "the tags that were written")
+        #expect(local.post.tags == [NexusTag(label: "pubky", taggers: [viewer], taggersCount: 1, relationship: true)], "only the labels that landed")
+        #expect(local.post.relationships == NexusPostRelationships(replied: nil, reposted: nil, mentioned: []))
+        #expect(local.post.bookmark == nil)
+        #expect(rig.model.post(local.id) == local)
+    }
+
+    @Test func aReplyLinksToItsParent() async {
+        let rig = Rig()
+        let local = await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil)
+        #expect(local.post.relationships.replied == "pubky://\(other)/pub/pubky.app/posts/\(parentID)")
+        #expect(local.author == nil)
+    }
+
+    @Test func aPostBuiltByThePostWriteServiceRoundTrips() async throws {
+        let rig = Rig()
+        let sdk = FakePubkySDKClient()
+        let service = PostWriteService(service: SocialWriteService(sdk: sdk, store: InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.sessionSecret)), pubky: viewer))
+        let post = try service.prepare(content: "  Hi #pubky https://youtu.be/dQw4w9WgXcQ  ", replyingTo: nil, explicitTags: ["art"])
+        let outcome = try await service.publishAndTag(post)
+        let local = await rig.model.record(post, writtenTags: outcome.written, author: userDetails)
+
+        #expect(local.details.content == "Hi #pubky https://youtu.be/dQw4w9WgXcQ")
+        #expect(local.details.kind == "video")
+        #expect(local.post.tags.map(\.label) == ["art", "pubky"])
+        #expect(rig.model.rootPosts(for: .default, excluding: []).map(\.id) == [post.compositeID])
+    }
+
+    @Test func recordingTheSameIdAgainReplacesIt() async {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", tags: ["a"]), writtenTags: [], author: nil)
+        await rig.model.record(prepared("0035Q4D3H1SF1", tags: ["a"]), writtenTags: ["a"], author: nil)
+        #expect(rig.model.entries.count == 1, "a retried publish is shown once")
+        #expect(rig.model.post("\(viewer):0035Q4D3H1SF1")?.post.tags.count == 1)
+    }
+
+    @Test func recordingUpdatesObservers() async {
+        let rig = Rig()
+        let fired = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = rig.model.rootPosts(for: .default, excluding: [])
+        } onChange: {
+            fired.withLock { $0 = true }
+        }
+        await rig.model.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        #expect(fired.withLock { $0 }, "views reading the overlay refresh when a post is recorded")
+    }
+}
+
+@MainActor
+struct LocalPostsInjectionTests {
+    @Test func rootPostsComeNewestFirstAndSkipWhatIsLoaded() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        rig.clock.advance(5)
+        await rig.model.record(prepared("0035Q4D3H1SF2"), writtenTags: [], author: nil)
+        rig.clock.advance(5)
+        await rig.model.record(prepared("0035Q4D3H1SF3"), writtenTags: [], author: nil)
+
+        let all = rig.model.rootPosts(for: .default, excluding: [])
+        #expect(all.map(\.details.id) == ["0035Q4D3H1SF3", "0035Q4D3H1SF2", "0035Q4D3H1SF1"])
+        #expect(all.map(\.details.indexedAt) == all.map(\.details.indexedAt).sorted(by: >))
+
+        let loaded = [try nexusPost("0035Q4D3H1SF2"), try nexusPost("0035Q4D3H1SF0", author: other)]
+        #expect(rig.model.rootPosts(for: .default, excluding: loaded).map(\.details.id) == ["0035Q4D3H1SF3", "0035Q4D3H1SF1"], "a post the page already has is not shown twice")
+    }
+
+    @Test(arguments: FeedReach.allCases)
+    func everyReachOfTheRecentFeedAdmitsThePost(reach: FeedReach) async {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        #expect(rig.model.rootPosts(for: FeedFilter(reach: reach), excluding: []).count == 1)
+    }
+
+    @Test func feedsThatCannotContainThePostGetNothing() async {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", tags: ["pubky"]), writtenTags: ["pubky"], author: nil)
+        let refused: [(String, FeedFilter)] = [
+            ("popularity", FeedFilter(reach: .all, sort: .popularity)),
+            ("tag feed", FeedFilter(reach: .all, tags: ["pubky"])),
+            ("bookmarks", FeedFilter(bookmarks: true)),
+            ("videos only", FeedFilter(kind: .videos)),
+            ("links only", FeedFilter(kind: .links)),
+            ("images only", FeedFilter(kind: .images)),
+            ("collections", FeedFilter(kind: .collections)),
+            ("articles", FeedFilter(kind: .articles)),
+            ("files", FeedFilter(kind: .files)),
+            ("someone else's profile", FeedFilter(author: other)),
+            ("own replies tab", FeedFilter(author: viewer, authorReplies: true)),
+        ]
+        for (name, filter) in refused {
+            #expect(rig.model.rootPosts(for: filter, excluding: []).isEmpty, "\(name)")
+        }
+        let admitted: [(String, FeedFilter)] = [
+            ("all content", FeedFilter(kind: .all)),
+            ("posts", FeedFilter(kind: .posts)),
+            ("own profile", FeedFilter(author: viewer)),
+        ]
+        for (name, filter) in admitted {
+            #expect(rig.model.rootPosts(for: filter, excluding: []).count == 1, "\(name)")
+        }
+    }
+
+    @Test func theContentFilterMatchesThePostsKind() async {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", kind: .link), writtenTags: [], author: nil)
+        await rig.model.record(prepared("0035Q4D3H1SF2", kind: .video), writtenTags: [], author: nil)
+        await rig.model.record(prepared("0035Q4D3H1SF3", kind: .short), writtenTags: [], author: nil)
+
+        func ids(_ kind: FeedKind) -> [String] { rig.model.rootPosts(for: FeedFilter(kind: kind), excluding: []).map(\.details.id) }
+        #expect(ids(.all) == ["0035Q4D3H1SF3", "0035Q4D3H1SF2", "0035Q4D3H1SF1"])
+        #expect(ids(.posts) == ["0035Q4D3H1SF3"], "posts is Nexus kind short: a link post is not returned there either")
+        #expect(ids(.videos) == ["0035Q4D3H1SF2"])
+        #expect(ids(.links) == ["0035Q4D3H1SF1"])
+        #expect(ids(.images).isEmpty)
+    }
+
+    @Test func repliesAreNotRootPosts() async {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil)
+        #expect(rig.model.rootPosts(for: .default, excluding: []).isEmpty)
+        #expect(rig.model.ownRootPosts(excluding: []).isEmpty)
+    }
+
+    @Test func ownRootPostsAreTheProfilePostsTab() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        rig.clock.advance(1)
+        await rig.model.record(prepared("0035Q4D3H1SF2"), writtenTags: [], author: nil)
+        #expect(rig.model.ownRootPosts(excluding: []).map(\.details.id) == ["0035Q4D3H1SF2", "0035Q4D3H1SF1"])
+        #expect(rig.model.ownRootPosts(excluding: [try nexusPost("0035Q4D3H1SF2")]).map(\.details.id) == ["0035Q4D3H1SF1"])
+    }
+
+    @Test func repliesToAPostComeOldestFirstAndSkipWhatIsLoaded() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil)
+        rig.clock.advance(5)
+        await rig.model.record(prepared("0035Q4D3H1SF2", replyingTo: otherParent), writtenTags: [], author: nil)
+        rig.clock.advance(5)
+        await rig.model.record(prepared("0035Q4D3H1SF3", replyingTo: parent), writtenTags: [], author: nil)
+
+        #expect(rig.model.replies(to: parent, excluding: []).map(\.details.id) == ["0035Q4D3H1SF1", "0035Q4D3H1SF3"])
+        #expect(rig.model.replies(to: otherParent, excluding: []).map(\.details.id) == ["0035Q4D3H1SF2"])
+        #expect(rig.model.replies(to: "\(other):unknown", excluding: []).isEmpty)
+        let loaded = [try nexusPost("0035Q4D3H1SF1", replied: "pubky://\(other)/pub/pubky.app/posts/\(parentID)")]
+        #expect(rig.model.replies(to: parent, excluding: loaded).map(\.details.id) == ["0035Q4D3H1SF3"])
+    }
+
+    @Test func pendingRepliesAreTheLocalOnesTheLoadedListLacks() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil)
+        await rig.model.record(prepared("0035Q4D3H1SF2", replyingTo: parent), writtenTags: [], author: nil)
+        await rig.model.record(prepared("0035Q4D3H1SF3", replyingTo: otherParent), writtenTags: [], author: nil)
+
+        #expect(rig.model.pendingReplyCount(for: parent, loadedReplies: nil) == 2, "nothing loaded yet: all are pending")
+        #expect(rig.model.pendingReplyCount(for: parent, loadedReplies: []) == 2)
+        #expect(rig.model.pendingReplyCount(for: parent, loadedReplies: [try nexusPost("0035Q4D3H1SF1")]) == 1)
+        #expect(rig.model.pendingReplyCount(for: parent, loadedReplies: [try nexusPost("0035Q4D3H1SF1"), try nexusPost("0035Q4D3H1SF2")]) == 0)
+        #expect(rig.model.pendingReplyCount(for: otherParent, loadedReplies: nil) == 1)
+        #expect(rig.model.pendingReplyCount(for: "\(other):unknown", loadedReplies: nil) == 0)
+    }
+}
+
+@MainActor
+struct LocalPostsLifecycleTests {
+    @Test func reconcileForgetsOnlyThePostsNexusReturned() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        await rig.model.record(prepared("0035Q4D3H1SF2"), writtenTags: [], author: nil)
+        await rig.model.record(prepared("0035Q4D3H1SF3", replyingTo: parent), writtenTags: [], author: nil)
+
+        rig.model.reconcile(with: [try nexusPost("0035Q4D3H1SF2"), try nexusPost("0035Q4D3H1SF9"), try nexusPost("0035Q4D3H1SF1", author: other)])
+        #expect(rig.model.rootPosts(for: .default, excluding: []).map(\.details.id) == ["0035Q4D3H1SF1"], "same id from another author is another post")
+        #expect(rig.model.post("\(viewer):0035Q4D3H1SF2") == nil)
+
+        rig.model.reconcile(with: [try nexusPost("0035Q4D3H1SF3")])
+        #expect(rig.model.replies(to: parent, excluding: []).isEmpty)
+        #expect(rig.model.pendingReplyCount(for: parent, loadedReplies: nil) == 0)
+        #expect(rig.model.entries.map(\.post.details.id) == ["0035Q4D3H1SF1"])
+    }
+
+    @Test func reconcileWithNothingToDoLeavesTheEntriesAlone() async {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        let before = rig.model.entries
+        rig.model.reconcile(with: [])
+        #expect(rig.model.entries == before)
+    }
+
+    @Test func entriesExpireAfterFifteenMinutes() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        await rig.model.record(prepared("0035Q4D3H1SF2", replyingTo: parent), writtenTags: [], author: nil)
+        #expect(LocalPostsModel.lifetime == 15 * 60)
+
+        rig.clock.advance(15 * 60 - 1)
+        #expect(rig.model.rootPosts(for: .default, excluding: []).count == 1)
+        #expect(rig.model.ownRootPosts(excluding: []).count == 1)
+        #expect(rig.model.replies(to: parent, excluding: []).count == 1)
+        #expect(rig.model.pendingReplyCount(for: parent, loadedReplies: nil) == 1)
+        #expect(rig.model.post("\(viewer):0035Q4D3H1SF1") != nil)
+
+        rig.clock.advance(1)
+        #expect(rig.model.rootPosts(for: .default, excluding: []).isEmpty, "Nexus has had its chance")
+        #expect(rig.model.ownRootPosts(excluding: []).isEmpty)
+        #expect(rig.model.replies(to: parent, excluding: []).isEmpty)
+        #expect(rig.model.pendingReplyCount(for: parent, loadedReplies: nil) == 0)
+        #expect(rig.model.post("\(viewer):0035Q4D3H1SF1") == nil)
+        #expect(rig.model.entries.count == 2, "reading does not mutate")
+
+        rig.model.reconcile(with: [])
+        #expect(rig.model.entries.isEmpty, "reconcile drops them for good")
+    }
+
+    @Test func recordingDropsExpiredEntriesButKeepsFreshOnes() async {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        rig.clock.advance(10 * 60)
+        await rig.model.record(prepared("0035Q4D3H1SF2"), writtenTags: [], author: nil)
+        rig.clock.advance(10 * 60)
+        await rig.model.record(prepared("0035Q4D3H1SF3"), writtenTags: [], author: nil)
+        #expect(rig.model.entries.map(\.post.details.id) == ["0035Q4D3H1SF2", "0035Q4D3H1SF3"])
+    }
+}
+
+@MainActor
+struct LocalPostsCacheTests {
+    private typealias Key = NexusRepository.Key
+
+    @Test func aRootPostDropsTheTimelinesThatCouldContainIt() async {
+        let rig = Rig()
+        let affected: [String] = [
+            Key.timeline(FeedFilter(reach: .following), viewer: viewer),
+            Key.timeline(FeedFilter(reach: .network), viewer: viewer),
+            Key.timeline(FeedFilter(reach: .friends, kind: .posts), viewer: viewer),
+            Key.timeline(FeedFilter(reach: .me), viewer: viewer),
+            Key.timeline(FeedFilter(reach: .all), viewer: viewer),
+            Key.timeline(FeedFilter(reach: .all, tags: ["pubky"]), viewer: viewer),
+            Key.timeline(FeedFilter(reach: .following, kind: .posts, tags: ["nostr"]), viewer: viewer),
+            Key.timeline(FeedFilter(author: viewer), viewer: viewer),
+            Key.timeline(FeedFilter(kind: .posts, author: viewer), viewer: viewer),
+            Key.userView(viewer),
+        ]
+        let untouched: [String] = [
+            Key.timeline(FeedFilter(reach: .all, sort: .popularity), viewer: viewer),
+            Key.timeline(FeedFilter(reach: .all, kind: .videos), viewer: viewer),
+            Key.timeline(FeedFilter(reach: .all, tags: ["other"]), viewer: viewer),
+            Key.timeline(FeedFilter(author: other), viewer: viewer),
+            Key.timeline(FeedFilter(author: viewer, authorReplies: true), viewer: viewer),
+            Key.timeline(FeedFilter(bookmarks: true), viewer: viewer),
+            Key.timeline(FeedFilter(reach: .following), viewer: other),
+            Key.post(parent),
+            Key.replies(parent),
+            Key.userView(other),
+        ]
+        for key in affected + untouched { await rig.seed(key) }
+
+        await rig.model.record(prepared("0035Q4D3H1SF1", tags: ["pubky", "nostr"]), writtenTags: ["pubky", "nostr"], author: nil)
+
+        for key in affected {
+            let cached = await rig.isCached(key)
+            #expect(!cached, "\(key) should be dropped")
+        }
+        for key in untouched {
+            let cached = await rig.isCached(key)
+            #expect(cached, "\(key) should stay")
+        }
+    }
+
+    @Test func aVideoPostAlsoDropsTheVideosFeed() async {
+        let rig = Rig()
+        let videos = Key.timeline(FeedFilter(reach: .all, kind: .videos), viewer: viewer)
+        let posts = Key.timeline(FeedFilter(reach: .all, kind: .posts), viewer: viewer)
+        await rig.seed(videos)
+        await rig.seed(posts)
+        await rig.model.record(prepared("0035Q4D3H1SF1", kind: .video), writtenTags: [], author: nil)
+        let videosCached = await rig.isCached(videos)
+        let postsCached = await rig.isCached(posts)
+        #expect(!videosCached)
+        #expect(postsCached, "a video is not a short post")
+    }
+
+    @Test func aReplyDropsTheParentAndItsRepliesButNotTheHomeFeeds() async {
+        let rig = Rig()
+        let affected: [String] = [
+            Key.post(parent),
+            Key.replies(parent),
+            Key.timeline(FeedFilter(author: viewer, authorReplies: true), viewer: viewer),
+            Key.userView(viewer),
+        ]
+        let untouched: [String] = [
+            Key.post(otherParent),
+            Key.replies(otherParent),
+            Key.timeline(FeedFilter(reach: .following), viewer: viewer),
+            Key.timeline(FeedFilter(author: viewer), viewer: viewer),
+        ]
+        for key in affected + untouched { await rig.seed(key) }
+
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil)
+
+        for key in affected {
+            let cached = await rig.isCached(key)
+            #expect(!cached, "\(key) should be dropped")
+        }
+        for key in untouched {
+            let cached = await rig.isCached(key)
+            #expect(cached, "\(key) should stay")
+        }
+    }
+}
