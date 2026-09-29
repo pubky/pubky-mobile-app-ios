@@ -18,6 +18,10 @@ final class LocalPostsModel {
         let post: TimelinePost
         /// `author:id` of the post replied to; nil for a root post.
         let parentCompositeID: String?
+        /// The parent's `counts.replies` when this reply was recorded: what Nexus had counted before it, so
+        /// the displayed count is that plus the local replies instead of `counts.replies` plus them, which
+        /// double counts a reply Nexus already indexed.
+        let parentReplyCount: Int?
         let recordedAt: Date
 
         var compositeID: String { post.id }
@@ -44,13 +48,14 @@ final class LocalPostsModel {
     /// Synthesizes the post, stores it (replacing an earlier record of the same id, so a retry is not shown
     /// twice) and drops the cache entries that would hide it after a relaunch. The entry is in place before
     /// the first suspension, so views update at once. `author` is the viewer's details (cached user, else
-    /// built from the session profile); nil renders as an unknown author.
+    /// built from the session profile); nil renders as an unknown author. For a reply, `parentReplyCount` is
+    /// the parent's `counts.replies` as the composer showed it (see `displayedReplyCount`).
     @discardableResult
-    func record(_ post: PreparedPost, writtenTags: [String], author: NexusUserDetails?) async -> TimelinePost {
+    func record(_ post: PreparedPost, writtenTags: [String], author: NexusUserDetails?, parentReplyCount: Int? = nil) async -> TimelinePost {
         let recordedAt = now()
         let timelinePost = Self.synthesize(post, writtenTags: writtenTags, author: author, indexedAt: recordedAt)
         entries.removeAll { $0.compositeID == timelinePost.id || isExpired($0, at: recordedAt) }
-        entries.append(Entry(post: timelinePost, parentCompositeID: post.parentCompositeID, recordedAt: recordedAt))
+        entries.append(Entry(post: timelinePost, parentCompositeID: post.parentCompositeID, parentReplyCount: parentReplyCount, recordedAt: recordedAt))
         await invalidateCaches(for: post)
         return timelinePost
     }
@@ -103,10 +108,24 @@ final class LocalPostsModel {
         }
     }
 
-    /// How many local replies the parent's `counts.replies` does not include yet. With no replies list loaded
-    /// (`nil`) every unexpired local reply is pending, since nothing says Nexus counted it.
+    /// How many local replies a loaded replies list lacks. With no list loaded (`nil`) every unexpired local
+    /// reply counts. To show a reply count use `displayedReplyCount`: this one cannot tell whether the
+    /// parent's `counts.replies` already includes them.
     func pendingReplyCount(for parentCompositeID: String, loadedReplies: [TimelinePost]?) -> Int {
         replies(to: parentCompositeID, excluding: loadedReplies ?? []).count
+    }
+
+    /// The reply count to show for `post`: never below what Nexus reports, and never below what it counted
+    /// before the viewer's replies plus those replies. Adding the local replies to `counts.replies` would
+    /// count one twice once Nexus indexed it but no list had returned it yet, so the baseline is the parent's
+    /// count when the earliest unexpired local reply was recorded, and the larger of the two wins. Once every
+    /// local reply is reconciled or expired this is `counts.replies` again.
+    func displayedReplyCount(for post: TimelinePost) -> Int {
+        let reported = post.post.counts.replies
+        let current = now()
+        let local = entries.filter { $0.parentCompositeID == post.id && !isExpired($0, at: current) }
+        guard let earliest = local.first else { return reported }
+        return max(reported, (earliest.parentReplyCount ?? reported) + local.count)
     }
 
     // MARK: Internals

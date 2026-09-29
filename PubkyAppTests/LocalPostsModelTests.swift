@@ -399,3 +399,99 @@ struct LocalPostsCacheTests {
         }
     }
 }
+
+/// The parent as a loaded list or the post detail has it, with `replies` counted by Nexus.
+private func parentPost(replies: Int) throws -> TimelinePost {
+    let object = NexusFixtures.postJSON(id: parentID, author: other, content: "parent", indexedAt: 1_800_000_000_500, replies: replies)
+    return TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
+}
+
+@MainActor
+struct LocalPostsReplyCountTests {
+    @Test func withNoLocalRepliesItIsWhatNexusReports() async throws {
+        let rig = Rig()
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 4)) == 4)
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: otherParent), writtenTags: [], author: nil, parentReplyCount: 0)
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 4)) == 4, "a reply to another post changes nothing")
+    }
+
+    @Test func aReplyNexusHasNotCountedYetAddsOne() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 2)) == 3)
+    }
+
+    @Test func aReplyNexusAlreadyCountedIsNotCountedTwice() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+        // Nexus indexed the reply and bumped the count, but no list returned it yet, so the entry is still here.
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 3)) == 3, "old code would say 4")
+    }
+
+    @Test func severalRepliesCountOnceEachWhicheverNexusHasIndexed() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+        rig.clock.advance(5)
+        await rig.model.record(prepared("0035Q4D3H1SF2", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 2)) == 4, "none indexed")
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 3)) == 4, "one indexed")
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 4)) == 4, "both indexed")
+    }
+
+    @Test func theBaselineIsTheEarliestLocalReplys() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+        rig.clock.advance(5)
+        // The second composer was opened from a fresher card that already counted the first reply.
+        await rig.model.record(prepared("0035Q4D3H1SF2", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 3)
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 3)) == 4)
+    }
+
+    @Test func otherPeoplesRepliesNexusCountedStayCounted() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 6)) == 6, "never below what Nexus reports")
+    }
+
+    @Test func itIsOnlyOnePostsCount() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+        let object = NexusFixtures.postJSON(id: "0035Q4D3H1SF9", author: other, content: "another", indexedAt: 1_800_000_000_500, replies: 5)
+        let another = TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
+        #expect(rig.model.displayedReplyCount(for: another) == 5)
+    }
+
+    @Test func itIsNexusAgainOnceTheReplyIsReconciledOrExpired() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+        await rig.model.record(prepared("0035Q4D3H1SF2", replyingTo: otherParent), writtenTags: [], author: nil, parentReplyCount: 0)
+
+        rig.model.reconcile(with: [try nexusPost("0035Q4D3H1SF1")])
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 3)) == 3, "the list has it: Nexus's number")
+
+        await rig.model.record(prepared("0035Q4D3H1SF3", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 3)
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 3)) == 4)
+        rig.clock.advance(LocalPostsModel.lifetime)
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 3)) == 3, "expired: Nexus has had its chance")
+    }
+
+    @Test func withoutABaselineItFallsBackToWhatNexusReportsPlusTheLocalReplies() async throws {
+        let rig = Rig()
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil)
+        #expect(rig.model.displayedReplyCount(for: try parentPost(replies: 2)) == 3)
+    }
+
+    @Test func recordingUpdatesObserversOfTheCount() async throws {
+        let rig = Rig()
+        let post = try parentPost(replies: 2)
+        let fired = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = rig.model.displayedReplyCount(for: post)
+        } onChange: {
+            fired.withLock { $0 = true }
+        }
+        await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+        #expect(fired.withLock { $0 }, "a card showing the count refreshes when the reply is recorded")
+    }
+}
