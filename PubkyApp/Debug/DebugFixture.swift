@@ -5,6 +5,9 @@ import Foundation
 /// release builds contain no fixture path.
 enum DebugFixture: String, CaseIterable {
     static let launchArgument = "-uiFixture"
+    /// `-uiFailPostWrites <n>`: the first n post or reply writes to the fake homeserver fail (a 503), then
+    /// writes succeed, so a journey can fail a publish and retry it.
+    static let failPostWritesArgument = "-uiFailPostWrites"
 
     /// Empty Keychain: lands on the sign-in screen.
     case signedOut
@@ -91,6 +94,10 @@ enum DebugFixture: String, CaseIterable {
             cache: cache
         )
         sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
+        let arguments = ProcessInfo.processInfo.arguments
+        if let index = arguments.firstIndex(of: Self.failPostWritesArgument), arguments.indices.contains(index + 1), let count = Int(arguments[index + 1]) {
+            sdk.failNextWrites(count, forURLsContaining: "/pub/pubky.app/posts/")
+        }
         return AppDependencies(
             model: model,
             nexus: nexus,

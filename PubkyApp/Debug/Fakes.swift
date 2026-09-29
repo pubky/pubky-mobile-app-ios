@@ -36,6 +36,10 @@ final class FakePubkySDKClient: PubkySDKClient {
         var writeFailure: String?
         /// With `writeFailure`: only for URLs containing this fragment (nil: every write fails).
         var writeFailureFragment: String?
+        /// The next writes to URLs containing `transientFailureFragment` fail, then writes succeed again.
+        var transientFailures = 0
+        var transientFailureFragment: String?
+        var transientFailureMessage = "Request failed: 503"
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -117,8 +121,22 @@ final class FakePubkySDKClient: PubkySDKClient {
         }
     }
 
+    /// Makes the next `count` writes to URLs containing `fragment` fail, then lets writes succeed: a
+    /// homeserver that hiccups once, for retry journeys.
+    func failNextWrites(_ count: Int, forURLsContaining fragment: String, message: String = "Request failed: 503") {
+        state.withLock {
+            $0.transientFailures = count
+            $0.transientFailureFragment = fragment
+            $0.transientFailureMessage = message
+        }
+    }
+
     private func writeFailure(for url: String) -> String? {
         state.withLock { state in
+            if state.transientFailures > 0, let fragment = state.transientFailureFragment, url.contains(fragment) {
+                state.transientFailures -= 1
+                return state.transientFailureMessage
+            }
             guard let failure = state.writeFailure else { return nil }
             if let fragment = state.writeFailureFragment, !url.contains(fragment) { return nil }
             return failure
@@ -382,7 +400,10 @@ enum NexusFixtures {
                 return .http(status: 404, body: Data())
             }
             if path.hasSuffix("/v0/stream/posts") {
-                if param("source") == "post_replies" { return .http(status: 200, body: data(replyPosts)) }
+                if param("source") == "post_replies" {
+                    // Only the first post has replies; a new reply to another one comes back from Nexus never.
+                    return .http(status: 200, body: data(param("post_id") == nil || param("post_id") == "0035Q4D3H1SF0" ? replyPosts : []))
+                }
                 if param("source") == "bookmarks" {
                     let saved = timelinePosts.filter { ($0["details"] as? [String: Any])?["id"] as? String == "0035Q2WK2N3QG" || ($0["details"] as? [String: Any])?["kind"] as? String == "collection" }
                     return .http(status: 200, body: data(param("kind") == nil ? saved : saved.filter { ($0["details"] as? [String: Any])?["kind"] as? String == param("kind") }))

@@ -131,7 +131,8 @@ final class SignInJourneyUITests: XCTestCase {
     func testPostDetailShowsReplies() {
         let app = launch("restored")
         XCTAssertTrue(text(app, containing: "Hello from the fixture feed").waitForExistence(timeout: 15))
-        app.buttons["2 replies"].firstMatch.tap()
+        // The reply pill opens the reply composer now; the card itself opens the thread.
+        text(app, containing: "Hello from the fixture feed").tap()
         XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["First reply."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Second reply."].exists)
