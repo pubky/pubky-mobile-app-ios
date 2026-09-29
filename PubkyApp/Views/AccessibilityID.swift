@@ -79,4 +79,6 @@ enum AccessibilityID {
     static func profileTab(_ tab: ProfileTab) -> String { "profile.tab.\(tab.rawValue)" }
     static let profileRetryButton = "profile.retry"
     static let profileSignOutButton = "profile.signOut"
+    static let mentionSuggestions = "mentionSuggestions"
+    static func mentionSuggestion(_ index: Int) -> String { "mentionSuggestion.\(index)" }
 }
