@@ -105,16 +105,38 @@ struct PostStreamQuery: Equatable, Sendable {
 struct NexusEndpoints: Sendable {
     let configuration: AppConfiguration
 
-    private func nexus(_ path: String, query: [URLQueryItem] = []) -> URL {
+    /// `path` is fixed route text, split on `/`. `segment` is user-typed text appended as exactly
+    /// one path segment: a `/` inside it must not open another one, so it goes through
+    /// `encodePathSegment` instead of the route split.
+    private func nexus(_ path: String, segment: String? = nil, query: [URLQueryItem] = []) -> URL {
         var url = configuration.nexusURL
-        for segment in path.split(separator: "/") {
-            url.append(component: String(segment))
+        for part in path.split(separator: "/") {
+            url.append(component: String(part))
         }
-        guard !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+        guard segment != nil || !query.isEmpty, var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
             return url
         }
-        components.queryItems = query
+        if let segment {
+            components.percentEncodedPath += "/" + Self.encodePathSegment(segment)
+        }
+        if !query.isEmpty {
+            components.queryItems = query
+        }
         return components.url ?? url
+    }
+
+    /// Characters JavaScript's `encodeURIComponent` leaves alone. `CharacterSet.alphanumerics` is
+    /// Unicode-wide and would leave `é` unescaped, so the ASCII set is spelled out.
+    private static let pathSegmentAllowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+
+    /// Web `encodePathSegment` (`encodeURIComponent`): spaces, `/`, `+`, non-ASCII and emoji are
+    /// percent-encoded as UTF-8, so the request path is the same bytes the web app sends. A segment
+    /// made only of dots would otherwise be read as a path traversal by the HTTP stack.
+    static func encodePathSegment(_ segment: String) -> String {
+        if !segment.isEmpty, segment.allSatisfy({ $0 == "." }) {
+            return String(repeating: "%2E", count: segment.count)
+        }
+        return segment.addingPercentEncoding(withAllowedCharacters: pathSegmentAllowed) ?? ""
     }
 
     private func viewerQuery(_ viewerID: String?) -> [URLQueryItem] {
@@ -158,12 +180,18 @@ struct NexusEndpoints: Sendable {
 
     /// `v0/search/tags/by_prefix/{prefix}` → labels.
     func searchTags(prefix: String, limit: Int) -> URL {
-        nexus("v0/search/tags/by_prefix/\(prefix)", query: [URLQueryItem(name: "limit", value: String(limit))])
+        nexus("v0/search/tags/by_prefix", segment: prefix, query: [URLQueryItem(name: "limit", value: String(limit))])
     }
 
-    /// `v0/search/users/by_name/{prefix}` → user ids.
+    /// `v0/search/users/by_name/{prefix}` → user ids. Display names hold spaces and non-ASCII, so
+    /// the prefix is one percent-encoded path segment.
     func searchUsers(prefix: String, limit: Int) -> URL {
-        nexus("v0/search/users/by_name/\(prefix)", query: [URLQueryItem(name: "limit", value: String(limit))])
+        nexus("v0/search/users/by_name", segment: prefix, query: [URLQueryItem(name: "limit", value: String(limit))])
+    }
+
+    /// `v0/search/users/by_id/{prefix}` → user ids starting with `prefix` (web `searchApi.byUser`).
+    func searchUsers(byID prefix: String, limit: Int) -> URL {
+        nexus("v0/search/users/by_id", segment: prefix, query: [URLQueryItem(name: "limit", value: String(limit))])
     }
 
     /// `v0/search/users/by_tags?tags=a,b` → `{user_id, score}` hits, people tagged with those labels.

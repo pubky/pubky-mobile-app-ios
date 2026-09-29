@@ -116,6 +116,21 @@ struct NexusLiveContractTests {
         #expect(!byTags.isEmpty)
     }
 
+    /// Mention autocomplete: `by_id` matches a pubky prefix (any case), and prefixes with spaces or
+    /// a `/` reach the server as one path segment (a raw `/` is a 404).
+    @Test func mentionSearchesAnswer() async throws {
+        let prefix = String(Self.account.prefix(6))
+        let byID = try await repository.searchUserIDs(byID: prefix, limit: MentionRules.userLimit)
+        #expect(byID.contains(Self.account), "by_id/\(prefix) should find the account")
+        let upper = try await repository.searchUserIDs(byID: prefix.uppercased(), limit: MentionRules.userLimit)
+        #expect(upper.contains(Self.account), "by_id is case-insensitive")
+        let hydrated = try await repository.searchUsers(byID: prefix, viewer: Self.account)
+        #expect(hydrated.contains { $0.id == Self.account })
+
+        let named = try await repository.searchUsers(prefix: "a b/c é🚀", viewer: Self.account)
+        #expect(named.isEmpty, "an unmatched name with spaces, a slash and non-ASCII answers 200 with no ids")
+    }
+
     // MARK: Notifications
 
     @Test func notificationsDecodeAndUseKnownTypes() async throws {

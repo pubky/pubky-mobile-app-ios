@@ -273,8 +273,27 @@ struct NexusRepository: Sendable {
         try await client.get([String].self, from: endpoints.searchTags(prefix: prefix, limit: NexusPolicy.searchResultsPerSection))
     }
 
-    func searchUsers(prefix: String, viewer: String) async throws(NexusError) -> [NexusUserDetails] {
-        let ids = try await client.get([String].self, from: endpoints.searchUsers(prefix: prefix, limit: NexusPolicy.searchResultsPerSection))
+    /// Ids of users whose display name starts with `prefix`.
+    func searchUserIDs(prefix: String, limit: Int = NexusPolicy.searchResultsPerSection) async throws(NexusError) -> [String] {
+        try await client.get([String].self, from: endpoints.searchUsers(prefix: prefix, limit: limit))
+    }
+
+    /// Ids of users whose pubky starts with `prefix`.
+    func searchUserIDs(byID prefix: String, limit: Int = NexusPolicy.searchResultsPerSection) async throws(NexusError) -> [String] {
+        try await client.get([String].self, from: endpoints.searchUsers(byID: prefix, limit: limit))
+    }
+
+    func searchUsers(prefix: String, viewer: String, limit: Int = NexusPolicy.searchResultsPerSection) async throws(NexusError) -> [NexusUserDetails] {
+        try await userDetails(ordered: try await searchUserIDs(prefix: prefix, limit: limit), viewer: viewer)
+    }
+
+    func searchUsers(byID prefix: String, viewer: String, limit: Int = NexusPolicy.searchResultsPerSection) async throws(NexusError) -> [NexusUserDetails] {
+        try await userDetails(ordered: try await searchUserIDs(byID: prefix, limit: limit), viewer: viewer)
+    }
+
+    /// Details in the order of `ids`; ids Nexus has no profile for are dropped.
+    func userDetails(ordered ids: [String], viewer: String?) async throws(NexusError) -> [NexusUserDetails] {
+        guard !ids.isEmpty else { return [] }
         let found = try await fetchUserDetails(ids, viewer: viewer)
         return ids.compactMap { found[$0] }
     }

@@ -417,6 +417,10 @@ enum NexusFixtures {
             if path.contains("/v0/search/users/by_name/") {
                 return .http(status: 200, body: data([author]))
             }
+            if path.contains("/v0/search/users/by_id/") {
+                let prefix = path.split(separator: "/").last.map(String.init) ?? ""
+                return .http(status: 200, body: data([author, SDKFixtures.pubky].filter { $0.hasPrefix(prefix.lowercased()) }))
+            }
             if path.hasSuffix("/v0/search/users/by_tags") {
                 return .http(status: 200, body: data([["user_id": author, "score": 5]]))
             }
