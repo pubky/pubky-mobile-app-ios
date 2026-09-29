@@ -23,15 +23,23 @@ through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky
 
 **Writing (homeserver, through `pubky-app-specs` + `pubky-core-ffi`)**
 
+- Compose posts and replies: the Home "+" button, the reply pill on any post and the reply bar on a post's detail
+  open one composer sheet. Text up to 2000 characters (typing past it is allowed, Post is not), `@` mention
+  autocomplete that writes `pubky<id>` like the web, up to five tags plus the hashtags in the text, and the post
+  kind (short, link, video) inferred like the web. The homeserver has to accept the post before it shows up; a
+  failure keeps the text and Post retries the same object.
+- Your new post or reply appears at once in the feed, on your profile and in its thread while Nexus catches up,
+  with a "Post published" banner that opens it.
 - Follow / unfollow, tag / untag posts and profiles, mute / unmute.
 - Settings sync: `settings.json` and `mutes/` mirror the web's format and conflict rule, so preferences and mutes
   follow the account across devices.
 
-Every write is optimistic, rolled back with a notice if the homeserver refuses, and the affected Nexus caches are
-invalidated because Nexus indexes the homeserver with a lag.
+Follows, tags, mutes and settings are optimistic, rolled back with a notice if the homeserver refuses. Posts and
+replies are shown once the homeserver accepted them. Either way the affected Nexus caches are invalidated because
+Nexus indexes the homeserver with a lag.
 
-**Not yet**: composing posts, replies and reposts, bookmarks, editing the profile, creating feeds and collections,
-media upload, push notifications.
+**Not yet**: reposts and quotes, editing and deleting posts, attachments and media upload, articles, drafts that
+survive an app kill, bookmarks, editing the profile, creating feeds and collections, push notifications.
 
 ## Requirements
 
@@ -93,6 +101,8 @@ Debug builds accept `-uiFixture <signedOut|waiting|finishingPrevious|error|resto
 launch argument to select a scripted journey with fake SDK, Keychain and Nexus (`PubkyApp/Debug/`); release builds
 contain no fixture path. The XCUITests in `PubkyAppUITests` use these fixtures. `restored` is the everyday one: a
 signed-in account with a small feed, a profile, notifications, two custom feeds and working (fake) writes.
+`-uiFailPostWrites <n>` makes the first n post or reply writes fail with a 503 before writes succeed again, for
+retry journeys.
 
 ## Layout
 
@@ -111,6 +121,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Session/                  SessionStore, KeychainSessionStore, InMemorySessionStore
   Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds
   Social/                   SocialWriteService: specs object -> PUT/DELETE with the Keychain session
+  Compose/                  Composer sheet and model, mentions, post write flow, overlay of just-published posts
   Settings/                 LocalPreferences (web SettingsState shape), homeserver sync of settings.json and mutes
   Profile/                  ProfileService (Nexus details + avatar URL for the signed-in user)
   Model/                    Observable models: session state machine, feeds, profile tabs, hot, search,

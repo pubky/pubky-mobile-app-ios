@@ -160,6 +160,41 @@ The framework's module is named after the framework (`ffi_module_name = "PubkyAp
 lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the published `pubky-app-specs` crate
 (no code is copied), so following a specs release is a version bump plus `bootstrap.sh`.
 
+### Composing
+
+`PostWriteService` (`PubkyApp/Compose/`) is the post flow over `SocialWriteService`:
+
+1. `prepare` builds the object with specs `createPost`: the trimmed text, the kind inferred like the web
+   (`ComposeRules.inferKind`: a video URL is `video`, any other link `link`, else `short`) and the parent URI for a
+   reply. Ids are timestamps, so this happens once per attempt.
+2. `publish` PUTs the JSON at its URL. A failure keeps the `PreparedPost` and tapping Post again re-sends the same
+   object (same id, same JSON), so a PUT that landed but whose response was lost is overwritten, not duplicated.
+   Any edit to the text or the tags drops it and the next attempt prepares a new one.
+3. Only once the post is accepted, one tag PUT per label: the explicit composer tags first, then the hashtags in the
+   text, deduplicated case-insensitively and capped at 5 together. A tag that fails does not fail the post; the
+   banner says "Posted, but some tags couldn't be added."
+
+Hashtags come from `PostContentParser.hashtagLabels(in:)`, the renderer's own tokenizer, so every tag written has a
+visible hashtag behind it and the other way round. Hashtags in inline code are not tags (the parser used to link
+them; the web does not). Length is counted as specs counts it, Unicode scalars of the trimmed text (2000 at most),
+not `String.count`. Typing past the limit is allowed; Post is disabled.
+
+`ComposerModel` is one composer's state machine (`editing` → `publishing` → `failed` or `published`) and
+`ComposerView` renders it as the sheet `MainView` presents from the `\.compose` environment action (entry points
+hand it a `ComposeContext`: a new post or a reply to a `TimelinePost`). Mentions follow the web's
+`useMentionAutocomplete`: `MentionRules` finds the `@name` or `pubky<id>` pattern ending at the UTF-16 caret,
+`MentionSearchModel` debounces 250 ms, searches `by_name` / `by_id`, hydrates through the users batch and drops stale
+responses, and a selection writes `pubky<id> ` into the text (the renderer turns it into `@name` afterwards).
+
+**Local overlay.** Nexus indexes the homeserver seconds to minutes late, so `LocalPostsModel` (one per session, in
+the environment) keeps what the viewer published as synthesized `TimelinePost`s. Views merge it in: root posts on top
+of any recent-first feed that admits them (`rootPosts(for:excluding:)`), replies after the loaded ones in the thread,
+`displayedReplyCount` on cards (the larger of Nexus's count and the parent's count when the reply was recorded plus
+the local replies, so a reply Nexus already counted is not counted twice). Views call `reconcile(with:)` when their
+loaded list changes (never from `body`); an entry is forgotten once a loaded list has its id or after 15 minutes.
+Recording drops the affected cache entries. A post detail opened for a post that only exists locally is seeded with
+the local copy: a failed refetch keeps it and a failed replies fetch shows "No replies yet."
+
 ## Later upgrade path
 
 When pubky-core-ffi gains `try_poll_cookie_auth_once` / `cancel_cookie_auth_flow`, only `LivePubkySDKClient`
