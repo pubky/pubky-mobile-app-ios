@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// In-app destinations produced by post text, carried as URLs so `Text` can make them tappable.
 enum PostLink: Equatable, Sendable {
@@ -64,6 +65,9 @@ enum PostContentParser {
     /// `pk:` or `pubky` followed by exactly 52 z-base32 characters (web `PUBKY_IDENTIFIER_WITH_PREFIX_SOURCE`).
     static let mentionPattern = try! NSRegularExpression(pattern: "(^|\\s)((?:pk:|pubky)[a-z0-9]{52})", options: [])
     private static let markdownLinkPattern = try! NSRegularExpression(pattern: "\\[([^\\]]*)\\]\\(([^()\\s]*(?:\\([^()]*\\)[^()\\s]*)*)\\)", options: [])
+    /// `example.com`, `https://example.com/a`, `www.example.com:8080`: one token, no spaces, ending in a
+    /// letters-only TLD (so `v2.0` and `e.g.` are not addresses). Group 1 is the host.
+    private static let addressPattern = try! NSRegularExpression(pattern: "^(?:[a-z][a-z0-9+.-]*://)?(?:[^/?#@\\s]*@)?((?:[\\p{L}\\p{N}-]+\\.)+\\p{L}{2,})(?::\\d+)?(?:[/?#]\\S*)?$", options: [.caseInsensitive])
     private static let detector = try! NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
 
     static func attributedString(for content: String, resolver: InAppLinkResolver = .production) -> AttributedString {
@@ -111,12 +115,15 @@ enum PostContentParser {
                     guard let target else {
                         // Nothing hidden: the text as written, then where it pointed.
                         result.append(Self.unlinked(slice))
-                        result.append(AttributedString(" (\(link.absoluteString))"))
+                        result.append(Self.annotation(link.absoluteString))
                         continue
                     }
                     var routed = slice
                     routed.link = target.url
                     result.append(routed)
+                    if case .external = target, let host = Self.disguisedHost(text: text, destination: link) {
+                        result.append(Self.annotation(host))
+                    }
                 } else {
                     result.append(target == nil ? Self.unlinked(slice) : slice)
                 }
@@ -153,6 +160,41 @@ enum PostContentParser {
     private static func isBareURLText(_ text: String, for link: URL) -> Bool {
         let url = link.absoluteString
         return text == url || url == "http://" + text || url == "https://" + text || url == text + "/"
+    }
+
+    /// The real host to spell out after link text that reads like a different address, so a familiar
+    /// label cannot hide where the link goes: `[paypal.com](https://evil.example)` shows `evil.example`.
+    /// `nil` when the text is not an address (`docs`, `read more`) or names the destination's own host.
+    static func disguisedHost(text: String, destination: URL) -> String? {
+        guard let destinationHost = destination.host, !destinationHost.isEmpty,
+              let shownHost = addressHost(in: text),
+              canonicalHost(shownHost) != canonicalHost(destinationHost)
+        else { return nil }
+        return compactLabel(for: destination)
+    }
+
+    /// The host of link text that is itself a URL or a bare domain (`example.com`, `https://example.com/a`).
+    private static func addressHost(in text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf16.count <= 300,
+              let match = addressPattern.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+              let range = Range(match.range(at: 1), in: trimmed)
+        else { return nil }
+        return String(trimmed[range]).lowercased()
+    }
+
+    private static func canonicalHost(_ host: String) -> String {
+        var host = host.lowercased()
+        if host.hasSuffix(".") { host.removeLast() }
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        return host
+    }
+
+    /// Text shown after a link (or in place of one) that says where it really points: muted, never tappable.
+    private static func annotation(_ text: String) -> AttributedString {
+        var note = AttributedString(" (\(text))")
+        note.foregroundColor = Color.baseMutedForeground
+        return note
     }
 
     /// Where a link found in author-written text may lead: a Pubky screen, the web, or nowhere.

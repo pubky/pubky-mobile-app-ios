@@ -162,3 +162,69 @@ struct ExternalLinkPolicyTests {
         #expect(ExternalLinkPolicy.decision(for: try #require(URL(string: "https:///path")), showConfirm: true) == .discard)
     }
 }
+
+/// An article link whose text reads like one address but goes to another shows where it really goes.
+struct DisguisedLinkTests {
+    private func url(_ text: String) -> URL { URL(string: text)! }
+
+    private func paragraph(_ markdown: String) -> AttributedString? {
+        let blocks = MarkdownBlockParser.blocks(from: markdown)
+        guard blocks.count == 1, case .paragraph(let text) = blocks[0] else {
+            Issue.record("expected one paragraph, got \(blocks.map(\.id))")
+            return nil
+        }
+        return text
+    }
+
+    @Test func domainTextThatDiffersFromTheDestinationShowsTheRealHost() throws {
+        let text = try #require(paragraph("Log in at [paypal.com](https://evil.example/login) now"))
+        #expect(String(text.characters) == "Log in at paypal.com (evil.example) now")
+        let links = text.runs.compactMap(\.link)
+        #expect(links == [url("https://evil.example/login")], "the label stays the link; the note is not tappable")
+    }
+
+    @Test func urlTextThatDiffersFromTheDestinationShowsTheRealHost() throws {
+        let text = try #require(paragraph("[https://paypal.com/login](https://paypal.com.evil.example/login)"))
+        #expect(String(text.characters) == "https://paypal.com/login (paypal.com.evil.example)")
+    }
+
+    @Test func theRealHostIsShownWithoutWWW() throws {
+        let text = try #require(paragraph("[paypal.com/login](https://www.evil.example/login)"))
+        #expect(String(text.characters) == "paypal.com/login (evil.example)")
+    }
+
+    @Test(arguments: [
+        "[paypal.com](https://www.paypal.com/login)",
+        "[www.paypal.com/login](https://paypal.com/x)",
+        "[PayPal.com](https://paypal.com)",
+        "[https://paypal.com/login](https://paypal.com/login?next=1)",
+        "[Read more](https://evil.example)",
+        "[the docs at paypal.com](https://evil.example)",
+        "[v2.0 notes](https://example.com)",
+        "[e.g.](https://example.com)",
+    ])
+    func honestOrNonAddressTextIsLeftAlone(_ markdown: String) throws {
+        let text = try #require(paragraph(markdown))
+        #expect(!String(text.characters).contains(" ("), "no note after \(markdown)")
+        #expect(text.runs.compactMap(\.link).count == 1)
+    }
+
+    @Test func inAppLinksAreNotAnnotated() throws {
+        let pubky = SDKFixtures.pubky
+        let text = try #require(paragraph("[github.com](https://pubky.app/profile/\(pubky))"))
+        #expect(String(text.characters) == "github.com")
+        #expect(text.runs.compactMap(\.link).compactMap { PostLink(url: $0) } == [.profile(pubky: pubky)])
+    }
+
+    @Test func disguisedHostRule() {
+        #expect(PostContentParser.disguisedHost(text: "paypal.com", destination: url("https://evil.example")) == "evil.example")
+        #expect(PostContentParser.disguisedHost(text: " paypal.com ", destination: url("https://evil.example")) == "evil.example")
+        #expect(PostContentParser.disguisedHost(text: "http://paypal.com:8080/x?y#z", destination: url("https://evil.example")) == "evil.example")
+        #expect(PostContentParser.disguisedHost(text: "paypal.com", destination: url("https://sub.paypal.com")) == "sub.paypal.com", "a different host, even a subdomain, is spelled out")
+        #expect(PostContentParser.disguisedHost(text: "paypal.com", destination: url("https://paypal.com/")) == nil)
+        #expect(PostContentParser.disguisedHost(text: "paypal.com", destination: url("https://WWW.PayPal.com.")) == nil)
+        #expect(PostContentParser.disguisedHost(text: "pay pal.com", destination: url("https://evil.example")) == nil)
+        #expect(PostContentParser.disguisedHost(text: "1.2.3", destination: url("https://evil.example")) == nil)
+        #expect(PostContentParser.disguisedHost(text: "paypal.com", destination: url("tel:123")) == nil)
+    }
+}
