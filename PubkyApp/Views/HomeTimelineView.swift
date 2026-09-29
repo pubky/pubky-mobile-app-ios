@@ -203,6 +203,7 @@ struct PostListView: View {
 
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
 
     /// Posts by muted authors are hidden on this device (web `muted`).
     private var visiblePosts: [TimelinePost] {
@@ -210,8 +211,15 @@ struct PostListView: View {
         return model.posts.filter { !muted.contains($0.details.author) }
     }
 
+    /// What the viewer published this session that this list would show but Nexus has not returned yet.
+    private var localPostsOnTop: [TimelinePost] {
+        localPosts?.rootPosts(for: model.filter, excluding: model.posts) ?? []
+    }
+
     var body: some View {
         content
+            // Forget the local copies Nexus now returns (here, not in `body`: it changes observable state).
+            .onChange(of: model.posts, initial: true) { _, posts in localPosts?.reconcile(with: posts) }
             // When the newest page ends on a hidden (muted) post, the row-driven trigger never fires:
             // keep fetching until a visible post lands at the tail or the stream ends.
             .task(id: model.posts.count) {
@@ -244,7 +252,8 @@ struct PostListView: View {
             }
 
         case .loaded:
-            if visiblePosts.isEmpty {
+            let displayed = localPostsOnTop + visiblePosts
+            if displayed.isEmpty {
                 VStack(spacing: Spacing.s3) {
                     Spacer()
                     if model.posts.isEmpty || model.reachedEnd {
@@ -274,7 +283,7 @@ struct PostListView: View {
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     }
-                    ForEach(visiblePosts) { post in
+                    ForEach(displayed) { post in
                         PostCardView(post: post, endpoints: endpoints)
                             .contentShape(Rectangle())
                             .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }

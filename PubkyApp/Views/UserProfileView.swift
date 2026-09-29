@@ -160,6 +160,7 @@ private struct ProfileOverviewView: View {
 
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(\.openURL) private var openURL
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
 
     var body: some View {
         ScrollView {
@@ -198,6 +199,8 @@ private struct ProfileOverviewView: View {
         }
         .refreshable { await model.user.retry(); await model.feed(for: .posts).refresh() }
         .task { await model.feed(for: .posts).onAppear() }
+        // Forget the local copies Nexus now returns (here, not in `body`: it changes observable state).
+        .onChange(of: model.feed(for: .posts).posts, initial: true) { _, posts in localPosts?.reconcile(with: posts) }
     }
 
     /// Figma "Pubky / Sidebar / Sections" (Tagged as): the profile's tags, tappable to add or remove
@@ -271,13 +274,15 @@ private struct ProfileOverviewView: View {
                     .font(PubkyFont.caption)
                     .foregroundStyle(Color.baseMutedForeground)
             case .loaded:
-                if feed.posts.isEmpty {
+                // The viewer's own profile also shows what they published that Nexus has not returned yet.
+                let posts = (model.isOwnProfile ? localPosts?.ownRootPosts(excluding: feed.posts) ?? [] : []) + feed.posts
+                if posts.isEmpty {
                     Text(model.isOwnProfile ? "Your posts will show up here." : "This account hasn't posted anything yet.")
                         .font(PubkyFont.body)
                         .foregroundStyle(Color.baseMutedForeground)
                 } else {
                     LazyVStack(spacing: Spacing.s3) {
-                        ForEach(feed.posts) { post in
+                        ForEach(posts) { post in
                             PostCardView(post: post, endpoints: endpoints)
                                 .contentShape(Rectangle())
                                 .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
