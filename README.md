@@ -30,15 +30,23 @@ through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky
   failure keeps the text and Post retries the same object.
 - Your new post or reply appears at once in the feed, on your profile and in its thread while Nexus catches up,
   with a "Post published" banner that opens it.
+- The "More" menu of a post: copy its link, copy its text (not for articles and collections, whose content is
+  JSON) and, on your own posts, delete. Deleting asks first and is optimistic: the post is gone at once (or turns
+  into a "deleted by its author" placeholder when replies, reposts or tags still point at it, as Nexus keeps it),
+  the parent's reply count drops, and a refused delete is undone with a notice.
 - Follow / unfollow, tag / untag posts and profiles, mute / unmute.
 - Settings sync: `settings.json` and `mutes/` mirror the web's format and conflict rule, so preferences and mutes
   follow the account across devices.
 
-Follows, tags, mutes and settings are optimistic, rolled back with a notice if the homeserver refuses. Posts and
+Follows, tags, mutes, settings and deletes are optimistic, rolled back with a notice if the homeserver refuses. Posts and
 replies are shown once the homeserver accepted them. Either way the affected Nexus caches are invalidated because
 Nexus indexes the homeserver with a lag.
 
-**Not yet**: reposts and quotes, editing and deleting posts, attachments and media upload, articles, drafts that
+Deleted posts that Nexus keeps show the placeholder on cards, in the detail and in repost previews. Post cards are
+buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
+menu on them stay separate controls.
+
+**Not yet**: reposts and quotes, editing posts, deleting collections and the files of a deleted post, attachments and media upload, articles, drafts that
 survive an app kill, bookmarks, editing the profile, creating feeds and collections, push notifications.
 
 ## Requirements
@@ -101,8 +109,9 @@ Debug builds accept `-uiFixture <signedOut|waiting|finishingPrevious|error|resto
 launch argument to select a scripted journey with fake SDK, Keychain and Nexus (`PubkyApp/Debug/`); release builds
 contain no fixture path. The XCUITests in `PubkyAppUITests` use these fixtures. `restored` is the everyday one: a
 signed-in account with a small feed, a profile, notifications, two custom feeds and working (fake) writes.
-`-uiFailPostWrites <n>` makes the first n post or reply writes fail with a 503 before writes succeed again, for
-retry journeys.
+`-uiFailPostWrites <n>` makes the first n post or reply writes fail (deletes included) with a 503 before writes
+succeed again, for retry journeys. `-uiDeletionFixtures` adds the posts the deleting journeys need to the feed: two
+of the account's own, a tombstone with a reply under it, and a repost of that tombstone.
 
 ## Layout
 
@@ -125,7 +134,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Settings/                 LocalPreferences (web SettingsState shape), homeserver sync of settings.json and mutes
   Profile/                  ProfileService (Nexus details + avatar URL for the signed-in user)
   Model/                    Observable models: session state machine, feeds, profile tabs, hot, search,
-                            notifications, follows, tags, custom feeds
+                            notifications, follows, tags, custom feeds, deleted posts
   DesignSystem/             Figma tokens: fonts, spacing, button styles, tag colours (web hash)
   Views/                    SwiftUI screens; Components/ holds cards, chips, editors, drawers
   Resources/                Asset catalogue (base/* colours, Lucide icons, logo), Inter Tight fonts

@@ -222,6 +222,44 @@ loaded list changes (never from `body`); an entry is forgotten once a loaded lis
 Recording drops the affected cache entries. A post detail opened for a post that only exists locally is seeded with
 the local copy: a failed refetch keeps it and a failed replies fetch shows "No replies yet."
 
+### Deleting
+
+`SocialWriteService.deletePost(id:)` is one `DELETE pubky://<viewer>/pub/pubky.app/posts/<id>`, sent whatever the post
+is linked to, like the web's `PostApplication.commitDelete`: Nexus decides whether the post is dropped or kept with the
+content `[DELETED]` because replies, reposts or tags point at it (`isPostLinked`). `DeletedPostsModel` (one per session,
+in the environment) is the optimistic layer over that, in the shape of `FollowModel` and `LocalPostsModel`:
+
+- **Prediction.** From the counts the viewer saw: linked posts become a `tombstone` entry (cards show the placeholder),
+  the rest a `removed` entry (lists drop it). The overlay is in place before the request starts and is rolled back, with
+  the write-error banner, when it fails. Views only ask: `visible(_:)` filters a list, `isDeleted(_:)` says whether a card
+  is a tombstone, `replyCount(_:ofPost:)` takes a deleted reply off the parent's count (a tombstoned reply stays in the
+  thread and the count). Models call `reconcile(with:)` from `onChange`, never from `body`.
+- **Lifetime.** An entry stops applying when a loaded list returns the post as a tombstone (Nexus caught up, whatever
+  was predicted) or after 15 minutes, checked when read. A `removed` entry cannot be observed in a list, so it only
+  expires; a reply count can read one low between Nexus processing the delete and that expiry.
+- **Local copies.** A just-published post that gets deleted is `markDeleted` in `LocalPostsModel`: no longer listed or
+  merged into feeds, but kept as the baseline of `displayedReplyCount` so the parent's count stays right whether or not
+  Nexus had indexed the reply yet.
+- **Caches.** After the homeserver accepts the delete, the post's and its replies' entries, its parent's `post` and
+  `replies` for a reply, and every timeline that could list it (`LocalPostsModel.listingKeys`, popularity feeds
+  included) are dropped.
+- **UI.** The "More" pill is a `Menu` (`PostMenuButton`; `PostMenuActions` holds the rules: copy link, copy text unless
+  the post is an article or collection, delete for the viewer's own non-collection posts). Delete asks through a
+  `confirmationDialog`; iOS 26 shows it as a popover that leaves out cancel-role buttons, so Cancel is a plain button
+  there. `MainView` pops the detail of a post that was just deleted, plays the success haptic and announces "Post
+  deleted" to VoiceOver when the homeserver accepts.
+- **Left alone.** Attachment files (the web deletes them only "unless shared" by another file, which iOS cannot check
+  yet), tags on the post, collections (their cover file is deleted on the web) and search results, which do not go
+  through the overlay.
+
+### Cards as buttons
+
+A post card is a `Button` (`CardOpenButton`) laid behind its content, so VoiceOver, Switch Control and Full Keyboard
+Access see "button" semantics and an activation that opens the post; the author, links, hashtags, tag chips, pills and
+the menu are siblings above it, never nested inside it. A tap gesture on the whole card (`opensAsCard`) backs it up for
+touches on selectable text, which would otherwise never reach the button behind. The same applies to collection cards
+and to the repost preview (which opens the original).
+
 ## Later upgrade path
 
 When pubky-core-ffi gains `try_poll_cookie_auth_once` / `cancel_cookie_auth_flow`, only `LivePubkySDKClient`
