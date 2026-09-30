@@ -128,43 +128,7 @@ struct PostCardView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: Spacing.s2) {
-            Button {
-                linkHandler.open(.profile(pubky: post.details.author))
-            } label: {
-                HStack(spacing: Spacing.s2) {
-                    AvatarView(url: avatarURL, name: post.author?.name, size: 40)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(displayName)
-                            .font(.custom(PubkyFont.Family.bold, size: 16, relativeTo: .body))
-                            .foregroundStyle(Color.baseForeground)
-                            .lineLimit(1)
-                            .accessibilityIdentifier(AccessibilityID.postAuthor)
-                        Text(post.details.author.shortPubky.uppercased())
-                            .font(PubkyFont.label)
-                            .tracking(1.2)
-                            .foregroundStyle(Color.baseMutedForeground)
-                            .lineLimit(1)
-                    }
-                }
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Open profile of \(displayName)")
-
-            Spacer(minLength: Spacing.s2)
-
-            if !isExpanded {
-                HStack(spacing: Spacing.s1) {
-                    Image(.iconClock).resizable().frame(width: 16, height: 16)
-                    Text(RelativeTime.string(fromMilliseconds: post.details.indexedAt))
-                        .font(PubkyFont.label)
-                        .tracking(1.2)
-                }
-                .foregroundStyle(Color.baseMutedForeground)
-                // Said by the open button ("Post by …, <time>").
-                .accessibilityHidden(true)
-            }
-        }
+        PostCardHeader(authorID: post.details.author, displayName: displayName, avatarName: post.author?.name, avatarURL: avatarURL, timestamp: isExpanded ? nil : post.details.indexedAt)
     }
 
     // MARK: Interact row
@@ -202,7 +166,80 @@ struct PostCardView: View {
     }
 }
 
-/// Left-aligned wrapping row, for tag chips (Figma `flex-wrap`).
+/// The author row of a card: avatar, name, short pubky and, in the feed, how long ago. At the accessibility text
+/// sizes the row reflows (the time goes under the author and the name may wrap) instead of truncating the name to
+/// "Fix…" and breaking the date over two lines beside it.
+private struct PostCardHeader: View {
+    let authorID: String
+    let displayName: String
+    let avatarName: String?
+    let avatarURL: URL?
+    /// `nil` in the detail, which shows the absolute time under the post.
+    let timestamp: NexusTimestamp?
+
+    @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var reflows: Bool { dynamicTypeSize.isAccessibilitySize }
+
+    var body: some View {
+        if reflows {
+            VStack(alignment: .leading, spacing: Spacing.s2) {
+                author
+                if let timestamp { time(timestamp) }
+            }
+        } else {
+            HStack(alignment: .top, spacing: Spacing.s2) {
+                author
+                Spacer(minLength: Spacing.s2)
+                if let timestamp { time(timestamp) }
+            }
+        }
+    }
+
+    private var author: some View {
+        Button {
+            linkHandler.open(.profile(pubky: authorID))
+        } label: {
+            HStack(spacing: Spacing.s2) {
+                AvatarView(url: avatarURL, name: avatarName, size: 40)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(displayName)
+                        .font(.custom(PubkyFont.Family.bold, size: 16, relativeTo: .body))
+                        .foregroundStyle(Color.baseForeground)
+                        .lineLimit(reflows ? nil : 1)
+                        .multilineTextAlignment(.leading)
+                        .accessibilityIdentifier(AccessibilityID.postAuthor)
+                    Text(authorID.shortPubky.uppercased())
+                        .font(PubkyFont.label)
+                        .tracking(1.2)
+                        .foregroundStyle(Color.baseMutedForeground)
+                        .lineLimit(reflows ? nil : 1)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Open profile of \(displayName)")
+    }
+
+    private func time(_ timestamp: NexusTimestamp) -> some View {
+        HStack(spacing: Spacing.s1) {
+            Image(.iconClock).resizable().frame(width: 16, height: 16)
+            Text(RelativeTime.string(fromMilliseconds: timestamp))
+                .font(PubkyFont.label)
+                .tracking(1.2)
+                .lineLimit(reflows ? nil : 1)
+        }
+        // Beside the author it keeps its width (the name gives way), under it there is room to wrap.
+        .fixedSize(horizontal: !reflows, vertical: false)
+        .foregroundStyle(Color.baseMutedForeground)
+        // Said by the open button ("Post by …, <time>").
+        .accessibilityHidden(true)
+    }
+}
+
+/// Left-aligned wrapping row, for tag chips (Figma `flex-wrap`). A chip that is wider than the row on its own is
+/// given the row's width to fit in (its label truncates or wraps), instead of overflowing the card.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 
@@ -210,7 +247,7 @@ struct FlowLayout: Layout {
         let width = proposal.width ?? .infinity
         var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = Self.fittedSize(of: subview, maxWidth: width)
             if x > 0, x + size.width > width {
                 x = 0
                 y += rowHeight + spacing
@@ -225,7 +262,7 @@ struct FlowLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX, y = bounds.minY, rowHeight: CGFloat = 0
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
+            let size = Self.fittedSize(of: subview, maxWidth: bounds.width)
             if x > bounds.minX, x + size.width > bounds.maxX {
                 x = bounds.minX
                 y += rowHeight + spacing
@@ -235,6 +272,14 @@ struct FlowLayout: Layout {
             x += size.width + spacing
             rowHeight = max(rowHeight, size.height)
         }
+    }
+
+    /// The subview's ideal size, or, when that is wider than the row, its size when proposed the row's width.
+    private static func fittedSize(of subview: LayoutSubview, maxWidth: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        guard maxWidth.isFinite, ideal.width > maxWidth else { return ideal }
+        let fitted = subview.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+        return CGSize(width: min(fitted.width, maxWidth), height: fitted.height)
     }
 }
 
@@ -246,7 +291,11 @@ struct RepostPreviewCard: View {
     let endpoints: NexusEndpoints
 
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
+
+    /// At the accessibility sizes the author lines wrap and stack instead of truncating to "Sat…".
+    private var reflows: Bool { dynamicTypeSize.isAccessibilitySize }
 
     var body: some View {
         Group {
@@ -262,18 +311,23 @@ struct RepostPreviewCard: View {
                             Text(post.author?.name.isEmpty == false ? post.author!.name : post.details.author.shortPubky.uppercased())
                                 .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
                                 .foregroundStyle(Color.baseForeground)
-                                .lineLimit(1)
-                            HStack(spacing: Spacing.s2) {
-                                Text(post.details.author.shortPubky.uppercased())
-                                HStack(spacing: Spacing.s1) {
-                                    Image(.iconClock).resizable().frame(width: 12, height: 12)
-                                    Text(RelativeTime.string(fromMilliseconds: post.details.indexedAt))
+                                .lineLimit(reflows ? nil : 1)
+                            let handle = Text(post.details.author.shortPubky.uppercased())
+                            let age = HStack(spacing: Spacing.s1) {
+                                Image(.iconClock).resizable().frame(width: 12, height: 12)
+                                Text(RelativeTime.string(fromMilliseconds: post.details.indexedAt))
+                            }
+                            Group {
+                                if reflows {
+                                    VStack(alignment: .leading, spacing: 0) { handle; age }
+                                } else {
+                                    HStack(spacing: Spacing.s2) { handle; age }
                                 }
                             }
                             .font(PubkyFont.label)
                             .tracking(1.2)
                             .foregroundStyle(Color.baseMutedForeground)
-                            .lineLimit(1)
+                            .lineLimit(reflows ? nil : 1)
                         }
                         Spacer(minLength: 0)
                     }
