@@ -27,8 +27,10 @@ final class HomeTimelineModel {
     private(set) var isRefreshing = false
     private(set) var isLoadingMore = false
     private(set) var reachedEnd = false
-    /// Set when a refresh or page load fails while posts remain visible.
+    /// Set when a refresh fails while posts remain visible.
     private(set) var lastError: NexusError?
+    /// Set when a page failed; the list stays pageable, and the next row that asks (or the retry row) tries again.
+    private(set) var pagingError: NexusError?
 
     private let repository: NexusRepository
     private let viewer: String
@@ -152,11 +154,13 @@ final class HomeTimelineModel {
         consumed = newPosts.count
         generation += 1
         isLoadingMore = false
+        pagingError = nil
     }
 
     private func loadNextPage() async {
         guard !isLoadingMore, !reachedEnd, case .loaded = phase, !posts.isEmpty else { return }
         isLoadingMore = true
+        pagingError = nil
         let requested = generation
         // Only the load that still owns the flag may clear it: after a refresh replaced the list, a newer
         // page load may be running and must not be marked finished by the stale one.
@@ -175,11 +179,12 @@ final class HomeTimelineModel {
             // is not, and a failed request is not: the next row that asks tries again.
             if older.count < NexusPolicy.postsPerPage { reachedEnd = true }
             lastError = nil
+            pagingError = nil
         } catch {
             // A row scrolling away cancels its task and the request with it: nothing failed, and the row
             // asks again when it returns. Nor is a failure of a page nobody is waiting for worth showing.
             guard requested == generation, self.filter == filter, error != .cancelled, !Task.isCancelled else { return }
-            lastError = error
+            pagingError = error
         }
     }
 }
