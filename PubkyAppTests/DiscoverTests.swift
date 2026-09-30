@@ -114,6 +114,41 @@ struct HotAndSearchModelTests {
         #expect(latestItems.contains(URLQueryItem(name: "timeframe", value: "today")))
     }
 
+    /// Hot tags and influencers answer with a label / a name that says which timeframe asked.
+    private static func hotNexus() -> FakeHTTPClient {
+        FakeHTTPClient { request in
+            guard let url = request.url else { return .http(status: 404, body: Data()) }
+            let timeframe = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "timeframe" }?.value ?? ""
+            if url.path.hasSuffix("/v0/tags/hot") {
+                return .http(status: 200, body: NexusFixtures.data([["label": "tag-\(timeframe)", "taggers_id": [], "tagged_count": 1, "taggers_count": 1]]))
+            }
+            if url.path.hasSuffix("/v0/stream/users"), url.query?.contains("influencers") == true {
+                return .http(status: 200, body: NexusFixtures.data([NexusFixtures.userJSON(id: NexusFixtures.author, name: "user-\(timeframe)")]))
+            }
+            return NexusFixtures.responder()(request)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func hotResultsForAFilterTheUserLeftDoNotOverwriteTheNewOnes() async {
+        let http = Self.hotNexus()
+        let model = HotModel(repository: makeRepository(http), viewer: SDKFixtures.pubky)
+        // The default filter's tags and users are still out when the user picks "Today".
+        http.hold { $0.url?.query?.contains("timeframe=this_month") == true }
+        let first = Task { await model.onAppear() }
+        await http.waitUntilHeld(2)
+
+        await model.apply(filter: HotFilter(reach: .all, timeframe: .today))
+        #expect(model.tags.map(\.label) == ["tag-today"])
+        #expect(model.users.map(\.details.name) == ["user-today"])
+
+        http.releaseHeld()
+        await first.value
+        #expect(model.tags.map(\.label) == ["tag-today"], "the answer for the filter that was left is dropped")
+        #expect(model.users.map(\.details.name) == ["user-today"])
+        #expect(model.tagsPhase == .loaded && model.usersPhase == .loaded)
+        #expect(model.filter.timeframe == .today)
+    }
+
     @Test func searchGroupsTagsPeopleAndPostsAndRemembersQueries() async {
         let http = FakeHTTPClient(NexusFixtures.responder())
         let suite = "SearchTests.\(UUID().uuidString)"

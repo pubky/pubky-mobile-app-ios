@@ -67,9 +67,14 @@ final class HotModel {
         _ = await (tagsLoad, usersLoad, postsLoad)
     }
 
+    /// `loadTags` and `loadUsers` answer for the filter they started with: the user may have picked another while
+    /// a request was out ("All time" landing after "Today"), and its answer must not replace the newer one.
     private func loadTags(force: Bool) async {
+        let filter = filter
         if !force {
-            switch await repository.cachedHotTags(filter, viewer: viewer) {
+            let cached = await repository.cachedHotTags(filter, viewer: viewer)
+            guard filter == self.filter else { return }
+            switch cached {
             case .fresh(let cached):
                 tags = cached
                 tagsPhase = .loaded
@@ -83,10 +88,13 @@ final class HotModel {
             }
         }
         do {
-            tags = try await repository.fetchHotTags(filter, viewer: viewer)
+            let fetched = try await repository.fetchHotTags(filter, viewer: viewer)
+            guard filter == self.filter else { return }
+            tags = fetched
             tagsPhase = .loaded
             await loadTaggers()
         } catch {
+            guard filter == self.filter else { return }
             if tags.isEmpty { tagsPhase = .failed(error) }
         }
     }
@@ -98,8 +106,11 @@ final class HotModel {
     }
 
     private func loadUsers(force: Bool) async {
+        let filter = filter
         if !force {
-            switch await repository.cachedHotUsers(filter, viewer: viewer) {
+            let cached = await repository.cachedHotUsers(filter, viewer: viewer)
+            guard filter == self.filter else { return }
+            switch cached {
             case .fresh(let cached):
                 users = cached
                 usersPhase = .loaded
@@ -112,9 +123,12 @@ final class HotModel {
             }
         }
         do {
-            users = try await repository.fetchHotUsers(filter, viewer: viewer)
+            let fetched = try await repository.fetchHotUsers(filter, viewer: viewer)
+            guard filter == self.filter else { return }
+            users = fetched
             usersPhase = .loaded
         } catch {
+            guard filter == self.filter else { return }
             if users.isEmpty { usersPhase = .failed(error) }
         }
     }
