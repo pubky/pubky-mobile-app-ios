@@ -149,7 +149,7 @@ struct PostCardView: View {
                 }
                 PostActionPill(icon: .iconRepeat, count: post.post.counts.reposts, accessibilityLabel: "\(post.post.counts.reposts) reposts")
                 PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
-                PostActionPill(icon: .iconEllipsis, accessibilityLabel: "More")
+                PostMenuButton(post: post, endpoints: endpoints)
             }
         }
     }

@@ -104,4 +104,7 @@ enum AccessibilityID {
     static func composerDerivedTag(_ label: String) -> String { "composer.derivedTag.\(label)" }
     static let publishNotice = "publish.notice"
     static let publishNoticeView = "publish.notice.view"
+
+    // Post menu and deleting.
+    static let postMenu = "post.menu"
 }
