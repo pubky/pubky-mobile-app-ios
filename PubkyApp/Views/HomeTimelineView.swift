@@ -14,7 +14,6 @@ struct HomeTimelineView: View {
 
     @State private var showsFilters = false
     @State private var showsDiscovery = false
-    @State private var draftFilter: FeedFilter = .default
 
     var body: some View {
         VStack(spacing: 0) {
@@ -23,7 +22,7 @@ struct HomeTimelineView: View {
                 .padding(.top, Spacing.s6)
                 .padding(.bottom, Spacing.s6)
 
-            FeedTabsBar(drawerFilter: draftFilter, feeds: feeds.feeds, selected: model.filter) { filter in
+            FeedTabsBar(drawerFilter: model.drawerFilter, feeds: feeds.feeds, selected: model.filter) { filter in
                 Task { await model.apply(filter: filter) }
             }
             .padding(.horizontal, Spacing.s4)
@@ -44,7 +43,7 @@ struct HomeTimelineView: View {
         .animation(.easeOut(duration: 0.2), value: showsComposeButton)
         .overlay {
             SideDrawer(isPresented: $showsFilters, edge: .leading, width: 224) {
-                FilterDrawerView(filter: $draftFilter)
+                FilterDrawerView(filter: $model.drawerFilter)
             }
         }
         .overlay {
@@ -59,10 +58,11 @@ struct HomeTimelineView: View {
         }
         .task { await model.onAppear() }
         .task { await feeds.onAppear() }
-        .onChange(of: draftFilter) { _, newValue in
+        // Only an edit in the drawer changes it: appearing again (after a pushed screen, a bottom-bar tab) or
+        // choosing a saved feed must not.
+        .onChange(of: model.drawerFilter) { _, newValue in
             Task { await model.apply(filter: newValue) }
         }
-        .onAppear { draftFilter = model.filter }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.homeScreen)
     }
@@ -115,15 +115,17 @@ struct FeedTabsBar: View {
     let selected: FeedFilter
     let select: (FeedFilter) -> Void
 
+    private var selectedTab: FeedTabSelection { FeedTabSelection(drawerFilter: drawerFilter, feeds: feeds, selected: selected) }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
-                    tab(id: "default", title: drawerFilter.tags.first.map { "#\($0)" } ?? drawerFilter.reach.title, image: Image(icon(for: drawerFilter.reach)), isSelected: selected == drawerFilter || !feeds.contains { $0.filter == selected }) {
+                    tab(id: "default", title: drawerFilter.tags.first.map { "#\($0)" } ?? drawerFilter.reach.title, image: Image(icon(for: drawerFilter.reach)), isSelected: selectedTab == .drawer) {
                         select(drawerFilter)
                     }
                     ForEach(feeds) { feed in
-                        tab(id: feed.id, title: feed.name, image: feedIcon(feed), isSelected: selected == feed.filter && selected != drawerFilter) {
+                        tab(id: feed.id, title: feed.name, image: feedIcon(feed), isSelected: selectedTab == .feed(id: feed.id)) {
                             select(feed.filter)
                         }
                     }

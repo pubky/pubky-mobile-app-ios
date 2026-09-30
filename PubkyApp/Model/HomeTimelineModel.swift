@@ -17,6 +17,10 @@ enum LoadPhase: Equatable, Sendable {
 @Observable
 final class HomeTimelineModel {
     private(set) var filter: FeedFilter
+    /// What the Filters drawer edits. `filter` is what the list shows: this, or a saved feed's filter after
+    /// its tab is tapped. They are kept apart so that choosing a saved feed never rewrites the drawer's
+    /// choice, and the drawer tab still returns to it (only the Home screen uses this).
+    var drawerFilter: FeedFilter
     private(set) var posts: [TimelinePost] = []
     private(set) var phase: LoadPhase = .idle
     /// A background refresh (stale cache or pull) is in flight while posts are already visible.
@@ -34,6 +38,7 @@ final class HomeTimelineModel {
         self.repository = repository
         self.viewer = viewer
         self.filter = filter
+        self.drawerFilter = filter
     }
 
     func onAppear() async {

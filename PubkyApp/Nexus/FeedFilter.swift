@@ -169,3 +169,21 @@ struct FeedFilter: Equatable, Hashable, Sendable, Codable {
         return query
     }
 }
+
+/// Which tab of the home feed bar shows as selected for the list's current filter: the drawer's own, a saved
+/// feed's, or the drawer's for a filter that is neither (a feed that has since gone). Plain value logic, kept
+/// out of the view so it is nonisolated (a `View`'s members are main-actor isolated) and testable.
+enum FeedTabSelection: Equatable, Sendable {
+    case drawer
+    case feed(id: String)
+
+    init(drawerFilter: FeedFilter, feeds: [CustomFeed], selected: FeedFilter) {
+        if selected == drawerFilter {
+            self = .drawer
+        } else if let feed = feeds.first(where: { $0.filter == selected }) {
+            self = .feed(id: feed.id)
+        } else {
+            self = .drawer
+        }
+    }
+}
