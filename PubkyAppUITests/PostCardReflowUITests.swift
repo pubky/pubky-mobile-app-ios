@@ -37,27 +37,44 @@ final class PostCardReflowUITests: XCTestCase {
         add(attachment)
     }
 
-    /// The action pills (tags, replies, reposts, collect, more) wrap onto a second row at the largest size instead of
-    /// squeezing their counts: every pill stays inside the card, the menu included.
-    func testTheActionPillsStayInsideTheCardAtTheLargestSize() {
-        let app = launch(size: "UICTContentSizeCategoryAccessibilityXXXL")
+    /// The first card and its reply and "More" pills, the first and last of the action row.
+    private func actionPills(_ app: XCUIApplication) -> (card: XCUIElement, reply: XCUIElement, menu: XCUIElement) {
         let card = app.descendants(matching: .any).matching(identifier: "post.card").firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 20), "the first card")
         let reply = card.buttons["post.reply"]
         XCTAssertTrue(reply.waitForExistence(timeout: 5), "the reply pill")
         let menu = card.descendants(matching: .any)["post.menu"]
         XCTAssertTrue(menu.exists, "the more pill")
-        for (name, pill) in [("reply", reply), ("more", menu)] {
-            XCTAssertLessThanOrEqual(pill.frame.maxX, card.frame.maxX + 0.5, "the \(name) pill ends inside the card: \(pill.frame) in \(card.frame)")
-            XCTAssertGreaterThanOrEqual(pill.frame.minX, card.frame.minX - 0.5, "the \(name) pill starts inside the card")
-        }
-        // A pill's count at this size is taller than the 16pt icon beside it is wide; squeezed, the pill would be
-        // narrower than it is tall.
-        XCTAssertGreaterThan(reply.frame.width, reply.frame.height, "the reply count is whole, not clipped: \(reply.frame)")
+        return (card, reply, menu)
+    }
+
+    /// While the pills fit they are the design's single row, ending at the card's 24pt trailing padding.
+    private func assertOneTrailingRow(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let (card, reply, menu) = actionPills(app)
+        XCTAssertLessThan(menu.frame.minY, reply.frame.maxY, "reply and More share a row: \(reply.frame), \(menu.frame)", file: file, line: line)
+        XCTAssertLessThanOrEqual(abs(menu.frame.maxX - (card.frame.maxX - 24)), 0.5, "the row ends at the card's trailing padding: \(menu.frame) in \(card.frame)", file: file, line: line)
+    }
+
+    /// At the largest size the pills no longer fit one row and wrap (on main they stayed in it and their counts were
+    /// cut to a single glyph): "More" moves under the reply pill.
+    func testTheActionPillsWrapAtTheLargestSize() {
+        let app = launch(size: "UICTContentSizeCategoryAccessibilityXXXL")
+        let (_, reply, menu) = actionPills(app)
+        XCTAssertGreaterThanOrEqual(menu.frame.minY, reply.frame.maxY, "More wrapped onto a second row: \(reply.frame), \(menu.frame)")
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = "ax5-card-pills"
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    func testTheActionPillsAreOneTrailingRowAtTheDefaultSize() {
+        assertOneTrailingRow(launch(size: "UICTContentSizeCategoryL"))
+    }
+
+    /// At AX L the pills fit with under 8pt to spare on an iPhone 17 Pro: they must stay the trailing row, not give
+    /// way early to the wrapping layout's leading one.
+    func testTheActionPillsAreOneTrailingRowWhenTheyJustFit() {
+        assertOneTrailingRow(launch(size: "UICTContentSizeCategoryAccessibilityL"))
     }
 
     func testTheRowStaysOnOneLineAtTheDefaultSize() {
