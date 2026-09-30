@@ -55,6 +55,7 @@ struct TagsEditor: View {
                             .foregroundStyle(Color.baseMutedForeground)
                             .frame(width: 32, height: 32)
                             .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseBorder, style: StrokeStyle(lineWidth: 1, dash: [3])))
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Add tag")

@@ -38,6 +38,26 @@ struct PostCardView: View {
 
     private var regularCard: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
+            // The tap gesture covers what is read, not the controls under it (tags, pills, menu): a control that
+            // changes the view under the finger, like the "+" of the tag editor, must not also open the post.
+            content
+                .tapOpens(!isExpanded, action: openPost)
+
+            if !isDeleted {
+                interactRow
+            }
+        }
+        .padding(Spacing.s6)
+        // The card opens the post, except in the detail, which is the post.
+        .cardOpenButton(!isExpanded, label: openLabel, action: openPost)
+        .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.postCard)
+    }
+
+    /// The card from the repost line to the link preview: everything but the tags and actions.
+    private var content: some View {
+        VStack(alignment: .leading, spacing: Spacing.s4) {
             if post.post.relationships.reposted != nil, !isDeleted {
                 repostHeader
             }
@@ -82,17 +102,7 @@ struct PostCardView: View {
                     .font(PubkyFont.label)
                     .foregroundStyle(Color.baseMutedForeground)
             }
-
-            if !isDeleted {
-                interactRow
-            }
         }
-        .padding(Spacing.s6)
-        // The card opens the post, except in the detail, which is the post.
-        .opensAsCard(!isExpanded, label: openLabel, action: openPost)
-        .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AccessibilityID.postCard)
     }
 
     private func openPost() {

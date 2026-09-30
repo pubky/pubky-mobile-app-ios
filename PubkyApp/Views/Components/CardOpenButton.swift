@@ -6,7 +6,7 @@ import SwiftUI
 /// and hashtags in the text, tag chips, the action pills and the menu) sits above it as a sibling, not nested
 /// inside it, so those stay separate elements and take their own taps.
 ///
-/// Use it through `opensAsCard`, which also keeps touches on selectable text working.
+/// Use it through `cardOpenButton`; `tapOpens` keeps touches on selectable text working.
 struct CardOpenButton: View {
     let label: String
     var hint = "Opens the post"
@@ -24,22 +24,34 @@ struct CardOpenButton: View {
 }
 
 extension View {
-    /// Makes a card open something when activated. Apply it before the card's own fill so the button lies
+    /// Lays the `CardOpenButton` behind the view. Apply it before the card's own fill, so the button lies
     /// between the fill and the content.
-    ///
-    /// Two things open the card: the `CardOpenButton` behind the content, which is what assistive technologies
-    /// see and what a touch on any empty part of the card reaches, and a tap gesture on the whole card, for the
-    /// touches the button never gets: `Text` with `textSelection` is a control of its own that takes the touch
-    /// away from a sibling behind it, while a gesture on an ancestor still sees it. A control on top (a chip, a
-    /// pill, the menu, a link) takes its own tap first and never reaches either.
     @ViewBuilder
-    func opensAsCard(_ isEnabled: Bool = true, label: String, hint: String = "Opens the post", action: @escaping () -> Void) -> some View {
+    func cardOpenButton(_ isEnabled: Bool = true, label: String, hint: String = "Opens the post", action: @escaping () -> Void) -> some View {
         if isEnabled {
             background { CardOpenButton(label: label, hint: hint, action: action) }
-                .contentShape(Rectangle())
+        } else {
+            self
+        }
+    }
+
+    /// A tap anywhere on the view opens. The `CardOpenButton` behind the card cannot get the touches that land on
+    /// selectable `Text`: it is a control of its own that takes the touch away from a sibling behind it, while a
+    /// gesture on an ancestor still sees it. So this goes on the content (the text, media and previews), never
+    /// over the tag editor, the pills or the menu.
+    @ViewBuilder
+    func tapOpens(_ isEnabled: Bool = true, action: @escaping () -> Void) -> some View {
+        if isEnabled {
+            contentShape(Rectangle())
                 .onTapGesture(perform: action)
         } else {
             self
         }
+    }
+
+    /// Both, for a card with nothing but read-only content and links: a repost preview.
+    func opensAsCard(_ isEnabled: Bool = true, label: String, hint: String = "Opens the post", action: @escaping () -> Void) -> some View {
+        cardOpenButton(isEnabled, label: label, hint: hint, action: action)
+            .tapOpens(isEnabled, action: action)
     }
 }

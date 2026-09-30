@@ -14,6 +14,24 @@ struct CollectionCardView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
+            // The tap gesture covers what is read, not the tag editor under it (see `tapOpens`).
+            content
+                .tapOpens(opensCollection, action: open)
+
+            TagsEditor(uri: SocialWriteService.postURI(author: post.details.author, id: post.details.id), nexusTags: post.post.tags)
+        }
+        .padding(Spacing.s6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .cardOpenButton(opensCollection, label: "Collection \(collection.name), \(collection.items.count) post\(collection.items.count == 1 ? "" : "s")", hint: "Opens the collection", action: open)
+        .background { cover }
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.postCard)
+    }
+
+    /// The name, the stats and the description: everything but the tags.
+    private var content: some View {
+        VStack(alignment: .leading, spacing: Spacing.s3) {
             HStack(spacing: Spacing.s2) {
                 Image(.iconLibrary)
                     .resizable()
@@ -66,18 +84,11 @@ struct CollectionCardView: View {
                     .foregroundStyle(Color.baseSecondaryForeground)
                     .fixedSize(horizontal: false, vertical: true)
             }
+        }
+    }
 
-            TagsEditor(uri: SocialWriteService.postURI(author: post.details.author, id: post.details.id), nexusTags: post.post.tags)
-        }
-        .padding(Spacing.s6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .opensAsCard(opensCollection, label: "Collection \(collection.name), \(collection.items.count) post\(collection.items.count == 1 ? "" : "s")", hint: "Opens the collection") {
-            linkHandler.open(.post(author: post.details.author, id: post.details.id))
-        }
-        .background { cover }
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AccessibilityID.postCard)
+    private func open() {
+        linkHandler.open(.post(author: post.details.author, id: post.details.id))
     }
 
     /// Card fill, with the cover image under a left-to-right `card 90% → 50%` wash when present.
