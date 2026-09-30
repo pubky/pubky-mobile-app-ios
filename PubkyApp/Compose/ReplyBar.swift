@@ -16,13 +16,14 @@ struct ReplyBar: View {
         } label: {
             HStack(spacing: Spacing.s3) {
                 AvatarView(url: viewer?.avatarURL, name: viewer?.name, size: 40)
+                // 44pt at the default size; the prompt wraps and the capsule grows with it at larger ones.
                 Text("Reply to \(name)…")
                     .font(PubkyFont.caption)
                     .foregroundStyle(Color.baseMutedForeground)
-                    .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, Spacing.s4)
-                    .frame(height: 44)
+                    .padding(.vertical, Spacing.s3)
+                    .frame(minHeight: 44)
                     .background(Color.baseSecondary.opacity(0.6), in: Capsule())
                     .overlay(Capsule().strokeBorder(Color.baseBorder, lineWidth: 1))
             }

@@ -311,19 +311,20 @@ struct ProfileHeaderView: View {
 
     @State private var copiedPubky = false
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
-            HStack(spacing: Spacing.s4) {
+            AdaptiveStack(spacing: Spacing.s4) {
                 AvatarView(url: user.details.image == nil ? nil : endpoints.avatarURL(pubky: user.details.id, indexedAt: user.details.indexedAt), name: user.details.name, size: 64)
                     .accessibilityIdentifier(AccessibilityID.profileAvatar)
                 VStack(alignment: .leading, spacing: Spacing.s1) {
                     Text(user.details.name.isEmpty ? "Unnamed" : user.details.name)
                         .font(.custom(PubkyFont.Family.bold, size: 24, relativeTo: .title2))
                         .foregroundStyle(Color.baseForeground)
-                        .lineLimit(2)
+                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                         .accessibilityIdentifier(AccessibilityID.profileName)
-                    HStack(spacing: Spacing.s3) {
+                    AdaptiveStack(spacing: Spacing.s3) {
                         Text(user.details.id.shortPubky.uppercased())
                             .accessibilityIdentifier(AccessibilityID.profilePubky)
                             .accessibilityLabel("Pubky \(user.details.id)")
@@ -335,7 +336,6 @@ struct ProfileHeaderView: View {
                     .font(PubkyFont.label)
                     .tracking(1.2)
                     .foregroundStyle(Color.baseMutedForeground)
-                    .lineLimit(1)
                     if !isOwnProfile, user.relationship.followedBy {
                         Text("FOLLOWS YOU")
                             .font(PubkyFont.label)
@@ -349,7 +349,7 @@ struct ProfileHeaderView: View {
                 PostTextView(content: user.details.bio, lineLimit: 8)
             }
 
-            HStack(spacing: Spacing.s2) {
+            AdaptiveStack(spacing: Spacing.s2) {
                 HeaderPill(icon: .iconKeyRound, title: copiedPubky ? "Copied" : user.details.id.shortPubky.uppercased()) {
                     UIPasteboard.general.string = user.details.id
                     copiedPubky = true
@@ -363,7 +363,7 @@ struct ProfileHeaderView: View {
                 .accessibilityLabel("Share profile link")
             }
 
-            HStack(spacing: Spacing.s3) {
+            AdaptiveStack(spacing: Spacing.s3) {
                 if isOwnProfile {
                     HeaderPill(icon: .iconPencil, title: "Edit profile", action: nil)
                         .accessibilityLabel("Edit profile (coming soon)")
@@ -387,8 +387,8 @@ struct ProfileHeaderView: View {
                 Text(status)
                     .font(.custom(PubkyFont.Family.bold, size: 16, relativeTo: .body))
                     .foregroundStyle(Color.baseForeground)
-                    .lineLimit(1)
-                    .frame(height: 32)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(minHeight: 32)
             }
         }
     }
@@ -416,19 +416,37 @@ private struct HeaderPill: View {
         .opacity(action == nil ? 0.5 : 1)
     }
 
+    /// 32pt at the default size; the label wraps and the pill grows with it at larger ones.
     static func label(icon: ImageResource, title: String) -> some View {
         HStack(spacing: Spacing.s2) {
             Image(icon).resizable().frame(width: 16, height: 16)
             Text(title)
                 .font(.custom(PubkyFont.Family.bold, size: 12, relativeTo: .caption))
-                .lineLimit(1)
+                .multilineTextAlignment(.leading)
         }
         .foregroundStyle(Color.baseSecondaryForeground)
         .padding(.horizontal, 14)
+        .padding(.vertical, Spacing.s2)
         .frame(maxWidth: .infinity)
-        .frame(height: 32)
+        .frame(minHeight: 32)
         .background(Color.baseSecondary, in: Capsule())
         .shadow(color: Color.baseBackground.opacity(0.2), radius: 1, y: 1)
+    }
+}
+
+/// A row that shares its width between its children at the default text size and stacks them at the accessibility
+/// sizes, where half the width cannot hold a label.
+private struct AdaptiveStack<Content: View>: View {
+    let spacing: CGFloat
+    @ViewBuilder var content: Content
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        let layout = dynamicTypeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: spacing))
+            : AnyLayout(HStackLayout(spacing: spacing))
+        layout { content }
     }
 }
 
