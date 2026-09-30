@@ -6,11 +6,13 @@
 
 uniffi::setup_scaffolding!();
 
+use base64::Engine as _;
 use pubky_app_specs::{
-    follow_uri_builder, mute_uri_builder, post_uri_builder, tag_uri_builder, user_uri_builder,
-    traits::{HasIdPath, HashId, TimestampId, Validatable},
-    ParsedUri, PubkyAppFollow, PubkyAppMute, PubkyAppPost, PubkyAppPostKind, PubkyAppTag, PubkyId,
-    VALIDATION_LIMITS,
+    blob_uri_builder, file_uri_builder, follow_uri_builder, mute_uri_builder, post_uri_builder,
+    tag_uri_builder, user_uri_builder,
+    traits::{HasIdPath, HasPath, HashId, TimestampId, Validatable},
+    ParsedUri, PubkyAppBlob, PubkyAppFile, PubkyAppFollow, PubkyAppMute, PubkyAppPost,
+    PubkyAppPostKind, PubkyAppTag, PubkyAppUser, PubkyAppUserLink, PubkyId, VALIDATION_LIMITS,
 };
 use std::str::FromStr;
 
@@ -118,6 +120,105 @@ pub fn create_post(
     })
 }
 
+/// A blob ready to upload: `id` is the pubky-app-specs id of `data` (Crockford base32 of the first 16
+/// bytes of BLAKE3), `content_hash` is standard base64 of the full 32-byte BLAKE3, which is what the
+/// homeserver returns as the (quoted) ETag.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SpecsBlob {
+    pub id: String,
+    pub path: String,
+    pub url: String,
+    pub size: u64,
+    pub content_hash: String,
+}
+
+/// `/pub/pubky.app/blobs/<id>`: web `createBlob`. Rejects empty and > 100 MB (specs `validate`).
+#[uniffi::export]
+pub fn create_blob(author: String, data: Vec<u8>) -> Result<SpecsBlob, SpecsError> {
+    PubkyId::try_from(author.as_str())?;
+    let size = data.len() as u64;
+    let content_hash = base64::engine::general_purpose::STANDARD.encode(blake3::hash(&data).as_bytes());
+    let blob = PubkyAppBlob::new(data);
+    let id = blob.create_id();
+    blob.validate(Some(&id))?;
+    Ok(SpecsBlob {
+        path: PubkyAppBlob::create_path(&id),
+        url: blob_uri_builder(author, id.clone()),
+        id,
+        size,
+        content_hash,
+    })
+}
+
+/// `/pub/pubky.app/files/<timestamp id>`: web `createFile(name, src, content_type, size)`.
+#[uniffi::export]
+pub fn create_file(
+    author: String,
+    name: String,
+    src: String,
+    content_type: String,
+    size: u64,
+) -> Result<SpecsObject, SpecsError> {
+    PubkyId::try_from(author.as_str())?;
+    let size = usize::try_from(size).map_err(|_| SpecsError::Validation {
+        message: "Validation Error: File size exceeds maximum limit of 100MB".into(),
+    })?;
+    let file = PubkyAppFile::new(name, src, content_type, size);
+    let id = file.create_id();
+    file.validate(Some(&id))?;
+    Ok(SpecsObject {
+        path: PubkyAppFile::create_path(&id),
+        url: file_uri_builder(author, id.clone()),
+        json: to_json(&file)?,
+        id,
+    })
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SpecsUserLink {
+    pub title: String,
+    pub url: String,
+}
+
+/// `/pub/pubky.app/profile.json`: web `createUser`. `id` is empty (the profile has no id).
+#[uniffi::export]
+pub fn create_user(
+    author: String,
+    name: String,
+    bio: Option<String>,
+    image: Option<String>,
+    links: Option<Vec<SpecsUserLink>>,
+    status: Option<String>,
+) -> Result<SpecsObject, SpecsError> {
+    PubkyId::try_from(author.as_str())?;
+    let links = links.map(|links| {
+        links
+            .into_iter()
+            .map(|link| PubkyAppUserLink { title: link.title, url: link.url })
+            .collect()
+    });
+    let user = PubkyAppUser::new(name, bio, image, links, status);
+    user.validate(None)?;
+    Ok(SpecsObject {
+        id: String::new(),
+        path: PubkyAppUser::create_path(),
+        url: user_uri_builder(author),
+        json: to_json(&user)?,
+    })
+}
+
+/// `pubky://<author>/pub/pubky.app/blobs/<blob_id>`.
+#[uniffi::export]
+pub fn blob_uri(author: String, blob_id: String) -> String {
+    blob_uri_builder(author, blob_id)
+}
+
+/// `pubky://<author>/pub/pubky.app/files/<file_id>`.
+#[uniffi::export]
+pub fn file_uri(author: String, file_id: String) -> String {
+    file_uri_builder(author, file_id)
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct ParsedPubkyUri {
     pub user_id: String,
@@ -140,4 +241,75 @@ pub fn parse_uri(uri: String) -> Result<ParsedPubkyUri, SpecsError> {
 #[uniffi::export]
 pub fn validation_limits_json() -> String {
     serde_json::to_string(&VALIDATION_LIMITS).unwrap_or_else(|_| "{}".to_string())
+}
+
+#[cfg(test)]
+mod media_tests {
+    use super::*;
+
+    const AUTHOR: &str = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy";
+
+    #[test]
+    fn create_blob_matches_the_homeserver_etag_and_the_specs_id() {
+        // A 12-byte JPEG header: the vector the homeserver spike stored and returned as the ETag.
+        let data = vec![0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01];
+        let blob = create_blob(AUTHOR.into(), data).unwrap();
+        assert_eq!(blob.id, "F9YN1FRPBR0WHXM88VKZAQ49ER");
+        assert_eq!(blob.content_hash, "en1QvxZeAcj2iEbn9VyJdl+DBW6rpwZ7xctPG3hDwqA=");
+        assert_eq!(blob.size, 12);
+        assert_eq!(blob.path, "/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER");
+        assert_eq!(blob.url, format!("pubky://{AUTHOR}/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER"));
+    }
+
+    #[test]
+    fn create_blob_uses_the_specs_crate_id() {
+        let blob = create_blob(AUTHOR.into(), vec![1, 2]).unwrap();
+        assert_eq!(blob.id, "PZBQ010FF079VVZPQG1RNFN6DR", "the specs crate's own test vector");
+        assert_eq!(blob.id, PubkyAppBlob::new(vec![1, 2]).create_id());
+        assert_eq!(blob.content_hash, "t9dwBA94Dp3v9rwDir6mbhCLiNCY0W0kzXSG62cQYLI=");
+    }
+
+    #[test]
+    fn create_blob_rejects_empty_data_and_a_bad_author() {
+        assert!(create_blob(AUTHOR.into(), vec![]).is_err());
+        assert!(create_blob("not-a-pubky".into(), vec![1, 2]).is_err());
+    }
+
+    #[test]
+    fn create_file_builds_the_record_the_web_writes() {
+        let src = blob_uri(AUTHOR.into(), "F9YN1FRPBR0WHXM88VKZAQ49ER".into());
+        let file = create_file(AUTHOR.into(), "photo.jpg".into(), src.clone(), "image/jpeg".into(), 12).unwrap();
+        assert_eq!(file.id.len(), 13);
+        assert_eq!(file.path, format!("/pub/pubky.app/files/{}", file.id));
+        assert_eq!(file.url, file_uri(AUTHOR.into(), file.id.clone()));
+        let json: serde_json::Value = serde_json::from_str(&file.json).unwrap();
+        assert_eq!(json["name"], "photo.jpg");
+        assert_eq!(json["src"], src);
+        assert_eq!(json["content_type"], "image/jpeg");
+        assert_eq!(json["size"], 12);
+        assert!(json["created_at"].is_i64());
+    }
+
+    #[test]
+    fn create_file_rejects_heic_a_zero_size_and_a_bad_author() {
+        let src = blob_uri(AUTHOR.into(), "F9YN1FRPBR0WHXM88VKZAQ49ER".into());
+        assert!(create_file(AUTHOR.into(), "a.heic".into(), src.clone(), "image/heic".into(), 12).is_err());
+        assert!(create_file(AUTHOR.into(), "a.jpg".into(), src.clone(), "image/jpeg".into(), 0).is_err());
+        assert!(create_file("not-a-pubky".into(), "a.jpg".into(), src, "image/jpeg".into(), 12).is_err());
+    }
+
+    #[test]
+    fn create_user_writes_profile_json_with_the_image() {
+        let image = file_uri(AUTHOR.into(), "0035Q4D3H1SF0".into());
+        let links = vec![SpecsUserLink { title: "web".into(), url: "https://pubky.app/".into() }];
+        let user = create_user(AUTHOR.into(), "Alice".into(), Some("bio".into()), Some(image.clone()), Some(links), None).unwrap();
+        assert_eq!(user.id, "");
+        assert_eq!(user.path, "/pub/pubky.app/profile.json");
+        assert_eq!(user.url, format!("pubky://{AUTHOR}/pub/pubky.app/profile.json"));
+        let json: serde_json::Value = serde_json::from_str(&user.json).unwrap();
+        assert_eq!(json["name"], "Alice");
+        assert_eq!(json["image"], image);
+        assert_eq!(json["links"][0]["url"], "https://pubky.app/", "already in the form specs sanitizes to");
+        assert!(create_user("not-a-pubky".into(), "Alice".into(), None, None, None, None).is_err());
+    }
 }

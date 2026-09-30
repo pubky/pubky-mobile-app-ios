@@ -1945,6 +1945,8 @@ dependencies = [
 name = "pubky_app_specs_ffi"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "blake3",
  "pubky-app-specs",
  "serde",
  "serde_json",
