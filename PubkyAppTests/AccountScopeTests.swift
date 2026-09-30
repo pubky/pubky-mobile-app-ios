@@ -40,6 +40,70 @@ struct AccountDataLifecycleTests {
         #expect(!h.store.hasRecord)
     }
 
+    /// What the app keeps in `UserDefaults` per account, written the way the app writes it (the models and the store),
+    /// for `pubky`: a recent search, a notifications "last seen" mark and preferences.
+    private func recordDefaults(in suite: String, for pubky: String) async {
+        let defaults = UserDefaults(suiteName: suite)
+        let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        SearchModel(repository: repository, viewer: pubky, defaults: defaults).remember("bitcoin")
+        let notifications = NotificationsModel(repository: repository, pubky: pubky, defaults: defaults)
+        await notifications.onAppear()
+        notifications.markSeen()
+        var preferences = LocalPreferences.default
+        preferences.privacy.showConfirm = false
+        UserDefaultsPreferencesStore(suiteName: suite).write(preferences, pubky: pubky)
+    }
+
+    @Test func signOutRemovesEveryAccountsDefaultsAndNothingElse() async {
+        let suite = "AccountDefaultsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)
+        defer { defaults?.removePersistentDomain(forName: suite) }
+        await recordDefaults(in: suite, for: viewer)
+        await recordDefaults(in: suite, for: otherViewer)
+        defaults?.set("kept", forKey: "somethingElse")
+        let keys = { Set(defaults?.dictionaryRepresentation().keys.filter { $0.contains(viewer) || $0.contains(otherViewer) } ?? []) }
+        #expect(keys().count == 6, "a search list, a last-seen mark and preferences for each of the two accounts")
+
+        let h = AppSessionModelTests.Harness(store: signedIn(), accountDefaults: defaults)
+        await h.model.start()
+        #expect(keys().count == 6, "signing in removes nothing")
+        await h.model.signOut()
+
+        #expect(keys().isEmpty, "nothing recorded for any account stays on the device")
+        #expect(defaults?.string(forKey: "somethingElse") == "kept")
+        #expect(UserDefaultsPreferencesStore(suiteName: suite).read(pubky: viewer) == nil)
+        #expect(SearchModel(repository: NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly()), viewer: viewer, defaults: defaults).recent.isEmpty)
+    }
+
+    @Test func aSessionTheHomeserverRejectedAndALaunchWithoutOneClearTheDefaultsToo() async {
+        let suite = "AccountDefaultsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)
+        defer { defaults?.removePersistentDomain(forName: suite) }
+        await recordDefaults(in: suite, for: viewer)
+
+        let rejected = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(RevalidationFailure.invalidatedMessage)))
+        let h = AppSessionModelTests.Harness(sdk: rejected, store: signedIn(), accountDefaults: defaults)
+        await h.model.start()
+        #expect(h.model.state == .signedOut(notice: nil))
+        #expect(defaults?.dictionaryRepresentation().keys.contains { $0.contains(viewer) } == false)
+
+        await recordDefaults(in: suite, for: viewer)
+        let launched = AppSessionModelTests.Harness(accountDefaults: defaults)
+        await launched.model.start()
+        #expect(defaults?.dictionaryRepresentation().keys.contains { $0.contains(viewer) } == false, "nobody is signed in: a sign-out cut short leaves nothing behind")
+    }
+
+    @Test func aTransientRestoreFailureKeepsTheAccountsDefaults() async {
+        let suite = "AccountDefaultsTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)
+        defer { defaults?.removePersistentDomain(forName: suite) }
+        await recordDefaults(in: suite, for: viewer)
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse("Failed to revalidate session: 503")))
+        let h = AppSessionModelTests.Harness(sdk: sdk, store: signedIn(), accountDefaults: defaults)
+        await h.model.start()
+        #expect(defaults?.dictionaryRepresentation().keys.filter { $0.contains(viewer) }.count == 3)
+    }
+
     @Test func restoreActivatesTheRestoredAccountBeforeShowingIt() async {
         let accountData = RecordingAccountStore()
         let h = AppSessionModelTests.Harness(store: signedIn(), accountData: accountData)

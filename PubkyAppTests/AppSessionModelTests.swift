@@ -19,7 +19,8 @@ struct AppSessionModelTests {
             sdk: FakePubkySDKClient = FakePubkySDKClient(),
             store: InMemorySessionStore = InMemorySessionStore(),
             http: FakeHTTPClient = FakeHTTPClient(status: 200, body: FakeHTTPClient.userDetailsJSON()),
-            accountData: (any AccountScopedStore)? = nil
+            accountData: (any AccountScopedStore)? = nil,
+            accountDefaults: UserDefaults? = nil
         ) {
             self.sdk = sdk
             self.store = store
@@ -33,7 +34,8 @@ struct AppSessionModelTests {
                 urlOpener: opener,
                 backgroundActivity: NoopBackgroundActivity(),
                 clock: clock,
-                accountData: accountData
+                accountData: accountData,
+                accountDefaults: accountDefaults
             )
         }
 

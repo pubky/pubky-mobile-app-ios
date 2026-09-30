@@ -25,6 +25,9 @@ final class AppSessionModel {
     private let backgroundActivity: any BackgroundActivity
     private let clock: any DeadlineClock
     private let accountData: (any AccountScopedStore)?
+    /// Where the account's recent searches, notification marks and preferences live (`AccountDefaults`). Cleared
+    /// with `accountData` whenever the session ends. Tests pass a suite of their own, or nil.
+    private let accountDefaults: UserDefaults?
 
     private var deadlineTask: Task<Void, Never>?
     private var profileTask: Task<Void, Never>?
@@ -40,7 +43,8 @@ final class AppSessionModel {
         urlOpener: any URLOpener,
         backgroundActivity: any BackgroundActivity,
         clock: any DeadlineClock,
-        accountData: (any AccountScopedStore)? = nil
+        accountData: (any AccountScopedStore)? = nil,
+        accountDefaults: UserDefaults? = .standard
     ) {
         self.auth = auth
         self.profile = profile
@@ -48,6 +52,7 @@ final class AppSessionModel {
         self.backgroundActivity = backgroundActivity
         self.clock = clock
         self.accountData = accountData
+        self.accountDefaults = accountDefaults
     }
 
     var policy: AuthPolicy { auth.policy }
@@ -73,12 +78,12 @@ final class AppSessionModel {
         switch await auth.restore() {
         case .noSession:
             // Nobody is signed in, so nothing recorded for an account may remain (e.g. a sign-out cut short).
-            await accountData?.removeAll()
+            await removeAccountData()
             state = .signedOut(notice: staleNotice)
         case .restored(let session):
             await becomeAuthenticated(pubky: session.pubky)
         case .invalidated:
-            await accountData?.removeAll()
+            await removeAccountData()
             state = .signedOut(notice: staleNotice)
         case .failed(let message):
             state = .restoreFailed(message: message)
@@ -260,8 +265,14 @@ final class AppSessionModel {
         profileTask = nil
         state = .signedOut(notice: nil)
         // Local first: the screen is already signed out; drop the account's cached data, then revoke remotely.
-        await accountData?.removeAll()
+        await removeAccountData()
         await auth.signOutStoredSession()
+    }
+
+    /// The defaults go first and at once (no suspension before them), then the cache.
+    private func removeAccountData() async {
+        if let accountDefaults { AccountDefaults.removeAll(from: accountDefaults) }
+        await accountData?.removeAll()
     }
 
     // MARK: Helpers

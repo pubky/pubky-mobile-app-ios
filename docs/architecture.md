@@ -263,6 +263,9 @@ leaves them out of the document (`SettingsNormalizer.to`), so a mute never touch
 with stale toggles look newer than the one that just changed them, and the next sync would push the stale ones back.
 The sync takes the `mutes/` listing as the truth except for the targets the viewer muted or unmuted since it started
 reading it, in flight or already written: the listing predates those, and their own write confirms or rolls them back.
+Signing out (and launching with no session, or one the homeserver rejected) removes every account's preferences, recent
+searches and notification marks from `UserDefaults` (`AccountDefaults` names the keys), next to the Nexus cache: nothing
+recorded for an account stays on the device. The next sign-in reads the toggles and mutes from the homeserver again.
 
 ### Cards as buttons
 

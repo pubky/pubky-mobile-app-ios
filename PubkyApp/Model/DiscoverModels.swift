@@ -181,7 +181,7 @@ final class SearchModel {
     /// this text: it is the one `submit` or `recall` just searched for, not another keystroke.
     @ObservationIgnored private var searchedText: String?
 
-    private var recentKey: String { "recentSearches.\(viewer)" }
+    private var recentKey: String { AccountDefaults.recentSearchesKey(viewer) }
 
     init(repository: NexusRepository, viewer: String, defaults: UserDefaults? = .standard, debounce: Duration = SearchModel.debounce, sleep: @escaping DebounceSleep = systemSleep) {
         self.repository = repository
@@ -189,7 +189,7 @@ final class SearchModel {
         self.defaults = defaults
         self.debounce = debounce
         self.sleep = sleep
-        self.recent = defaults?.stringArray(forKey: "recentSearches.\(viewer)") ?? []
+        self.recent = defaults?.stringArray(forKey: AccountDefaults.recentSearchesKey(viewer)) ?? []
     }
 
     var isTagMode: Bool { !selectedTags.isEmpty }
@@ -372,7 +372,7 @@ final class NotificationsModel {
     private let repository: NexusRepository
     let pubky: String
     private let defaults: UserDefaults?
-    private var seenKey: String { "notifications.lastSeen.\(pubky)" }
+    private var seenKey: String { AccountDefaults.notificationsLastSeenKey(pubky) }
     /// Actors already asked for, so a page that repeats one (or an actor Nexus does not know) costs no request.
     @ObservationIgnored private var requestedActors: Set<String> = []
 
@@ -380,7 +380,7 @@ final class NotificationsModel {
         self.repository = repository
         self.pubky = pubky
         self.defaults = defaults
-        self.lastSeen = NexusTimestamp(defaults?.object(forKey: "notifications.lastSeen.\(pubky)") as? Int64 ?? 0)
+        self.lastSeen = NexusTimestamp(defaults?.object(forKey: AccountDefaults.notificationsLastSeenKey(pubky)) as? Int64 ?? 0)
     }
 
     var visible: [NexusNotification] {

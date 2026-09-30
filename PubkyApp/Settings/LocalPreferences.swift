@@ -90,7 +90,7 @@ struct UserDefaultsPreferencesStore: PreferencesStore {
         suiteName.flatMap { UserDefaults(suiteName: $0) } ?? .standard
     }
 
-    private func key(_ pubky: String) -> String { "preferences.v1.\(pubky)" }
+    private func key(_ pubky: String) -> String { AccountDefaults.preferencesKey(pubky) }
 
     func read(pubky: String) -> LocalPreferences? {
         guard let data = defaults.data(forKey: key(pubky)) else { return nil }
