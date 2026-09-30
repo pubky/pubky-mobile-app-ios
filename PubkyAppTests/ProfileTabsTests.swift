@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PubkyApp
 
@@ -95,5 +96,24 @@ struct ProfileScreenModelTests {
         #expect(other.feed(for: .replies).filter.authorReplies)
         #expect(other.feed(for: .collections).filter.kind == .collections)
         #expect(other.list(for: .followers, tab: .followers) === other.list(for: .followers, tab: .followers))
+    }
+
+    /// The views call `feed(for:)` and `list(for:tab:)` from `body`. Creating a tab's model there writes the cache
+    /// the call read, which invalidates every other view that read it: one tab's first appearance must not
+    /// notify a view that only asked for another tab's model.
+    @Test func creatingATabModelFromBodyDoesNotInvalidateAViewThatReadAnotherTabs() {
+        let repo = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let model = ProfileScreenModel(repository: repo, pubky: NexusFixtures.author, viewer: SDKFixtures.pubky)
+        let invalidated = OSAllocatedUnfairLock(initialState: false)
+        withObservationTracking {
+            _ = model.feed(for: .posts)
+            _ = model.list(for: .followers, tab: .followers)
+        } onChange: {
+            invalidated.withLock { $0 = true }
+        }
+        _ = model.feed(for: .replies)
+        _ = model.list(for: .following, tab: .following)
+        #expect(!invalidated.withLock { $0 }, "the caches are bookkeeping, not state a view depends on")
+        #expect(model.feed(for: .posts) === model.feed(for: .posts), "and they still hand out one model per tab")
     }
 }

@@ -190,8 +190,10 @@ final class ProfileScreenModel {
 
     private let repository: NexusRepository
     private let viewer: String
-    private var feeds: [ProfileTab: HomeTimelineModel] = [:]
-    private var lists: [ProfileTab: UserListModel] = [:]
+    /// Filled in by `feed(for:)` and `list(for:tab:)`, which views call from `body`. Not observed: a write to an
+    /// observed property during a body evaluation invalidates every view that read it, itself included.
+    @ObservationIgnored private var feeds: [ProfileTab: HomeTimelineModel] = [:]
+    @ObservationIgnored private var lists: [ProfileTab: UserListModel] = [:]
 
     init(repository: NexusRepository, pubky: String, viewer: String, notifications: NotificationsModel? = nil) {
         self.repository = repository
