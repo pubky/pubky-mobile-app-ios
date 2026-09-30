@@ -44,6 +44,13 @@ final class FakePubkySDKClient: PubkySDKClient {
         /// write in flight without guessing how many scheduler turns it takes to get there.
         var holdWrites = false
         var heldWrites: [CheckedContinuation<Void, Never>] = []
+        /// Every `listPublic` / `getPublic` URL, in call order.
+        var publicReadCalls: [String] = []
+        /// While set, public reads after the first `readHoldAfter` calls wait in `heldReads` until
+        /// `releaseReads()`: lets a test stop a loop of homeserver reads at an exact step.
+        var readHoldAfter: Int?
+        var heldReads: [CheckedContinuation<Void, Never>] = []
+        var heldReadWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -161,14 +168,36 @@ final class FakePubkySDKClient: PubkySDKClient {
     }
 
     func listPublic(url: String) async -> [String] {
+        state.withLock { $0.publicReadCalls.append(url) }
+        await waitWhileReadsHeld()
         let key = url.hasSuffix("/") ? url : url + "/"
         guard let children = state.withLock({ $0.publicDirectories[key] }) else { return ["true", "Request failed: 404"] }
         return ["false", String(decoding: try! JSONSerialization.data(withJSONObject: children), as: UTF8.self)]
     }
 
     func getPublic(url: String) async -> [String] {
+        state.withLock { $0.publicReadCalls.append(url) }
+        await waitWhileReadsHeld()
         guard let content = state.withLock({ $0.publicFiles[url] }) else { return ["true", "Request failed: 404"] }
         return ["false", content]
+    }
+
+    private func waitWhileReadsHeld() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let ready = state.withLock { state -> [CheckedContinuation<Void, Never>]? in
+                guard let after = state.readHoldAfter, state.publicReadCalls.count > after else { return nil }
+                state.heldReads.append(continuation)
+                let held = state.heldReads.count
+                let waiting = state.heldReadWaiters.filter { $0.count <= held }
+                state.heldReadWaiters.removeAll { $0.count <= held }
+                return waiting.map(\.continuation)
+            }
+            if let ready {
+                ready.forEach { $0.resume() }
+            } else {
+                continuation.resume()
+            }
+        }
     }
 
     /// Seeds a public directory and its files for `listPublic` / `getPublic`.
@@ -187,6 +216,7 @@ final class FakePubkySDKClient: PubkySDKClient {
     var revalidateCalls: [String] { state.withLock { $0.revalidateCalls } }
     var signOutCalls: [String] { state.withLock { $0.signOutCalls } }
     var writeCalls: [(method: String, url: String, content: String)] { state.withLock { $0.writeCalls } }
+    var publicReadCalls: [String] { state.withLock { $0.publicReadCalls } }
     var pendingAwaitCount: Int { state.withLock { $0.pendingAwaits.count } }
 
     func setStartResponse(_ response: [String]) { state.withLock { $0.startResponse = response } }
@@ -215,6 +245,31 @@ final class FakePubkySDKClient: PubkySDKClient {
             return state.heldWrites
         }
         held.forEach { $0.resume() }
+    }
+
+    /// Public reads (`listPublic`, `getPublic`) after the first `afterCalls` wait until `releaseReads()`.
+    func holdReads(afterCalls: Int = 0) { state.withLock { $0.readHoldAfter = afterCalls } }
+
+    /// Lets every held read (and later ones) through.
+    func releaseReads() {
+        let held = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.readHoldAfter = nil
+            defer { state.heldReads = [] }
+            return state.heldReads
+        }
+        held.forEach { $0.resume() }
+    }
+
+    /// Suspends until `count` reads are held; no polling. A test that never gets there is stopped by its time limit.
+    func waitUntilReadsHeld(_ count: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let reached = state.withLock { state -> Bool in
+                if state.heldReads.count >= count { return true }
+                state.heldReadWaiters.append((count, continuation))
+                return false
+            }
+            if reached { continuation.resume() }
+        }
     }
 
     /// Waits until `count` writes are held, or times out.

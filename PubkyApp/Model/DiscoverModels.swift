@@ -488,6 +488,12 @@ final class CustomFeedsModel {
             feeds = try await repository.fetch(pubky)
             phase = .loaded
         } catch {
+            // The home screen's task is cancelled whenever it leaves the screen, and on sign-out. That is not a
+            // failed load: go back to idle so the next appearance starts again (with what the cache has).
+            if Task.isCancelled {
+                phase = .idle
+                return
+            }
             if feeds.isEmpty { phase = .failed(.network) } else { phase = .loaded }
         }
     }

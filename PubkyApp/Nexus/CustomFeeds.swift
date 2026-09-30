@@ -59,8 +59,14 @@ struct CustomFeedsRepository: Sendable {
 
     /// Lists the directory and reads each file; unreadable or malformed entries are skipped. A
     /// missing directory (no feeds yet) is an empty list, not an error.
+    ///
+    /// One `list` plus N sequential `get`s, each a homeserver round trip that cannot be interrupted, so the
+    /// task's cancellation is checked before every one: a caller that went away (the screen left, the account
+    /// signed out) stops the loop at the next step, and a cancelled fetch caches nothing (half a list would
+    /// pass for the whole list until it expired).
     func fetch(_ pubky: String) async throws(CustomFeedsError) -> [CustomFeed] {
         let listed = await sdk.listPublic(url: Self.directory(for: pubky))
+        guard !Task.isCancelled else { throw .cancelled }
         guard listed.count == 2 else { throw .transport("malformed response") }
         if listed[0] == "true" {
             if listed[1].contains("404") { await cache.write([CustomFeed](), key: Key.feeds(pubky)); return [] }
@@ -71,11 +77,13 @@ struct CustomFeedsRepository: Sendable {
         }
         var feeds: [CustomFeed] = []
         for url in urls {
+            guard !Task.isCancelled else { throw .cancelled }
             let response = await sdk.getPublic(url: url)
             guard response.count == 2, response[0] == "false" else { continue }
             let id = url.split(separator: "/").last.map(String.init) ?? url
             if let feed = CustomFeed.parse(id: id, json: response[1]) { feeds.append(feed) }
         }
+        guard !Task.isCancelled else { throw .cancelled }
         feeds.sort { $0.createdAt < $1.createdAt }
         await cache.write(feeds, key: Key.feeds(pubky))
         return feeds
@@ -84,4 +92,6 @@ struct CustomFeedsRepository: Sendable {
 
 enum CustomFeedsError: Error, Equatable, Sendable {
     case transport(String)
+    /// The calling task was cancelled: not a failure, and nothing was cached.
+    case cancelled
 }

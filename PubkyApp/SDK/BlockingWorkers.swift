@@ -3,8 +3,12 @@ import Foundation
 /// A single long-lived `Thread` that executes jobs strictly in FIFO order.
 ///
 /// pubky-core-ffi functions are synchronous and each one runs a Tokio `block_on`; they must never
-/// run on the main actor or on Swift's cooperative thread pool. The general lane hosts the calls
-/// that are expected to return promptly (`startCookieAuthFlow`, `revalidateSession`, `signOut`).
+/// run on the main actor or on Swift's cooperative thread pool. `LivePubkySDKClient` keeps two of
+/// these: the general lane for the auth calls (`startCookieAuthFlow`, `revalidateSession`, `signOut`)
+/// and the homeserver lane for the data calls (`put`, `delete`, `list`, `get`).
+///
+/// A job cannot be cancelled once it is queued: cancelling the awaiting task only stops the caller from
+/// enqueueing more, so long loops check `Task.isCancelled` between calls.
 final class SerialLane: @unchecked Sendable {
     private let condition = NSCondition()
     private var queue: [@Sendable () -> Void] = []

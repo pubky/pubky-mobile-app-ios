@@ -195,13 +195,19 @@ final class PreferencesModel {
 
     /// Sign-in / foreground: adopt the remote document when it is newer (web `initializeSettings`),
     /// otherwise push ours; then take the homeserver's mute list as the truth.
+    ///
+    /// Up to three homeserver round trips that cannot be interrupted, so the task's cancellation is checked
+    /// after each: once the caller is gone (the account signed out) the sync stops before its next call and
+    /// changes nothing after the one in flight, and a cancelled sync is not an error to show.
     func syncFromHomeserver() async {
         guard let sync, !isSyncing else { return }
         isSyncing = true
         defer { isSyncing = false }
         do {
             let local = SettingsDocument(preferences)
-            if let remote = try await sync.fetchSettings() {
+            let fetched = try await sync.fetchSettings()
+            guard !Task.isCancelled else { return }
+            if let remote = fetched {
                 if remote.isNewer(than: local) {
                     _ = apply { prefs in
                         prefs.notifications = remote.notifications
@@ -221,9 +227,12 @@ final class PreferencesModel {
                 if preferences.updatedAt == 0 { _ = apply { $0.updatedAt = Int64(Date().timeIntervalSince1970 * 1000) } }
                 try await sync.pushSettings(preferences)
             }
+            guard !Task.isCancelled else { return }
             let mutes = try await sync.fetchMutes()
+            guard !Task.isCancelled else { return }
             _ = apply { $0.muted = mutes }
         } catch {
+            guard !Task.isCancelled else { return }
             lastError = error
         }
     }

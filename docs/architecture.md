@@ -47,11 +47,21 @@ pubky-core-ffi `74fea507`, `pubky` 0.10.0:
 
 Every FFI call runs on a `Thread`, never on the main actor or the cooperative pool:
 
-- **General lane** (`SerialLane`): one thread, FIFO, for `startCookieAuthFlow`, `revalidateSession`, `signOut`.
+- **General lane** (`SerialLane`): one thread, FIFO, for the auth calls: `startCookieAuthFlow`, `revalidateSession`,
+  `signOut`. Nothing else runs here.
+- **Homeserver lane** (`SerialLane`): one thread, FIFO, for the data calls: `putWithSession`, `deleteWithSession`,
+  `listPublic`, `getPublic`. Each is PKARR resolution plus a homeserver round trip with no app-side timeout, and a
+  screen can queue many (the custom feeds are one `list` and N `get`s, settings sync a few more), so they must not
+  sit in front of a sign-in or a sign-out.
 - **Detached workers** (`DetachedBlockingWorker`): one throwaway thread per `awaitCookieAuthApproval`.
 
 Concurrent `block_on` calls on the FFI's multi-thread Tokio runtime are supported, so a blocked await never delays
-restore, sign-out or late-session revocation.
+restore, sign-out or late-session revocation, and a slow homeserver never delays a sign-in.
+
+A job cannot be cancelled once it is queued (nor once it runs), so loops that make many homeserver calls check
+`Task.isCancelled` between them: `CustomFeedsRepository.fetch` and `PreferencesModel.syncFromHomeserver`. Signing out
+removes `MainView`, which cancels the tasks it started; a loop stops before its next call, writes nothing to the
+cache, and reports nothing (cancellation is not a failure). The call already queued or running still completes.
 
 ## Sign-in: lazy await
 

@@ -3,17 +3,30 @@ import PubkyCoreKit
 
 /// Production `PubkySDKClient` backed by the vendored pubky-core-ffi bindings.
 ///
-/// Two execution lanes:
-/// - the general lane, one serial thread for calls that return promptly;
+/// Three kinds of execution lane:
+/// - the general lane, one serial thread for the auth calls (start, revalidate, sign out), which return
+///   promptly and must never queue behind data traffic;
+/// - the homeserver lane, one serial thread for the data calls (put, delete, list, get). Each of those is
+///   PKARR resolution plus a homeserver round trip with no app-side timeout, and a screen can queue a dozen
+///   of them (custom feeds, settings sync), so a slow homeserver delays other data calls but never a
+///   sign-in, a restore or a sign-out;
 /// - detached workers, one throwaway thread per `awaitCookieAuthApproval`, because that call can
 ///   block indefinitely and must never hold up restore, sign-out or late-session revocation.
 ///
 /// Rust panics surface as `fatalError` through the generated `try!` wrappers. That is a crash by
 /// design; nothing here attempts to catch it.
 final class LivePubkySDKClient: PubkySDKClient {
-    private let generalLane = SerialLane(name: "app.pubky.ios.sdk.general")
+    private let generalLane: SerialLane
+    private let homeserverLane: SerialLane
 
-    init() {}
+    /// The lanes are injectable so a test can park one and watch the other keep working.
+    init(
+        generalLane: SerialLane = SerialLane(name: "app.pubky.ios.sdk.general"),
+        homeserverLane: SerialLane = SerialLane(name: "app.pubky.ios.sdk.homeserver")
+    ) {
+        self.generalLane = generalLane
+        self.homeserverLane = homeserverLane
+    }
 
     func startCookieAuthFlow(capabilities: String) async -> [String] {
         await generalLane.run { PubkyCoreKit.startCookieAuthFlow(capabilitiesStr: capabilities) }
@@ -34,18 +47,18 @@ final class LivePubkySDKClient: PubkySDKClient {
     }
 
     func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] {
-        await generalLane.run { PubkyCoreKit.putWithSession(url: url, content: content, sessionSecret: sessionSecret) }
+        await homeserverLane.run { PubkyCoreKit.putWithSession(url: url, content: content, sessionSecret: sessionSecret) }
     }
 
     func deleteWithSession(url: String, sessionSecret: String) async -> [String] {
-        await generalLane.run { PubkyCoreKit.deleteWithSession(url: url, sessionSecret: sessionSecret) }
+        await homeserverLane.run { PubkyCoreKit.deleteWithSession(url: url, sessionSecret: sessionSecret) }
     }
 
     func listPublic(url: String) async -> [String] {
-        await generalLane.run { PubkyCoreKit.list(url: url) }
+        await homeserverLane.run { PubkyCoreKit.list(url: url) }
     }
 
     func getPublic(url: String) async -> [String] {
-        await generalLane.run { PubkyCoreKit.get(url: url) }
+        await homeserverLane.run { PubkyCoreKit.get(url: url) }
     }
 }
