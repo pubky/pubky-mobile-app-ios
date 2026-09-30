@@ -243,14 +243,15 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
 - **Caches.** After the homeserver accepts the delete, the post's and its replies' entries, its parent's `post` and
   `replies` for a reply, and every timeline that could list it (`LocalPostsModel.listingKeys`, popularity feeds
   included) are dropped.
+- **Search.** Results and the tagged-posts stream of the search screen go through `visible(_:)` like the feeds, so a
+  post Nexus still returns for a while is not listed.
 - **UI.** The "More" pill is a `Menu` (`PostMenuButton`; `PostMenuActions` holds the rules: copy link, copy text unless
   the post is an article or collection, delete for the viewer's own non-collection posts). Delete asks through a
   `confirmationDialog`; iOS 26 shows it as a popover that leaves out cancel-role buttons, so Cancel is a plain button
   there. `MainView` pops the detail of a post that was just deleted, plays the success haptic and announces "Post
   deleted" to VoiceOver when the homeserver accepts.
 - **Left alone.** Attachment files (the web deletes them only "unless shared" by another file, which iOS cannot check
-  yet), tags on the post, collections (their cover file is deleted on the web) and search results, which do not go
-  through the overlay.
+  yet), tags on the post and collections (their cover file is deleted on the web).
 
 ### Settings and mutes
 

@@ -124,6 +124,26 @@ final class PostDeletionUITests: XCTestCase {
         XCTAssertFalse(element(app, "write.error").exists)
     }
 
+    func testASearchDoesNotListAPostJustDeleted() {
+        let app = launch()
+        delete(app, cardContaining: "A post I will delete")
+        confirmDelete(app)
+        XCTAssertTrue(app.staticTexts["A post I will delete"].waitForNonExistence(timeout: 10), "gone from the feed")
+
+        // The fake Nexus keeps returning it for "post", as the real one does until it has indexed the delete.
+        app.buttons["Search"].tap()
+        let field = element(app, "search.field")
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        field.typeText("post")
+        // People and posts come in together once the search has answered.
+        XCTAssertTrue(app.staticTexts["People"].waitForExistence(timeout: 10), "the results are in")
+        XCTAssertTrue(app.staticTexts["Posts"].exists, "the other post is a result")
+        // Not listed, and not listed as a placeholder either (what the overlay does to a card it does not filter out).
+        XCTAssertFalse(app.staticTexts["post.tombstone"].exists, "what the viewer deleted is not a result")
+        XCTAssertFalse(app.staticTexts["A post I will delete"].exists)
+    }
+
     func testCancellingTheConfirmationKeepsThePost() {
         let app = launch()
         delete(app, cardContaining: "A post I will delete")

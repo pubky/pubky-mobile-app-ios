@@ -685,7 +685,11 @@ enum NexusFixtures {
                 return .http(status: 200, body: data([["user_id": author, "score": 5]]))
             }
             if path.hasSuffix("/v0/search/posts/by_content") {
-                return .http(status: 200, body: data([["post_key": "\(author):0035Q4D3H1SF0", "score": 1.0]]))
+                // With the deleting fixtures the viewer's own deletable post matches too, so a journey can search
+                // for a post it just deleted (Nexus keeps returning it for a while).
+                var hits: [[String: Any]] = [["post_key": "\(author):0035Q4D3H1SF0", "score": 1.0]]
+                if deletionFixtures { hits.append(["post_key": "\(SDKFixtures.pubky):\(deletablePostID)", "score": 0.9]) }
+                return .http(status: 200, body: data(hits))
             }
             if path.hasSuffix("/v0/tags/hot") {
                 return .http(status: 200, body: data([

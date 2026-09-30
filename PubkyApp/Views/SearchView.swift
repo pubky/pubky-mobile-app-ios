@@ -10,6 +10,7 @@ struct SearchView: View {
     @FocusState private var focused: Bool
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
 
     var body: some View {
         ScrollView {
@@ -139,10 +140,12 @@ struct SearchView: View {
 
     @ViewBuilder
     private func resultsView(_ results: SearchModel.Results) -> some View {
+        // Nexus may still return what the viewer just deleted: the same overlay as the feeds.
+        let posts = deletedPosts?.visible(results.posts) ?? results.posts
         if let error = model.error {
             FeedErrorView(message: PostListView.message(for: error)) { Task { await model.search(results.query) } }
                 .frame(minHeight: 240)
-        } else if results.tags.isEmpty, results.people.isEmpty, results.posts.isEmpty, !model.isSearching {
+        } else if results.tags.isEmpty, results.people.isEmpty, posts.isEmpty, !model.isSearching {
             emptyState("Nothing matches “\(results.query)” yet.")
         } else {
             if !results.tags.isEmpty {
@@ -156,17 +159,12 @@ struct SearchView: View {
                 }
             }
             if !results.people.isEmpty { peopleSection(results.people) }
-            if !results.posts.isEmpty {
+            if !posts.isEmpty {
                 VStack(alignment: .leading, spacing: Spacing.s3) {
                     SectionTitle(text: "Posts")
                     LazyVStack(spacing: Spacing.s3) {
-                        ForEach(results.posts) { post in
+                        ForEach(posts) { post in
                             PostCardView(post: post, endpoints: endpoints)
-                                .contentShape(Rectangle())
-                                .onTapGesture {
-                                    model.remember(results.query)
-                                    linkHandler.open(.post(author: post.details.author, id: post.details.id))
-                                }
                         }
                     }
                 }
@@ -196,8 +194,6 @@ struct SearchView: View {
                     LazyVStack(spacing: Spacing.s3) {
                         ForEach(model.tagCollections) { post in
                             PostCardView(post: post, endpoints: endpoints)
-                                .contentShape(Rectangle())
-                                .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
                         }
                     }
                 }
@@ -212,15 +208,15 @@ struct SearchView: View {
                 case .failed(let error):
                     FeedErrorView(message: PostListView.message(for: error)) { Task { await posts.retry() } }.frame(minHeight: 200)
                 case .loaded:
-                    if posts.posts.isEmpty {
+                    let visible = deletedPosts?.visible(posts.posts) ?? posts.posts
+                    if visible.isEmpty {
                         emptyState("No posts tagged \(model.selectedTags.map { "#\($0)" }.joined(separator: " ")) yet.")
                     } else {
                         LazyVStack(spacing: Spacing.s3) {
-                            ForEach(posts.posts) { post in
+                            ForEach(visible) { post in
                                 PostCardView(post: post, endpoints: endpoints)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
-                                    .task { await posts.loadMoreIfNeeded(currentItem: post) }
+                                    // Page from the last row shown: the last one loaded may be hidden (just deleted).
+                                    .task { if post.id == visible.last?.id { await posts.loadMore() } }
                             }
                             if posts.isLoadingMore { ProgressView().tint(Color.baseBrand) }
                         }
