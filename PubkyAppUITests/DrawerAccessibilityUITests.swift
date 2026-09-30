@@ -22,4 +22,25 @@ final class DrawerAccessibilityUITests: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["drawer.filters"].waitForNonExistence(timeout: 5), "tapping it closes the drawer")
         XCTAssertTrue(app.buttons["home.filters"].exists)
     }
+
+    /// The modal trait does not reach the floating bottom bar, which the shell draws over the whole stack: it is
+    /// hidden from assistive technology while a drawer is open, and back once it closes.
+    func testTheBottomBarIsOutOfReachWhileADrawerIsOpen() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiFixture", "restored"]
+        app.launch()
+        XCTAssertTrue(app.buttons["home.feed.default"].waitForExistence(timeout: 15), "the feed tabs")
+        XCTAssertTrue(app.buttons["home.profile"].exists, "the bottom bar, before any drawer opens")
+
+        app.buttons["home.discovery"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["drawer.discovery"].waitForExistence(timeout: 5), "the drawer is open")
+        XCTAssertTrue(app.buttons["home.profile"].waitForNonExistence(timeout: 5), "the bottom bar is hidden from assistive technology")
+        XCTAssertFalse(app.buttons["Home"].exists)
+
+        // Away from the panel, which covers the trailing 228 points.
+        app.buttons["Close menu"].coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["drawer.discovery"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["home.profile"].waitForExistence(timeout: 5), "the bottom bar is back")
+    }
 }
