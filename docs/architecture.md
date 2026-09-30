@@ -147,7 +147,7 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
   `v0/bootstrap/{pubky}`, which returns posts, authors and files in one round trip. Older pages use `end=<oldest indexed_at>`
   and are deduplicated by composite id.
   Only a short page from Nexus ends a list (posts, users, notifications). A failed request keeps it pageable (the next
-  row that asks asks again, and user lists and notifications show a "Try again" row) and so does a full page that repeats what is listed; offset paging
+  row that asks asks again, and post lists, search tag posts, user lists and notifications show a "Try again" row) and so does a full page that repeats what is listed; offset paging
   (popularity feeds, user lists) skips by what Nexus has returned, repeats included, and a filtered notifications list
   that pages on by itself stops on a page that brought nothing new instead of asking for it forever.
 
