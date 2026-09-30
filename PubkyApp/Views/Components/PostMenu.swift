@@ -30,12 +30,14 @@ struct PostMenuButton: View {
     let post: TimelinePost
     let endpoints: NexusEndpoints
 
+    @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
     /// The pill shows a check for a moment after something was copied, like the profile's copy pill.
     @State private var didCopy = false
     @State private var copyFeedback = 0
+    @State private var confirmsDelete = false
 
     private var actions: PostMenuActions {
-        PostMenuActions(post: post, viewer: nil, webURL: endpoints.configuration.webURL)
+        PostMenuActions(post: post, viewer: deletedPosts?.pubky, isDeleted: deletedPosts?.isDeleted(post) ?? post.isTombstone, webURL: endpoints.configuration.webURL)
     }
 
     var body: some View {
@@ -52,6 +54,14 @@ struct PostMenuButton: View {
                     Label { Text("Copy text of post") } icon: { Image(.iconFileText) }
                 }
             }
+            if actions.canDelete {
+                Divider()
+                Button(role: .destructive) {
+                    confirmsDelete = true
+                } label: {
+                    Label { Text("Delete post") } icon: { Image(.iconTrash2) }
+                }
+            }
         } label: {
             Image(didCopy ? .iconCheck : .iconEllipsis)
                 .resizable()
@@ -65,8 +75,25 @@ struct PostMenuButton: View {
         .menuOrder(.fixed)
         .buttonStyle(.plain)
         .accessibilityLabel("More")
-        .accessibilityHint("Copy link or text")
+        .accessibilityHint(actions.canDelete ? "Copy link or text, or delete this post" : "Copy link or text")
         .accessibilityIdentifier(AccessibilityID.postMenu)
+        .confirmationDialog("Delete post?", isPresented: $confirmsDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                Task { await deletedPosts?.delete(post) }
+            }
+            .accessibilityIdentifier(AccessibilityID.deletePostConfirmButton)
+            // iOS 26 shows this dialog as a popover, which leaves out cancel-role buttons (as in the composer's
+            // discard dialog): a plain button keeps "Cancel" on screen there, the role keeps it apart before.
+            if #available(iOS 26, *) {
+                Button("Cancel") {}
+                    .accessibilityIdentifier(AccessibilityID.deletePostCancelButton)
+            } else {
+                Button("Cancel", role: .cancel) {}
+                    .accessibilityIdentifier(AccessibilityID.deletePostCancelButton)
+            }
+        } message: {
+            Text("This action cannot be undone. The post will be permanently deleted.")
+        }
         .sensoryFeedback(.success, trigger: copyFeedback)
         .task(id: didCopy) {
             guard didCopy else { return }

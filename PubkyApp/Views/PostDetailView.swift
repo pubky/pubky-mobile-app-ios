@@ -11,10 +11,13 @@ struct PostDetailView: View {
 
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
+    @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
 
-    /// The loaded replies, then the viewer's own that Nexus has not returned yet (replies load ascending).
+    /// The loaded replies, then the viewer's own that Nexus has not returned yet (replies load ascending),
+    /// without the ones the viewer just deleted.
     private var displayedReplies: [TimelinePost] {
-        model.replies + (localPosts?.replies(to: model.compositeID, excluding: model.replies) ?? [])
+        let replies = model.replies + (localPosts?.replies(to: model.compositeID, excluding: model.replies) ?? [])
+        return deletedPosts?.visible(replies) ?? replies
     }
 
     var body: some View {
@@ -34,14 +37,17 @@ struct PostDetailView: View {
         .refreshable { await model.refresh() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             // A deleted post takes no reply: its thread stays, the bar goes.
-            if let post = model.post, model.collection == nil, !post.isTombstone {
+            if let post = model.post, model.collection == nil, !(deletedPosts?.isDeleted(post) ?? post.isTombstone) {
                 ReplyBar(post: post, viewer: viewer)
                     .padding(.bottom, bottomInset)
                     .background(Color.baseBackground)
             }
         }
         // Forget the local replies Nexus now returns (here, not in `body`: it changes observable state).
-        .onChange(of: model.replies, initial: true) { _, replies in localPosts?.reconcile(with: replies) }
+        .onChange(of: model.replies, initial: true) { _, replies in
+            localPosts?.reconcile(with: replies)
+            deletedPosts?.reconcile(with: replies)
+        }
         .navigationTitle(model.collection == nil ? "Post" : "Collection")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.baseBackground, for: .navigationBar)
@@ -85,13 +91,14 @@ struct PostDetailView: View {
                 .font(PubkyFont.caption)
                 .foregroundStyle(Color.baseMutedForeground)
         case .loaded:
-            if model.items.isEmpty {
+            let items = deletedPosts?.visible(model.items) ?? model.items
+            if items.isEmpty {
                 Text(collection.items.isEmpty ? "This collection is empty." : "The posts in this collection aren't available.")
                     .font(PubkyFont.body)
                     .foregroundStyle(Color.baseMutedForeground)
                     .padding(.vertical, Spacing.s2)
             } else {
-                ForEach(model.items) { item in
+                ForEach(items) { item in
                     PostCardView(post: item, endpoints: endpoints)
                         .contentShape(Rectangle())
                         .onTapGesture { linkHandler.open(.post(author: item.details.author, id: item.details.id)) }

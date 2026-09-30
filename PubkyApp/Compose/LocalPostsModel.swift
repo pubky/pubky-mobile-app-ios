@@ -23,6 +23,8 @@ final class LocalPostsModel {
         /// double counts a reply Nexus already indexed.
         let parentReplyCount: Int?
         let recordedAt: Date
+        /// The viewer deleted this post (see `markDeleted`).
+        var isDeleted = false
 
         var compositeID: String { post.id }
     }
@@ -70,10 +72,27 @@ final class LocalPostsModel {
 
     // MARK: Reading
 
+    /// The viewer deleted this post: it is no longer listed, merged into a feed or returned by `post(_:)`. The
+    /// entry stays, though, as `displayedReplyCount`'s baseline: dropping it would take the reply out of the
+    /// count while Nexus may not have indexed it yet, and `DeletedPostsModel` then takes it out again.
+    func markDeleted(_ compositeID: String) {
+        setDeleted(true, for: compositeID)
+    }
+
+    /// Takes `markDeleted` back when the homeserver refused the delete.
+    func unmarkDeleted(_ compositeID: String) {
+        setDeleted(false, for: compositeID)
+    }
+
+    private func setDeleted(_ deleted: Bool, for compositeID: String) {
+        guard let index = entries.lastIndex(where: { $0.compositeID == compositeID }), entries[index].isDeleted != deleted else { return }
+        entries[index].isDeleted = deleted
+    }
+
     /// The local copy, for seeding a post detail opened before Nexus knows it.
     func post(_ compositeID: String) -> TimelinePost? {
         let current = now()
-        return entries.last { $0.compositeID == compositeID && !isExpired($0, at: current) }?.post
+        return entries.last { $0.compositeID == compositeID && !$0.isDeleted && !isExpired($0, at: current) }?.post
     }
 
     /// Root posts to put above `loaded` in a feed, newest first. A feed admits them only when it is a
@@ -87,7 +106,7 @@ final class LocalPostsModel {
         let loadedIDs = Set(loaded.map(\.id))
         let current = now()
         return entries.reversed().compactMap { entry in
-            guard entry.parentCompositeID == nil, !isExpired(entry, at: current), !loadedIDs.contains(entry.compositeID), Self.matches(filter.kind, entry.post) else { return nil }
+            guard entry.parentCompositeID == nil, !entry.isDeleted, !isExpired(entry, at: current), !loadedIDs.contains(entry.compositeID), Self.matches(filter.kind, entry.post) else { return nil }
             return entry.post
         }
     }
@@ -103,7 +122,7 @@ final class LocalPostsModel {
         let loadedIDs = Set(loaded.map(\.id))
         let current = now()
         return entries.compactMap { entry in
-            guard entry.parentCompositeID == parentCompositeID, !isExpired(entry, at: current), !loadedIDs.contains(entry.compositeID) else { return nil }
+            guard entry.parentCompositeID == parentCompositeID, !entry.isDeleted, !isExpired(entry, at: current), !loadedIDs.contains(entry.compositeID) else { return nil }
             return entry.post
         }
     }
@@ -119,7 +138,8 @@ final class LocalPostsModel {
     /// before the viewer's replies plus those replies. Adding the local replies to `counts.replies` would
     /// count one twice once Nexus indexed it but no list had returned it yet, so the baseline is the parent's
     /// count when the earliest unexpired local reply was recorded, and the larger of the two wins. Once every
-    /// local reply is reconciled or expired this is `counts.replies` again.
+    /// local reply is reconciled or expired this is `counts.replies` again. Replies the viewer deleted still
+    /// count here (see `markDeleted`); `DeletedPostsModel.replyCount(_:ofPost:)` takes them off.
     func displayedReplyCount(for post: TimelinePost) -> Int {
         let reported = post.post.counts.replies
         let current = now()
@@ -169,30 +189,41 @@ final class LocalPostsModel {
     }
 
     /// The cached views that would not show the post: the parent's post (reply count) and replies, and the
-    /// timelines that could contain it. Cache files are keyed by hash, so the keys are enumerated instead
-    /// of matched by prefix: every reach and content filter that admits the post, plain and scoped to one
-    /// of its tags, plus the viewer's own posts (or replies) feed and their profile header (post count).
+    /// timelines that could contain it (`listingKeys`).
     private func invalidateCaches(for post: PreparedPost) async {
         let cache = repository.cache
+        let keys = Self.listingKeys(viewer: viewer, kind: post.kind.rawValue, parentCompositeID: post.parentCompositeID, tagLabels: post.tagLabels, sorts: [.recent])
+        for key in keys { await cache.remove(key: key) }
+    }
+
+    /// Cache keys of every view that lists a post of `kind` with these tags, or counts it. Cache files are keyed
+    /// by hash, so the keys are enumerated instead of matched by prefix: every reach and content filter that
+    /// admits the post, plain and scoped to one of its tags, plus the viewer's own posts (or replies) feed and
+    /// their profile header (post count); for a reply, its parent's post (reply count) and replies too. A new
+    /// post only belongs in recent-first feeds (`sorts: [.recent]`); one that is being deleted may sit in a
+    /// popularity feed as well. `viewer` is the author: only the viewer writes posts here.
+    static func listingKeys(viewer: String, kind: String, parentCompositeID: String?, tagLabels: [String], sorts: [FeedSort]) -> [String] {
         typealias Key = NexusRepository.Key
         var keys = [Key.userView(viewer, viewer: viewer)]
 
-        let kinds = FeedKind.allCases.filter { $0.kind == nil || $0.kind == post.kind.rawValue }
-        if let parent = post.parentCompositeID {
+        let kinds = FeedKind.allCases.filter { $0.kind == nil || $0.kind == kind }
+        if let parent = parentCompositeID {
             keys.append(Key.post(parent, viewer: viewer))
             keys.append(Key.replies(parent, viewer: viewer))
             keys += kinds.map { Key.timeline(FeedFilter(kind: $0, author: viewer, authorReplies: true), viewer: viewer) }
         } else {
-            let tagScopes: [[String]] = [[]] + post.tagLabels.map { [$0] }
+            let tagScopes: [[String]] = [[]] + tagLabels.map { [$0] }
             for reach in FeedReach.allCases {
-                for kind in kinds {
-                    for tags in tagScopes {
-                        keys.append(Key.timeline(FeedFilter(reach: reach, sort: .recent, kind: kind, tags: tags), viewer: viewer))
+                for sort in sorts {
+                    for feedKind in kinds {
+                        for tags in tagScopes {
+                            keys.append(Key.timeline(FeedFilter(reach: reach, sort: sort, kind: feedKind, tags: tags), viewer: viewer))
+                        }
                     }
                 }
             }
             keys += kinds.map { Key.timeline(FeedFilter(kind: $0, author: viewer), viewer: viewer) }
         }
-        for key in keys { await cache.remove(key: key) }
+        return keys
     }
 }

@@ -10,6 +10,7 @@ struct PostCardView: View {
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(\.compose) private var compose
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
+    @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
 
     /// Parsed `{title, body}` for `kind: long` posts; nil renders the content as a regular post.
     private var article: ArticleContent? {
@@ -23,8 +24,9 @@ struct PostCardView: View {
         return CollectionContent.parse(post.details.content)
     }
 
-    /// Deleted by its author: the body becomes a placeholder and the card loses its tags and actions.
-    private var isDeleted: Bool { post.isTombstone }
+    /// Deleted by its author, as Nexus reports it or as the viewer just did: the body becomes a placeholder and
+    /// the card loses its tags and actions.
+    private var isDeleted: Bool { deletedPosts?.isDeleted(post) ?? post.isTombstone }
 
     var body: some View {
         if let collection {
@@ -162,7 +164,8 @@ struct PostCardView: View {
     }
 
     private var replyCount: Int {
-        localPosts?.displayedReplyCount(for: post) ?? post.post.counts.replies
+        let shown = localPosts?.displayedReplyCount(for: post) ?? post.post.counts.replies
+        return deletedPosts?.replyCount(shown, ofPost: post.id) ?? shown
     }
 
     private var displayName: String {
@@ -220,10 +223,11 @@ struct RepostPreviewCard: View {
     let endpoints: NexusEndpoints
 
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
 
     var body: some View {
         Group {
-            if let original, original.isTombstone {
+            if let original, deletedPosts?.isDeleted(original.asTimelinePost) ?? original.isTombstone {
                 // Like the web's preview of a deleted post: the placeholder alone, still opening the original.
                 unavailable(PostTombstone.message)
                     .contentShape(Rectangle())

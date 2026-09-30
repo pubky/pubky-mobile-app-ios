@@ -115,10 +115,12 @@
 		B267BD6234623C17D046F6AC /* ComposeContext.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E0FB6F56C37581F33713030 /* ComposeContext.swift */; };
 		B2C698FAF298092D8A6346AD /* AuthPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4A726A5795F7DEF347959B40 /* AuthPolicy.swift */; };
 		B56BD8584C7A93A757F19F17 /* PostDetailModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30A4D3102098049ABC9D93C3 /* PostDetailModel.swift */; };
+		B81B187E7F9107FAEA3C248F /* DeletedPostsModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8696DA7A9E313D5F9D94CE4 /* DeletedPostsModel.swift */; };
 		B8D0721DDC306A86E562B119 /* PubkyAppSpecsKitContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1518DC70648A24343AEDDC38 /* PubkyAppSpecsKitContractTests.swift */; };
 		B9E347C024C98636A1F1CE9C /* PubkySDKClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F6EE055FDCB48197F383E8D /* PubkySDKClient.swift */; };
 		BAAC4C29040D86AF47114329 /* DeadlineClock.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84B19E9FE71FFFD7078F16FE /* DeadlineClock.swift */; };
 		BE01DA2AD01E70833D73B800 /* ProfileService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F90820E6D9EB6A3025DC843 /* ProfileService.swift */; };
+		BE2B0E027AF5FC81636D6A78 /* DeletedPostsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF9E9FB9BB7A5B288E75B784 /* DeletedPostsTests.swift */; };
 		BEE9530D8EE7FD158043A881 /* XCallbackURLBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4C722F794970DAC6B21230D /* XCallbackURLBuilder.swift */; };
 		C0BA61FCB0C4A641D7EDBAFD /* LinkPreviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B9021016D6E874BC92BB391A /* LinkPreviewTests.swift */; };
 		C1287EDC23A3379DD893164B /* MentionSearchModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F8D3F89EDBF7D045FB8ACF7 /* MentionSearchModelTests.swift */; };
@@ -343,6 +345,7 @@
 		DCA8707906E2DC3333BE9D6D /* SideDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SideDrawer.swift; sourceTree = "<group>"; };
 		DE438D5E7AC7CB8D33F9CC52 /* NexusSearchEndpointsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusSearchEndpointsTests.swift; sourceTree = "<group>"; };
 		DED8A27C7477E8D77B9645DF /* PubkyAppLiveTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PubkyAppLiveTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		DF9E9FB9BB7A5B288E75B784 /* DeletedPostsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeletedPostsTests.swift; sourceTree = "<group>"; };
 		E035EE7ED941FCC12D98B534 /* ComposerParentPreviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerParentPreviewTests.swift; sourceTree = "<group>"; };
 		E4CDB9470D2FFC3A9E4E8E47 /* PreferencesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreferencesTests.swift; sourceTree = "<group>"; };
 		E6358C5EDCD9B765936518C0 /* PostDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostDetailView.swift; sourceTree = "<group>"; };
@@ -358,6 +361,7 @@
 		F4E683DB58E611978EBCB970 /* ArticleViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleViews.swift; sourceTree = "<group>"; };
 		F756C9EB3CC5D1A23690ECBC /* DiscoveryDrawerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscoveryDrawerView.swift; sourceTree = "<group>"; };
 		F843EBBAB5579D447C818738 /* ComposeButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposeButton.swift; sourceTree = "<group>"; };
+		F8696DA7A9E313D5F9D94CE4 /* DeletedPostsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeletedPostsModel.swift; sourceTree = "<group>"; };
 		F887CF2A8C13C6C101ED25EB /* Fakes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Fakes.swift; sourceTree = "<group>"; };
 		FABB5706EC662CC4350058D5 /* HotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotView.swift; sourceTree = "<group>"; };
 		FE12406E80EC6C4FC4443348 /* InterTight-Light.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "InterTight-Light.ttf"; sourceTree = "<group>"; };
@@ -542,6 +546,7 @@
 				2F8E654E25E8A18203717A30 /* AppSessionModel.swift */,
 				23B92A61F23ADB1296CB7F98 /* AppSessionState.swift */,
 				BDAA5AB9B5F3A1FAD84356D0 /* BackgroundActivity.swift */,
+				F8696DA7A9E313D5F9D94CE4 /* DeletedPostsModel.swift */,
 				C4C6612D907E917B0923E3DC /* DiscoverModels.swift */,
 				24D1CF7A32A0EA7F3EA0B213 /* FollowModel.swift */,
 				1C16F57689C5E979FE5BE559 /* HomeTimelineModel.swift */,
@@ -676,6 +681,7 @@
 				E035EE7ED941FCC12D98B534 /* ComposerParentPreviewTests.swift */,
 				4BA986B28EA9ACD40CF5F67A /* ComposerTextViewTests.swift */,
 				9E940A61F91C52A0B0FE4AFF /* ComposeRulesTests.swift */,
+				DF9E9FB9BB7A5B288E75B784 /* DeletedPostsTests.swift */,
 				D422F24E3311BFB53E1C9B90 /* DesignSystemTests.swift */,
 				473865AC31C7D00859EC1391 /* DiscoverTests.swift */,
 				712219D27D5C330D8C71F04B /* FeedPagingRaceTests.swift */,
@@ -928,6 +934,7 @@
 				305990503C84C83F3098B3B7 /* CustomFeeds.swift in Sources */,
 				BAAC4C29040D86AF47114329 /* DeadlineClock.swift in Sources */,
 				DD0DE31B111A86CB9C520D76 /* DebugFixture.swift in Sources */,
+				B81B187E7F9107FAEA3C248F /* DeletedPostsModel.swift in Sources */,
 				3C8A5168998724BA2B3E15E4 /* DiscoverModels.swift in Sources */,
 				C8532A9CB28DD3CE8D78CBA0 /* DiscoveryDrawerView.swift in Sources */,
 				CE07CE0D48AA46A1519CDF85 /* ExternalLinks.swift in Sources */,
@@ -1037,6 +1044,7 @@
 				984698EAEF959F8C81355E6E /* ComposerModelTests.swift in Sources */,
 				C74143F181BD68DFDC019D8F /* ComposerParentPreviewTests.swift in Sources */,
 				D214009A8C159FEBD6C918D7 /* ComposerTextViewTests.swift in Sources */,
+				BE2B0E027AF5FC81636D6A78 /* DeletedPostsTests.swift in Sources */,
 				52FE4AB3C82B0AAF4355B041 /* DesignSystemTests.swift in Sources */,
 				41091EA2DD26A4296BCD352D /* DiscoverTests.swift in Sources */,
 				D80C9ED7084881EB3D7FC73F /* FeedPagingRaceTests.swift in Sources */,

@@ -38,6 +38,8 @@ struct MainView: View {
     @State private var tagWrites: TagModel
     /// What the viewer published this session, shown until Nexus indexes it.
     @State private var localPosts: LocalPostsModel
+    /// What the viewer deleted this session, hidden or shown as a tombstone until Nexus catches up.
+    @State private var deletedPosts: DeletedPostsModel
     /// Which composer is on screen; entry points reach it through `\.compose`.
     @State private var composer = ComposePresenter()
     /// The confirmation of the last publish, on its way out after a few seconds.
@@ -62,7 +64,9 @@ struct MainView: View {
         _collections = State(initialValue: CollectionsModel(repository: nexus, viewer: pubky))
         _follows = State(initialValue: FollowModel(service: writes, repository: nexus))
         _tagWrites = State(initialValue: TagModel(service: writes, repository: nexus))
-        _localPosts = State(initialValue: LocalPostsModel(viewer: pubky, repository: nexus))
+        let localPosts = LocalPostsModel(viewer: pubky, repository: nexus)
+        _localPosts = State(initialValue: localPosts)
+        _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts))
         postWrites = PostWriteService(service: writes)
     }
 
@@ -106,6 +110,7 @@ struct MainView: View {
         .environment(follows)
         .environment(tagWrites)
         .environment(localPosts)
+        .environment(deletedPosts)
         .environment(\.compose, ComposeAction(presenter: composer))
         .overlay(alignment: .top) {
             if let error = follows.lastError {
@@ -118,6 +123,11 @@ struct MainView: View {
                     .padding(.top, Spacing.s2)
                     .transition(.move(edge: .top).combined(with: .opacity))
                     .task { try? await Task.sleep(for: .seconds(5)); tagWrites.dismissError() }
+            } else if let error = deletedPosts.lastError {
+                WriteErrorBanner(error: error, undone: true) { deletedPosts.dismissError() }
+                    .padding(.top, Spacing.s2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .task { try? await Task.sleep(for: .seconds(5)); deletedPosts.dismissError() }
             } else if let error = preferences.lastError {
                 WriteErrorBanner(error: error, undone: false) { preferences.dismissError() }
                     .padding(.top, Spacing.s2)
@@ -136,8 +146,20 @@ struct MainView: View {
         }
         .animation(.default, value: follows.lastError)
         .animation(.default, value: tagWrites.lastError)
+        .animation(.default, value: deletedPosts.lastError)
         .animation(.default, value: preferences.lastError)
         .animation(.default, value: publishNotice)
+        // A delete the homeserver accepted: felt and, for VoiceOver, said (the card is gone from under the finger).
+        .sensoryFeedback(.success, trigger: deletedPosts.confirmedCount)
+        .onChange(of: deletedPosts.confirmedCount) { _, _ in
+            AccessibilityNotification.Announcement("Post deleted").post()
+        }
+        // The detail of a post the viewer just deleted has nothing left to show: back to where they came from.
+        .onChange(of: deletedPosts.entries) { old, new in
+            for (id, entry) in new where old[id] == nil && path.last == .post(author: entry.author, id: entry.postID) {
+                path.removeLast()
+            }
+        }
         // Privacy setting "Show confirmation before redirecting": web links ask first. Nothing but web
         // links and the app's own routes goes any further, whatever put it in front of `openURL`.
         .environment(\.openURL, OpenURLAction { url in

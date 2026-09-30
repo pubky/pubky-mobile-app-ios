@@ -209,11 +209,14 @@ struct PostListView: View {
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
+    @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
 
-    /// Posts by muted authors are hidden on this device (web `muted`).
+    /// Posts by muted authors are hidden on this device (web `muted`), and so are the viewer's own posts they
+    /// just deleted that Nexus may still return.
     private var visiblePosts: [TimelinePost] {
-        guard let muted = preferences?.mutedSet, !muted.isEmpty else { return model.posts }
-        return model.posts.filter { !muted.contains($0.details.author) }
+        var posts = model.posts
+        if let muted = preferences?.mutedSet, !muted.isEmpty { posts = posts.filter { !muted.contains($0.details.author) } }
+        return deletedPosts?.visible(posts) ?? posts
     }
 
     /// What the viewer published this session that this list would show but Nexus has not returned yet.
@@ -224,7 +227,10 @@ struct PostListView: View {
     var body: some View {
         content
             // Forget the local copies Nexus now returns (here, not in `body`: it changes observable state).
-            .onChange(of: model.posts, initial: true) { _, posts in localPosts?.reconcile(with: posts) }
+            .onChange(of: model.posts, initial: true) { _, posts in
+                localPosts?.reconcile(with: posts)
+                deletedPosts?.reconcile(with: posts)
+            }
             // When the newest page ends on a hidden (muted) post, the row-driven trigger never fires:
             // keep fetching until a visible post lands at the tail or the stream ends.
             .task(id: model.posts.count) {
@@ -233,8 +239,12 @@ struct PostListView: View {
             }
     }
 
-    private func isHidden(_ post: TimelinePost) -> Bool {
+    private func isMuted(_ post: TimelinePost) -> Bool {
         preferences?.mutedSet.contains(post.details.author) ?? false
+    }
+
+    private func isHidden(_ post: TimelinePost) -> Bool {
+        isMuted(post) || deletedPosts?.hides(post) == true
     }
 
     @ViewBuilder
@@ -265,7 +275,8 @@ struct PostListView: View {
                         Text(emptyTitle)
                             .font(PubkyFont.heading)
                             .foregroundStyle(Color.baseForeground)
-                        Text(model.posts.isEmpty ? (emptyDetail ?? defaultEmptyDetail) : "Every post loaded here is from someone you muted.")
+                        // Nothing muted in what loaded: the viewer deleted what there was.
+                        Text(model.posts.contains(where: isMuted) ? "Every post loaded here is from someone you muted." : (emptyDetail ?? defaultEmptyDetail))
                             .font(PubkyFont.body)
                             .foregroundStyle(Color.baseMutedForeground)
                             .multilineTextAlignment(.center)

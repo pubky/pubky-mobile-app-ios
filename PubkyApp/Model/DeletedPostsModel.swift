@@ -1,0 +1,167 @@
+import Foundation
+import Observation
+
+/// The viewer's own posts deleted this session, layered over what Nexus reports: deleting is optimistic, so
+/// the post is gone (or a tombstone) at once, rolled back with a notice if the homeserver refuses, and stays
+/// that way until Nexus catches up with the homeserver (seconds to minutes). One per signed-in session, in the
+/// environment like `TagModel` and `LocalPostsModel`.
+///
+/// Like the web's `PostApplication.commitDelete`, the homeserver `DELETE` is always sent and Nexus decides
+/// the final state: the post disappears, or it stays with the content `[DELETED]` when replies, reposts or
+/// tags point at it (web `isPostLinked`). Until Nexus has done so the model predicts the same from the counts
+/// the viewer saw. Attachments are not deleted: the web only does so "unless shared" by another file, which
+/// iOS cannot check yet, and deleting a shared blob would break another post. Tags on the post stay too.
+///
+/// Views ask, never write: `visible(_:)` filters a list, `isDeleted(_:)` says whether a card shows the
+/// placeholder, `replyCount(_:ofPost:)` adjusts a parent's count, and models call `reconcile(with:)` when their
+/// list changes (never from `body`, this is observable state). An entry stops applying when a loaded list
+/// returns the post as a tombstone or `lifetime` after it was recorded (checked when read).
+@MainActor
+@Observable
+final class DeletedPostsModel {
+    enum Outcome: Equatable, Sendable {
+        /// Nothing points at the post: Nexus drops it, and lists stop showing it.
+        case removed
+        /// Replies, reposts or tags point at it: Nexus keeps it with `[DELETED]` content, and cards show the
+        /// placeholder.
+        case tombstone
+    }
+
+    struct Entry: Equatable, Sendable {
+        let author: String
+        let postID: String
+        let outcome: Outcome
+        /// `author:id` of the post replied to; nil for a root post.
+        let parentCompositeID: String?
+        let recordedAt: Date
+
+        var compositeID: String { "\(author):\(postID)" }
+    }
+
+    /// Longer than any realistic Nexus lag; after this Nexus's own answer is what the lists show.
+    static let lifetime: TimeInterval = 15 * 60
+
+    private(set) var entries: [String: Entry] = [:]
+    private(set) var pending: Set<String> = []
+    /// Last failure, for a transient notice; cleared on the next attempt.
+    private(set) var lastError: SocialWriteError?
+    /// Deletes the homeserver has accepted: the trigger for the success haptic and the VoiceOver announcement.
+    private(set) var confirmedCount = 0
+
+    let pubky: String
+    @ObservationIgnored private let service: SocialWriteService
+    @ObservationIgnored private let repository: NexusRepository
+    @ObservationIgnored private let localPosts: LocalPostsModel?
+    @ObservationIgnored private let now: @Sendable () -> Date
+
+    init(service: SocialWriteService, repository: NexusRepository, localPosts: LocalPostsModel? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+        self.service = service
+        self.repository = repository
+        self.localPosts = localPosts
+        self.now = now
+        self.pubky = service.pubky
+    }
+
+    // MARK: Reading
+
+    /// Whether the viewer may delete `post`: their own, not a collection (the web also deletes its cover file,
+    /// which iOS does not do yet) and not one that is already deleted.
+    func canDelete(_ post: TimelinePost) -> Bool {
+        post.details.author == pubky && post.details.kind != "collection" && !isDeleted(post)
+    }
+
+    /// The post is deleted, as Nexus reports it or as the viewer just did: its card shows the placeholder.
+    func isDeleted(_ post: TimelinePost) -> Bool {
+        post.isTombstone || entry(post.id) != nil
+    }
+
+    func isPending(_ compositeID: String) -> Bool { pending.contains(compositeID) }
+
+    /// Lists drop a deleted post that Nexus is expected to stop returning; a tombstone stays.
+    func hides(_ post: TimelinePost) -> Bool {
+        entry(post.id)?.outcome == .removed
+    }
+
+    func visible(_ posts: [TimelinePost]) -> [TimelinePost] {
+        entries.isEmpty ? posts : posts.filter { !hides($0) }
+    }
+
+    /// `shown` (the parent's reply count as `LocalPostsModel.displayedReplyCount` gives it) less the replies the
+    /// viewer deleted for good and Nexus may still count. A reply kept as a tombstone stays in the thread and
+    /// in the count. Once Nexus has processed the delete its count already excludes the reply until this entry
+    /// expires, so the number can read one low for a while; that beats showing a reply that is gone.
+    func replyCount(_ shown: Int, ofPost compositeID: String) -> Int {
+        let current = now()
+        let removed = entries.values.filter { $0.parentCompositeID == compositeID && $0.outcome == .removed && !isExpired($0, at: current) }.count
+        return max(0, shown - removed)
+    }
+
+    /// What Nexus will do with the post, judged like the web's `isPostLinked` by the counts the viewer saw.
+    static func predictedOutcome(for counts: NexusPostCounts) -> Outcome {
+        counts.replies > 0 || counts.reposts > 0 || counts.tags > 0 ? .tombstone : .removed
+    }
+
+    /// Forgets the entries Nexus has caught up with: a loaded list that returns the post as a tombstone (and the
+    /// expired ones). Call when a model's loaded list changes. A post Nexus dropped cannot be seen in a list,
+    /// so `removed` entries only expire.
+    func reconcile(with loaded: [TimelinePost]) {
+        guard !entries.isEmpty else { return }
+        let current = now()
+        let reflected = Set(loaded.filter(\.isTombstone).map(\.id))
+        let kept = entries.filter { id, entry in !isExpired(entry, at: current) && !reflected.contains(id) }
+        if kept.count != entries.count { entries = kept }
+    }
+
+    // MARK: Deleting
+
+    /// Hides the post (or turns it into a tombstone) at once, sends the `DELETE` and rolls back with the
+    /// error if the homeserver refuses. The overlay is in place before the first suspension, so views update
+    /// at once.
+    func delete(_ post: TimelinePost) async {
+        let id = post.id
+        guard canDelete(post), !pending.contains(id) else { return }
+        lastError = nil
+
+        let recordedAt = now()
+        let outcome = Self.predictedOutcome(for: post.post.counts)
+        let parent = post.post.relationships.replied.flatMap { NexusRepository.compositeIDs(fromPostURIs: [$0]).first }
+        entries = entries.filter { !isExpired($0.value, at: recordedAt) }
+        entries[id] = Entry(author: post.details.author, postID: post.details.id, outcome: outcome, parentCompositeID: parent, recordedAt: recordedAt)
+        pending.insert(id)
+        if outcome == .removed { localPosts?.markDeleted(id) }
+        defer { pending.remove(id) }
+
+        do {
+            try await service.deletePost(id: post.details.id)
+            confirmedCount += 1
+            await invalidateCaches(for: post, parent: parent)
+        } catch {
+            entries[id] = nil
+            localPosts?.unmarkDeleted(id)
+            lastError = error
+        }
+    }
+
+    func dismissError() { lastError = nil }
+
+    // MARK: Internals
+
+    private func entry(_ compositeID: String) -> Entry? {
+        guard let entry = entries[compositeID], !isExpired(entry, at: now()) else { return nil }
+        return entry
+    }
+
+    private func isExpired(_ entry: Entry, at date: Date) -> Bool {
+        date.timeIntervalSince(entry.recordedAt) >= Self.lifetime
+    }
+
+    /// The post itself and its replies, the parent's post and replies for a reply, and every timeline that could
+    /// list it (`LocalPostsModel.listingKeys`, popularity feeds included).
+    private func invalidateCaches(for post: TimelinePost, parent: String?) async {
+        typealias Key = NexusRepository.Key
+        var keys = LocalPostsModel.listingKeys(viewer: pubky, kind: post.details.kind, parentCompositeID: parent, tagLabels: post.post.tags.map(\.label), sorts: FeedSort.allCases)
+        keys.append(Key.post(post.id, viewer: pubky))
+        keys.append(Key.replies(post.id, viewer: pubky))
+        for key in keys { await repository.cache.remove(key: key) }
+    }
+}
