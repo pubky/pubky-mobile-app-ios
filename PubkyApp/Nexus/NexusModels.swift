@@ -7,6 +7,16 @@ import Foundation
 /// Epoch milliseconds, as Nexus reports `indexed_at`.
 typealias NexusTimestamp = Int64
 
+extension Sequence {
+    /// The elements with repeated ids dropped, keeping the first occurrence of each and the order. Lists
+    /// Nexus returns feed `ForEach`, where a repeated id is undefined behaviour, so the repository never
+    /// hands one on.
+    func uniqued<ID: Hashable>(by id: (Element) -> ID) -> [Element] {
+        var seen = Set<ID>()
+        return filter { seen.insert(id($0)).inserted }
+    }
+}
+
 // MARK: Posts
 
 struct NexusPostDetails: Codable, Equatable, Sendable {
@@ -319,7 +329,12 @@ struct NexusNotification: Codable, Equatable, Sendable, Identifiable {
     let timestamp: NexusTimestamp
     let body: Body
 
-    var id: String { "\(timestamp):\(body.type):\(actor ?? "")" }
+    /// Timestamp, type, actor and what it is about: one actor can tag two posts (or one post twice) in the
+    /// same millisecond, and those must not collapse into one row.
+    var id: String {
+        let subject = [body.postURI, body.tagLabel, body.replyURI, body.repostURI, body.embedURI, body.deletedURI, body.editedURI].compactMap { $0 }
+        return "\(timestamp):\(body.type):\(actor ?? ""):\(subject.joined(separator: "|"))"
+    }
 
     /// Who did it (web `getActorPubky`).
     var actor: String? {

@@ -40,6 +40,19 @@ struct TimelinePage: Equatable, Sendable, Codable {
     var posts: [TimelinePost]
     /// `indexed_at` of the oldest post, used as the `end` cursor of the next page.
     var oldestIndexedAt: NexusTimestamp? { posts.map(\.details.indexedAt).min() }
+
+    /// A page feeds `ForEach`, which needs unique ids, and Nexus does not promise them: a repeated post
+    /// keeps its first occurrence. Decoding goes through the same rule, so older cache files are covered.
+    init(posts: [TimelinePost]) {
+        self.posts = posts.uniqued(by: \.id)
+    }
+
+    private enum CodingKeys: String, CodingKey { case posts }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(posts: try container.decode([TimelinePost].self, forKey: .posts))
+    }
 }
 
 /// Reads from Nexus with a local-first cache in front. Every public method is pure IO plus cache
@@ -125,7 +138,7 @@ struct NexusRepository: Sendable {
 
     /// First page of `v0/stream/users?source=…&user_id=…`, cached as the resumable unit.
     func fetchUsers(_ source: UserStreamSource, of pubky: String, viewer: String) async throws(NexusError) -> [NexusUser] {
-        let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage))
+        let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage)).uniqued(by: \.details.id)
         await cache.write(users, key: Key.users(source, of: pubky))
         for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
         return users
@@ -133,7 +146,7 @@ struct NexusRepository: Sendable {
 
     /// Next page by offset; not cached.
     func fetchMoreUsers(_ source: UserStreamSource, of pubky: String, viewer: String, skip: Int) async throws(NexusError) -> [NexusUser] {
-        let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage, skip: skip))
+        let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage, skip: skip)).uniqued(by: \.details.id)
         for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
         return users
     }
@@ -151,7 +164,7 @@ struct NexusRepository: Sendable {
         }
         if !missing.isEmpty {
             let users = try await client.postLossy(NexusUser.self, to: endpoints.usersByIDs, body: NexusUsersByIDsBody(userIDs: missing.sorted(), viewerID: viewer, depth: 0))
-            for user in users {
+            for user in users.uniqued(by: \.details.id) {
                 found[user.details.id] = user.details
                 await cache.write(user.details, key: Key.user(user.details.id))
             }
@@ -177,7 +190,7 @@ struct NexusRepository: Sendable {
         } catch {
             throw NexusError.network
         }
-        let page = DiscoveryPage(suggestions: users.map(\.details), hotTags: tags)
+        let page = DiscoveryPage(suggestions: users.map(\.details).uniqued(by: \.id), hotTags: tags.uniqued(by: \.label))
         await cache.write(page, key: Key.discovery(viewer: viewer))
         for details in page.suggestions {
             await cache.write(details, key: Key.user(details.id))
@@ -194,19 +207,16 @@ struct NexusRepository: Sendable {
         }
         guard bootstrap.indexed else { return nil }
 
-        let usersByID = Dictionary(uniqueKeysWithValues: bootstrap.users.map { ($0.details.id, $0.details) })
-        let filesByURI = Dictionary(uniqueKeysWithValues: bootstrap.files.map { ($0.uri, $0) })
+        // Nexus data can repeat a key (the same author twice, two posts sharing a file): first wins, never trap.
+        let usersByID = Dictionary(bootstrap.users.map { ($0.details.id, $0.details) }, uniquingKeysWith: { first, _ in first })
+        let filesByURI = Dictionary(bootstrap.files.map { ($0.uri, $0) }, uniquingKeysWith: { first, _ in first })
         for details in usersByID.values {
             await cache.write(details, key: Key.user(details.id))
         }
-        let postsByID = Dictionary(uniqueKeysWithValues: bootstrap.posts.map { ($0.details.compositeID, $0) })
-        let ordered = bootstrap.ids.stream.compactMap { postsByID[$0] }
+        let postsByID = Dictionary(bootstrap.posts.map { ($0.details.compositeID, $0) }, uniquingKeysWith: { first, _ in first })
+        let ordered = bootstrap.ids.stream.uniqued(by: \.self).compactMap { postsByID[$0] }
         let posts = ordered.map { post in
-            TimelinePost(
-                post: post,
-                author: usersByID[post.details.author],
-                attachments: (post.details.attachments ?? []).compactMap { filesByURI[$0] }
-            )
+            TimelinePost(post: post, author: usersByID[post.details.author], attachments: Self.attachments(of: post, in: filesByURI))
         }
         return TimelinePage(posts: posts)
     }
@@ -249,7 +259,7 @@ struct NexusRepository: Sendable {
 
     func fetchHotTags(_ filter: HotFilter, viewer: String) async throws(NexusError) -> [NexusHotTag] {
         let url = endpoints.hotTags(limit: NexusPolicy.hotPageTagsCount, taggersLimit: NexusPolicy.hotTaggersPerTag, timeframe: filter.timeframe, reach: filter.reach.hotReachParameter, userID: viewer)
-        let tags = try await client.getLossy(NexusHotTag.self, from: url)
+        let tags = try await client.getLossy(NexusHotTag.self, from: url).uniqued(by: \.label)
         await cache.write(tags, key: Key.hotTags(filter, viewer: viewer))
         return tags
     }
@@ -261,7 +271,7 @@ struct NexusRepository: Sendable {
     /// `source=influencers` scoped by reach and timeframe.
     func fetchHotUsers(_ filter: HotFilter, viewer: String) async throws(NexusError) -> [NexusUser] {
         let url = endpoints.userStream(source: .influencers, userID: viewer, viewerID: viewer, limit: NexusPolicy.hotUsersCount, reach: filter.reach.hotReachParameter, timeframe: filter.timeframe)
-        let users = try await client.getLossy(NexusUser.self, from: url)
+        let users = try await client.getLossy(NexusUser.self, from: url).uniqued(by: \.details.id)
         await cache.write(users, key: Key.hotUsers(filter, viewer: viewer))
         for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
         return users
@@ -293,6 +303,7 @@ struct NexusRepository: Sendable {
 
     /// Details in the order of `ids`; ids Nexus has no profile for are dropped.
     func userDetails(ordered ids: [String], viewer: String?) async throws(NexusError) -> [NexusUserDetails] {
+        let ids = ids.uniqued(by: \.self)
         guard !ids.isEmpty else { return [] }
         let found = try await fetchUserDetails(ids, viewer: viewer)
         return ids.compactMap { found[$0] }
@@ -301,17 +312,15 @@ struct NexusRepository: Sendable {
     /// People tagged with all of `tags`, best score first.
     func searchUsers(byTags tags: [String], viewer: String) async throws(NexusError) -> [NexusUserDetails] {
         let hits = try await client.getLossy(NexusUserTagSearchHit.self, from: endpoints.searchUsers(byTags: tags, limit: NexusPolicy.searchResultsPerSection))
-        let ids = hits.map(\.userID)
-        let found = try await fetchUserDetails(ids, viewer: viewer)
-        return ids.compactMap { found[$0] }
+        return try await userDetails(ordered: hits.map(\.userID), viewer: viewer)
     }
 
     func searchPosts(query: String, viewer: String) async throws(NexusError) -> [TimelinePost] {
         let hits = try await client.getLossy(NexusContentSearchHit.self, from: endpoints.searchPosts(query: query, limit: NexusPolicy.searchResultsPerSection))
-        let ids = hits.map(\.postKey)
+        let ids = hits.map(\.postKey).uniqued(by: \.self)
         guard !ids.isEmpty else { return [] }
         let posts = try await client.postLossy(NexusPost.self, to: endpoints.postsByIDs, body: NexusPostsByIDsBody(postIDs: ids, viewerID: viewer, includeAttachmentMetadata: false))
-        let byID = Dictionary(uniqueKeysWithValues: posts.map { ($0.details.compositeID, $0) })
+        let byID = Dictionary(posts.map { ($0.details.compositeID, $0) }, uniquingKeysWith: { first, _ in first })
         return try await hydrate(ids.compactMap { byID[$0] }, viewer: viewer)
     }
 
@@ -323,7 +332,7 @@ struct NexusRepository: Sendable {
 
     /// Newest page, cached; `before` pages older and is not cached.
     func fetchNotifications(_ pubky: String, before: NexusTimestamp? = nil) async throws(NexusError) -> [NexusNotification] {
-        let items = try await client.getLossy(NexusNotification.self, from: endpoints.notifications(pubky, limit: NexusPolicy.notificationsPerPage, end: before.map { $0 - 1 }))
+        let items = try await client.getLossy(NexusNotification.self, from: endpoints.notifications(pubky, limit: NexusPolicy.notificationsPerPage, end: before.map { $0 - 1 })).uniqued(by: \.id)
         if before == nil { await cache.write(items, key: Key.notifications(pubky)) }
         return items
     }
@@ -341,7 +350,7 @@ struct NexusRepository: Sendable {
         var found: [String: NexusPost] = [:]
         for chunk in stride(from: 0, to: ids.count, by: NexusPolicy.byIDsChunk).map({ Array(ids[$0..<min($0 + NexusPolicy.byIDsChunk, ids.count)]) }) {
             let posts = try await client.postLossy(NexusPost.self, to: endpoints.postsByIDs, body: NexusPostsByIDsBody(postIDs: chunk, viewerID: viewer, includeAttachmentMetadata: false))
-            for post in posts { found[post.details.compositeID] = post }
+            for post in posts where found[post.details.compositeID] == nil { found[post.details.compositeID] = post }
         }
         let ordered = ids.compactMap { found[$0] }
         let page = TimelinePage(posts: try await hydrate(ordered, viewer: viewer))
@@ -367,6 +376,7 @@ struct NexusRepository: Sendable {
     /// Attaches author details and attachment metadata. Users come from the cache when fresh,
     /// otherwise from one `users/by_ids` call; files from one `files/by_ids` call.
     func hydrate(_ posts: [NexusPost], viewer: String?) async throws(NexusError) -> [TimelinePost] {
+        let posts = posts.uniqued(by: \.details.compositeID)
         var hydrated = try await hydrateShallow(posts, viewer: viewer)
         let originalIDs = Self.compositeIDs(fromPostURIs: posts.compactMap(\.relationships.reposted))
         guard !originalIDs.isEmpty else { return hydrated }
@@ -374,7 +384,7 @@ struct NexusRepository: Sendable {
         var originals: [String: EmbeddedPost] = [:]
         for chunk in stride(from: 0, to: originalIDs.count, by: NexusPolicy.byIDsChunk).map({ Array(originalIDs[$0..<min($0 + NexusPolicy.byIDsChunk, originalIDs.count)]) }) {
             let fetched = try await client.postLossy(NexusPost.self, to: endpoints.postsByIDs, body: NexusPostsByIDsBody(postIDs: chunk, viewerID: viewer, includeAttachmentMetadata: false))
-            for item in try await hydrateShallow(fetched, viewer: viewer) {
+            for item in try await hydrateShallow(fetched.uniqued(by: \.details.compositeID), viewer: viewer) {
                 originals[item.id] = EmbeddedPost(post: item.post, author: item.author, attachments: item.attachments)
             }
         }
@@ -404,7 +414,7 @@ struct NexusRepository: Sendable {
                 to: endpoints.usersByIDs,
                 body: NexusUsersByIDsBody(userIDs: missingAuthors.sorted(), viewerID: viewer, depth: 0)
             )
-            for user in users {
+            for user in users.uniqued(by: \.details.id) {
                 authors[user.details.id] = user.details
                 await cache.write(user.details, key: Key.user(user.details.id))
             }
@@ -414,15 +424,16 @@ struct NexusRepository: Sendable {
         var files: [String: NexusFileDetails] = [:]
         if !uris.isEmpty {
             let fetched = try await client.postLossy(NexusFileDetails.self, to: endpoints.filesByIDs, body: NexusFilesByIDsBody(uris: uris))
-            for file in fetched { files[file.uri] = file }
+            for file in fetched.uniqued(by: \.uri) { files[file.uri] = file }
         }
 
         return posts.map { post in
-            TimelinePost(
-                post: post,
-                author: authors[post.details.author],
-                attachments: (post.details.attachments ?? []).compactMap { files[$0] }
-            )
+            TimelinePost(post: post, author: authors[post.details.author], attachments: Self.attachments(of: post, in: files))
         }
+    }
+
+    /// The post's files in order, one per URI (an author can list the same file twice; the cards key rows by URI).
+    private static func attachments(of post: NexusPost, in files: [String: NexusFileDetails]) -> [NexusFileDetails] {
+        (post.details.attachments ?? []).uniqued(by: \.self).compactMap { files[$0] }
     }
 }
