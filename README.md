@@ -116,7 +116,9 @@ of the account's own, a tombstone with a reply under it, and a repost of that to
 
 To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
 `-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
-while writes still go to the fake homeserver, so nothing is published. UI tests never use it; they stay offline.
+while writes still go to the fake homeserver, so nothing is published. Add `-uiLiveMutes <pubky,…> <seconds>` to
+have those accounts muted, with the mutes arriving after that delay (as they can when signing in). UI tests never
+use either; they stay offline.
 
 ## Layout
 

@@ -231,11 +231,19 @@ struct PostListView: View {
                 deletedPosts?.reconcile(with: posts)
             }
             // When the newest page ends on a hidden (muted) post, the row-driven trigger never fires:
-            // keep fetching until a visible post lands at the tail or the stream ends.
-            .task(id: model.posts.count) {
+            // keep fetching until a visible post lands at the tail or the stream ends. Keyed on the tail's
+            // hidden state too: signing in, the mutes arrive from the homeserver after the first page, and a
+            // page that just became all-muted must page on (web `TimelineFeedContent` re-filters on mute changes).
+            .task(id: FillTrigger(count: model.posts.count, tailHidden: model.posts.last.map(isHidden) ?? false)) {
                 guard case .loaded = model.phase, let last = model.posts.last, !model.reachedEnd else { return }
                 if isHidden(last) { await model.loadMore() }
             }
+    }
+
+    /// What re-runs the fill-past-hidden-posts task: a new page, or the tail becoming hidden (mutes arriving).
+    private struct FillTrigger: Equatable {
+        let count: Int
+        let tailHidden: Bool
     }
 
     private func isMuted(_ post: TimelinePost) -> Bool {
@@ -280,9 +288,15 @@ struct PostListView: View {
                             .foregroundStyle(Color.baseMutedForeground)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, Spacing.s8)
+                    } else if let error = model.lastError {
+                        // Paging past muted posts failed: say so and offer a retry rather than spinning.
+                        FeedErrorView(message: Self.message(for: error)) {
+                            Task { await model.loadMore() }
+                        }
                     } else {
+                        // Still paging past muted posts: the ordinary loading state, like the web.
                         ProgressView().tint(Color.baseBrand)
-                        Text("Skipping muted accounts…")
+                        Text("Loading posts…")
                             .font(PubkyFont.caption)
                             .foregroundStyle(Color.baseMutedForeground)
                     }

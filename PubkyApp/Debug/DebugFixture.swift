@@ -21,6 +21,11 @@ enum DebugFixture: String, CaseIterable {
     /// fake homeserver, so nothing is ever published. Not for UI tests: they must stay offline.
     static let liveViewerArgument = "-uiLiveViewer"
 
+    /// `-uiLiveMutes <pubky,…> <seconds>` with `-uiLiveViewer`: the viewer's homeserver lists those accounts as
+    /// muted, and every homeserver read waits that many seconds first, the way mutes can arrive after the first
+    /// page when signing in on a slow network.
+    static let liveMutesArgument = "-uiLiveMutes"
+
     /// Empty Keychain: lands on the sign-in screen.
     case signedOut
     /// Sign-in opens a fake Ring that never answers: waiting screen.
@@ -112,6 +117,16 @@ enum DebugFixture: String, CaseIterable {
             cache: cache
         )
         sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
+        if let viewer = liveViewer, let index = arguments.firstIndex(of: Self.liveMutesArgument), arguments.indices.contains(index + 2), let delay = Double(arguments[index + 2]) {
+            let directory = "pubky://\(viewer)/pub/pubky.app/mutes/"
+            let files = arguments[index + 1].split(separator: ",").map { ("\(directory)\($0)", "{\"created_at\":0}") }
+            sdk.seedPublic(directory: directory, files: Dictionary(uniqueKeysWithValues: files))
+            sdk.holdReads()
+            Task {
+                try? await Task.sleep(for: .seconds(delay))
+                sdk.releaseReads()
+            }
+        }
         if let index = arguments.firstIndex(of: Self.failPostWritesArgument), arguments.indices.contains(index + 1), let count = Int(arguments[index + 1]) {
             sdk.failNextWrites(count, forURLsContaining: "/pub/pubky.app/posts/")
         }
