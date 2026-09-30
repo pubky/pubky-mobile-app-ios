@@ -6,7 +6,8 @@ import PubkyCoreKit
 /// Three kinds of execution lane:
 /// - the general lane, one serial thread for the auth calls (start, revalidate, sign out), which return
 ///   promptly and must never queue behind data traffic;
-/// - the homeserver lane, one serial thread for the data calls (put, delete, list, get). Each of those is
+/// - the homeserver lane, one serial thread for the data calls (put, delete, list, get) and the PKARR resolution
+///   calls (homeserver of a user, HTTPS records of a key). Each of those is
 ///   PKARR resolution plus a homeserver round trip with no app-side timeout, and a screen can queue a dozen
 ///   of them (custom feeds, settings sync), so a slow homeserver delays other data calls but never a
 ///   sign-in, a restore or a sign-out;
@@ -60,5 +61,13 @@ final class LivePubkySDKClient: PubkySDKClient {
 
     func getPublic(url: String) async -> [String] {
         await homeserverLane.run { PubkyCoreKit.get(url: url) }
+    }
+
+    func getHomeserver(pubky: String) async -> [String] {
+        await homeserverLane.run { PubkyCoreKit.getHomeserver(pubky: pubky) }
+    }
+
+    func resolveHttps(publicKey: String) async -> [String] {
+        await homeserverLane.run { PubkyCoreKit.resolveHttps(publicKey: publicKey) }
     }
 }

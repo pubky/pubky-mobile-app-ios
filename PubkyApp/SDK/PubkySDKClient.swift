@@ -32,4 +32,11 @@ protocol PubkySDKClient: Sendable {
 
     /// Reads a public `pubky://…/pub/…` file; payload is its UTF-8 text (or `base64:` for binary).
     func getPublic(url: String) async -> [String]
+
+    /// Resolves the user's `_pubky` record; payload is the homeserver's public key (bare z-base32).
+    func getHomeserver(pubky: String) async -> [String]
+
+    /// Resolves a key's signed packet; payload is JSON with its HTTPS records
+    /// (`{"public_key", "https_records": [{"name", "class", "ttl", "priority", "target", "port"?, "alpn"?}], …}`).
+    func resolveHttps(publicKey: String) async -> [String]
 }
