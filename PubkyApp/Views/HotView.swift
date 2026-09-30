@@ -76,7 +76,7 @@ struct HotView: View {
                 case .idle, .loading:
                     HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 120)
                 case .failed(let error):
-                    FeedErrorView(message: PostListView.message(for: error)) { Task { await model.refresh() } }.frame(height: 240)
+                    FeedErrorView(message: PostListView.message(for: error)) { Task { await model.refresh() } }.frame(minHeight: 240)
                 case .loaded:
                     if model.tags.isEmpty {
                         Text("No hot tags for this reach and timeframe.")
@@ -112,7 +112,7 @@ struct HotView: View {
                 case .idle, .loading:
                     HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 120)
                 case .failed(let error):
-                    FeedErrorView(message: PostListView.message(for: error)) { Task { await model.refresh() } }.frame(height: 240)
+                    FeedErrorView(message: PostListView.message(for: error)) { Task { await model.refresh() } }.frame(minHeight: 240)
                 case .loaded:
                     if model.users.isEmpty {
                         Text("No active users for this reach and timeframe.")
@@ -246,6 +246,9 @@ struct LabelTabsBar<Tab: Hashable & Identifiable>: View {
     let icon: (Tab) -> ImageResource
     let accessibilityID: (Tab) -> String
 
+    /// The tab glyph, in step with its label's text size.
+    @ScaledMetric(relativeTo: .subheadline) private var iconSide: CGFloat = 20
+
     var body: some View {
         HStack(spacing: 0) {
             ForEach(tabs) { tab in
@@ -253,18 +256,16 @@ struct LabelTabsBar<Tab: Hashable & Identifiable>: View {
                 Button {
                     selected = tab
                 } label: {
-                    VStack(spacing: 0) {
-                        HStack(spacing: Spacing.s2) {
-                            Image(icon(tab)).resizable().frame(width: 20, height: 20)
-                            Text(tab[keyPath: title])
-                                .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
-                        }
-                        .foregroundStyle(isSelected ? Color.baseForeground : Color.baseMutedForeground)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 14)
-                        .frame(maxWidth: .infinity)
-                        Rectangle().fill(isSelected ? Color.baseForeground : Color.baseBorder).frame(height: 1)
+                    HStack(spacing: Spacing.s2) {
+                        Image(icon(tab)).resizable().frame(width: iconSide, height: iconSide)
+                        Text(tab[keyPath: title])
+                            .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
                     }
+                    .foregroundStyle(isSelected ? Color.baseForeground : Color.baseMutedForeground)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity)
+                    .overlay(alignment: .bottom) { Rectangle().fill(isSelected ? Color.baseForeground : Color.baseBorder).frame(height: 1) }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -272,6 +273,7 @@ struct LabelTabsBar<Tab: Hashable & Identifiable>: View {
                 .accessibilityAddTraits(isSelected ? [.isSelected] : [])
             }
         }
-        .frame(height: 48)
+        // No fixed height: 48pt at the default text size (icon plus padding, the underline drawn over the
+        // bottom edge), and the tabs' labels wrap and grow the bar at larger ones.
     }
 }

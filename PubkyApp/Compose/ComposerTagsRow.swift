@@ -72,7 +72,8 @@ private struct ExplicitTagChip: View {
             }
             .foregroundStyle(Color.baseForeground)
             .padding(.horizontal, Spacing.s3)
-            .frame(height: 32)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
             .background {
                 ZStack {
                     TagColor.color(for: label)
@@ -99,7 +100,8 @@ private struct DerivedTagChip: View {
             .foregroundStyle(Color.baseMutedForeground)
             .lineLimit(1)
             .padding(.horizontal, Spacing.s3)
-            .frame(height: 32)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
             .background(Color.baseSecondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Tag \(label), from a hashtag in your text")

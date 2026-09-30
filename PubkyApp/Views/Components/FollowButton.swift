@@ -41,8 +41,9 @@ struct FollowButton: View {
                     }
                     .foregroundStyle(Color.baseSecondaryForeground)
                     .padding(.horizontal, 14)
+                    .padding(.vertical, 6)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 32)
+                    .frame(minHeight: 32)
                     .background(Color.baseSecondary, in: Capsule())
                 }
             }

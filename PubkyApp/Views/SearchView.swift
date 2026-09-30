@@ -9,6 +9,7 @@ struct SearchView: View {
 
     @FocusState private var focused: Bool
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         ScrollView {
@@ -38,7 +39,7 @@ struct SearchView: View {
 
     // MARK: Field
 
-    /// Figma "Pubky / Search" (Type=Tags): 48pt capsule; selected tags as chips with an X, the text
+    /// Figma "Pubky / Search" (Type=Tags): capsule of at least 48pt; selected tags as chips with an X, the text
     /// field, "Save" (saving a feed is a homeserver write, disabled) and an X clearing everything.
     private var field: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -62,7 +63,8 @@ struct SearchView: View {
                         .font(.custom(PubkyFont.Family.bold, size: 12, relativeTo: .caption))
                         .foregroundStyle(Color.baseSecondaryForeground)
                         .padding(.horizontal, 14)
-                        .frame(height: 32)
+                        .padding(.vertical, 6)
+                        .frame(minHeight: 32)
                         .background(Color.baseSecondary, in: Capsule())
                         .opacity(0.5)
                         .accessibilityLabel("Save as feed (coming soon)")
@@ -85,9 +87,11 @@ struct SearchView: View {
                 }
             }
             .padding(.horizontal, Spacing.s5)
+            // Room above and below the text once it outgrows the 48pt capsule (large Dynamic Type sizes).
+            .padding(.vertical, Spacing.s2)
             .frame(minWidth: UIScreen.main.bounds.width - Spacing.s4 * 2)
         }
-        .frame(height: 48)
+        .frame(minHeight: 48)
         .background(Color.baseForeground.opacity(0.05), in: Capsule())
         .overlay(Capsule().strokeBorder(Color.baseBorder, lineWidth: 1))
         .accessibilityElement(children: .contain)
@@ -137,7 +141,7 @@ struct SearchView: View {
     private func resultsView(_ results: SearchModel.Results) -> some View {
         if let error = model.error {
             FeedErrorView(message: PostListView.message(for: error)) { Task { await model.search(results.query) } }
-                .frame(height: 240)
+                .frame(minHeight: 240)
         } else if results.tags.isEmpty, results.people.isEmpty, results.posts.isEmpty, !model.isSearching {
             emptyState("Nothing matches “\(results.query)” yet.")
         } else {
@@ -206,7 +210,7 @@ struct SearchView: View {
                 case .idle, .loading:
                     HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 80)
                 case .failed(let error):
-                    FeedErrorView(message: PostListView.message(for: error)) { Task { await posts.retry() } }.frame(height: 200)
+                    FeedErrorView(message: PostListView.message(for: error)) { Task { await posts.retry() } }.frame(minHeight: 200)
                 case .loaded:
                     if posts.posts.isEmpty {
                         emptyState("No posts tagged \(model.selectedTags.map { "#\($0)" }.joined(separator: " ")) yet.")
@@ -227,18 +231,19 @@ struct SearchView: View {
         }
     }
 
-    /// Figma "Pubky / Feed / People": two-column 84pt cards.
+    /// Figma "Pubky / Feed / People": two-column cards of at least 84pt; one column at accessibility text sizes,
+    /// where half the width cannot hold a name.
     private func peopleSection(_ people: [NexusUserDetails]) -> some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
             SectionTitle(text: "People")
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: Spacing.s3), GridItem(.flexible(), spacing: Spacing.s3)], spacing: Spacing.s3) {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.s3), count: dynamicTypeSize.isAccessibilitySize ? 1 : 2), spacing: Spacing.s3) {
                 ForEach(people, id: \.id) { user in
                     UserRow(user: user, endpoints: endpoints, showsFollowButton: false) {
                         if let results = model.results { model.remember(results.query) }
                         linkHandler.open(.profile(pubky: user.id))
                     }
                     .padding(Spacing.s4)
-                    .frame(height: 84)
+                    .frame(minHeight: 84)
                     .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
                 }
             }
@@ -277,7 +282,8 @@ private struct SearchTagChip: View {
             .accessibilityIdentifier(AccessibilityID.searchRemoveTag(label))
         }
         .padding(.horizontal, Spacing.s3)
-        .frame(height: 32)
+        .padding(.vertical, 6)
+        .frame(minHeight: 32)
         .background {
             ZStack {
                 TagColor.color(for: label)

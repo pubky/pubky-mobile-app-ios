@@ -126,7 +126,7 @@ struct CollectionsView: View {
         }
     }
 
-    /// Figma "Pubky / Collection / Add": dashed 156pt card with a "New Collection" button.
+    /// Figma "Pubky / Collection / Add": dashed card of at least 156pt with a "New Collection" button.
     private var newCollectionCTA: some View {
         HStack(spacing: Spacing.s2) {
             Image(.iconPlus).resizable().frame(width: 16, height: 16)
@@ -134,7 +134,7 @@ struct CollectionsView: View {
         }
         .foregroundStyle(Color.baseForeground)
         .frame(maxWidth: .infinity)
-        .frame(height: 156)
+        .frame(minHeight: 156)
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseMutedForeground.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4])))
         .opacity(0.5)
         .accessibilityLabel("New Collection (coming soon)")
@@ -163,7 +163,8 @@ struct BookmarksCard: View {
                 }
                 .foregroundStyle(Color.baseMutedForeground)
                 .padding(.horizontal, Spacing.s2)
-                .frame(height: 24)
+                .padding(.vertical, 2)
+                .frame(minHeight: 24)
                 .background(Color.baseBackground, in: Capsule())
                 Text("Everything you saved for later.")
                     .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))

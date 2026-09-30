@@ -92,7 +92,7 @@ struct NotificationsView: View {
                         Image(.iconChevronDown).resizable().frame(width: 24, height: 24)
                     }
                     .foregroundStyle(Color.baseForeground)
-                    .frame(height: 32)
+                    .frame(minHeight: 32)
                 }
                 .accessibilityIdentifier(AccessibilityID.notificationsFilter)
 
@@ -100,7 +100,7 @@ struct NotificationsView: View {
                 case .idle, .loading:
                     HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 120)
                 case .failed(let error):
-                    FeedErrorView(message: PostListView.message(for: error)) { Task { await model.refresh() } }.frame(height: 240)
+                    FeedErrorView(message: PostListView.message(for: error)) { Task { await model.refresh() } }.frame(minHeight: 240)
                 case .loaded:
                     if model.visible.isEmpty {
                         if !model.items.isEmpty && !model.reachedEnd {

@@ -115,6 +115,9 @@ struct FeedTabsBar: View {
     let selected: FeedFilter
     let select: (FeedFilter) -> Void
 
+    /// The tab glyph, in step with its label's text size.
+    @ScaledMetric(relativeTo: .subheadline) private var iconSide: CGFloat = 20
+
     private var selectedTab: FeedTabSelection { FeedTabSelection(drawerFilter: drawerFilter, feeds: feeds, selected: selected) }
 
     var body: some View {
@@ -129,46 +132,46 @@ struct FeedTabsBar: View {
                             select(feed.filter)
                         }
                     }
-                    VStack(spacing: 0) {
-                        HStack(spacing: Spacing.s2) {
-                            Image(.iconCirclePlus).resizable().frame(width: 20, height: 20)
-                            if feeds.isEmpty {
-                                Text("Create Feed").font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
-                            }
+                    HStack(spacing: Spacing.s2) {
+                        Image(.iconCirclePlus).resizable().frame(width: iconSide, height: iconSide)
+                        if feeds.isEmpty {
+                            Text("Create Feed").font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
                         }
-                        .foregroundStyle(Color.baseMutedForeground.opacity(0.5))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 14)
-                        .frame(minWidth: 48)
-                        Rectangle().fill(Color.baseBorder).frame(height: 1)
                     }
-                    .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
+                    .foregroundStyle(Color.baseMutedForeground.opacity(0.5))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 14)
+                    // Takes what the tabs leave, so the hairline runs the full width (and "Create Feed" all of it).
+                    .frame(minWidth: 48, maxWidth: .infinity)
+                    .overlay(alignment: .bottom) { Rectangle().fill(Color.baseBorder).frame(height: 1) }
                     .accessibilityLabel("Create Feed (coming soon)")
                 }
-                .frame(minWidth: UIScreen.main.bounds.width - Spacing.s4 * 2)
+                .frame(minWidth: UIScreen.main.bounds.width - Spacing.s4 * 2, alignment: .leading)
             }
             .onChange(of: selected) { _, newValue in
                 if let feed = feeds.first(where: { $0.filter == newValue }) { withAnimation { proxy.scrollTo(feed.id, anchor: .center) } }
             }
         }
-        .frame(height: 48)
+        // No fixed height: a tab (icon, label, 14pt of padding above and below, the underline drawn over its
+        // bottom edge) is 48pt at the default text size and grows with its label, instead of clipping it.
     }
 
     private func tab(id: String, title: String, image: Image, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 0) {
-                HStack(spacing: Spacing.s2) {
-                    image.resizable().frame(width: 20, height: 20)
-                    Text(title)
-                        .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
-                        .lineLimit(1)
-                }
-                .foregroundStyle(isSelected ? Color.baseForeground : Color.baseMutedForeground)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 14)
-                .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
-                Rectangle().fill(isSelected ? Color.baseForeground : Color.baseBorder).frame(height: 1)
+            HStack(spacing: Spacing.s2) {
+                image.resizable().frame(width: iconSide, height: iconSide)
+                Text(title)
+                    .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+                    .lineLimit(1)
+                    // The bar scrolls sideways when the tabs are wider than the screen; a title is never
+                    // squeezed into "My net…" to avoid that.
+                    .fixedSize(horizontal: true, vertical: false)
             }
+            .foregroundStyle(isSelected ? Color.baseForeground : Color.baseMutedForeground)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 14)
+            .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
+            .overlay(alignment: .bottom) { Rectangle().fill(isSelected ? Color.baseForeground : Color.baseBorder).frame(height: 1) }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

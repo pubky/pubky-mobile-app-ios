@@ -200,8 +200,9 @@ struct SettingsButton: View {
             }
             .foregroundStyle(destructive ? Color(red: 254 / 255, green: 242 / 255, blue: 242 / 255) : Color.baseSecondaryForeground)
             .padding(.horizontal, Spacing.s4)
+            .padding(.vertical, Spacing.s1)
             .frame(maxWidth: .infinity)
-            .frame(height: 40)
+            .frame(minHeight: 40)
             .background(destructive ? Color.red.opacity(0.6) : Color.baseSecondary, in: Capsule())
         }
         .buttonStyle(.plain)
@@ -430,7 +431,8 @@ struct MutedUsersCard: View {
                             }
                             .foregroundStyle(Color.baseSecondaryForeground)
                             .padding(.horizontal, 14)
-                            .frame(height: 32)
+                            .padding(.vertical, 6)
+                            .frame(minHeight: 32)
                             .background(Color.baseSecondary, in: Capsule())
                         }
                         .buttonStyle(.plain)

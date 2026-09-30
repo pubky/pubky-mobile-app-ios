@@ -9,6 +9,8 @@ struct UserRow: View {
     var showsFollowButton = true
     let open: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
     var body: some View {
         HStack(spacing: Spacing.s2) {
             Button(action: open) {
@@ -18,7 +20,8 @@ struct UserRow: View {
                         Text(user.name.isEmpty ? "Unnamed" : user.name)
                             .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
                             .foregroundStyle(Color.baseForeground)
-                            .lineLimit(1)
+                            // A name cut to "Fixt…" says nothing; at accessibility sizes it may take a second line.
+                            .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
                         Text(user.id.shortPubky.uppercased())
                             .font(PubkyFont.label)
                             .tracking(1.2)

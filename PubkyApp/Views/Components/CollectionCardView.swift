@@ -33,7 +33,8 @@ struct CollectionCardView: View {
                 }
                 .foregroundStyle(Color.baseMutedForeground)
                 .padding(.horizontal, Spacing.s2)
-                .frame(height: 24)
+                .padding(.vertical, 2)
+                .frame(minHeight: 24)
                 .background(Color.baseBackground, in: Capsule())
 
                 Button {

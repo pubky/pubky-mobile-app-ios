@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Figma "Pubky / Post / Tag": 32pt tall, radius 8, the tag colour under a 70% `base/background`
+/// Figma "Pubky / Post / Tag": at least 32pt tall (it grows with Dynamic Type), radius 8, the tag colour under a 70% `base/background`
 /// wash, bold label and a 50% count. Selected/related tags get the colour as a border.
 struct TagChipView: View {
     let label: String
@@ -24,7 +24,8 @@ struct TagChipView: View {
             .foregroundStyle(Color.baseForeground)
             .lineLimit(1)
             .padding(.horizontal, Spacing.s3)
-            .frame(height: 32)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
             .background {
                 ZStack {
                     TagColor.color(for: label)
@@ -44,7 +45,7 @@ struct TagChipView: View {
     }
 }
 
-/// Figma "Button/Tag", "Button/Reply" …: secondary 32pt pill, 16pt icon, `text-xs/bold` muted count.
+/// Figma "Button/Tag", "Button/Reply" …: secondary pill, at least 32pt tall, 16pt icon, `text-xs/bold` muted count.
 struct PostActionPill: View {
     let icon: ImageResource
     var count: Int?
@@ -66,7 +67,8 @@ struct PostActionPill: View {
             }
             .foregroundStyle(Color.baseMutedForeground)
             .padding(.horizontal, 14)
-            .frame(height: 32)
+            .padding(.vertical, 6)
+            .frame(minHeight: 32)
             .background(Color.baseSecondary, in: Capsule())
         }
         .buttonStyle(.plain)

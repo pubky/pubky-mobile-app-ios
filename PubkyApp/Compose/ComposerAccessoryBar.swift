@@ -63,7 +63,7 @@ private struct ComposerToolbar: View {
             }
         }
         .padding(.horizontal, Spacing.s2)
-        .frame(height: 48)
+        .frame(minHeight: 48)
         .disabled(!model.isEditable)
     }
 }

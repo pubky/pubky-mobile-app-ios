@@ -39,7 +39,7 @@ struct TagsEditor: View {
                 Text("+\(merged.count - limit)")
                     .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
                     .foregroundStyle(Color.baseMutedForeground)
-                    .frame(height: 32)
+                    .frame(minHeight: 32)
             }
             if showsAdd, tags != nil {
                 if isAdding {
@@ -98,7 +98,8 @@ struct TagsEditor: View {
             .accessibilityLabel("Cancel")
         }
         .padding(.horizontal, Spacing.s3)
-        .frame(height: 32)
+        .padding(.vertical, 6)
+        .frame(minHeight: 32)
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseBorder, lineWidth: 1))
     }
 

@@ -3,7 +3,8 @@ import SwiftUI
 /// shadcn `Button` variants from the Pubky design library, as SwiftUI button styles.
 ///
 /// Labels are expected to be `Label("Text", image:)` or plain `Text`; the style supplies the
-/// capsule, colors, 8pt icon gap and 16pt icon size.
+/// capsule, colors, 8pt icon gap and 16pt icon size. The design heights are floors: at large Dynamic Type
+/// sizes the capsule grows with its label instead of clipping it.
 struct PubkyButtonStyle: ButtonStyle {
     enum Variant {
         /// `variant=Action`: brand fill, dark text. The primary call to action.
@@ -15,11 +16,11 @@ struct PubkyButtonStyle: ButtonStyle {
     }
 
     enum Size {
-        /// 60pt tall, 32pt horizontal padding (`Size=lg`).
+        /// At least 60pt tall, 32pt horizontal padding (`Size=lg`).
         case large
-        /// 40pt tall, 16pt horizontal padding (default).
+        /// At least 40pt tall, 16pt horizontal padding (default).
         case regular
-        /// 32pt tall, 14pt horizontal padding (`Size=sm`).
+        /// At least 32pt tall, 14pt horizontal padding (`Size=sm`).
         case small
     }
 
@@ -35,7 +36,9 @@ struct PubkyButtonStyle: ButtonStyle {
             .font(PubkyFont.buttonLabel)
             .foregroundStyle(foreground)
             .padding(.horizontal, horizontalPadding)
-            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height, maxHeight: height)
+            // Room above and below a label that wraps; a single line stays inside the design height.
+            .padding(.vertical, Spacing.s1)
+            .frame(maxWidth: fullWidth ? .infinity : nil, minHeight: height)
             .background(background, in: Capsule())
             .overlay {
                 if case .outline = variant {
@@ -87,8 +90,10 @@ private struct PubkyButtonLabelStyle: LabelStyle {
         HStack(spacing: Spacing.s2) {
             configuration.icon
                 .frame(width: 16, height: 16)
+            // One line, two when the text is too big for one: a label cut to "Sign in wi…" says nothing.
             configuration.title
-                .lineLimit(1)
+                .lineLimit(1...2)
+                .multilineTextAlignment(.center)
         }
     }
 }
