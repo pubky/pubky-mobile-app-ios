@@ -26,17 +26,8 @@ final class PostDeletionUITests: XCTestCase {
             .containing(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
     }
 
-    /// Scrolls the feed a little at a time until `element` can be tapped; a full swipe would carry a card past
-    /// the screen, out of the accessibility tree.
     private func reveal(_ app: XCUIApplication, _ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 15), "\(element) exists", file: file, line: line)
-        var drags = 0
-        while !element.isHittable, drags < 8 {
-            let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.62))
-            start.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.42)))
-            drags += 1
-        }
-        XCTAssertTrue(element.isHittable, "\(element) can be tapped", file: file, line: line)
+        app.scroll(to: element, file: file, line: line)
     }
 
     // MARK: Tombstones

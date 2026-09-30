@@ -158,7 +158,6 @@ private struct ProfileOverviewView: View {
     let endpoints: NexusEndpoints
     var signOut: (() -> Void)?
 
-    @Environment(\.postLinkHandler) private var linkHandler
     @Environment(\.openURL) private var openURL
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
@@ -289,8 +288,6 @@ private struct ProfileOverviewView: View {
                     LazyVStack(spacing: Spacing.s3) {
                         ForEach(posts) { post in
                             PostCardView(post: post, endpoints: endpoints)
-                                .contentShape(Rectangle())
-                                .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
                         }
                     }
                     if !feed.reachedEnd {

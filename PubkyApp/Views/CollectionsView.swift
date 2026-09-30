@@ -58,7 +58,6 @@ struct CollectionsView: View {
     let endpoints: NexusEndpoints
     let openBookmarks: () -> Void
 
-    @Environment(\.postLinkHandler) private var linkHandler
 
     var body: some View {
         ScrollView {
@@ -109,8 +108,6 @@ struct CollectionsView: View {
                 LazyVStack(spacing: Spacing.s3) {
                     ForEach(feed.posts) { post in
                         PostCardView(post: post, endpoints: endpoints)
-                            .contentShape(Rectangle())
-                            .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
                     }
                 }
                 if !feed.reachedEnd {

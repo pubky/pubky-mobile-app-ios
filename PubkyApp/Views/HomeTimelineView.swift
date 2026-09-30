@@ -206,7 +206,6 @@ struct PostListView: View {
     var emptyTitle = "Nothing here yet"
     var emptyDetail: String?
 
-    @Environment(\.postLinkHandler) private var linkHandler
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
@@ -301,8 +300,6 @@ struct PostListView: View {
                     }
                     ForEach(displayed) { post in
                         PostCardView(post: post, endpoints: endpoints)
-                            .contentShape(Rectangle())
-                            .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: 6, leading: Spacing.s4, bottom: 6, trailing: Spacing.s4))

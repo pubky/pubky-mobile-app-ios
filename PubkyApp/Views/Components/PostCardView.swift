@@ -30,7 +30,7 @@ struct PostCardView: View {
 
     var body: some View {
         if let collection {
-            CollectionCardView(collection: collection, post: post, endpoints: endpoints)
+            CollectionCardView(collection: collection, post: post, endpoints: endpoints, opensCollection: !isExpanded)
         } else {
             regularCard
         }
@@ -88,9 +88,21 @@ struct PostCardView: View {
             }
         }
         .padding(Spacing.s6)
+        // The card opens the post, except in the detail, which is the post.
+        .opensAsCard(!isExpanded, label: openLabel, action: openPost)
         .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.postCard)
+    }
+
+    private func openPost() {
+        linkHandler.open(.post(author: post.details.author, id: post.details.id))
+    }
+
+    /// What VoiceOver says for the card as a button; the text and the controls are read after it, each on its own.
+    private var openLabel: String {
+        let noun = isDeleted ? "Deleted post" : (post.post.relationships.reposted != nil ? "Repost" : "Post")
+        return "\(noun) by \(displayName), \(RelativeTime.accessibleString(fromMilliseconds: post.details.indexedAt))"
     }
 
     // MARK: Header
@@ -139,7 +151,8 @@ struct PostCardView: View {
                         .tracking(1.2)
                 }
                 .foregroundStyle(Color.baseMutedForeground)
-                .accessibilityLabel(RelativeTime.accessibleString(fromMilliseconds: post.details.indexedAt))
+                // Said by the open button ("Post by …, <time>").
+                .accessibilityHidden(true)
             }
         }
     }
@@ -229,10 +242,7 @@ struct RepostPreviewCard: View {
         Group {
             if let original, deletedPosts?.isDeleted(original.asTimelinePost) ?? original.isTombstone {
                 // Like the web's preview of a deleted post: the placeholder alone, still opening the original.
-                unavailable(PostTombstone.message)
-                    .contentShape(Rectangle())
-                    .onTapGesture { linkHandler.open(.post(author: original.post.details.author, id: original.post.details.id)) }
-                    .accessibilityElement(children: .contain)
+                unavailable(PostTombstone.message, opening: original)
             } else if let original {
                 let post = original.asTimelinePost
                 VStack(alignment: .leading, spacing: Spacing.s3) {
@@ -276,26 +286,38 @@ struct RepostPreviewCard: View {
                 }
                 .padding(Spacing.s4)
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .opensAsCard(label: "Original post by \(name(of: post))", hint: "Opens the original post") { open(original) }
                 .background(Color.baseSecondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
-                .onTapGesture { linkHandler.open(.post(author: post.details.author, id: post.details.id)) }
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(AccessibilityID.repostPreview)
             } else {
-                unavailable("Post not found.")
+                unavailable("Post not found.", opening: nil)
             }
         }
     }
 
-    /// The one-line body of a preview with nothing to show: a deleted original or one Nexus does not have.
-    private func unavailable(_ message: String) -> some View {
+    /// The one-line body of a preview with nothing to show: a deleted original, which still opens (its thread
+    /// is there), or one Nexus does not have.
+    private func unavailable(_ message: String, opening original: EmbeddedPost?) -> some View {
         Text(message)
             .font(PubkyFont.caption)
             .foregroundStyle(Color.baseMutedForeground)
             .padding(Spacing.s4)
             .frame(maxWidth: .infinity, alignment: .leading)
+            .opensAsCard(original != nil, label: "Deleted original post", hint: "Opens the original post") {
+                if let original { open(original) }
+            }
             .background(Color.baseSecondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
             .accessibilityIdentifier(AccessibilityID.repostPreview)
+    }
+
+    private func open(_ original: EmbeddedPost) {
+        linkHandler.open(.post(author: original.post.details.author, id: original.post.details.id))
+    }
+
+    private func name(of post: TimelinePost) -> String {
+        let name = post.author?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? post.details.author.shortPubky : name
     }
 
     private func avatarURL(_ post: TimelinePost) -> URL? {

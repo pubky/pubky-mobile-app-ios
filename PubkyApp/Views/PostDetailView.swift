@@ -9,7 +9,6 @@ struct PostDetailView: View {
     /// inset reaches scrolling content but not a bar pinned to the bottom edge, which would sit under it.
     var bottomInset: CGFloat = 0
 
-    @Environment(\.postLinkHandler) private var linkHandler
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
 
@@ -100,8 +99,6 @@ struct PostDetailView: View {
             } else {
                 ForEach(items) { item in
                     PostCardView(post: item, endpoints: endpoints)
-                        .contentShape(Rectangle())
-                        .onTapGesture { linkHandler.open(.post(author: item.details.author, id: item.details.id)) }
                 }
             }
         }
@@ -135,8 +132,6 @@ struct PostDetailView: View {
             } else {
                 ForEach(replies) { reply in
                     PostCardView(post: reply, endpoints: endpoints)
-                        .contentShape(Rectangle())
-                        .onTapGesture { linkHandler.open(.post(author: reply.details.author, id: reply.details.id)) }
                 }
             }
         }

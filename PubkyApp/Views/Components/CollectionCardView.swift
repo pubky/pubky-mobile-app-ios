@@ -6,6 +6,9 @@ struct CollectionCardView: View {
     let collection: CollectionContent
     let post: TimelinePost
     let endpoints: NexusEndpoints
+    /// The card is a button that opens the collection's page (`CardOpenButton`). Off where something else
+    /// already opens it: the page itself, and a collection previewed inside a repost.
+    var opensCollection = false
 
     @Environment(\.postLinkHandler) private var linkHandler
 
@@ -68,6 +71,9 @@ struct CollectionCardView: View {
         }
         .padding(Spacing.s6)
         .frame(maxWidth: .infinity, alignment: .leading)
+        .opensAsCard(opensCollection, label: "Collection \(collection.name), \(collection.items.count) post\(collection.items.count == 1 ? "" : "s")", hint: "Opens the collection") {
+            linkHandler.open(.post(author: post.details.author, id: post.details.id))
+        }
         .background { cover }
         .clipShape(RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .contain)
