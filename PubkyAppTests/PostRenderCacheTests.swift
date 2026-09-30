@@ -42,13 +42,13 @@ struct PostRenderCacheTests {
             #expect(cache.article("plain text") == nil, "not-an-article is remembered too")
         }
         let body = try #require(cache.article(article)).body
-        for _ in 0..<5 { _ = cache.blocks(fromMarkdown: body) }
+        for _ in 0..<5 { _ = cache.blockItems(fromMarkdown: body) }
         let stats = cache.stats
         #expect(stats.links == CacheStats(hits: 4, misses: 1))
         #expect(stats.collections == CacheStats(hits: 4, misses: 1))
         #expect(stats.articles.misses == 2, "the article and the plain text, once each")
         #expect(stats.blocks == CacheStats(hits: 4, misses: 1))
-        #expect(cache.blocks(fromMarkdown: body) == MarkdownBlockParser.blocks(from: body))
+        #expect(cache.blockItems(fromMarkdown: body).map(\.block) == MarkdownBlockParser.blocks(from: body))
     }
 
     @Test func theCacheStaysWithinItsBudget() {

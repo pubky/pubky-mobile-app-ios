@@ -101,7 +101,7 @@ final class PostRenderCache: Sendable {
     private let links = BoundedCache<TextKey, URL?>(costLimit: 400_000)
     private let articles = BoundedCache<String, ArticleContent?>(costLimit: 1_000_000)
     private let collections = BoundedCache<String, CollectionContent?>(costLimit: 200_000)
-    private let blocks = BoundedCache<TextKey, [MarkdownBlock]>(costLimit: 2_000_000)
+    private let blocks = BoundedCache<TextKey, [MarkdownBlockItem]>(costLimit: 2_000_000)
 
     /// Hits and misses per kind of work: a miss is one parse.
     struct Stats: Equatable, Sendable {
@@ -142,10 +142,10 @@ final class PostRenderCache: Sendable {
         collections.value(for: raw, cost: raw.utf16.count) { CollectionContent.parse(raw) }
     }
 
-    /// An article body as blocks.
-    func blocks(fromMarkdown markdown: String, resolver: InAppLinkResolver = .production) -> [MarkdownBlock] {
+    /// An article body as blocks with their identities.
+    func blockItems(fromMarkdown markdown: String, resolver: InAppLinkResolver = .production) -> [MarkdownBlockItem] {
         blocks.value(for: TextKey(content: markdown, resolver: resolver), cost: markdown.utf16.count) {
-            MarkdownBlockParser.blocks(from: markdown, resolver: resolver)
+            MarkdownBlockParser.items(from: markdown, resolver: resolver)
         }
     }
 }

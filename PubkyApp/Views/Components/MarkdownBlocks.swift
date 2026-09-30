@@ -4,7 +4,7 @@ import SwiftUI
 /// Block-level markdown for article bodies, derived from Foundation's markdown parser
 /// (`presentationIntent`) so SwiftUI can lay out headings, lists, quotes, code and images that a
 /// single `Text` cannot.
-enum MarkdownBlock: Identifiable, Equatable {
+enum MarkdownBlock: Equatable {
     case heading(level: Int, AttributedString)
     case paragraph(AttributedString)
     case listItem(ordinal: Int?, depth: Int, AttributedString)
@@ -13,6 +13,8 @@ enum MarkdownBlock: Identifiable, Equatable {
     case image(destination: URL, alt: String)
     case rule
 
+    /// What the block looks like, cut short: equal blocks share it (every rule, a short paragraph said
+    /// twice, one picture used twice), so it is not an identity. `MarkdownBlockItem.id` adds the occurrence.
     var id: String {
         switch self {
         case .heading(let level, let text): return "h\(level):\(text.characters.count):\(String(text.characters.prefix(24)))"
@@ -26,7 +28,30 @@ enum MarkdownBlock: Identifiable, Equatable {
     }
 }
 
+/// A block with the identity `ForEach` needs: unique within its article and stable while the article's
+/// text is the same.
+struct MarkdownBlockItem: Identifiable, Equatable {
+    let id: String
+    let block: MarkdownBlock
+}
+
 enum MarkdownBlockParser {
+    /// The blocks of `markdown` with unique ids: the block's own `id` plus how many equal-looking blocks
+    /// came before it, so two `---` rules, or a picture used twice, never collide.
+    static func items(from markdown: String, resolver: InAppLinkResolver = .production) -> [MarkdownBlockItem] {
+        identify(blocks(from: markdown, resolver: resolver))
+    }
+
+    static func identify(_ blocks: [MarkdownBlock]) -> [MarkdownBlockItem] {
+        var seen: [String: Int] = [:]
+        return blocks.map { block in
+            let base = block.id
+            let occurrence = seen[base, default: 0]
+            seen[base] = occurrence + 1
+            return MarkdownBlockItem(id: "\(base)#\(occurrence)", block: block)
+        }
+    }
+
     /// Parses `markdown` into blocks. Inline text is enriched by `PostContentParser` (links,
     /// hashtags, mentions, in-app routing); markdown links are honoured because articles allow them.
     static func blocks(from markdown: String, resolver: InAppLinkResolver = .production) -> [MarkdownBlock] {
@@ -98,14 +123,14 @@ enum MarkdownBlockParser {
 /// Renders article blocks with the design typography. Inline images resolve `attachment:n` against
 /// the post's attachments (CDN `main` variant); other image URLs load directly.
 struct MarkdownBlocksView: View {
-    let blocks: [MarkdownBlock]
+    let items: [MarkdownBlockItem]
     let attachments: [NexusFileDetails]
     let endpoints: NexusEndpoints
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
-            ForEach(blocks) { block in
-                view(for: block)
+            ForEach(items) { item in
+                view(for: item.block)
             }
         }
     }
