@@ -5,6 +5,19 @@ import Foundation
 struct ArticleContent: Equatable, Sendable {
     let title: String
     let body: String
+    /// Slot-0 cover rule (web `articleHasInlineSlotZero`): `attachments[0]` is the cover unless the
+    /// body uses it as an inline image, in which case the article has no cover.
+    let referencesSlotZero: Bool
+    /// First paragraph, images stripped, for the feed card (web `remarkExtractFirstParagraph`).
+    let excerpt: String
+
+    /// What the card reads is worked out here, once per parse, not by the view on every pass.
+    init(title: String, body: String) {
+        self.title = title
+        self.body = body
+        referencesSlotZero = Self.attachmentReferences(in: body).contains(0)
+        excerpt = Self.firstParagraph(of: body)
+    }
 
     static func parse(_ raw: String) -> ArticleContent? {
         guard let data = raw.data(using: .utf8),
@@ -13,12 +26,6 @@ struct ArticleContent: Equatable, Sendable {
               let body = object["body"] as? String
         else { return nil }
         return ArticleContent(title: title, body: body)
-    }
-
-    /// Slot-0 cover rule (web `articleHasInlineSlotZero`): `attachments[0]` is the cover unless the
-    /// body uses it as an inline image, in which case the article has no cover.
-    var referencesSlotZero: Bool {
-        Self.attachmentReferences(in: body).contains(0)
     }
 
     /// Attachment slots referenced by image destinations or reference-style definitions.
@@ -34,8 +41,7 @@ struct ArticleContent: Equatable, Sendable {
         return indexes
     }
 
-    /// First paragraph, images stripped, for the feed card (web `remarkExtractFirstParagraph`).
-    var excerpt: String {
+    private static func firstParagraph(of body: String) -> String {
         let blocks = body.components(separatedBy: "\n\n")
         for block in blocks {
             var text = block.trimmingCharacters(in: .whitespacesAndNewlines)

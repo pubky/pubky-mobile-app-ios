@@ -9,7 +9,7 @@ import Foundation
 /// - `https://pubky.app/search?tags=a,b` → the first tag's feed
 /// - `pubky://<pubky>` and `pubky://<pubky>/pub/pubky.app/profile.json` → profile
 /// - `pubky://<pubky>/pub/pubky.app/posts/<id>` → post
-struct InAppLinkResolver: Sendable {
+struct InAppLinkResolver: Hashable, Sendable {
     let appHosts: Set<String>
 
     static let production = InAppLinkResolver(appHosts: AppConfiguration.production.appHosts)

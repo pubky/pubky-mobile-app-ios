@@ -17,7 +17,7 @@ struct PostMenuActions: Equatable {
     init(post: TimelinePost, viewer: String?, isDeleted: Bool = false, webURL: URL) {
         let details = post.details
         link = webURL.appendingPathComponent("post").appendingPathComponent(details.author).appendingPathComponent(details.id).absoluteString
-        let isEnvelope = details.kind == "collection" || (details.kind == "long" && ArticleContent.parse(details.content) != nil)
+        let isEnvelope = details.kind == "collection" || (details.kind == "long" && PostRenderCache.shared.article(details.content) != nil)
         let hasText = !details.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         text = isEnvelope || !hasText || isDeleted ? nil : details.content
         canDelete = !isDeleted && details.kind != "collection" && viewer != nil && viewer == details.author

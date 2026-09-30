@@ -25,7 +25,7 @@ struct PostTextView: View {
     static let compactFont = Font.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body)
 
     var body: some View {
-        Text(PostContentParser.attributedString(for: content))
+        Text(PostRenderCache.shared.attributedText(content))
             .font(font)
             .foregroundStyle(Color.baseSecondaryForeground)
             .tint(Color.baseBrand)

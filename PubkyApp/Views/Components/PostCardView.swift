@@ -15,13 +15,13 @@ struct PostCardView: View {
     /// Parsed `{title, body}` for `kind: long` posts; nil renders the content as a regular post.
     private var article: ArticleContent? {
         guard post.details.kind == "long" else { return nil }
-        return ArticleContent.parse(post.details.content)
+        return PostRenderCache.shared.article(post.details.content)
     }
 
     /// Parsed collection envelope for `kind: collection` posts.
     private var collection: CollectionContent? {
         guard post.details.kind == "collection" else { return nil }
-        return CollectionContent.parse(post.details.content)
+        return PostRenderCache.shared.collection(post.details.content)
     }
 
     /// Deleted by its author, as Nexus reports it or as the viewer just did: the body becomes a placeholder and
@@ -92,7 +92,7 @@ struct PostCardView: View {
                     .foregroundStyle(Color.baseMutedForeground)
                 }
 
-                if let url = PostContentParser.firstExternalURL(in: post.details.content) {
+                if let url = PostRenderCache.shared.firstExternalURL(in: post.details.content) {
                     LinkPreviewView(url: url)
                 }
             }
@@ -278,9 +278,9 @@ struct RepostPreviewCard: View {
                         Spacer(minLength: 0)
                     }
 
-                    if let collection = CollectionContent.parse(post.details.content), post.details.kind == "collection" {
+                    if post.details.kind == "collection", let collection = PostRenderCache.shared.collection(post.details.content) {
                         CollectionCardView(collection: collection, post: post, endpoints: endpoints)
-                    } else if let article = ArticleContent.parse(post.details.content), post.details.kind == "long" {
+                    } else if post.details.kind == "long", let article = PostRenderCache.shared.article(post.details.content) {
                         ArticleCardView(article: article, attachments: post.attachments, endpoints: endpoints)
                     } else {
                         if !post.details.content.isEmpty {
@@ -289,7 +289,7 @@ struct RepostPreviewCard: View {
                         if !post.attachments.isEmpty {
                             MediaAttachmentsView(files: post.attachments, endpoints: endpoints)
                         }
-                        if let url = PostContentParser.firstExternalURL(in: post.details.content) {
+                        if let url = PostRenderCache.shared.firstExternalURL(in: post.details.content) {
                             LinkPreviewView(url: url)
                         }
                     }

@@ -83,7 +83,7 @@ struct ArticleDetailView: View {
                     .accessibilityLabel("Cover image")
             }
 
-            MarkdownBlocksView(blocks: MarkdownBlockParser.blocks(from: article.body), attachments: attachments, endpoints: endpoints)
+            MarkdownBlocksView(blocks: PostRenderCache.shared.blocks(fromMarkdown: article.body), attachments: attachments, endpoints: endpoints)
         }
     }
 
