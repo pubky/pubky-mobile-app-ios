@@ -19,13 +19,17 @@ enum AppRoute: Hashable {
 }
 
 /// Authenticated shell: a navigation stack rooted at the home timeline.
+///
+/// This view is an invalidation boundary for everything under it, so its `body` reads no state that changes
+/// while the app is used: the stack's path lives in `Router`, and whatever moves often (the keyboard, the
+/// unread badge, the banners, the delete and link flows) is read by a small view or modifier of its own.
 struct MainView: View {
-    @Bindable var session: AppSessionModel
+    let session: AppSessionModel
     let pubky: String
     let profile: ProfileState
     let nexus: NexusRepository
 
-    @State private var path: [AppRoute] = []
+    @State private var router: Router
     @State private var home: HomeTimelineModel
     @State private var discovery: DiscoveryModel
     @State private var preferences: PreferencesModel
@@ -43,17 +47,16 @@ struct MainView: View {
     /// Which composer is on screen; entry points reach it through `\.compose`.
     @State private var composer = ComposePresenter()
     /// The confirmation of the last publish, on its way out after a few seconds.
-    @State private var publishNotice: PublishNotice?
+    @State private var notices = PublishNoticeCenter()
+    @State private var keyboard = KeyboardState()
     private let postWrites: PostWriteService
-    /// External URL awaiting the "Show confirmation before redirecting" prompt.
-    @State private var pendingExternalURL: URL?
-    @State private var keyboardVisible = false
 
     init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository, writes: SocialWriteService, preferencesSync: PreferencesSyncService) {
         self.session = session
         self.pubky = pubky
         self.profile = profile
         self.nexus = nexus
+        _router = State(initialValue: Router(viewer: pubky))
         _home = State(initialValue: HomeTimelineModel(repository: nexus, viewer: pubky))
         _discovery = State(initialValue: DiscoveryModel(repository: nexus, viewer: pubky))
         _preferences = State(initialValue: PreferencesModel(store: preferencesStore, pubky: pubky, sync: preferencesSync))
@@ -71,41 +74,24 @@ struct MainView: View {
     }
 
     var body: some View {
-        NavigationStack(path: $path) {
-            HomeTimelineView(model: home, discovery: discovery, feeds: feeds, endpoints: nexus.endpoints, showsComposeButton: !keyboardVisible) { route in
-                push(route)
-            }
-            .navigationDestination(for: AppRoute.self) { route in
-                destination(for: route)
-            }
+        NavigationStack(path: $router.path) {
+            HomeRoot(home: home, discovery: discovery, feeds: feeds, endpoints: nexus.endpoints, keyboard: keyboard, router: router)
+                .navigationDestination(for: AppRoute.self) { route in
+                    destination(for: route)
+                }
         }
         // Content scrolls under the floating bar, with room reserved so the last item clears it.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             Color.clear.frame(height: BottomBar.height)
         }
         .overlay(alignment: .bottom) {
-            // Hidden while the keyboard is up: it would otherwise ride on top of the keyboard and
-            // cover whatever field is being edited.
-            if !keyboardVisible {
-                BottomBar(profile: profile, endpoints: nexus.endpoints, active: activeTab, badge: notifications.unreadCount, select: select)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
+            BottomBarHost(profile: profile, endpoints: nexus.endpoints, router: router, notifications: notifications, keyboard: keyboard)
         }
-        .animation(.easeOut(duration: 0.2), value: keyboardVisible)
         // The keyboard shows up as a bottom safe-area inset far taller than the home indicator.
-        .background {
-            GeometryReader { proxy in
-                Color.clear
-                    .onChange(of: proxy.safeAreaInsets.bottom, initial: true) { _, inset in keyboardVisible = inset > 100 }
-            }
-        }
+        .background { KeyboardProbe(keyboard: keyboard) }
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
-        .sheet(item: $composer.context) { context in
-            ComposerScreen(context: context, nexus: nexus, writes: postWrites, localPosts: localPosts, viewer: pubky, profile: profile) { published in
-                didPublish(published, from: context)
-            }
-        }
+        .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, localPosts: localPosts, viewer: pubky, profile: profile, router: router, notices: notices))
         .environment(preferences)
         .environment(follows)
         .environment(tagWrites)
@@ -113,148 +99,20 @@ struct MainView: View {
         .environment(deletedPosts)
         .environment(\.compose, ComposeAction(presenter: composer))
         .overlay(alignment: .top) {
-            if let error = follows.lastError {
-                WriteErrorBanner(error: error, undone: true) { follows.dismissError() }
-                    .padding(.top, Spacing.s2)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .task { try? await Task.sleep(for: .seconds(5)); follows.dismissError() }
-            } else if let error = tagWrites.lastError {
-                WriteErrorBanner(error: error, undone: true) { tagWrites.dismissError() }
-                    .padding(.top, Spacing.s2)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .task { try? await Task.sleep(for: .seconds(5)); tagWrites.dismissError() }
-            } else if let error = deletedPosts.lastError {
-                WriteErrorBanner(error: error, undone: true) { deletedPosts.dismissError() }
-                    .padding(.top, Spacing.s2)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .task { try? await Task.sleep(for: .seconds(5)); deletedPosts.dismissError() }
-            } else if let error = preferences.lastError {
-                WriteErrorBanner(error: error, undone: false) { preferences.dismissError() }
-                    .padding(.top, Spacing.s2)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .task { try? await Task.sleep(for: .seconds(5)); preferences.dismissError() }
-            } else if let notice = publishNotice {
-                // Last in the chain: a write error is more important and takes the spot; the notice waits.
-                PublishNoticeBanner(notice: notice, view: { viewPublished(notice) }, dismiss: { publishNotice = nil })
-                    .padding(.top, Spacing.s2)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-                    .task(id: notice.id) {
-                        try? await Task.sleep(for: .seconds(4))
-                        if publishNotice?.id == notice.id { publishNotice = nil }
-                    }
-            }
+            WriteBanners(follows: follows, tagWrites: tagWrites, deletedPosts: deletedPosts, preferences: preferences, notices: notices, router: router)
         }
-        .animation(.default, value: follows.lastError)
-        .animation(.default, value: tagWrites.lastError)
-        .animation(.default, value: deletedPosts.lastError)
-        .animation(.default, value: preferences.lastError)
-        .animation(.default, value: publishNotice)
-        // A delete the homeserver accepted: felt and, for VoiceOver, said (the card is gone from under the finger).
-        .sensoryFeedback(.success, trigger: deletedPosts.confirmedCount)
-        .onChange(of: deletedPosts.confirmedCount) { _, _ in
-            AccessibilityNotification.Announcement("Post deleted").post()
-        }
-        // The detail of a post the viewer just deleted has nothing left to show: back to where they came from.
-        .onChange(of: deletedPosts.entries) { old, new in
-            for (id, entry) in new where old[id] == nil && path.last == .post(author: entry.author, id: entry.postID) {
-                path.removeLast()
-            }
-        }
+        .modifier(DeletedPostEffects(deletedPosts: deletedPosts, router: router))
         // Privacy setting "Show confirmation before redirecting": web links ask first. Nothing but web
         // links and the app's own routes goes any further, whatever put it in front of `openURL`.
-        .environment(\.openURL, OpenURLAction { url in
-            switch ExternalLinkPolicy.decision(for: url, showConfirm: preferences.preferences.privacy.showConfirm) {
-            case .confirm(let destination):
-                pendingExternalURL = destination
-                return .handled
-            case .openInBrowser:
-                return .systemAction
-            case .route(let link):
-                route(link)
-                return .handled
-            case .discard:
-                return .discarded
-            }
-        })
-        .confirmationDialog("Leave Pubky?", isPresented: Binding(get: { pendingExternalURL != nil }, set: { if !$0 { pendingExternalURL = nil } }), titleVisibility: .visible, presenting: pendingExternalURL) { url in
-            Button("Open \(url.host ?? url.absoluteString)") {
-                UIApplication.shared.open(url)
-                pendingExternalURL = nil
-            }
-            Button("Cancel", role: .cancel) { pendingExternalURL = nil }
-        } message: { url in
-            Text(url.absoluteString)
-        }
-        .environment(\.postLinkHandler, PostLinkHandler { link in route(link) })
-    }
-
-    /// Where a tapped in-app link goes; external links are the `openURL` action's business.
-    private func route(_ link: PostLink) {
-        switch link {
-        case .profile(let target):
-            push(target == pubky ? .profile : .user(pubky: target))
-        case .tag(let label):
-            push(.tag(label: label))
-        case .post(let author, let id):
-            push(.post(author: author, id: id))
-        case .external:
-            break
-        }
-    }
-
-    /// After a publish: remember it for the banner, unless the reply is already in front of the reader (its
-    /// thread is on top of the stack) and nothing else needs saying.
-    private func didPublish(_ published: ComposerModel.Published, from context: ComposeContext) {
-        let notice = PublishNotice(published: published, context: context)
-        publishNotice = notice.isVisible(onTopOf: path.last) && !notice.someTagsFailed ? nil : notice
-    }
-
-    private func viewPublished(_ notice: PublishNotice) {
-        publishNotice = nil
-        push(notice.target)
-    }
-
-    /// Pushes unless the same screen is already on top, so tapping the tag of the tag feed you are
-    /// on (or the author on their own profile) does not stack duplicates.
-    private func push(_ route: AppRoute) {
-        guard path.last != route else { return }
-        path.append(route)
-    }
-
-    /// Which bottom-bar button reflects the screen on top of the stack.
-    private var activeTab: BottomBar.Tab? {
-        switch path.last {
-        case nil: return .home
-        case .profile: return .profile
-        case .settings: return .settings
-        case .hot: return .hot
-        case .search: return .search
-        case .collections, .bookmarks: return .collections
-        case .comingSoon: return nil
-        case .post, .user, .tag: return nil
-        }
-    }
-
-    /// Bottom bar taps replace the stack with the destination; Home pops to the root.
-    private func select(_ tab: BottomBar.Tab) {
-        guard tab != activeTab else { return }
-        switch tab {
-        case .home: path = []
-        case .profile: path = [.profile]
-        case .search: path = [.search]
-        case .hot: path = [.hot]
-        case .collections: path = [.collections]
-        case .settings: path = [.settings(nil)]
-        }
+        .modifier(ExternalLinkGate(preferences: preferences, router: router))
+        .environment(\.postLinkHandler, PostLinkHandler(router: router))
     }
 
     @ViewBuilder
     private func destination(for route: AppRoute) -> some View {
         switch route {
         case .post(let author, let id):
-            let compositeID = "\(author):\(id)"
-            let loaded = home.posts.first { $0.id == compositeID }
-            PostDetailScreen(nexus: nexus, author: author, postID: id, viewer: pubky, profile: profile, seed: loaded ?? localPosts.post(compositeID), seedIsLocal: loaded == nil && localPosts.post(compositeID) != nil)
+            PostDetailScreen(nexus: nexus, author: author, postID: id, viewer: pubky, profile: profile, home: home, localPosts: localPosts)
         case .profile:
             UserProfileScreen(nexus: nexus, pubky: pubky, viewer: pubky, notifications: notifications) { Task { await session.signOut() } }
         case .user(let target):
@@ -264,7 +122,7 @@ struct MainView: View {
         case .hot:
             HotView(model: hot, endpoints: nexus.endpoints)
         case .collections:
-            CollectionsView(model: collections, endpoints: nexus.endpoints) { push(.bookmarks) }
+            CollectionsView(model: collections, endpoints: nexus.endpoints) { router.push(.bookmarks) }
         case .bookmarks:
             BookmarksScreen(nexus: nexus, viewer: pubky)
         case .search:
@@ -277,20 +135,239 @@ struct MainView: View {
     }
 }
 
-/// Owns a `PostDetailModel` per pushed destination.
-private struct PostDetailScreen: View {
-    let nexus: NexusRepository
-    let viewer: UserProfile?
-    @State private var model: PostDetailModel
+// MARK: - Pieces of the shell, each reading only what changes for it
 
-    init(nexus: NexusRepository, author: String, postID: String, viewer: String, profile: ProfileState, seed: TimelinePost?, seedIsLocal: Bool) {
-        self.nexus = nexus
-        if case .loaded(let userProfile) = profile { self.viewer = userProfile } else { self.viewer = nil }
-        _model = State(initialValue: PostDetailModel(repository: nexus, author: author, postID: postID, viewer: viewer, seed: seed, seedIsLocal: seedIsLocal))
-    }
+/// Home under the stack. It reads the keyboard for the floating "+", so a keyboard coming and going re-evaluates
+/// this and the home screen, not the whole shell.
+private struct HomeRoot: View {
+    let home: HomeTimelineModel
+    let discovery: DiscoveryModel
+    let feeds: CustomFeedsModel
+    let endpoints: NexusEndpoints
+    let keyboard: KeyboardState
+    let router: Router
 
     var body: some View {
-        PostDetailView(model: model, endpoints: nexus.endpoints, viewer: viewer, bottomInset: BottomBar.height)
+        HomeTimelineView(model: home, discovery: discovery, feeds: feeds, endpoints: endpoints, showsComposeButton: !keyboard.isVisible) { route in
+            router.push(route)
+        }
+    }
+}
+
+/// The floating bottom bar. Hidden while the keyboard is up: it would otherwise ride on top of the keyboard and
+/// cover whatever field is being edited. The active tab, the unread badge and the keyboard are read here and
+/// nowhere above.
+private struct BottomBarHost: View {
+    let profile: ProfileState
+    let endpoints: NexusEndpoints
+    let router: Router
+    let notifications: NotificationsModel
+    let keyboard: KeyboardState
+
+    var body: some View {
+        Group {
+            if !keyboard.isVisible {
+                BottomBar(profile: profile, endpoints: endpoints, active: router.activeTab, badge: notifications.unreadCount, select: router.select)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: keyboard.isVisible)
+    }
+}
+
+/// Feeds `KeyboardState` from the bottom safe-area inset, which the keyboard raises far above the home indicator.
+private struct KeyboardProbe: View {
+    let keyboard: KeyboardState
+
+    var body: some View {
+        GeometryReader { proxy in
+            Color.clear
+                .onChange(of: proxy.safeAreaInsets.bottom, initial: true) { _, inset in keyboard.update(bottomInset: inset) }
+        }
+    }
+}
+
+/// The sheet with the composer. Reads which one is on screen, so opening and closing it does not re-evaluate the shell.
+private struct ComposerPresentation: ViewModifier {
+    @Bindable var composer: ComposePresenter
+    let nexus: NexusRepository
+    let writes: PostWriteService
+    let localPosts: LocalPostsModel
+    let viewer: String
+    let profile: ProfileState
+    let router: Router
+    let notices: PublishNoticeCenter
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $composer.context) { context in
+            ComposerScreen(context: context, nexus: nexus, writes: writes, localPosts: localPosts, viewer: viewer, profile: profile) { published in
+                notices.published(published, from: context, over: router.path.last)
+            }
+        }
+    }
+}
+
+/// What a confirmed delete sets off: a haptic, the VoiceOver announcement (the card is gone from under the
+/// finger), and leaving the detail of a post the viewer just deleted. Its dependencies are read here, so a
+/// delete does not re-evaluate the shell.
+private struct DeletedPostEffects: ViewModifier {
+    let deletedPosts: DeletedPostsModel
+    let router: Router
+
+    func body(content: Content) -> some View {
+        content
+            .sensoryFeedback(.success, trigger: deletedPosts.confirmedCount)
+            .onChange(of: deletedPosts.confirmedCount) { _, _ in
+                AccessibilityNotification.Announcement("Post deleted").post()
+            }
+            // The detail of a post the viewer just deleted has nothing left to show: back to where they came from.
+            .onChange(of: deletedPosts.entries) { old, new in
+                for (id, entry) in new where old[id] == nil {
+                    router.postWasDeleted(author: entry.author, id: entry.postID)
+                }
+            }
+    }
+}
+
+/// The app-wide `openURL` action and the "Leave Pubky?" prompt behind it. The pending URL is state of this
+/// modifier, so asking does not re-evaluate the shell.
+private struct ExternalLinkGate: ViewModifier {
+    let preferences: PreferencesModel
+    let router: Router
+    /// External URL awaiting the "Show confirmation before redirecting" prompt.
+    @State private var pendingExternalURL: URL?
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.openURL, OpenURLAction { url in
+                switch ExternalLinkPolicy.decision(for: url, showConfirm: preferences.preferences.privacy.showConfirm) {
+                case .confirm(let destination):
+                    pendingExternalURL = destination
+                    return .handled
+                case .openInBrowser:
+                    return .systemAction
+                case .route(let link):
+                    router.open(link)
+                    return .handled
+                case .discard:
+                    return .discarded
+                }
+            })
+            .confirmationDialog("Leave Pubky?", isPresented: Binding(get: { pendingExternalURL != nil }, set: { if !$0 { pendingExternalURL = nil } }), titleVisibility: .visible, presenting: pendingExternalURL) { url in
+                Button("Open \(url.host ?? url.absoluteString)") {
+                    UIApplication.shared.open(url)
+                    pendingExternalURL = nil
+                }
+                Button("Cancel", role: .cancel) { pendingExternalURL = nil }
+            } message: { url in
+                Text(url.absoluteString)
+            }
+    }
+}
+
+/// The confirmation of the last publish, on its way out after a few seconds.
+@MainActor
+@Observable
+final class PublishNoticeCenter {
+    private(set) var notice: PublishNotice?
+
+    /// After a publish: remember it for the banner, unless the reply is already in front of the reader (its
+    /// thread is on top of the stack) and nothing else needs saying.
+    func published(_ published: ComposerModel.Published, from context: ComposeContext, over route: AppRoute?) {
+        let notice = PublishNotice(published: published, context: context)
+        self.notice = notice.isVisible(onTopOf: route) && !notice.someTagsFailed ? nil : notice
+    }
+
+    func dismiss() { notice = nil }
+
+    /// Dismisses `notice` only if it is still the one showing: a newer one has its own timer.
+    func dismiss(_ notice: PublishNotice) {
+        if self.notice?.id == notice.id { self.notice = nil }
+    }
+}
+
+/// The transient notices at the top of the screen: the first write error of the four sources, else the publish
+/// confirmation (a write error is more important and takes the spot; the notice waits).
+private struct WriteBanners: View {
+    let follows: FollowModel
+    let tagWrites: TagModel
+    let deletedPosts: DeletedPostsModel
+    let preferences: PreferencesModel
+    let notices: PublishNoticeCenter
+    let router: Router
+
+    var body: some View {
+        banner
+            .animation(.default, value: follows.lastError)
+            .animation(.default, value: tagWrites.lastError)
+            .animation(.default, value: deletedPosts.lastError)
+            .animation(.default, value: preferences.lastError)
+            .animation(.default, value: notices.notice)
+    }
+
+    @ViewBuilder
+    private var banner: some View {
+        if let error = follows.lastError {
+            errorBanner(error, undone: true) { follows.dismissError() }
+        } else if let error = tagWrites.lastError {
+            errorBanner(error, undone: true) { tagWrites.dismissError() }
+        } else if let error = deletedPosts.lastError {
+            errorBanner(error, undone: true) { deletedPosts.dismissError() }
+        } else if let error = preferences.lastError {
+            errorBanner(error, undone: false) { preferences.dismissError() }
+        } else if let notice = notices.notice {
+            PublishNoticeBanner(notice: notice, view: { viewPublished(notice) }, dismiss: { notices.dismiss() })
+                .padding(.top, Spacing.s2)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .task(id: notice.id) {
+                    try? await Task.sleep(for: .seconds(4))
+                    notices.dismiss(notice)
+                }
+        }
+    }
+
+    private func errorBanner(_ error: SocialWriteError, undone: Bool, dismiss: @escaping () -> Void) -> some View {
+        WriteErrorBanner(error: error, undone: undone, dismiss: dismiss)
+            .padding(.top, Spacing.s2)
+            .transition(.move(edge: .top).combined(with: .opacity))
+            .task { try? await Task.sleep(for: .seconds(5)); dismiss() }
+    }
+
+    private func viewPublished(_ notice: PublishNotice) {
+        notices.dismiss()
+        router.push(notice.target)
+    }
+}
+
+// MARK: - Pushed screens
+
+/// Owns a `PostDetailModel` per pushed destination, made when the screen first draws (not in `init`, which the
+/// stack runs again whenever it rebuilds the destination).
+private struct PostDetailScreen: View {
+    let nexus: NexusRepository
+    let author: String
+    let postID: String
+    let viewer: String
+    let profile: ProfileState
+    let home: HomeTimelineModel
+    let localPosts: LocalPostsModel
+    @State private var lazyModel = LazyModel<PostDetailModel>()
+
+    var body: some View {
+        PostDetailView(model: lazyModel { makeModel() }, endpoints: nexus.endpoints, viewer: viewerProfile, bottomInset: BottomBar.height)
+    }
+
+    private var viewerProfile: UserProfile? {
+        if case .loaded(let userProfile) = profile { return userProfile }
+        return nil
+    }
+
+    /// Seeded with the post as the feed (or the viewer's own just-published copy) already has it.
+    private func makeModel() -> PostDetailModel {
+        let compositeID = "\(author):\(postID)"
+        let loaded = home.posts.first { $0.id == compositeID }
+        let local = localPosts.post(compositeID)
+        return PostDetailModel(repository: nexus, author: author, postID: postID, viewer: viewer, seed: loaded ?? local, seedIsLocal: loaded == nil && local != nil)
     }
 }
 
@@ -316,33 +393,37 @@ private struct SettingsScreen: View {
 /// Owns a `ProfileScreenModel` per pushed profile; the viewer's own pubky gets the sign-out action.
 private struct UserProfileScreen: View {
     let nexus: NexusRepository
+    let pubky: String
+    let viewer: String
+    let notifications: NotificationsModel?
     var signOut: (() -> Void)?
-    @State private var model: ProfileScreenModel
+    @State private var lazyModel = LazyModel<ProfileScreenModel>()
 
     init(nexus: NexusRepository, pubky: String, viewer: String, notifications: NotificationsModel? = nil, signOut: (() -> Void)? = nil) {
         self.nexus = nexus
+        self.pubky = pubky
+        self.viewer = viewer
+        self.notifications = notifications
         self.signOut = signOut
-        _model = State(initialValue: ProfileScreenModel(repository: nexus, pubky: pubky, viewer: viewer, notifications: notifications))
     }
 
     var body: some View {
-        UserProfileView(model: model, endpoints: nexus.endpoints, signOut: signOut)
+        UserProfileView(model: lazyModel { ProfileScreenModel(repository: nexus, pubky: pubky, viewer: viewer, notifications: notifications) }, endpoints: nexus.endpoints, signOut: signOut)
     }
 }
 
 /// Web `/collections/bookmarks`: everything the viewer saved, newest first.
 private struct BookmarksScreen: View {
     let nexus: NexusRepository
-    @State private var posts: HomeTimelineModel
-
-    init(nexus: NexusRepository, viewer: String) {
-        self.nexus = nexus
-        var filter = FeedFilter(reach: .all)
-        filter.bookmarks = true
-        _posts = State(initialValue: HomeTimelineModel(repository: nexus, viewer: viewer, filter: filter))
-    }
+    let viewer: String
+    @State private var lazyModel = LazyModel<HomeTimelineModel>()
 
     var body: some View {
+        let posts = lazyModel {
+            var filter = FeedFilter(reach: .all)
+            filter.bookmarks = true
+            return HomeTimelineModel(repository: nexus, viewer: viewer, filter: filter)
+        }
         PostListView(model: posts, endpoints: nexus.endpoints, emptyTitle: "No bookmarks yet", emptyDetail: "Posts you save will show up here.")
             .background(Color.baseBackground)
             .navigationTitle("Bookmarks")
@@ -356,18 +437,16 @@ private struct BookmarksScreen: View {
 private struct TagFeedScreen: View {
     let nexus: NexusRepository
     let label: String
-    @State private var posts: HomeTimelineModel
-
-    init(nexus: NexusRepository, label: String, viewer: String) {
-        self.nexus = nexus
-        self.label = label
-        var filter = FeedFilter.default
-        filter.reach = .all
-        filter.tags = [label]
-        _posts = State(initialValue: HomeTimelineModel(repository: nexus, viewer: viewer, filter: filter))
-    }
+    let viewer: String
+    @State private var lazyModel = LazyModel<HomeTimelineModel>()
 
     var body: some View {
+        let posts = lazyModel {
+            var filter = FeedFilter.default
+            filter.reach = .all
+            filter.tags = [label]
+            return HomeTimelineModel(repository: nexus, viewer: viewer, filter: filter)
+        }
         PostListView(model: posts, endpoints: nexus.endpoints, emptyTitle: "No posts yet", emptyDetail: "Nothing has been tagged #\(label) yet.")
             .background(Color.baseBackground)
             .navigationTitle("#\(label)")

@@ -1,11 +1,25 @@
 import SwiftUI
 
 /// Routes taps on links inside post text: in-app destinations to the navigation stack, everything
-/// else to the system (Safari). Installed by `MainView` so every card and reply shares it.
-struct PostLinkHandler {
-    var open: @MainActor (PostLink) -> Void
+/// else to the system (Safari). Installed by `MainView` so every card and reply shares it. It wraps the router
+/// instead of a closure, so it compares by identity: the environment value is the same every time `MainView`
+/// re-evaluates, and the cards that read it are not invalidated with it.
+struct PostLinkHandler: Equatable {
+    private let router: Router?
 
-    static let none = PostLinkHandler { _ in }
+    init(router: Router? = nil) {
+        self.router = router
+    }
+
+    /// Does nothing: previews and hosts without a stack.
+    static let none = PostLinkHandler()
+
+    @MainActor
+    func open(_ link: PostLink) {
+        router?.open(link)
+    }
+
+    nonisolated static func == (lhs: PostLinkHandler, rhs: PostLinkHandler) -> Bool { lhs.router === rhs.router }
 }
 
 extension EnvironmentValues {
