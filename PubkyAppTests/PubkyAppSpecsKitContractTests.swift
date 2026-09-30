@@ -48,6 +48,55 @@ struct PubkyAppSpecsKitContractTests {
         #expect(limits?.isEmpty == false)
     }
 
+    // MARK: Media (blob, file record, profile)
+
+    @Test func createBlobMatchesTheHomeserverETagAndTheSpecsID() throws {
+        // A 12-byte JPEG header, stored on a local homeserver: its ETag was the quoted content hash.
+        let blob = try createBlob(author: author, data: Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01]))
+        #expect(blob.id == "F9YN1FRPBR0WHXM88VKZAQ49ER")
+        #expect(blob.contentHash == "en1QvxZeAcj2iEbn9VyJdl+DBW6rpwZ7xctPG3hDwqA=")
+        #expect(blob.size == 12)
+        #expect(blob.path == "/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER")
+        #expect(blob.url == "pubky://\(author)/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER")
+        #expect(blobUri(author: author, blobId: blob.id) == blob.url)
+
+        let specsVector = try createBlob(author: author, data: Data([1, 2]))
+        #expect(specsVector.id == "PZBQ010FF079VVZPQG1RNFN6DR", "the specs crate's own test vector")
+        #expect(specsVector.contentHash == "t9dwBA94Dp3v9rwDir6mbhCLiNCY0W0kzXSG62cQYLI=")
+    }
+
+    @Test func createBlobRejectsEmptyDataAndABadAuthor() {
+        #expect(throws: SpecsError.self) { try createBlob(author: author, data: Data()) }
+        #expect(throws: SpecsError.self) { try createBlob(author: "not-a-pubky", data: Data([1, 2])) }
+    }
+
+    @Test func createFileBuildsTheRecordTheWebWrites() throws {
+        let src = blobUri(author: author, blobId: "F9YN1FRPBR0WHXM88VKZAQ49ER")
+        let file = try createFile(author: author, name: "photo.jpg", src: src, contentType: "image/jpeg", size: 12)
+        #expect(file.id.count == 13)
+        #expect(file.path == "/pub/pubky.app/files/\(file.id)")
+        #expect(file.url == fileUri(author: author, fileId: file.id))
+        let json = try JSONSerialization.jsonObject(with: Data(file.json.utf8)) as? [String: Any]
+        #expect(json?["name"] as? String == "photo.jpg")
+        #expect(json?["src"] as? String == src)
+        #expect(json?["content_type"] as? String == "image/jpeg")
+        #expect((json?["size"] as? NSNumber)?.intValue == 12)
+
+        #expect(throws: SpecsError.self) { try createFile(author: author, name: "a.heic", src: src, contentType: "image/heic", size: 12) }
+        #expect(throws: SpecsError.self) { try createFile(author: author, name: "a.jpg", src: src, contentType: "image/jpeg", size: 0) }
+    }
+
+    @Test func createUserWritesProfileJSONWithTheImage() throws {
+        let image = fileUri(author: author, fileId: "0035Q4D3H1SF0")
+        let user = try createUser(author: author, name: "Alice", bio: "bio", image: image, links: [SpecsUserLink(title: "web", url: "https://pubky.app/")], status: nil)
+        #expect(user.id.isEmpty)
+        #expect(user.path == "/pub/pubky.app/profile.json")
+        #expect(user.url == "pubky://\(author)/pub/pubky.app/profile.json")
+        let json = try JSONSerialization.jsonObject(with: Data(user.json.utf8)) as? [String: Any]
+        #expect(json?["name"] as? String == "Alice")
+        #expect(json?["image"] as? String == image)
+    }
+
     @Test func bothRustLibrariesWorkInTheSameProcess() throws {
         _ = try createFollow(author: author, followee: followee)
         let deepLink = parseDeepLink(url: "pubkyauth://signin?caps=/pub/pubky.app/:rw&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8&relay=https://httprelay.pubky.app/inbox")
