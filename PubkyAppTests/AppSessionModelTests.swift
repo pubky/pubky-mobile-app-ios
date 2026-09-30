@@ -279,7 +279,7 @@ struct AppSessionModelTests {
         let h = Harness()
         await h.launchSignedOut()
         await h.model.signIn()
-        let attempt = try #require(h.liveAttempt)
+        _ = try #require(h.liveAttempt)
         let activation = Task { await h.model.sceneDidBecomeActive() }
         #expect(await h.sdk.waitForPendingAwaits(1))
 
@@ -365,7 +365,7 @@ struct AppSessionModelTests {
         #expect(await h.waitForProfile() == .notFound)
     }
 
-    @Test func signOutDuringInFlightProfileCannotRepopulate() async throws {
+    @Test(.timeLimit(.minutes(1))) func signOutDuringInFlightProfileCannotRepopulate() async {
         let gate = AsyncGate()
         let http = FakeHTTPClient { _ in
             gate.waitBlocking()
@@ -374,14 +374,17 @@ struct AppSessionModelTests {
         let h = Harness(store: InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret)), http: http)
         await h.model.start()
         if case .authenticated(_, .loading) = h.model.state {} else { Issue.record("expected loading profile") }
+        let inFlight = h.model.profileTask
 
         await h.model.signOut()
         #expect(h.model.state == .signedOut(notice: nil))
         #expect(!h.store.hasRecord)
         #expect(h.sdk.signOutCalls == [SDKFixtures.sessionSecret])
 
+        // The request cannot be stopped: its answer arrives, and the load that asked for it has to finish before
+        // "it changed nothing" means anything.
         gate.open()
-        try await Task.sleep(for: .milliseconds(50))
+        await inFlight?.value
         #expect(h.model.state == .signedOut(notice: nil))
     }
 }

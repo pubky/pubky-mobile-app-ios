@@ -30,7 +30,9 @@ final class AppSessionModel {
     private let accountDefaults: UserDefaults?
 
     private var deadlineTask: Task<Void, Never>?
-    private var profileTask: Task<Void, Never>?
+    /// The profile load in flight. Readable so a test can wait for one that signing out cancelled (it cannot be
+    /// stopped inside the network call) and only then check it changed nothing.
+    @ObservationIgnored private(set) var profileTask: Task<Void, Never>?
     private var backgroundToken: BackgroundActivityToken?
     /// Set when the Keychain was locked at restore time; retried on the next scene activation.
     private var restoreDeferred = false

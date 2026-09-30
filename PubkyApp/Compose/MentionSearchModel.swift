@@ -19,6 +19,7 @@ final class MentionSearchModel {
     @ObservationIgnored private let repository: NexusRepository
     @ObservationIgnored private let viewer: String
     @ObservationIgnored private let debounce: Duration
+    @ObservationIgnored private let sleep: DebounceSleep
     /// Web `requestIdRef`: bumped on every input change and every close, so a response for
     /// anything but the newest input is dropped.
     @ObservationIgnored private var generation = 0
@@ -28,10 +29,20 @@ final class MentionSearchModel {
     @ObservationIgnored private var emptyNameQuery: String?
     @ObservationIgnored private var previousInput: (text: String, caret: Int)?
 
-    init(repository: NexusRepository, viewer: String, debounce: Duration = MentionRules.debounce) {
+    init(repository: NexusRepository, viewer: String, debounce: Duration = MentionRules.debounce, sleep: @escaping DebounceSleep = systemSleep) {
         self.repository = repository
         self.viewer = viewer
         self.debounce = debounce
+        self.sleep = sleep
+    }
+
+    /// The search the newest input scheduled, for tests to wait for: one that must not change anything is awaited
+    /// instead of being given time to.
+    var inFlightSearch: Task<Void, Never>? { searchTask }
+
+    /// Returns once the newest input's search has finished (at once when there is none).
+    func awaitIdle() async {
+        await searchTask?.value
     }
 
     /// Call on every text or selection change. Repeating the previous input is a no-op, so a text
@@ -58,8 +69,8 @@ final class MentionSearchModel {
         if query != next { query = next }
         isSearching = true
         let generation = generation
-        searchTask = Task { [debounce] in
-            try? await Task.sleep(for: debounce)
+        searchTask = Task { [debounce, sleep] in
+            try? await sleep(debounce)
             guard !Task.isCancelled else { return }
             await search(next, generation: generation)
         }

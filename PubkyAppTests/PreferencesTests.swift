@@ -277,37 +277,44 @@ struct PreferencesSyncTests {
         #expect(PreferencesModel.merged(listed: ["a", "b"], local: ["a"], keeping: ["b"]) == ["a"], "an unmute in flight stays unmuted")
     }
 
-    @Test func toggleChangesArePushedAfterADebounce() async throws {
+    @Test(.timeLimit(.minutes(1))) func toggleChangesArePushedAfterADebounce() async {
         let sdk = FakePubkySDKClient()
-        let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer, sync: syncService(sdk))
+        let sleeper = ManualSleeper()
+        let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer, sync: syncService(sdk), sleep: sleeper.sleep)
         model.update { $0.notifications.follow = false }
         model.update { $0.notifications.reply = false }
-        #expect(sdk.writeCalls.isEmpty, "not yet")
-        try await Task.sleep(for: .milliseconds(900))
+        await sleeper.waitUntilRequested(2)
+        #expect(sleeper.requested == [PreferencesModel.pushDebounce, PreferencesModel.pushDebounce], "every toggle waits the debounce")
+        #expect(sleeper.waiting == 1, "the second toggle replaced the first one's wait")
+        #expect(sdk.writeCalls.isEmpty, "nothing is written inside the window")
+
+        sleeper.fire()
+        await model.awaitIdle()
         let puts = sdk.writeCalls.filter { $0.url.hasSuffix("/settings.json") }
         #expect(puts.count == 1, "coalesced into one document write")
         #expect(puts.first?.content.contains("\"reply\":false") == true)
+        #expect(puts.first?.content.contains("\"follow\":false") == true)
     }
 
-    @Test func muteWritesTheMuteObjectAndRollsBackOnFailure() async throws {
+    @Test(.timeLimit(.minutes(1))) func muteWritesTheMuteObjectAndRollsBackOnFailure() async {
         let sdk = FakePubkySDKClient()
         let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer, sync: syncService(sdk))
         model.setMuted(syncTarget, true)
         #expect(model.isMuted(syncTarget), "optimistic")
-        try await Task.sleep(for: .milliseconds(200))
+        await model.awaitIdle()
         let put = sdk.writeCalls.last
         #expect(put?.method == "PUT")
         #expect(put?.url == "pubky://\(syncViewer)/pub/pubky.app/mutes/\(syncTarget)")
         #expect(put?.content.contains("created_at") == true)
 
         model.setMuted(syncTarget, false)
-        try await Task.sleep(for: .milliseconds(200))
+        await model.awaitIdle()
         #expect(sdk.writeCalls.last?.method == "DELETE")
         #expect(!model.isMuted(syncTarget))
 
         sdk.setWriteFailure("Request failed: 500")
         model.setMuted(syncTarget, true)
-        try await Task.sleep(for: .milliseconds(200))
+        await model.awaitIdle()
         #expect(!model.isMuted(syncTarget), "rolled back")
         #expect(model.lastError == .homeserver("Request failed: 500"))
     }
