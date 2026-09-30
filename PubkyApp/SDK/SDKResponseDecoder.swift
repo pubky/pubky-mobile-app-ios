@@ -60,6 +60,33 @@ enum SDKResponseDecoder {
         payload(from: raw).map { _ in () }
     }
 
+    /// The homeserver key returned by `getHomeserver`: a bare z-base32 public key.
+    static func homeserver(from raw: [String]) -> Result<String, SDKFailure> {
+        payload(from: raw).flatMap { key in
+            Z32PublicKey.isValid(key) ? .success(key) : .failure(.malformedPayload("homeserver key"))
+        }
+    }
+
+    /// The HTTPS records of the JSON returned by `resolveHttps`, in the order the packet lists them.
+    static func httpsRecords(from raw: [String]) -> Result<[HTTPSRecord], SDKFailure> {
+        payload(from: raw).flatMap { json in
+            guard let data = json.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(HTTPSResolution.self, from: data)
+            else {
+                return .failure(.malformedPayload("HTTPS records JSON"))
+            }
+            return .success(decoded.httpsRecords)
+        }
+    }
+
+    private struct HTTPSResolution: Decodable {
+        let httpsRecords: [HTTPSRecord]
+
+        enum CodingKeys: String, CodingKey {
+            case httpsRecords = "https_records"
+        }
+    }
+
     private struct SessionPayload: Decodable {
         let pubky: String
         let capabilities: [String]
@@ -70,6 +97,33 @@ enum SDKResponseDecoder {
             case capabilities
             case sessionSecret = "session_secret"
         }
+    }
+}
+
+/// One HTTPS (SVCB) record of a signed packet, as pubky-core-ffi `resolve_https` renders it. Only the port (key 3)
+/// and ALPN (key 1) parameters are rendered; others, such as the testnet's private HTTP port, are dropped upstream.
+struct HTTPSRecord: Decodable, Equatable, Sendable {
+    let name: String
+    let priority: Int
+    let target: String
+    let port: Int?
+    let alpn: [String]?
+
+    init(name: String, priority: Int, target: String, port: Int? = nil, alpn: [String]? = nil) {
+        self.name = name
+        self.priority = priority
+        self.target = target
+        self.port = port
+        self.alpn = alpn
+    }
+}
+
+/// A Pubky public key in its bare form: 52 characters of the z-base32 alphabet, no `pubky` prefix.
+enum Z32PublicKey {
+    static let alphabet = Set("ybndrfg8ejkmcpqxot1uwisza345h769")
+
+    static func isValid(_ text: String) -> Bool {
+        text.count == 52 && text.allSatisfy { alphabet.contains($0) }
     }
 }
 

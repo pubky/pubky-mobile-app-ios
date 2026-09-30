@@ -57,3 +57,72 @@ struct SDKResponseDecoderTests {
         #expect(RevalidationFailure.unknown("x").keepsCredentials)
     }
 }
+
+/// `getHomeserver` and `resolveHttps` (pubky-core-ffi 74fea50 `get_homeserver`, `resolve_https`).
+struct SDKResolutionDecoderTests {
+    @Test func homeserverIsABareZ32Key() {
+        #expect(SDKResponseDecoder.homeserver(from: SDKFixtures.homeserverResponse()) == .success(SDKFixtures.productionHomeserver))
+        #expect(SDKResponseDecoder.homeserver(from: ["false", "pubky" + SDKFixtures.productionHomeserver]) == .failure(.malformedPayload("homeserver key")))
+        #expect(SDKResponseDecoder.homeserver(from: ["false", SDKFixtures.productionHomeserver.uppercased()]) == .failure(.malformedPayload("homeserver key")))
+        #expect(SDKResponseDecoder.homeserver(from: ["false", String(SDKFixtures.productionHomeserver.dropLast())]) == .failure(.malformedPayload("homeserver key")))
+        // `l`, `v` and `2` are not in the z-base32 alphabet.
+        #expect(SDKResponseDecoder.homeserver(from: ["false", String(SDKFixtures.productionHomeserver.dropLast()) + "l"]) == .failure(.malformedPayload("homeserver key")))
+    }
+
+    @Test func homeserverPassesTheSDKErrorsThrough() {
+        for message in [
+            "No homeserver found for this public key",
+            "Failed to get homeserver: DHT timeout",
+            "Invalid public key: Invalid length",
+        ] {
+            #expect(SDKResponseDecoder.homeserver(from: ["true", message]) == .failure(.sdk(message: message)))
+        }
+    }
+
+    @Test func productionRecordsDecodeInPacketOrder() throws {
+        let records = try SDKResponseDecoder.httpsRecords(from: SDKFixtures.httpsRecordsResponse()).get()
+        let key = SDKFixtures.productionHomeserver
+        #expect(records == [
+            HTTPSRecord(name: key, priority: 1, target: "", port: 6287),
+            HTTPSRecord(name: key, priority: 10, target: "homeserver.pubky.app"),
+        ])
+    }
+
+    @Test func recordsKeepALPNAndTolerateUnknownKeys() throws {
+        let json = #"{"public_key":"k","https_records":[{"name":"k.","class":"IN","ttl":300,"priority":0,"target":"hs.example.","port":8443,"alpn":["h2","http/1.1"],"extra":true}],"last_seen":1,"timestamp":2}"#
+        let records = try SDKResponseDecoder.httpsRecords(from: ["false", json]).get()
+        #expect(records == [HTTPSRecord(name: "k.", priority: 0, target: "hs.example.", port: 8443, alpn: ["h2", "http/1.1"])])
+    }
+
+    @Test func recordsRejectMalformedJSON() {
+        let malformed = SDKFailure.malformedPayload("HTTPS records JSON")
+        #expect(SDKResponseDecoder.httpsRecords(from: ["false", "not json"]) == .failure(malformed))
+        #expect(SDKResponseDecoder.httpsRecords(from: ["false", #"{"public_key":"k"}"#]) == .failure(malformed))
+        #expect(SDKResponseDecoder.httpsRecords(from: ["false", #"{"https_records":[{"name":"k","priority":"high","target":""}]}"#]) == .failure(malformed))
+    }
+
+    @Test func recordsPassTheSDKErrorsThrough() {
+        for message in ["No HTTPS records found", "No signed packet found: not found", "Invalid public key: Invalid length"] {
+            #expect(SDKResponseDecoder.httpsRecords(from: ["true", message]) == .failure(.sdk(message: message)))
+        }
+    }
+
+    @Test func z32KeysAreStrict() {
+        #expect(Z32PublicKey.isValid(SDKFixtures.pubky))
+        #expect(Z32PublicKey.isValid(SDKFixtures.productionHomeserver))
+        #expect(!Z32PublicKey.isValid(""))
+        #expect(!Z32PublicKey.isValid("pubky" + SDKFixtures.pubky))
+        #expect(!Z32PublicKey.isValid(String(repeating: "0", count: 52)), "0 is not in the alphabet")
+    }
+
+    @Test func theFakeAnswersLikeTheSDK() async {
+        let sdk = FakePubkySDKClient()
+        #expect(await sdk.getHomeserver(pubky: SDKFixtures.pubky) == ["true", "No homeserver found for this public key"])
+        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: SDKFixtures.pubky)
+        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
+        #expect(await sdk.getHomeserver(pubky: SDKFixtures.pubky) == SDKFixtures.homeserverResponse())
+        #expect(await sdk.resolveHttps(publicKey: SDKFixtures.productionHomeserver) == SDKFixtures.httpsRecordsResponse())
+        #expect(sdk.homeserverCalls == [SDKFixtures.pubky, SDKFixtures.pubky])
+        #expect(sdk.httpsCalls == [SDKFixtures.productionHomeserver])
+    }
+}

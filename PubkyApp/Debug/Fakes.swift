@@ -52,6 +52,13 @@ final class FakePubkySDKClient: PubkySDKClient {
         var readHoldAfter: Int?
         var heldReads: [CheckedContinuation<Void, Never>] = []
         var heldReadWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        /// PKARR resolution: `getHomeserver` answers per user, `resolveHttps` per key. Unscripted keys answer
+        /// with the SDK's own "not found" errors.
+        var homeserverResponses: [String: [String]] = [:]
+        var httpsResponses: [String: [String]] = [:]
+        /// Every `getHomeserver` / `resolveHttps` argument, in call order.
+        var homeserverCalls: [String] = []
+        var httpsCalls: [String] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -205,6 +212,33 @@ final class FakePubkySDKClient: PubkySDKClient {
         }
     }
 
+    func getHomeserver(pubky: String) async -> [String] {
+        state.withLock { state in
+            state.homeserverCalls.append(pubky)
+            return state.homeserverResponses[pubky] ?? ["true", "No homeserver found for this public key"]
+        }
+    }
+
+    func resolveHttps(publicKey: String) async -> [String] {
+        state.withLock { state in
+            state.httpsCalls.append(publicKey)
+            return state.httpsResponses[publicKey] ?? ["true", "No HTTPS records found"]
+        }
+    }
+
+    /// Scripts `getHomeserver(pubky:)` (e.g. `SDKFixtures.homeserverResponse()`).
+    func setHomeserverResponse(_ response: [String], for pubky: String) {
+        state.withLock { $0.homeserverResponses[pubky] = response }
+    }
+
+    /// Scripts `resolveHttps(publicKey:)` (e.g. `SDKFixtures.httpsRecordsResponse()`).
+    func setHTTPSResponse(_ response: [String], for publicKey: String) {
+        state.withLock { $0.httpsResponses[publicKey] = response }
+    }
+
+    var homeserverCalls: [String] { state.withLock { $0.homeserverCalls } }
+    var httpsCalls: [String] { state.withLock { $0.httpsCalls } }
+
     /// Seeds a public directory and its files for `listPublic` / `getPublic`.
     func seedPublic(directory: String, files: [String: String]) {
         let dir = directory.hasSuffix("/") ? directory : directory + "/"
@@ -336,6 +370,22 @@ enum SDKFixtures {
 
     static func errorResponse(_ message: String) -> [String] {
         ["true", message]
+    }
+
+    /// homeserver.pubky.app's key.
+    static let productionHomeserver = "8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty"
+
+    static func homeserverResponse(_ key: String = productionHomeserver) -> [String] {
+        ["false", key]
+    }
+
+    /// `resolveHttps` for homeserver.pubky.app, in pubky-core-ffi's JSON shape. The records are those of its signed
+    /// packet read from the pkarr.pubky.app relay on 2026-09-30: a direct PubkyTLS endpoint (priority 1, port 6287,
+    /// empty target) and the ICANN one (priority 10, `homeserver.pubky.app`, no port), TTL 3600.
+    static let productionHTTPSRecordsJSON = #"{"public_key":"8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty","https_records":[{"name":"8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty","class":"IN","ttl":3600,"priority":1,"target":"","port":6287},{"name":"8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty","class":"IN","ttl":3600,"priority":10,"target":"homeserver.pubky.app"}],"last_seen":1790173800000000,"timestamp":1790173744819933}"#
+
+    static func httpsRecordsResponse(_ json: String = productionHTTPSRecordsJSON) -> [String] {
+        ["false", json]
     }
 }
 
