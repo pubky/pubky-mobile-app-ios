@@ -808,4 +808,91 @@ final class FakeURLOpener: URLOpener {
         return URL(string: value)
     }
 }
+
+/// Scriptable `BlobTransport`: answers from queues (then defaults), records every call, and can hold PUTs so a test
+/// can act while one is in flight.
+final class FakeBlobTransport: BlobTransport {
+    struct PutCall: Equatable, Sendable {
+        let upload: BlobUpload
+        /// Only the cookie's owner is recorded, never its value.
+        let cookieOwner: String
+        let route: StorageRoute
+        let host: String
+        let ifNoneMatch: Bool
+    }
+
+    private struct State {
+        var features: Set<String> = [StorageFeature.pathAddressedStorage]
+        var presences: [BlobPresence] = []
+        var puts: [Result<PutOutcome, BlobTransportError>] = []
+        var featureCalls: [HomeserverEndpoint] = []
+        var presenceCalls: [(upload: BlobUpload, route: StorageRoute)] = []
+        var putCalls: [PutCall] = []
+        var holdPuts = false
+        var heldPuts: [CheckedContinuation<Void, Never>] = []
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    func features(at endpoint: HomeserverEndpoint) async -> Set<String> {
+        state.withLockUnchecked { state in
+            state.featureCalls.append(endpoint)
+            return state.features
+        }
+    }
+
+    /// Scripted answers in order, then `.absent`.
+    func presence(of upload: BlobUpload, at storage: ResolvedStorage) async -> BlobPresence {
+        state.withLockUnchecked { state in
+            state.presenceCalls.append((upload, storage.route))
+            return state.presences.isEmpty ? .absent : state.presences.removeFirst()
+        }
+    }
+
+    /// Scripted results in order, then `.created`.
+    func put(_ upload: BlobUpload, cookie: SessionCookie, at storage: ResolvedStorage, ifNoneMatch: Bool, progress: UploadProgress?) async throws(BlobTransportError) -> PutOutcome {
+        let call = PutCall(upload: upload, cookieOwner: cookie.owner, route: storage.route, host: storage.endpoint.host, ifNoneMatch: ifNoneMatch)
+        // Recording, deciding to hold and parking happen under one lock, so a `release()` in between cannot miss it.
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let proceed = state.withLockUnchecked { state -> Bool in
+                state.putCalls.append(call)
+                guard state.holdPuts else { return true }
+                state.heldPuts.append(continuation)
+                return false
+            }
+            if proceed { continuation.resume() }
+        }
+        guard !Task.isCancelled else { throw .cancelled }
+        let result = state.withLockUnchecked { state -> Result<PutOutcome, BlobTransportError> in
+            state.puts.isEmpty ? .success(.created) : state.puts.removeFirst()
+        }
+        progress?(upload.byteCount, upload.byteCount)
+        return try result.get()
+    }
+
+    // MARK: Test controls
+
+    func setFeatures(_ features: Set<String>) { state.withLockUnchecked { $0.features = features } }
+    func scriptPresence(_ answers: [BlobPresence]) { state.withLockUnchecked { $0.presences = answers } }
+    func scriptPuts(_ results: [Result<PutOutcome, BlobTransportError>]) { state.withLockUnchecked { $0.puts = results } }
+
+    var featureCalls: [HomeserverEndpoint] { state.withLockUnchecked { $0.featureCalls } }
+    var presenceCalls: [(upload: BlobUpload, route: StorageRoute)] { state.withLockUnchecked { $0.presenceCalls } }
+    var putCalls: [PutCall] { state.withLockUnchecked { $0.putCalls } }
+    var heldPutCount: Int { state.withLockUnchecked { $0.heldPuts.count } }
+
+    /// PUTs from now on wait until `release()`.
+    func hold() { state.withLockUnchecked { $0.holdPuts = true } }
+
+    /// Lets every held PUT (and later ones) through.
+    func release() {
+        let held = state.withLockUnchecked { state -> [CheckedContinuation<Void, Never>] in
+            state.holdPuts = false
+            defer { state.heldPuts = [] }
+            return state.heldPuts
+        }
+        held.forEach { $0.resume() }
+    }
+}
+
 #endif

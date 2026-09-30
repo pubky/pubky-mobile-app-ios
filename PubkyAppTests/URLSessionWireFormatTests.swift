@@ -1,0 +1,91 @@
+import Foundation
+import Network
+import Testing
+@testable import PubkyApp
+
+private let owner = SDKFixtures.pubky
+private let sentinel = "SENTINELCOOKIE123"
+private let created = "HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+
+/// The request head as it may be pasted into a PR: the cookie value replaced.
+private func redacted(_ head: String) -> String {
+    head.replacingOccurrences(of: sentinel, with: "<redacted>")
+}
+
+/// What URLSession really puts on the wire for a blob PUT (§8.2 of the upload plan), captured by a loopback listener.
+/// The printed, redacted capture goes into the PR; it settles which headers URLSession adds (U5).
+@Suite(.serialized, .timeLimit(.minutes(1)))
+struct URLSessionWireFormatTests {
+    private func transport(port: Int) -> URLSessionBlobTransport {
+        let policy = TransportSecurityPolicy.loopbackForTesting(scheme: .http, port: port)
+        return URLSessionBlobTransport(session: .homeserverUploads(policy: policy), builder: StorageRequestBuilder(policy: policy))
+    }
+
+    private func put(port: Int, route: StorageRoute, ifNoneMatch: Bool, bytes: Data) async throws -> Result<PutOutcome, BlobTransportError> {
+        let file = try TestFixtures.temporaryFile(bytes)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let upload = BlobUpload(owner: owner, blobID: "F9YN1FRPBR0WHXM88VKZAQ49ER", contentHash: "", fileURL: file, byteCount: Int64(bytes.count), contentType: "image/jpeg")
+        let storage = ResolvedStorage.testing(endpoint: .testing(scheme: .http, host: "localhost", port: port), route: route)
+        let cookie = try SessionCookie(sessionSecret: "\(owner):\(sentinel)", expectedOwner: owner)
+        do {
+            return .success(try await transport(port: port).put(upload, cookie: cookie, at: storage, ifNoneMatch: ifNoneMatch, progress: nil))
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    @Test(arguments: [(StorageRoute.pathAddressed, false), (.pathAddressed, true), (.legacy, false), (.legacy, true)])
+    func theHeaderSetIsExactlyOurs(route: StorageRoute, ifNoneMatch: Bool) async throws {
+        let listener = try RawHTTPListener { _ in created }
+        let port = try await listener.start()
+        defer { listener.stop() }
+        let bytes = Data(repeating: 0xAB, count: 100_000)
+
+        #expect(try await put(port: port, route: route, ifNoneMatch: ifNoneMatch, bytes: bytes) == .success(.created))
+        let capture = try #require(listener.captures.first)
+        let headers = headerLines(of: capture.head)
+        func values(_ name: String) -> [String] { headers.filter { $0.name.lowercased() == name }.map(\.value) }
+
+        let requestLine = capture.head.split(separator: "\r\n").first.map(String.init) ?? ""
+        let path = route == .pathAddressed ? "/storage/\(owner)/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER" : "/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER"
+        #expect(requestLine == "PUT \(path) HTTP/1.1")
+        #expect(values("cookie") == ["\(owner)=\(sentinel)"], "exactly one Cookie, ours")
+        #expect(capture.head.components(separatedBy: sentinel).count == 2, "the secret appears once, in the Cookie header")
+        #expect(values("pubky-host") == (route == .legacy ? [owner] : []))
+        #expect(values("if-none-match") == (ifNoneMatch ? ["*"] : []))
+        #expect(values("content-length") == ["\(bytes.count)"])
+        #expect(values("transfer-encoding").isEmpty, "never chunked")
+        #expect(values("expect").isEmpty, "no 100-continue")
+        #expect(values("content-type") == ["image/jpeg"])
+        #expect(values("user-agent") == [UserAgent.value])
+        #expect(values("host") == ["localhost:\(port)"])
+        #expect(capture.body == bytes)
+
+        let ours: Set<String> = ["cookie", "pubky-host", "if-none-match", "content-length", "content-type", "user-agent", "accept", "host"]
+        // Listed, not asserted: expected are Accept-Language, Accept-Encoding and Connection. The homeserver reads none
+        // of them; the list goes into the PR.
+        let added = headers.map { $0.name.lowercased() }.filter { !ours.contains($0) }
+
+        print("""
+        --- Wire capture (\(route), If-None-Match: \(ifNoneMatch)), cookie redacted ---
+        \(redacted(capture.head))
+        --- Added by URLSession: \(added.sorted())
+        """)
+    }
+
+    @Test func aRedirectIsRefusedAndTheSecondHostSeesNothing() async throws {
+        let second = try RawHTTPListener { _ in created }
+        let secondPort = try await second.start()
+        defer { second.stop() }
+        let first = try RawHTTPListener { _ in
+            "HTTP/1.1 307 Temporary Redirect\r\nLocation: http://localhost:\(secondPort)/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+        }
+        let firstPort = try await first.start()
+        defer { first.stop() }
+
+        #expect(try await put(port: firstPort, route: .pathAddressed, ifNoneMatch: false, bytes: Data(repeating: 1, count: 1000)) == .failure(.redirect(status: 307)))
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(first.captures.count == 1)
+        #expect(second.connections == 0, "the cookie and the body never reached the Location")
+    }
+}
