@@ -33,6 +33,10 @@ final class HomeTimelineModel {
     private let repository: NexusRepository
     private let viewer: String
     private var loadTask: Task<Void, Never>?
+    /// Which list `posts` belongs to. It changes every time the list is replaced (a load lands, the filter
+    /// changes), so a page requested against an earlier list can tell it has been overtaken: appended to the
+    /// new list it would leave a gap (its cursor was the old tail) or repeat what is already there.
+    private var generation = 0
 
     init(repository: NexusRepository, viewer: String, filter: FeedFilter = .default) {
         self.repository = repository
@@ -49,7 +53,7 @@ final class HomeTimelineModel {
     func apply(filter newFilter: FeedFilter) async {
         guard newFilter != filter else { return }
         filter = newFilter
-        posts = []
+        replaceList(with: [])
         reachedEnd = false
         lastError = nil
         phase = .idle
@@ -127,26 +131,41 @@ final class HomeTimelineModel {
 
     private func apply(_ page: TimelinePage, filter: FeedFilter) {
         guard self.filter == filter else { return }
-        posts = page.posts
+        replaceList(with: page.posts)
         reachedEnd = page.posts.count < NexusPolicy.postsPerPage
         phase = .loaded
+    }
+
+    /// Every replacement of `posts` starts a new generation. A page load still in flight belongs to the old
+    /// one: it is dropped when it lands, and no longer holds up paging of the new list.
+    private func replaceList(with newPosts: [TimelinePost]) {
+        posts = newPosts
+        generation += 1
+        isLoadingMore = false
     }
 
     private func loadNextPage() async {
         guard !isLoadingMore, !reachedEnd, case .loaded = phase, !posts.isEmpty else { return }
         isLoadingMore = true
-        defer { isLoadingMore = false }
+        let requested = generation
+        // Only the load that still owns the flag may clear it: after a refresh replaced the list, a newer
+        // page load may be running and must not be marked finished by the stale one.
+        defer { if requested == generation { isLoadingMore = false } }
         let filter = filter
         do {
             let older = try await repository.fetchMoreTimeline(filter, viewer: viewer, before: posts.last?.details.indexedAt, skip: posts.count)
-            guard self.filter == filter else { return }
+            // The cursor came from the list as it was when the page was asked for; if a refresh or a filter
+            // change has replaced it since, this page does not continue the list on screen.
+            guard requested == generation, self.filter == filter else { return }
             let known = Set(posts.map(\.id))
             let fresh = older.filter { !known.contains($0.id) }
             posts.append(contentsOf: fresh)
             if fresh.isEmpty || older.count < NexusPolicy.postsPerPage { reachedEnd = true }
             lastError = nil
         } catch {
-            guard self.filter == filter else { return }
+            // A row scrolling away cancels its task and the request with it: nothing failed, and the row
+            // asks again when it returns. Nor is a failure of a page nobody is waiting for worth showing.
+            guard requested == generation, self.filter == filter, error != .cancelled, !Task.isCancelled else { return }
             lastError = error
         }
     }

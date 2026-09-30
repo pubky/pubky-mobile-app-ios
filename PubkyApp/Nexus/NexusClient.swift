@@ -2,6 +2,9 @@ import Foundation
 
 enum NexusError: Error, Equatable, Sendable {
     case network
+    /// The task awaiting the request was cancelled (a row scrolled away, a newer search replaced it). Not a
+    /// failure and never worth showing: callers drop it.
+    case cancelled
     case notFound
     case badStatus(Int)
     case decoding(String)
@@ -58,6 +61,9 @@ struct NexusClient: Sendable {
         do {
             (data, response) = try await http.data(for: request)
         } catch {
+            // `URLSession` reports a cancelled task as `URLError.cancelled`; that is the caller leaving, not
+            // the network failing.
+            if error is CancellationError || (error as? URLError)?.code == .cancelled { throw NexusError.cancelled }
             throw NexusError.network
         }
         switch response.statusCode {

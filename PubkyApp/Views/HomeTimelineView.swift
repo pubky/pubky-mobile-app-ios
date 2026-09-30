@@ -326,7 +326,7 @@ struct PostListView: View {
         switch error {
         case .network: return "Couldn't reach Pubky. Check your connection and try again."
         case .notFound: return "This content isn't available."
-        case .badStatus, .decoding, .encoding: return "Something went wrong loading this. Try again."
+        case .badStatus, .decoding, .encoding, .cancelled: return "Something went wrong loading this. Try again."
         }
     }
 }

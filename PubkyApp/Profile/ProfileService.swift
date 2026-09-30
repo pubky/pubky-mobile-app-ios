@@ -26,7 +26,8 @@ struct ProfileService: Sendable {
         } catch {
             switch error {
             case .notFound: return .notFound
-            case .network: return .failure(.network)
+            // A cancelled lookup's caller is gone; `AppSessionModel` drops the outcome of a cancelled task.
+            case .network, .cancelled: return .failure(.network)
             case .badStatus(let status): return .failure(.badStatus(status))
             case .decoding, .encoding: return .failure(.decoding)
             }

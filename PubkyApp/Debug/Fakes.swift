@@ -320,9 +320,19 @@ final class FakeHTTPClient: HTTPClient {
         case failure
     }
 
+    private struct Held {
+        let id: UUID
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+
     private struct State {
         var responder: @Sendable (URLRequest) -> Response
         var requests: [URLRequest] = []
+        /// While set, matching requests wait in `held` until `releaseHeld()`: lets a test decide exactly when
+        /// a response lands relative to other events, without sleeping.
+        var holdPredicate: (@Sendable (URLRequest) -> Bool)?
+        var held: [Held] = []
+        var heldWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -336,10 +346,11 @@ final class FakeHTTPClient: HTTPClient {
     }
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let response = state.withLock { state in
-            state.requests.append(request)
-            return state.responder(request)
-        }
+        state.withLock { $0.requests.append(request) }
+        // A held request behaves like `URLSession`'s: cancelling the task that awaits it ends it with
+        // `URLError.cancelled`.
+        guard await waitWhileHeld(request) else { throw URLError(.cancelled) }
+        let response = state.withLock { $0.responder(request) }
         switch response {
         case .failure:
             throw URLError(.notConnectedToInternet)
@@ -350,6 +361,60 @@ final class FakeHTTPClient: HTTPClient {
     }
 
     var requests: [URLRequest] { state.withLock { $0.requests } }
+
+    /// Requests that `predicate` matches, from now on, wait until `releaseHeld()`.
+    func hold(matching predicate: @escaping @Sendable (URLRequest) -> Bool) {
+        state.withLock { $0.holdPredicate = predicate }
+    }
+
+    /// Answers every held request (and any later one) as usual.
+    func releaseHeld() {
+        let held = state.withLock { state -> [Held] in
+            state.holdPredicate = nil
+            defer { state.held = [] }
+            return state.held
+        }
+        held.forEach { $0.continuation.resume(returning: true) }
+    }
+
+    /// Suspends until `count` requests are held; no polling. A test that never gets there is stopped by its
+    /// time limit.
+    func waitUntilHeld(_ count: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let reached = state.withLock { state -> Bool in
+                if state.held.count >= count { return true }
+                state.heldWaiters.append((count, continuation))
+                return false
+            }
+            if reached { continuation.resume() }
+        }
+    }
+
+    /// `true` to go on and answer, `false` when the awaiting task was cancelled while the request was held.
+    private func waitWhileHeld(_ request: URLRequest) async -> Bool {
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                let outcome = state.withLock { state -> (proceed: Bool?, waiters: [CheckedContinuation<Void, Never>]) in
+                    guard let predicate = state.holdPredicate, predicate(request) else { return (true, []) }
+                    if Task.isCancelled { return (false, []) }
+                    state.held.append(Held(id: id, continuation: continuation))
+                    let held = state.held.count
+                    let ready = state.heldWaiters.filter { $0.count <= held }
+                    state.heldWaiters.removeAll { $0.count <= held }
+                    return (nil, ready.map(\.continuation))
+                }
+                outcome.waiters.forEach { $0.resume() }
+                if let proceed = outcome.proceed { continuation.resume(returning: proceed) }
+            }
+        } onCancel: {
+            let cancelled = state.withLock { state -> Held? in
+                guard let index = state.held.firstIndex(where: { $0.id == id }) else { return nil }
+                return state.held.remove(at: index)
+            }
+            cancelled?.continuation.resume(returning: false)
+        }
+    }
 
     static func userDetailsJSON(
         id: String = SDKFixtures.pubky,
