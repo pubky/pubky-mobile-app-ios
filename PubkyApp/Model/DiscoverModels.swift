@@ -325,6 +325,8 @@ final class NotificationsModel {
     let pubky: String
     private let defaults: UserDefaults?
     private var seenKey: String { "notifications.lastSeen.\(pubky)" }
+    /// Actors already asked for, so a page that repeats one (or an actor Nexus does not know) costs no request.
+    @ObservationIgnored private var requestedActors: Set<String> = []
 
     init(repository: NexusRepository, pubky: String, defaults: UserDefaults? = .standard) {
         self.repository = repository
@@ -381,24 +383,67 @@ final class NotificationsModel {
         }
     }
 
+    /// The last row the type filter shows. Paging is asked for from it: `items.last` may be hidden.
+    private var lastVisible: NexusNotification? {
+        guard let typeFilter else { return items.last }
+        return items.last { $0.body.type == typeFilter }
+    }
+
+    /// Called by every row as it appears (rows are lazy, so only on-screen ones): only the last visible
+    /// row fetches the next page.
     func loadMoreIfNeeded(currentItem: NexusNotification) async {
-        guard !isLoadingMore, !reachedEnd, case .loaded = phase, currentItem.id == items.last?.id, let oldest = items.last?.timestamp else { return }
-        isLoadingMore = true
+        guard currentItem.id == lastVisible?.id else { return }
+        await loadMore()
+    }
+
+    /// Run when a page lands or the filter changes: loads the actors of the rows the filter shows, and when
+    /// it shows none of what is loaded yet there is no row to ask for the next page, so pages on by itself
+    /// (what `PostListView` does when every loaded post is muted).
+    func fillVisibleRows() async {
+        await loadActors()
+        guard typeFilter != nil, visible.isEmpty, !items.isEmpty else { return }
+        await loadMore()
+    }
+
+    /// The next page, whichever row asked. Under a type filter a page can add nothing that is shown, and
+    /// then no row on screen would ask again, so it keeps going until a row the filter shows lands, the
+    /// stream ends or the caller is cancelled (its row scrolled away). Pages are fetched by a task of the
+    /// model's own: a lazy row's task is cancelled when the row leaves the screen, and that must neither
+    /// drop the page nor be mistaken for the end.
+    func loadMore() async {
+        let shown = visible.count
+        repeat {
+            guard !isLoadingMore, !reachedEnd, case .loaded = phase, let oldest = items.last?.timestamp else { return }
+            isLoadingMore = true
+            await Task { await self.fetchPage(before: oldest) }.value
+        } while typeFilter != nil && visible.count == shown && !reachedEnd && !Task.isCancelled
+    }
+
+    private func fetchPage(before oldest: NexusTimestamp) async {
         defer { isLoadingMore = false }
         do {
             let more = try await repository.fetchNotifications(pubky, before: oldest)
             let known = Set(items.map(\.id))
-            items.append(contentsOf: more.filter { !known.contains($0.id) })
-            if more.count < NexusPolicy.notificationsPerPage { reachedEnd = true }
+            let fresh = more.filter { !known.contains($0.id) }
+            items.append(contentsOf: fresh)
+            // A page with nothing new cannot move the cursor: end, rather than ask for it again.
+            if fresh.isEmpty || more.count < NexusPolicy.notificationsPerPage { reachedEnd = true }
             await loadActors()
         } catch {
             reachedEnd = true
         }
     }
 
+    /// Actors of the rows shown that were not asked for yet: one request per page at most, none while a
+    /// filter hides the rows a page brought.
     private func loadActors() async {
-        let ids = items.compactMap(\.actor).filter { actors[$0] == nil }
-        guard !ids.isEmpty, let found = try? await repository.fetchUserDetails(ids, viewer: pubky) else { return }
+        let ids = Array(Set(visible.compactMap(\.actor).filter { !requestedActors.contains($0) }))
+        guard !ids.isEmpty else { return }
+        requestedActors.formUnion(ids)
+        guard let found = try? await repository.fetchUserDetails(ids, viewer: pubky) else {
+            requestedActors.subtract(ids)
+            return
+        }
         actors.merge(found) { _, new in new }
     }
 }

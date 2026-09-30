@@ -103,12 +103,18 @@ struct NotificationsView: View {
                     FeedErrorView(message: PostListView.message(for: error)) { Task { await model.refresh() } }.frame(height: 240)
                 case .loaded:
                     if model.visible.isEmpty {
-                        Text(model.items.isEmpty ? "No notifications yet." : "No notifications of this type.")
-                            .font(PubkyFont.body)
-                            .foregroundStyle(Color.baseMutedForeground)
-                            .padding(.vertical, Spacing.s4)
+                        if !model.items.isEmpty && !model.reachedEnd {
+                            // The filter hides everything loaded so far; `fillVisibleRows` is paging on.
+                            ProgressView().tint(Color.baseBrand).frame(maxWidth: .infinity).padding(.vertical, Spacing.s4)
+                        } else {
+                            Text(model.items.isEmpty ? "No notifications yet." : "No notifications of this type.")
+                                .font(PubkyFont.body)
+                                .foregroundStyle(Color.baseMutedForeground)
+                                .padding(.vertical, Spacing.s4)
+                        }
                     } else {
-                        VStack(spacing: Spacing.s4) {
+                        // Lazy: a row's `.task` (the paging trigger) only fires for rows that are on screen.
+                        LazyVStack(spacing: Spacing.s4) {
                             ForEach(model.visible) { item in
                                 row(item)
                                     .task { await model.loadMoreIfNeeded(currentItem: item) }
@@ -130,9 +136,17 @@ struct NotificationsView: View {
             await model.onAppear()
             model.markSeen()
         }
-        .onChange(of: model.items) { _, _ in model.markSeen() }
+        // Keyed by page count and filter: a filter that hides the loaded tail keeps fetching, and rows it newly shows get their actors.
+        .task(id: FillKey(count: model.items.count, filter: model.typeFilter)) { await model.fillVisibleRows() }
+        // Only a newer first row (a refresh) has anything new to mark; older pages appended below cannot.
+        .onChange(of: model.items.first?.id) { _, _ in model.markSeen() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.notificationsList)
+    }
+
+    private struct FillKey: Hashable {
+        let count: Int
+        let filter: String?
     }
 
     private func row(_ item: NexusNotification) -> some View {
