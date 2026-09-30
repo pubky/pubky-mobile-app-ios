@@ -3,7 +3,8 @@ import SwiftUI
 /// Figma "Pubky / Menu Slide": a panel that slides in from an edge over a dimmed backdrop, with a
 /// `base/border` edge and the `shadow/2xl` drop shadow. Tap the backdrop or swipe to dismiss. For VoiceOver the
 /// panel is modal (the screen behind it is out of reach), focus moves into it when it opens, and the two-finger
-/// scrub (escape) closes it.
+/// scrub (escape) closes it. The modal trait only reaches the drawer's siblings, so the drawer also reports itself
+/// to `DrawerPresence`, for what the shell draws over the whole stack (the bottom bar).
 struct SideDrawer<Content: View>: View {
     @Binding var isPresented: Bool
     var edge: HorizontalEdge = .leading
@@ -11,6 +12,8 @@ struct SideDrawer<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     @GestureState private var dragOffset: CGFloat = 0
+    @State private var presenceID = UUID()
+    @Environment(DrawerPresence.self) private var presence: DrawerPresence?
 
     var body: some View {
         ZStack(alignment: edge == .leading ? .leading : .trailing) {
@@ -65,6 +68,26 @@ struct SideDrawer<Content: View>: View {
             }
         }
         .animation(.easeInOut(duration: 0.25), value: isPresented)
+        // A screen pushed over an open drawer, or popped with it open, takes it off screen without closing it.
+        .onAppear { presence?.set(presenceID, isOpen: isPresented) }
+        .onChange(of: isPresented) { _, isOpen in presence?.set(presenceID, isOpen: isOpen) }
+        .onDisappear { presence?.set(presenceID, isOpen: false) }
+    }
+}
+
+/// Which side drawers are open on screen. The shell reads it to take the floating bottom bar out of VoiceOver's
+/// reach while one is: the bar is drawn over the navigation stack, outside the drawer's modal container.
+@MainActor
+@Observable
+final class DrawerPresence {
+    private(set) var openDrawers: Set<UUID> = []
+
+    var isAnyOpen: Bool { !openDrawers.isEmpty }
+
+    func set(_ id: UUID, isOpen: Bool) {
+        // Written only on a change, so an appearing drawer that stays closed does not re-evaluate the bar.
+        guard openDrawers.contains(id) != isOpen else { return }
+        if isOpen { openDrawers.insert(id) } else { openDrawers.remove(id) }
     }
 }
 

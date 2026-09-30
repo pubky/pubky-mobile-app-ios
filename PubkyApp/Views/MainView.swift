@@ -49,6 +49,8 @@ struct MainView: View {
     /// The confirmation of the last publish, on its way out after a few seconds.
     @State private var notices = PublishNoticeCenter()
     @State private var keyboard = KeyboardState()
+    /// Whether a side drawer is open, so the bottom bar can step out of VoiceOver's way.
+    @State private var drawers = DrawerPresence()
     private let postWrites: PostWriteService
 
     init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository, writes: SocialWriteService, preferencesSync: PreferencesSyncService) {
@@ -85,7 +87,7 @@ struct MainView: View {
             BottomBarInset(keyboard: keyboard)
         }
         .overlay(alignment: .bottom) {
-            BottomBarHost(profile: profile, endpoints: nexus.endpoints, router: router, notifications: notifications, keyboard: keyboard)
+            BottomBarHost(profile: profile, endpoints: nexus.endpoints, router: router, notifications: notifications, keyboard: keyboard, drawers: drawers)
         }
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
@@ -95,6 +97,7 @@ struct MainView: View {
         .environment(tagWrites)
         .environment(localPosts)
         .environment(deletedPosts)
+        .environment(drawers)
         .environment(\.compose, ComposeAction(presenter: composer))
         .overlay(alignment: .top) {
             WriteBanners(follows: follows, tagWrites: tagWrites, deletedPosts: deletedPosts, preferences: preferences, notices: notices, router: router)
@@ -153,14 +156,15 @@ private struct HomeRoot: View {
 }
 
 /// The floating bottom bar. Hidden while the keyboard is up: it would otherwise ride on top of the keyboard and
-/// cover whatever field is being edited. The active tab, the unread badge and the keyboard are read here and
-/// nowhere above.
+/// cover whatever field is being edited. The active tab, the unread badge, the keyboard and the open drawers are
+/// read here and nowhere above.
 private struct BottomBarHost: View {
     let profile: ProfileState
     let endpoints: NexusEndpoints
     let router: Router
     let notifications: NotificationsModel
     let keyboard: KeyboardState
+    let drawers: DrawerPresence
 
     var body: some View {
         Group {
@@ -170,6 +174,9 @@ private struct BottomBarHost: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: keyboard.isVisible)
+        // An open drawer is modal, but only within the stack; the bar is drawn over the stack, so it leaves
+        // VoiceOver's reach here.
+        .accessibilityHidden(drawers.isAnyOpen)
     }
 }
 
