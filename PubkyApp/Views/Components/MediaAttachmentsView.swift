@@ -107,32 +107,36 @@ private struct VideoAttachment: View {
     }
 }
 
+/// Play and pause; at the end of the item the button goes back to Play and the next tap plays it again from
+/// the start. The audio session is `.playback` while it plays (see `PlaybackCoordinator`), and a second audio
+/// row starting stops this one.
 private struct AudioAttachmentRow: View {
-    let url: URL
     let name: String
-    @State private var player: AVPlayer?
-    @State private var isPlaying = false
+    @State private var playback: MediaPlayback<AVPlayerEngine>
+
+    init(url: URL, name: String) {
+        self.name = name
+        _playback = State(initialValue: MediaPlayback { AVPlayerEngine(url: url) })
+    }
 
     var body: some View {
         HStack(spacing: Spacing.s3) {
             Button {
-                if player == nil { player = AVPlayer(url: url) }
-                if isPlaying { player?.pause() } else { player?.play() }
-                isPlaying.toggle()
+                playback.toggle()
             } label: {
-                Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                Image(systemName: playback.isPlaying ? "pause.fill" : "play.fill")
                     .frame(width: 32, height: 32)
                     .background(Color.baseSecondary, in: Circle())
                     .foregroundStyle(Color.baseForeground)
             }
-            .accessibilityLabel(isPlaying ? "Pause \(name)" : "Play \(name)")
+            .accessibilityLabel(playback.isPlaying ? "Pause \(name)" : "Play \(name)")
             Image(.iconMusic).resizable().frame(width: 16, height: 16).foregroundStyle(Color.baseMutedForeground)
             Text(name).font(PubkyFont.caption).foregroundStyle(Color.baseSecondaryForeground).lineLimit(1)
             Spacer()
         }
         .padding(Spacing.s3)
         .background(Color.baseSecondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-        .onDisappear { player?.pause(); isPlaying = false }
+        .onDisappear { playback.release() }
     }
 }
 
