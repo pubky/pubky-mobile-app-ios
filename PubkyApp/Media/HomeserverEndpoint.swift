@@ -66,6 +66,12 @@ struct ResolvedStorage: Equatable, Sendable {
         self.features = features
     }
 
+    /// The storage `/info` describes at a resolved endpoint: the route follows the features. The endpoint itself can
+    /// only come from `HTTPSRecordSelector`, so this cannot point anywhere the selector would not.
+    init(endpoint: HomeserverEndpoint, features: Set<String>) {
+        self.init(endpoint: endpoint, route: Self.route(for: features), features: features)
+    }
+
     var homeserver: String { endpoint.homeserver }
 
     /// Blob PUTs may send `If-None-Match: *` (homeserver PR #578, not released yet).

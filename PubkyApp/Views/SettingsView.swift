@@ -329,6 +329,9 @@ struct AccountSettingsCard: View {
                 icon: .iconTrash2,
                 destructive: true
             )
+            #if DEBUG
+            DeveloperUploadCanaryOption()
+            #endif
         }
     }
 }
