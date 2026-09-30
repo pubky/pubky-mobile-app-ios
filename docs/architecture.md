@@ -219,6 +219,10 @@ of any recent-first feed that admits them (`rootPosts(for:excluding:)`), replies
 `displayedReplyCount` on cards (the larger of Nexus's count and the parent's count when the reply was recorded plus
 the local replies, so a reply Nexus already counted is not counted twice). Views call `reconcile(with:)` when their
 loaded list changes (never from `body`); an entry is forgotten once a loaded list has its id or after 15 minutes.
+The same overlay serves the viewer's own profile: its Replies tab lists their local replies (`postsOnTop` answers for any
+list, `rootPosts` is the name the list view calls), and the post and reply counts in its headings are Nexus's plus the
+local ones, never counting twice a post Nexus already indexed (the entry keeps the counts of the cached profile from
+when it was recorded), less the ones just deleted (`DeletedPostsModel.ownPostCount` / `ownReplyCount`).
 Recording drops the affected cache entries. A post detail opened for a post that only exists locally is seeded with
 the local copy: a failed refetch keeps it and a failed replies fetch shows "No replies yet."
 

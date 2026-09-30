@@ -243,3 +243,19 @@ final class ProfileScreenModel {
         return model
     }
 }
+
+extension ProfileScreenModel {
+    /// The post and reply counts the profile shows. On the viewer's own profile they are Nexus's counts with what
+    /// the viewer published this session added (`LocalPostsModel`) and what they just deleted taken off
+    /// (`DeletedPostsModel`), so the numbers agree with the lists under them; anybody else's are Nexus's as they are.
+    func displayedCounts(_ counts: NexusUserCounts, localPosts: LocalPostsModel?, deletedPosts: DeletedPostsModel?) -> (posts: Int, replies: Int) {
+        guard isOwnProfile else { return (counts.posts, counts.replies) }
+        var posts = localPosts?.displayedOwnPostCount(reported: counts.posts) ?? counts.posts
+        var replies = localPosts?.displayedOwnReplyCount(reported: counts.replies) ?? counts.replies
+        if let deletedPosts {
+            posts = deletedPosts.ownPostCount(posts)
+            replies = deletedPosts.ownReplyCount(replies)
+        }
+        return (posts, replies)
+    }
+}

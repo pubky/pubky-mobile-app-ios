@@ -58,6 +58,8 @@ struct UserProfileView: View {
     var signOut: (() -> Void)?
 
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
+    @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -83,6 +85,8 @@ struct UserProfileView: View {
 
     @ViewBuilder
     private var content: some View {
+        // The viewer's own counts include what they just published and leave out what they just deleted.
+        let counts = model.user.user.map { model.displayedCounts($0.counts, localPosts: localPosts, deletedPosts: deletedPosts) }
         switch model.tab {
         case .notifications:
             if let notifications = model.notifications {
@@ -93,12 +97,12 @@ struct UserProfileView: View {
         case .overview:
             ProfileOverviewView(model: model, endpoints: endpoints, signOut: signOut)
         case .posts:
-            titled("Posts by \(displayName)", count: model.user.user?.counts.posts) {
+            titled("Posts by \(displayName)", count: counts?.posts) {
                 PostListView(model: model.feed(for: .posts), endpoints: endpoints, emptyTitle: "No posts yet", emptyDetail: model.isOwnProfile ? "Your posts will show up here." : "This account hasn't posted anything yet.")
                     .task { await model.feed(for: .posts).onAppear() }
             }
         case .replies:
-            titled("Replies", count: model.user.user?.counts.replies) {
+            titled("Replies", count: counts?.replies) {
                 PostListView(model: model.feed(for: .replies), endpoints: endpoints, emptyTitle: "No replies yet", emptyDetail: model.isOwnProfile ? "Your replies will show up here." : "This account hasn't replied to anything yet.")
                     .task { await model.feed(for: .replies).onAppear() }
             }
@@ -268,7 +272,7 @@ private struct ProfileOverviewView: View {
         let feed = model.feed(for: .posts)
         let name = user.details.name.isEmpty ? "Unnamed" : user.details.name
         return VStack(alignment: .leading, spacing: Spacing.s3) {
-            SectionTitle(text: "Posts by \(name) (\(user.counts.posts))")
+            SectionTitle(text: "Posts by \(name) (\(model.displayedCounts(user.counts, localPosts: localPosts, deletedPosts: deletedPosts).posts))")
             switch feed.phase {
             case .idle, .loading:
                 HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 80)

@@ -96,6 +96,23 @@ final class DeletedPostsModel {
         return max(0, shown - removed)
     }
 
+    /// `shown` (the viewer's `counts.posts` as `LocalPostsModel.displayedOwnPostCount` gives it) less the root posts
+    /// they deleted for good and Nexus may still count. A post kept as a tombstone stays in the count. Like
+    /// `replyCount`, it can read one low between Nexus processing the delete and the entry expiring.
+    func ownPostCount(_ shown: Int) -> Int {
+        max(0, shown - removedCount(replies: false))
+    }
+
+    /// `ownPostCount` for the viewer's reply count (`LocalPostsModel.displayedOwnReplyCount`).
+    func ownReplyCount(_ shown: Int) -> Int {
+        max(0, shown - removedCount(replies: true))
+    }
+
+    private func removedCount(replies: Bool) -> Int {
+        let current = now()
+        return entries.values.filter { ($0.parentCompositeID != nil) == replies && $0.outcome == .removed && !isExpired($0, at: current) }.count
+    }
+
     /// What Nexus will do with the post, judged like the web's `isPostLinked` by the counts the viewer saw.
     static func predictedOutcome(for counts: NexusPostCounts) -> Outcome {
         counts.replies > 0 || counts.reposts > 0 || counts.tags > 0 ? .tombstone : .removed

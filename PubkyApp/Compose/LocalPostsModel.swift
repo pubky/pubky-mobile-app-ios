@@ -23,10 +23,20 @@ final class LocalPostsModel {
         /// double counts a reply Nexus already indexed.
         let parentReplyCount: Int?
         let recordedAt: Date
+        /// The viewer's own `counts.posts` and `counts.replies` as Nexus had them when this was recorded (the
+        /// cached profile, when there was one): what their profile counts before this post, so the count shown is
+        /// that plus the local posts instead of Nexus's plus them, which double counts one Nexus already indexed.
+        var viewerCounts: ProfileCounts?
         /// The viewer deleted this post (see `markDeleted`).
         var isDeleted = false
 
         var compositeID: String { post.id }
+    }
+
+    /// The two counts of a profile that a published post changes.
+    struct ProfileCounts: Equatable, Sendable {
+        let posts: Int
+        let replies: Int
     }
 
     /// Longer than any realistic Nexus lag; after this the post is on Nexus and the overlay would only
@@ -58,6 +68,10 @@ final class LocalPostsModel {
         let timelinePost = Self.synthesize(post, writtenTags: writtenTags, author: author, indexedAt: recordedAt)
         entries.removeAll { $0.compositeID == timelinePost.id || isExpired($0, at: recordedAt) }
         entries.append(Entry(post: timelinePost, parentCompositeID: post.parentCompositeID, parentReplyCount: parentReplyCount, recordedAt: recordedAt))
+        // The cached profile is what the viewer's counts were, and `invalidateCaches` drops it: read it first.
+        if let counts = await cachedProfileCounts(), let index = entries.lastIndex(where: { $0.compositeID == timelinePost.id }) {
+            entries[index].viewerCounts = counts
+        }
         await invalidateCaches(for: post)
         return timelinePost
     }
@@ -95,25 +109,32 @@ final class LocalPostsModel {
         return entries.last { $0.compositeID == compositeID && !$0.isDeleted && !isExpired($0, at: current) }?.post
     }
 
-    /// Root posts to put above `loaded` in a feed, newest first. A feed admits them only when it is a
-    /// recent-first timeline of everything the viewer might be shown: `sort == .recent`, no tag scope, not
-    /// bookmarks, and a content filter that is `all` or the post's kind (`posts` is Nexus `short`, so a
-    /// link post is not shown under it, as Nexus will not return it there either). Any reach admits them,
-    /// including Following and Friends: the viewer expects to see what they just wrote. A profile feed
-    /// (`author` set) admits them only for the viewer's own root posts, not their replies tab.
-    func rootPosts(for filter: FeedFilter, excluding loaded: [TimelinePost]) -> [TimelinePost] {
-        guard admits(filter) else { return [] }
+    /// What to put above `loaded` in a list, newest first: the viewer's local root posts for a recent-first timeline
+    /// of everything they might be shown, or their local replies for the Replies tab of their own profile.
+    ///
+    /// A feed admits root posts only when `sort == .recent`, there is no tag scope, it is not bookmarks, and its
+    /// content filter is `all` or the post's kind (`posts` is Nexus `short`, so a link post is not shown under it,
+    /// as Nexus will not return it there either). Any reach admits them, including Following and Friends: the viewer
+    /// expects to see what they just wrote. A profile feed (`author` set) admits them only for the viewer's own
+    /// posts, and their replies only on the Replies tab (`authorReplies`), never anywhere else.
+    func postsOnTop(for filter: FeedFilter, excluding loaded: [TimelinePost]) -> [TimelinePost] {
+        guard let scope = scope(of: filter) else { return [] }
         let loadedIDs = Set(loaded.map(\.id))
         let current = now()
         return entries.reversed().compactMap { entry in
-            guard entry.parentCompositeID == nil, !entry.isDeleted, !isExpired(entry, at: current), !loadedIDs.contains(entry.compositeID), Self.matches(filter.kind, entry.post) else { return nil }
+            guard (entry.parentCompositeID != nil) == (scope == .ownReplies), !entry.isDeleted, !isExpired(entry, at: current), !loadedIDs.contains(entry.compositeID), Self.matches(filter.kind, entry.post) else { return nil }
             return entry.post
         }
     }
 
+    /// `postsOnTop`, under the name `PostListView` calls: root posts, and the viewer's replies on their Replies tab.
+    func rootPosts(for filter: FeedFilter, excluding loaded: [TimelinePost]) -> [TimelinePost] {
+        postsOnTop(for: filter, excluding: loaded)
+    }
+
     /// The viewer's root posts for the Posts tab of their own profile, newest first.
     func ownRootPosts(excluding loaded: [TimelinePost]) -> [TimelinePost] {
-        rootPosts(for: FeedFilter(author: viewer), excluding: loaded)
+        postsOnTop(for: FeedFilter(author: viewer), excluding: loaded)
     }
 
     /// Local replies to a post that `loaded` does not contain, oldest first (replies load ascending, so
@@ -148,16 +169,49 @@ final class LocalPostsModel {
         return max(reported, (earliest.parentReplyCount ?? reported) + local.count)
     }
 
+    /// The viewer's post count for their own profile: never below what Nexus reports, and never below what it
+    /// counted before their earliest unexpired local post plus those posts (the same reasoning as
+    /// `displayedReplyCount`: adding them to Nexus's count would count one twice once Nexus indexed it but no list
+    /// had returned it yet). Posts the viewer deleted still count here; `DeletedPostsModel.ownPostCount` takes them off.
+    func displayedOwnPostCount(reported: Int) -> Int {
+        displayedOwnCount(reported: reported, replies: false)
+    }
+
+    /// `displayedOwnPostCount` for the viewer's reply count.
+    func displayedOwnReplyCount(reported: Int) -> Int {
+        displayedOwnCount(reported: reported, replies: true)
+    }
+
+    private func displayedOwnCount(reported: Int, replies: Bool) -> Int {
+        let current = now()
+        let local = entries.filter { ($0.parentCompositeID != nil) == replies && !isExpired($0, at: current) }
+        guard let earliest = local.first else { return reported }
+        let before = replies ? earliest.viewerCounts?.replies : earliest.viewerCounts?.posts
+        return max(reported, (before ?? reported) + local.count)
+    }
+
     // MARK: Internals
 
     private func isExpired(_ entry: Entry, at date: Date) -> Bool {
         date.timeIntervalSince(entry.recordedAt) >= Self.lifetime
     }
 
-    private func admits(_ filter: FeedFilter) -> Bool {
-        guard filter.sort == .recent, filter.tags.isEmpty, !filter.bookmarks else { return false }
-        if let author = filter.author { return author == viewer && !filter.authorReplies }
-        return true
+    private enum Scope { case rootPosts, ownReplies }
+
+    /// What `filter` lists that a local post could belong in, or nil when nothing local does.
+    private func scope(of filter: FeedFilter) -> Scope? {
+        guard filter.sort == .recent, filter.tags.isEmpty, !filter.bookmarks else { return nil }
+        guard let author = filter.author else { return filter.authorReplies ? nil : .rootPosts }
+        guard author == viewer else { return nil }
+        return filter.authorReplies ? .ownReplies : .rootPosts
+    }
+
+    /// The viewer's counts from their cached profile, when it is cached.
+    private func cachedProfileCounts() async -> ProfileCounts? {
+        switch await repository.cachedUser(viewer, viewer: viewer) {
+        case .fresh(let user), .stale(let user): return ProfileCounts(posts: user.counts.posts, replies: user.counts.replies)
+        case .miss: return nil
+        }
     }
 
     /// `FeedKind.kind` is what Nexus filters on: nil for all, else the exact `kind` string.
