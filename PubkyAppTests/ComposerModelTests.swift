@@ -441,15 +441,17 @@ struct ComposerPublishTests {
     @Test func nothingIsEditableWhilePublishing() async {
         let rig = Rig()
         rig.type("Hello")
-        async let publishing: Void = rig.model.publish()
-        await Task.yield()
+        rig.sdk.holdWrites()
+        let publishing = Task { await rig.model.publish() }
+        #expect(await rig.sdk.waitForHeldWrites(1), "the post PUT is in flight")
         #expect(rig.model.isPublishing, "suspended in the PUT")
         #expect(!rig.model.isEditable && !rig.model.canPublish)
         rig.model.insertAt()
         rig.model.tagDraft = "late"
         #expect(!rig.model.addTag())
         #expect(rig.model.text == "Hello" && rig.model.explicitTags.isEmpty)
-        await publishing
+        rig.sdk.releaseWrites()
+        await publishing.value
         #expect(rig.model.published != nil)
     }
 

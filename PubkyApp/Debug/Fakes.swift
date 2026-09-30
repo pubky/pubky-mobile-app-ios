@@ -40,6 +40,10 @@ final class FakePubkySDKClient: PubkySDKClient {
         var transientFailures = 0
         var transientFailureFragment: String?
         var transientFailureMessage = "Request failed: 503"
+        /// While set, PUT/DELETE wait in `heldWrites` until `releaseWrites()`: lets a test look at a
+        /// write in flight without guessing how many scheduler turns it takes to get there.
+        var holdWrites = false
+        var heldWrites: [CheckedContinuation<Void, Never>] = []
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -102,12 +106,14 @@ final class FakePubkySDKClient: PubkySDKClient {
 
     func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] {
         state.withLock { $0.writeCalls.append(("PUT", url, content)) }
+        await waitWhileWritesHeld()
         if let failure = writeFailure(for: url) { return ["true", failure] }
         return ["false", url]
     }
 
     func deleteWithSession(url: String, sessionSecret: String) async -> [String] {
         state.withLock { $0.writeCalls.append(("DELETE", url, "")) }
+        await waitWhileWritesHeld()
         if let failure = writeFailure(for: url) { return ["true", failure] }
         return ["false", "Deleted successfully"]
     }
@@ -128,6 +134,17 @@ final class FakePubkySDKClient: PubkySDKClient {
             $0.transientFailures = count
             $0.transientFailureFragment = fragment
             $0.transientFailureMessage = message
+        }
+    }
+
+    private func waitWhileWritesHeld() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let proceed = state.withLock { state -> Bool in
+                guard state.holdWrites else { return true }
+                state.heldWrites.append(continuation)
+                return false
+            }
+            if proceed { continuation.resume() }
         }
     }
 
@@ -185,6 +202,29 @@ final class FakePubkySDKClient: PubkySDKClient {
         guard let continuation else { return false }
         continuation.resume(returning: response)
         return true
+    }
+
+    /// Writes from now on wait until `releaseWrites()`.
+    func holdWrites() { state.withLock { $0.holdWrites = true } }
+
+    /// Lets every held write (and later ones) through.
+    func releaseWrites() {
+        let held = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.holdWrites = false
+            defer { state.heldWrites = [] }
+            return state.heldWrites
+        }
+        held.forEach { $0.resume() }
+    }
+
+    /// Waits until `count` writes are held, or times out.
+    func waitForHeldWrites(_ count: Int, timeout: Duration = .seconds(2)) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while ContinuousClock.now < deadline {
+            if state.withLock({ $0.heldWrites.count }) >= count { return true }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return state.withLock { $0.heldWrites.count } >= count
     }
 
     /// Waits until `count` awaits are blocked, or times out.
