@@ -245,3 +245,69 @@ struct LinkPreviewServiceTests {
         #expect(ExternalLinkPolicy.decision(for: written, showConfirm: true) == .confirm(written))
     }
 }
+
+/// YouTube links keep their cover when the proxy cannot describe the video (seen live for
+/// `watch?v=CVvJp3d8xGQ`: the proxy answers `"- YouTube"` with no image).
+struct YouTubeCoverTests {
+    static let zhu = URL(string: "https://www.youtube.com/watch?v=CVvJp3d8xGQ")!
+    static let cover = "https://i.ytimg.com/vi/CVvJp3d8xGQ/hqdefault.jpg"
+
+    private func service(_ http: FakeHTTPClient) -> LinkPreviewService {
+        LinkPreviewService(http: http, webURL: LinkPreviewServiceTests.web)
+    }
+
+    private func answer(title: Any, image: Any, for url: URL) -> Data {
+        NexusFixtures.data(["url": url.absoluteString, "title": title, "image": image, "type": "website"])
+    }
+
+    @Test func thePlaceholderAnswerGetsTheCoverFromTheVideoIDAndNoTitle() async {
+        let http = FakeHTTPClient(status: 200, body: answer(title: "- YouTube", image: NSNull(), for: Self.zhu))
+        let outcome = await service(http).load(Self.zhu)
+        guard case .preview(let preview) = outcome else { Issue.record("expected a preview, got \(outcome)"); return }
+        #expect(preview.title == nil, "the card shows the host instead of \"- YouTube\"")
+        #expect(preview.imageURL?.absoluteString == Self.cover)
+        #expect(http.requests.count == 1 && http.requests.allSatisfy { $0.url?.host == "pubky.app" }, "only the proxy is asked")
+        #expect(LinkPreviewContent(outcome) == .page(title: nil, image: URL(string: Self.cover)))
+    }
+
+    @Test func aDescribedVideoKeepsTheProxysTitleAndImage() async {
+        let image = "https://i.ytimg.com/vi/CVvJp3d8xGQ/maxresdefault.jpg"
+        let http = FakeHTTPClient(status: 200, body: answer(title: "ZHU - Faded (Official Music Video)", image: image, for: Self.zhu))
+        guard case .preview(let preview) = await service(http).load(Self.zhu) else { Issue.record("expected a preview"); return }
+        #expect(preview.title == "ZHU - Faded (Official Music Video)")
+        #expect(preview.imageURL?.absoluteString == image)
+    }
+
+    @Test func aFailedProxyStillShowsTheCoverOfAYouTubeLink() async throws {
+        let short = try #require(URL(string: "https://youtu.be/CVvJp3d8xGQ?t=10"))
+        guard case .preview(let preview) = await service(FakeHTTPClient(status: 500, body: Data())).load(short) else { Issue.record("expected a preview"); return }
+        #expect(preview.url == short && preview.title == nil && preview.imageURL?.absoluteString == Self.cover)
+    }
+
+    @Test func otherLinksAreLeftAsTheProxyAnswers() async throws {
+        let page = try #require(URL(string: "https://example.com/watch?v=CVvJp3d8xGQ"))
+        let http = FakeHTTPClient(status: 200, body: answer(title: "- YouTube", image: NSNull(), for: page))
+        guard case .preview(let preview) = await service(http).load(page) else { Issue.record("expected a preview"); return }
+        #expect(preview.title == "- YouTube" && preview.imageURL == nil)
+        #expect(await service(FakeHTTPClient(status: 500, body: Data())).load(page) == .unavailable)
+    }
+
+    @Test func videoIDsComeOnlyFromYouTubeVideoURLs() {
+        #expect(ComposeRules.youTubeVideoID("https://www.youtube.com/watch?v=CVvJp3d8xGQ") == "CVvJp3d8xGQ")
+        #expect(ComposeRules.youTubeVideoID("https://m.youtube.com/watch?v=dQw4w9WgXcQ&t=1") == "dQw4w9WgXcQ")
+        #expect(ComposeRules.youTubeVideoID("youtu.be/dQw4w9WgXcQ") == "dQw4w9WgXcQ")
+        #expect(ComposeRules.youTubeVideoID("https://YouTube.com/shorts/aBcDeFgHiJk") == "aBcDeFgHiJk", "the id keeps its case")
+        #expect(ComposeRules.youTubeVideoID("https://notyoutube.com/watch?v=dQw4w9WgXcQ") == nil)
+        #expect(ComposeRules.youTubeVideoID("https://www.youtube.com/@pubky") == nil, "a channel is not a video")
+        #expect(ComposeRules.youTubeVideoID("https://vimeo.com/76979871") == nil)
+    }
+
+    @Test func placeholderTitles() {
+        for title in [nil, "", "- YouTube", "YouTube", " — YouTube ", "youtube"] as [String?] {
+            #expect(LinkPreviewService.isPlaceholderTitle(title), "\(String(describing: title))")
+        }
+        for title in ["ZHU - Faded", "YouTube Rewind", "Best of - YouTube Music"] {
+            #expect(!LinkPreviewService.isPlaceholderTitle(title), "\(title)")
+        }
+    }
+}

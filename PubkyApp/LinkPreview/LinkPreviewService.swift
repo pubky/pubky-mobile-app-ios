@@ -128,9 +128,40 @@ final class LinkPreviewService: Sendable {
     }
 
     private func fetch(_ url: URL) async -> LinkPreviewOutcome {
+        Self.withVideoCover(await fetchFromProxy(url), for: url)
+    }
+
+    private func fetchFromProxy(_ url: URL) async -> LinkPreviewOutcome {
         guard let request = Self.request(for: url, endpoint: endpoint) else { return .unavailable }
         guard let (data, response) = try? await http.data(for: request), response.statusCode == 200 else { return .unavailable }
         return Self.decode(data, for: url).map(LinkPreviewOutcome.preview) ?? .unavailable
+    }
+
+    // MARK: YouTube
+
+    /// For some videos YouTube answers the proxy's server-side fetch with a placeholder page ("- YouTube", no
+    /// image), and the web never asks it (it embeds the player), so a YouTube link takes its cover from the
+    /// video id when the proxy has none: `i.ytimg.com`, the host the proxy's own YouTube images point at.
+    /// `hqdefault` exists for every video; its letterbox bars fall outside the card's 16:9 crop. A placeholder
+    /// title is dropped so the card shows the host instead.
+    static func withVideoCover(_ outcome: LinkPreviewOutcome, for url: URL) -> LinkPreviewOutcome {
+        guard let id = ComposeRules.youTubeVideoID(url.absoluteString),
+              let cover = URL(string: "https://i.ytimg.com/vi/\(id)/hqdefault.jpg")
+        else { return outcome }
+        switch outcome {
+        case .preview(let preview):
+            let title = isPlaceholderTitle(preview.title) ? nil : preview.title
+            return .preview(LinkPreview(url: preview.url, title: title, imageURL: preview.imageURL ?? cover, kind: preview.kind))
+        case .unavailable:
+            return .preview(LinkPreview(url: url, title: nil, imageURL: cover, kind: .website))
+        }
+    }
+
+    /// YouTube's title for a page it did not describe: "YouTube" with only separators around it.
+    static func isPlaceholderTitle(_ title: String?) -> Bool {
+        guard let title else { return true }
+        let core = title.trimmingCharacters(in: CharacterSet(charactersIn: "-–—|·").union(.whitespacesAndNewlines))
+        return core.isEmpty || core.caseInsensitiveCompare("YouTube") == .orderedSame
     }
 
     // MARK: Wire format

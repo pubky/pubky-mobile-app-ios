@@ -81,6 +81,22 @@ enum ComposeRules {
         return videoExtensions.contains { path.hasSuffix($0) }
     }
 
+    /// Web `extractYouTubeVideoId`: the 11-character id of a YouTube link, as written (ids are case-sensitive), or
+    /// nil when `value` is not a YouTube video URL. The host must be YouTube's, so `notyoutube.com/watch?v=…` is not.
+    static func youTubeVideoID(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let whole = NSRange(trimmed.startIndex..., in: trimmed)
+        guard let parts = urlPartsPattern.firstMatch(in: trimmed, range: whole),
+              let host = Range(parts.range(at: 2), in: trimmed).map({ trimmed[$0].lowercased() }),
+              youtubeDomains.contains(host)
+        else { return nil }
+        for pattern in youtubePatterns {
+            guard let match = pattern.firstMatch(in: trimmed, range: whole), let id = Range(match.range(at: 1), in: trimmed) else { continue }
+            return String(trimmed[id])
+        }
+        return nil
+    }
+
     // MARK: Tags (web `hashtags.ts`)
 
     /// Canonical labels of the hashtags the renderer shows as tappable, in order of first appearance and
