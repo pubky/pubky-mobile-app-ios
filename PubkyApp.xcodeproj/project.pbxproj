@@ -103,6 +103,7 @@
 		8BE031E5F5F7FB6EF062B3B3 /* RouterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3A749ADE9C30442C0D5277C2 /* RouterTests.swift */; };
 		8F274850719E03500C9C3894 /* ArticleContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95F32BBB83325AF83EAE5E78 /* ArticleContent.swift */; };
 		8F945747DEB2243B27AAF2DE /* PostRenderCacheTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 730C8ABE1155301222653FC8 /* PostRenderCacheTests.swift */; };
+		8FB86EACDAD230D02A00F0FC /* NexusCacheBoundsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 212756E82675604A23D21A5E /* NexusCacheBoundsTests.swift */; };
 		900BE8FACBA1692B4D9416B6 /* TestPosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 689C170F7072D22F69C7F66D /* TestPosts.swift */; };
 		90F703F8786A1F300B0C6F84 /* PublishNoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D367CB6E53FE756BEDA3A3AD /* PublishNoticeTests.swift */; };
 		91F8A7F28CC781A72D0D1103 /* TagColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3EE08B77860B05BADE0915D /* TagColor.swift */; };
@@ -239,6 +240,7 @@
 		1D3B74FC1638927D6DE0284C /* FeedScrolling.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedScrolling.swift; sourceTree = "<group>"; };
 		1D88E2873DF6EDFDD931C860 /* PubkyAppSpecsKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PubkyAppSpecsKit; path = Packages/PubkyAppSpecsKit; sourceTree = SOURCE_ROOT; };
 		20425E5267DC03FE802DD050 /* KeyboardStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardStateTests.swift; sourceTree = "<group>"; };
+		212756E82675604A23D21A5E /* NexusCacheBoundsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusCacheBoundsTests.swift; sourceTree = "<group>"; };
 		21E838C7CD9865FCA86B729C /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		21E9EB19E37D98E99FBD77E4 /* NexusRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusRepository.swift; sourceTree = "<group>"; };
 		23B92A61F23ADB1296CB7F98 /* AppSessionState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSessionState.swift; sourceTree = "<group>"; };
@@ -747,6 +749,7 @@
 				87836595C8EAEC1DD83AC23E /* MediaPlaybackTests.swift */,
 				590730C1CEC144A80321AA7B /* MentionQueryTests.swift */,
 				4F8D3F89EDBF7D045FB8ACF7 /* MentionSearchModelTests.swift */,
+				212756E82675604A23D21A5E /* NexusCacheBoundsTests.swift */,
 				6ED8C44D6EAD27117F9FE829 /* NexusDuplicateTests.swift */,
 				ACB82F342D84F1958CF2F42A /* NexusLayerTests.swift */,
 				DE438D5E7AC7CB8D33F9CC52 /* NexusSearchEndpointsTests.swift */,
@@ -1128,6 +1131,7 @@
 				9F68E7C665D9EA154DE1CC8F /* MediaPlaybackTests.swift in Sources */,
 				96C634986BA48F2F4CFB400B /* MentionQueryTests.swift in Sources */,
 				C1287EDC23A3379DD893164B /* MentionSearchModelTests.swift in Sources */,
+				8FB86EACDAD230D02A00F0FC /* NexusCacheBoundsTests.swift in Sources */,
 				EC2A82457F3FC8EE991B844A /* NexusDuplicateTests.swift in Sources */,
 				AA9BC81609CF63D1F06F7531 /* NexusLayerTests.swift in Sources */,
 				7589DB4CF79FFCDB179EB431 /* NexusSearchEndpointsTests.swift in Sources */,

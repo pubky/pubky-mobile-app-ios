@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import UIKit
 
 /// A cached value with the moment it was stored.
 struct CacheEntry<Value: Sendable>: Sendable {
@@ -13,7 +14,8 @@ struct CacheEntry<Value: Sendable>: Sendable {
 
 /// Local-first read cache with TTL, the iOS counterpart of the web app's Dexie tables plus
 /// `*_ttl` rows. Entries are JSON files in the app's Caches directory (the OS may purge them)
-/// fronted by an in-memory dictionary. Reads never touch the network; `NexusRepository` decides
+/// fronted by an in-memory dictionary bounded in bytes (least recently used out first, emptied on a memory
+/// warning), so a long session does not keep everything it ever read. Reads never touch the network; `NexusRepository` decides
 /// when a stale entry must be refreshed.
 actor NexusCache {
     private struct Envelope<Value: Codable>: Codable {
@@ -21,12 +23,25 @@ actor NexusCache {
         let storedAt: Date
     }
 
+    /// What the in-memory layer may hold, in bytes of encoded JSON.
+    static let defaultMemoryLimit = 16 * 1024 * 1024
+
+    private struct MemoryEntry {
+        let data: Data
+        let storedAt: Date
+        var lastUsed: UInt64
+    }
+
     private let directory: URL
     private let now: @Sendable () -> Date
-    private var memory: [String: (data: Data, storedAt: Date)] = [:]
+    private let memoryLimit: Int
+    private var memory: [String: MemoryEntry] = [:]
+    private var memoryBytes = 0
+    private var useCounter: UInt64 = 0
 
-    init(directory: URL? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+    init(directory: URL? = nil, memoryLimit: Int = NexusCache.defaultMemoryLimit, now: @escaping @Sendable () -> Date = Date.init) {
         self.now = now
+        self.memoryLimit = max(1, memoryLimit)
         if let directory {
             self.directory = directory
         } else {
@@ -42,8 +57,11 @@ actor NexusCache {
     }
 
     func read<Value: Codable & Sendable>(_ type: Value.Type, key: String) -> CacheEntry<Value>? {
-        if let hit = memory[key] {
+        if var hit = memory[key] {
             guard let value = try? JSONDecoder().decode(Value.self, from: hit.data) else { return nil }
+            useCounter += 1
+            hit.lastUsed = useCounter
+            memory[key] = hit
             return CacheEntry(value: value, storedAt: hit.storedAt)
         }
         let url = fileURL(for: key)
@@ -51,7 +69,7 @@ actor NexusCache {
               let envelope = try? JSONDecoder().decode(Envelope<Value>.self, from: data)
         else { return nil }
         if let valueData = try? JSONEncoder().encode(envelope.value) {
-            memory[key] = (valueData, envelope.storedAt)
+            remember(valueData, storedAt: envelope.storedAt, for: key)
         }
         return CacheEntry(value: envelope.value, storedAt: envelope.storedAt)
     }
@@ -59,21 +77,50 @@ actor NexusCache {
     func write<Value: Codable & Sendable>(_ value: Value, key: String) {
         let storedAt = now()
         guard let valueData = try? JSONEncoder().encode(value) else { return }
-        memory[key] = (valueData, storedAt)
+        remember(valueData, storedAt: storedAt, for: key)
         if let data = try? JSONEncoder().encode(Envelope(value: value, storedAt: storedAt)) {
             try? data.write(to: fileURL(for: key), options: .atomic)
         }
     }
 
     func remove(key: String) {
-        memory[key] = nil
+        forget(key)
         try? FileManager.default.removeItem(at: fileURL(for: key))
     }
 
     func removeAll() {
-        memory.removeAll()
+        trimMemory()
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+
+    /// Entries and bytes in the memory layer (not the files), for tests and diagnostics.
+    var memoryFootprint: (entries: Int, bytes: Int) { (memory.count, memoryBytes) }
+
+    /// Drops the memory layer; every entry is still on disk.
+    func trimMemory() {
+        memory.removeAll()
+        memoryBytes = 0
+    }
+
+    private func remember(_ data: Data, storedAt: Date, for key: String) {
+        forget(key)
+        // An entry bigger than the whole budget would only push everything else out: the file has it.
+        guard data.count <= memoryLimit else { return }
+        useCounter += 1
+        memory[key] = MemoryEntry(data: data, storedAt: storedAt, lastUsed: useCounter)
+        memoryBytes += data.count
+        guard memoryBytes > memoryLimit else { return }
+        // Down to 90% of the budget, least recently used first, so a full layer is not trimmed on every write.
+        let target = memoryLimit / 10 * 9
+        for (oldKey, entry) in memory.sorted(by: { $0.value.lastUsed < $1.value.lastUsed }) where memoryBytes > target {
+            memory[oldKey] = nil
+            memoryBytes -= entry.data.count
+        }
+    }
+
+    private func forget(_ key: String) {
+        if let entry = memory.removeValue(forKey: key) { memoryBytes -= entry.data.count }
     }
 
     /// Ties the cache to one account. Entries recorded for a different account, or for none that is known
@@ -91,6 +138,16 @@ actor NexusCache {
     private func fileURL(for key: String) -> URL {
         let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appending(path: digest + ".json")
+    }
+}
+
+extension NexusCache {
+    /// Empties the memory layer when the system asks for memory back (the files still answer). Hold the result for
+    /// as long as the cache lives.
+    nonisolated func observeMemoryWarnings(center: NotificationCenter = .default) -> NotificationObservers {
+        NotificationObservers(center: center, [.init(UIApplication.didReceiveMemoryWarningNotification) {
+            Task { await self.trimMemory() }
+        }])
     }
 }
 

@@ -14,6 +14,8 @@ struct AppDependencies {
     let preferencesSync: (String) -> PreferencesSyncService
     /// Avatars, media and link-preview images: decoded images in memory over a sized `URLCache`.
     var imageLoader: ImageLoader = .shared
+    /// Keeps the read cache's memory layer emptying on a memory warning for as long as the app lives.
+    var memoryWarnings: NotificationObservers?
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
@@ -44,7 +46,8 @@ struct AppDependencies {
             feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
             writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) },
-            imageLoader: .shared
+            imageLoader: .shared,
+            memoryWarnings: cache.observeMemoryWarnings()
         )
     }
 
