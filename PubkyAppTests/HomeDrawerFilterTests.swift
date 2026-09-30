@@ -83,3 +83,34 @@ struct FeedTabSelectionTests {
         #expect(FeedTabSelection(drawerFilter: mining.filter, feeds: feeds, selected: mining.filter) == .drawer)
     }
 }
+
+/// Which drawers are open, as the bottom bar reads it: open while any is, whatever order they close in.
+@MainActor
+struct DrawerPresenceTests {
+    @Test func openWhileAnyDrawerIsOpen() {
+        let presence = DrawerPresence()
+        let filters = UUID(), discovery = UUID()
+        #expect(!presence.isAnyOpen)
+
+        presence.set(filters, isOpen: true)
+        presence.set(discovery, isOpen: true)
+        presence.set(filters, isOpen: false)
+        #expect(presence.isAnyOpen, "the other drawer is still open")
+
+        presence.set(discovery, isOpen: false)
+        #expect(!presence.isAnyOpen)
+    }
+
+    @Test func closingTwiceOrAnUnknownDrawerChangesNothing() {
+        let presence = DrawerPresence()
+        let drawer = UUID()
+        presence.set(drawer, isOpen: true)
+        presence.set(drawer, isOpen: true)
+        presence.set(drawer, isOpen: false)
+        presence.set(drawer, isOpen: false)
+        #expect(!presence.isAnyOpen, "one close is enough after two opens of the same drawer")
+
+        presence.set(UUID(), isOpen: false)
+        #expect(!presence.isAnyOpen)
+    }
+}

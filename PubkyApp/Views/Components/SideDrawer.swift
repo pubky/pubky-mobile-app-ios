@@ -80,7 +80,7 @@ struct SideDrawer<Content: View>: View {
 @MainActor
 @Observable
 final class DrawerPresence {
-    private(set) var openDrawers: Set<UUID> = []
+    private var openDrawers: Set<UUID> = []
 
     var isAnyOpen: Bool { !openDrawers.isEmpty }
 
