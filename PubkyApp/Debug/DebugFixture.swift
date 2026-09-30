@@ -8,7 +8,7 @@ enum DebugFixture: String, CaseIterable {
     /// `-uiFailPostWrites <n>`: the first n post or reply writes to the fake homeserver fail (a 503), then
     /// writes succeed, so a journey can fail a publish and retry it.
     static let failPostWritesArgument = "-uiFailPostWrites"
-    /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own and a tombstone (see
+    /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own, a tombstone and a repost of it (see
     /// `NexusFixtures.deletionPosts`).
     static let deletionFixturesArgument = "-uiDeletionFixtures"
 

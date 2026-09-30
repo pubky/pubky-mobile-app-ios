@@ -7,6 +7,12 @@ enum PostTombstone {
     static let content = "[DELETED]"
     /// The web's `PostUnavailable` copy for a deleted post.
     static let message = "This post has been deleted by its author."
+
+    /// The one-line stand-in for a post that has nothing else to show, or nil when it is a regular post: for
+    /// summaries that render a post's own text, like the composer's preview of the post being replied to.
+    static func placeholder(for post: TimelinePost) -> String? {
+        post.isTombstone ? message : nil
+    }
 }
 
 extension NexusPostDetails {

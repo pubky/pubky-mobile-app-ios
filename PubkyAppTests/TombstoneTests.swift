@@ -25,6 +25,11 @@ struct TombstoneTests {
         #expect(embedded.asTimelinePost.isTombstone)
     }
 
+    @Test func summariesCanAskForThePlaceholder() {
+        #expect(PostTombstone.placeholder(for: fixturePost("0035Q4D3H1SF0", content: PostTombstone.content)) == PostTombstone.message)
+        #expect(PostTombstone.placeholder(for: fixturePost("0035Q4D3H1SF0", content: "Hello")) == nil)
+    }
+
     @Test func theMessageIsTheWebsCopy() {
         #expect(PostTombstone.message == "This post has been deleted by its author.")
     }

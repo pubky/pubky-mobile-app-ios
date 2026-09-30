@@ -548,18 +548,20 @@ enum NexusFixtures {
         ]
     }
 
-    /// Posts for the deleting and tombstone journeys (`-uiDeletionFixtures`), listed before the regular feed: one
-    /// of the viewer's own with nothing attached to it (deleted for good), one of the viewer's own with a tag (Nexus keeps it as
-    /// a tombstone), and somebody else's tombstone with a reply under it.
+    /// Posts for the deleting and tombstone journeys (`-uiDeletionFixtures`), listed before the regular feed: one of
+    /// the viewer's own that nothing points at (deleted for good), one of the viewer's own with a tag (Nexus keeps it
+    /// as a tombstone), somebody else's tombstone with a reply under it, and a repost of that tombstone.
     static let deletablePostID = "0035QDEL00001"
     static let taggedOwnPostID = "0035QDEL00002"
     static let tombstonePostID = "0035QDEL00003"
+    static let repostOfTombstoneID = "0035QDEL00005"
 
     static var deletionPosts: [[String: Any]] {
         [
         postJSON(id: deletablePostID, author: SDKFixtures.pubky, content: "A post I will delete", indexedAt: 1_789_600_000_000),
         postJSON(id: taggedOwnPostID, author: SDKFixtures.pubky, content: "A tagged post of mine", indexedAt: 1_789_599_000_000, tags: [("keeper", 1)]),
         postJSON(id: tombstonePostID, content: PostTombstone.content, indexedAt: 1_789_598_000_000, replies: 1),
+        postJSON(id: repostOfTombstoneID, content: "", indexedAt: 1_789_597_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)"),
         ]
     }
 

@@ -8,10 +8,10 @@ import XCTest
 final class PostDeletionUITests: XCTestCase {
     private static let placeholder = "This post has been deleted by its author."
 
-    private func launch(_ extra: [String] = []) -> XCUIApplication {
+    private func launch(_ extra: [String] = [], deletionFixtures: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-uiFixture", "restored", "-uiDeletionFixtures"] + extra
+        app.launchArguments = ["-uiFixture", "restored"] + (deletionFixtures ? ["-uiDeletionFixtures"] : []) + extra
         app.launch()
         return app
     }
@@ -57,6 +57,17 @@ final class PostDeletionUITests: XCTestCase {
         XCTAssertFalse(app.buttons["postDetail.replyBar"].exists, "nobody replies to a deleted post")
         XCTAssertFalse(card(app, containing: Self.placeholder).buttons["post.menu"].exists, "and it has no menu")
         XCTAssertTrue(card(app, containing: "A reply under the deleted post").buttons["post.menu"].exists, "the reply under it is a regular post")
+    }
+
+    func testARepostOfADeletedPostShowsThePlaceholderAndStillOpensIt() {
+        let app = launch()
+        let preview = app.staticTexts.matching(identifier: "post.repostPreview").firstMatch
+        app.scroll(to: preview)
+        XCTAssertEqual(preview.label, Self.placeholder, "the preview of a deleted original is the placeholder alone")
+        preview.tap()
+
+        XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["A reply under the deleted post"].waitForExistence(timeout: 10), "the original's thread, not the repost's")
     }
 
     // MARK: Menu
@@ -161,5 +172,23 @@ final class PostDeletionUITests: XCTestCase {
         confirmDelete(app)
         XCTAssertTrue(app.staticTexts["A post I will delete"].waitForNonExistence(timeout: 10))
         XCTAssertFalse(app.staticTexts["Couldn't reach your homeserver. Your change was undone."].exists)
+    }
+
+    func testDeletingAReplyRemovesItFromTheThreadAndTakesOneOffTheCount() {
+        let app = launch(deletionFixtures: false)
+        let text = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Hello from the fixture feed")).firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 15))
+        text.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
+        XCTAssertTrue(app.staticTexts["Second reply."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["2 replies"].firstMatch.exists)
+
+        delete(app, cardContaining: "Second reply.")
+        confirmDelete(app)
+
+        XCTAssertTrue(app.staticTexts["Second reply."].waitForNonExistence(timeout: 10), "gone from the thread")
+        XCTAssertTrue(app.staticTexts["First reply."].exists)
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS[c] %@", "Replies · 1")).firstMatch.exists, "the title counts one reply")
+        XCTAssertTrue(app.buttons["1 replies"].firstMatch.exists, "so does the post")
+        XCTAssertTrue(element(app, "screen.postDetail").exists, "the thread stays: only the reply went")
     }
 }
