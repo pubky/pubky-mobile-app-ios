@@ -114,6 +114,10 @@ signed-in account with a small feed, a profile, notifications, two custom feeds 
 succeed again, for retry journeys. `-uiDeletionFixtures` adds the posts the deleting journeys need to the feed: two
 of the account's own, a tombstone with a reply under it, and a repost of that tombstone.
 
+To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
+`-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
+while writes still go to the fake homeserver, so nothing is published. UI tests never use it; they stay offline.
+
 ## Layout
 
 ```

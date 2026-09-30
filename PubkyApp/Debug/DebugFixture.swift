@@ -16,6 +16,11 @@ enum DebugFixture: String, CaseIterable {
     /// journeys that reply to it (`NexusFixtures.replyParent(named:)`).
     static let replyParentArgument = "-uiReplyParent"
 
+    /// `-uiLiveViewer <pubky>` with `restored`: reads the real Nexus and link-preview proxy as that account, for
+    /// reproducing feed issues with real data in the simulator (Ring cannot sign in there). Writes still go to the
+    /// fake homeserver, so nothing is ever published. Not for UI tests: they must stay offline.
+    static let liveViewerArgument = "-uiLiveViewer"
+
     /// Empty Keychain: lands on the sign-in screen.
     case signedOut
     /// Sign-in opens a fake Ring that never answers: waiting screen.
@@ -47,7 +52,10 @@ enum DebugFixture: String, CaseIterable {
         let opener = FakeURLOpener()
         let arguments = ProcessInfo.processInfo.arguments
         let replyParent = arguments.firstIndex(of: Self.replyParentArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-        let http = FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument)))
+        let liveViewer = arguments.firstIndex(of: Self.liveViewerArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        let http: any HTTPClient = liveViewer == nil
+            ? FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument)))
+            : URLSessionHTTPClient()
 
         switch self {
         case .signedOut:
@@ -71,8 +79,9 @@ enum DebugFixture: String, CaseIterable {
             sdk = FakePubkySDKClient(awaitBehavior: .immediate(SDKFixtures.sessionResponse()))
             store = InMemorySessionStore()
         case .restored:
-            sdk = FakePubkySDKClient()
-            store = InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
+            let viewer = liveViewer ?? SDKFixtures.pubky
+            sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.sessionResponse(pubky: viewer)))
+            store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.sessionSecret))
         }
 
         let auth = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
