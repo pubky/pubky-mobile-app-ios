@@ -86,7 +86,10 @@ struct WriteErrorBanner: View {
         .accessibilityIdentifier(AccessibilityID.writeErrorBanner)
     }
 
-    private var message: String {
+    private var message: String { Self.message(for: error, undone: undone) }
+
+    /// What the banner says (and what VoiceOver is told when it appears).
+    static func message(for error: SocialWriteError, undone: Bool) -> String {
         switch error {
         case .notSignedIn: return "Your session expired. Sign in again to save changes."
         case .invalid: return "That tag isn't allowed: 1–20 characters, no spaces or slashes."

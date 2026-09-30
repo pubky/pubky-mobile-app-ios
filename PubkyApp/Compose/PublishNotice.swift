@@ -71,6 +71,5 @@ struct PublishNoticeBanner: View {
         .padding(.horizontal, Spacing.s4)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.publishNotice)
-        .onAppear { AccessibilityNotification.Announcement(notice.message).post() }
     }
 }

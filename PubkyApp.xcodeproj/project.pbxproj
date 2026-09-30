@@ -11,6 +11,7 @@
 		010669126B132DA918509973 /* ImageLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = C81E889C9047E40E801DFB79 /* ImageLoader.swift */; };
 		0353D31BC300BD1F4BFED7D6 /* TagChipView.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4E190B36F0D503E23A6BD50 /* TagChipView.swift */; };
 		0B48062987EB497324815C43 /* AccountScopeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F4F75805A92E1A9EFF503E6 /* AccountScopeTests.swift */; };
+		0C34D4A879738CD8D928B716 /* BannerLifecycleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F8BA54797B9D673CD9841ED /* BannerLifecycleTests.swift */; };
 		0DE0C683A8D69101A4C060CC /* PostWriteServiceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0A99CDFB8DD425FB10E8BF3D /* PostWriteServiceTests.swift */; };
 		0F7A8EBDC78D41877B2EE5D0 /* MentionSuggestionsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95A288015EE7B3D49A7026DF /* MentionSuggestionsView.swift */; };
 		15832262D6798444E0FC94FC /* KeychainSessionStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CC4FC03464A79BAD20C1BBB /* KeychainSessionStore.swift */; };
@@ -91,6 +92,7 @@
 		7FF6334266818BA3FFED4465 /* ReplyParentUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44ECA4C9FCCD851772C08A5E /* ReplyParentUITests.swift */; };
 		80C738E2412CA976FED43A22 /* BlockingWorkers.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC6F19AED216C337DDC31477 /* BlockingWorkers.swift */; };
 		81E5DB3AC16C07652ED121FF /* BackgroundActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDAA5AB9B5F3A1FAD84356D0 /* BackgroundActivity.swift */; };
+		83535FF976C16F2974BCD7C4 /* BannerLifecycle.swift in Sources */ = {isa = PBXBuildFile; fileRef = B3FDDDCB642557EB658BD0E2 /* BannerLifecycle.swift */; };
 		83F9551997D3FF818F6F632A /* InterTight-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = 3FEAE7264C6AE18BE8DB0D41 /* InterTight-Regular.ttf */; };
 		8406CAA195440C986BE39177 /* NexusRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E9EB19E37D98E99FBD77E4 /* NexusRepository.swift */; };
 		840BC8334158DA8027815B65 /* HomeserverLiveContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 737600FA18185EE8CDEB5F93 /* HomeserverLiveContractTests.swift */; };
@@ -315,6 +317,7 @@
 		8AE6F09EBEACE47D48E4A641 /* UserRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserRow.swift; sourceTree = "<group>"; };
 		8D6F21D7F4E8D98EA3389F98 /* PostMenuTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostMenuTests.swift; sourceTree = "<group>"; };
 		8E7552F6EFF5C5AD2BC88D9F /* HomeserverLoopTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeserverLoopTests.swift; sourceTree = "<group>"; };
+		8F8BA54797B9D673CD9841ED /* BannerLifecycleTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BannerLifecycleTests.swift; sourceTree = "<group>"; };
 		927C603F75B1A435E3965A16 /* ComposerParentMedia.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerParentMedia.swift; sourceTree = "<group>"; };
 		93B0C464F4F99549695DB8B1 /* FollowButton.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowButton.swift; sourceTree = "<group>"; };
 		95A288015EE7B3D49A7026DF /* MentionSuggestionsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MentionSuggestionsView.swift; sourceTree = "<group>"; };
@@ -339,6 +342,7 @@
 		AFE49DE69D37033D27B48FE4 /* PubkyCoreKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PubkyCoreKit; path = Packages/PubkyCoreKit; sourceTree = SOURCE_ROOT; };
 		B0FC84811D750A221EE7BB01 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		B346E3B8AAAD780DFB123735 /* MarkdownBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownBlocks.swift; sourceTree = "<group>"; };
+		B3FDDDCB642557EB658BD0E2 /* BannerLifecycle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BannerLifecycle.swift; sourceTree = "<group>"; };
 		B4E190B36F0D503E23A6BD50 /* TagChipView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TagChipView.swift; sourceTree = "<group>"; };
 		B742CE9EADD4BEB124081096 /* PostContentTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostContentTests.swift; sourceTree = "<group>"; };
 		B7C289ED0F117E5D18C5E069 /* XCallbackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = XCallbackTests.swift; sourceTree = "<group>"; };
@@ -470,6 +474,7 @@
 			children = (
 				BBBC58202211078ED264F36D /* Components */,
 				BEF95E4AFF7920D2D5E4D4B2 /* AccessibilityID.swift */,
+				B3FDDDCB642557EB658BD0E2 /* BannerLifecycle.swift */,
 				EFFAFFB966DC161FFF12B6C7 /* CollectionsView.swift */,
 				F756C9EB3CC5D1A23690ECBC /* DiscoveryDrawerView.swift */,
 				3CA5618E3814A317CE79E1BC /* FilterDrawerView.swift */,
@@ -719,6 +724,7 @@
 				4F4F75805A92E1A9EFF503E6 /* AccountScopeTests.swift */,
 				040C81CC174F5C4808BF91A3 /* AppSessionModelTests.swift */,
 				63E1764A198BCDF55D44AA0D /* ArticleTests.swift */,
+				8F8BA54797B9D673CD9841ED /* BannerLifecycleTests.swift */,
 				2A8979C87A6485DA1F82E4DF /* ComposerModelTests.swift */,
 				E035EE7ED941FCC12D98B534 /* ComposerParentPreviewTests.swift */,
 				4BA986B28EA9ACD40CF5F67A /* ComposerTextViewTests.swift */,
@@ -964,6 +970,7 @@
 				B2C698FAF298092D8A6346AD /* AuthPolicy.swift in Sources */,
 				DFA5B23EA3D299690FB1F798 /* AvatarView.swift in Sources */,
 				81E5DB3AC16C07652ED121FF /* BackgroundActivity.swift in Sources */,
+				83535FF976C16F2974BCD7C4 /* BannerLifecycle.swift in Sources */,
 				80C738E2412CA976FED43A22 /* BlockingWorkers.swift in Sources */,
 				39F8A10605E721C75E09B376 /* BoundedCache.swift in Sources */,
 				3FA8CBFCDED3DDF01FC809DC /* CardOpenButton.swift in Sources */,
@@ -1098,6 +1105,7 @@
 				0B48062987EB497324815C43 /* AccountScopeTests.swift in Sources */,
 				79097E6B534A1DAB64EBE2F8 /* AppSessionModelTests.swift in Sources */,
 				A420E84C7C5B0F28CA66D113 /* ArticleTests.swift in Sources */,
+				0C34D4A879738CD8D928B716 /* BannerLifecycleTests.swift in Sources */,
 				7681B6AC231330D95EB6CFC8 /* ComposeRulesTests.swift in Sources */,
 				984698EAEF959F8C81355E6E /* ComposerModelTests.swift in Sources */,
 				C74143F181BD68DFDC019D8F /* ComposerParentPreviewTests.swift in Sources */,

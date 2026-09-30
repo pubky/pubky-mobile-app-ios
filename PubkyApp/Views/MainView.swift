@@ -316,18 +316,22 @@ private struct WriteBanners: View {
             PublishNoticeBanner(notice: notice, view: { viewPublished(notice) }, dismiss: { notices.dismiss() })
                 .padding(.top, Spacing.s2)
                 .transition(.move(edge: .top).combined(with: .opacity))
+                // Per notice: a second publish while this one shows is announced and gets its own four seconds.
                 .task(id: notice.id) {
-                    try? await Task.sleep(for: .seconds(4))
-                    notices.dismiss(notice)
+                    await BannerLifecycle.run(announcing: notice.message, lifetime: .seconds(4)) { notices.dismiss(notice) }
                 }
         }
     }
 
-    private func errorBanner(_ error: SocialWriteError, undone: Bool, dismiss: @escaping () -> Void) -> some View {
+    /// Per error: a second error that replaces this one while it shows (two follows failing) is announced and gets
+    /// its own five seconds, instead of being dismissed early by the first one's timer.
+    private func errorBanner(_ error: SocialWriteError, undone: Bool, dismiss: @escaping @MainActor () -> Void) -> some View {
         WriteErrorBanner(error: error, undone: undone, dismiss: dismiss)
             .padding(.top, Spacing.s2)
             .transition(.move(edge: .top).combined(with: .opacity))
-            .task { try? await Task.sleep(for: .seconds(5)); dismiss() }
+            .task(id: error) {
+                await BannerLifecycle.run(announcing: WriteErrorBanner.message(for: error, undone: undone), lifetime: .seconds(5), dismiss: dismiss)
+            }
     }
 
     private func viewPublished(_ notice: PublishNotice) {
