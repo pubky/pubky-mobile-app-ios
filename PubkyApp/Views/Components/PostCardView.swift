@@ -136,18 +136,30 @@ struct PostCardView: View {
     private var interactRow: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
             TagsEditor(uri: SocialWriteService.postURI(author: post.details.author, id: post.details.id), nexusTags: post.post.tags)
-            HStack(spacing: Spacing.s2) {
-                Spacer(minLength: 0)
-                PostActionPill(icon: .iconTag, count: post.post.counts.tags, accessibilityLabel: "\(post.post.counts.tags) tags")
-                // Replies the viewer just wrote count at once, and once (see `displayedReplyCount`).
-                PostActionPill(icon: .iconMessageCircle, count: replyCount, accessibilityLabel: "\(replyCount) replies", hint: "Reply to this post", identifier: AccessibilityID.replyPill) {
-                    compose(.reply(to: post))
+            // One trailing row as designed while the pills fit; at large text sizes they wrap onto a second row
+            // instead of squeezing the counts until they clip.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Spacing.s2) {
+                    Spacer(minLength: 0)
+                    actionPills
                 }
-                PostActionPill(icon: .iconRepeat, count: post.post.counts.reposts, accessibilityLabel: "\(post.post.counts.reposts) reposts")
-                PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
-                PostMenuButton(post: post, endpoints: endpoints)
+                FlowLayout(spacing: Spacing.s2) {
+                    actionPills
+                }
             }
         }
+    }
+
+    @ViewBuilder
+    private var actionPills: some View {
+        PostActionPill(icon: .iconTag, count: post.post.counts.tags, accessibilityLabel: "\(post.post.counts.tags) tags")
+        // Replies the viewer just wrote count at once, and once (see `displayedReplyCount`).
+        PostActionPill(icon: .iconMessageCircle, count: replyCount, accessibilityLabel: "\(replyCount) replies", hint: "Reply to this post", identifier: AccessibilityID.replyPill) {
+            compose(.reply(to: post))
+        }
+        PostActionPill(icon: .iconRepeat, count: post.post.counts.reposts, accessibilityLabel: "\(post.post.counts.reposts) reposts")
+        PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
+        PostMenuButton(post: post, endpoints: endpoints)
     }
 
     private var replyCount: Int {
