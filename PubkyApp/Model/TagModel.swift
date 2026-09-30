@@ -49,11 +49,12 @@ final class TagModel {
         let key = Key(uri: uri, label: label)
         guard !pending.contains(key) else { return }
         let had = overrides[key] ?? nexusRelationship
-        await write(key, tagged: !had, previous: had, nexus: nexusRelationship)
+        _ = await write(key, tagged: !had, previous: had, nexus: nexusRelationship)
     }
 
-    /// Adds a new label typed by the viewer. Returns the label specs stored (sanitized), or nil when
-    /// specs rejected it.
+    /// Adds a new label typed by the viewer. Returns the label specs stored (sanitized), or nil when specs
+    /// rejected it or the homeserver refused the write. The outcome is this write's own: `lastError` is shared by
+    /// every write and another one may have set it meanwhile.
     func add(uri: String, rawLabel: String) async -> String? {
         guard let label = SocialWriteService.sanitizedLabel(rawLabel), !label.isEmpty else {
             lastError = .invalid("label")
@@ -61,11 +62,11 @@ final class TagModel {
         }
         let key = Key(uri: uri, label: label)
         guard !pending.contains(key), overrides[key] != true else { return label }
-        await write(key, tagged: true, previous: overrides[key] ?? false, nexus: false)
-        return lastError == nil ? label : nil
+        return await write(key, tagged: true, previous: overrides[key] ?? false, nexus: false) ? label : nil
     }
 
-    private func write(_ key: Key, tagged: Bool, previous: Bool, nexus: Bool) async {
+    /// Whether the homeserver accepted the write; on a refusal the override is rolled back and `lastError` set.
+    private func write(_ key: Key, tagged: Bool, previous: Bool, nexus: Bool) async -> Bool {
         lastError = nil
         pending.insert(key)
         overrides[key] = tagged
@@ -77,9 +78,11 @@ final class TagModel {
                 try await service.untag(uri: key.uri, label: key.label)
             }
             await invalidate(key.uri)
+            return true
         } catch {
             overrides[key] = previous == nexus ? nil : previous
             lastError = error
+            return false
         }
     }
 

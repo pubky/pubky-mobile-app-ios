@@ -252,6 +252,15 @@ final class FakePubkySDKClient: PubkySDKClient {
         held.forEach { $0.resume() }
     }
 
+    /// Lets the oldest held write through and keeps holding the others and the later ones: a test that needs two
+    /// writes to finish in a given order.
+    func releaseNextWrite() {
+        let next = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.heldWrites.isEmpty ? nil : state.heldWrites.removeFirst()
+        }
+        next?.resume()
+    }
+
     /// Public reads (`listPublic`, `getPublic`) after the first `afterCalls` wait until `releaseReads()`.
     func holdReads(afterCalls: Int = 0) { state.withLock { $0.readHoldAfter = afterCalls } }
 

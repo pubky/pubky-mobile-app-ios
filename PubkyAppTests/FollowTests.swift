@@ -1,4 +1,5 @@
 import Foundation
+import PubkyAppSpecsKit
 import Testing
 @testable import PubkyApp
 
@@ -149,6 +150,36 @@ struct TagModelTests {
         #expect(merged.last?.label == "new-tag" && merged.last?.taggersCount == 1 && merged.last?.relationship == true)
         #expect(await model.add(uri: uri, rawLabel: "   ") == nil)
         #expect(model.lastError == .invalid("label"))
+    }
+
+    @Test func aFailedAddReportsNothingAndRemovesTheChip() async {
+        let sdk = FakePubkySDKClient()
+        sdk.setWriteFailure("Request failed: 500")
+        let model = make(sdk: sdk)
+        #expect(await model.add(uri: uri, rawLabel: "alpha") == nil)
+        #expect(model.lastError == .homeserver("Request failed: 500"))
+        #expect(!model.tags(for: uri, nexus: nexus).contains { $0.label == "alpha" })
+    }
+
+    /// `lastError` is shared by every write and reset at the start of each: an add is judged by its own write.
+    @Test(.timeLimit(.minutes(1))) func anAddSucceedsWhileAnotherWritesErrorIsShown() async throws {
+        let sdk = FakePubkySDKClient()
+        let model = make(sdk: sdk)
+        let betaURL = try createTag(author: viewer, uri: uri, label: "beta").url
+        sdk.setWriteFailure("Request failed: 500", forURLsContaining: betaURL)
+        sdk.holdWrites()
+        let toggle = Task { await model.toggle(uri: uri, label: "beta", nexusRelationship: false) }
+        await sdk.waitUntilWritesHeld(1)
+        let add = Task { await model.add(uri: uri, rawLabel: "alpha") }
+        await sdk.waitUntilWritesHeld(2)
+
+        sdk.releaseNextWrite()
+        await toggle.value
+        #expect(model.lastError == .homeserver("Request failed: 500"), "the toggle failed while the add is still out")
+
+        sdk.releaseNextWrite()
+        #expect(await add.value == "alpha", "the add itself went through")
+        #expect(model.tags(for: uri, nexus: nexus).last?.label == "alpha")
     }
 
     @Test func failureRollsBack() async {
