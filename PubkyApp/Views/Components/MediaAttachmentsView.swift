@@ -39,13 +39,13 @@ private struct VisualGrid: View {
                     .aspectRatio(files.count == 1 ? 16 / 10 : 1, contentMode: .fit)
                     .overlay {
                         if file.isVideo {
-                            VideoAttachment(url: endpoints.fileURL(relativePath: file.urls.main))
+                            VideoAttachment(url: endpoints.fileURL(relativePath: file.urls.main), name: file.name)
                         } else {
                             RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain), points: files.count == 1 ? 320 : 180)
+                                .accessibilityLabel(file.name)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .accessibilityLabel(file.name)
             }
         }
     }
@@ -72,21 +72,38 @@ struct RemoteImage: View {
     }
 }
 
+/// A poster and a Play button; the player is made, and plays, only when the user asks. It is let go again when
+/// the card leaves the screen.
 private struct VideoAttachment: View {
-    let url: URL
-    @State private var player: AVPlayer?
+    let name: String
+    @State private var playback: MediaPlayback<AVPlayerEngine>
+
+    init(url: URL, name: String) {
+        self.name = name
+        _playback = State(initialValue: MediaPlayback { AVPlayerEngine(url: url) })
+    }
 
     var body: some View {
         ZStack {
-            if let player {
-                VideoPlayer(player: player)
+            if let engine = playback.engine {
+                VideoPlayer(player: engine.player)
             } else {
                 Color.baseSecondary
-                Image(.iconPlay).resizable().frame(width: 32, height: 32).foregroundStyle(Color.baseForeground)
+                Button {
+                    playback.play()
+                } label: {
+                    Image(.iconPlay)
+                        .resizable()
+                        .frame(width: 32, height: 32)
+                        .foregroundStyle(Color.baseForeground)
+                        .frame(width: 64, height: 64)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Play video \(name)")
             }
         }
-        .onAppear { if player == nil { player = AVPlayer(url: url) } }
-        .onDisappear { player?.pause() }
+        .onDisappear { playback.release() }
     }
 }
 
