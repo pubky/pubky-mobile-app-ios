@@ -1,6 +1,8 @@
 import XCTest
 
-/// Journeys driven by the `-uiFixture <name>` launch argument (debug builds only).
+/// Journeys driven by the `-uiFixture <name>` launch argument (debug builds only). Main actor, like every
+/// `XCUIApplication` and `XCUIElement` API it calls; the other UI test classes are too.
+@MainActor
 final class SignInJourneyUITests: XCTestCase {
     private func launch(_ fixture: String) -> XCUIApplication {
         let app = XCUIApplication()
