@@ -38,16 +38,17 @@ through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky
 - Settings sync: `settings.json` and `mutes/` mirror the web's format and conflict rule, so preferences and mutes
   follow the account across devices.
 
-Follows, tags, mutes, settings and deletes are optimistic, rolled back with a notice if the homeserver refuses. Posts and
-replies are shown once the homeserver accepted them. Either way the affected Nexus caches are invalidated because
-Nexus indexes the homeserver with a lag.
+Follows, tags, mutes, settings and deletes are optimistic, rolled back with a notice if the homeserver refuses.
+Posts and replies are shown once the homeserver accepted them. Either way the affected Nexus caches are invalidated
+because Nexus indexes the homeserver with a lag.
 
 Deleted posts that Nexus keeps show the placeholder on cards, in the detail and in repost previews. Post cards are
 buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
 menu on them stay separate controls.
 
-**Not yet**: reposts and quotes, editing posts, deleting collections and the files of a deleted post, attachments and media upload, articles, drafts that
-survive an app kill, bookmarks, editing the profile, creating feeds and collections, push notifications.
+**Not yet**: reposts and quotes, editing posts, deleting collections and the files of a deleted post, attachments
+and media upload, articles, drafts that survive an app kill, bookmarks, editing the profile, creating feeds and
+collections, push notifications.
 
 ## Requirements
 
