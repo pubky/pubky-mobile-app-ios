@@ -146,7 +146,7 @@ struct FeedTabsBar: View {
                     .overlay(alignment: .bottom) { Rectangle().fill(Color.baseBorder).frame(height: 1) }
                     .accessibilityLabel("Create Feed (coming soon)")
                 }
-                .frame(minWidth: UIScreen.main.bounds.width - Spacing.s4 * 2, alignment: .leading)
+                .atLeastScrollViewWidth()
             }
             .onChange(of: selected) { _, newValue in
                 if let feed = feeds.first(where: { $0.filter == newValue }) { withAnimation { proxy.scrollTo(feed.id, anchor: .center) } }

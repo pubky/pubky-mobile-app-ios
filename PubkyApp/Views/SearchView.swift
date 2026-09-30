@@ -89,7 +89,7 @@ struct SearchView: View {
             .padding(.horizontal, Spacing.s5)
             // Room above and below the text once it outgrows the 48pt capsule (large Dynamic Type sizes).
             .padding(.vertical, Spacing.s2)
-            .frame(minWidth: UIScreen.main.bounds.width - Spacing.s4 * 2)
+            .atLeastScrollViewWidth()
         }
         .frame(minHeight: 48)
         .background(Color.baseForeground.opacity(0.05), in: Capsule())

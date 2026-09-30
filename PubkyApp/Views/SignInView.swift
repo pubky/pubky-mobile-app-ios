@@ -34,8 +34,7 @@ struct SignInView: View {
                     .padding(.top, Spacing.s6)
 
                 // Figma: container padding-top 96 + section padding-top 32, header overlaid at 24.
-                (Text("Unlock ").foregroundStyle(Color.baseBrand)
-                    + Text("the web.").foregroundStyle(Color.baseForeground))
+                Text("\(Text("Unlock ").foregroundStyle(Color.baseBrand))\(Text("the web.").foregroundStyle(Color.baseForeground))")
                     .font(PubkyFont.title)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isHeader)
