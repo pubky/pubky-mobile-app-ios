@@ -107,4 +107,5 @@ enum AccessibilityID {
 
     // Post menu and deleting.
     static let postMenu = "post.menu"
+    static let postTombstone = "post.tombstone"
 }

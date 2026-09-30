@@ -548,6 +548,25 @@ enum NexusFixtures {
         ]
     }
 
+    /// Posts for the deleting and tombstone journeys (`-uiDeletionFixtures`), listed before the regular feed: one
+    /// of the viewer's own with nothing attached to it (deleted for good), one of the viewer's own with a tag (Nexus keeps it as
+    /// a tombstone), and somebody else's tombstone with a reply under it.
+    static let deletablePostID = "0035QDEL00001"
+    static let taggedOwnPostID = "0035QDEL00002"
+    static let tombstonePostID = "0035QDEL00003"
+
+    static var deletionPosts: [[String: Any]] {
+        [
+        postJSON(id: deletablePostID, author: SDKFixtures.pubky, content: "A post I will delete", indexedAt: 1_789_600_000_000),
+        postJSON(id: taggedOwnPostID, author: SDKFixtures.pubky, content: "A tagged post of mine", indexedAt: 1_789_599_000_000, tags: [("keeper", 1)]),
+        postJSON(id: tombstonePostID, content: PostTombstone.content, indexedAt: 1_789_598_000_000, replies: 1),
+        ]
+    }
+
+    static var deletionReplies: [[String: Any]] {
+        [postJSON(id: "0035QDEL00004", content: "A reply under the deleted post", indexedAt: 1_789_598_500_000, replied: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)")]
+    }
+
     /// Two saved feeds on the fixture user's homeserver.
     static var customFeedFiles: [String: String] {
         let dir = CustomFeedsRepository.directory(for: SDKFixtures.pubky)
@@ -569,11 +588,13 @@ enum NexusFixtures {
     }
 
     /// Responds to the Nexus routes the read side uses; anything else is a 404.
-    /// `replyParent` (see `replyParent(named:)`) adds a post at the top of the feed.
-    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
-        return { request in
-            let timelinePosts = (replyParent.flatMap { Self.replyParent(named: $0) }.map { [$0] } ?? []) + Self.timelinePosts
+    /// `replyParent` (see `replyParent(named:)`) adds a post at the top of the feed; `deletionFixtures` adds the
+    /// deleting journeys' posts (`deletionPosts`, `deletionReplies`).
+    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil, deletionFixtures: Bool = false) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
+        { request in
             guard let url = request.url else { return .http(status: 404, body: Data()) }
+            let timelinePosts = (replyParent.flatMap { Self.replyParent(named: $0) }.map { [$0] } ?? []) + (deletionFixtures ? deletionPosts + Self.timelinePosts : Self.timelinePosts)
+            let replyPosts = deletionFixtures ? Self.replyPosts + deletionReplies : Self.replyPosts
             let path = url.path
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             func param(_ name: String) -> String? { query.first { $0.name == name }?.value }
@@ -591,7 +612,8 @@ enum NexusFixtures {
             if path.hasSuffix("/v0/stream/posts") {
                 if param("source") == "post_replies" {
                     // Only the first post has replies; a new reply to another one comes back from Nexus never.
-                    return .http(status: 200, body: data(param("post_id") == nil || param("post_id") == "0035Q4D3H1SF0" ? replyPosts : []))
+                    if param("post_id") == tombstonePostID { return .http(status: 200, body: data(deletionReplies)) }
+                    return .http(status: 200, body: data(param("post_id") == nil || param("post_id") == "0035Q4D3H1SF0" ? Self.replyPosts : []))
                 }
                 if param("source") == "bookmarks" {
                     let saved = timelinePosts.filter { ($0["details"] as? [String: Any])?["id"] as? String == "0035Q2WK2N3QG" || ($0["details"] as? [String: Any])?["kind"] as? String == "collection" }

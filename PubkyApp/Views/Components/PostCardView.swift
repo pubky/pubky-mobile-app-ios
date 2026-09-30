@@ -23,6 +23,9 @@ struct PostCardView: View {
         return CollectionContent.parse(post.details.content)
     }
 
+    /// Deleted by its author: the body becomes a placeholder and the card loses its tags and actions.
+    private var isDeleted: Bool { post.isTombstone }
+
     var body: some View {
         if let collection {
             CollectionCardView(collection: collection, post: post, endpoints: endpoints)
@@ -33,13 +36,15 @@ struct PostCardView: View {
 
     private var regularCard: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
-            if post.post.relationships.reposted != nil {
+            if post.post.relationships.reposted != nil, !isDeleted {
                 repostHeader
             }
 
             header
 
-            if let article {
+            if isDeleted {
+                PostTombstoneView()
+            } else if let article {
                 if isExpanded {
                     ArticleDetailView(article: article, attachments: post.attachments, endpoints: endpoints)
                 } else {
@@ -76,7 +81,9 @@ struct PostCardView: View {
                     .foregroundStyle(Color.baseMutedForeground)
             }
 
-            interactRow
+            if !isDeleted {
+                interactRow
+            }
         }
         .padding(Spacing.s6)
         .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
@@ -216,7 +223,13 @@ struct RepostPreviewCard: View {
 
     var body: some View {
         Group {
-            if let original {
+            if let original, original.isTombstone {
+                // Like the web's preview of a deleted post: the placeholder alone, still opening the original.
+                unavailable(PostTombstone.message)
+                    .contentShape(Rectangle())
+                    .onTapGesture { linkHandler.open(.post(author: original.post.details.author, id: original.post.details.id)) }
+                    .accessibilityElement(children: .contain)
+            } else if let original {
                 let post = original.asTimelinePost
                 VStack(alignment: .leading, spacing: Spacing.s3) {
                     HStack(alignment: .center, spacing: Spacing.s2) {
@@ -265,15 +278,20 @@ struct RepostPreviewCard: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(AccessibilityID.repostPreview)
             } else {
-                Text("Post not found.")
-                    .font(PubkyFont.caption)
-                    .foregroundStyle(Color.baseMutedForeground)
-                    .padding(Spacing.s4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.baseSecondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityIdentifier(AccessibilityID.repostPreview)
+                unavailable("Post not found.")
             }
         }
+    }
+
+    /// The one-line body of a preview with nothing to show: a deleted original or one Nexus does not have.
+    private func unavailable(_ message: String) -> some View {
+        Text(message)
+            .font(PubkyFont.caption)
+            .foregroundStyle(Color.baseMutedForeground)
+            .padding(Spacing.s4)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.baseSecondary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityIdentifier(AccessibilityID.repostPreview)
     }
 
     private func avatarURL(_ post: TimelinePost) -> URL? {

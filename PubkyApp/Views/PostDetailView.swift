@@ -33,7 +33,8 @@ struct PostDetailView: View {
         .background(Color.baseBackground)
         .refreshable { await model.refresh() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let post = model.post, model.collection == nil {
+            // A deleted post takes no reply: its thread stays, the bar goes.
+            if let post = model.post, model.collection == nil, !post.isTombstone {
                 ReplyBar(post: post, viewer: viewer)
                     .padding(.bottom, bottomInset)
                     .background(Color.baseBackground)

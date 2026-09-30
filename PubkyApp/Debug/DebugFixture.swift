@@ -8,6 +8,9 @@ enum DebugFixture: String, CaseIterable {
     /// `-uiFailPostWrites <n>`: the first n post or reply writes to the fake homeserver fail (a 503), then
     /// writes succeed, so a journey can fail a publish and retry it.
     static let failPostWritesArgument = "-uiFailPostWrites"
+    /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own and a tombstone (see
+    /// `NexusFixtures.deletionPosts`).
+    static let deletionFixturesArgument = "-uiDeletionFixtures"
 
     /// `-uiReplyParent <image|link>`: a post with only that kind of media is the first card of the feed, for
     /// journeys that reply to it (`NexusFixtures.replyParent(named:)`).
@@ -44,7 +47,7 @@ enum DebugFixture: String, CaseIterable {
         let opener = FakeURLOpener()
         let arguments = ProcessInfo.processInfo.arguments
         let replyParent = arguments.firstIndex(of: Self.replyParentArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
-        let http = FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent))
+        let http = FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument)))
 
         switch self {
         case .signedOut:
