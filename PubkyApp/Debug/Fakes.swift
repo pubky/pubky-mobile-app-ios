@@ -44,6 +44,7 @@ final class FakePubkySDKClient: PubkySDKClient {
         /// write in flight without guessing how many scheduler turns it takes to get there.
         var holdWrites = false
         var heldWrites: [CheckedContinuation<Void, Never>] = []
+        var heldWriteWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
         /// Every `listPublic` / `getPublic` URL, in call order.
         var publicReadCalls: [String] = []
         /// While set, public reads after the first `readHoldAfter` calls wait in `heldReads` until
@@ -146,12 +147,16 @@ final class FakePubkySDKClient: PubkySDKClient {
 
     private func waitWhileWritesHeld() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let proceed = state.withLock { state -> Bool in
-                guard state.holdWrites else { return true }
+            let outcome = state.withLock { state -> (proceed: Bool, waiters: [CheckedContinuation<Void, Never>]) in
+                guard state.holdWrites else { return (true, []) }
                 state.heldWrites.append(continuation)
-                return false
+                let held = state.heldWrites.count
+                let ready = state.heldWriteWaiters.filter { $0.count <= held }
+                state.heldWriteWaiters.removeAll { $0.count <= held }
+                return (false, ready.map(\.continuation))
             }
-            if proceed { continuation.resume() }
+            outcome.waiters.forEach { $0.resume() }
+            if outcome.proceed { continuation.resume() }
         }
     }
 
@@ -266,6 +271,18 @@ final class FakePubkySDKClient: PubkySDKClient {
             let reached = state.withLock { state -> Bool in
                 if state.heldReads.count >= count { return true }
                 state.heldReadWaiters.append((count, continuation))
+                return false
+            }
+            if reached { continuation.resume() }
+        }
+    }
+
+    /// Suspends until `count` writes are held; no polling. A test that never gets there is stopped by its time limit.
+    func waitUntilWritesHeld(_ count: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let reached = state.withLock { state -> Bool in
+                if state.heldWrites.count >= count { return true }
+                state.heldWriteWaiters.append((count, continuation))
                 return false
             }
             if reached { continuation.resume() }

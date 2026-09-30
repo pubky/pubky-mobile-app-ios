@@ -29,6 +29,7 @@
 		221525A51575574894365662 /* AccessibilityID.swift in Sources */ = {isa = PBXBuildFile; fileRef = BEF95E4AFF7920D2D5E4D4B2 /* AccessibilityID.swift */; };
 		23BE1F4E493EC296A3654A2B /* ReplyBar.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F4527BE065A2EB4FB8AA55F /* ReplyBar.swift */; };
 		245C243680D5010103C5A2B4 /* SDKResponseDecoderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D588C5A6E14ABC95CB659D9F /* SDKResponseDecoderTests.swift */; };
+		24A374DC07386ED0A71DE984 /* Debounce.swift in Sources */ = {isa = PBXBuildFile; fileRef = D49884063C4B0F308F6912FF /* Debounce.swift */; };
 		255C929D33DCD6DD6C69FA4E /* Router.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FB30CA2F5151AA34A45EADA /* Router.swift */; };
 		26E2832AEACF83A01C7CBB84 /* AuthCallback.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED493667EF15C926739CC932 /* AuthCallback.swift */; };
 		282EF3A534AD1B02B80D7563 /* Session.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4FEE84F31FB8A1FDA59FD65B /* Session.swift */; };
@@ -381,6 +382,7 @@
 		D367CB6E53FE756BEDA3A3AD /* PublishNoticeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PublishNoticeTests.swift; sourceTree = "<group>"; };
 		D413CADA9DA510CA25AC3D75 /* InterTight-Medium.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "InterTight-Medium.ttf"; sourceTree = "<group>"; };
 		D422F24E3311BFB53E1C9B90 /* DesignSystemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DesignSystemTests.swift; sourceTree = "<group>"; };
+		D49884063C4B0F308F6912FF /* Debounce.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Debounce.swift; sourceTree = "<group>"; };
 		D5721F05B561C2E79D8263F1 /* ComposerTagsRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerTagsRow.swift; sourceTree = "<group>"; };
 		D588C5A6E14ABC95CB659D9F /* SDKResponseDecoderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDKResponseDecoderTests.swift; sourceTree = "<group>"; };
 		D5F880CB78638DA67544B916 /* UserProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserProfileView.swift; sourceTree = "<group>"; };
@@ -599,6 +601,7 @@
 				2F8E654E25E8A18203717A30 /* AppSessionModel.swift */,
 				23B92A61F23ADB1296CB7F98 /* AppSessionState.swift */,
 				BDAA5AB9B5F3A1FAD84356D0 /* BackgroundActivity.swift */,
+				D49884063C4B0F308F6912FF /* Debounce.swift */,
 				F8696DA7A9E313D5F9D94CE4 /* DeletedPostsModel.swift */,
 				C4C6612D907E917B0923E3DC /* DiscoverModels.swift */,
 				24D1CF7A32A0EA7F3EA0B213 /* FollowModel.swift */,
@@ -1005,6 +1008,7 @@
 				E13870D0CBC5C701CC2E138C /* ComposerView.swift in Sources */,
 				305990503C84C83F3098B3B7 /* CustomFeeds.swift in Sources */,
 				BAAC4C29040D86AF47114329 /* DeadlineClock.swift in Sources */,
+				24A374DC07386ED0A71DE984 /* Debounce.swift in Sources */,
 				DD0DE31B111A86CB9C520D76 /* DebugFixture.swift in Sources */,
 				B81B187E7F9107FAEA3C248F /* DeletedPostsModel.swift in Sources */,
 				3C8A5168998724BA2B3E15E4 /* DiscoverModels.swift in Sources */,

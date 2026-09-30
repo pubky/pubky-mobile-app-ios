@@ -133,15 +133,26 @@ final class PreferencesModel {
     private(set) var lastError: SocialWriteError?
     private(set) var isSyncing = false
 
+    /// How long a toggle waits for the next one before `settings.json` is written.
+    static let pushDebounce: Duration = .milliseconds(600)
+
     private let store: PreferencesStore
     private let sync: PreferencesSyncService?
-    private var pushTask: Task<Void, Never>?
-    private var pendingMutes: Set<String> = []
+    private let pushDebounce: Duration
+    private let sleep: DebounceSleep
+    @ObservationIgnored private var pushTask: Task<Void, Never>?
+    /// Mute writes in flight, one per target. A target is pending from the tap until the homeserver answered.
+    @ObservationIgnored private var muteTasks: [String: Task<Void, Never>] = [:]
+    /// Targets the viewer muted or unmuted since the current sync started reading the `mutes/` listing: that
+    /// listing may predate the change even when its write has already finished (see `syncFromHomeserver`).
+    @ObservationIgnored private var mutesChangedSinceListing: Set<String> = []
 
-    init(store: PreferencesStore, pubky: String, sync: PreferencesSyncService? = nil) {
+    init(store: PreferencesStore, pubky: String, sync: PreferencesSyncService? = nil, pushDebounce: Duration = PreferencesModel.pushDebounce, sleep: @escaping DebounceSleep = systemSleep) {
         self.store = store
         self.pubky = pubky
         self.sync = sync
+        self.pushDebounce = pushDebounce
+        self.sleep = sleep
         self.preferences = store.read(pubky: pubky) ?? .default
     }
 
@@ -149,7 +160,7 @@ final class PreferencesModel {
 
     func isMuted(_ pubky: String) -> Bool { preferences.muted.contains(pubky) }
 
-    func isMutePending(_ pubky: String) -> Bool { pendingMutes.contains(pubky) }
+    func isMutePending(_ pubky: String) -> Bool { muteTasks[pubky] != nil }
 
     /// Changes the toggles locally and schedules a push of `settings.json`.
     func update(_ change: (inout LocalPreferences) -> Void) {
@@ -159,16 +170,16 @@ final class PreferencesModel {
 
     /// Mutes or unmutes optimistically, writes the mute object, rolls back if the homeserver refuses.
     func setMuted(_ target: String, _ muted: Bool) {
-        guard target != pubky, !pendingMutes.contains(target), isMuted(target) != muted else { return }
+        guard target != pubky, muteTasks[target] == nil, isMuted(target) != muted else { return }
         _ = apply { prefs in
             prefs.muted.removeAll { $0 == target }
             if muted { prefs.muted.append(target) }
         }
         guard let sync else { return }
-        pendingMutes.insert(target)
+        mutesChangedSinceListing.insert(target)
         lastError = nil
-        Task {
-            defer { pendingMutes.remove(target) }
+        muteTasks[target] = Task {
+            defer { muteTasks[target] = nil }
             do {
                 if muted { try await sync.mute(target) } else { try await sync.unmute(target) }
             } catch {
@@ -228,21 +239,30 @@ final class PreferencesModel {
                 try await sync.pushSettings(preferences)
             }
             guard !Task.isCancelled else { return }
-            let mutes = try await sync.fetchMutes()
+            mutesChangedSinceListing = []
+            let listed = try await sync.fetchMutes()
             guard !Task.isCancelled else { return }
-            _ = apply { $0.muted = mutes }
+            // The listing is a snapshot from before any mute the viewer made while it was read: for those targets
+            // the local answer is the newer one (an unmute, too), and it is what their own write will confirm or roll back.
+            let keep = mutesChangedSinceListing.union(muteTasks.keys)
+            _ = apply { $0.muted = Self.merged(listed: listed, local: $0.muted, keeping: keep) }
         } catch {
             guard !Task.isCancelled else { return }
             lastError = error
         }
     }
 
+    /// The homeserver's mute list with the viewer's own answer kept for the targets in `keeping`.
+    static func merged(listed: [String], local: [String], keeping: Set<String>) -> [String] {
+        listed.filter { !keeping.contains($0) } + local.filter { keeping.contains($0) }
+    }
+
     /// Debounced full-document PUT; the local copy is already saved, so a failure only shows a notice.
     private func schedulePush() {
         guard let sync else { return }
         pushTask?.cancel()
-        pushTask = Task {
-            try? await Task.sleep(for: .milliseconds(600))
+        pushTask = Task { [pushDebounce, sleep] in
+            try? await sleep(pushDebounce)
             guard !Task.isCancelled else { return }
             do {
                 try await sync.pushSettings(preferences)
@@ -252,13 +272,26 @@ final class PreferencesModel {
         }
     }
 
-    /// Applies a change, stamps `updatedAt` and persists. Returns `false` for a no-op.
+    /// Returns once the writes started so far have finished: the pending `settings.json` push and every mute.
+    /// For tests, which must not guess how long the debounce and the homeserver take.
+    func awaitIdle() async {
+        await pushTask?.value
+        for task in Array(muteTasks.values) { await task.value }
+    }
+
+    /// Applies a change, persists it and, when it touches what `settings.json` holds, stamps `updatedAt`.
+    /// Returns `false` for a no-op.
+    ///
+    /// `muted` is not part of that document (the web stores mutes one object each under `mutes/`, and its
+    /// `SettingsNormalizer.to` leaves them out), so a mute must not make this copy look newer than another
+    /// device's toggles: the next sync would push the stale toggles over them.
     @discardableResult
     private func apply(_ change: (inout LocalPreferences) -> Void) -> Bool {
         var next = preferences
         change(&next)
         guard next != preferences else { return false }
-        if next.updatedAt == preferences.updatedAt { next.updatedAt = Int64(Date().timeIntervalSince1970 * 1000) }
+        let touchesDocument = next.notifications != preferences.notifications || next.privacy != preferences.privacy
+        if next.updatedAt == preferences.updatedAt, touchesDocument { next.updatedAt = Int64(Date().timeIntervalSince1970 * 1000) }
         preferences = next
         store.write(next, pubky: self.pubky)
         return true

@@ -144,6 +144,139 @@ struct PreferencesSyncTests {
         #expect(model.preferences.muted.isEmpty)
     }
 
+    // MARK: Mutes and the settings document (M7)
+
+    /// The remote document of a device that changed a toggle at `updatedAt`.
+    private static func remoteDocument(updatedAt: Int64, replyNotifications: Bool = true) -> String {
+        #"{"notifications":{"reply":\#(replyNotifications)},"privacy":{},"updatedAt":\#(updatedAt),"version":1}"#
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMuteDoesNotMakeThisCopyNewerThanAnotherDevicesToggles() async {
+        let sdk = FakePubkySDKClient()
+        let service = syncService(sdk)
+        // Another device turned reply notifications off at 200; this one last changed its toggles at 100 and has
+        // been running since. The viewer then mutes someone here.
+        sdk.seedPublic(directory: "pubky://\(syncViewer)/pub/pubky.app/", files: [service.settingsURL: Self.remoteDocument(updatedAt: 200, replyNotifications: false)])
+        sdk.seedPublic(directory: service.mutesDirectory, files: [service.mutesDirectory + syncTarget: #"{"created_at":1}"#])
+        var stale = LocalPreferences.default
+        stale.updatedAt = 100
+        let model = PreferencesModel(store: InMemoryPreferencesStore(initial: [syncViewer: stale]), pubky: syncViewer, sync: service)
+
+        model.setMuted(syncTarget, true)
+        await model.awaitIdle()
+        #expect(model.preferences.updatedAt == 100, "mutes are not part of settings.json: they leave its stamp alone")
+
+        await model.syncFromHomeserver()
+        #expect(model.preferences.notifications.reply == false, "the other device's newer toggle is adopted")
+        #expect(model.preferences.updatedAt == 200)
+        #expect(!sdk.writeCalls.contains { $0.url == service.settingsURL }, "the stale toggles were not pushed over it")
+        #expect(model.isMuted(syncTarget))
+    }
+
+    @Test func aToggleStillStampsTheDocumentAndAMuteAfterItKeepsTheStamp() {
+        let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer)
+        model.update { $0.notifications.reply = false }
+        let stamp = model.preferences.updatedAt
+        #expect(stamp > 0)
+        model.setMuted(syncTarget, true)
+        model.setMuted(syncTarget, false)
+        #expect(model.preferences.updatedAt == stamp)
+        model.update { $0.privacy.showConfirm = false }
+        #expect(model.preferences.updatedAt >= stamp, "a privacy toggle stamps like a notification one")
+    }
+
+    /// A sync stopped at its `mutes/` read (the settings read went through), with `documentUpdatedAt` remote.
+    @MainActor
+    private struct HeldListing {
+        let sdk = FakePubkySDKClient()
+        let service: PreferencesSyncService
+        let model: PreferencesModel
+
+        init(listing: [String], localMuted: [String] = []) {
+            let service = syncService(sdk)
+            // The same stamp on both sides and equal toggles: the sync has nothing to push or adopt.
+            sdk.seedPublic(directory: "pubky://\(syncViewer)/pub/pubky.app/", files: [service.settingsURL: PreferencesSyncTests.remoteDocument(updatedAt: 0)])
+            sdk.seedPublic(directory: service.mutesDirectory, files: Dictionary(uniqueKeysWithValues: listing.map { (service.mutesDirectory + $0, #"{"created_at":1}"#) }))
+            var local = LocalPreferences.default
+            local.muted = localMuted
+            self.service = service
+            model = PreferencesModel(store: InMemoryPreferencesStore(initial: [syncViewer: local]), pubky: syncViewer, sync: service)
+            sdk.holdReads(afterCalls: 1)
+        }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMuteInFlightSurvivesASyncThatListsTheDirectoryWithoutIt() async {
+        let rig = HeldListing(listing: [])
+        let syncing = Task { await rig.model.syncFromHomeserver() }
+        await rig.sdk.waitUntilReadsHeld(1)
+
+        rig.sdk.holdWrites()
+        rig.model.setMuted(syncTarget, true)
+        await rig.sdk.waitUntilWritesHeld(1)
+        #expect(rig.model.isMutePending(syncTarget))
+
+        rig.sdk.releaseReads()
+        await syncing.value
+        #expect(rig.model.isMuted(syncTarget), "the listing predates the mute: it must not wipe it")
+
+        rig.sdk.releaseWrites()
+        await rig.model.awaitIdle()
+        #expect(rig.model.isMuted(syncTarget))
+        #expect(rig.model.lastError == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anUnmuteInFlightSurvivesASyncThatStillListsTheTarget() async {
+        let rig = HeldListing(listing: [syncTarget], localMuted: [syncTarget])
+        let syncing = Task { await rig.model.syncFromHomeserver() }
+        await rig.sdk.waitUntilReadsHeld(1)
+
+        rig.sdk.holdWrites()
+        rig.model.setMuted(syncTarget, false)
+        await rig.sdk.waitUntilWritesHeld(1)
+
+        rig.sdk.releaseReads()
+        await syncing.value
+        #expect(!rig.model.isMuted(syncTarget), "the listing still has the mutee: it must not bring the mute back")
+
+        rig.sdk.releaseWrites()
+        await rig.model.awaitIdle()
+        #expect(!rig.model.isMuted(syncTarget))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aMuteWhoseWriteAlreadyFinishedSurvivesAListingReadBeforeIt() async {
+        let rig = HeldListing(listing: [])
+        let syncing = Task { await rig.model.syncFromHomeserver() }
+        await rig.sdk.waitUntilReadsHeld(1)
+
+        rig.model.setMuted(syncTarget, true)
+        await rig.model.awaitIdle()
+        #expect(!rig.model.isMutePending(syncTarget), "the write is done")
+
+        rig.sdk.releaseReads()
+        await syncing.value
+        #expect(rig.model.isMuted(syncTarget), "the listing still predates it")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFailedMuteInFlightDuringASyncRollsBackAndTheListingDoesNotResurrectIt() async {
+        let rig = HeldListing(listing: [])
+        let syncing = Task { await rig.model.syncFromHomeserver() }
+        await rig.sdk.waitUntilReadsHeld(1)
+
+        rig.sdk.setWriteFailure("Request failed: 500")
+        rig.model.setMuted(syncTarget, true)
+        rig.sdk.releaseReads()
+        await syncing.value
+        await rig.model.awaitIdle()
+        #expect(!rig.model.isMuted(syncTarget), "the homeserver refused it")
+        #expect(rig.model.lastError == .homeserver("Request failed: 500"))
+    }
+
+    @Test func theMergeKeepsTheListingOrderAndTheLocalAnswerForKeptTargets() {
+        #expect(PreferencesModel.merged(listed: ["a", "b", "c"], local: ["z"], keeping: []) == ["a", "b", "c"], "nothing kept: the listing is the truth")
+        #expect(PreferencesModel.merged(listed: ["a", "b"], local: ["b", "n"], keeping: ["n"]) == ["a", "b", "n"], "a new mute is added")
+        #expect(PreferencesModel.merged(listed: ["a", "b"], local: ["a"], keeping: ["b"]) == ["a"], "an unmute in flight stays unmuted")
+    }
+
     @Test func toggleChangesArePushedAfterADebounce() async throws {
         let sdk = FakePubkySDKClient()
         let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: syncViewer, sync: syncService(sdk))

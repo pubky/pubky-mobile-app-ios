@@ -252,6 +252,17 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
   yet), tags on the post, collections (their cover file is deleted on the web) and search results, which do not go
   through the overlay.
 
+### Settings and mutes
+
+`PreferencesModel` keeps the toggles and the mute list on the device and mirrors them the way the web does.
+`settings.json` holds the notification and privacy toggles only, with a version and an `updatedAt` stamp: on sign-in
+and foreground the newer document wins (a higher version, or the same version with a newer stamp), and a full-document
+push carries a remote-only `moderationBot` so it is never erased. Mutes are one object each under `mutes/`, and the web
+leaves them out of the document (`SettingsNormalizer.to`), so a mute never touches the stamp: it would make a device
+with stale toggles look newer than the one that just changed them, and the next sync would push the stale ones back.
+The sync takes the `mutes/` listing as the truth except for the targets the viewer muted or unmuted since it started
+reading it, in flight or already written: the listing predates those, and their own write confirms or rolls them back.
+
 ### Cards as buttons
 
 A post card is a `Button` (`CardOpenButton`) laid behind its content, so VoiceOver, Switch Control and Full Keyboard
