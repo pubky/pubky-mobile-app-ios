@@ -1,7 +1,9 @@
 import SwiftUI
 
 /// Figma "Pubky / Menu Slide": a panel that slides in from an edge over a dimmed backdrop, with a
-/// `base/border` edge and the `shadow/2xl` drop shadow. Tap the backdrop or swipe to dismiss.
+/// `base/border` edge and the `shadow/2xl` drop shadow. Tap the backdrop or swipe to dismiss. For VoiceOver the
+/// panel is modal (the screen behind it is out of reach), focus moves into it when it opens, and the two-finger
+/// scrub (escape) closes it.
 struct SideDrawer<Content: View>: View {
     @Binding var isPresented: Bool
     var edge: HorizontalEdge = .leading
@@ -13,12 +15,16 @@ struct SideDrawer<Content: View>: View {
     var body: some View {
         ZStack(alignment: edge == .leading ? .leading : .trailing) {
             if isPresented {
-                Color.black.opacity(0.6)
-                    .ignoresSafeArea()
-                    .onTapGesture { isPresented = false }
-                    .transition(.opacity)
-                    .accessibilityLabel("Close menu")
-                    .accessibilityAddTraits(.isButton)
+                Button {
+                    isPresented = false
+                } label: {
+                    Color.black.opacity(0.6)
+                        .ignoresSafeArea()
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .transition(.opacity)
+                .accessibilityLabel("Close menu")
 
                 ScrollView {
                     content()
@@ -49,6 +55,13 @@ struct SideDrawer<Content: View>: View {
                         }
                 )
                 .transition(.move(edge: edge == .leading ? .leading : .trailing))
+                // A modal panel takes the siblings behind it (the screen, and so the backdrop) out of VoiceOver's
+                // reach; the escape gesture is how it closes, and the screen-changed notification is what moves
+                // the focus into it.
+                .accessibilityElement(children: .contain)
+                .accessibilityAddTraits(.isModal)
+                .accessibilityAction(.escape) { isPresented = false }
+                .onAppear { AccessibilityNotification.ScreenChanged().post() }
             }
         }
         .animation(.easeInOut(duration: 0.25), value: isPresented)
