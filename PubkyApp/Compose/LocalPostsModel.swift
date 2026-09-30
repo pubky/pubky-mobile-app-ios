@@ -175,12 +175,12 @@ final class LocalPostsModel {
     private func invalidateCaches(for post: PreparedPost) async {
         let cache = repository.cache
         typealias Key = NexusRepository.Key
-        var keys = [Key.userView(viewer)]
+        var keys = [Key.userView(viewer, viewer: viewer)]
 
         let kinds = FeedKind.allCases.filter { $0.kind == nil || $0.kind == post.kind.rawValue }
         if let parent = post.parentCompositeID {
-            keys.append(Key.post(parent))
-            keys.append(Key.replies(parent))
+            keys.append(Key.post(parent, viewer: viewer))
+            keys.append(Key.replies(parent, viewer: viewer))
             keys += kinds.map { Key.timeline(FeedFilter(kind: $0, author: viewer, authorReplies: true), viewer: viewer) }
         } else {
             let tagScopes: [[String]] = [[]] + post.tagLabels.map { [$0] }

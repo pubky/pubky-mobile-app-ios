@@ -45,7 +45,7 @@ final class CollectionsModel {
     }
 
     private func loadBookmarkCount() async {
-        if case .fresh(let user) = await repository.cachedUser(viewer) {
+        if case .fresh(let user) = await repository.cachedUser(viewer, viewer: viewer) {
             bookmarkCount = user.counts.bookmarks
             return
         }

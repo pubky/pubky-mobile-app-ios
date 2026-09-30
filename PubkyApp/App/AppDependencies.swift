@@ -18,14 +18,15 @@ struct AppDependencies {
         let auth = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: .production)
         let http = URLSessionHTTPClient()
         let profile = ProfileService(configuration: .production, http: http)
+        let cache = NexusCache()
         let model = AppSessionModel(
             auth: auth,
             profile: profile,
             urlOpener: UIApplicationURLOpener(),
             backgroundActivity: UIApplicationBackgroundActivity(),
-            clock: clock
+            clock: clock,
+            accountData: cache
         )
-        let cache = NexusCache()
         let nexus = NexusRepository(
             client: NexusClient(http: http),
             endpoints: NexusEndpoints(configuration: .production),

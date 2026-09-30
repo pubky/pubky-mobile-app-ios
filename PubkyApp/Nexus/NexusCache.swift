@@ -76,6 +76,18 @@ actor NexusCache {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
+    /// Ties the cache to one account. Entries recorded for a different account, or for none that is known
+    /// (a cache from before owners were recorded), are wiped first, so a sign-in never reads the previous
+    /// account's data even when that account's sign-out was cut short. Local files only, no network.
+    func activate(pubky: String) {
+        guard (try? String(contentsOf: ownerURL, encoding: .utf8)) != pubky else { return }
+        removeAll()
+        try? Data(pubky.utf8).write(to: ownerURL, options: .atomic)
+    }
+
+    /// Named so it cannot collide with a hashed entry file (`<sha256>.json`).
+    private var ownerURL: URL { directory.appending(path: "owner") }
+
     private func fileURL(for key: String) -> URL {
         let digest = SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
         return directory.appending(path: digest + ".json")

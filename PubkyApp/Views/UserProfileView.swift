@@ -19,7 +19,7 @@ final class UserProfileModel {
 
     func load() async {
         guard case .idle = phase else { return }
-        switch await repository.cachedUser(pubky) {
+        switch await repository.cachedUser(pubky, viewer: viewer) {
         case .fresh(let cached):
             user = cached
             phase = .loaded

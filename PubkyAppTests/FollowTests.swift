@@ -62,14 +62,14 @@ struct FollowModelTests {
         let (model, repo, _) = await make()
         _ = try await repo.fetchUser(target, viewer: viewer)
         _ = try await repo.fetchTimeline(FeedFilter(reach: .following), viewer: viewer, useBootstrap: false)
-        guard case .fresh = await repo.cachedUser(target) else { Issue.record("expected cached user"); return }
+        guard case .fresh = await repo.cachedUser(target, viewer: viewer) else { Issue.record("expected cached user"); return }
 
         #expect(model.isFollowing(target, nexus: false) == false)
         await model.toggle(target, nexus: false)
         #expect(model.isFollowing(target, nexus: false), "local write wins over Nexus's stale false")
         #expect(!model.isPending(target))
         #expect(model.lastError == nil)
-        guard case .miss = await repo.cachedUser(target) else { Issue.record("target user view should be invalidated"); return }
+        guard case .miss = await repo.cachedUser(target, viewer: viewer) else { Issue.record("target user view should be invalidated"); return }
         guard case .miss = await repo.cachedTimeline(FeedFilter(reach: .following), viewer: viewer) else { Issue.record("following feed should be invalidated"); return }
 
         await model.toggle(target, nexus: true)

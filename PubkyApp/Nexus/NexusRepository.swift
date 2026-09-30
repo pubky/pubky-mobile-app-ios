@@ -70,18 +70,25 @@ struct NexusRepository: Sendable {
 
     // MARK: Cache keys
 
+    /// Every endpoint that takes `viewer_id` returns viewer-specific fields (`relationship`, the tag
+    /// `relationship`, `bookmark`), so its key carries the viewer: one account never reads another's
+    /// entry. `user` (details only), `notifications` (the viewer's own pubky) and the custom feeds are
+    /// not viewer-dependent.
     enum Key {
+        /// Stand-in for a request made without a viewer.
+        private static func scope(_ viewer: String?) -> String { viewer ?? "-" }
+
         static func timeline(_ filter: FeedFilter, viewer: String) -> String { "timeline:\(filter.cacheKeyComponent):\(viewer)" }
         static func discovery(viewer: String) -> String { "discovery:\(viewer)" }
-        static func post(_ compositeID: String) -> String { "post:\(compositeID)" }
-        static func replies(_ compositeID: String) -> String { "replies:\(compositeID)" }
-        static func collectionItems(_ compositeID: String) -> String { "collection:\(compositeID)" }
+        static func post(_ compositeID: String, viewer: String?) -> String { "post:\(compositeID):\(scope(viewer))" }
+        static func replies(_ compositeID: String, viewer: String?) -> String { "replies:\(compositeID):\(scope(viewer))" }
+        static func collectionItems(_ compositeID: String, viewer: String?) -> String { "collection:\(compositeID):\(scope(viewer))" }
         static func hotTags(_ filter: HotFilter, viewer: String) -> String { "hot:tags:\(filter.cacheKeyComponent):\(viewer)" }
         static func hotUsers(_ filter: HotFilter, viewer: String) -> String { "hot:users:\(filter.cacheKeyComponent):\(viewer)" }
         static func notifications(_ pubky: String) -> String { "notifications:\(pubky)" }
         static func user(_ pubky: String) -> String { "user:\(pubky)" }
-        static func userView(_ pubky: String) -> String { "userview:\(pubky)" }
-        static func users(_ source: UserStreamSource, of pubky: String) -> String { "users:\(source.rawValue):\(pubky)" }
+        static func userView(_ pubky: String, viewer: String?) -> String { "userview:\(pubky):\(scope(viewer))" }
+        static func users(_ source: UserStreamSource, of pubky: String, viewer: String) -> String { "users:\(source.rawValue):\(pubky):\(viewer)" }
     }
 
     // MARK: Home timeline
@@ -119,27 +126,27 @@ struct NexusRepository: Sendable {
 
     // MARK: Users
 
-    func cachedUser(_ pubky: String) async -> LocalFirstRead<NexusUser> {
-        await cache.localFirst(NexusUser.self, key: Key.userView(pubky), ttl: NexusPolicy.userTTL)
+    func cachedUser(_ pubky: String, viewer: String?) async -> LocalFirstRead<NexusUser> {
+        await cache.localFirst(NexusUser.self, key: Key.userView(pubky, viewer: viewer), ttl: NexusPolicy.userTTL)
     }
 
     func fetchUser(_ pubky: String, viewer: String?) async throws(NexusError) -> NexusUser {
         let user = try await client.get(NexusUser.self, from: endpoints.userView(pubky, viewerID: viewer))
-        await cache.write(user, key: Key.userView(pubky))
+        await cache.write(user, key: Key.userView(pubky, viewer: viewer))
         await cache.write(user.details, key: Key.user(pubky))
         return user
     }
 
     // MARK: User lists (profile followers / following / friends)
 
-    func cachedUsers(_ source: UserStreamSource, of pubky: String) async -> LocalFirstRead<[NexusUser]> {
-        await cache.localFirst([NexusUser].self, key: Key.users(source, of: pubky), ttl: NexusPolicy.userTTL)
+    func cachedUsers(_ source: UserStreamSource, of pubky: String, viewer: String) async -> LocalFirstRead<[NexusUser]> {
+        await cache.localFirst([NexusUser].self, key: Key.users(source, of: pubky, viewer: viewer), ttl: NexusPolicy.userTTL)
     }
 
     /// First page of `v0/stream/users?source=…&user_id=…`, cached as the resumable unit.
     func fetchUsers(_ source: UserStreamSource, of pubky: String, viewer: String) async throws(NexusError) -> [NexusUser] {
         let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage)).uniqued(by: \.details.id)
-        await cache.write(users, key: Key.users(source, of: pubky))
+        await cache.write(users, key: Key.users(source, of: pubky, viewer: viewer))
         for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
         return users
     }
@@ -223,19 +230,19 @@ struct NexusRepository: Sendable {
 
     // MARK: Post detail
 
-    func cachedPost(_ compositeID: String) async -> LocalFirstRead<TimelinePost> {
-        await cache.localFirst(TimelinePost.self, key: Key.post(compositeID), ttl: NexusPolicy.postTTL)
+    func cachedPost(_ compositeID: String, viewer: String?) async -> LocalFirstRead<TimelinePost> {
+        await cache.localFirst(TimelinePost.self, key: Key.post(compositeID, viewer: viewer), ttl: NexusPolicy.postTTL)
     }
 
     func fetchPost(author: String, postID: String, viewer: String?) async throws(NexusError) -> TimelinePost {
         let post = try await client.get(NexusPost.self, from: endpoints.postView(author: author, postID: postID, viewerID: viewer))
         guard let hydrated = try await hydrate([post], viewer: viewer).first else { throw NexusError.decoding("empty hydration") }
-        await cache.write(hydrated, key: Key.post(hydrated.id))
+        await cache.write(hydrated, key: Key.post(hydrated.id, viewer: viewer))
         return hydrated
     }
 
-    func cachedReplies(_ compositeID: String) async -> LocalFirstRead<TimelinePage> {
-        await cache.localFirst(TimelinePage.self, key: Key.replies(compositeID), ttl: NexusPolicy.postTTL)
+    func cachedReplies(_ compositeID: String, viewer: String?) async -> LocalFirstRead<TimelinePage> {
+        await cache.localFirst(TimelinePage.self, key: Key.replies(compositeID, viewer: viewer), ttl: NexusPolicy.postTTL)
     }
 
     func fetchReplies(author: String, postID: String, viewer: String?) async throws(NexusError) -> TimelinePage {
@@ -247,7 +254,7 @@ struct NexusRepository: Sendable {
         query.order = .ascending
         let posts = try await client.getLossy(NexusPost.self, from: endpoints.postStream(query))
         let page = TimelinePage(posts: try await hydrate(posts, viewer: viewer))
-        await cache.write(page, key: Key.replies("\(author):\(postID)"))
+        await cache.write(page, key: Key.replies("\(author):\(postID)", viewer: viewer))
         return page
     }
 
@@ -339,8 +346,8 @@ struct NexusRepository: Sendable {
 
     // MARK: Collections
 
-    func cachedCollectionItems(_ compositeID: String) async -> LocalFirstRead<TimelinePage> {
-        await cache.localFirst(TimelinePage.self, key: Key.collectionItems(compositeID), ttl: NexusPolicy.postTTL)
+    func cachedCollectionItems(_ compositeID: String, viewer: String?) async -> LocalFirstRead<TimelinePage> {
+        await cache.localFirst(TimelinePage.self, key: Key.collectionItems(compositeID, viewer: viewer), ttl: NexusPolicy.postTTL)
     }
 
     /// The collection's member posts in envelope order, from `posts/by_ids` (the envelope is the
@@ -354,7 +361,7 @@ struct NexusRepository: Sendable {
         }
         let ordered = ids.compactMap { found[$0] }
         let page = TimelinePage(posts: try await hydrate(ordered, viewer: viewer))
-        await cache.write(page, key: Key.collectionItems(compositeID))
+        await cache.write(page, key: Key.collectionItems(compositeID, viewer: viewer))
         return page
     }
 

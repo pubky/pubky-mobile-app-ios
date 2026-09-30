@@ -87,9 +87,9 @@ final class TagModel {
     private func invalidate(_ uri: String) async {
         let ids = NexusRepository.compositeIDs(fromPostURIs: [uri])
         if let id = ids.first {
-            await repository.cache.remove(key: NexusRepository.Key.post(id))
+            await repository.cache.remove(key: NexusRepository.Key.post(id, viewer: pubky))
         } else if let owner = uri.dropFirst("pubky://".count).split(separator: "/").first {
-            await repository.cache.remove(key: NexusRepository.Key.userView(String(owner)))
+            await repository.cache.remove(key: NexusRepository.Key.userView(String(owner), viewer: pubky))
         }
     }
 

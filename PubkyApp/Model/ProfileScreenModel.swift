@@ -106,7 +106,7 @@ final class UserListModel {
 
     private func load(force: Bool) async {
         if !force {
-            switch await repository.cachedUsers(source, of: pubky) {
+            switch await repository.cachedUsers(source, of: pubky, viewer: viewer) {
             case .fresh(let cached):
                 users = cached
                 phase = .loaded

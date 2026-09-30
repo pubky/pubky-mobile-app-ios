@@ -1,6 +1,17 @@
 import Foundation
 import Observation
 
+/// Local data recorded for the signed-in account that must not outlive it (the Nexus cache). Both calls
+/// touch only local storage, so they never hold up restore or sign-out behind the network.
+protocol AccountScopedStore: Sendable {
+    /// An account is about to become the active one; anything kept for a different account goes.
+    func activate(pubky: String) async
+    /// The session ended; drop everything.
+    func removeAll() async
+}
+
+extension NexusCache: AccountScopedStore {}
+
 /// Owns the app's session state machine. All transitions happen on the main actor; IO is delegated
 /// to `PubkyAuthService` and `ProfileService`.
 @MainActor
@@ -13,6 +24,7 @@ final class AppSessionModel {
     private let urlOpener: any URLOpener
     private let backgroundActivity: any BackgroundActivity
     private let clock: any DeadlineClock
+    private let accountData: (any AccountScopedStore)?
 
     private var deadlineTask: Task<Void, Never>?
     private var profileTask: Task<Void, Never>?
@@ -27,13 +39,15 @@ final class AppSessionModel {
         profile: ProfileService,
         urlOpener: any URLOpener,
         backgroundActivity: any BackgroundActivity,
-        clock: any DeadlineClock
+        clock: any DeadlineClock,
+        accountData: (any AccountScopedStore)? = nil
     ) {
         self.auth = auth
         self.profile = profile
         self.urlOpener = urlOpener
         self.backgroundActivity = backgroundActivity
         self.clock = clock
+        self.accountData = accountData
     }
 
     var policy: AuthPolicy { auth.policy }
@@ -58,10 +72,13 @@ final class AppSessionModel {
 
         switch await auth.restore() {
         case .noSession:
+            // Nobody is signed in, so nothing recorded for an account may remain (e.g. a sign-out cut short).
+            await accountData?.removeAll()
             state = .signedOut(notice: staleNotice)
         case .restored(let session):
-            becomeAuthenticated(pubky: session.pubky)
+            await becomeAuthenticated(pubky: session.pubky)
         case .invalidated:
+            await accountData?.removeAll()
             state = .signedOut(notice: staleNotice)
         case .failed(let message):
             state = .restoreFailed(message: message)
@@ -198,13 +215,15 @@ final class AppSessionModel {
                 return
             }
             endAttemptBookkeeping()
-            becomeAuthenticated(pubky: session.pubky)
+            await becomeAuthenticated(pubky: session.pubky)
         }
     }
 
     // MARK: Authenticated
 
-    private func becomeAuthenticated(pubky: String) {
+    private func becomeAuthenticated(pubky: String) async {
+        // Before the screens exist: they read the cache the moment they appear.
+        await accountData?.activate(pubky: pubky)
         state = .authenticated(pubky: pubky, profile: .loading)
         loadProfile(pubky: pubky)
     }
@@ -240,6 +259,8 @@ final class AppSessionModel {
         profileTask?.cancel()
         profileTask = nil
         state = .signedOut(notice: nil)
+        // Local first: the screen is already signed out; drop the account's cached data, then revoke remotely.
+        await accountData?.removeAll()
         await auth.signOutStoredSession()
     }
 

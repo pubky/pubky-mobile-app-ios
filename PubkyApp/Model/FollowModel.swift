@@ -54,15 +54,15 @@ final class FollowModel {
 
     /// Nexus caches that encode the relationship: both user views and the following/friends feeds.
     private func invalidate(_ target: String) async {
-        await repository.cache.remove(key: NexusRepository.Key.userView(target))
-        await repository.cache.remove(key: NexusRepository.Key.userView(pubky))
+        await repository.cache.remove(key: NexusRepository.Key.userView(target, viewer: pubky))
+        await repository.cache.remove(key: NexusRepository.Key.userView(pubky, viewer: pubky))
         await repository.cache.remove(key: NexusRepository.Key.discovery(viewer: pubky))
         for reach in [FeedReach.following, .friends, .network] {
             await repository.cache.remove(key: NexusRepository.Key.timeline(FeedFilter(reach: reach), viewer: pubky))
         }
-        await repository.cache.remove(key: NexusRepository.Key.users(.following, of: pubky))
-        await repository.cache.remove(key: NexusRepository.Key.users(.friends, of: pubky))
-        await repository.cache.remove(key: NexusRepository.Key.users(.followers, of: target))
+        await repository.cache.remove(key: NexusRepository.Key.users(.following, of: pubky, viewer: pubky))
+        await repository.cache.remove(key: NexusRepository.Key.users(.friends, of: pubky, viewer: pubky))
+        await repository.cache.remove(key: NexusRepository.Key.users(.followers, of: target, viewer: pubky))
     }
 
     func dismissError() { lastError = nil }

@@ -68,7 +68,7 @@ final class PostDetailModel {
 
     private func loadItems(_ collection: CollectionContent, force: Bool) async {
         if !force {
-            switch await repository.cachedCollectionItems(compositeID) {
+            switch await repository.cachedCollectionItems(compositeID, viewer: viewer) {
             case .fresh(let page):
                 items = page.posts
                 itemsPhase = .loaded
@@ -91,7 +91,7 @@ final class PostDetailModel {
 
     private func loadPost(force: Bool) async {
         if !force {
-            switch await repository.cachedPost(compositeID) {
+            switch await repository.cachedPost(compositeID, viewer: viewer) {
             case .fresh(let cached):
                 post = cached
                 postPhase = .loaded
@@ -116,7 +116,7 @@ final class PostDetailModel {
 
     private func loadReplies(force: Bool) async {
         if !force {
-            switch await repository.cachedReplies(compositeID) {
+            switch await repository.cachedReplies(compositeID, viewer: viewer) {
             case .fresh(let page):
                 replies = page.posts
                 repliesPhase = .loaded

@@ -174,11 +174,11 @@ struct NexusRepositoryTests {
         let repo = makeRepository(http: http)
         let post = try await repo.fetchPost(author: NexusFixtures.author, postID: "0035Q4D3H1SF0", viewer: SDKFixtures.pubky)
         #expect(post.post.counts.replies == 2)
-        guard case .fresh = await repo.cachedPost(post.id) else { Issue.record("expected cached post"); return }
+        guard case .fresh = await repo.cachedPost(post.id, viewer: SDKFixtures.pubky) else { Issue.record("expected cached post"); return }
 
         let replies = try await repo.fetchReplies(author: NexusFixtures.author, postID: "0035Q4D3H1SF0", viewer: SDKFixtures.pubky)
         #expect(replies.posts.map(\.details.content) == ["First reply.", "Second reply."])
-        guard case .fresh = await repo.cachedReplies(post.id) else { Issue.record("expected cached replies"); return }
+        guard case .fresh = await repo.cachedReplies(post.id, viewer: SDKFixtures.pubky) else { Issue.record("expected cached replies"); return }
     }
 
     @Test func notFoundAndNetworkErrorsAreTyped() async {

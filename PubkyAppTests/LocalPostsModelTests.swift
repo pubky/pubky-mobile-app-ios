@@ -330,7 +330,7 @@ struct LocalPostsCacheTests {
             Key.timeline(FeedFilter(reach: .following, kind: .posts, tags: ["nostr"]), viewer: viewer),
             Key.timeline(FeedFilter(author: viewer), viewer: viewer),
             Key.timeline(FeedFilter(kind: .posts, author: viewer), viewer: viewer),
-            Key.userView(viewer),
+            Key.userView(viewer, viewer: viewer),
         ]
         let untouched: [String] = [
             Key.timeline(FeedFilter(reach: .all, sort: .popularity), viewer: viewer),
@@ -340,9 +340,10 @@ struct LocalPostsCacheTests {
             Key.timeline(FeedFilter(author: viewer, authorReplies: true), viewer: viewer),
             Key.timeline(FeedFilter(bookmarks: true), viewer: viewer),
             Key.timeline(FeedFilter(reach: .following), viewer: other),
-            Key.post(parent),
-            Key.replies(parent),
-            Key.userView(other),
+            Key.post(parent, viewer: viewer),
+            Key.replies(parent, viewer: viewer),
+            Key.userView(other, viewer: viewer),
+            Key.userView(viewer, viewer: other),
         ]
         for key in affected + untouched { await rig.seed(key) }
 
@@ -374,14 +375,16 @@ struct LocalPostsCacheTests {
     @Test func aReplyDropsTheParentAndItsRepliesButNotTheHomeFeeds() async {
         let rig = Rig()
         let affected: [String] = [
-            Key.post(parent),
-            Key.replies(parent),
+            Key.post(parent, viewer: viewer),
+            Key.replies(parent, viewer: viewer),
             Key.timeline(FeedFilter(author: viewer, authorReplies: true), viewer: viewer),
-            Key.userView(viewer),
+            Key.userView(viewer, viewer: viewer),
         ]
         let untouched: [String] = [
-            Key.post(otherParent),
-            Key.replies(otherParent),
+            Key.post(otherParent, viewer: viewer),
+            Key.replies(otherParent, viewer: viewer),
+            Key.post(parent, viewer: other),
+            Key.replies(parent, viewer: other),
             Key.timeline(FeedFilter(reach: .following), viewer: viewer),
             Key.timeline(FeedFilter(author: viewer), viewer: viewer),
         ]
