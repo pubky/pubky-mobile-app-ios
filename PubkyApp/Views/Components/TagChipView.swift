@@ -63,6 +63,9 @@ struct PostActionPill: View {
                 if let count {
                     Text("\(count)")
                         .font(.custom(PubkyFont.Family.bold, size: 12, relativeTo: .caption))
+                        .lineLimit(1)
+                        // Never squeezed into "1…": the row around it wraps instead (`PostCardView.interactRow`).
+                        .fixedSize()
                 }
             }
             .foregroundStyle(Color.baseMutedForeground)

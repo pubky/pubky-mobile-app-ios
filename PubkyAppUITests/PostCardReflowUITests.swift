@@ -37,6 +37,29 @@ final class PostCardReflowUITests: XCTestCase {
         add(attachment)
     }
 
+    /// The action pills (tags, replies, reposts, collect, more) wrap onto a second row at the largest size instead of
+    /// squeezing their counts: every pill stays inside the card, the menu included.
+    func testTheActionPillsStayInsideTheCardAtTheLargestSize() {
+        let app = launch(size: "UICTContentSizeCategoryAccessibilityXXXL")
+        let card = app.descendants(matching: .any).matching(identifier: "post.card").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 20), "the first card")
+        let reply = card.buttons["post.reply"]
+        XCTAssertTrue(reply.waitForExistence(timeout: 5), "the reply pill")
+        let menu = card.descendants(matching: .any)["post.menu"]
+        XCTAssertTrue(menu.exists, "the more pill")
+        for (name, pill) in [("reply", reply), ("more", menu)] {
+            XCTAssertLessThanOrEqual(pill.frame.maxX, card.frame.maxX + 0.5, "the \(name) pill ends inside the card: \(pill.frame) in \(card.frame)")
+            XCTAssertGreaterThanOrEqual(pill.frame.minX, card.frame.minX - 0.5, "the \(name) pill starts inside the card")
+        }
+        // A pill's count at this size is taller than the 16pt icon beside it is wide; squeezed, the pill would be
+        // narrower than it is tall.
+        XCTAssertGreaterThan(reply.frame.width, reply.frame.height, "the reply count is whole, not clipped: \(reply.frame)")
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = "ax5-card-pills"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     func testTheRowStaysOnOneLineAtTheDefaultSize() {
         let app = launch(size: "UICTContentSizeCategoryL")
         let (name, handle) = authorLines(app)
