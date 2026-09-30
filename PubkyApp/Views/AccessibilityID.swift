@@ -32,6 +32,7 @@ enum AccessibilityID {
     static let userProfileScreen = "screen.userProfile"
     static let tagFeedScreen = "screen.tagFeed"
     static let postCard = "post.card"
+    static let linkPreview = "post.linkPreview"
     static let postAuthor = "post.author"
     static let postDetailScreen = "screen.postDetail"
     static let postDetailReplies = "postDetail.replies"

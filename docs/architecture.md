@@ -140,6 +140,23 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
 Models (`HomeTimelineModel`, `PostDetailModel`) own phase/refresh/paging state; views (`MainView` → `HomeTimelineView`,
 `PostDetailView`, `PostCardView`) render design tokens only.
 
+## Links in posts
+
+Author-written links are untrusted (`PostContentParser`, `ExternalLinks.swift`). Only `http`/`https` URLs and links that
+resolve to a Pubky screen (`pubky.app` URLs, `pubky://` URIs) are tappable; every other scheme (`pubkyauth:`, `tel:`,
+`mailto:`, other apps' deep links, schemeless targets) renders as plain text, and an article link shows its raw
+destination after the text. An article link whose text looks like a different address (`[paypal.com](https://evil.example)`)
+gets the real host appended in muted text. Behind the parsers, the app-wide `openURL` action (`ExternalLinkPolicy`)
+discards anything but web links, which ask "Leave Pubky?" with the full URL when the privacy setting is on, and the app's
+own `pubkyapp://` routes.
+
+Link previews (`PubkyApp/LinkPreview/`, `LinkPreviewView`) go through the web app's first-party proxy,
+`GET https://pubky.app/api/og-metadata?url=<encodeURIComponent(url)>`, like the web's `useOgMetadata`, so the device never
+fetches the linked page and its author learns nothing about the reader. Results are cached in memory (200 links, one hour;
+failures one minute); any failure shows the compact host link, never a direct fetch. The card is a SwiftUI `Button` over
+the environment `openURL`. The page image loads directly from its host, as the web's `<img src>` does; audio and video
+links are not fetched (the web plays them inline) and YouTube/Vimeo get the same card instead of the web's inline player.
+
 ## Write side: pubky-app-specs as a second package
 
 Writes need two things: the object to PUT (validated JSON, id, homeserver path) and the transport. The transport is

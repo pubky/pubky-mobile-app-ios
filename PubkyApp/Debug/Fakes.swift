@@ -328,6 +328,13 @@ enum NexusFixtures {
         ]
     }
 
+    /// What `/api/og-metadata` answers for a link: the fixture feed's `pubky.app/about` link has a page
+    /// title and social image (with an entity, as the real proxy leaves them), any other page nothing.
+    static func ogMetadata(for url: String) -> [String: Any] {
+        guard url == "https://pubky.app/about" else { return ["url": url, "title": NSNull(), "image": NSNull(), "type": "website"] }
+        return ["url": url, "title": "Unlock the web &amp; own your data", "image": "https://pubky.app/preview.webp", "type": "website"]
+    }
+
     static func data(_ object: Any) -> Data {
         try! JSONSerialization.data(withJSONObject: object)
     }
@@ -393,6 +400,10 @@ enum NexusFixtures {
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             func param(_ name: String) -> String? { query.first { $0.name == name }?.value }
 
+            // The web app's link preview proxy: the device never fetches the linked page itself.
+            if path == "/api/og-metadata" {
+                return .http(status: 200, body: data(ogMetadata(for: param("url") ?? "")))
+            }
             if path.hasSuffix("/details") {
                 return .http(status: 200, body: profileDetails)
             }

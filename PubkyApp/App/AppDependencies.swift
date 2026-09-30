@@ -5,6 +5,8 @@ import Foundation
 struct AppDependencies {
     let model: AppSessionModel
     let nexus: NexusRepository
+    /// Link preview metadata through the web app's proxy.
+    let linkPreviews: LinkPreviewService
     let preferences: PreferencesStore
     let feeds: CustomFeedsRepository
     /// Homeserver writes for the signed-in pubky (session read from the store at write time).
@@ -35,6 +37,7 @@ struct AppDependencies {
         return AppDependencies(
             model: model,
             nexus: nexus,
+            linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
             preferences: UserDefaultsPreferencesStore(),
             feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
             writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },

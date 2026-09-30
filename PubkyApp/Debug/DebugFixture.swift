@@ -101,6 +101,7 @@ enum DebugFixture: String, CaseIterable {
         return AppDependencies(
             model: model,
             nexus: nexus,
+            linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
             preferences: InMemoryPreferencesStore(),
             feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
             writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
