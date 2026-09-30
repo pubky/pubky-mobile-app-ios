@@ -9,6 +9,10 @@ enum DebugFixture: String, CaseIterable {
     /// writes succeed, so a journey can fail a publish and retry it.
     static let failPostWritesArgument = "-uiFailPostWrites"
 
+    /// `-uiReplyParent <image|link>`: a post with only that kind of media is the first card of the feed, for
+    /// journeys that reply to it (`NexusFixtures.replyParent(named:)`).
+    static let replyParentArgument = "-uiReplyParent"
+
     /// Empty Keychain: lands on the sign-in screen.
     case signedOut
     /// Sign-in opens a fake Ring that never answers: waiting screen.
@@ -38,7 +42,9 @@ enum DebugFixture: String, CaseIterable {
         let store: InMemorySessionStore
         var policy = AuthPolicy.production
         let opener = FakeURLOpener()
-        let http = FakeHTTPClient(NexusFixtures.responder())
+        let arguments = ProcessInfo.processInfo.arguments
+        let replyParent = arguments.firstIndex(of: Self.replyParentArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        let http = FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent))
 
         switch self {
         case .signedOut:
@@ -94,7 +100,6 @@ enum DebugFixture: String, CaseIterable {
             cache: cache
         )
         sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
-        let arguments = ProcessInfo.processInfo.arguments
         if let index = arguments.firstIndex(of: Self.failPostWritesArgument), arguments.indices.contains(index + 1), let count = Int(arguments[index + 1]) {
             sdk.failNextWrites(count, forURLsContaining: "/pub/pubky.app/posts/")
         }

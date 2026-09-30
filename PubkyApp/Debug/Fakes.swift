@@ -371,6 +371,9 @@ enum NexusFixtures {
     /// What `/api/og-metadata` answers for a link: the fixture feed's `pubky.app/about` link has a page
     /// title and social image (with an entity, as the real proxy leaves them), any other page nothing.
     static func ogMetadata(for url: String) -> [String: Any] {
+        if url.contains("youtube.com") {
+            return ["url": url, "title": "Big Buck Bunny", "image": "https://pubky.app/preview.webp", "type": "website"]
+        }
         guard url == "https://pubky.app/about" else { return ["url": url, "title": NSNull(), "image": NSNull(), "type": "website"] }
         return ["url": url, "title": "Unlock the web &amp; own your data", "image": "https://pubky.app/preview.webp", "type": "website"]
     }
@@ -389,6 +392,19 @@ enum NexusFixtures {
         postJSON(id: "0035Q0C0LLECT", content: collectionContent, indexedAt: 1_789_200_000_000, kind: "collection", tags: [("bitcoin", 4)]),
         postJSON(id: "0035Q0REP0ST0", author: SDKFixtures.pubky, content: "", indexedAt: 1_789_100_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/0035Q2WK2N3QG"),
         ]
+    }
+
+    /// A post to reply to for the composer's parent preview, put first in the feed (`-uiReplyParent <name>`):
+    /// `image` has no text and one picture, `link` is only a link to a page with a title.
+    static func replyParent(named name: String) -> [String: Any]? {
+        switch name {
+        case "image":
+            return postJSON(id: "0035Q5IMAGE00", content: "", indexedAt: 1_789_540_000_000, kind: "image", attachments: [fileURI])
+        case "link":
+            return postJSON(id: "0035Q5L1NK000", content: "youtube.com", indexedAt: 1_789_540_000_000, kind: "link")
+        default:
+            return nil
+        }
     }
 
     /// `kind: long` envelope with a heading, list, link and an inline image in slot 1 (slot 0 is the cover).
@@ -433,8 +449,10 @@ enum NexusFixtures {
     }
 
     /// Responds to the Nexus routes the read side uses; anything else is a 404.
-    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON()) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
-        { request in
+    /// `replyParent` (see `replyParent(named:)`) adds a post at the top of the feed.
+    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
+        return { request in
+            let timelinePosts = (replyParent.flatMap { Self.replyParent(named: $0) }.map { [$0] } ?? []) + Self.timelinePosts
             guard let url = request.url else { return .http(status: 404, body: Data()) }
             let path = url.path
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []

@@ -57,7 +57,7 @@ struct ComposerView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     if let parent = model.parent {
-                        ComposerParentPreview(post: parent, endpoints: endpoints)
+                        ComposerParentPreview(post: parent, endpoints: endpoints).equatable()
                     }
                     HStack(alignment: .top, spacing: Spacing.s3) {
                         AvatarView(url: authorAvatarURL, name: model.author?.name, size: avatarSize)

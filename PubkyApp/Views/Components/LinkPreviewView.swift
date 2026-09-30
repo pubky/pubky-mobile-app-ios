@@ -37,7 +37,16 @@ enum LinkPreviewContent: Equatable {
 /// the linked site never sees the reader; the card is a `Button` over the environment `openURL`, so
 /// the "Leave Pubky?" confirmation applies and a tap does not also open the post behind it.
 struct LinkPreviewView: View {
+    enum Style {
+        /// The feed's card: a 16:9 page image over the title and host.
+        case card
+        /// For a quoted post (the reply composer): a thumbnail beside the title and host, the linked image
+        /// capped at a small height. Same lookup and same "Leave Pubky?" tap; only the layout is smaller.
+        case compact
+    }
+
     let url: URL
+    var style: Style = .card
 
     @Environment(\.linkPreviews) private var previews
     @Environment(\.openURL) private var openURL
@@ -46,6 +55,8 @@ struct LinkPreviewView: View {
     @State private var imageFailed = false
 
     private static let shape = RoundedRectangle(cornerRadius: 8)
+    private static let thumbnailSide: CGFloat = 56
+    private static let compactImageHeight: CGFloat = 120
 
     var body: some View {
         content
@@ -72,11 +83,15 @@ struct LinkPreviewView: View {
         case nil:
             Self.shape
                 .fill(Color.baseSecondary)
-                .frame(height: 80)
+                .frame(height: style == .compact ? Self.thumbnailSide + Spacing.s4 : 80)
                 .overlay(ProgressView().tint(Color.baseMutedForeground))
                 .accessibilityLabel("Loading link preview")
         case .page(let title, let image)?:
-            pageCard(title: title, image: imageFailed ? nil : image)
+            if style == .compact {
+                compactPageCard(title: title, image: imageFailed ? nil : image)
+            } else {
+                pageCard(title: title, image: imageFailed ? nil : image)
+            }
         case .image(let source)?:
             if imageFailed { compactLink } else { imageCard(source) }
         case .compact?:
@@ -132,6 +147,54 @@ struct LinkPreviewView: View {
         .accessibilityIdentifier(AccessibilityID.linkPreview)
     }
 
+    /// The card for a quoted post: the page image as a square thumbnail, then title (two lines) and host.
+    private func compactPageCard(title: String?, image: URL?) -> some View {
+        Button {
+            Self.open(url, using: openURL)
+        } label: {
+            HStack(spacing: Spacing.s3) {
+                if let image {
+                    Color.baseBackground
+                        .frame(width: Self.thumbnailSide, height: Self.thumbnailSide)
+                        .overlay {
+                            AsyncImage(url: image) { phase in
+                                switch phase {
+                                case .success(let loaded): loaded.resizable().scaledToFill()
+                                case .failure: Color.clear.onAppear { imageFailed = true }
+                                default: ProgressView().tint(Color.baseMutedForeground)
+                                }
+                            }
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    if let title {
+                        Text(title)
+                            .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+                            .foregroundStyle(Color.baseForeground)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Text(PostContentParser.compactLabel(for: url))
+                        .font(PubkyFont.label)
+                        .foregroundStyle(Color.baseMutedForeground)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(Spacing.s2)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.baseSecondary, in: Self.shape)
+            .contentShape(Self.shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Link preview: \([title, PostContentParser.compactLabel(for: url)].compactMap { $0 }.joined(separator: ", "))")
+        .accessibilityHint("Opens the link")
+        .accessibilityAddTraits(.isLink)
+        .accessibilityIdentifier(AccessibilityID.linkPreview)
+    }
+
     private func imageCard(_ source: URL) -> some View {
         Button {
             Self.open(url, using: openURL)
@@ -143,7 +206,7 @@ struct LinkPreviewView: View {
                 default: ProgressView().tint(Color.baseMutedForeground).frame(maxWidth: .infinity).frame(height: 80)
                 }
             }
-            .frame(maxHeight: 360)
+            .frame(maxHeight: style == .compact ? Self.compactImageHeight : 360)
             .clipShape(Self.shape)
             .contentShape(Self.shape)
         }

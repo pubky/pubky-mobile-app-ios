@@ -51,7 +51,7 @@ private struct VisualGrid: View {
     }
 }
 
-private struct RemoteImage: View {
+struct RemoteImage: View {
     let url: URL
 
     var body: some View {
