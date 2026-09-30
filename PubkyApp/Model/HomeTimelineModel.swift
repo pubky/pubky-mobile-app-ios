@@ -75,8 +75,13 @@ final class HomeTimelineModel {
 
     /// Fetches the next page regardless of which row asked. Used when the caller hides some posts
     /// (muted authors) and the last *visible* row is not the last loaded one.
+    ///
+    /// The page is fetched by a task of the model's own. The caller is usually a row's `.task`, which SwiftUI
+    /// cancels whenever it re-creates the row, and a `List` does that to a row on screen when its height changes
+    /// (a link preview's cover or an image arriving). Tied to that task, the request would end as cancelled and,
+    /// the row still being on screen, nothing would ask again: paging stalled until the row reappeared.
     func loadMore() async {
-        await loadNextPage()
+        await Task { await self.loadNextPage() }.value
     }
 
     // MARK: Loading

@@ -130,7 +130,14 @@ final class UserListModel {
     }
 
     func loadMoreIfNeeded(currentItem: NexusUser) async {
-        guard !isLoadingMore, !reachedEnd, case .loaded = phase, currentItem.details.id == users.last?.details.id else { return }
+        guard currentItem.details.id == users.last?.details.id else { return }
+        // A task of the model's own, so the row's `.task` being cancelled cannot take the page with it
+        // (see `HomeTimelineModel.loadMore`).
+        await Task { await self.loadNextPage() }.value
+    }
+
+    private func loadNextPage() async {
+        guard !isLoadingMore, !reachedEnd, case .loaded = phase else { return }
         isLoadingMore = true
         defer { isLoadingMore = false }
         do {
@@ -139,7 +146,8 @@ final class UserListModel {
             users.append(contentsOf: more.filter { !known.contains($0.details.id) })
             if more.count < NexusPolicy.usersPerPage { reachedEnd = true }
         } catch {
-            reachedEnd = true
+            // Cancelled is not the end of the list; the next time the last row appears it asks again.
+            if error != .cancelled { reachedEnd = true }
         }
     }
 }

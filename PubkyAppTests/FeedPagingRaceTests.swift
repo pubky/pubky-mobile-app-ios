@@ -14,6 +14,11 @@ private func page(_ prefix: String, base: Int64) -> Data {
 
 private func ids(_ prefix: String) -> [String] { (0..<10).map { "\(author):\(prefix)\($0)" } }
 
+/// One page of users `<prefix>0…`, the size of a Nexus users page.
+private func userPage(_ prefix: String) -> Data {
+    NexusFixtures.data((0..<NexusPolicy.usersPerPage).map { NexusFixtures.userJSON(id: "\(prefix)\($0)", name: "\(prefix) \($0)") })
+}
+
 private func isOlderPageRequest(_ request: URLRequest) -> Bool {
     guard let url = request.url, url.path.hasSuffix("/v0/stream/posts") else { return false }
     let names = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.map(\.name) ?? []
@@ -111,26 +116,27 @@ struct FeedPagingRaceTests {
         #expect(!model.posts.contains { $0.details.id.hasPrefix("OLD") })
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCancelledPageLoadShowsNoErrorAndTheNextRowAsksAgain() async {
+    @Test(.timeLimit(.minutes(1))) func aRowThatGoesAwayLeavesThePageToLandWithoutASecondRequest() async {
         let http = pagedNexus()
         let model = makeModel(http)
         await model.onAppear()
 
-        // The row that starts the load scrolls away: its task, and the request with it, is cancelled.
+        // The row that starts the load scrolls away (or is re-created): its task is cancelled, the page is not.
         http.hold(matching: isOlderPageRequest)
         let paging = Task { await model.loadMore() }
         await http.waitUntilHeld(1)
         paging.cancel()
-        await paging.value
 
+        // The row asks again when it comes back, while the page is still out: no second request.
+        await model.loadMore()
+        #expect(http.requests.filter(isOlderPageRequest).count == 1)
+
+        http.releaseHeld()
+        await paging.value
         #expect(model.lastError == nil, "nothing failed: no \"Couldn't reach Pubky\" over a good list")
         #expect(!model.isLoadingMore)
         #expect(!model.reachedEnd)
-        #expect(model.posts.map(\.id) == ids("NEW"))
-
-        http.releaseHeld()
-        await model.loadMore()
-        #expect(model.posts.map(\.id) == ids("NEW") + ids("OLD"), "the next row's task pages normally")
+        #expect(model.posts.map(\.id) == ids("NEW") + ids("OLD"))
     }
 
     @Test func aRealNetworkFailureOfAPageStillShowsTheError() async {
@@ -173,5 +179,54 @@ struct NexusCancellationMappingTests {
             let client = NexusClient(http: ThrowingHTTPClient(error: URLError(code)))
             await #expect(throws: NexusError.network) { try await client.get([String].self, from: url) }
         }
+    }
+}
+
+/// Paging is asked for by a row's `.task`, which SwiftUI cancels when it re-creates the row (a `List` does that to
+/// a row on screen when its height changes, e.g. a link preview's cover arriving). The page must survive it:
+/// the row stays on screen and would never ask again (seen on device: the feed stopped after nine posts).
+@MainActor
+struct PagingSurvivesRowCancellationTests {
+    @Test(.timeLimit(.minutes(1))) func aTimelinePageLandsEvenWhenTheRowThatAskedIsCancelled() async {
+        let http = pagedNexus()
+        let model = makeModel(http)
+        await model.onAppear()
+
+        http.hold(matching: isOlderPageRequest)
+        let row = Task { await model.loadMore() }
+        await http.waitUntilHeld(1)
+        row.cancel()
+        http.releaseHeld()
+        await row.value
+
+        #expect(model.posts.map(\.id) == ids("NEW") + ids("OLD"), "the page was appended, not dropped as cancelled")
+        #expect(!model.isLoadingMore)
+        #expect(model.lastError == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aUserListPageLandsEvenWhenTheRowThatAskedIsCancelled() async throws {
+        let isOlderUsers: @Sendable (URLRequest) -> Bool = { request in
+            guard let url = request.url, url.path.hasSuffix("/v0/stream/users") else { return false }
+            return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "skip" } == true
+        }
+        let http = FakeHTTPClient { request in
+            guard let url = request.url, url.path.hasSuffix("/v0/stream/users") else { return NexusFixtures.responder()(request) }
+            return .http(status: 200, body: isOlderUsers(request) ? userPage("older") : userPage("first"))
+        }
+        let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let model = UserListModel(repository: repository, source: .followers, pubky: author, viewer: author)
+        await model.onAppear()
+        let last = try #require(model.users.last)
+
+        http.hold(matching: isOlderUsers)
+        let row = Task { await model.loadMoreIfNeeded(currentItem: last) }
+        await http.waitUntilHeld(1)
+        row.cancel()
+        http.releaseHeld()
+        await row.value
+
+        #expect(model.users.count == 2 * NexusPolicy.usersPerPage, "the page was appended")
+        #expect(!model.reachedEnd, "a cancelled request is not the end of the list")
+        #expect(!model.isLoadingMore)
     }
 }
