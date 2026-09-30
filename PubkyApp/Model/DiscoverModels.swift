@@ -359,6 +359,8 @@ final class NotificationsModel {
     private(set) var phase: LoadPhase = .idle
     private(set) var isLoadingMore = false
     private(set) var reachedEnd = false
+    /// Set when a page failed; paging stays possible, and the next row that asks (or the retry row) tries again.
+    private(set) var pagingError: NexusError?
     private(set) var actors: [String: NexusUserDetails] = [:]
     private(set) var lastSeen: NexusTimestamp
     /// The "last seen" mark when the list was opened this session, so rows that were new when the
@@ -421,6 +423,7 @@ final class NotificationsModel {
         }
         do {
             items = try await repository.fetchNotifications(pubky)
+            pagingError = nil
             reachedEnd = items.count < NexusPolicy.notificationsPerPage
             phase = .loaded
             await loadActors()
@@ -453,30 +456,37 @@ final class NotificationsModel {
 
     /// The next page, whichever row asked. Under a type filter a page can add nothing that is shown, and
     /// then no row on screen would ask again, so it keeps going until a row the filter shows lands, the
-    /// stream ends or the caller is cancelled (its row scrolled away). Pages are fetched by a task of the
-    /// model's own: a lazy row's task is cancelled when the row leaves the screen, and that must neither
-    /// drop the page nor be mistaken for the end.
+    /// stream ends or the caller is cancelled (its row scrolled away). It also stops when a page fails or brings
+    /// nothing it does not have (the cursor would not move, so asking again would get the same page). Pages are
+    /// fetched by a task of the model's own: a lazy row's task is cancelled when the row leaves the screen, and
+    /// that must neither drop the page nor be mistaken for the end.
     func loadMore() async {
         let shown = visible.count
         repeat {
             guard !isLoadingMore, !reachedEnd, case .loaded = phase, let oldest = items.last?.timestamp else { return }
             isLoadingMore = true
-            await Task { await self.fetchPage(before: oldest) }.value
+            pagingError = nil
+            let grew = await Task { await self.fetchPage(before: oldest) }.value
+            guard grew else { return }
         } while typeFilter != nil && visible.count == shown && !reachedEnd && !Task.isCancelled
     }
 
-    private func fetchPage(before oldest: NexusTimestamp) async {
+    /// Whether the list grew.
+    private func fetchPage(before oldest: NexusTimestamp) async -> Bool {
         defer { isLoadingMore = false }
         do {
             let more = try await repository.fetchNotifications(pubky, before: oldest)
             let known = Set(items.map(\.id))
             let fresh = more.filter { !known.contains($0.id) }
             items.append(contentsOf: fresh)
-            // A page with nothing new cannot move the cursor: end, rather than ask for it again.
-            if fresh.isEmpty || more.count < NexusPolicy.notificationsPerPage { reachedEnd = true }
+            // Only a short page is the end: a full one that repeats what is listed is not (it just adds nothing).
+            if more.count < NexusPolicy.notificationsPerPage { reachedEnd = true }
             await loadActors()
+            return !fresh.isEmpty
         } catch {
-            reachedEnd = true
+            // A dropped request is not the end of the stream, and a cancelled one is not worth showing.
+            if error != .cancelled { pagingError = error }
+            return false
         }
     }
 

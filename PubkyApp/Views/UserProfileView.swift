@@ -505,6 +505,10 @@ struct UserListView: View {
                             HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }
                                 .listRowBackground(Color.clear)
                                 .listRowSeparator(.hidden)
+                        } else if model.pagingError != nil {
+                            PagingRetryRow { Task { await model.loadMore() } }
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
                         }
                     }
                     .listStyle(.plain)
@@ -515,6 +519,25 @@ struct UserListView: View {
         }
         .task { await model.onAppear() }
         .accessibilityIdentifier(AccessibilityID.profileUserList)
+    }
+}
+
+/// The row at the end of a list whose next page failed to load. The list is not over: tapping asks again (so does
+/// the last row coming back on screen).
+struct PagingRetryRow: View {
+    let retry: () -> Void
+
+    var body: some View {
+        VStack(spacing: Spacing.s2) {
+            Text("Couldn't load more.")
+                .font(PubkyFont.caption)
+                .foregroundStyle(Color.baseMutedForeground)
+            Button("Try again", action: retry)
+                .buttonStyle(.pubky(.outline, size: .small, fullWidth: false))
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, Spacing.s3)
     }
 }
 

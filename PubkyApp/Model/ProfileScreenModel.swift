@@ -84,6 +84,10 @@ final class UserListModel {
     private(set) var phase: LoadPhase = .idle
     private(set) var isLoadingMore = false
     private(set) var reachedEnd = false
+    /// Set when a page failed; the list stays pageable, and the next row that asks (or the retry row) tries again.
+    private(set) var pagingError: NexusError?
+    /// How many users Nexus has returned so far, repeats included: the `skip` of the next page.
+    private var consumed = 0
 
     private let repository: NexusRepository
     private let source: UserStreamSource
@@ -109,11 +113,14 @@ final class UserListModel {
             switch await repository.cachedUsers(source, of: pubky, viewer: viewer) {
             case .fresh(let cached):
                 users = cached
+                consumed = cached.count
+                pagingError = nil
                 phase = .loaded
                 reachedEnd = cached.count < NexusPolicy.usersPerPage
                 return
             case .stale(let cached):
                 users = cached
+                consumed = cached.count
                 phase = .loaded
             case .miss:
                 phase = .loading
@@ -122,6 +129,8 @@ final class UserListModel {
         do {
             let page = try await repository.fetchUsers(source, of: pubky, viewer: viewer)
             users = page
+            consumed = page.count
+            pagingError = nil
             reachedEnd = page.count < NexusPolicy.usersPerPage
             phase = .loaded
         } catch {
@@ -131,23 +140,31 @@ final class UserListModel {
 
     func loadMoreIfNeeded(currentItem: NexusUser) async {
         guard currentItem.details.id == users.last?.details.id else { return }
-        // A task of the model's own, so the row's `.task` being cancelled cannot take the page with it
-        // (see `HomeTimelineModel.loadMore`).
+        await loadMore()
+    }
+
+    /// The next page. A task of the model's own, so the row's `.task` being cancelled cannot take the page with it
+    /// (see `HomeTimelineModel.loadMore`).
+    func loadMore() async {
         await Task { await self.loadNextPage() }.value
     }
 
     private func loadNextPage() async {
         guard !isLoadingMore, !reachedEnd, case .loaded = phase else { return }
         isLoadingMore = true
+        pagingError = nil
         defer { isLoadingMore = false }
         do {
-            let more = try await repository.fetchMoreUsers(source, of: pubky, viewer: viewer, skip: users.count)
+            let more = try await repository.fetchMoreUsers(source, of: pubky, viewer: viewer, skip: consumed)
             let known = Set(users.map(\.details.id))
             users.append(contentsOf: more.filter { !known.contains($0.details.id) })
+            consumed += more.count
+            // Only a short page is the end: a full one that repeats what is listed is not.
             if more.count < NexusPolicy.usersPerPage { reachedEnd = true }
         } catch {
-            // Cancelled is not the end of the list; the next time the last row appears it asks again.
-            if error != .cancelled { reachedEnd = true }
+            // Neither a dropped request nor a cancelled one is the end of the list: the next row that asks, or the
+            // retry row, tries again. A cancelled one is not worth showing.
+            if error != .cancelled { pagingError = error }
         }
     }
 }

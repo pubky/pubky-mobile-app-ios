@@ -230,3 +230,208 @@ struct PagingSurvivesRowCancellationTests {
         #expect(!model.isLoadingMore)
     }
 }
+
+private func notificationsPage(_ indices: Range<Int>) -> Data {
+    NexusFixtures.data(indices.map { ["timestamp": 1_789_600_000_000 - Int64($0) * 1_000, "body": ["type": "follow", "followed_by": author]] as [String: Any] })
+}
+
+/// Only a short page from Nexus is the end of a list. A dropped request is not, and neither is a full page that
+/// repeats what is already shown (engagement ranking shifts between requests); the next row that asks tries again,
+/// and nothing asks in a loop.
+@MainActor
+struct PagingErrorTests {
+    private let perPage = NexusPolicy.postsPerPage
+
+    /// Older pages of a timeline: `answer` decides per request (1 is the first).
+    private func nexus(first: Data = page("NEW", base: 3_000_000), older answer: @escaping @Sendable (Int, URLRequest) -> FakeHTTPClient.Response) -> FakeHTTPClient {
+        let olderRequests = OSAllocatedUnfairLock(initialState: 0)
+        return FakeHTTPClient { request in
+            guard let url = request.url, url.path.hasSuffix("/v0/stream/posts") else { return NexusFixtures.responder()(request) }
+            guard isOlderPageRequest(request) else { return .http(status: 200, body: first) }
+            let count = olderRequests.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            return answer(count, request)
+        }
+    }
+
+    private func query(_ request: URLRequest, _ name: String) -> String? {
+        request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?.queryItems?.first { $0.name == name }?.value
+    }
+
+    // MARK: Post lists
+
+    @Test(.timeLimit(.minutes(1))) func aFailedPageDoesNotEndPagingAndTheNextAskRetries() async {
+        let http = nexus { count, _ in count == 1 ? .failure : .http(status: 200, body: page("OLD", base: 1_000_000)) }
+        let model = makeModel(http)
+        await model.onAppear()
+
+        await model.loadMore()
+        #expect(model.lastError == .network)
+        #expect(!model.reachedEnd, "a transient failure is not the end of the list")
+        #expect(model.posts.map(\.id) == ids("NEW"))
+
+        await model.loadMore()
+        #expect(model.posts.map(\.id) == ids("NEW") + ids("OLD"))
+        #expect(model.lastError == nil)
+        #expect(http.requests.filter(isOlderPageRequest).count == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFullPageOfRepeatsDoesNotEndPagingAndIsNotAskedForInALoop() async {
+        let http = nexus { _, _ in .http(status: 200, body: page("NEW", base: 3_000_000)) }
+        let model = makeModel(http)
+        await model.onAppear()
+
+        await model.loadMore()
+        #expect(model.posts.map(\.id) == ids("NEW"), "nothing new to add")
+        #expect(!model.reachedEnd, "a full page is not the end, repeats or not")
+        #expect(!model.isLoadingMore)
+        #expect(http.requests.filter(isOlderPageRequest).count == 1, "one request per ask, never a loop")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aShortPageIsTheEnd() async {
+        let http = nexus { _, _ in .http(status: 200, body: NexusFixtures.data((0..<3).map { NexusFixtures.postJSON(id: "LAST\($0)", author: author, content: "last", indexedAt: 500 - Int64($0)) })) }
+        let model = makeModel(http)
+        await model.onAppear()
+        await model.loadMore()
+        #expect(model.posts.count == perPage + 3)
+        #expect(model.reachedEnd)
+        await model.loadMore()
+        #expect(http.requests.filter(isOlderPageRequest).count == 1, "the end is final")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anOffsetFeedAdvancesByWhatNexusReturnedNotByWhatItKept() async {
+        // Popularity pages by offset. The second page repeats four posts of the first (the ranking shifted): six are new.
+        let shifted = NexusFixtures.data((6..<16).map { index in
+            NexusFixtures.postJSON(id: index < 10 ? "NEW\(index)" : "MORE\(index)", author: author, content: "p \(index)", indexedAt: 3_000_000 - Int64(index))
+        })
+        let http = nexus { count, _ in count == 1 ? .http(status: 200, body: shifted) : .http(status: 200, body: page("OLD", base: 1_000_000)) }
+        let model = makeModel(http, filter: FeedFilter(reach: .all, sort: .popularity))
+        await model.onAppear()
+
+        await model.loadMore()
+        #expect(model.posts.count == perPage + 6, "the repeats are not listed twice")
+        #expect(!model.reachedEnd)
+        await model.loadMore()
+        let skips = http.requests.filter(isOlderPageRequest).compactMap { query($0, "skip") }
+        #expect(skips == ["10", "20"], "the second ask skips the 20 Nexus has returned, not the 16 shown")
+    }
+
+    // MARK: User lists
+
+    private func usersNexus(older answer: @escaping @Sendable (Int) -> FakeHTTPClient.Response) -> FakeHTTPClient {
+        let olderRequests = OSAllocatedUnfairLock(initialState: 0)
+        return FakeHTTPClient { request in
+            guard let url = request.url, url.path.hasSuffix("/v0/stream/users") else { return NexusFixtures.responder()(request) }
+            guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "skip" }) == true else {
+                return .http(status: 200, body: userPage("first"))
+            }
+            let count = olderRequests.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            return answer(count)
+        }
+    }
+
+    private func userList(_ http: FakeHTTPClient) -> UserListModel {
+        let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        return UserListModel(repository: repository, source: .followers, pubky: author, viewer: author)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFailedUserPageDoesNotEndPagingAndTheRetryWorks() async {
+        let http = usersNexus { count in count == 1 ? .failure : .http(status: 200, body: userPage("older")) }
+        let model = userList(http)
+        await model.onAppear()
+        await model.loadMore()
+        #expect(model.pagingError == .network)
+        #expect(!model.reachedEnd)
+        #expect(model.users.count == NexusPolicy.usersPerPage)
+        #expect(!model.isLoadingMore)
+
+        await model.loadMore()
+        #expect(model.pagingError == nil)
+        #expect(model.users.count == 2 * NexusPolicy.usersPerPage)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aUserPageThatRepeatsSomeUsersAdvancesTheOffsetByWhatNexusReturned() async {
+        // The second page repeats the last four of the first.
+        let second = NexusFixtures.data((6..<16).map { NexusFixtures.userJSON(id: $0 < 10 ? "first\($0)" : "second\($0)", name: "u\($0)") })
+        let http = usersNexus { count in count == 1 ? .http(status: 200, body: second) : .http(status: 200, body: userPage("third")) }
+        let model = userList(http)
+        await model.onAppear()
+        await model.loadMore()
+        #expect(model.users.count == NexusPolicy.usersPerPage + 6)
+        #expect(!model.reachedEnd, "a full page that repeats is not the end")
+        await model.loadMore()
+        let skips = http.requests.compactMap { query($0, "skip") }
+        #expect(skips == ["10", "20"])
+    }
+
+    // MARK: Notifications
+
+    private func notificationsModel(_ http: FakeHTTPClient) -> NotificationsModel {
+        let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        return NotificationsModel(repository: repository, pubky: SDKFixtures.pubky, defaults: nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFailedNotificationsPageDoesNotEndPagingAndTheRetryWorks() async {
+        let per = NexusPolicy.notificationsPerPage
+        let olderRequests = OSAllocatedUnfairLock(initialState: 0)
+        let http = FakeHTTPClient { request in
+            guard request.url?.path.hasSuffix("/notifications") == true else { return NexusFixtures.responder()(request) }
+            guard request.url?.query?.contains("end=") == true else { return .http(status: 200, body: notificationsPage(0..<per)) }
+            let count = olderRequests.withLock { value -> Int in
+                value += 1
+                return value
+            }
+            return count == 1 ? .failure : .http(status: 200, body: notificationsPage(per..<(2 * per)))
+        }
+        let model = notificationsModel(http)
+        await model.onAppear()
+        await model.loadMore()
+        #expect(model.pagingError == .network)
+        #expect(!model.reachedEnd, "a dropped request is not the end of the stream")
+        #expect(model.items.count == per)
+
+        await model.loadMore()
+        #expect(model.pagingError == nil)
+        #expect(model.items.count == 2 * per)
+    }
+
+    /// Under a type filter `loadMore` keeps asking until a row it shows lands; a page that brings nothing new would
+    /// be asked for again and again (the cursor cannot move).
+    @Test(.timeLimit(.minutes(1))) func aFilteredListDoesNotLoopOnAFullPageOfRepeats() async {
+        let per = NexusPolicy.notificationsPerPage
+        let http = FakeHTTPClient { request in
+            guard request.url?.path.hasSuffix("/notifications") == true else { return NexusFixtures.responder()(request) }
+            return .http(status: 200, body: notificationsPage(0..<per))
+        }
+        let model = notificationsModel(http)
+        await model.onAppear()
+        model.typeFilter = "repost"
+        #expect(model.visible.isEmpty)
+
+        await model.fillVisibleRows()
+        #expect(model.items.count == per, "nothing new")
+        #expect(!model.reachedEnd, "a full page is not the end")
+        #expect(http.requests.filter { $0.url?.path.hasSuffix("/notifications") == true }.count == 2, "the first page and one more, not a loop")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFilteredListStopsWhenAPageFails() async {
+        let per = NexusPolicy.notificationsPerPage
+        let http = FakeHTTPClient { request in
+            guard request.url?.path.hasSuffix("/notifications") == true else { return NexusFixtures.responder()(request) }
+            return request.url?.query?.contains("end=") == true ? .failure : .http(status: 200, body: notificationsPage(0..<per))
+        }
+        let model = notificationsModel(http)
+        await model.onAppear()
+        model.typeFilter = "repost"
+
+        await model.fillVisibleRows()
+        #expect(model.pagingError == .network)
+        #expect(!model.reachedEnd)
+        #expect(http.requests.filter { $0.url?.path.hasSuffix("/notifications") == true }.count == 2, "one failed ask, no loop")
+    }
+}

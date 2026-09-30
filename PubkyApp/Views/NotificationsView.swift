@@ -121,6 +121,8 @@ struct NotificationsView: View {
                             }
                             if model.isLoadingMore {
                                 ProgressView().tint(Color.baseBrand).frame(maxWidth: .infinity)
+                            } else if model.pagingError != nil {
+                                PagingRetryRow { Task { await model.loadMore() } }
                             }
                         }
                         .padding(Spacing.s6)
