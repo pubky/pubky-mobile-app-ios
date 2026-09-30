@@ -82,13 +82,11 @@ struct MainView: View {
         }
         // Content scrolls under the floating bar, with room reserved so the last item clears it.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear.frame(height: BottomBar.height)
+            BottomBarInset(keyboard: keyboard)
         }
         .overlay(alignment: .bottom) {
             BottomBarHost(profile: profile, endpoints: nexus.endpoints, router: router, notifications: notifications, keyboard: keyboard)
         }
-        // The keyboard shows up as a bottom safe-area inset far taller than the home indicator.
-        .background { KeyboardProbe(keyboard: keyboard) }
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
         .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, localPosts: localPosts, viewer: pubky, profile: profile, router: router, notices: notices))
@@ -175,15 +173,14 @@ private struct BottomBarHost: View {
     }
 }
 
-/// Feeds `KeyboardState` from the bottom safe-area inset, which the keyboard raises far above the home indicator.
-private struct KeyboardProbe: View {
+/// The room reserved above the floating bar so the last item clears it. With the keyboard up the bar is gone and
+/// the keyboard is the bottom edge, so nothing is reserved: a field being edited sits right above the keyboard
+/// instead of a bar's height above it.
+private struct BottomBarInset: View {
     let keyboard: KeyboardState
 
     var body: some View {
-        GeometryReader { proxy in
-            Color.clear
-                .onChange(of: proxy.safeAreaInsets.bottom, initial: true) { _, inset in keyboard.update(bottomInset: inset) }
-        }
+        Color.clear.frame(height: keyboard.isVisible ? 0 : BottomBar.height)
     }
 }
 
