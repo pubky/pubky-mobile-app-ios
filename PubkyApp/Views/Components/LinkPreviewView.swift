@@ -110,7 +110,7 @@ struct LinkPreviewView: View {
                     Color.baseSecondary
                         .aspectRatio(16 / 9, contentMode: .fit)
                         .overlay {
-                            AsyncImage(url: image) { phase in
+                            CachedAsyncImage(url: image) { phase in
                                 switch phase {
                                 case .success(let loaded): loaded.resizable().scaledToFill()
                                 case .failure: Color.clear.onAppear { imageFailed = true }
@@ -157,7 +157,7 @@ struct LinkPreviewView: View {
                     Color.baseBackground
                         .frame(width: Self.thumbnailSide, height: Self.thumbnailSide)
                         .overlay {
-                            AsyncImage(url: image) { phase in
+                            CachedAsyncImage(url: image, points: Self.thumbnailSide) { phase in
                                 switch phase {
                                 case .success(let loaded): loaded.resizable().scaledToFill()
                                 case .failure: Color.clear.onAppear { imageFailed = true }
@@ -199,7 +199,7 @@ struct LinkPreviewView: View {
         Button {
             Self.open(url, using: openURL)
         } label: {
-            AsyncImage(url: source) { phase in
+            CachedAsyncImage(url: source) { phase in
                 switch phase {
                 case .success(let image): image.resizable().scaledToFit().frame(maxWidth: .infinity)
                 case .failure: Color.clear.frame(height: 1).onAppear { imageFailed = true }

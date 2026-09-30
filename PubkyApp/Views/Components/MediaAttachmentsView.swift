@@ -41,7 +41,7 @@ private struct VisualGrid: View {
                         if file.isVideo {
                             VideoAttachment(url: endpoints.fileURL(relativePath: file.urls.main))
                         } else {
-                            RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain))
+                            RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain), points: files.count == 1 ? 320 : 180)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -53,9 +53,11 @@ private struct VisualGrid: View {
 
 struct RemoteImage: View {
     let url: URL
+    /// The longest side the picture is drawn at, in points (see `CachedAsyncImage`).
+    var points: CGFloat = 320
 
     var body: some View {
-        AsyncImage(url: url) { phase in
+        CachedAsyncImage(url: url, points: points) { phase in
             switch phase {
             case .success(let image):
                 image.resizable().scaledToFill()

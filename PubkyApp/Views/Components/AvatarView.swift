@@ -9,7 +9,7 @@ struct AvatarView: View {
     var body: some View {
         Group {
             if let url {
-                AsyncImage(url: url) { phase in
+                CachedAsyncImage(url: url, points: size) { phase in
                     switch phase {
                     case .success(let image):
                         image.resizable().scaledToFill()

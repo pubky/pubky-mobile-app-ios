@@ -97,7 +97,7 @@ struct CollectionCardView: View {
         if let url = collection.coverURL(endpoints: endpoints) {
             ZStack {
                 Color.baseCard
-                AsyncImage(url: url) { phase in
+                CachedAsyncImage(url: url) { phase in
                     if case .success(let image) = phase { image.resizable().scaledToFill() } else { Color.clear }
                 }
                 LinearGradient(colors: [Color.baseCard.opacity(0.9), Color.baseCard.opacity(0.5)], startPoint: .leading, endPoint: .trailing)

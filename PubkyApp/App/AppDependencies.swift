@@ -12,6 +12,8 @@ struct AppDependencies {
     /// Homeserver writes for the signed-in pubky (session read from the store at write time).
     let writes: (String) -> SocialWriteService
     let preferencesSync: (String) -> PreferencesSyncService
+    /// Avatars, media and link-preview images: decoded images in memory over a sized `URLCache`.
+    var imageLoader: ImageLoader = .shared
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
@@ -41,7 +43,8 @@ struct AppDependencies {
             preferences: UserDefaultsPreferencesStore(),
             feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
             writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
-            preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) }
+            preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) },
+            imageLoader: .shared
         )
     }
 

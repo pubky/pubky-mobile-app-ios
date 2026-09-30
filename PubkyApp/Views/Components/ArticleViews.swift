@@ -31,7 +31,7 @@ struct ArticleCardView: View {
                 Color.baseSecondary
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay {
-                        AsyncImage(url: cover) { phase in
+                        CachedAsyncImage(url: cover) { phase in
                             switch phase {
                             case .success(let image): image.resizable().scaledToFill()
                             case .empty: ProgressView().tint(Color.baseMutedForeground)
@@ -70,7 +70,7 @@ struct ArticleDetailView: View {
                 Color.baseSecondary
                     .aspectRatio(16 / 9, contentMode: .fit)
                     .overlay {
-                        AsyncImage(url: cover) { phase in
+                        CachedAsyncImage(url: cover) { phase in
                             switch phase {
                             case .success(let image): image.resizable().scaledToFill()
                             case .empty: ProgressView().tint(Color.baseMutedForeground)

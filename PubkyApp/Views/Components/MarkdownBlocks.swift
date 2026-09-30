@@ -170,7 +170,7 @@ struct MarkdownBlocksView: View {
                 Color.baseSecondary
                     .aspectRatio(16 / 10, contentMode: .fit)
                     .overlay {
-                        AsyncImage(url: url) { phase in
+                        CachedAsyncImage(url: url) { phase in
                             switch phase {
                             case .success(let image): image.resizable().scaledToFill()
                             case .empty: ProgressView().tint(Color.baseMutedForeground)
