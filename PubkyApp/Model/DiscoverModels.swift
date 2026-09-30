@@ -166,17 +166,29 @@ final class SearchModel {
     /// Prefix matches while typing in tag mode, offered as chips to add.
     private(set) var tagSuggestions: [String] = []
 
+    /// How long typing pauses before a search starts.
+    static let debounce: Duration = .milliseconds(300)
+
     private let repository: NexusRepository
     private let viewer: String
     private let defaults: UserDefaults?
-    private var searchTask: Task<Void, Never>?
+    private let debounce: Duration
+    private let sleep: DebounceSleep
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    /// Bumped by every `search`, so only the newest one may publish its results and clear `isSearching`.
+    @ObservationIgnored private var searchGeneration = 0
+    /// The text a search was started for, until typing supersedes it. `queryChanged` ignores a change to exactly
+    /// this text: it is the one `submit` or `recall` just searched for, not another keystroke.
+    @ObservationIgnored private var searchedText: String?
 
     private var recentKey: String { "recentSearches.\(viewer)" }
 
-    init(repository: NexusRepository, viewer: String, defaults: UserDefaults? = .standard) {
+    init(repository: NexusRepository, viewer: String, defaults: UserDefaults? = .standard, debounce: Duration = SearchModel.debounce, sleep: @escaping DebounceSleep = systemSleep) {
         self.repository = repository
         self.viewer = viewer
         self.defaults = defaults
+        self.debounce = debounce
+        self.sleep = sleep
         self.recent = defaults?.stringArray(forKey: "recentSearches.\(viewer)") ?? []
     }
 
@@ -191,16 +203,26 @@ final class SearchModel {
         hotTags = (try? await repository.fetchDiscovery(viewer: viewer).hotTags) ?? []
     }
 
-    /// Debounced search as the user types; empty text clears the results.
+    /// Debounced search as the user types; empty text clears the results. Setting `query` from code (`recall`)
+    /// reaches here too, once the field reports the change: a search for exactly that text has already started
+    /// then, and neither cancelling it nor scheduling the same one again helps.
     func queryChanged() {
-        searchTask?.cancel()
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty, text == searchedText { return }
+        searchTask?.cancel()
+        searchedText = nil
         guard !text.isEmpty else { results = nil; tagSuggestions = []; isSearching = false; error = nil; return }
-        searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(300))
+        searchTask = Task { [debounce, sleep] in
+            try? await sleep(debounce)
             guard !Task.isCancelled else { return }
             if isTagMode { await suggestTags(text) } else { await search(text) }
         }
+    }
+
+    /// Returns once the search that typing scheduled has finished. For tests, which must not guess how long the
+    /// debounce and the requests take.
+    func awaitIdle() async {
+        await searchTask?.value
     }
 
     /// Return: in tag mode a `#word` (or any word) becomes a chip; otherwise a full-text search.
@@ -217,21 +239,30 @@ final class SearchModel {
     }
 
     func search(_ text: String) async {
+        searchGeneration += 1
+        let generation = searchGeneration
+        searchedText = text
         isSearching = true
         error = nil
-        defer { isSearching = false }
+        // A search that was replaced must not clear the flag of the one that replaced it.
+        defer { if generation == searchGeneration { isSearching = false } }
         let prefix = text.hasPrefix("#") ? String(text.dropFirst()) : text
         async let tags = repository.searchTags(prefix: prefix.lowercased())
         async let people = repository.searchUsers(prefix: prefix, viewer: viewer)
         async let posts = repository.searchPosts(query: text, viewer: viewer)
         var next = Results(query: text)
         var failures = 0
-        do { next.tags = try await tags } catch { failures += 1 }
-        do { next.people = try await people } catch { failures += 1 }
-        do { next.posts = try await posts } catch { failures += 1 }
-        guard query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
+        // A lookup cancelled because this search was replaced is not a failure: the replacement answers.
+        do { next.tags = try await tags } catch { failures += Self.isCancellation(error) ? 0 : 1 }
+        do { next.people = try await people } catch { failures += Self.isCancellation(error) ? 0 : 1 }
+        do { next.posts = try await posts } catch { failures += Self.isCancellation(error) ? 0 : 1 }
+        guard generation == searchGeneration, !Task.isCancelled, query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
         results = next
         if failures == 3 { self.error = .network }
+    }
+
+    private static func isCancellation(_ error: any Error) -> Bool {
+        error is CancellationError || (error as? NexusError) == .cancelled
     }
 
     // MARK: Tag mode
@@ -239,7 +270,7 @@ final class SearchModel {
     private func suggestTags(_ text: String) async {
         let prefix = (text.hasPrefix("#") ? String(text.dropFirst()) : text).lowercased()
         let found = (try? await repository.searchTags(prefix: prefix)) ?? []
-        guard query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
+        guard !Task.isCancelled, query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
         tagSuggestions = found.filter { !selectedTags.contains($0) }
     }
 
@@ -249,6 +280,7 @@ final class SearchModel {
         guard !label.isEmpty else { return }
         query = ""
         results = nil
+        searchedText = nil
         tagSuggestions = []
         guard !selectedTags.contains(label) else { return }
         selectedTags.append(label)

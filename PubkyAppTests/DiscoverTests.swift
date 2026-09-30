@@ -203,3 +203,103 @@ struct HotAndSearchModelTests {
         #expect(!model.isTagMode && model.tagPosts == nil, "removing the last chip leaves tag mode")
     }
 }
+
+private func isPostSearch(_ request: URLRequest) -> Bool { request.url?.path.hasSuffix("/v0/search/posts/by_content") == true }
+private func isAnySearch(_ request: URLRequest) -> Bool { request.url?.path.contains("/v0/search/") == true }
+
+@MainActor
+struct SearchModelTests {
+    private func makeModel(_ http: FakeHTTPClient, sleep: @escaping DebounceSleep) -> SearchModel {
+        SearchModel(repository: makeRepository(http), viewer: SDKFixtures.pubky, defaults: nil, sleep: sleep)
+    }
+
+    /// `SearchView` calls `queryChanged()` whenever `query` changes, `recall` setting it from code included.
+    @Test(.timeLimit(.minutes(1))) func recallingARecentSearchSearchesOnce() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let model = makeModel(http) { _ in }
+        await model.recall("bit")
+        #expect(model.results?.query == "bit")
+
+        model.queryChanged()
+        await model.awaitIdle()
+        #expect(http.requests.filter(isPostSearch).count == 1, "the field's report of the change schedules nothing")
+        #expect(!model.isSearching)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theFieldReportingARecalledQueryLeavesTheSearchInFlightAlone() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let model = makeModel(http) { _ in }
+        http.hold(matching: isPostSearch)
+        let recalling = Task { await model.recall("bit") }
+        await http.waitUntilHeld(1)
+        #expect(model.isSearching)
+
+        model.queryChanged()
+        #expect(model.isSearching, "not cancelled, not restarted")
+        http.releaseHeld()
+        await recalling.value
+        await model.awaitIdle()
+        #expect(model.results?.posts.map(\.details.id) == ["0035Q4D3H1SF0"])
+        #expect(model.error == nil)
+        #expect(http.requests.filter(isPostSearch).count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func typingStillSearchesAfterTheDebounceAndCoalescesKeystrokes() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let sleeper = ManualSleeper()
+        let model = makeModel(http, sleep: sleeper.sleep)
+        for text in ["b", "bi", "bit"] {
+            model.query = text
+            model.queryChanged()
+        }
+        await sleeper.waitUntilRequested(3)
+        #expect(sleeper.requested == Array(repeating: SearchModel.debounce, count: 3))
+        #expect(sleeper.waiting == 1, "the earlier keystrokes' waits were cancelled")
+        #expect(http.requests.filter(isAnySearch).isEmpty, "nothing is searched inside the debounce window")
+
+        sleeper.fire()
+        await model.awaitIdle()
+        #expect(http.requests.filter(isPostSearch).count == 1, "one search, for the last text")
+        #expect(model.results?.query == "bit")
+
+        // Typing on and deleting back to the searched text searches again: the keystroke in between superseded it.
+        model.query = "bitc"
+        model.queryChanged()
+        model.query = "bit"
+        model.queryChanged()
+        await sleeper.waitUntilRequested(5)
+        sleeper.fire()
+        await model.awaitIdle()
+        #expect(http.requests.filter(isPostSearch).count == 2)
+    }
+
+    /// Typing while a lookup is out cancels it; `NexusError.cancelled` is not a failure to report.
+    @Test(.timeLimit(.minutes(1))) func aSearchThatIsReplacedIsNotANetworkError() async {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let model = makeModel(http) { _ in }
+        http.hold(matching: isAnySearch)
+        model.query = "bit"
+        model.queryChanged()
+        await http.waitUntilHeld(1)
+
+        // Return replaces the search that typing started, for the same text.
+        let submitting = Task { await model.submit() }
+        await http.waitUntilHeld(3)
+        http.releaseHeld()
+        await submitting.value
+        await model.awaitIdle()
+
+        #expect(model.error == nil, "the replaced search's cancelled lookups are not a failure")
+        #expect(model.results?.query == "bit")
+        #expect(model.results?.posts.map(\.details.id) == ["0035Q4D3H1SF0"])
+        #expect(!model.isSearching)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSearchThatFailsForRealStillShowsTheError() async {
+        let model = makeModel(FakeHTTPClient { _ in .failure }) { _ in }
+        model.query = "bit"
+        await model.submit()
+        #expect(model.error == .network)
+        #expect(!model.isSearching)
+    }
+}
