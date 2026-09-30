@@ -132,7 +132,8 @@ final class SignInJourneyUITests: XCTestCase {
         let app = launch("restored")
         XCTAssertTrue(text(app, containing: "Hello from the fixture feed").waitForExistence(timeout: 15))
         // The reply pill opens the reply composer now; the card itself opens the thread.
-        text(app, containing: "Hello from the fixture feed").tap()
+        // The first words: the middle of this two-line text can land on the mention link.
+        text(app, containing: "Hello from the fixture feed").coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
         XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["First reply."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Second reply."].exists)
