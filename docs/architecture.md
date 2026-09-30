@@ -256,9 +256,10 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
 
 A post card is a `Button` (`CardOpenButton`) laid behind its content, so VoiceOver, Switch Control and Full Keyboard
 Access see "button" semantics and an activation that opens the post; the author, links, hashtags, tag chips, pills and
-the menu are siblings above it, never nested inside it. A tap gesture on the whole card (`opensAsCard`) backs it up for
-touches on selectable text, which would otherwise never reach the button behind. The same applies to collection cards
-and to the repost preview (which opens the original).
+the menu are siblings above it, never nested inside it. A tap gesture on the card's content (`tapOpens`) backs it up for
+touches on selectable text, which would otherwise never reach the button behind; it stops short of the tag editor and the
+pills, so a control that changes the view under the finger (the tag editor's "+") cannot also open the post. The same
+applies to collection cards and to the repost preview (which opens the original).
 
 ## Later upgrade path
 
