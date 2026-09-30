@@ -137,16 +137,13 @@ struct PostCardView: View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
             TagsEditor(uri: SocialWriteService.postURI(author: post.details.author, id: post.details.id), nexusTags: post.post.tags)
             // One trailing row as designed while the pills fit; at large text sizes they wrap onto a second row
-            // instead of squeezing the counts until they clip.
+            // instead of squeezing the counts until they clip. No Spacer in the row: its spacing would count towards
+            // the row's ideal width and give way to the wrapping layout 8pt before the pills stop fitting.
             ViewThatFits(in: .horizontal) {
-                HStack(spacing: Spacing.s2) {
-                    Spacer(minLength: 0)
-                    actionPills
-                }
-                FlowLayout(spacing: Spacing.s2) {
-                    actionPills
-                }
+                HStack(spacing: Spacing.s2) { actionPills }
+                FlowLayout(spacing: Spacing.s2) { actionPills }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
     }
 
