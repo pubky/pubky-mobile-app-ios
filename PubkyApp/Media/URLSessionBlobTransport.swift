@@ -1,0 +1,319 @@
+import Foundation
+import os
+
+extension URLSessionConfiguration {
+    /// The configuration of the only session that ever carries a homeserver session cookie (§4.1 of the upload plan):
+    /// no cookie jar, no cache, no credential store, a User-Agent but never a Cookie in the shared headers, bounded
+    /// timeouts, TLS 1.2 or later. A new instance every call, so a test can add URLProtocol stubs to its own copy.
+    static func homeserverUploads() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpAdditionalHeaders = ["User-Agent": UserAgent.value]
+        // Idle timeout: bandwidth throttling slows a request down, it never stalls it for a minute.
+        configuration.timeoutIntervalForRequest = 60
+        // Whole task: v1 images are at most 5 MiB.
+        configuration.timeoutIntervalForResource = 600
+        // Fail fast; the user retries.
+        configuration.waitsForConnectivity = false
+        configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
+        configuration.httpMaximumConnectionsPerHost = 2
+        return configuration
+    }
+}
+
+extension URLSession {
+    /// The upload session. Never `URLSession.shared`, never the Nexus client's session (which has a jar and a cache),
+    /// never a background session (those follow redirects without asking the delegate).
+    static func homeserverUploads(policy: TransportSecurityPolicy = .production, configuration: URLSessionConfiguration = .homeserverUploads()) -> URLSession {
+        URLSession(configuration: configuration, delegate: HomeserverSessionDelegate(trust: HomeserverTrust(policy: policy)), delegateQueue: nil)
+    }
+}
+
+/// Safety net behind every task's own `UploadTaskDelegate`: refuses redirects and answers server-trust challenges the
+/// same way.
+///
+/// It deliberately implements only the **task-level** challenge method. URLSession sends server-trust challenges to a
+/// session-level `urlSession(_:didReceive:)` when one exists, which would bypass the task delegate that records a
+/// rejection; without it they reach the task's delegate first, and this one only when a task has none.
+final class HomeserverSessionDelegate: NSObject, URLSessionTaskDelegate, Sendable {
+    let trust: HomeserverTrust
+
+    init(trust: HomeserverTrust) {
+        self.trust = trust
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+        nil
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let answer = trust.disposition(for: challenge)
+        return (answer.disposition, answer.credential)
+    }
+}
+
+/// One task's delegate (§4.2, §4.5, §4.7 of the upload plan): refuses redirects, evaluates trust, forwards upload
+/// progress and caps the response body. Its mutable state is behind a lock, so it is checked `Sendable`.
+final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
+    /// How much of a response body is kept and read.
+    struct Limits: Sendable {
+        /// Bytes kept (the prefix error payloads carry, or the `/info` JSON).
+        let keep: Int
+        /// Bytes received after which the task is cancelled.
+        let cap: Int
+        /// Cancel at once when `Content-Length` already says more than `cap`. Off for HEAD, whose `Content-Length`
+        /// is the size of the resource, not of a body.
+        let checksDeclaredLength: Bool
+
+        static let put = Limits(keep: 256, cap: 64 * 1024, checksDeclaredLength: true)
+        static let info = Limits(keep: 16 * 1024, cap: 16 * 1024, checksDeclaredLength: true)
+        static let head = Limits(keep: 0, cap: 0, checksDeclaredLength: false)
+    }
+
+    /// How the task ended, in Sendable pieces (header names lower-cased).
+    struct Outcome: Sendable {
+        var status: Int?
+        var headers: [String: String] = [:]
+        var body = Data()
+        /// `nil` when the task completed without an error; a non-URLError is `.unknown`.
+        var errorCode: URLError.Code?
+        /// The body went over `Limits.cap` and the task was cancelled for it: the status is still the answer.
+        var bodyTruncated = false
+        /// The anchored trust evaluation failed, which surfaces as `-999`.
+        var trustRejected = false
+    }
+
+    private struct State: Sendable {
+        var outcome = Outcome()
+        var received = 0
+        var finished = false
+        var waiter: CheckedContinuation<Outcome, Never>?
+    }
+
+    private let trust: HomeserverTrust
+    private let limits: Limits
+    private let progress: UploadProgress?
+    private let state = OSAllocatedUnfairLock(initialState: State())
+
+    init(trust: HomeserverTrust, limits: Limits, progress: UploadProgress? = nil) {
+        self.trust = trust
+        self.limits = limits
+        self.progress = progress
+    }
+
+    /// Suspends until the task completes. Resumed exactly once, from `didCompleteWithError` or here if it already ran.
+    func outcome() async -> Outcome {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Outcome, Never>) in
+            let done = state.withLock { state -> Outcome? in
+                if state.finished { return state.outcome }
+                state.waiter = continuation
+                return nil
+            }
+            if let done { continuation.resume(returning: done) }
+        }
+    }
+
+    // MARK: URLSessionTaskDelegate
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
+        // URLSession would forward the hand-set Cookie and the whole body to wherever `Location` points.
+        nil
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+        let answer = trust.disposition(for: challenge)
+        if answer.rejected { state.withLock { $0.outcome.trustRejected = true } }
+        return (answer.disposition, answer.credential)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
+        progress?(totalBytesSent, totalBytesExpectedToSend)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let code: URLError.Code? = error.map { ($0 as? URLError)?.code ?? .unknown }
+        let resume = state.withLock { state -> (CheckedContinuation<Outcome, Never>, Outcome)? in
+            guard !state.finished else { return nil }
+            state.finished = true
+            state.outcome.errorCode = code
+            guard let waiter = state.waiter else { return nil }
+            state.waiter = nil
+            return (waiter, state.outcome)
+        }
+        if case let (waiter, outcome)? = resume { waiter.resume(returning: outcome) }
+    }
+
+    // MARK: URLSessionDataDelegate
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse) async -> URLSession.ResponseDisposition {
+        let http = response as? HTTPURLResponse
+        let status = http?.statusCode
+        let headers = Self.headers(of: http)
+        let tooLong = limits.checksDeclaredLength && response.expectedContentLength > Int64(limits.cap)
+        state.withLock { state in
+            state.outcome.status = status
+            state.outcome.headers = headers
+            if tooLong { state.outcome.bodyTruncated = true }
+        }
+        return tooLong ? .cancel : .allow
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        let keep = limits.keep
+        let cap = limits.cap
+        let overCap = state.withLock { state -> Bool in
+            state.received += data.count
+            let room = keep - state.outcome.body.count
+            if room > 0 { state.outcome.body.append(data.prefix(room)) }
+            guard state.received > cap else { return false }
+            state.outcome.bodyTruncated = true
+            return true
+        }
+        if overCap { dataTask.cancel() }
+    }
+
+    private static func headers(of response: HTTPURLResponse?) -> [String: String] {
+        var headers: [String: String] = [:]
+        for (key, value) in response?.allHeaderFields ?? [:] {
+            guard let name = key as? String else { continue }
+            headers[name.lowercased()] = value as? String ?? "\(value)"
+        }
+        return headers
+    }
+}
+
+/// The URLSession transport (§4 of the upload plan). Uploads stream from the file with a per-task delegate, never
+/// through the async `upload(for:fromFile:)`, which buffers the whole response body and skips the delegate's data
+/// callbacks.
+final class URLSessionBlobTransport: BlobTransport {
+    private let session: URLSession
+    private let builder: StorageRequestBuilder
+    private let trust: HomeserverTrust
+
+    init(session: URLSession, builder: StorageRequestBuilder) {
+        self.session = session
+        self.builder = builder
+        self.trust = HomeserverTrust(policy: builder.policy)
+    }
+
+    func features(at endpoint: HomeserverEndpoint) async -> Set<String> {
+        guard let request = try? builder.info(at: endpoint) else { return [] }
+        let outcome = await run(UploadTaskDelegate(trust: trust, limits: .info)) { session.dataTask(with: request) }
+        guard outcome.errorCode == nil, !outcome.bodyTruncated, outcome.status == 200,
+              let info = try? JSONDecoder().decode(InfoPayload.self, from: outcome.body)
+        else { return [] }
+        return Set(info.features)
+    }
+
+    func presence(of upload: BlobUpload, at storage: ResolvedStorage) async -> BlobPresence {
+        guard let request = try? builder.head(upload, at: storage) else { return .unknown }
+        let outcome = await run(UploadTaskDelegate(trust: trust, limits: .head)) { session.dataTask(with: request) }
+        guard outcome.errorCode == nil || outcome.bodyTruncated, let status = outcome.status else { return .unknown }
+        switch status {
+        case 404: return .absent
+        case 200: return outcome.headers["etag"] == "\"\(upload.contentHash)\"" ? .matching : .differs
+        default: return .unknown
+        }
+    }
+
+    func put(
+        _ upload: BlobUpload,
+        cookie: SessionCookie,
+        at storage: ResolvedStorage,
+        ifNoneMatch: Bool,
+        progress: UploadProgress?
+    ) async throws(BlobTransportError) -> PutOutcome {
+        let request = try builder.put(upload, cookie: cookie, at: storage, ifNoneMatch: ifNoneMatch)
+        // The allow-rule once more, right before the cookie leaves.
+        guard request.url?.host(percentEncoded: false)?.lowercased() == storage.endpoint.host else { throw .invalidRequest(.hostMismatch) }
+        guard !Task.isCancelled else { throw .cancelled }
+        let outcome = await run(UploadTaskDelegate(trust: trust, limits: .put, progress: progress)) {
+            session.uploadTask(with: request, fromFile: upload.fileURL)
+        }
+        let status = try Self.status(of: outcome)
+        switch status {
+        case 200...299: return .created
+        case 412 where ifNoneMatch: return .alreadyPresent
+        case 300...399: throw .redirect(status: status)
+        default:
+            throw .http(
+                status: status,
+                contentType: outcome.headers["content-type"],
+                bodyPrefix: Self.prefix(of: outcome.body),
+                retryAfter: RetryAfter.parse(outcome.headers["retry-after"], now: Date())
+            )
+        }
+    }
+
+    /// At most 256 bytes of the body as text. A character cut in half becomes U+FFFD (3 bytes), so the text is trimmed
+    /// again after decoding.
+    static func prefix(of body: Data) -> String {
+        var text = String(decoding: body.prefix(256), as: UTF8.self)
+        while text.utf8.count > 256 { text.removeLast() }
+        return text
+    }
+
+    /// The status a task ended with, or the error it ended with. A body over the cap still has its status; a trust
+    /// rejection is an untrusted certificate, not a cancellation.
+    static func status(of outcome: UploadTaskDelegate.Outcome) throws(BlobTransportError) -> Int {
+        if let code = outcome.errorCode {
+            if outcome.bodyTruncated, let status = outcome.status { return status }
+            if outcome.trustRejected { throw .transport(.serverCertificateUntrusted) }
+            if code == .cancelled { throw .cancelled }
+            throw .transport(code)
+        }
+        guard let status = outcome.status else { throw .transport(.badServerResponse) }
+        return status
+    }
+
+    /// Starts the task with `delegate` and waits for it. Cancelling the calling task cancels the URLSession task, whose
+    /// completion is still the single resume point.
+    private func run(_ delegate: UploadTaskDelegate, makeTask: () -> URLSessionTask) async -> UploadTaskDelegate.Outcome {
+        let handle = TaskHandle()
+        return await withTaskCancellationHandler {
+            let task = makeTask()
+            task.delegate = delegate
+            handle.start(task)
+            return await delegate.outcome()
+        } onCancel: {
+            handle.cancel()
+        }
+    }
+
+    private struct InfoPayload: Decodable {
+        let features: [String]
+    }
+}
+
+/// The URLSession task of one request, cancellable from a cancellation handler that may run before it exists.
+private final class TaskHandle: Sendable {
+    private struct State {
+        var task: URLSessionTask?
+        var cancelled = false
+    }
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    /// Resumes `task`, or cancels it at once when the caller was cancelled before it started.
+    func start(_ task: URLSessionTask) {
+        let cancelled = state.withLockUnchecked { state -> Bool in
+            state.task = task
+            return state.cancelled
+        }
+        task.resume()
+        if cancelled { task.cancel() }
+    }
+
+    func cancel() {
+        let task = state.withLockUnchecked { state -> URLSessionTask? in
+            state.cancelled = true
+            return state.task
+        }
+        task?.cancel()
+    }
+}
