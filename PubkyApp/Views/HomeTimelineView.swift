@@ -288,7 +288,7 @@ struct PostListView: View {
                             .foregroundStyle(Color.baseMutedForeground)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, Spacing.s8)
-                    } else if let error = model.lastError {
+                    } else if let error = model.pagingError {
                         // Paging past muted posts failed: say so and offer a retry rather than spinning.
                         FeedErrorView(message: Self.message(for: error)) {
                             Task { await model.loadMore() }
@@ -322,6 +322,10 @@ struct PostListView: View {
                     }
                     if model.isLoadingMore {
                         HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    } else if model.pagingError != nil {
+                        PagingRetryRow { Task { await model.loadMore() } }
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                     }

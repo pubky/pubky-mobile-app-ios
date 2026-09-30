@@ -218,7 +218,11 @@ struct SearchView: View {
                                     // Page from the last row shown: the last one loaded may be hidden (just deleted).
                                     .task { if post.id == visible.last?.id { await posts.loadMore() } }
                             }
-                            if posts.isLoadingMore { ProgressView().tint(Color.baseBrand) }
+                            if posts.isLoadingMore {
+                                ProgressView().tint(Color.baseBrand)
+                            } else if posts.pagingError != nil {
+                                PagingRetryRow { Task { await posts.loadMore() } }
+                            }
                         }
                     }
                 }

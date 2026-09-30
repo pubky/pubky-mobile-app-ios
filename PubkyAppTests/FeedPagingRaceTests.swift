@@ -69,7 +69,7 @@ struct FeedPagingRaceTests {
         await paging.value
 
         #expect(model.posts.map(\.id) == ids("FRESH"), "the older page was for the old list: appended, it would leave a gap")
-        #expect(model.lastError == nil)
+        #expect(model.pagingError == nil)
         #expect(!model.reachedEnd)
     }
 
@@ -133,7 +133,7 @@ struct FeedPagingRaceTests {
 
         http.releaseHeld()
         await paging.value
-        #expect(model.lastError == nil, "nothing failed: no \"Couldn't reach Pubky\" over a good list")
+        #expect(model.pagingError == nil, "nothing failed: no retry row under a good list")
         #expect(!model.isLoadingMore)
         #expect(!model.reachedEnd)
         #expect(model.posts.map(\.id) == ids("NEW") + ids("OLD"))
@@ -152,7 +152,8 @@ struct FeedPagingRaceTests {
         let model = makeModel(http)
         await model.onAppear()
         await model.loadMore()
-        #expect(model.lastError == .network)
+        #expect(model.pagingError == .network, "the retry row shows")
+        #expect(model.lastError == nil, "a page failing is not a failed refresh")
         #expect(model.posts.map(\.id) == ids("NEW"))
     }
 }
@@ -201,7 +202,7 @@ struct PagingSurvivesRowCancellationTests {
 
         #expect(model.posts.map(\.id) == ids("NEW") + ids("OLD"), "the page was appended, not dropped as cancelled")
         #expect(!model.isLoadingMore)
-        #expect(model.lastError == nil)
+        #expect(model.pagingError == nil)
     }
 
     @Test(.timeLimit(.minutes(1))) func aUserListPageLandsEvenWhenTheRowThatAskedIsCancelled() async throws {
@@ -268,14 +269,25 @@ struct PagingErrorTests {
         await model.onAppear()
 
         await model.loadMore()
-        #expect(model.lastError == .network)
+        #expect(model.pagingError == .network)
         #expect(!model.reachedEnd, "a transient failure is not the end of the list")
         #expect(model.posts.map(\.id) == ids("NEW"))
 
         await model.loadMore()
         #expect(model.posts.map(\.id) == ids("NEW") + ids("OLD"))
-        #expect(model.lastError == nil)
+        #expect(model.pagingError == nil)
         #expect(http.requests.filter(isOlderPageRequest).count == 2)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aNewListForgetsThePagingErrorOfTheOldOne() async {
+        let http = nexus { _, _ in .failure }
+        let model = makeModel(http)
+        await model.onAppear()
+        await model.loadMore()
+        #expect(model.pagingError == .network)
+
+        await model.refresh()
+        #expect(model.pagingError == nil, "no retry row under a list that has not failed to page")
     }
 
     @Test(.timeLimit(.minutes(1))) func aFullPageOfRepeatsDoesNotEndPagingAndIsNotAskedForInALoop() async {
