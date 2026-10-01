@@ -1,0 +1,139 @@
+import Foundation
+import Testing
+@testable import PubkyApp
+
+private func details(links: [NexusUserDetails.Link]?) -> NexusUserDetails {
+    NexusUserDetails(id: SDKFixtures.pubky, name: "Satoshi", bio: "", image: nil, links: links, status: nil, indexedAt: 0)
+}
+
+/// The Edit profile form's rules, as the web's (`useProfileForm.tsx`, `user.validator.ts`, `profileLinks.ts`,
+/// `safeExternalUrl.ts`, `DialogAddLink.tsx`).
+struct ProfileFormRulesTests {
+    // MARK: Name and bio
+
+    @Test func aNameIsThreeToFiftyUnitsAfterTrimming() {
+        #expect(ProfileFormRules.nameError("ab") == "Name must be at least 3 characters")
+        #expect(ProfileFormRules.nameError("abc") == nil)
+        #expect(ProfileFormRules.nameError(String(repeating: "a", count: 50)) == nil)
+        #expect(ProfileFormRules.nameError(String(repeating: "a", count: 51)) == "Name must be no more than 50 characters")
+        #expect(ProfileFormRules.nameError("  ab  ") == "Name must be at least 3 characters", "surrounding spaces do not count")
+        #expect(ProfileFormRules.nameError("  abc  ") == nil)
+    }
+
+    @Test func anEmojiCountsAsTwoUnits() {
+        #expect(ProfileFormRules.nameError("a😀") == nil, "1 + 2 UTF-16 units, as the web's .length")
+        #expect(ProfileFormRules.nameError(String(repeating: "😀", count: 25)) == nil, "50 units")
+        #expect(ProfileFormRules.nameError(String(repeating: "😀", count: 25) + "a") == "Name must be no more than 50 characters")
+    }
+
+    @Test func deletedIsReserved() {
+        #expect(ProfileFormRules.nameError("[DELETED]") == "This name is reserved")
+        #expect(ProfileFormRules.nameError(" [DELETED] ") == "This name is reserved", "trimmed first")
+        #expect(ProfileFormRules.nameError("[deleted]") == nil, "exact, as the web's isReservedUserName")
+    }
+
+    @Test func aBioIsAtMost160UnitsAndMayBeEmpty() {
+        #expect(ProfileFormRules.bioError("") == nil)
+        #expect(ProfileFormRules.bioError("   ") == nil)
+        #expect(ProfileFormRules.bioError(String(repeating: "b", count: 160)) == nil)
+        #expect(ProfileFormRules.bioError(String(repeating: "b", count: 161)) == "Bio must be no more than 160 characters")
+    }
+
+    // MARK: Links
+
+    @Test func savedTitlesAreUpperCasedAndNoLinksMeansTheTwoDefaults() {
+        let saved = ProfileFormRules.formLinks(from: details(links: [.init(title: "bitcoin.org", url: "https://bitcoin.org")]))
+        #expect(saved == [ProfileFormRules.Link(label: "BITCOIN.ORG", url: "https://bitcoin.org")])
+        let none = [ProfileFormRules.Link(label: "WEBSITE", url: ""), ProfileFormRules.Link(label: "X (TWITTER)", url: "")]
+        #expect(ProfileFormRules.formLinks(from: details(links: nil)) == none)
+        #expect(ProfileFormRules.formLinks(from: details(links: [])) == none)
+    }
+
+    @Test(arguments: [
+        ("X (TWITTER)", "@satoshi", "https://x.com/satoshi"),
+        ("X (TWITTER)", "satoshi", "https://x.com/satoshi"),
+        ("X (TWITTER)", "  @satoshi  ", "https://x.com/satoshi"),
+        ("TWITTER", "@sat_oshi1", "https://x.com/sat_oshi1"),
+        ("X (TWITTER)", "@toolonghandle1234", "@toolonghandle1234"),
+        ("X (TWITTER)", "https://x.com/satoshi", "https://x.com/satoshi"),
+        ("WEBSITE", "@satoshi", "@satoshi"),
+        ("X (TWITTER)", "", ""),
+        ("X (TWITTER)", "s\u{332}atoshi", "s\u{332}atoshi"),
+    ])
+    func anXHandleBecomesItsProfileURL(label: String, url: String, expected: String) {
+        #expect(ProfileFormRules.normalizedURL(label: label, url: url) == expected)
+    }
+
+    @Test func theHandleIsRewrittenBeforeTheSchemeCheck() {
+        #expect(ProfileFormRules.linkURLError(label: "X (TWITTER)", url: "@satoshi") == nil)
+        #expect(ProfileFormRules.linkURLError(label: "X (TWITTER)", url: "@toolonghandle1234") == "Invalid URL")
+        #expect(ProfileFormRules.linkURLError(label: "WEBSITE", url: "@satoshi") == "Invalid URL", "only the X row")
+        #expect(ProfileFormRules.linkURLError(label: "WEBSITE", url: "") == nil, "an empty row is fine")
+        #expect(ProfileFormRules.linkURLError(label: "WEBSITE", url: "   ") == nil)
+    }
+
+    @Test(arguments: [
+        ("https://x.com", true),
+        ("HTTPS://X.COM", true),
+        ("http://example.com/a?b=c", true),
+        ("mailto:a@b.c", true),
+        ("tel:+1", true),
+        ("  https://x.com  ", true),
+        ("ftp://x", false),
+        ("javascript:alert(1)", false),
+        ("example.com", false),
+        ("https://", false),
+        ("", false),
+    ])
+    func onlyWebMailAndPhoneLinksAreAllowed(url: String, allowed: Bool) {
+        #expect(ProfileFormRules.isAllowedLinkURL(url) == allowed)
+        #expect((ProfileFormRules.linkURLError(label: "WEBSITE", url: url) == nil) == (allowed || url.isEmpty))
+    }
+
+    @Test func aSaveWritesNormalisedLinksWithoutTheEmptyOnes() {
+        let rows = [
+            ProfileFormRules.Link(label: "WEBSITE", url: ""),
+            ProfileFormRules.Link(label: "X (TWITTER)", url: " @satoshi "),
+            ProfileFormRules.Link(label: "Blog", url: " https://blog.example "),
+        ]
+        #expect(ProfileFormRules.savedLinks(rows) == [
+            ProfileFormRules.Link(label: "X (TWITTER)", url: "https://x.com/satoshi"),
+            ProfileFormRules.Link(label: "Blog", url: "https://blog.example"),
+        ])
+    }
+
+    // MARK: "Add link" dialog
+
+    @Test func theDialogLabelIsAsciiLettersAndDigits() {
+        #expect(ProfileFormRules.newLinkLabelError("Twitter") == nil)
+        #expect(ProfileFormRules.newLinkLabelError(" Twitter ") == nil, "trimmed")
+        #expect(ProfileFormRules.newLinkLabelError("") == "Label is required")
+        #expect(ProfileFormRules.newLinkLabelError("   ") == "Label is required")
+        #expect(ProfileFormRules.newLinkLabelError("My Site") == "Alphanumeric only")
+        #expect(ProfileFormRules.newLinkLabelError("Café") == "Alphanumeric only", "ASCII only")
+        #expect(ProfileFormRules.newLinkLabelError("a\u{332}") == "Alphanumeric only", "a letter with a combining mark is not ASCII")
+        #expect(ProfileFormRules.newLinkLabelError(String(repeating: "a", count: 100)) == nil)
+        #expect(ProfileFormRules.newLinkLabelError(String(repeating: "a", count: 101)) == "Max 100 characters")
+    }
+
+    @Test func theDialogURLIsCheckedThenCapped() {
+        let base = "https://example.com/"
+        let ok = base + String(repeating: "a", count: 300 - base.count)
+        #expect(ProfileFormRules.newLinkURLError(ok) == nil, "300 units")
+        #expect(ProfileFormRules.newLinkURLError(ok + "a") == "Max 300 characters")
+        #expect(ProfileFormRules.newLinkURLError("example.com") == "Invalid URL")
+        #expect(ProfileFormRules.newLinkURLError("") == "Invalid URL")
+        #expect(ProfileFormRules.newLinkURLError("@satoshi") == "Invalid URL", "no handle rewrite in the dialog")
+        #expect(ProfileFormRules.newLinkURLError("ftp://" + String(repeating: "a", count: 400)) == "Invalid URL", "the scheme first")
+    }
+
+    @Test func cappingCutsUTF16UnitsWithoutSplittingAPairOrTrimming() {
+        #expect(ProfileFormRules.capped(String(repeating: "a", count: 101), to: 100) == String(repeating: "a", count: 100))
+        #expect(ProfileFormRules.capped("abc", to: 100) == "abc")
+        let straddling = String(repeating: "a", count: 99) + "😀"
+        #expect(ProfileFormRules.capped(straddling, to: 100) == String(repeating: "a", count: 99), "the emoji would need units 100 and 101")
+        #expect(ProfileFormRules.capped(String(repeating: "a", count: 98) + "😀", to: 100).utf16.count == 100, "it fits")
+        #expect(ProfileFormRules.capped("  spaced  ", to: 100) == "  spaced  ", "no trimming")
+        #expect(ProfileFormRules.capped("  spaced  ", to: 4) == "  sp")
+    }
+}
