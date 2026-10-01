@@ -173,7 +173,9 @@ final class RawHTTPListener: @unchecked Sendable {
     /// `tls` nil: plain HTTP.
     init(tls: NWProtocolTLS.Options? = nil, respond: @escaping @Sendable (Capture) -> String) throws {
         let parameters = tls.map { NWParameters(tls: $0, tcp: NWProtocolTCP.Options()) } ?? NWParameters.tcp
-        parameters.acceptLocalOnly = true
+        // Loopback only. (`acceptLocalOnly` makes the simulator refuse loopback connections: the listener is ready but
+        // never sees one.)
+        parameters.requiredInterfaceType = .loopback
         listener = try NWListener(using: parameters, on: .any)
         self.respond = respond
     }
