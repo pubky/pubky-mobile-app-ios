@@ -44,6 +44,8 @@ struct MainView: View {
     @State private var localPosts: LocalPostsModel
     /// What the viewer deleted this session, hidden or shown as a tombstone until Nexus catches up.
     @State private var deletedPosts: DeletedPostsModel
+    /// The profile the viewer saved this session, shown everywhere at once.
+    @State private var localProfile: LocalProfileModel
     /// Which composer is on screen; entry points reach it through `\.compose`.
     @State private var composer = ComposePresenter()
     /// The confirmation of the last publish, on its way out after a few seconds.
@@ -86,6 +88,7 @@ struct MainView: View {
         let localPosts = LocalPostsModel(viewer: pubky, repository: nexus)
         _localPosts = State(initialValue: localPosts)
         _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts))
+        _localProfile = State(initialValue: LocalProfileModel(viewer: pubky, repository: nexus))
         postWrites = PostWriteService(service: writes)
         mediaWrites = MediaWriteService(writes: writes, transport: blobTransport)
         self.backgroundActivity = backgroundActivity
@@ -107,12 +110,13 @@ struct MainView: View {
         }
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
-        .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, viewer: pubky, profile: profile, router: router, notices: notices))
+        .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, viewer: pubky, profile: profile, router: router, notices: notices))
         .environment(preferences)
         .environment(follows)
         .environment(tagWrites)
         .environment(localPosts)
         .environment(deletedPosts)
+        .environment(localProfile)
         .environment(drawers)
         .environment(\.compose, ComposeAction(presenter: composer))
         .overlay(alignment: .top) {
@@ -215,6 +219,7 @@ private struct ComposerPresentation: ViewModifier {
     let mediaWrites: MediaWriteService
     let backgroundActivity: any BackgroundActivity
     let localPosts: LocalPostsModel
+    let localProfile: LocalProfileModel
     let viewer: String
     let profile: ProfileState
     let router: Router
@@ -222,7 +227,7 @@ private struct ComposerPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(item: $composer.context) { context in
-            ComposerScreen(context: context, nexus: nexus, writes: writes, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, viewer: viewer, profile: profile) { published in
+            ComposerScreen(context: context, nexus: nexus, writes: writes, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, viewer: viewer, profile: profile) { published in
                 notices.published(published, from: context, over: router.path.last)
             }
         }

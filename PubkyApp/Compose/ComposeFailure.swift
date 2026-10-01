@@ -50,6 +50,23 @@ enum ComposeFailure: Error, Equatable, Sendable {
         return isReply ? "Could not post reply. Try again." : "Could not create post. Try again."
     }
 
+    /// The Edit profile form's copy (web `useProfileForm`'s catch): a size limit keeps its copy, a lost session (none,
+    /// or a 401) is "Session expired. Please sign in.", a 403 "Could not save profile", and anything else "Could not
+    /// update profile", a 507 included (the form has no storage copy), as a specs refusal or a cancelled save.
+    var profileMessage: String {
+        if case .media(.preparation(let error)) = self {
+            switch error {
+            case .tooLarge: return Self.rawSizeLimitMessage
+            case .gifTooLarge: return Self.gifSizeLimitMessage
+            case .cannotCompress: return Self.rasterSizeLimitMessage
+            case .unsupportedType, .unreadable: break
+            }
+        }
+        if isSessionExpired { return Self.sessionExpiredMessage }
+        if httpStatus == 403 { return "Could not save profile" }
+        return "Could not update profile"
+    }
+
     /// The HTTP status the homeserver answered, for the blob PUT or for an FFI write.
     var httpStatus: Int? {
         switch self {

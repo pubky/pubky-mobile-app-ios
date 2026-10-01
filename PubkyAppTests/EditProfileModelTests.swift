@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 import Testing
 import UniformTypeIdentifiers
 @testable import PubkyApp
@@ -18,18 +19,131 @@ private func fixtureUser(name: String = "Satoshi", links: [[String: String]]? = 
     return try JSONDecoder().decode(NexusUser.self, from: NexusFixtures.data(object))
 }
 
-/// A form over the fixture Nexus, counting its requests. Crops go to a scratch directory of its own: the test host
-/// empties the app's at launch.
+/// The session store, counting its reads (a save reads the Keychain once).
+private final class CountingSessionStore: SessionStore {
+    private let inner: InMemorySessionStore
+    private let reads = OSAllocatedUnfairLock(initialState: 0)
+
+    init(_ session: StoredSession?) {
+        inner = InMemorySessionStore(initial: session)
+    }
+
+    var readCount: Int { reads.withLock { $0 } }
+
+    func read() throws(SessionStoreError) -> SessionRecord? {
+        reads.withLock { $0 += 1 }
+        return try inner.read()
+    }
+
+    func write(_ session: StoredSession) throws(SessionStoreError) { try inner.write(session) }
+    func delete() throws(SessionStoreError) { try inner.delete() }
+}
+
+/// A background activity whose time the test runs out by hand, as iOS does.
+@MainActor
+private final class ManualBackgroundActivity: BackgroundActivity {
+    private(set) var begun: [String] = []
+    private(set) var ended: [BackgroundActivityToken] = []
+    private var expirations: [Int: @MainActor () -> Void] = [:]
+
+    func begin(name: String, expiration: @escaping @MainActor () -> Void) -> BackgroundActivityToken? {
+        begun.append(name)
+        let token = BackgroundActivityToken(rawValue: begun.count)
+        expirations[token.rawValue] = expiration
+        return token
+    }
+
+    func end(_ token: BackgroundActivityToken) {
+        ended.append(token)
+        expirations[token.rawValue] = nil
+    }
+
+    func expire() {
+        let pending = Array(expirations.values)
+        pending.forEach { $0() }
+    }
+}
+
+/// What `onFinish` reported.
+@MainActor
+private final class Outcomes {
+    var list: [ProfileSaveOutcome] = []
+}
+
+/// A form over the fixture Nexus (counting its requests), a fake homeserver and blob transport, and a session `SessionCookie`
+/// accepts. Crops and sanitized files go to a directory of its own: the test host empties the app's scratch at launch.
 @MainActor
 private struct Rig {
-    let http = FakeHTTPClient(NexusFixtures.responder())
+    let http: FakeHTTPClient
+    let sdk = FakePubkySDKClient()
+    let transport = FakeBlobTransport()
+    let activity = ManualBackgroundActivity()
+    let outcomes = Outcomes()
+    let store: CountingSessionStore
     let directory = FileManager.default.temporaryDirectory.appending(path: "EditProfileModelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
     let repository: NexusRepository
+    let localProfile: LocalProfileModel
     let model: EditProfileModel
 
-    init() {
-        repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
-        model = EditProfileModel(viewer: viewer, nexus: repository, scratch: MediaScratch(directory: directory.appending(path: "scratch", directoryHint: .isDirectory)))
+    init(signedIn: Bool = true, http: FakeHTTPClient = FakeHTTPClient(NexusFixtures.responder())) {
+        self.http = http
+        let store = CountingSessionStore(signedIn ? StoredSession(pubky: viewer, sessionSecret: SDKFixtures.wellFormedSessionSecret) : nil)
+        let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let localProfile = LocalProfileModel(viewer: viewer, repository: repository)
+        self.store = store
+        self.repository = repository
+        self.localProfile = localProfile
+        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
+        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
+        model = Self.form(sdk: sdk, store: store, transport: transport, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory)
+    }
+
+    /// Another form over the same session, Nexus and local profile (a second visit to the screen).
+    func makeModel() -> EditProfileModel {
+        Self.form(sdk: sdk, store: store, transport: transport, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory)
+    }
+
+    private static func form(
+        sdk: FakePubkySDKClient,
+        store: CountingSessionStore,
+        transport: FakeBlobTransport,
+        activity: ManualBackgroundActivity,
+        outcomes: Outcomes,
+        repository: NexusRepository,
+        localProfile: LocalProfileModel,
+        directory: URL
+    ) -> EditProfileModel {
+        let writes = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
+        let media = MediaWriteService(
+            writes: writes,
+            transport: transport,
+            preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)),
+            sleep: { _ in }
+        )
+        return EditProfileModel(
+            viewer: viewer,
+            nexus: repository,
+            writes: writes,
+            media: media,
+            backgroundActivity: activity,
+            localProfile: localProfile,
+            scratch: MediaScratch(directory: directory.appending(path: "scratch", directoryHint: .isDirectory)),
+            onFinish: { outcomes.list.append($0) }
+        )
+    }
+
+    var profilePuts: [(method: String, url: String, content: String)] {
+        sdk.writeCalls.filter { $0.method == "PUT" && $0.url == "pubky://\(viewer)/pub/pubky.app/profile.json" }
+    }
+
+    var fileRecordPuts: [(method: String, url: String, content: String)] {
+        sdk.writeCalls.filter { $0.method == "PUT" && $0.url.contains("/files/") }
+    }
+
+    /// The body of the last profile PUT.
+    func lastProfileJSON() throws -> [String: Any] {
+        let put = try #require(profilePuts.last)
+        return try #require(JSONSerialization.jsonObject(with: Data(put.content.utf8)) as? [String: Any])
     }
 
     /// A picked file: a JPEG of `width`×`height`, as `PickedImageFile` leaves one.
@@ -108,7 +222,7 @@ struct EditProfileModelTests {
 
     @Test func aFailedFetchWithNothingCachedFailsAndCanBeRetried() async throws {
         let failing = FakeHTTPClient { _ in .failure }
-        let model = EditProfileModel(viewer: viewer, nexus: NexusRepository(client: NexusClient(http: failing), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly()))
+        let model = Rig(http: failing).model
         await model.load()
         guard case .failed = model.phase else {
             Issue.record("expected a failure, got \(model.phase)")
@@ -327,5 +441,243 @@ struct EditProfileModelTests {
         await rig.model.load()
         await rig.model.pickAvatar { nil }
         #expect(rig.model.avatar == .unchanged(nil) && rig.model.pendingCrop == nil && rig.model.avatarError == nil)
+    }
+
+    // MARK: Save
+
+    private func ffiError(_ status: String) -> String {
+        "Failed to put: Request failed: Server responded with an error: \(status) - x"
+    }
+
+    @Test func aSaveIsOnePUTOfTheWholeProfileAsTheWebWritesIt() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        #expect(rig.model.addLink(label: "Twitter", url: "https://x.com/someone"))
+        rig.model.setLinkURL("@satoshi", at: 1)
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.saved])
+        #expect(rig.profilePuts.count == 1, "one PUT")
+        #expect(rig.sdk.writeCalls.count == 1, "nothing else: no read, no file")
+        let json = try rig.lastProfileJSON()
+        #expect(json["name"] as? String == "Satoshi")
+        #expect(json["bio"] as? String == "", "bio is always written")
+        #expect(json["status"] as? String == "🌴 Vacationing", "the status is kept")
+        #expect(json["image"] == nil, "no avatar, none written")
+        let links = try #require(json["links"] as? [[String: String]])
+        #expect(links == [
+            ["title": "BITCOIN.ORG", "url": "https://bitcoin.org/"],
+            ["title": "Twitter", "url": "https://x.com/satoshi"],
+        ], "loaded titles upper-cased, the handle normalised, specs' URLs")
+    }
+
+    @Test(arguments: [nil, ""] as [String?])
+    func anEmptyOrMissingStatusIsLeftOut(status: String?) async throws {
+        let rig = Rig()
+        var object = NexusFixtures.userJSON(id: viewer, name: "Satoshi")
+        var details = try #require(object["details"] as? [String: Any])
+        details["status"] = (status as Any?) ?? NSNull()
+        object["details"] = details
+        await rig.cache(try JSONDecoder().decode(NexusUser.self, from: NexusFixtures.data(object)))
+        await rig.model.load()
+        await rig.model.save()?.value
+        #expect(try rig.lastProfileJSON()["status"] == nil)
+    }
+
+    @Test func clearingEveryLinkWritesAnEmptyArray() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.model.setLinkURL("", at: 0)
+        await rig.model.save()?.value
+        let put = try #require(rig.profilePuts.last)
+        #expect(put.content.contains(#""links":[]"#), "\(put.content)")
+    }
+
+    @Test func anUnchangedAvatarWritesTheSeedsImage() async throws {
+        let rig = Rig()
+        let image = "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0"
+        await rig.cache(try fixtureUser(image: image))
+        await rig.model.load()
+        await rig.model.save()?.value
+        #expect(try rig.lastProfileJSON()["image"] as? String == image, "byte for byte")
+        #expect(rig.transport.putCalls.isEmpty, "nothing uploaded")
+        #expect(rig.localProfile.entry?.avatar == .unchanged)
+    }
+
+    @Test func aDeletedAvatarWritesNoImage() async throws {
+        let rig = Rig()
+        await rig.cache(try fixtureUser(image: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0"))
+        await rig.model.load()
+        rig.model.deleteAvatar()
+        await rig.model.save()?.value
+        #expect(try rig.lastProfileJSON()["image"] == nil)
+        #expect(rig.localProfile.entry?.avatar == .deleted)
+        #expect(rig.sdk.writeCalls.allSatisfy { $0.method == "PUT" }, "the old avatar is not deleted")
+    }
+
+    @Test func aPickedAvatarIsUploadedThenWritten() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.saved])
+        #expect(rig.transport.putCalls.count == 1, "one blob")
+        let record = try #require(rig.fileRecordPuts.first)
+        #expect(try rig.lastProfileJSON()["image"] as? String == record.url, "the new file URI")
+        #expect(rig.sdk.writeCalls.map(\.url).last == "pubky://\(viewer)/pub/pubky.app/profile.json", "the record, then the profile")
+        guard case .replaced(let local)? = rig.localProfile.entry?.avatar else {
+            Issue.record("expected the uploaded file as the local avatar")
+            return
+        }
+        #expect(local == rig.transport.putCalls.first?.upload.fileURL, "the sanitized file that went up")
+        #expect(rig.store.readCount == 1, "one session read for the upload and the PUT")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theSubmitTextFollowsTheWebWithAnAvatar() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        #expect(rig.model.submitText == .saveProfile)
+        rig.transport.hold()
+        rig.sdk.holdWrites()
+        let saving = try #require(rig.model.save())
+        #expect(rig.model.submitText == .saving && rig.model.isSaving && !rig.model.canSubmit)
+
+        await rig.transport.waitUntilPutsHeld(1)
+        #expect(rig.model.submitText == .uploadingAvatar)
+        rig.transport.release()
+        await rig.sdk.waitUntilWritesHeld(1)
+        #expect(rig.model.submitText == .uploadingAvatar, "the file record is part of the upload")
+        rig.sdk.releaseNextWrite()
+        #expect(await rig.sdk.waitForHeldWrites(1))
+        #expect(rig.model.submitText == .savingProfile)
+        rig.sdk.releaseWrites()
+        await saving.value
+        #expect(rig.outcomes.list == [.saved])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theSubmitTextFollowsTheWebWithoutAnAvatar() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.sdk.holdWrites()
+        let saving = try #require(rig.model.save())
+        #expect(rig.model.submitText == .saving)
+        await rig.sdk.waitUntilWritesHeld(1)
+        #expect(rig.model.submitText == .savingProfile)
+        rig.sdk.releaseWrites()
+        await saving.value
+
+        rig.sdk.setWriteFailure(ffiError("503 Service Unavailable"))
+        let second = rig.makeModel()
+        await second.load()
+        await second.save()?.value
+        #expect(second.submitText == .tryAgain && !second.isSaving && second.canSubmit, "Try again! submits it all again")
+    }
+
+    @Test func theFullValidationStopsASave() async throws {
+        let rig = Rig()
+        await rig.cache(try fixtureUser(links: [["title": "files", "url": "ftp://files.example"]]))
+        await rig.model.load()
+        #expect(rig.model.save() == nil, "the full validation found the link")
+        #expect(rig.model.submitText == .saveProfile && !rig.model.isSaving)
+        #expect(rig.model.linkErrors == [0: "Invalid URL"])
+        #expect(rig.sdk.writeCalls.isEmpty && rig.outcomes.list.isEmpty)
+    }
+
+    @Test(arguments: [
+        ("401 Unauthorized", "Session expired. Please sign in."),
+        ("403 Forbidden", "Could not save profile"),
+        ("507 Insufficient Storage", "Could not update profile"),
+        ("503 Service Unavailable", "Could not update profile"),
+    ])
+    func aFailedPUTReportsTheWebsMessage(status: String, message: String) async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.sdk.setWriteFailure(ffiError(status))
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list == [.failed(message: message)])
+        #expect(rig.model.submitText == .tryAgain)
+    }
+
+    @Test func noSessionIsSessionExpired() async throws {
+        let rig = Rig(signedIn: false)
+        await rig.model.load()
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list == [.failed(message: "Session expired. Please sign in.")])
+        #expect(rig.sdk.writeCalls.isEmpty)
+    }
+
+    @Test func aSpecsRefusalIsCouldNotUpdateProfile() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        // Rows have no length check, as on the web: specs refuses a URL over 300 characters.
+        rig.model.setLinkURL("https://example.com/" + String(repeating: "a", count: 300), at: 0)
+        #expect(rig.model.canSubmit)
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
+        #expect(rig.sdk.writeCalls.isEmpty, "nothing was sent")
+    }
+
+    @Test func aSizeLimitKeepsItsCopy() {
+        // A crop cannot exceed the limits, so the mapping is checked on its own.
+        #expect(ComposeFailure.media(.preparation(.tooLarge)).profileMessage == ComposeFailure.rawSizeLimitMessage)
+        #expect(ComposeFailure.media(.preparation(.cannotCompress)).profileMessage == ComposeFailure.rasterSizeLimitMessage)
+        #expect(ComposeFailure.media(.preparation(.gifTooLarge)).profileMessage == ComposeFailure.gifSizeLimitMessage)
+        #expect(ComposeFailure.cancelled.profileMessage == "Could not update profile")
+        #expect(ComposeFailure.write(.notSignedIn).profileMessage == "Session expired. Please sign in.")
+    }
+
+    @Test func aFailedPUTAfterTheUploadKeepsItAndARetryUploadsAgain() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        rig.sdk.setWriteFailure(ffiError("503 Service Unavailable"), forURLsContaining: "/profile.json")
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
+        #expect(rig.transport.putCalls.count == 1 && rig.fileRecordPuts.count == 1, "the blob and its record went up")
+        #expect(!rig.sdk.writeCalls.contains { $0.method == "DELETE" }, "and stay: no rollback")
+        #expect(rig.localProfile.entry == nil)
+
+        rig.sdk.setWriteFailure(nil)
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list.last == .saved)
+        #expect(rig.transport.putCalls.count == 2, "uploaded again")
+        #expect(rig.fileRecordPuts.count == 2 && rig.fileRecordPuts[0].url != rig.fileRecordPuts[1].url, "with a new file id")
+        #expect(try rig.lastProfileJSON()["image"] as? String == rig.fileRecordPuts[1].url)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundTimeRunningOutDuringTheUploadSendsNoProfile() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        rig.transport.hold()
+        let saving = try #require(rig.model.save())
+        await rig.transport.waitUntilPutsHeld(1)
+
+        rig.activity.expire()
+        #expect(rig.activity.ended.count == 1, "the activity ends at once")
+        rig.transport.release()
+        await saving.value
+        #expect(rig.profilePuts.isEmpty && rig.fileRecordPuts.isEmpty, "nothing more was sent")
+        #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
+        #expect(rig.activity.begun == ["app.pubky.ios.profile-save"] && rig.activity.ended.count == 1, "ended once")
+    }
+
+    @Test func aNewFormSeedsFromTheSavedProfileNotTheStaleCache() async throws {
+        let rig = Rig()
+        await rig.cache(try fixtureUser(name: "Old Name"))
+        await rig.model.load()
+        rig.model.name = "New Name"
+        rig.model.bio = "Fresh"
+        await rig.model.save()?.value
+
+        // Nexus has not caught up: the cache still has the old profile.
+        await rig.cache(try fixtureUser(name: "Old Name"))
+        let next = rig.makeModel()
+        await next.load()
+        #expect(next.name == "New Name" && next.bio == "Fresh")
+        #expect(next.links == [ProfileFormRules.Link(label: "BITCOIN.ORG", url: "https://bitcoin.org/")], "what specs wrote")
     }
 }
