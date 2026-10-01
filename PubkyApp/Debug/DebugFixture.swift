@@ -96,7 +96,8 @@ enum DebugFixture: String, CaseIterable {
             profile: profile,
             urlOpener: opener,
             backgroundActivity: NoopBackgroundActivity(),
-            clock: clock
+            clock: clock,
+            mediaScratch: .app
         )
 
         if case .authenticated = self {

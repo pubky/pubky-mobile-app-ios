@@ -60,9 +60,7 @@ struct ImagePreparer: Sendable {
     }
 
     /// `tmp/PubkyMedia/`: the composer's scratch directory.
-    static var defaultOutputDirectory: URL {
-        FileManager.default.temporaryDirectory.appending(path: "PubkyMedia", directoryHint: .isDirectory)
-    }
+    static var defaultOutputDirectory: URL { MediaScratch.app.directory }
 
     /// One re-encoding to try: the longest edge and, for JPEG, the quality.
     struct Attempt: Equatable, Sendable {

@@ -31,7 +31,8 @@ struct AppDependencies {
             urlOpener: UIApplicationURLOpener(),
             backgroundActivity: UIApplicationBackgroundActivity(),
             clock: clock,
-            accountData: cache
+            accountData: cache,
+            mediaScratch: .app
         )
         let nexus = NexusRepository(
             client: NexusClient(http: http),
@@ -51,8 +52,10 @@ struct AppDependencies {
         )
     }
 
-    /// Production builds always use the live wiring. Debug builds honour `-uiFixture <name>`.
+    /// Production builds always use the live wiring. Debug builds honour `-uiFixture <name>`. Photos left from the last
+    /// run (a draft, local copies of a post) are deleted first.
     static func forCurrentProcess() -> AppDependencies {
+        MediaScratch.app.purge()
         #if DEBUG
         if let fixture = DebugFixture.fromLaunchArguments(ProcessInfo.processInfo.arguments) {
             return fixture.makeDependencies()

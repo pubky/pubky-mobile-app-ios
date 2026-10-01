@@ -40,6 +40,17 @@ struct AccountDataLifecycleTests {
         #expect(!h.store.hasRecord)
     }
 
+    @Test func signOutDeletesTheComposersPhotos() async throws {
+        let scratch = MediaScratch(directory: FileManager.default.temporaryDirectory.appending(path: "AccountScopeTests-\(UUID().uuidString)", directoryHint: .isDirectory))
+        let h = AppSessionModelTests.Harness(store: signedIn(), mediaScratch: scratch)
+        await h.model.start()
+        let photo = try scratch.newFileURL(pathExtension: "jpeg")
+        try Data([0xFF, 0xD8]).write(to: photo)
+
+        await h.model.signOut()
+        #expect(!FileManager.default.fileExists(atPath: photo.path(percentEncoded: false)), "a draft's photo and the local copies of published ones go")
+    }
+
     /// What the app keeps in `UserDefaults` per account, written the way the app writes it (the models and the store),
     /// for `pubky`: a recent search, a notifications "last seen" mark and preferences.
     private func recordDefaults(in suite: String, for pubky: String) async {
