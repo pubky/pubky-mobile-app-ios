@@ -101,15 +101,15 @@ struct LivePubkySDKClientLaneTests {
         let written = await finishes { await client.putWithSession(url: Self.garbageURL, content: "{}", sessionSecret: Self.garbageSecret) }
         let deleted = await finishes { await client.deleteWithSession(url: Self.garbageURL, sessionSecret: Self.garbageSecret) }
         // A key the SDK cannot parse fails before any PKARR lookup.
-        let homeserver = await finishes { await client.getHomeserver(pubky: Self.garbageURL) }
+        let resolvedHomeserver = await finishes { await client.getHomeserver(pubky: Self.garbageURL) }
         let records = await finishes { await client.resolveHttps(publicKey: Self.garbageURL) }
         #expect(listed?.first == "true", "list ran on the homeserver lane (an error from the SDK, not a hang)")
         #expect(read?.first == "true", "get ran on the homeserver lane")
         #expect(written?.first == "true", "put ran on the homeserver lane")
         #expect(deleted?.first == "true", "delete ran on the homeserver lane")
-        #expect(homeserver?.first == "true", "getHomeserver ran on the homeserver lane")
+        #expect(resolvedHomeserver?.first == "true", "getHomeserver ran on the homeserver lane")
         #expect(records?.first == "true", "resolveHttps ran on the homeserver lane")
-        #expect(homeserver?.last?.hasPrefix("Invalid public key") == true)
+        #expect(resolvedHomeserver?.last?.hasPrefix("Invalid public key") == true)
 
         gate.release()
     }
