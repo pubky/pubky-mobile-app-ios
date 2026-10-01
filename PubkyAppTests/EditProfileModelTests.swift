@@ -680,4 +680,97 @@ struct EditProfileModelTests {
         #expect(next.name == "New Name" && next.bio == "Fresh")
         #expect(next.links == [ProfileFormRules.Link(label: "BITCOIN.ORG", url: "https://bitcoin.org/")], "what specs wrote")
     }
+
+    // MARK: Review fixes
+
+    @Test func twoOverlappingLoadsSeedOnce() async throws {
+        let rig = Rig()
+        async let first: Void = rig.model.load()
+        async let second: Void = rig.model.load()
+        _ = await (first, second)
+        #expect(rig.userRequests == 1, "the second call found it under way")
+        #expect(rig.model.phase == .loaded)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func leavingTheScreenMidFetchDoesNotStopTheSeed() async throws {
+        let rig = Rig()
+        rig.http.hold(matching: { $0.url?.path.contains("/v0/user/") == true })
+        let leaving = Task { await rig.model.load() }
+        await rig.http.waitUntilHeld(1)
+        #expect(rig.model.phase == .loading)
+        leaving.cancel()  // the screen's `.task`, cancelled as it leaves
+        let reappearing = Task { await rig.model.load() }  // and its next appearance, while the fetch is still out
+
+        rig.http.releaseHeld()
+        await leaving.value
+        await reappearing.value
+        #expect(rig.model.phase == .loaded, "the seed was not cancelled with its caller")
+        #expect(rig.userRequests == 1, "one fetch for both")
+        #expect(rig.model.name == "Satoshi")
+    }
+
+    @Test func anEmptySeedImageIsNoAvatar() async throws {
+        let rig = Rig()
+        await rig.cache(try fixtureUser(image: ""))
+        await rig.model.load()
+        #expect(rig.model.avatar == .unchanged(nil) && !rig.model.hasAvatarPreview)
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list == [.saved], "specs refuses an empty image URI: none is written")
+        #expect(try rig.lastProfileJSON()["image"] == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aPickStillLoadingHoldsSave() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        let (stream, delivery) = AsyncStream.makeStream(of: URL?.self)
+        let picking = Task { await rig.model.pickAvatar { await stream.first { _ in true } ?? nil } }
+        while !rig.model.isPreparingAvatar { await Task.yield() }
+        #expect(!rig.model.canSubmit)
+        #expect(rig.model.save() == nil, "Save waits for the picture (it can take seconds from iCloud)")
+
+        delivery.yield(try rig.pickedJPEG())
+        delivery.finish()
+        await picking.value
+        #expect(!rig.model.isPreparingAvatar && rig.model.pendingCrop != nil)
+        #expect(!rig.model.canSubmit, "and for its crop")
+        await rig.model.cropFinished(rect: CGRect(x: 0, y: 0, width: 300, height: 300))
+        #expect(rig.model.canSubmit)
+        #expect(rig.sdk.writeCalls.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anOlderPickNeverOverwritesANewerOne() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        let (stream, delivery) = AsyncStream.makeStream(of: URL?.self)
+        let older = Task { await rig.model.pickAvatar { await stream.first { _ in true } ?? nil } }
+        while !rig.model.isPreparingAvatar { await Task.yield() }
+
+        let newer = try rig.pickedJPEG(width: 400, height: 300)
+        await rig.model.pickAvatar { newer }
+        #expect(rig.model.pendingCrop?.image.width == 400)
+
+        let late = try rig.pickedJPEG(width: 640, height: 480)
+        delivery.yield(late)
+        delivery.finish()
+        await older.value
+        #expect(rig.model.pendingCrop?.image.width == 400, "the newer pick stays")
+        #expect(!Self.exists(late), "the late one's file is gone")
+        #expect(!rig.model.isPreparingAvatar)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func linksStayEditableWhileSaving() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.sdk.holdWrites()
+        let saving = try #require(rig.model.save())
+        await rig.sdk.waitUntilWritesHeld(1)
+
+        rig.model.removeLink(at: 0)
+        #expect(rig.model.links.isEmpty, "the web leaves the fields active while saving")
+        rig.sdk.releaseWrites()
+        await saving.value
+        #expect(rig.outcomes.list == [.saved])
+        let links = try #require(try rig.lastProfileJSON()["links"] as? [[String: String]])
+        #expect(links.count == 1, "the save sent what it validated")
+    }
 }
