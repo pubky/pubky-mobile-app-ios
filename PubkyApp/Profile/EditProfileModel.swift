@@ -57,8 +57,8 @@ final class EditProfileModel {
 
     let viewer: String
 
-    /// `.idle` until `load()` runs, `.loading` while it fetches with nothing cached, `.loaded` once seeded, `.failed`
-    /// when the fetch failed with nothing cached.
+    /// `.idle` until `load()` runs, `.loading` while it reads the cache or fetches, `.loaded` once seeded, `.failed` when
+    /// the fetch failed with nothing cached.
     private(set) var phase: LoadPhase = .idle
 
     /// Checked on every change, as the web's `setName`.
@@ -80,6 +80,11 @@ final class EditProfileModel {
     private(set) var avatar: Avatar = .unchanged(nil)
     /// A picked picture waiting for its crop: the screen shows the crop while this is set.
     private(set) var pendingCrop: AvatarCrop.Source?
+    /// Picks loading (an iCloud original can take seconds) and crops being written: Save waits for them, as Post waits
+    /// for the composer's photos (lean upload plan §2).
+    private(set) var avatarJobs = 0
+    /// Which pick is the latest: an older one that finishes late is dropped.
+    @ObservationIgnored private var pickGeneration = 0
 
     private(set) var submitText: SubmitText = .saveProfile
     private(set) var isSaving = false
@@ -99,6 +104,8 @@ final class EditProfileModel {
     @ObservationIgnored private let onFinish: @MainActor (ProfileSaveOutcome) -> Void
     /// The save under way.
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// The seed, shared by every `load()` call.
+    @ObservationIgnored private var seedTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundToken: BackgroundActivityToken?
 
     init(
@@ -125,7 +132,8 @@ final class EditProfileModel {
 
     private var isSeeded: Bool { phase == .loaded }
 
-    /// Web `isSubmitDisabled`, negated.
+    /// Web `isSubmitDisabled`, negated, and nothing of the avatar in flight: a picture still loading, a crop open or a
+    /// crop being written would otherwise be left out of a save that reports success.
     var canSubmit: Bool {
         nameError == nil
             && ProfileFormRules.length(ProfileFormRules.trimmed(name)) >= ProfileFormRules.nameMinLength
@@ -133,7 +141,12 @@ final class EditProfileModel {
             && linkErrors.isEmpty
             && avatarError == nil
             && !isSaving
+            && !isPreparingAvatar
+            && pendingCrop == nil
     }
+
+    /// A pick is loading or a crop is being written.
+    var isPreparingAvatar: Bool { avatarJobs > 0 }
 
     /// "Add link" is offered below the limit (web: the dialog is not rendered at 5).
     var canAddLink: Bool { links.count < ProfileFormRules.maxLinks }
@@ -150,20 +163,28 @@ final class EditProfileModel {
     // MARK: Seed
 
     /// Seeds the form once: from the cached profile when there is one, else from one fetch (the web reads its local
-    /// user row and fetches only on a miss). Runs again only after a failure: a `.task` that re-runs never seeds over
-    /// edits.
+    /// user row and fetches only on a miss). The seed runs in a task the model keeps, so every caller waits for the same
+    /// one and a caller that goes away (a `.task` cancelled when the screen leaves) does not stop it. Once seeded or
+    /// failed, `load()` does nothing: a `.task` that re-runs never seeds over edits; `retry()` loads again.
     func load() async {
-        guard case .idle = phase else { return }
+        if case .idle = phase {
+            phase = .loading
+            seedTask = Task { await seedFromNexus() }
+        }
+        await seedTask?.value
+    }
+
+    private func seedFromNexus() async {
         let details: NexusUserDetails
         switch await nexus.cachedUser(viewer, viewer: viewer) {
         case .fresh(let user), .stale(let user):
             details = user.details
         case .miss:
-            phase = .loading
             do {
                 details = try await nexus.fetchUser(viewer, viewer: viewer).details
             } catch {
-                phase = .failed(error)
+                // A cancelled request is not a failure: the next `load()` starts again.
+                phase = error == .cancelled ? .idle : .failed(error)
                 return
             }
         }
@@ -184,7 +205,8 @@ final class EditProfileModel {
         links = ProfileFormRules.formLinks(from: details)
         seedStatus = details.status
         seedImage = details.image
-        avatar = .unchanged(details.image == nil ? nil : nexus.endpoints.avatarURL(pubky: viewer, indexedAt: details.indexedAt))
+        // An empty `image` is no avatar, as on the web (`userDetails.image &&`).
+        avatar = .unchanged(details.image?.isEmpty == false ? nexus.endpoints.avatarURL(pubky: viewer, indexedAt: details.indexedAt) : nil)
         phase = .loaded
     }
 
@@ -199,7 +221,7 @@ final class EditProfileModel {
 
     /// Web `handleDeleteLink`: the row goes and every link error is cleared.
     func removeLink(at index: Int) {
-        guard links.indices.contains(index), !isSaving else { return }
+        guard links.indices.contains(index) else { return }
         links.remove(at: index)
         linkErrors = [:]
     }
@@ -208,7 +230,7 @@ final class EditProfileModel {
     /// room. Returns whether it was added.
     @discardableResult
     func addLink(label: String, url: String) -> Bool {
-        guard canAddLink, !isSaving,
+        guard canAddLink,
               ProfileFormRules.newLinkLabelError(label) == nil,
               ProfileFormRules.newLinkURLError(url) == nil
         else { return false }
@@ -221,11 +243,20 @@ final class EditProfileModel {
     /// A pick started: the last avatar error goes (web `handleFileChange`). `load` brings the picked file
     /// (`PickedImageFile`); nil when it could not be loaded. A file ImageIO cannot decode sets "Avatar must be an image
     /// file"; otherwise its downsample waits in `pendingCrop`. The picked file is deleted either way.
+    ///
+    /// Save waits while it runs. A newer pick wins: an older one that finishes late, or one that finishes after a save
+    /// started, is dropped (its file is deleted by the downsample either way).
     func pickAvatar(_ load: @Sendable () async -> URL?) async {
         guard !isSaving else { return }
+        pickGeneration += 1
+        let generation = pickGeneration
+        avatarJobs += 1
+        defer { avatarJobs -= 1 }
         avatarError = nil
         guard let file = await load() else { return }
-        guard let source = await AvatarCrop.downsample(file) else {
+        let source = await AvatarCrop.downsample(file)
+        guard generation == pickGeneration, !isSaving else { return }
+        guard let source else {
             avatarError = "Avatar must be an image file"
             return
         }
@@ -238,7 +269,15 @@ final class EditProfileModel {
     func cropFinished(rect: CGRect) async {
         guard let source = pendingCrop else { return }
         pendingCrop = nil
+        guard !isSaving else { return }
+        avatarJobs += 1
+        defer { avatarJobs -= 1 }
         guard let file = await AvatarCrop.square(source, rect: rect, scratch: scratch) else { return }
+        // Save waits for the crop; this only keeps a picture a save might be reading.
+        guard !isSaving else {
+            Self.deleteFile(file)
+            return
+        }
         if case .picked(let previous) = avatar { Self.deleteFile(previous) }
         avatar = .picked(file)
         avatarError = nil
@@ -306,7 +345,7 @@ final class EditProfileModel {
     private func write(_ draft: Draft) async -> Result<Void, ComposeFailure> {
         let pinned: SocialWriteService
         do {
-            pinned = try writes.pinned()
+            pinned = try await Self.pin(writes)
         } catch {
             return .failure(.write(error))
         }
@@ -370,6 +409,11 @@ final class EditProfileModel {
             return .failure(.write(error))
         }
         return .success(object.json)
+    }
+
+    /// The one session read of a save, off the main actor (a Keychain read).
+    private nonisolated static func pin(_ writes: SocialWriteService) async throws(SocialWriteError) -> SocialWriteService {
+        try writes.pinned()
     }
 
     private func backgroundTimeExpired() {
