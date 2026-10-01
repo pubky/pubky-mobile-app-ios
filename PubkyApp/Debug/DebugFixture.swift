@@ -11,6 +11,9 @@ enum DebugFixture: String, CaseIterable {
     /// `-uiFailPostWrites <n>`: the first n post or reply writes to the fake homeserver fail (a 503), then
     /// writes succeed, so a journey can fail a publish and retry it.
     static let failPostWritesArgument = "-uiFailPostWrites"
+    /// `-uiFailProfileWrites <n>`: the same for the first n `profile.json` writes (an Edit profile save). The fake
+    /// homeserver fails one kind of write at a time: not together with `-uiFailPostWrites`.
+    static let failProfileWritesArgument = "-uiFailProfileWrites"
     /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own, a tombstone and a repost of it (see
     /// `NexusFixtures.deletionPosts`).
     static let deletionFixturesArgument = "-uiDeletionFixtures"
@@ -33,6 +36,11 @@ enum DebugFixture: String, CaseIterable {
     /// (UI tests cannot drive the system photo picker).
     static let sampleImageArgument = "-uiAttachSampleImage"
 
+    /// `-uiAvatarSampleImage` with a fixture: choosing an avatar in Edit profile skips the photo picker and the crop
+    /// screen and takes `sampleImage()`, cropped to its centred square (UI tests can drive neither the system picker
+    /// nor TOCrop's icon buttons).
+    static let avatarSampleImageArgument = "-uiAvatarSampleImage"
+
     /// Empty Keychain: lands on the sign-in screen.
     case signedOut
     /// Sign-in opens a fake Ring that never answers: waiting screen.
@@ -52,6 +60,23 @@ enum DebugFixture: String, CaseIterable {
     static var attachesSampleImage: Bool {
         let arguments = ProcessInfo.processInfo.arguments
         return fromLaunchArguments(arguments) != nil && arguments.contains(sampleImageArgument)
+    }
+
+    /// Whether this run picks `sampleImage()` for the avatar in Edit profile.
+    static var picksSampleAvatar: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return fromLaunchArguments(arguments) != nil && arguments.contains(avatarSampleImageArgument)
+    }
+
+    /// `-uiAvatarSampleImage`'s pick: what a person picking a photo and tapping Done on the crop does, through the same
+    /// model calls (the downsample, then `cropFinished(rect:)` with the centred square).
+    @MainActor
+    static func pickSampleAvatar(_ model: EditProfileModel) async {
+        await model.pickAvatar { sampleImage() }
+        guard let source = model.pendingCrop else { return }
+        let width = CGFloat(source.image.width), height = CGFloat(source.image.height)
+        let side = min(width, height)
+        await model.cropFinished(rect: CGRect(x: (width - side) / 2, y: (height - side) / 2, width: side, height: side))
     }
 
     /// A 320×240 JPEG of coloured squares in the scratch directory, where `PickedImageFile` leaves a pick; nil when
@@ -178,6 +203,9 @@ enum DebugFixture: String, CaseIterable {
         }
         if let index = arguments.firstIndex(of: Self.failPostWritesArgument), arguments.indices.contains(index + 1), let count = Int(arguments[index + 1]) {
             sdk.failNextWrites(count, forURLsContaining: "/pub/pubky.app/posts/")
+        }
+        if let index = arguments.firstIndex(of: Self.failProfileWritesArgument), arguments.indices.contains(index + 1), let count = Int(arguments[index + 1]) {
+            sdk.failNextWrites(count, forURLsContaining: "/profile.json")
         }
         return AppDependencies(
             model: model,
