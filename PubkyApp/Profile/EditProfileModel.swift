@@ -162,10 +162,12 @@ final class EditProfileModel {
 
     // MARK: Seed
 
-    /// Seeds the form once: from the cached profile when there is one, else from one fetch (the web reads its local
-    /// user row and fetches only on a miss). The seed runs in a task the model keeps, so every caller waits for the same
-    /// one and a caller that goes away (a `.task` cancelled when the screen leaves) does not stop it. Once seeded or
-    /// failed, `load()` does nothing: a `.task` that re-runs never seeds over edits; `retry()` loads again.
+    /// Seeds the form once: from a fresh cached profile, else from one fetch, falling back to a stale cached copy only
+    /// when the fetch fails. A save PUTs the whole profile, the status and image the form never shows included, so a
+    /// stale seed could revert what was set since on another client or in an earlier session. The seed runs in a task
+    /// the model keeps, so every caller waits for the same one and a caller that goes away (a `.task` cancelled when the
+    /// screen leaves) does not stop it. Once seeded or failed, `load()` does nothing: a `.task` that re-runs never seeds
+    /// over edits; `retry()` loads again.
     func load() async {
         if case .idle = phase {
             phase = .loading
@@ -177,8 +179,14 @@ final class EditProfileModel {
     private func seedFromNexus() async {
         let details: NexusUserDetails
         switch await nexus.cachedUser(viewer, viewer: viewer) {
-        case .fresh(let user), .stale(let user):
+        case .fresh(let user):
             details = user.details
+        case .stale(let user):
+            do {
+                details = try await nexus.fetchUser(viewer, viewer: viewer).details
+            } catch {
+                details = user.details
+            }
         case .miss:
             do {
                 details = try await nexus.fetchUser(viewer, viewer: viewer).details
