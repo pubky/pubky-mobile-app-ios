@@ -546,10 +546,16 @@ struct ImagePreparerTests {
         }
         let text = try scratch.file(Data("not an image".utf8), ext: "bin")
         #expect(await ImagePreparer.isSupportedInput(text) == false, "not an image")
-        if let heic = TestImages.encode([TestImages.marked(width: 16, height: 16)], type: .heic) {
-            let url = try scratch.file(heic, ext: "heic")
-            #expect(await ImagePreparer.isSupportedInput(url))
+    }
+
+    @Test func theAddTimeTypeCheckTakesHEIC() async throws {
+        let scratch = Scratch()
+        guard let heic = TestImages.encode([TestImages.marked(width: 16, height: 16)], type: .heic) else {
+            recordMissingHEICEncoder()
+            return
         }
+        let url = try scratch.file(heic, ext: "heic")
+        #expect(await ImagePreparer.isSupportedInput(url))
     }
 
     @Test(.enabled(if: TestImages.canEncode(.webP), "ImageIO cannot encode WebP here, so no animated WebP can be made"))

@@ -316,7 +316,7 @@ final class EditProfileModel {
     /// disabled or a save is under way.
     @discardableResult
     func save() -> Task<Void, Never>? {
-        guard canSubmit, saveTask == nil else { return nil }
+        guard isSeeded, canSubmit, saveTask == nil else { return nil }
         isSaving = true
         submitText = .saving
         guard let draft = validatedDraft() else {
@@ -387,6 +387,8 @@ final class EditProfileModel {
         let result = await putProfile(draft, image: image, with: pinned)
         switch result {
         case .success(let json):
+            // The crop was uploaded; local display shows the sanitized copy (`LocalProfileModel`).
+            if case .picked(let crop) = avatar { Self.deleteFile(crop) }
             await localProfile.record(json: json, avatar: localAvatar)
             return .success(())
         case .failure(let failure):

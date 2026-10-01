@@ -567,7 +567,12 @@ struct EditProfileModelTests {
         let rig = Rig()
         await rig.model.load()
         await rig.pickAndCrop(try rig.pickedJPEG())
+        guard case .picked(let crop) = rig.model.avatar else {
+            Issue.record("expected a picked avatar")
+            return
+        }
         await rig.model.save()?.value
+        #expect(!Self.exists(crop), "the crop is not needed once uploaded")
 
         #expect(rig.outcomes.list == [.saved])
         #expect(rig.transport.putCalls.count == 1, "one blob")
