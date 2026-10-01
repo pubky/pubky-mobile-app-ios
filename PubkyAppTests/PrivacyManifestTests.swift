@@ -39,6 +39,7 @@ struct PrivacyManifestTests {
         #expect(types == [
             "NSPrivacyCollectedDataTypeUserID",
             "NSPrivacyCollectedDataTypeOtherUserContent",
+            "NSPrivacyCollectedDataTypePhotosorVideos",
             "NSPrivacyCollectedDataTypeSearchHistory",
             "NSPrivacyCollectedDataTypeBrowsingHistory",
         ])
@@ -46,5 +47,12 @@ struct PrivacyManifestTests {
             #expect(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool == false)
             #expect(entry["NSPrivacyCollectedDataTypePurposes"] as? [String] == ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
         }
+    }
+
+    @Test func attachedPhotosAreLinkedToTheUser() throws {
+        // A post's photos go to the user's homeserver, under their key (lean upload plan, stage 2b).
+        let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let photos = try #require(collected.first { $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypePhotosorVideos" })
+        #expect(photos["NSPrivacyCollectedDataTypeLinked"] as? Bool == true)
     }
 }
