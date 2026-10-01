@@ -56,8 +56,8 @@ struct StorageRequestBuilder: Sendable {
     static let headTimeout: TimeInterval = 15
     static let infoTimeout: TimeInterval = 5
 
-    /// Authenticated PUT of the blob bytes on `storage.route`. The body is attached by the upload task (from the
-    /// file), so `Content-Length` is the file size and the request is never chunked.
+    /// Authenticated PUT of the blob bytes on `storage.route`. The transport attaches the body (the file's bytes, as
+    /// `httpBody`), so `Content-Length` is the file size and the request is never chunked.
     func put(_ upload: BlobUpload, cookie: SessionCookie, at storage: ResolvedStorage, ifNoneMatch: Bool) throws(BlobTransportError) -> URLRequest {
         guard cookie.owner == upload.owner else { throw .invalidRequest(.ownerMismatch) }
         var request = try blobRequest(method: "PUT", upload: upload, storage: storage)

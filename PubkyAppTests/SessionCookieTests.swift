@@ -80,7 +80,7 @@ struct StorageRequestBuilderTests {
         #expect(request.value(forHTTPHeaderField: "pubky-host") == nil)
         #expect(request.value(forHTTPHeaderField: "If-None-Match") == nil)
         #expect(request.httpShouldHandleCookies == false)
-        #expect(request.httpBody == nil, "the body comes from the file")
+        #expect(request.httpBody == nil, "the transport attaches the bytes")
 
         let conditional = try builder.put(upload(), cookie: cookie(), at: production, ifNoneMatch: true)
         #expect(conditional.value(forHTTPHeaderField: "If-None-Match") == "*")
