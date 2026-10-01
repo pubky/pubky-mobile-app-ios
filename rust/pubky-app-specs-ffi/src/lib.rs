@@ -1,8 +1,11 @@
 //! Exposes pubky-app-specs write-object builders to Swift through UniFFI.
 //!
-//! Mirrors the WASM `PubkySpecsBuilder`: every `create_*` returns the validated, sanitized JSON to
-//! PUT plus its id, homeserver path and `pubky://` URL. Add a `create_*` here when a write
-//! feature needs it; the crate links the published `pubky-app-specs`, nothing is copied.
+//! Mirrors the WASM `PubkySpecsBuilder`: every `create_*` that builds a JSON object returns the
+//! validated, sanitized JSON to PUT plus its id, homeserver path and `pubky://` URL. `create_blob`
+//! is the exception: a blob is raw bytes, so it returns only their metadata (id, path, URL, size and
+//! the content hash the homeserver uses as ETag), and the bytes are PUT as they are. Add a `create_*`
+//! here when a write feature needs it; the crate links the published `pubky-app-specs`, nothing is
+//! copied.
 
 uniffi::setup_scaffolding!();
 
@@ -39,6 +42,33 @@ pub struct SpecsObject {
 
 fn to_json<T: serde::Serialize>(value: &T) -> Result<String, SpecsError> {
     serde_json::to_string(value).map_err(|e| SpecsError::Validation { message: e.to_string() })
+}
+
+/// `profile.json` as the web writes it: the specs field order, absent optional fields left out
+/// instead of written as `null` (serde would write `PubkyAppUser`'s `None`s as `null`).
+#[derive(serde::Serialize)]
+struct ProfileJson<'a> {
+    name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bio: Option<&'a String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<&'a String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    links: Option<&'a Vec<PubkyAppUserLink>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<&'a String>,
+}
+
+impl<'a> From<&'a PubkyAppUser> for ProfileJson<'a> {
+    fn from(user: &'a PubkyAppUser) -> Self {
+        ProfileJson {
+            name: &user.name,
+            bio: user.bio.as_ref(),
+            image: user.image.as_ref(),
+            links: user.links.as_ref(),
+            status: user.status.as_ref(),
+        }
+    }
 }
 
 /// `/pub/pubky.app/follows/<followee>`.
@@ -203,7 +233,7 @@ pub fn create_user(
         id: String::new(),
         path: PubkyAppUser::create_path(),
         url: user_uri_builder(author),
-        json: to_json(&user)?,
+        json: to_json(&ProfileJson::from(&user))?,
     })
 }
 
@@ -311,5 +341,14 @@ mod media_tests {
         assert_eq!(json["image"], image);
         assert_eq!(json["links"][0]["url"], "https://pubky.app/", "already in the form specs sanitizes to");
         assert!(create_user("not-a-pubky".into(), "Alice".into(), None, None, None, None).is_err());
+    }
+
+    #[test]
+    fn create_user_leaves_out_absent_fields() {
+        let user = create_user(AUTHOR.into(), "Alice".into(), None, None, None, None).unwrap();
+        assert_eq!(user.json, r#"{"name":"Alice"}"#);
+
+        let full = create_user(AUTHOR.into(), "Alice".into(), Some("bio".into()), None, None, Some("away".into())).unwrap();
+        assert_eq!(full.json, r#"{"name":"Alice","bio":"bio","status":"away"}"#, "specs field order");
     }
 }
