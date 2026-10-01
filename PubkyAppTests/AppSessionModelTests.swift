@@ -20,7 +20,8 @@ struct AppSessionModelTests {
             store: InMemorySessionStore = InMemorySessionStore(),
             http: FakeHTTPClient = FakeHTTPClient(status: 200, body: FakeHTTPClient.userDetailsJSON()),
             accountData: (any AccountScopedStore)? = nil,
-            accountDefaults: UserDefaults? = nil
+            accountDefaults: UserDefaults? = nil,
+            mediaScratch: MediaScratch? = nil
         ) {
             self.sdk = sdk
             self.store = store
@@ -35,7 +36,8 @@ struct AppSessionModelTests {
                 backgroundActivity: NoopBackgroundActivity(),
                 clock: clock,
                 accountData: accountData,
-                accountDefaults: accountDefaults
+                accountDefaults: accountDefaults,
+                mediaScratch: mediaScratch
             )
         }
 

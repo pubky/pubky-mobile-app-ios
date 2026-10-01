@@ -28,6 +28,8 @@ final class AppSessionModel {
     /// Where the account's recent searches, notification marks and preferences live (`AccountDefaults`). Cleared
     /// with `accountData` whenever the session ends. Tests pass a suite of their own, or nil.
     private let accountDefaults: UserDefaults?
+    /// The composer's photos and the local copies of what was published: emptied on sign-out. Nil in tests.
+    private let mediaScratch: MediaScratch?
 
     private var deadlineTask: Task<Void, Never>?
     /// The profile load in flight. Readable so a test can wait for one that signing out cancelled (it cannot be
@@ -46,7 +48,8 @@ final class AppSessionModel {
         backgroundActivity: any BackgroundActivity,
         clock: any DeadlineClock,
         accountData: (any AccountScopedStore)? = nil,
-        accountDefaults: UserDefaults? = .standard
+        accountDefaults: UserDefaults? = .standard,
+        mediaScratch: MediaScratch? = nil
     ) {
         self.auth = auth
         self.profile = profile
@@ -55,6 +58,7 @@ final class AppSessionModel {
         self.clock = clock
         self.accountData = accountData
         self.accountDefaults = accountDefaults
+        self.mediaScratch = mediaScratch
     }
 
     var policy: AuthPolicy { auth.policy }
@@ -271,9 +275,10 @@ final class AppSessionModel {
         await auth.signOutStoredSession()
     }
 
-    /// The defaults go first and at once (no suspension before them), then the cache.
+    /// The defaults and the media files go first and at once (no suspension before them), then the cache.
     private func removeAccountData() async {
         if let accountDefaults { AccountDefaults.removeAll(from: accountDefaults) }
+        mediaScratch?.purge()
         await accountData?.removeAll()
     }
 
