@@ -199,11 +199,13 @@ struct MediaWriteServiceTests {
 
     // MARK: The post PUT
 
-    @Test(arguments: ["400 Bad Request", "413 Payload Too Large", "507 Insufficient Storage"])
-    func aDefiniteRejectionRollsTheUploadsBackButNeverABlobThatWasThere(status: String) async throws {
+    /// Anything but a 404 to the HEAD counts as "was there before": the same bytes (`.matching`), other bytes or a weak
+    /// ETag (`.differs`), another status or no answer (`.unknown`). None of them is ever deleted.
+    @Test(arguments: ["400 Bad Request", "413 Payload Too Large", "507 Insufficient Storage"], [BlobPresence.matching, .differs, .unknown])
+    func aDefiniteRejectionRollsTheUploadsBackButNeverABlobThatWasThere(status: String, presence: BlobPresence) async throws {
         let rig = Rig()
         let images = try (1...2).map { try rig.image($0) }
-        rig.transport.scriptPresence(.matching, forBlob: try rig.blobID(images[0]))
+        rig.transport.scriptPresence(presence, forBlob: try rig.blobID(images[0]))
         let message = ffiError("put", status)
         rig.sdk.setWriteFailure(message, forURLsContaining: "/posts/")
 
