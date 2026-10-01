@@ -76,6 +76,27 @@ struct SocialWriteService: Sendable {
         }
     }
 
+    /// `profile.json` from `pubky-app-specs` (web `createUser` over `user.normalizer.ts`): specs trims the name, bio
+    /// and link titles and normalises the URLs. Pass what the web passes: `bio` always (`""` writes `"bio":""`),
+    /// `links` as an array (`[]` writes `"links":[]`; nil would leave the key out). `status` is kept as Nexus has it; an
+    /// empty one is left out, as the web's `status || undefined`. An empty `image` is no image, as on the web (specs
+    /// refuses an empty URI). Nothing is read first and nothing is written: `put(url:json:)` sends it to
+    /// `Self.profileURI(pubky)`.
+    func profileObject(name: String, bio: String, image: String?, links: [SpecsUserLink]?, status: String?) throws(SocialWriteError) -> SpecsObject {
+        do {
+            return try createUser(
+                author: pubky,
+                name: name,
+                bio: bio,
+                image: image?.isEmpty == true ? nil : image,
+                links: links,
+                status: status?.isEmpty == true ? nil : status
+            )
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
     // MARK: Media
 
     /// A copy of this service that read the session once, now, and never reads the store again: every later write of
