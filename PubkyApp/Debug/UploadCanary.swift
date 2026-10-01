@@ -94,7 +94,7 @@ struct UploadCanary: Sendable {
 
         _ = await step(6, report, { await head(prepared.upload, storage, expecting: .absent) })
         let stored = await step(7, report, { await put(prepared.upload, cookie: session.cookie, storage) }) ?? false
-        // Refused outright (an HTTP error, a refusal before sending): nothing was stored, so there is nothing to delete.
+        // Refused before sending: nothing was stored, so there is nothing to check or delete.
         guard stored else { return await skip(from: 8, report) }
         _ = await step(8, report, { await head(prepared.upload, storage, expecting: .matching) })
         _ = await step(9, report, { await readBack(prepared) })
@@ -151,11 +151,17 @@ struct UploadCanary: Sendable {
         }
     }
 
+    /// The first TLS connection of the run, so a trust rejection (U7) shows here first. A failed `/info` is a failure:
+    /// uploads would fall back to the legacy route, which this step names, and the run goes on with it.
     private func probe(_ endpoint: HomeserverEndpoint) async -> Outcome<ResolvedStorage> {
-        let features = await transport.features(at: endpoint)
-        let storage = ResolvedStorage(endpoint: endpoint, features: features)
-        let listed = features.isEmpty ? "none (or /info failed)" : features.sorted().joined(separator: ", ")
-        return .pass(storage, "features: \(listed) → route \(storage.route); If-None-Match: \(storage.supportsConditionalWrites ? "yes" : "no")")
+        let info = await transport.info(at: endpoint)
+        let storage = ResolvedStorage(endpoint: endpoint, features: info.features ?? [])
+        let route = "route used: \(storage.route); If-None-Match: \(storage.supportsConditionalWrites ? "yes" : "no")"
+        guard let features = info.features else {
+            return .fail("/info failed (\(Self.describe(info))), so the legacy route; \(route)", value: storage)
+        }
+        let listed = features.isEmpty ? "none" : features.sorted().joined(separator: ", ")
+        return .pass(storage, "\(Self.describe(info)); features: \(listed); \(route)")
     }
 
     private struct PreparedBlob {
@@ -183,8 +189,10 @@ struct UploadCanary: Sendable {
     }
 
     private func head(_ upload: BlobUpload, _ storage: ResolvedStorage, expecting expected: BlobPresence) async -> Outcome<BlobPresence> {
-        let presence = await transport.presence(of: upload, at: storage)
-        let detail = "\(Self.describe(presence)) via \(storage.route) (expected \(Self.describe(expected)))"
+        let response = await transport.head(upload, at: storage)
+        let presence = BlobPresence(response, contentHash: upload.contentHash)
+        let etag = response.etag.map { $0 == "\"\(upload.contentHash)\"" ? ", ETag matches" : ", ETag \($0)" } ?? ""
+        let detail = "\(Self.describe(response))\(etag) via \(storage.route) (expected \(Self.describe(expected)))"
         return presence == expected ? .pass(presence, detail) : .fail(detail, value: presence)
     }
 
@@ -195,14 +203,20 @@ struct UploadCanary: Sendable {
             let outcome = try await transport.put(upload, cookie: cookie, at: storage, ifNoneMatch: storage.supportsConditionalWrites, progress: nil)
             let seconds = Self.seconds(ContinuousClock.now - started)
             let rate = seconds > 0 ? String(format: ", %.0f KB/s", Double(upload.byteCount) / 1024 / seconds) : ""
-            let answer = outcome == .created ? "2xx (created)" : "412 (already present)"
+            let answer: String
+            switch outcome {
+            case .created: answer = "HTTP 201 Created"
+            case .accepted(let status): answer = "HTTP \(status) (stored; 201 was expected for a new blob)"
+            case .alreadyPresent: answer = "HTTP 412 (already present)"
+            }
             return .pass(true, "\(answer) via \(storage.route) to \(Self.origin(storage.endpoint)), \(upload.byteCount) bytes\(rate)")
         } catch {
             switch error {
-            case .transport, .cancelled:
-                return .fail("\(Self.describe(error)); it may have landed, the DELETE still runs", value: true)
-            case .invalidRequest, .http, .redirect:
+            case .invalidRequest:
                 return .fail(Self.describe(error), value: false)
+            case .http, .redirect, .transport, .cancelled:
+                // An error response can still follow a stored blob (a proxy 5xx, say): check and clean up anyway.
+                return .fail("\(Self.describe(error)); it may have been stored, so the checks and the DELETE still run", value: true)
             }
         }
     }
@@ -273,8 +287,32 @@ struct UploadCanary: Sendable {
         case .matching: return "200 with this blob's ETag"
         case .absent: return "404"
         case .differs: return "200 with another ETag"
-        case .unknown: return "unknown (another status or no answer)"
+        case .unknown: return "another status or no answer"
         }
+    }
+
+    /// The real answer of a HEAD or `/info`: the status, the URL error, or the refusal.
+    private static func describe(_ response: ProbeResponse) -> String {
+        if let reason = response.refused { return "refused before sending (\(reason))" }
+        let status = response.status.map { "HTTP \($0)" }
+        let error = response.errorCode.map { describe($0) }
+        return [status, error].compactMap { $0 }.joined(separator: ", ").nonEmpty ?? "no answer"
+    }
+
+    /// A URL error code with its name for the ones a run is likely to meet.
+    private static func describe(_ code: URLError.Code) -> String {
+        let names: [URLError.Code: String] = [
+            .serverCertificateUntrusted: "untrusted certificate",
+            .serverCertificateHasUnknownRoot: "unknown root",
+            .secureConnectionFailed: "TLS failed",
+            .timedOut: "timed out",
+            .cannotFindHost: "cannot find host",
+            .cannotConnectToHost: "cannot connect",
+            .networkConnectionLost: "connection lost",
+            .notConnectedToInternet: "offline",
+            .cancelled: "cancelled",
+        ]
+        return "URLError \(code.rawValue)" + (names[code].map { " (\($0))" } ?? "")
     }
 
     private static func describe(_ failure: SDKFailure) -> String {
@@ -293,8 +331,8 @@ struct UploadCanary: Sendable {
         case .http(let status, let contentType, let body, let retryAfter):
             let wait = retryAfter.map { ", Retry-After \($0)" } ?? ""
             return "HTTP \(status) (\(contentType ?? "no Content-Type")\(wait)): \(body.prefix(120))"
-        case .redirect(let status): return "HTTP \(status) redirect, refused"
-        case .transport(let code): return "URLError \(code.rawValue)"
+        case .redirect(let status): return status < 200 ? "HTTP \(status) hand-off (resumable upload), refused" : "HTTP \(status) redirect, refused"
+        case .transport(let code): return describe(code)
         case .cancelled: return "cancelled"
         }
     }
@@ -508,5 +546,8 @@ struct DeveloperUploadCanaryOption: View {
 extension EnvironmentValues {
     /// Debug builds only: the upload canary for the signed-in account, set by `MainView`.
     @Entry var uploadCanary: UploadCanarySource? = nil
+}
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
 }
 #endif
