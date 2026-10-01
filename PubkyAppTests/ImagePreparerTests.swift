@@ -71,6 +71,26 @@ private enum TestImages {
         return pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60
     }
 
+    /// One colour, `components` (RGB) in `space`, filling the whole image.
+    static func solid(width: Int, height: Int, space: CGColorSpace, components: [CGFloat]) -> CGImage {
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(CGColor(colorSpace: space, components: components + [1])!)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()!
+    }
+
+    /// The decoded pixel at (`x`, `y`), counted from the top-left, drawn into a 1×1 8-bit context in `space`; nil
+    /// `space` means the image's own, so its stored values come out unconverted.
+    static func pixel(of url: URL, x: Int, y: Int, in space: CGColorSpace? = nil) -> [Int]? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let space = space ?? image.colorSpace, space.model == .rgb,
+              let context = CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        context.draw(image, in: CGRect(x: -x, y: -(image.height - 1 - y), width: image.width, height: image.height))
+        let pixel = context.data!.assumingMemoryBound(to: UInt8.self)
+        return [Int(pixel[0]), Int(pixel[1]), Int(pixel[2])]
+    }
+
     /// Pure green with a red top-left quarter in `space`: colours outside sRGB when `space` is wide.
     static func saturated(width: Int, height: Int, space: CGColorSpace) -> CGImage {
         let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
@@ -373,6 +393,27 @@ struct ImagePreparerTests {
         }
         let problem = ColorTags.notSRGB(prepared.fileURL)
         #expect(problem == nil, "\(problem ?? "")")
+    }
+
+    /// A Display P3 colour that is not a primary is converted to sRGB, not relabelled: the output's stored pixel is
+    /// what CoreGraphics makes of the source in an 8-bit sRGB context. (Pure primaries clip to the same sRGB values
+    /// either way, so they cannot tell the two apart.)
+    @Test(arguments: ["public.jpeg", "public.png"])
+    func aDisplayP3ColourIsConvertedNotRelabelled(identifier: String) async throws {
+        let scratch = Scratch()
+        let type = try #require(UTType(identifier))
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let data = try #require(TestImages.encode([TestImages.solid(width: 300, height: 200, space: p3, components: [0.3, 0.7, 0.3])], type: type))
+        let input = try scratch.file(data, ext: type.preferredFilenameExtension ?? "img")
+        let reference = try #require(TestImages.pixel(of: input, x: 150, y: 100, in: TestImages.sRGB), "the source drawn into sRGB")
+        let unconverted = [77, 179, 77]
+        try #require(zip(reference, unconverted).contains { abs($0 - $1) > 20 }, "the conversion moves this colour (\(reference)), so the test can fail")
+
+        let prepared = try await scratch.preparer.prepare(input)
+        let problem = ColorTags.notSRGB(prepared.fileURL)
+        #expect(problem == nil, "\(problem ?? "")")
+        let output = try #require(TestImages.pixel(of: prepared.fileURL, x: 150, y: 100), "the output's stored values")
+        #expect(zip(output, reference).allSatisfy { abs($0 - $1) <= 4 }, "output \(output), sRGB reference \(reference)")
     }
 
     @Test func theTagReaderSeesWhatImageIOWrote() throws {
