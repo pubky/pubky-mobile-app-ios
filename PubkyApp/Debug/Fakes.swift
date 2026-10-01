@@ -356,7 +356,15 @@ final class FakePubkySDKClient: PubkySDKClient {
 /// Canned SDK responses in the exact `[flag, payload]` shape the FFI produces.
 enum SDKFixtures {
     static let pubky = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
+    /// Not `<pubky>:<cookie>`, so `SessionCookie` refuses it: fine for everything but uploads (and for the tests that
+    /// check a malformed secret is refused).
     static let sessionSecret = "fixture-session-secret"
+    /// A secret `SessionCookie` accepts, for journeys and tests that upload.
+    static let wellFormedSessionSecret = wellFormedSecret(for: pubky)
+
+    static func wellFormedSecret(for pubky: String) -> String {
+        "\(pubky):fixture-cookie"
+    }
     static let authorizationURL =
         "pubkyauth://signin?caps=/pub/pubky.app/:rw&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8&relay=https://httprelay.pubky.app/inbox"
 
