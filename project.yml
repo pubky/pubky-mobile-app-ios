@@ -24,6 +24,10 @@ packages:
     path: Packages/PubkyCoreKit
   PubkyAppSpecsKit:
     path: Packages/PubkyAppSpecsKit
+  # The avatar crop (upload plan stage 3). The app's first remote package: pinned exactly, see THIRD_PARTY_NOTICES.md.
+  TOCropViewController:
+    url: https://github.com/TimOliver/TOCropViewController
+    exactVersion: 3.2.0
 
 targets:
   PubkyApp:
@@ -39,6 +43,8 @@ targets:
         product: PubkyCoreKit
       - package: PubkyAppSpecsKit
         product: PubkyAppSpecsKit
+      - package: TOCropViewController
+        product: CropViewController
     info:
       path: PubkyApp/Info.plist
       properties:
