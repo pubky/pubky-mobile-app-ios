@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import os
 import Testing
 @testable import PubkyApp
 
@@ -62,11 +63,10 @@ struct URLSessionWireFormatTests {
         #expect(capture.body == bytes)
 
         let ours: Set<String> = ["cookie", "pubky-host", "if-none-match", "content-length", "content-type", "user-agent", "accept", "host"]
-        // What URLSession adds on its own. The two `Upload-*` headers make every PUT from a file a resumable upload
-        // (Apple's draft): a `104` answer would hand the upload to another URL, which the delegates refuse (see
-        // `aResumableUploadHandOffIsRefused`). The homeserver reads none of these.
+        // What URLSession adds on its own; the homeserver reads none of these. No `Upload-*` headers: the PUT is a data
+        // task, so never a resumable upload (see `aResumableUploadHandOffIsRefused`).
         let added = headers.map { $0.name.lowercased() }.filter { !ours.contains($0) }
-        #expect(Set(added) == ["accept-language", "accept-encoding", "connection", "upload-draft-interop-version", "upload-complete"], "\(added)")
+        #expect(Set(added) == ["accept-language", "accept-encoding", "connection"], "\(added)")
         #expect(added.count == Set(added).count, "none twice")
 
         print("""
@@ -76,9 +76,10 @@ struct URLSessionWireFormatTests {
         """)
     }
 
-    /// An upload task from a file is a resumable upload. A `104 Upload Resumption Supported` with a `Location`, then a
-    /// dropped connection, would make URLSession send a HEAD to that Location with the hand-set Cookie, without asking
-    /// the redirect delegate. The delegates stop the task at the 104.
+    /// An upload task would be a resumable upload: a `104 Upload Resumption Supported` with a `Location`, then a dropped
+    /// connection, would make URLSession send a HEAD to that Location with the hand-set Cookie, before any delegate could
+    /// stop it. The PUT is a data task, which URLSession never resumes elsewhere; the 1xx still ends it, reported as a
+    /// refused redirect, and nothing reaches the Location.
     @Test func aResumableUploadHandOffIsRefused() async throws {
         let second = try RawHTTPListener { _ in created }
         let secondPort = try await second.start()
@@ -92,6 +93,29 @@ struct URLSessionWireFormatTests {
         #expect(try await put(port: firstPort, route: .pathAddressed, ifNoneMatch: false, bytes: Data(repeating: 2, count: 1000)) == .failure(.redirect(status: 104)))
         try await Task.sleep(for: .milliseconds(500))
         #expect(second.connections == 0, "no HEAD, and so no cookie, went to the Location")
+    }
+
+    /// A data task with the body in memory still reports upload progress, up to the full size.
+    @Test func progressReachesTheFullSize() async throws {
+        let listener = try RawHTTPListener { _ in created }
+        let port = try await listener.start()
+        defer { listener.stop() }
+        let bytes = Data(repeating: 0x5A, count: 300_000)
+        let file = try TestFixtures.temporaryFile(bytes)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let upload = BlobUpload(owner: owner, blobID: "F9YN1FRPBR0WHXM88VKZAQ49ER", contentHash: "", fileURL: file, byteCount: Int64(bytes.count), contentType: "image/jpeg")
+        let storage = ResolvedStorage.testing(endpoint: .testing(scheme: .http, host: "localhost", port: port))
+        let cookie = try SessionCookie(sessionSecret: "\(owner):\(sentinel)", expectedOwner: owner)
+        let reports = OSAllocatedUnfairLock<[(sent: Int64, expected: Int64)]>(initialState: [])
+
+        let outcome = try await transport(port: port).put(upload, cookie: cookie, at: storage, ifNoneMatch: false) { sent, expected in
+            reports.withLock { $0.append((sent, expected)) }
+        }
+        #expect(outcome == .created)
+        let last = try #require(reports.withLock { $0.last })
+        #expect(last.sent == Int64(bytes.count))
+        #expect(last.expected == Int64(bytes.count))
+        #expect(listener.captures.first?.body == bytes)
     }
 
     @Test func aRedirectIsRefusedAndTheSecondHostSeesNothing() async throws {

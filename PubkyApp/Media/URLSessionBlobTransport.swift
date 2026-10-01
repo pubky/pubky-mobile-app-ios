@@ -34,8 +34,8 @@ extension URLSession {
     }
 }
 
-/// Safety net behind every task's own `UploadTaskDelegate`: refuses redirects, stops resumable-upload hand-offs and
-/// answers server-trust challenges the same way.
+/// Fallback for a task without its own delegate (the transport gives every task an `UploadTaskDelegate`, so none today):
+/// refuses redirects, stops 1xx hand-offs and answers server-trust challenges the same way.
 ///
 /// It deliberately implements only the **task-level** challenge method. URLSession sends server-trust challenges to a
 /// session-level `urlSession(_:didReceive:)` when one exists, which would bypass the task delegate that records a
@@ -137,10 +137,12 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
         return (answer.disposition, answer.credential)
     }
 
-    /// An upload task from a file is a resumable upload (every PUT carries `Upload-Draft-Interop-Version` and
-    /// `Upload-Complete`). After a `104 Upload Resumption Supported` with a `Location`, URLSession sends a HEAD to that
-    /// Location, on any host and with the hand-set Cookie, without asking the redirect delegate. Cancelling here stops
-    /// that request; the transport reports it like a refused redirect.
+    /// Defence in depth. An upload task (from a file or a stream) is a resumable upload in Apple's draft: after a
+    /// `104 Upload Resumption Supported` with a `Location`, URLSession sends a HEAD to that Location, on any host and
+    /// with the hand-set Cookie, without asking the redirect delegate. This callback only notifies, asynchronously, so
+    /// cancelling here cannot reliably stop that HEAD. The real protection is that the PUT is a data task with the body in
+    /// memory, which URLSession never treats as resumable; this only makes sure a stray 1xx ends the task and is reported
+    /// like a refused redirect.
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceiveInformationalResponse response: HTTPURLResponse) {
         let status = response.statusCode
         guard Self.isHandOff(status) else { return }
@@ -209,9 +211,13 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
     }
 }
 
-/// The URLSession transport (§4 of the upload plan). Uploads stream from the file with a per-task delegate, never
-/// through the async `upload(for:fromFile:)`, which buffers the whole response body and skips the delegate's data
+/// The URLSession transport (§4 of the upload plan). Every request runs as a data task with a per-task delegate, never
+/// through the async `upload(for:…)`/`data(for:)`, which buffer the whole response body and skip the delegate's data
 /// callbacks.
+///
+/// The PUT body is read into memory and sent as a data task, not as an upload task from the file: an upload task is a
+/// resumable upload (`Upload-Draft-Interop-Version`, `Upload-Complete`), which a server can hand to another URL with a
+/// `104` that URLSession follows with the cookie before any delegate can stop it. v1 images are at most 5 MiB.
 final class URLSessionBlobTransport: BlobTransport {
     private let session: URLSession
     private let builder: StorageRequestBuilder
@@ -267,13 +273,16 @@ final class URLSessionBlobTransport: BlobTransport {
         ifNoneMatch: Bool,
         progress: UploadProgress?
     ) async throws(BlobTransportError) -> PutOutcome {
-        let request = try builder.put(upload, cookie: cookie, at: storage, ifNoneMatch: ifNoneMatch)
+        var request = try builder.put(upload, cookie: cookie, at: storage, ifNoneMatch: ifNoneMatch)
         // The allow-rule once more, right before the cookie leaves.
         guard request.url?.host(percentEncoded: false)?.lowercased() == storage.endpoint.host else { throw .invalidRequest(.hostMismatch) }
         guard !Task.isCancelled else { throw .cancelled }
-        let outcome = await run(UploadTaskDelegate(trust: trust, limits: .put, progress: progress)) {
-            session.uploadTask(with: request, fromFile: upload.fileURL)
+        do {
+            request.httpBody = try Data(contentsOf: upload.fileURL)
+        } catch {
+            throw .transport(.cannotOpenFile)
         }
+        let outcome = await run(UploadTaskDelegate(trust: trust, limits: .put, progress: progress)) { session.dataTask(with: request) }
         let status = try Self.status(of: outcome)
         switch status {
         case 201: return .created
