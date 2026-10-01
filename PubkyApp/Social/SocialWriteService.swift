@@ -1,5 +1,6 @@
 import Foundation
 import PubkyAppSpecsKit
+import Security
 
 enum SocialWriteError: Error, Equatable, Sendable {
     /// No session secret in the Keychain: the user must sign in again.
@@ -8,6 +9,12 @@ enum SocialWriteError: Error, Equatable, Sendable {
     case invalid(String)
     /// The homeserver or transport failed; the SDK's message.
     case homeserver(String)
+
+    /// The HTTP status the homeserver answered, when the SDK's message carries one (`FFIHTTPStatus`).
+    var httpStatus: Int? {
+        guard case .homeserver(let message) = self else { return nil }
+        return FFIHTTPStatus.parse(message)
+    }
 }
 
 /// Writes social objects to the signed-in user's homeserver: the object is built and validated by
@@ -59,13 +66,62 @@ struct SocialWriteService: Sendable {
     }
 
     /// A post or reply object from `pubky-app-specs`: trims the content, mints a new timestamp id and
-    /// validates. Nothing is written; `put(url:json:)` sends it, and may send it again.
-    func postObject(content: String, kind: String, parent: String?) throws(SocialWriteError) -> SpecsObject {
+    /// validates. Nothing is written; `put(url:json:)` sends it, and may send it again. `attachments` are file
+    /// URIs (`pubky://…/files/{id}`) in the order added; `nil` or empty writes none.
+    func postObject(content: String, kind: String, parent: String?, attachments: [String]? = nil) throws(SocialWriteError) -> SpecsObject {
         do {
-            return try createPost(author: pubky, content: content, kind: kind, parent: parent, attachments: nil)
+            return try createPost(author: pubky, content: content, kind: kind, parent: parent, attachments: attachments?.isEmpty == true ? nil : attachments)
         } catch {
             throw .invalid(String(describing: error))
         }
+    }
+
+    // MARK: Media
+
+    /// A copy of this service that read the session once, now, and never reads the store again: every later write of
+    /// one publish (file records, the post, its tags, rollback DELETEs) uses this secret. The Keychain item is
+    /// `WhenUnlockedThisDeviceOnly`, so a publish that goes on after the phone locks would otherwise fail as a lost
+    /// session (lean upload plan §2). `.notSignedIn` when there is no session for `pubky`.
+    func pinned() throws(SocialWriteError) -> SocialWriteService {
+        let secret = try sessionSecret()
+        return SocialWriteService(sdk: sdk, store: PinnedSessionStore(session: StoredSession(pubky: pubky, sessionSecret: secret)), pubky: pubky)
+    }
+
+    /// The session cookie for the blob transport (stage 1 `SessionCookie`). `.notSignedIn` when there is no session or
+    /// its secret is not a well-formed cookie for `pubky`; the reason is never kept.
+    func sessionCookie() throws(SocialWriteError) -> SessionCookie {
+        let secret = try sessionSecret()
+        do {
+            return try SessionCookie(sessionSecret: secret, expectedOwner: pubky)
+        } catch {
+            throw .notSignedIn
+        }
+    }
+
+    /// A blob from `pubky-app-specs` (web `createBlob`): its content-hash id, path, `pubky://` URL and the ETag the
+    /// homeserver will report. Nothing is written; the bytes go out through the blob transport.
+    func blobObject(data: Data) throws(SocialWriteError) -> SpecsBlob {
+        do {
+            return try createBlob(author: pubky, data: data)
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
+    /// A file record from `pubky-app-specs` (web `createFile(name, src, content_type, size)`): `src` is the blob URL,
+    /// `size` the bytes uploaded. Mints a new timestamp id; nothing is written.
+    func fileObject(name: String, src: String, contentType: String, size: Int) throws(SocialWriteError) -> SpecsObject {
+        do {
+            return try createFile(author: pubky, name: name, src: src, contentType: contentType, size: UInt64(max(size, 0)))
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
+    /// `DELETE`s one of the signed-in user's own `pubky://…/pub/…` URLs (a blob or a file record).
+    func delete(url: String) async throws(SocialWriteError) {
+        let secret = try sessionSecret()
+        try Self.check(await sdk.deleteWithSession(url: url, sessionSecret: secret))
     }
 
     /// `PUT`s an object built earlier at its own URL. The object carries its id, so sending the same one
@@ -119,5 +175,23 @@ struct SocialWriteService: Sendable {
         case .failure(.sdk(let message)): throw .homeserver(message)
         case .failure(.malformedResponse), .failure(.malformedPayload): throw .homeserver("malformed response")
         }
+    }
+}
+
+/// The session as one publish read it (`SocialWriteService.pinned()`). Read-only: nothing in a publish writes or
+/// deletes the session.
+private struct PinnedSessionStore: SessionStore {
+    let session: StoredSession
+
+    func read() throws(SessionStoreError) -> SessionRecord? {
+        .supported(session)
+    }
+
+    func write(_ session: StoredSession) throws(SessionStoreError) {
+        throw .unavailable(status: errSecWrPerm)
+    }
+
+    func delete() throws(SessionStoreError) {
+        throw .unavailable(status: errSecWrPerm)
     }
 }
