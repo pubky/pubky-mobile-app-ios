@@ -425,6 +425,24 @@ struct MediaWriteServiceTests {
         #expect(rig.transport.putCalls.count == 2, "no third upload")
     }
 
+    /// The check before the post PUT is what stops it when the sheet closes during a record PUT (`PostWriteService`
+    /// does not check).
+    @Test(.timeLimit(.minutes(1))) func cancellingDuringARecordPutStopsBeforeThePost() async throws {
+        let rig = Rig()
+        let image = try rig.image(1)
+        rig.sdk.holdWrites()
+        let task = Task { try await rig.service.publish(content: "x", replyingTo: nil, explicitTags: [], attachments: [.prepared(image)]) }
+
+        await rig.sdk.waitUntilWritesHeld(1)  // the record PUT, on the lane
+        #expect(rig.sdk.writeCalls.last?.url.contains("/files/") == true)
+        task.cancel()
+        rig.sdk.releaseWrites()
+
+        #expect(await result(of: task) == .failure(.cancelled))
+        #expect(!rig.puts.contains { $0.contains("/posts/") }, "the post PUT never started")
+        #expect(rig.deletes.isEmpty, "what landed stays")
+    }
+
     @Test(.timeLimit(.minutes(1))) func cancellingAfterThePostWasAcceptedStartsNoTag() async throws {
         let rig = Rig()
         let image = try rig.image(1)
