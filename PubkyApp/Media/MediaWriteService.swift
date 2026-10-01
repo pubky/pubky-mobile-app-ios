@@ -36,9 +36,9 @@ enum MediaPublishError: Error, Equatable, Sendable {
     /// or the post was definitely rejected and its uploads were rolled back. A retry runs everything again with new
     /// ids, reusing the sanitized files.
     case failed(ComposeFailure)
-    /// The post PUT failed without a definite answer (no HTTP status, 408, or a 5xx other than 507), or a re-send of it
-    /// failed in any way: it may have landed. Nothing was rolled back. A retry re-sends this same post with
-    /// `resend(_:attachments:)`.
+    /// The post PUT failed without a definite answer (no HTTP status, 408, or a 5xx other than 507), or a re-send failed
+    /// in any way but a cancellation before its PUT (a session that cannot be read included): it may have landed.
+    /// Nothing was rolled back. A retry re-sends this same post with `resend(_:attachments:)`.
     case postOutcomeUnknown(ComposeFailure, post: PreparedPost, attachments: [UploadedAttachment])
     /// The publish was cancelled (sheet closed, background time over). What was sent stays.
     case cancelled
@@ -156,7 +156,9 @@ struct MediaWriteService: Sendable {
 
     /// Re-sends a post whose PUT ended without a definite answer, with the attachments it already points at. Nothing is
     /// uploaded, and nothing is ever rolled back: the first attempt may have landed whatever this one hears, and deleting
-    /// its files would break a live post. Every failure is `.postOutcomeUnknown` again, so a retry re-sends the same post.
+    /// its files would break a live post. Every failure is `.postOutcomeUnknown` again (the PUT's, or a session that cannot
+    /// be read), so a retry re-sends the same post. A cancellation before the PUT is `.cancelled`: nothing was sent, and
+    /// the caller still holds the post.
     func resend(_ post: PreparedPost, attachments: [UploadedAttachment]) async throws(MediaPublishError) -> MediaPublishResult {
         let pinned: SocialWriteService
         do {
