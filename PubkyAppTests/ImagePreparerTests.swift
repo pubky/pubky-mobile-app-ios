@@ -550,12 +550,15 @@ struct ImagePreparerTests {
             let url = try scratch.file(heic, ext: "heic")
             #expect(await ImagePreparer.isSupportedInput(url))
         }
-        if TestImages.canEncode(.webP) {
-            let animated = try #require(TestImages.encode([TestImages.marked(width: 16, height: 16), TestImages.marked(width: 16, height: 16, alpha: true)], type: .webP))
-            let url = try scratch.file(animated, ext: "webp")
-            try #require(TestImages.frameCount(of: url) > 1, "ImageIO wrote more than one frame")
-            #expect(await ImagePreparer.isSupportedInput(url) == false, "an animated WebP")
-        }
+    }
+
+    @Test(.enabled(if: TestImages.canEncode(.webP), "ImageIO cannot encode WebP here, so no animated WebP can be made"))
+    func theAddTimeTypeCheckRefusesAnAnimatedWebP() async throws {
+        let scratch = Scratch()
+        let animated = try #require(TestImages.encode([TestImages.marked(width: 16, height: 16), TestImages.marked(width: 16, height: 16, alpha: true)], type: .webP))
+        let url = try scratch.file(animated, ext: "webp")
+        try #require(TestImages.frameCount(of: url) > 1, "ImageIO wrote more than one frame")
+        #expect(await ImagePreparer.isSupportedInput(url) == false)
     }
 
     @Test func somethingThatIsNotAnImageIsRefused() async throws {
