@@ -498,3 +498,103 @@ struct LocalPostsReplyCountTests {
         #expect(fired.withLock { $0 }, "a card showing the count refreshes when the reply is recorded")
     }
 }
+
+// MARK: - Photos
+
+/// Uploaded files, each written to a test directory as its sanitized copy would be.
+private struct Uploads {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "LocalPostsModelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    func make(_ ids: [String]) throws -> [UploadedAttachment] {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        return try ids.enumerated().map { index, id in
+            let name = String(format: "%032x.jpg", index + 1)
+            let url = directory.appending(path: name)
+            try Data(repeating: UInt8(index), count: 100 + index).write(to: url)
+            return UploadedAttachment(
+                image: PreparedImage(fileURL: url, fileName: name, contentType: "image/jpeg", byteCount: 100 + index),
+                blobURI: "pubky://\(viewer)/pub/pubky.app/blobs/BLOB\(index)",
+                fileURI: "pubky://\(viewer)/pub/pubky.app/files/\(id)",
+                blobExistedBefore: false
+            )
+        }
+    }
+
+    func exists(_ attachment: UploadedAttachment) -> Bool {
+        FileManager.default.fileExists(atPath: attachment.image.fileURL.path(percentEncoded: false))
+    }
+}
+
+@MainActor
+struct LocalPostsPhotosTests {
+    private func photoPost(_ id: String, files: [UploadedAttachment]) -> PreparedPost {
+        var post = prepared(id, content: "Look", kind: .image)
+        post.attachments = files.map(\.fileURI)
+        return post
+    }
+
+    @Test func aPostWithPhotosListsThemAsNexusWill() async throws {
+        let rig = Rig()
+        let uploads = Uploads()
+        let files = try uploads.make(["0035Q4D3H1SG1", "0035Q4D3H1SG2"])
+        let local = await rig.model.record(photoPost("0035Q4D3H1SF1", files: files), writtenTags: [], author: userDetails, attachments: files)
+
+        #expect(local.details.kind == "image")
+        #expect(local.details.attachments == files.map(\.fileURI), "the URIs the post points at, in order")
+        #expect(local.attachments.map(\.uri) == files.map(\.fileURI))
+        let first = try #require(local.attachments.first)
+        #expect(first.id == "0035Q4D3H1SG1")
+        #expect(first.name == files[0].image.fileName && first.contentType == "image/jpeg" && first.size == 100)
+        #expect(first.src == files[0].blobURI && first.ownerID == viewer && first.isImage)
+        #expect(first.urls == NexusFileURLs(main: "\(viewer)/0035Q4D3H1SG1/main", feed: "\(viewer)/0035Q4D3H1SG1/feed", small: "\(viewer)/0035Q4D3H1SG1/small"))
+        #expect(first.indexedAt == local.details.indexedAt)
+        #expect(rig.model.post(local.id)?.attachments == local.attachments, "a detail opened from the feed has them too")
+    }
+
+    @Test func eachFileShowsFromItsLocalCopy() async throws {
+        let rig = Rig()
+        let files = try Uploads().make(["0035Q4D3H1SG1", "0035Q4D3H1SG2"])
+        await rig.model.record(photoPost("0035Q4D3H1SF1", files: files), writtenTags: [], author: nil, attachments: files)
+        #expect(rig.model.localFileURL(for: files[0].fileURI) == files[0].image.fileURL)
+        #expect(rig.model.localFileURL(for: files[1].fileURI) == files[1].image.fileURL)
+        #expect(rig.model.localFileURL(for: "pubky://\(other)/pub/pubky.app/files/0035Q4D3H1SG1") == nil, "someone else's file")
+    }
+
+    @Test func theLocalCopyOutlivesNexusListingThePostButNotTheLifetime() async throws {
+        let rig = Rig()
+        let uploads = Uploads()
+        let files = try uploads.make(["0035Q4D3H1SG1"])
+        await rig.model.record(photoPost("0035Q4D3H1SF1", files: files), writtenTags: [], author: nil, attachments: files)
+
+        rig.model.reconcile(with: [try nexusPost("0035Q4D3H1SF1")])
+        #expect(rig.model.entries.isEmpty, "Nexus lists the post")
+        #expect(rig.model.localFileURL(for: files[0].fileURI) != nil, "its CDN copies may lag: still the local file")
+        #expect(uploads.exists(files[0]))
+
+        rig.clock.advance(LocalPostsModel.lifetime)
+        #expect(rig.model.localFileURL(for: files[0].fileURI) == nil, "time is up")
+        rig.model.reconcile(with: [])
+        #expect(!uploads.exists(files[0]), "and the file is deleted")
+        #expect(rig.model.localFiles.isEmpty)
+    }
+
+    @Test func recordingAgainDeletesExpiredFiles() async throws {
+        let rig = Rig()
+        let uploads = Uploads()
+        let old = try uploads.make(["0035Q4D3H1SG1"])
+        await rig.model.record(photoPost("0035Q4D3H1SF1", files: old), writtenTags: [], author: nil, attachments: old)
+        rig.clock.advance(LocalPostsModel.lifetime + 1)
+
+        let new = try Uploads().make(["0035Q4D3H1SG2"])
+        await rig.model.record(photoPost("0035Q4D3H1SF2", files: new), writtenTags: [], author: nil, attachments: new)
+        #expect(!uploads.exists(old[0]))
+        #expect(rig.model.localFiles.keys.sorted() == [new[0].fileURI])
+    }
+
+    @Test func aTextPostHasNoAttachments() async {
+        let rig = Rig()
+        let local = await rig.model.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        #expect(local.details.attachments == nil && local.attachments.isEmpty)
+        #expect(rig.model.localFiles.isEmpty)
+    }
+}

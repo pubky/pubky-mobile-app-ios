@@ -3,7 +3,8 @@ import SwiftUI
 
 /// Attachments split by media type like the web app's `PostAttachments`: images and videos in a
 /// grid (images via the CDN `feed` variant, videos via `main`), audio as a player row, anything
-/// else as a file row that opens the `main` URL.
+/// else as a file row that opens the `main` URL. An image the viewer just published shows from its
+/// local file (`LocalPostsModel`) while the CDN may not have it yet.
 struct MediaAttachmentsView: View {
     let files: [NexusFileDetails]
     let endpoints: NexusEndpoints
@@ -41,7 +42,7 @@ private struct VisualGrid: View {
                         if file.isVideo {
                             VideoAttachment(url: endpoints.fileURL(relativePath: file.urls.main), name: file.name)
                         } else {
-                            RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain), points: files.count == 1 ? 320 : 180)
+                            RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain), points: files.count == 1 ? 320 : 180, fileURI: file.uri)
                                 .accessibilityLabel(file.name)
                         }
                     }
@@ -55,9 +56,14 @@ struct RemoteImage: View {
     let url: URL
     /// The longest side the picture is drawn at, in points (see `CachedAsyncImage`).
     var points: CGFloat = 320
+    /// The `pubky://…/files/{id}` the picture belongs to: a post the viewer just published shows it from the local
+    /// file it was uploaded from, while the CDN may not have it yet.
+    var fileURI: String?
+
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
 
     var body: some View {
-        CachedAsyncImage(url: url, points: points) { phase in
+        CachedAsyncImage(url: fileURI.flatMap { localPosts?.localFileURL(for: $0) } ?? url, points: points) { phase in
             switch phase {
             case .success(let image):
                 image.resizable().scaledToFill()

@@ -32,6 +32,9 @@ struct ImageLoadError: Error {}
 /// the session it fetches through (the default cache is about 512 KB of memory and 10 MB of disk, and does not
 /// keep anything bigger than a twentieth of that, which is most photos). A picture that is decoded at the size
 /// it is drawn at costs a fraction of the full image. Concurrent requests for one picture share one download.
+///
+/// A `file:` URL is read only inside the scratch directory: the photos of a post the viewer just published
+/// (`LocalPostsModel`). Any other file URL loads nothing, and is never handed to the session.
 final class ImageLoader: Sendable {
     /// In-memory budget for decoded images, in bytes.
     static let defaultMemoryLimit = 64 * 1024 * 1024
@@ -51,13 +54,16 @@ final class ImageLoader: Sendable {
     }
 
     private let http: any HTTPClient
+    /// The one directory `file:` URLs may point into.
+    private let scratch: MediaScratch
     private let memory: BoundedCache<ImageRequest, UIImage>
     private let inFlight = OSAllocatedUnfairLock(initialState: [ImageRequest: Task<UIImage?, Never>]())
     /// Decoded images are dropped on a memory warning; the `URLCache` still has their bytes.
     private let warnings: NotificationObservers
 
-    init(http: any HTTPClient, memoryLimit: Int = ImageLoader.defaultMemoryLimit, center: NotificationCenter = .default) {
+    init(http: any HTTPClient, memoryLimit: Int = ImageLoader.defaultMemoryLimit, center: NotificationCenter = .default, scratch: MediaScratch = .app) {
         self.http = http
+        self.scratch = scratch
         let memory = BoundedCache<ImageRequest, UIImage>(costLimit: memoryLimit)
         self.memory = memory
         warnings = NotificationObservers(center: center, [.init(UIApplication.didReceiveMemoryWarningNotification) { memory.removeAll() }])
@@ -91,6 +97,10 @@ final class ImageLoader: Sendable {
     }
 
     private func fetch(_ request: ImageRequest) async -> UIImage? {
+        if request.url.isFileURL {
+            guard scratch.contains(request.url), let data = try? Data(contentsOf: request.url) else { return nil }
+            return Self.decode(data, maxPixelSize: request.maxPixelSize)
+        }
         var urlRequest = URLRequest(url: request.url)
         urlRequest.setValue("image/*", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await http.data(for: urlRequest), response.statusCode == 200 else { return nil }
