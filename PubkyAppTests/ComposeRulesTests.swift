@@ -294,6 +294,7 @@ struct ComposeFailureTests {
             .media(.upload(.transport(.timedOut))),
             .media(.upload(.redirect(status: 307))),
             .media(.preparation(.unreadable)),
+            .cancelled,
         ]
         for failure in failures {
             #expect(failure.message(isReply: false) == "Could not create post. Try again.", "\(failure)")

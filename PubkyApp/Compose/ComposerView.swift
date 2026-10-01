@@ -27,6 +27,8 @@ struct ComposerScreen: View {
         _model = State(initialValue: ComposerModel(
             context: context,
             writes: writes,
+            media: mediaWrites,
+            backgroundActivity: backgroundActivity,
             localPosts: localPosts,
             mentions: MentionSearchModel(repository: nexus, viewer: viewer),
             author: known,
@@ -118,6 +120,11 @@ struct ComposerView: View {
             if let message { AccessibilityNotification.Announcement(message).post() }
         }
         .task { await model.loadAuthor() }
+        // Closed (or the session ended): no new publish step starts, and a draft's photos are deleted.
+        .onDisappear {
+            model.cancelPublish()
+            model.discard()
+        }
         .preferredColorScheme(.dark)
         .tint(Color.baseBrand)
         .accessibilityElement(children: .contain)
@@ -171,7 +178,7 @@ private struct ComposerPostButton: View {
 
     var body: some View {
         Button {
-            Task { await model.publish() }
+            model.startPublish()
         } label: {
             Text("Post")
                 .opacity(model.isPublishing ? 0 : 1)

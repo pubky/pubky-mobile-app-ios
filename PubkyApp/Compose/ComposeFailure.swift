@@ -17,6 +17,9 @@ enum ComposeFailure: Error, Equatable, Sendable {
     /// A write through the FFI (file record, post, tag) or the session.
     case write(SocialWriteError)
     case media(MediaError)
+    /// The publish was stopped before it finished: the sheet closed, or the background time ran out. What was sent
+    /// stays.
+    case cancelled
 
     /// Web `STORAGE_QUOTA_REACHED_MESSAGE` (`storageQuota.ts`), for a 507 on any PUT.
     static let storageLimitMessage = "You have reached your storage limit. Contact support to request more space."
@@ -52,7 +55,7 @@ enum ComposeFailure: Error, Equatable, Sendable {
         switch self {
         case .write(let error): return error.httpStatus
         case .media(.upload(.http(let status, _, _, _))): return status
-        case .media: return nil
+        case .media, .cancelled: return nil
         }
     }
 
