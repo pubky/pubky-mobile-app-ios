@@ -374,6 +374,18 @@ struct MediaWriteServiceTests {
         #expect(malformed.transport.putCalls.isEmpty && malformed.sdk.writeCalls.isEmpty)
     }
 
+    @Test func aTextOnlyPublishResolvesNothingAndNeedsNoCookie() async throws {
+        let rig = Rig()
+        // A secret the cookie builder refuses: only uploads need the cookie.
+        try rig.store.write(StoredSession(pubky: owner, sessionSecret: SDKFixtures.sessionSecret))
+        let published = try await rig.publish([], content: "just text").get()
+        #expect(published.attachments.isEmpty)
+        #expect(published.post.kind == .short)
+        #expect(rig.sdk.homeserverCalls.isEmpty && rig.sdk.httpsCalls.isEmpty, "no PKARR lookups")
+        #expect(rig.transport.featureCalls.isEmpty && rig.transport.presenceCalls.isEmpty && rig.transport.putCalls.isEmpty)
+        #expect(rig.puts == [published.post.url])
+    }
+
     @Test func aStorageThatCannotBeResolvedSendsNothing() async throws {
         let rig = Rig()
         rig.sdk.setHomeserverResponse(SDKFixtures.errorResponse("No homeserver found for this public key"), for: owner)
