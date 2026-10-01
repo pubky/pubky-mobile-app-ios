@@ -372,13 +372,13 @@ struct ComposerPublishTests {
         rig.sdk.setWriteFailure("Request failed: 503")
         await rig.model.publish()
 
-        #expect(rig.model.phase == .failed(.homeserver("Request failed: 503")))
+        #expect(rig.model.phase == .failed(.write(.homeserver("Request failed: 503"))))
         #expect(rig.model.text == "Will fail")
         #expect(rig.model.canPublish, "Post retries")
         #expect(rig.model.published == nil)
         #expect(rig.localPosts.entries.isEmpty, "nothing is shown until the homeserver accepted it")
         let id = try #require(rig.model.preparedPostID)
-        #expect(rig.model.errorMessage == "Couldn't reach your homeserver. Your post is still here, try again.")
+        #expect(rig.model.errorMessage == "Could not create post. Try again.")
         #expect(!(rig.model.errorMessage ?? "").contains("503"), "never the SDK's own message")
 
         rig.sdk.setWriteFailure(nil)
@@ -470,8 +470,8 @@ struct ComposerPublishTests {
         let rig = Rig(signedIn: false)
         rig.type("Hello")
         await rig.model.publish()
-        #expect(rig.model.phase == .failed(.notSignedIn))
-        #expect(rig.model.errorMessage == "Your session has expired. Sign in again to post.")
+        #expect(rig.model.phase == .failed(.write(.notSignedIn)))
+        #expect(rig.model.errorMessage == "Session expired. Please sign in.")
         #expect(rig.sdk.writeCalls.isEmpty)
         #expect(rig.model.preparedPostID != nil, "signing in again and tapping Post re-sends the same object")
     }
@@ -524,19 +524,22 @@ struct ComposerPublishTests {
 // MARK: - Copy
 
 struct ComposerCopyTests {
-    @Test func everyFailureHasStaticCopy() {
-        #expect(ComposerModel.message(for: .notSignedIn) == "Your session has expired. Sign in again to post.")
-        #expect(ComposerModel.message(for: .invalid("empty content")) == "This post can't be published. Check its length and try again.")
-        #expect(ComposerModel.message(for: .homeserver("Request failed: 503")) == "Couldn't reach your homeserver. Your post is still here, try again.")
-        #expect(ComposerModel.message(for: .notSignedIn, isReply: true) == "Your session has expired. Sign in again to reply.")
-        #expect(ComposerModel.message(for: .invalid("x"), isReply: true) == "This reply can't be published. Check its length and try again.")
-        #expect(ComposerModel.message(for: .homeserver("x"), isReply: true) == "Couldn't reach your homeserver. Your reply is still here, try again.")
+    /// The composer shows `ComposeFailure`'s copy (the table `ComposeFailureTests` checks), worded for a reply in a
+    /// reply composer.
+    @Test @MainActor func aReplyFailureIsWordedForAReply() async throws {
+        let rig = Rig(context: .reply(to: try parentPost()))
+        rig.type("I agree")
+        rig.sdk.setWriteFailure("Request failed: 503")
+        await rig.model.publish()
+        #expect(rig.model.errorMessage == "Could not post reply. Try again.")
     }
 
     @Test func rawSDKTextNeverReachesTheCopy() {
         for error in [SocialWriteError.invalid("secret detail"), .homeserver("Request failed: 500 at https://x")] {
-            let message = ComposerModel.message(for: error)
-            #expect(!message.contains("secret") && !message.contains("500") && !message.contains("https"))
+            for isReply in [false, true] {
+                let message = ComposeFailure.write(error).message(isReply: isReply)
+                #expect(!message.contains("secret") && !message.contains("500") && !message.contains("https"))
+            }
         }
     }
 

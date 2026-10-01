@@ -201,7 +201,7 @@ final class ComposeJourneyUITests: XCTestCase {
 
         let error = element(app, "composer.error")
         XCTAssertTrue(error.waitForExistence(timeout: 10))
-        XCTAssertEqual(error.label, "Couldn't reach your homeserver. Your post is still here, try again.")
+        XCTAssertEqual(error.label, "Could not create post. Try again.")
         XCTAssertEqual(app.textViews["composer.text"].value as? String, "Try me twice", "the text is intact")
         XCTAssertFalse(app.staticTexts["Post published"].exists)
 
