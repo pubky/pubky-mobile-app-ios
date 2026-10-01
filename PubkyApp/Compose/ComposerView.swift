@@ -77,7 +77,7 @@ struct ComposerView: View {
                         ComposerParentPreview(post: parent, endpoints: endpoints).equatable()
                     }
                     HStack(alignment: .top, spacing: Spacing.s3) {
-                        AvatarView(url: authorAvatarURL, name: model.author?.name, size: avatarSize)
+                        AvatarView(url: authorAvatarURL, name: model.author?.name, size: avatarSize, pubky: model.author?.id)
                         ComposerTextView(
                             text: $model.text,
                             selection: $model.selection,

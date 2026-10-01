@@ -162,7 +162,7 @@ struct HotTagCard: View {
                         ForEach(tag.taggersID.prefix(NexusPolicy.hotTaggersPerTag), id: \.self) { pubky in
                             let details = taggers[pubky]
                             Button { openTagger(pubky) } label: {
-                                AvatarView(url: details?.image == nil ? nil : endpoints.avatarURL(pubky: pubky, indexedAt: details?.indexedAt ?? 0), name: details?.name ?? pubky, size: 32)
+                                AvatarView(url: details?.image == nil ? nil : endpoints.avatarURL(pubky: pubky, indexedAt: details?.indexedAt ?? 0), name: details?.name ?? pubky, size: 32, pubky: pubky)
                                     .overlay(Circle().strokeBorder(Color.baseBackground, lineWidth: 1))
                             }
                             .buttonStyle(.plain)

@@ -15,7 +15,7 @@ struct UserRow: View {
         HStack(spacing: Spacing.s2) {
             Button(action: open) {
                 HStack(spacing: Spacing.s2) {
-                    AvatarView(url: user.image == nil ? nil : endpoints.avatarURL(pubky: user.id, indexedAt: user.indexedAt), name: user.name, size: 32)
+                    AvatarView(url: user.image == nil ? nil : endpoints.avatarURL(pubky: user.id, indexedAt: user.indexedAt), name: user.name, size: 32, pubky: user.id)
                     VStack(alignment: .leading, spacing: 0) {
                         Text(user.name.isEmpty ? "Unnamed" : user.name)
                             .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))

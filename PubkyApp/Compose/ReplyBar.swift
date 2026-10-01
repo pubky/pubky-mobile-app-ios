@@ -15,7 +15,7 @@ struct ReplyBar: View {
             compose(.reply(to: post))
         } label: {
             HStack(spacing: Spacing.s3) {
-                AvatarView(url: viewer?.avatarURL, name: viewer?.name, size: 40)
+                AvatarView(url: viewer?.avatarURL, name: viewer?.name, size: 40, pubky: viewer?.pubky)
                 // 44pt at the default size; the prompt wraps and the capsule grows with it at larger ones.
                 Text("Reply to \(name)…")
                     .font(PubkyFont.caption)

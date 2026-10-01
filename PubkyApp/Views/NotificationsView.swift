@@ -159,7 +159,7 @@ struct NotificationsView: View {
             if let destination = presentation.destination { linkHandler.open(destination) }
         } label: {
             HStack(spacing: Spacing.s2) {
-                AvatarView(url: actor?.image == nil ? nil : endpoints.avatarURL(pubky: actor!.id, indexedAt: actor!.indexedAt), name: actor?.name ?? item.actor, size: 24)
+                AvatarView(url: actor?.image == nil ? nil : endpoints.avatarURL(pubky: actor!.id, indexedAt: actor!.indexedAt), name: actor?.name ?? item.actor, size: 24, pubky: actor?.id ?? item.actor)
                 Text(presentation.text)
                     .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
                     .foregroundStyle(Color.baseForeground)

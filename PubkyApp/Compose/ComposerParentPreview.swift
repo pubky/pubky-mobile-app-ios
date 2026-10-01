@@ -22,7 +22,7 @@ struct ComposerParentPreview: View, Equatable {
         let content = ComposerParentContent(post)
         HStack(alignment: .top, spacing: Spacing.s3) {
             VStack(spacing: Spacing.s1) {
-                AvatarView(url: avatarURL, name: post.author?.name, size: 40)
+                AvatarView(url: avatarURL, name: post.author?.name, size: 40, pubky: post.details.author)
                 ThreadConnector()
             }
             VStack(alignment: .leading, spacing: Spacing.s2) {
