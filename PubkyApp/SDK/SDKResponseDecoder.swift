@@ -127,6 +127,24 @@ enum Z32PublicKey {
     }
 }
 
+/// The HTTP status inside an FFI error message, when the homeserver answered with one.
+///
+/// Pinned to pubky 0.10 `RequestError::Server`, displayed as `"Server responded with an error: {status} - {message}"`
+/// (`errors.rs:129`), where `{status}` is `reqwest::StatusCode`'s display (`"404 Not Found"`). The FFI wraps it, e.g.
+/// `"Failed to put: Request failed: Server responded with an error: 404 Not Found - Not found"`. No status (a
+/// transport error, a PKARR failure, a refused session import without a response) is `nil`. Re-check on every SDK pin
+/// bump.
+enum FFIHTTPStatus {
+    static let marker = "Server responded with an error: "
+
+    static func parse(_ message: String) -> Int? {
+        guard let range = message.range(of: marker) else { return nil }
+        let digits = message[range.upperBound...].prefix { $0.isASCII && $0.isNumber }
+        guard digits.count == 3, let status = Int(digits), (100...599).contains(status) else { return nil }
+        return status
+    }
+}
+
 /// Classification of a failed `revalidateSession` call.
 ///
 /// The strings are pinned to pubky-core-ffi `74fea507` (`src/lib.rs`, `revalidate_session`);
