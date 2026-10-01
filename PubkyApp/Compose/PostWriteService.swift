@@ -92,11 +92,16 @@ struct PostWriteService: Sendable {
     }
 
     /// One tag per label on the post, in order, one PUT each. Failures are collected, never thrown; call
-    /// after `publish` succeeded (a tag on a post that does not exist is an orphan).
+    /// after `publish` succeeded (a tag on a post that does not exist is an orphan). Once the task is cancelled no
+    /// further tag is sent; those labels count as failed.
     func writeTags(for post: PreparedPost) async -> TagWriteOutcome {
         let target = SocialWriteService.postURI(author: post.authorPubky, id: post.id)
         var outcome = TagWriteOutcome()
         for label in post.tagLabels {
+            guard !Task.isCancelled else {
+                outcome.failed.append(label)
+                continue
+            }
             do {
                 outcome.written.append(try await service.tag(uri: target, label: label))
             } catch {

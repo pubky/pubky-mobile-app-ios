@@ -832,6 +832,18 @@ final class FakeBlobTransport: BlobTransport {
         var putCalls: [PutCall] = []
         var holdPuts = false
         var heldPuts: [CheckedContinuation<Void, Never>] = []
+        var heldPutWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        /// Per blob id, ahead of the queues: parallel uploads take the queues in no fixed order.
+        var presenceByBlob: [String: BlobPresence] = [:]
+        var putByBlob: [String: Result<PutOutcome, BlobTransportError>] = [:]
+        /// HEADs and PUTs under way, and the most there ever were at once.
+        var inFlight = 0
+        var maxInFlight = 0
+
+        mutating func begin() {
+            inFlight += 1
+            maxInFlight = max(maxInFlight, inFlight)
+        }
     }
 
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
@@ -848,8 +860,13 @@ final class FakeBlobTransport: BlobTransport {
     func head(_ upload: BlobUpload, at storage: ResolvedStorage) async -> ProbeResponse {
         let presence = state.withLockUnchecked { state -> BlobPresence in
             state.presenceCalls.append((upload, storage.route))
+            state.begin()
+            if let scripted = state.presenceByBlob[upload.blobID] { return scripted }
             return state.presences.isEmpty ? .absent : state.presences.removeFirst()
         }
+        // Let the other uploads run, so concurrency shows in `maxInFlight`.
+        await Task.yield()
+        state.withLockUnchecked { $0.inFlight -= 1 }
         switch presence {
         case .matching: return ProbeResponse(status: 200, etag: "\"\(upload.contentHash)\"")
         case .absent: return ProbeResponse(status: 404)
@@ -863,17 +880,25 @@ final class FakeBlobTransport: BlobTransport {
         let call = PutCall(upload: upload, cookieOwner: cookie.owner, route: storage.route, host: storage.endpoint.host, ifNoneMatch: ifNoneMatch)
         // Recording, deciding to hold and parking happen under one lock, so a `release()` in between cannot miss it.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let proceed = state.withLockUnchecked { state -> Bool in
+            let (proceed, ready) = state.withLockUnchecked { state -> (Bool, [CheckedContinuation<Void, Never>]) in
                 state.putCalls.append(call)
-                guard state.holdPuts else { return true }
+                state.begin()
+                guard state.holdPuts else { return (true, []) }
                 state.heldPuts.append(continuation)
-                return false
+                let held = state.heldPuts.count
+                let ready = state.heldPutWaiters.filter { $0.count <= held }
+                state.heldPutWaiters.removeAll { $0.count <= held }
+                return (false, ready.map(\.continuation))
             }
+            ready.forEach { $0.resume() }
             if proceed { continuation.resume() }
         }
+        await Task.yield()
+        defer { state.withLockUnchecked { $0.inFlight -= 1 } }
         guard !Task.isCancelled else { throw .cancelled }
         let result = state.withLockUnchecked { state -> Result<PutOutcome, BlobTransportError> in
-            state.puts.isEmpty ? .success(.created) : state.puts.removeFirst()
+            if let scripted = state.putByBlob[upload.blobID] { return scripted }
+            return state.puts.isEmpty ? .success(.created) : state.puts.removeFirst()
         }
         progress?(upload.byteCount, upload.byteCount)
         return try result.get()
@@ -885,6 +910,13 @@ final class FakeBlobTransport: BlobTransport {
     func scriptInfo(_ response: ProbeResponse) { state.withLockUnchecked { $0.infoResponse = response } }
     func scriptPresence(_ answers: [BlobPresence]) { state.withLockUnchecked { $0.presences = answers } }
     func scriptPuts(_ results: [Result<PutOutcome, BlobTransportError>]) { state.withLockUnchecked { $0.puts = results } }
+    /// What the HEAD of one blob answers, whatever order the uploads run in.
+    func scriptPresence(_ presence: BlobPresence, forBlob blobID: String) { state.withLockUnchecked { $0.presenceByBlob[blobID] = presence } }
+    /// What the PUT of one blob answers, whatever order the uploads run in.
+    func scriptPut(_ result: Result<PutOutcome, BlobTransportError>, forBlob blobID: String) { state.withLockUnchecked { $0.putByBlob[blobID] = result } }
+
+    /// The most HEADs and PUTs that were ever under way at once.
+    var maxInFlight: Int { state.withLockUnchecked { $0.maxInFlight } }
 
     var featureCalls: [HomeserverEndpoint] { state.withLockUnchecked { $0.featureCalls } }
     var presenceCalls: [(upload: BlobUpload, route: StorageRoute)] { state.withLockUnchecked { $0.presenceCalls } }
@@ -893,6 +925,18 @@ final class FakeBlobTransport: BlobTransport {
 
     /// PUTs from now on wait until `release()`.
     func hold() { state.withLockUnchecked { $0.holdPuts = true } }
+
+    /// Suspends until `count` PUTs are held; no polling. A test that never gets there is stopped by its time limit.
+    func waitUntilPutsHeld(_ count: Int) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let reached = state.withLockUnchecked { state -> Bool in
+                if state.heldPuts.count >= count { return true }
+                state.heldPutWaiters.append((count, continuation))
+                return false
+            }
+            if reached { continuation.resume() }
+        }
+    }
 
     /// Lets every held PUT (and later ones) through.
     func release() {
