@@ -52,8 +52,22 @@ struct MainView: View {
     /// Whether a side drawer is open, so the bottom bar can step out of VoiceOver's way.
     @State private var drawers = DrawerPresence()
     private let postWrites: PostWriteService
+    /// Posts with photos: uploads, then the post.
+    private let mediaWrites: MediaWriteService
+    private let backgroundActivity: any BackgroundActivity
 
-    init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository, writes: SocialWriteService, preferencesSync: PreferencesSyncService) {
+    init(
+        session: AppSessionModel,
+        pubky: String,
+        profile: ProfileState,
+        nexus: NexusRepository,
+        preferencesStore: PreferencesStore,
+        feeds: CustomFeedsRepository,
+        writes: SocialWriteService,
+        preferencesSync: PreferencesSyncService,
+        backgroundActivity: any BackgroundActivity,
+        blobTransport: any BlobTransport
+    ) {
         self.session = session
         self.pubky = pubky
         self.profile = profile
@@ -73,6 +87,8 @@ struct MainView: View {
         _localPosts = State(initialValue: localPosts)
         _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts))
         postWrites = PostWriteService(service: writes)
+        mediaWrites = MediaWriteService(writes: writes, transport: blobTransport)
+        self.backgroundActivity = backgroundActivity
     }
 
     var body: some View {
@@ -91,7 +107,7 @@ struct MainView: View {
         }
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
-        .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, localPosts: localPosts, viewer: pubky, profile: profile, router: router, notices: notices))
+        .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, viewer: pubky, profile: profile, router: router, notices: notices))
         .environment(preferences)
         .environment(follows)
         .environment(tagWrites)
@@ -196,6 +212,8 @@ private struct ComposerPresentation: ViewModifier {
     @Bindable var composer: ComposePresenter
     let nexus: NexusRepository
     let writes: PostWriteService
+    let mediaWrites: MediaWriteService
+    let backgroundActivity: any BackgroundActivity
     let localPosts: LocalPostsModel
     let viewer: String
     let profile: ProfileState
@@ -204,7 +222,7 @@ private struct ComposerPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(item: $composer.context) { context in
-            ComposerScreen(context: context, nexus: nexus, writes: writes, localPosts: localPosts, viewer: viewer, profile: profile) { published in
+            ComposerScreen(context: context, nexus: nexus, writes: writes, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, viewer: viewer, profile: profile) { published in
                 notices.published(published, from: context, over: router.path.last)
             }
         }
