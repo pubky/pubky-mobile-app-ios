@@ -55,4 +55,34 @@ struct PublishNoticeTests {
         let result = try published(id: "0035Q4D3H1SF1")
         #expect(PublishNotice(published: result, context: .post) != PublishNotice(published: result, context: .post), "a new id restarts the dismiss timer")
     }
+
+    // MARK: Edit profile saves
+
+    @Test func aSavedProfileSaysSoWithNothingToView() {
+        let notice = PublishNotice.profileUpdated()
+        #expect(notice.message == "Profile updated")
+        #expect(notice.target == nil, "no View: the save opens the profile itself")
+        #expect(!notice.isVisible(onTopOf: .profile))
+        #expect(notice != PublishNotice.profileUpdated(), "a new id restarts the dismiss timer")
+    }
+
+    @MainActor
+    @Test func aFailedSaveShowsItsMessageUntilASaveWorks() throws {
+        let center = PublishNoticeCenter()
+        center.profileSaved(.failed(message: "Could not update profile"))
+        let first = try #require(center.profileError)
+        #expect(first.message == "Could not update profile")
+        #expect(center.notice == nil)
+
+        center.profileSaved(.failed(message: "Could not update profile"))
+        let second = try #require(center.profileError)
+        #expect(second != first, "the same message again restarts the dismiss timer")
+        center.dismiss(first)
+        #expect(center.profileError == second, "the older error's timer leaves the newer one")
+
+        center.profileSaved(.saved)
+        #expect(center.profileError == nil, "the retry worked: the error no longer holds")
+        #expect(center.notice?.message == "Profile updated")
+        #expect(center.notice?.target == nil)
+    }
 }

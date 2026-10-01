@@ -11,7 +11,9 @@ extension URL {
 }
 
 /// What the app-wide `openURL` action does with a URL: the last line of defence behind the parsers,
-/// so a link that slips into any `Text`, `Link` or `Button` still cannot reach another app.
+/// so a link that slips into any `Text`, `Link` or `Button` still cannot reach another app. One place opens more, on
+/// purpose: the profile's Links section opens its `mailto:` and `tel:` links itself, as the web's
+/// `shouldBypassLinkConfirmation` does.
 enum ExternalLinkPolicy {
     enum Decision: Equatable {
         /// Ask "Leave Pubky?" first (the privacy setting is on).

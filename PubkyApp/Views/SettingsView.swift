@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Settings sections, in the Figma "Pubky / Navbar / Settings" tab order (web `SETTINGS_ROUTES`).
-/// Edit profile is a homeserver write and arrives with the specs/FFI write path.
+/// Edit profile is a screen of its own (`AppRoute.editProfile`, web `/settings/edit`), opened from Account.
 enum SettingsSection: String, CaseIterable, Identifiable, Hashable, Sendable {
     case account
     case notifications
@@ -42,6 +42,8 @@ struct SettingsView: View {
     @Bindable var preferences: PreferencesModel
     let repository: NexusRepository
     let signOut: () -> Void
+    /// Account's "Edit profile"; nil keeps it disabled ("coming soon").
+    var editProfile: (() -> Void)?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,7 +67,7 @@ struct SettingsView: View {
     private var content: some View {
         switch section {
         case .account:
-            AccountSettingsCard(pubky: preferences.pubky, signOut: signOut)
+            AccountSettingsCard(pubky: preferences.pubky, signOut: signOut, editProfile: editProfile)
         case .notifications:
             NotificationSettingsCard(preferences: preferences)
         case .privacy:
@@ -288,6 +290,7 @@ struct PubkySwitchStyle: ToggleStyle {
 struct AccountSettingsCard: View {
     let pubky: String
     let signOut: () -> Void
+    var editProfile: (() -> Void)?
 
     var body: some View {
         SettingsCard(section: .account, description: "Your keys live in Pubky Ring; this app only holds a session.") {
@@ -304,7 +307,9 @@ struct AccountSettingsCard: View {
                 title: "Edit your profile",
                 description: "Update your bio or user picture, so friends can find you easier.",
                 buttonTitle: "Edit profile",
-                icon: .iconPencil
+                icon: .iconPencil,
+                action: editProfile,
+                accessibilityID: editProfile == nil ? nil : AccessibilityID.settingsEditProfile
             )
             SettingsDivider()
             SettingsOption(

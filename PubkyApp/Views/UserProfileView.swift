@@ -56,6 +56,8 @@ struct UserProfileView: View {
     @Bindable var model: ProfileScreenModel
     let endpoints: NexusEndpoints
     var signOut: (() -> Void)?
+    /// Opens Edit profile from the own profile; nil keeps its buttons disabled ("coming soon").
+    var editProfile: (() -> Void)?
 
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
@@ -92,10 +94,10 @@ struct UserProfileView: View {
             if let notifications = model.notifications {
                 NotificationsView(model: notifications, endpoints: endpoints)
             } else {
-                ProfileOverviewView(model: model, endpoints: endpoints, signOut: signOut)
+                ProfileOverviewView(model: model, endpoints: endpoints, signOut: signOut, editProfile: editProfile)
             }
         case .overview:
-            ProfileOverviewView(model: model, endpoints: endpoints, signOut: signOut)
+            ProfileOverviewView(model: model, endpoints: endpoints, signOut: signOut, editProfile: editProfile)
         case .posts:
             titled("Posts by \(displayName)", count: counts?.posts) {
                 PostListView(model: model.feed(for: .posts), endpoints: endpoints, emptyTitle: "No posts yet", emptyDetail: model.isOwnProfile ? "Your posts will show up here." : "This account hasn't posted anything yet.")
@@ -161,6 +163,7 @@ private struct ProfileOverviewView: View {
     @Bindable var model: ProfileScreenModel
     let endpoints: NexusEndpoints
     var signOut: (() -> Void)?
+    var editProfile: (() -> Void)?
 
     @Environment(\.openURL) private var openURL
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
@@ -173,7 +176,7 @@ private struct ProfileOverviewView: View {
                 switch (model.user.user, model.user.phase) {
                 case (let nexusUser?, _):
                     let user = shown(nexusUser)
-                    ProfileHeaderView(user: user, isOwnProfile: model.isOwnProfile, endpoints: endpoints, signOut: signOut)
+                    ProfileHeaderView(user: user, isOwnProfile: model.isOwnProfile, endpoints: endpoints, signOut: signOut, editProfile: editProfile)
                     taggedAs(user)
                     links(user)
                     latestPosts(user)
@@ -240,41 +243,65 @@ private struct ProfileOverviewView: View {
         return NexusUser(details: details, counts: user.counts, tags: user.tags, relationship: user.relationship, socialGraphStatus: user.socialGraphStatus)
     }
 
-    /// Figma "Pubky / Sidebar / Sections" (Links): link icon, title, chevron.
+    /// Figma "Pubky / Sidebar / Sections" (Links), web `ProfilePageLinks`: link icon, title, chevron for each link the web
+    /// would open (`ProfileFormRules.isAllowedLinkURL`: http(s) with a host, `mailto:`, `tel:`), "No links added yet."
+    /// when there are none, and on the viewer's own profile "Add Link", which opens Edit profile.
     @ViewBuilder
     private func links(_ user: NexusUser) -> some View {
         let links = (user.details.links ?? []).compactMap { link -> (title: String, url: URL)? in
-            guard let url = URL(string: link.url), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
-            let title = link.title.isEmpty ? (url.host ?? link.url) : link.title
+            let value = ProfileFormRules.trimmed(link.url)
+            guard ProfileFormRules.isAllowedLinkURL(value), let url = URL(string: value) else { return nil }
+            let title = link.title.isEmpty ? (url.host ?? value) : link.title
             return (title, url)
         }
-        if !links.isEmpty {
-            VStack(alignment: .leading, spacing: Spacing.s2) {
-                SectionTitle(text: "Links")
-                ForEach(links, id: \.url) { link in
-                    Button {
-                        openURL(link.url)
-                    } label: {
-                        HStack(spacing: Spacing.s4) {
-                            HStack(spacing: 10) {
-                                Image(.iconLink).resizable().frame(width: 16, height: 16)
-                                    .foregroundStyle(Color.baseMutedForeground)
-                                Text(link.title)
-                                    .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
-                                    .foregroundStyle(Color.baseSecondaryForeground)
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
-                            }
-                            Image(.iconChevronRight).resizable().frame(width: 16, height: 16)
+        VStack(alignment: .leading, spacing: Spacing.s2) {
+            SectionTitle(text: "Links")
+            // By position, as the web: two links may share a URL.
+            ForEach(Array(links.enumerated()), id: \.offset) { _, link in
+                Button {
+                    open(link.url)
+                } label: {
+                    HStack(spacing: Spacing.s4) {
+                        HStack(spacing: 10) {
+                            Image(.iconLink).resizable().frame(width: 16, height: 16)
                                 .foregroundStyle(Color.baseMutedForeground)
+                            Text(link.title)
+                                .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
+                                .foregroundStyle(Color.baseSecondaryForeground)
+                                .lineLimit(1)
+                            Spacer(minLength: 0)
                         }
-                        .frame(minHeight: 24)
-                        .contentShape(Rectangle())
+                        Image(.iconChevronRight).resizable().frame(width: 16, height: 16)
+                            .foregroundStyle(Color.baseMutedForeground)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Open \(link.title)")
+                    .frame(minHeight: 24)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open \(link.title)")
             }
+            if links.isEmpty {
+                Text("No links added yet.")
+                    .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
+                    .foregroundStyle(Color.baseMutedForeground)
+            }
+            if model.isOwnProfile, let editProfile {
+                Button(action: editProfile) {
+                    Label { Text("Add Link") } icon: { Image(.iconLink).resizable() }
+                }
+                .buttonStyle(.pubky(.outline, size: .small))
+                .padding(.top, Spacing.s2)
+                .accessibilityIdentifier(AccessibilityID.profileAddLink)
+            }
+        }
+    }
+
+    /// A web link goes through the app's `openURL` (the "Leave Pubky?" prompt when it is on), which lets nothing else
+    /// through. `mailto:` and `tel:` open straight away, as on the web (`shouldBypassLinkConfirmation`).
+    private func open(_ url: URL) {
+        switch url.scheme?.lowercased() {
+        case "mailto", "tel": UIApplication.shared.open(url)
+        default: openURL(url)
         }
     }
 
@@ -323,6 +350,8 @@ struct ProfileHeaderView: View {
     let isOwnProfile: Bool
     let endpoints: NexusEndpoints
     var signOut: (() -> Void)?
+    /// Nil: the disabled "Edit profile (coming soon)" pill.
+    var editProfile: (() -> Void)?
 
     @State private var copiedPubky = false
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
@@ -386,8 +415,13 @@ struct ProfileHeaderView: View {
 
             AdaptiveStack(spacing: Spacing.s3) {
                 if isOwnProfile {
-                    HeaderPill(icon: .iconPencil, title: "Edit profile", action: nil)
-                        .accessibilityLabel("Edit profile (coming soon)")
+                    if let editProfile {
+                        HeaderPill(icon: .iconPencil, title: "Edit profile", action: editProfile)
+                            .accessibilityIdentifier(AccessibilityID.profileEditProfile)
+                    } else {
+                        HeaderPill(icon: .iconPencil, title: "Edit profile", action: nil)
+                            .accessibilityLabel("Edit profile (coming soon)")
+                    }
                     if let signOut {
                         HeaderPill(icon: .iconLogOut, title: "Sign out", action: signOut)
                             .accessibilityIdentifier(AccessibilityID.profileSignOutButton)
@@ -420,8 +454,9 @@ struct ProfileHeaderView: View {
 }
 
 /// Figma header "Button": 32pt secondary pill, 16pt icon, `text-xs/bold` label, stretching to share
-/// the row. `action == nil` renders the pill disabled (writes that are not available yet).
-private struct HeaderPill: View {
+/// the row. `action == nil` renders the pill disabled (writes that are not available yet). Edit profile's header
+/// reuses it for the pubky.
+struct HeaderPill: View {
     let icon: ImageResource
     let title: String
     let action: (() -> Void)?

@@ -33,7 +33,7 @@ struct RouterTests {
         let router = Router(viewer: viewer)
         #expect(router.activeTab == .home)
         let expected: [(AppRoute, BottomBar.Tab?)] = [
-            (.profile, .profile), (.settings(nil), .settings), (.hot, .hot), (.search, .search),
+            (.profile, .profile), (.settings(nil), .settings), (.editProfile, .settings), (.hot, .hot), (.search, .search),
             (.collections, .collections), (.bookmarks, .collections),
             (.comingSoon(title: "x"), nil), (.post(author: other, id: "1"), nil), (.user(pubky: other), nil), (.tag(label: "t"), nil),
         ]
@@ -55,6 +55,18 @@ struct RouterTests {
         #expect(router.path == [.settings(nil)])
         router.select(.home)
         #expect(router.path.isEmpty)
+    }
+
+    /// A saved profile opens the Profile tab (web: `router.push('/profile')`), wherever Edit profile was opened from.
+    @Test func aSavedProfileOpensTheProfileTab() {
+        let router = Router(viewer: viewer)
+        router.push(.settings(nil))
+        router.push(.editProfile)
+        router.select(.profile)
+        #expect(router.path == [.profile])
+        router.push(.editProfile)
+        router.select(.profile)
+        #expect(router.path == [.profile], "from the own profile's Edit profile: back to that profile, not stacked on it")
     }
 
     @Test func aDeletedPostsDetailIsLeftOnlyWhileItIsOnTop() {
