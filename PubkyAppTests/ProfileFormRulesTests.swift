@@ -20,10 +20,17 @@ struct ProfileFormRulesTests {
         #expect(ProfileFormRules.nameError("  abc  ") == nil)
     }
 
-    @Test func anEmojiCountsAsTwoUnits() {
-        #expect(ProfileFormRules.nameError("a😀") == nil, "1 + 2 UTF-16 units, as the web's .length")
-        #expect(ProfileFormRules.nameError(String(repeating: "😀", count: 25)) == nil, "50 units")
-        #expect(ProfileFormRules.nameError(String(repeating: "😀", count: 25) + "a") == "Name must be no more than 50 characters")
+    @Test func anEmojiIsOneCodePoint() {
+        #expect(ProfileFormRules.nameError("ab😀") == nil, "3 code points (4 UTF-16 units), as zod 4 and specs count")
+        #expect(ProfileFormRules.nameError("a😀") == "Name must be at least 3 characters", "2 code points, though 3 UTF-16 units")
+        #expect(ProfileFormRules.nameError(String(repeating: "😀", count: 50)) == nil, "50 code points, 100 UTF-16 units")
+        #expect(ProfileFormRules.nameError(String(repeating: "😀", count: 51)) == "Name must be no more than 50 characters")
+        #expect(ProfileFormRules.nameError("👨‍👩‍👧") == nil, "a family emoji is 5 code points")
+        #expect(ProfileFormRules.bioError(String(repeating: "😀", count: 160)) == nil)
+        #expect(ProfileFormRules.bioError(String(repeating: "😀", count: 161)) == "Bio must be no more than 160 characters")
+        #expect(ProfileFormRules.newLinkLabelError(String(repeating: "😀", count: 60)) == "Alphanumeric only", "60 code points pass the length")
+        #expect(ProfileFormRules.newLinkLabelError(String(repeating: "😀", count: 101)) == "Max 100 characters")
+        #expect(ProfileFormRules.length("ab😀") == 3)
     }
 
     @Test func deletedIsReserved() {
