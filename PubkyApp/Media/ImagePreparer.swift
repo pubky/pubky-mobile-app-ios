@@ -78,6 +78,16 @@ struct ImagePreparer: Sendable {
         }
     }
 
+    /// Whether `prepare` takes this file's type, read from its bytes: JPEG, PNG, GIF, still WebP or HEIC/HEIF. The
+    /// composer refuses anything else when it is added, as the web does by MIME type (`usePostInput` `unsupportedType`).
+    static func isSupportedInput(_ url: URL) async -> Bool {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+              let typeIdentifier = CGImageSourceGetType(source) as String?,
+              let type = InputType(typeIdentifier)
+        else { return false }
+        return type != .webP || CGImageSourceGetCount(source) <= 1
+    }
+
     /// The sanitized copy of `input`, written to `outputDirectory`.
     func prepare(_ input: URL) async throws(ImagePreparationError) -> PreparedImage {
         guard let source = CGImageSourceCreateWithURL(input as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),

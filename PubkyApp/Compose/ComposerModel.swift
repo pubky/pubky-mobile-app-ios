@@ -6,7 +6,7 @@ import Observation
 /// everything a composer does can be tested by calling methods.
 ///
 /// Photos (web `usePostInput` attachments): each picked item is a slot that loads, then holds its file; the
-/// add-time checks (count, raw size) and failed loads are reported in `attachmentMessage`. Removing an item or
+/// add-time checks (count, type, raw size) and failed loads are reported in `attachmentMessage`. Removing an item or
 /// discarding the draft deletes its file.
 ///
 /// Publishing keeps the sheet open with the text read-only; the post only appears in the app once the
@@ -74,6 +74,7 @@ final class ComposerModel {
     /// Why a picked item was not added (web `AttachmentRejectionReason`, plus a load that failed).
     enum AttachmentRejection: Equatable, Sendable {
         case maxFiles
+        case unsupportedType
         case imageTooLarge
         case loadFailed
     }
@@ -209,6 +210,8 @@ final class ComposerModel {
         switch reason {
         case .maxFiles:
             return "Maximum \(ComposeRules.maxAttachments) files allowed. Some files were not added."
+        case .unsupportedType:
+            return count == 1 ? ComposeFailure.unsupportedTypeMessage : "\(count) files have an unsupported type. Supported: gif, jpeg, png, webp."
         case .imageTooLarge:
             let limit = "\(ImagePreparer.maxRawBytes / (1024 * 1024))MB"
             return count == 1 ? "Image exceeds the \(limit) limit." : "\(count) images exceed the \(limit) limit."
@@ -316,8 +319,8 @@ final class ComposerModel {
     // MARK: Photos
 
     /// Adds picked items (web `handleFilesAdded`): as many as fit, each a loading slot until its file arrives; the rest
-    /// are refused. A file over `ImagePreparer.maxRawBytes`, or one that could not be loaded, is refused when it
-    /// arrives. Clears the last `attachmentMessage`.
+    /// are refused. A file of a type `ImagePreparer` does not take, one over `ImagePreparer.maxRawBytes`, or one that
+    /// could not be loaded, is refused when it arrives. Clears the last `attachmentMessage`.
     func addAttachments(_ loads: [AttachmentLoad]) {
         guard isEditable, !loads.isEmpty else { return }
         clearAttachmentMessage()
@@ -332,12 +335,14 @@ final class ComposerModel {
             attachments.append(Attachment(id: id, file: nil))
             loadTasks[id] = Task { [weak self] in
                 let url = await load()
+                var isSupported = false
+                if let url { isSupported = await ImagePreparer.isSupportedInput(url) }
                 guard let self else {
                     // The composer is gone: nothing holds the file.
                     if let url { try? FileManager.default.removeItem(at: url) }
                     return
                 }
-                self.finishLoading(id, url: url)
+                self.finishLoading(id, url: url, isSupported: isSupported)
             }
         }
         if loads.count > free { reject(.maxFiles) }
@@ -384,8 +389,8 @@ final class ComposerModel {
     }
 
     /// A picked item's file arrived, or its load failed. The slot may be gone (removed, discarded): then the file is
-    /// deleted and nothing is reported.
-    private func finishLoading(_ id: Attachment.ID, url: URL?) {
+    /// deleted and nothing is reported. Checked in the web's order: the type, then the size.
+    private func finishLoading(_ id: Attachment.ID, url: URL?, isSupported: Bool) {
         loadTasks[id] = nil
         guard let index = attachments.firstIndex(where: { $0.id == id }) else {
             if let url { Self.deleteFile(url) }
@@ -395,6 +400,12 @@ final class ComposerModel {
             if let url { Self.deleteFile(url) }
             attachments.remove(at: index)
             reject(.loadFailed)
+            return
+        }
+        guard isSupported else {
+            Self.deleteFile(url)
+            attachments.remove(at: index)
+            reject(.unsupportedType)
             return
         }
         guard size <= ImagePreparer.maxRawBytes else {
