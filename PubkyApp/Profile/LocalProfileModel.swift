@@ -45,15 +45,16 @@ final class LocalProfileModel {
     /// Records a save. `json` is the `profile.json` that was PUT; `avatar` what the save did to the picture. The entry
     /// replaces the last one; an unchanged picture keeps the last entry's. A replaced file the entry no longer uses is
     /// deleted. The entry is in place before the first suspension, so views update at once; then the viewer's user cache
-    /// entries are dropped. Nothing happens when `json` cannot be read.
+    /// entries are dropped, also when `json` cannot be read (then the entry is left as it was).
     func record(json: String, avatar: Avatar) async {
-        guard let written = try? JSONDecoder().decode(WrittenProfile.self, from: Data(json.utf8)) else { return }
-        let previous = entry?.avatar
-        let kept = avatar == .unchanged ? (previous ?? .unchanged) : avatar
-        if case .replaced(let old)? = previous, kept != previous {
-            try? FileManager.default.removeItem(at: old)
+        if let written = try? JSONDecoder().decode(WrittenProfile.self, from: Data(json.utf8)) {
+            let previous = entry?.avatar
+            let kept = avatar == .unchanged ? (previous ?? .unchanged) : avatar
+            if case .replaced(let old)? = previous, kept != previous {
+                try? FileManager.default.removeItem(at: old)
+            }
+            entry = Entry(name: written.name, bio: written.bio ?? "", links: written.links ?? [], image: written.image, avatar: kept)
         }
-        entry = Entry(name: written.name, bio: written.bio ?? "", links: written.links ?? [], image: written.image, avatar: kept)
         await repository.cache.remove(key: NexusRepository.Key.user(viewer))
         await repository.cache.remove(key: NexusRepository.Key.userView(viewer, viewer: viewer))
     }

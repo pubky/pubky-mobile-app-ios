@@ -115,9 +115,12 @@ struct LocalProfileModelTests {
         #expect(await cache.read(NexusUser.self, key: NexusRepository.Key.userView(other, viewer: viewer)) != nil, "only the viewer's")
     }
 
-    @Test func unreadableJSONChangesNothing() async throws {
+    @Test func unreadableJSONLeavesTheEntryButStillDropsTheCache() async throws {
         let rig = Rig()
+        let user = try JSONDecoder().decode(NexusUser.self, from: NexusFixtures.data(NexusFixtures.userJSON(id: viewer, name: "Cached")))
+        await rig.repository.cache.write(user, key: NexusRepository.Key.userView(viewer, viewer: viewer))
         await rig.model.record(json: "not json", avatar: .deleted)
         #expect(rig.model.entry == nil)
+        #expect(await rig.repository.cache.read(NexusUser.self, key: NexusRepository.Key.userView(viewer, viewer: viewer)) == nil)
     }
 }
