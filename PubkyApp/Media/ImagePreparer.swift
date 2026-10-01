@@ -101,7 +101,9 @@ struct ImagePreparer: Sendable {
         // (lean upload plan Q5): refused until then.
         if type == .webP, frames > 1 { throw .unsupportedType }
 
-        let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
+        // The primary image, not index 0: a multi-image HEIC can keep its primary elsewhere.
+        let primary = CGImageSourceGetPrimaryImageIndex(source)
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, primary, nil) as? [CFString: Any] ?? [:]
         let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
         let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
         let hasAlpha = (properties[kCGImagePropertyHasAlpha] as? NSNumber)?.boolValue ?? false
@@ -114,7 +116,7 @@ struct ImagePreparer: Sendable {
         for attempt in Self.attempts(longestEdge: longestEdge, lossy: output == .jpeg) {
             if current?.edge != attempt.edge {
                 current = nil
-                guard let thumbnail = Self.thumbnail(source, maxPixelSize: attempt.edge),
+                guard let thumbnail = Self.thumbnail(source, index: primary, maxPixelSize: attempt.edge),
                       let image = Self.redrawnInSRGB(thumbnail, keepsAlpha: output == .png)
                 else { throw .unreadable }
                 current = (attempt.edge, image)
@@ -174,16 +176,16 @@ struct ImagePreparer: Sendable {
 
     // MARK: ImageIO
 
-    /// The first frame, oriented (`CreateThumbnailWithTransform` applies the EXIF orientation), with its longest edge at
-    /// most `maxPixelSize`.
-    private static func thumbnail(_ source: CGImageSource, maxPixelSize: Int) -> CGImage? {
+    /// The image at `index`, oriented (`CreateThumbnailWithTransform` applies the EXIF orientation), with its longest
+    /// edge at most `maxPixelSize`.
+    private static func thumbnail(_ source: CGImageSource, index: Int, maxPixelSize: Int) -> CGImage? {
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
         ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        return CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary)
     }
 
     /// `image` drawn into an 8-bit sRGB bitmap: what a canvas holds. ColorSync converts from the image's own colour
