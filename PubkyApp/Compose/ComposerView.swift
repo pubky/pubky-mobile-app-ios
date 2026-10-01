@@ -13,6 +13,8 @@ struct ComposerScreen: View {
         context: ComposeContext,
         nexus: NexusRepository,
         writes: PostWriteService,
+        mediaWrites: MediaWriteService,
+        backgroundActivity: any BackgroundActivity,
         localPosts: LocalPostsModel,
         viewer: String,
         profile: ProfileState,

@@ -7,6 +7,8 @@ struct RootView: View {
     let feeds: CustomFeedsRepository
     let writes: (String) -> SocialWriteService
     let preferencesSync: (String) -> PreferencesSyncService
+    let backgroundActivity: any BackgroundActivity
+    let blobTransport: any BlobTransport
 
     var body: some View {
         Group {
@@ -36,7 +38,7 @@ struct RootView: View {
                     Task { await model.signOut() }
                 }
             case .authenticated(let pubky, let profile):
-                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds, writes: writes(pubky), preferencesSync: preferencesSync(pubky))
+                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds, writes: writes(pubky), preferencesSync: preferencesSync(pubky), backgroundActivity: backgroundActivity, blobTransport: blobTransport)
                     .id(pubky)
             }
         }

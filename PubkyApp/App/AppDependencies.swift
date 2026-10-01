@@ -12,6 +12,10 @@ struct AppDependencies {
     /// Homeserver writes for the signed-in pubky (session read from the store at write time).
     let writes: (String) -> SocialWriteService
     let preferencesSync: (String) -> PreferencesSyncService
+    /// Extra time when the app leaves the foreground: the Ring handoff, and a publish under way.
+    let backgroundActivity: any BackgroundActivity
+    /// Blob uploads to the signed-in user's homeserver, over the app's one upload session.
+    let blobTransport: any BlobTransport
     /// Avatars, media and link-preview images: decoded images in memory over a sized `URLCache`.
     var imageLoader: ImageLoader = .shared
     /// Keeps the read cache's memory layer emptying on a memory warning for as long as the app lives.
@@ -25,11 +29,12 @@ struct AppDependencies {
         let http = URLSessionHTTPClient()
         let profile = ProfileService(configuration: .production, http: http)
         let cache = NexusCache()
+        let backgroundActivity = UIApplicationBackgroundActivity()
         let model = AppSessionModel(
             auth: auth,
             profile: profile,
             urlOpener: UIApplicationURLOpener(),
-            backgroundActivity: UIApplicationBackgroundActivity(),
+            backgroundActivity: backgroundActivity,
             clock: clock,
             accountData: cache,
             mediaScratch: .app
@@ -47,6 +52,8 @@ struct AppDependencies {
             feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
             writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) },
+            backgroundActivity: backgroundActivity,
+            blobTransport: URLSessionBlobTransport(session: .homeserverUploads(policy: .production), builder: StorageRequestBuilder(policy: .production)),
             imageLoader: .shared,
             memoryWarnings: cache.observeMemoryWarnings()
         )
