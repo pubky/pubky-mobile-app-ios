@@ -39,6 +39,13 @@ struct ComposerScreen: View {
 
     var body: some View {
         ComposerView(model: model, endpoints: endpoints, onPublished: onPublished)
+        #if DEBUG
+            .task {
+                // `-uiAttachSampleImage`: a photo, as if picked, for the UI journey.
+                guard DebugFixture.attachesSampleImage, model.attachments.isEmpty else { return }
+                model.addAttachments([{ DebugFixture.sampleImage() }])
+            }
+        #endif
     }
 }
 
