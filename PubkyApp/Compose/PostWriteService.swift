@@ -22,9 +22,18 @@ struct PreparedPost: Equatable, Sendable {
     /// Sanitized labels to write once the post is accepted: explicit first, then hashtags, at most `maxTags`.
     let tagLabels: [String]
     let authorPubky: String
+    /// File URIs (`pubky://…/files/{id}`) in the order added; empty for a text-only post.
+    var attachments: [String] = []
 
     /// `author:id`, the id Nexus and the caches use.
     var compositeID: String { "\(authorPubky):\(id)" }
+}
+
+/// A file record a post points at: its URI, and the MIME type it describes (for the post's kind).
+struct PostAttachment: Equatable, Sendable {
+    /// `pubky://{author}/pub/pubky.app/files/{id}`.
+    let uri: String
+    let contentType: String
 }
 
 /// Which tags of a post landed. A failed one never fails the post.
@@ -39,12 +48,13 @@ struct TagWriteOutcome: Equatable, Sendable {
 struct PostWriteService: Sendable {
     let service: SocialWriteService
 
-    /// Builds the object; nothing is written. `.invalid` when the trimmed text is empty or over
-    /// `ComposeRules.postMaxLength`, when an explicit tag is not a valid label (or there are more than
-    /// `maxTags`), or when specs rejects the object.
-    func prepare(content: String, replyingTo parent: (author: String, id: String)?, explicitTags: [String]) throws(SocialWriteError) -> PreparedPost {
+    /// Builds the object; nothing is written. `.invalid` when the trimmed text is empty (and there are no
+    /// attachments) or over `ComposeRules.postMaxLength`, when an explicit tag is not a valid label (or there are more
+    /// than `maxTags`), or when specs rejects the object (more than 10 attachments, say). `attachments` go into the
+    /// post in the order given, and decide its kind when the text has no link (web `inferContentKind`).
+    func prepare(content: String, replyingTo parent: (author: String, id: String)?, explicitTags: [String], attachments: [PostAttachment] = []) throws(SocialWriteError) -> PreparedPost {
         let count = ComposeRules.characterCount(content)
-        guard count > 0 else { throw .invalid("empty content") }
+        guard count > 0 || !attachments.isEmpty else { throw .invalid("empty content") }
         guard count <= ComposeRules.postMaxLength else { throw .invalid("content over \(ComposeRules.postMaxLength) characters") }
 
         var explicit: [String] = []
@@ -55,9 +65,9 @@ struct PostWriteService: Sendable {
         explicit = ComposeRules.mergeTagLabels(explicit: explicit, extracted: [], max: ComposeRules.maxTags)
         guard explicit.count <= ComposeRules.maxTags else { throw .invalid("more than \(ComposeRules.maxTags) tags") }
 
-        let kind = ComposeRules.inferKind(content)
+        let kind = ComposeRules.inferKind(content, attachmentContentTypes: attachments.map(\.contentType))
         let parentURI = parent.map { SocialWriteService.postURI(author: $0.author, id: $0.id) }
-        let object = try service.postObject(content: content, kind: kind.rawValue, parent: parentURI)
+        let object = try service.postObject(content: content, kind: kind.rawValue, parent: parentURI, attachments: attachments.map(\.uri))
         let stored = Self.stringField("content", in: object.json) ?? content.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return PreparedPost(
@@ -70,7 +80,8 @@ struct PostWriteService: Sendable {
             parentURI: parentURI,
             parentCompositeID: parent.map { "\($0.author):\($0.id)" },
             tagLabels: ComposeRules.mergeTagLabels(explicit: explicit, extracted: ComposeRules.hashtagLabels(in: stored), max: ComposeRules.maxTags),
-            authorPubky: service.pubky
+            authorPubky: service.pubky,
+            attachments: attachments.map(\.uri)
         )
     }
 

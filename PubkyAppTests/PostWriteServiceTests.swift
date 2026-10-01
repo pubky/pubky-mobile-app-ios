@@ -125,6 +125,35 @@ struct PostPreparationTests {
         #expect(sdk.writeCalls.isEmpty)
     }
 
+    @Test func attachmentsGoIntoThePostInOrderAndDecideItsKind() throws {
+        let files = [
+            PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0", contentType: "image/jpeg"),
+            PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF1", contentType: "image/png"),
+        ]
+        let post = try makeService().prepare(content: "Look", replyingTo: nil, explicitTags: [], attachments: files)
+        #expect(post.kind == .image)
+        #expect(post.attachments == files.map(\.uri))
+        let json = try fields(post.json)
+        #expect(json["attachments"] as? [String] == files.map(\.uri))
+        #expect(json["kind"] as? String == "image")
+
+        let linked = try makeService().prepare(content: "https://example.com", replyingTo: nil, explicitTags: [], attachments: files)
+        #expect(linked.kind == .link, "a link in the text wins")
+    }
+
+    @Test func anImageOnlyPostNeedsNoText() throws {
+        let file = PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0", contentType: "image/jpeg")
+        let post = try makeService().prepare(content: "   ", replyingTo: nil, explicitTags: [], attachments: [file])
+        #expect(post.content.isEmpty)
+        #expect(post.kind == .image)
+        expectInvalid { try makeService().prepare(content: "   ", replyingTo: nil, explicitTags: [], attachments: []) }
+    }
+
+    @Test func moreThanTenAttachmentsAreInvalid() {
+        let files = (0..<11).map { PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF\($0)", contentType: "image/jpeg") }
+        expectInvalid { try makeService().prepare(content: "many", replyingTo: nil, explicitTags: [], attachments: files) }
+    }
+
     @Test func preparingNeedsNoSession() throws {
         let post = try makeService(store: InMemorySessionStore()).prepare(content: "offline draft", replyingTo: nil, explicitTags: [])
         #expect(post.content == "offline draft")
