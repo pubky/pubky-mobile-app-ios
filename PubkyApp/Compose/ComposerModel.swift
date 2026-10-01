@@ -16,7 +16,7 @@ final class ComposerModel {
         case editing
         case publishing
         /// The last publish failed; the text is intact and Post retries.
-        case failed(SocialWriteError)
+        case failed(ComposeFailure)
         /// Terminal: `published` is set and the sheet closes.
         case published
     }
@@ -129,10 +129,10 @@ final class ComposerModel {
 
     var mentionInput: MentionInput { MentionInput(text: text, caret: selection.location) }
 
-    /// Static copy for the last failure, never the SDK's own message.
+    /// Static copy for the last failure, never the SDK's own message: the one table, `ComposeFailure`'s (the web's).
     var errorMessage: String? {
-        guard case .failed(let error) = phase else { return nil }
-        return Self.message(for: error, isReply: isReply)
+        guard case .failed(let failure) = phase else { return nil }
+        return failure.message(isReply: isReply)
     }
 
     /// What VoiceOver says for the Post button, which is disabled and dimmed when it cannot be used: why not,
@@ -149,15 +149,6 @@ final class ComposerModel {
     /// What VoiceOver says for the counter.
     var counterAccessibilityLabel: String {
         isOverLimit ? "\(-remaining) characters over the limit" : "\(remaining) characters remaining"
-    }
-
-    nonisolated static func message(for error: SocialWriteError, isReply: Bool = false) -> String {
-        let noun = isReply ? "reply" : "post"
-        switch error {
-        case .notSignedIn: return "Your session has expired. Sign in again to \(isReply ? "reply" : "post")."
-        case .invalid: return "This \(noun) can't be published. Check its length and try again."
-        case .homeserver: return "Couldn't reach your homeserver. Your \(noun) is still here, try again."
-        }
     }
 
     // MARK: Author
@@ -257,7 +248,7 @@ final class ComposerModel {
             do {
                 post = try writes.prepare(content: text, replyingTo: parent.map { (author: $0.details.author, id: $0.details.id) }, explicitTags: explicitTags)
             } catch {
-                phase = .failed(error)
+                phase = .failed(.write(error))
                 return
             }
             prepared = post
@@ -267,7 +258,7 @@ final class ComposerModel {
         do {
             outcome = try await writes.publishAndTag(post)
         } catch {
-            phase = .failed(error)
+            phase = .failed(.write(error))
             return
         }
 
