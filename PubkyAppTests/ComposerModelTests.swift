@@ -105,24 +105,27 @@ private struct PickedFiles {
 
     /// A small real JPEG, so a publish can prepare it.
     func jpeg() throws -> URL {
+        try image(.jpeg)
+    }
+
+    /// A small real image of `type`, drawn and encoded with ImageIO.
+    func image(_ type: UTType) throws -> URL {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let context = CGContext(data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         context.setFillColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1)
         context.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
         let data = NSMutableData()
-        let destination = CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)!
+        let destination = try #require(CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString, 1, nil), "ImageIO encodes \(type.identifier)")
         CGImageDestinationAddImage(destination, context.makeImage()!, nil)
         _ = CGImageDestinationFinalize(destination)
-        let url = directory.appending(path: "picked-\(UUID().uuidString).jpeg")
+        let url = directory.appending(path: "picked-\(UUID().uuidString).\(type.preferredFilenameExtension ?? "img")")
         try (data as Data).write(to: url)
         return url
     }
 
-    /// A file one byte over `ImagePreparer.maxRawBytes` (sparse: nothing is written).
+    /// A JPEG one byte over `ImagePreparer.maxRawBytes`: a real header, then zeros (sparse: they are not written).
     func oversized() throws -> URL {
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        let url = directory.appending(path: "picked-\(UUID().uuidString).jpeg")
-        FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil)
+        let url = try jpeg()
         let handle = try FileHandle(forWritingTo: url)
         try handle.truncate(atOffset: UInt64(ImagePreparer.maxRawBytes + 1))
         try handle.close()
@@ -716,6 +719,22 @@ struct ComposerAttachmentTests {
         #expect(!tooBig.contains(where: PickedFiles.exists), "refused files are deleted")
         #expect(rig.model.inlineMessage == rig.model.attachmentMessage, "on the inline line")
         #expect(rig.model.errorMessage == nil && rig.model.phase == .editing, "not a publish failure")
+    }
+
+    @Test func anUnsupportedTypeIsRefusedWhenItArrives() async throws {
+        let rig = Rig()
+        let files = PickedFiles()
+        let tiff = try files.image(.tiff)
+        rig.model.addAttachments([loaded(tiff)])
+        #expect(await eventually { rig.model.attachmentMessage != nil })
+        #expect(rig.model.attachmentMessage == "Unsupported file type. Supported: gif, jpeg, png, webp.")
+        #expect(rig.model.attachments.isEmpty)
+        #expect(!PickedFiles.exists(tiff), "deleted")
+
+        rig.model.addAttachments([loaded(try files.image(.tiff)), loaded(try files.image(.bmp)), loaded(try files.jpeg())])
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+        #expect(rig.model.attachmentMessage == "2 files have an unsupported type. Supported: gif, jpeg, png, webp.")
+        #expect(rig.model.attachments.count == 1, "the JPEG is added")
     }
 
     @Test func oneRefusalIsSingular() async throws {

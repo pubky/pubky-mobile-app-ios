@@ -536,6 +536,28 @@ struct ImagePreparerTests {
         #expect(await failure { () async throws(ImagePreparationError) -> PreparedImage in try await scratch.preparer.prepare(input) } == .unsupportedType)
     }
 
+    /// What the composer checks when a photo is added: the types `prepare` takes, from the bytes.
+    @Test func theAddTimeTypeCheckMatchesWhatPrepareTakes() async throws {
+        let scratch = Scratch()
+        for (type, supported) in [(UTType.jpeg, true), (.png, true), (.gif, true), (.tiff, false), (.bmp, false)] {
+            let data = try #require(TestImages.encode([TestImages.marked(width: 16, height: 16)], type: type))
+            let url = try scratch.file(data, ext: type.preferredFilenameExtension ?? "img")
+            #expect(await ImagePreparer.isSupportedInput(url) == supported, "\(type.identifier)")
+        }
+        let text = try scratch.file(Data("not an image".utf8), ext: "bin")
+        #expect(await ImagePreparer.isSupportedInput(text) == false, "not an image")
+        if let heic = TestImages.encode([TestImages.marked(width: 16, height: 16)], type: .heic) {
+            let url = try scratch.file(heic, ext: "heic")
+            #expect(await ImagePreparer.isSupportedInput(url))
+        }
+        if TestImages.canEncode(.webP) {
+            let animated = try #require(TestImages.encode([TestImages.marked(width: 16, height: 16), TestImages.marked(width: 16, height: 16, alpha: true)], type: .webP))
+            let url = try scratch.file(animated, ext: "webp")
+            try #require(TestImages.frameCount(of: url) > 1, "ImageIO wrote more than one frame")
+            #expect(await ImagePreparer.isSupportedInput(url) == false, "an animated WebP")
+        }
+    }
+
     @Test func somethingThatIsNotAnImageIsRefused() async throws {
         let scratch = Scratch()
         // ImageIO may take the extension as a hint and then fail to decode: refused either way, nothing written.
