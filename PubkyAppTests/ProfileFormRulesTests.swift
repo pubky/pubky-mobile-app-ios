@@ -11,7 +11,7 @@ private func details(links: [NexusUserDetails.Link]?) -> NexusUserDetails {
 struct ProfileFormRulesTests {
     // MARK: Name and bio
 
-    @Test func aNameIsThreeToFiftyUnitsAfterTrimming() {
+    @Test func aNameIsThreeToFiftyCodePointsAfterTrimming() {
         #expect(ProfileFormRules.nameError("ab") == "Name must be at least 3 characters")
         #expect(ProfileFormRules.nameError("abc") == nil)
         #expect(ProfileFormRules.nameError(String(repeating: "a", count: 50)) == nil)
@@ -39,7 +39,7 @@ struct ProfileFormRulesTests {
         #expect(ProfileFormRules.nameError("[deleted]") == nil, "exact, as the web's isReservedUserName")
     }
 
-    @Test func aBioIsAtMost160UnitsAndMayBeEmpty() {
+    @Test func aBioIsAtMost160CodePointsAndMayBeEmpty() {
         #expect(ProfileFormRules.bioError("") == nil)
         #expect(ProfileFormRules.bioError("   ") == nil)
         #expect(ProfileFormRules.bioError(String(repeating: "b", count: 160)) == nil)
@@ -126,12 +126,24 @@ struct ProfileFormRulesTests {
     @Test func theDialogURLIsCheckedThenCapped() {
         let base = "https://example.com/"
         let ok = base + String(repeating: "a", count: 300 - base.count)
-        #expect(ProfileFormRules.newLinkURLError(ok) == nil, "300 units")
+        #expect(ProfileFormRules.newLinkURLError(ok) == nil, "300 UTF-16 units")
         #expect(ProfileFormRules.newLinkURLError(ok + "a") == "Max 300 characters")
         #expect(ProfileFormRules.newLinkURLError("example.com") == "Invalid URL")
         #expect(ProfileFormRules.newLinkURLError("") == "Invalid URL")
         #expect(ProfileFormRules.newLinkURLError("@satoshi") == "Invalid URL", "no handle rewrite in the dialog")
         #expect(ProfileFormRules.newLinkURLError("ftp://" + String(repeating: "a", count: 400)) == "Invalid URL", "the scheme first")
+    }
+
+    /// The one validation limit in UTF-16 units: the web's `url.length` refine, not zod's `max`. Emoji are one code point
+    /// but two units, so this would pass if the limit counted code points.
+    @Test func theDialogURLLimitCountsUTF16Units() throws {
+        let base = "https://example.com/"
+        let fits = base + String(repeating: "😀", count: 140)
+        try #require(ProfileFormRules.isAllowedLinkURL(fits), "URLComponents takes a non-ASCII path (iOS 17 and later encode it)")
+        #expect(fits.utf16.count == 300 && fits.unicodeScalars.count == 160)
+        #expect(ProfileFormRules.newLinkURLError(fits) == nil, "300 UTF-16 units")
+        let over = fits + "😀"
+        #expect(ProfileFormRules.newLinkURLError(over) == "Max 300 characters", "302 UTF-16 units, though only 161 code points")
     }
 
     @Test func cappingCutsUTF16UnitsWithoutSplittingAPairOrTrimming() {

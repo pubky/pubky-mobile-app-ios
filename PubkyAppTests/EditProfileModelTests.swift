@@ -600,6 +600,7 @@ struct EditProfileModelTests {
             return
         }
         #expect(local == rig.transport.putCalls.first?.upload.fileURL, "the sanitized file that went up")
+        #expect(rig.model.avatar == .unchanged(local), "the form shows the saved picture, not the deleted crop")
         #expect(rig.store.readCount == 1, "one session read for the upload and the PUT")
     }
 

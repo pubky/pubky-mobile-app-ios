@@ -119,8 +119,10 @@ struct LocalProfileModelTests {
         let rig = Rig()
         let user = try JSONDecoder().decode(NexusUser.self, from: NexusFixtures.data(NexusFixtures.userJSON(id: viewer, name: "Cached")))
         await rig.repository.cache.write(user, key: NexusRepository.Key.userView(viewer, viewer: viewer))
+        await rig.repository.cache.write(user.details, key: NexusRepository.Key.user(viewer))
         await rig.model.record(json: "not json", avatar: .deleted)
         #expect(rig.model.entry == nil)
         #expect(await rig.repository.cache.read(NexusUser.self, key: NexusRepository.Key.userView(viewer, viewer: viewer)) == nil)
+        #expect(await rig.repository.cache.read(NexusUserDetails.self, key: NexusRepository.Key.user(viewer)) == nil)
     }
 }

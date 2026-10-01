@@ -39,7 +39,7 @@ final class EditProfileModel {
 
     /// The form's avatar.
     enum Avatar: Equatable, Sendable {
-        /// What Nexus has: its CDN URL, or nil for none.
+        /// What the profile has: its CDN URL, or nil for none. After a save of a new picture, the uploaded file.
         case unchanged(URL?)
         /// A new crop, uploaded at the next save.
         case picked(URL)
@@ -387,8 +387,12 @@ final class EditProfileModel {
         let result = await putProfile(draft, image: image, with: pinned)
         switch result {
         case .success(let json):
-            // The crop was uploaded; local display shows the sanitized copy (`LocalProfileModel`).
-            if case .picked(let crop) = avatar { Self.deleteFile(crop) }
+            // The crop was uploaded and is no longer needed: the form now shows the saved picture, the sanitized copy
+            // that local display owns (`LocalProfileModel`).
+            if case .picked(let crop) = avatar {
+                Self.deleteFile(crop)
+                avatar = .unchanged(uploadedFile)
+            }
             await localProfile.record(json: json, avatar: localAvatar)
             return .success(())
         case .failure(let failure):
