@@ -117,7 +117,7 @@ struct ImagePreparer: Sendable {
             if current?.edge != attempt.edge {
                 current = nil
                 guard let thumbnail = Self.thumbnail(source, index: primary, maxPixelSize: attempt.edge),
-                      let image = Self.redrawnInSRGB(thumbnail, keepsAlpha: output == .png)
+                      let image = Self.redrawnInSRGB(thumbnail, keepsAlpha: output == .png && hasAlpha)
                 else { throw .unreadable }
                 current = (attempt.edge, image)
             }
@@ -189,8 +189,8 @@ struct ImagePreparer: Sendable {
     }
 
     /// `image` drawn into an 8-bit sRGB bitmap: what a canvas holds. ColorSync converts from the image's own colour
-    /// space, so wide-gamut colours are mapped into sRGB and the source profile is gone. A PNG keeps its alpha
-    /// (premultiplied, as in a canvas); a JPEG has none.
+    /// space, so wide-gamut colours are mapped into sRGB and the source profile is gone. A PNG with alpha keeps it
+    /// (premultiplied, as in a canvas); an opaque PNG and a JPEG have none, so no alpha channel is written.
     private static func redrawnInSRGB(_ image: CGImage, keepsAlpha: Bool) -> CGImage? {
         guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let alpha = keepsAlpha ? CGImageAlphaInfo.premultipliedLast : CGImageAlphaInfo.noneSkipLast
