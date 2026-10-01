@@ -501,6 +501,46 @@ struct ComposerPublishTests {
         #expect(rig.localPosts.displayedReplyCount(for: parent) == 3)
     }
 
+    @Test func cancellingBeforeTheTextPUTSendsNothingAndKeepsThePost() async throws {
+        let rig = Rig()
+        rig.type("Not yet")
+        let publishing = try #require(rig.model.startPublish())
+        // The task has not run yet: it starts on the main actor once this test yields, already cancelled.
+        rig.model.cancelPublish()
+        await publishing.value
+
+        #expect(rig.putCalls.isEmpty, "no PUT")
+        #expect(rig.model.phase == .failed(.cancelled))
+        let id = try #require(rig.model.preparedPostID, "the object is kept for the next tap")
+
+        await rig.model.publish()
+        #expect(rig.model.phase == .published)
+        #expect(rig.postCalls.count == 1 && rig.postCalls[0].url.hasSuffix("/posts/\(id)"), "the same post")
+    }
+
+    @Test func aCancelledResendKeepsThePostAndItsUploads() async throws {
+        let rig = Rig()
+        rig.type("Look")
+        try await rig.attachPhoto()
+        rig.sdk.setWriteFailure(ffiError("503 Service Unavailable"), forURLsContaining: "/posts/")
+        await rig.model.publish()
+        let id = try #require(rig.model.preparedPostID, "an unknown outcome keeps the post")
+        rig.sdk.setWriteFailure(nil)
+
+        let resending = try #require(rig.model.startPublish())
+        rig.model.cancelPublish()
+        await resending.value
+        #expect(rig.model.phase == .failed(.cancelled))
+        #expect(rig.model.preparedPostID == id, "kept, with its uploads")
+        #expect(rig.postCalls.count == 1, "the cancelled re-send sent nothing")
+
+        await rig.model.publish()
+        #expect(rig.model.phase == .published)
+        #expect(rig.postCalls.count == 2 && rig.postCalls[0].url == rig.postCalls[1].url, "the same post again")
+        #expect(rig.postCalls[0].content == rig.postCalls[1].content)
+        #expect(rig.transport.putCalls.count == 1 && rig.fileRecordCalls.count == 1, "nothing uploaded again")
+    }
+
     @Test func aFailureKeepsTheTextAndThePreparedObject() async throws {
         let rig = Rig()
         rig.type("Will fail")

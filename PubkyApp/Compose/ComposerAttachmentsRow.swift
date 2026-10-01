@@ -1,9 +1,9 @@
 import SwiftUI
 import UIKit
 
-/// The draft's photos under the text (web `PostInputAttachments`): a square thumbnail each, decoded small from its
-/// file, with a trash button; a plain spinner while the picked item still loads. Nothing can be removed while
-/// publishing.
+/// The draft's photos under the text (web `PostInputAttachments`): a square tile each, showing the whole picture on
+/// black (the web's `bg-black object-contain`), decoded small from its file, with a trash button; a plain spinner while
+/// the picked item still loads. Nothing can be removed while publishing.
 struct ComposerAttachmentsRow: View {
     let model: ComposerModel
 
@@ -36,18 +36,18 @@ private struct ComposerAttachmentTile: View {
     @State private var thumbnail: UIImage?
 
     var body: some View {
-        Color.baseSecondary
+        (thumbnail == nil ? Color.baseSecondary : Color.black)
             .frame(width: ComposerAttachmentsRow.side, height: ComposerAttachmentsRow.side)
             .overlay {
                 if let thumbnail {
-                    Image(uiImage: thumbnail).resizable().scaledToFill()
+                    Image(uiImage: thumbnail).resizable().scaledToFit()
                 } else if attachment.isLoading {
                     ProgressView().tint(Color.baseMutedForeground)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
-            // `clipShape` clips drawing only: without this, a wide picture's overflow covers the previous tile's
-            // remove button and takes its taps.
+            // `clipShape` clips drawing only: the tile's taps stay inside it, so nothing it draws can take the previous
+            // tile's remove button.
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(attachment.isLoading ? "Loading image \(index + 1) of \(count)" : "Image \(index + 1) of \(count)")
