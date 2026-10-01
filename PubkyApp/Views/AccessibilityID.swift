@@ -32,6 +32,8 @@ enum AccessibilityID {
     static let userProfileScreen = "screen.userProfile"
     static let tagFeedScreen = "screen.tagFeed"
     static let postCard = "post.card"
+    /// A post's picture once it is drawn (not its placeholder or the failure icon).
+    static let loadedImage = "post.image.loaded"
     static let linkPreview = "post.linkPreview"
     static let postAuthor = "post.author"
     static let postDetailScreen = "screen.postDetail"

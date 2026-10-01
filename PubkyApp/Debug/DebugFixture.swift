@@ -1,5 +1,8 @@
 #if DEBUG
+import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 /// UI-test journeys selected with the `-uiFixture <name>` launch argument. Debug builds only;
 /// release builds contain no fixture path.
@@ -26,6 +29,10 @@ enum DebugFixture: String, CaseIterable {
     /// page when signing in on a slow network.
     static let liveMutesArgument = "-uiLiveMutes"
 
+    /// `-uiAttachSampleImage` with a fixture: every composer opens with one photo attached, a JPEG drawn at runtime
+    /// (UI tests cannot drive the system photo picker).
+    static let sampleImageArgument = "-uiAttachSampleImage"
+
     /// Empty Keychain: lands on the sign-in screen.
     case signedOut
     /// Sign-in opens a fake Ring that never answers: waiting screen.
@@ -40,6 +47,40 @@ enum DebugFixture: String, CaseIterable {
     case authenticated
     /// A stored session that revalidates: profile without any approval.
     case restored
+
+    /// Whether this run attaches `sampleImage()` to every new composer.
+    static var attachesSampleImage: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return fromLaunchArguments(arguments) != nil && arguments.contains(sampleImageArgument)
+    }
+
+    /// A 320×240 JPEG of coloured squares in the scratch directory, where `PickedImageFile` leaves a pick; nil when
+    /// it cannot be drawn or written.
+    static func sampleImage() -> URL? {
+        let width = 320, height = 240, square = 40
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        for x in stride(from: 0, to: width, by: square) {
+            for y in stride(from: 0, to: height, by: square) {
+                let shade = CGFloat((x / square + y / square) % 4) / 4
+                context.setFillColor(red: 0.2 + shade * 0.6, green: 0.5, blue: 1 - shade * 0.6, alpha: 1)
+                context.fill(CGRect(x: x, y: y, width: square, height: square))
+            }
+        }
+        let data = NSMutableData()
+        guard let image = context.makeImage(),
+              let destination = CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)
+        else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination), let url = try? MediaScratch.app.newFileURL(pathExtension: "jpeg") else { return nil }
+        do {
+            try (data as Data).write(to: url)
+            return url
+        } catch {
+            return nil
+        }
+    }
 
     static func fromLaunchArguments(_ arguments: [String]) -> DebugFixture? {
         guard let index = arguments.firstIndex(of: launchArgument), arguments.indices.contains(index + 1) else {

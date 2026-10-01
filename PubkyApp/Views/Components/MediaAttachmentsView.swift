@@ -102,6 +102,7 @@ struct RemoteImage: View {
             switch phase {
             case .success(let image):
                 image.resizable().scaledToFill()
+                    .accessibilityIdentifier(AccessibilityID.loadedImage)
             case .empty:
                 ProgressView().tint(Color.baseMutedForeground)
             case .failure:
