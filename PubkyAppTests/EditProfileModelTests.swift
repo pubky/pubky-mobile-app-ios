@@ -9,14 +9,25 @@ import UniformTypeIdentifiers
 private let viewer = SDKFixtures.pubky
 
 /// The viewer as Nexus has them in the fixtures: one link (`bitcoin.org`), no avatar, status "🌴 Vacationing". `links`
-/// replaces the saved links when given.
-private func fixtureUser(name: String = "Satoshi", links: [[String: String]]? = nil, image: String? = nil) throws -> NexusUser {
+/// and `status` replace the fixture's when given.
+private func fixtureUser(name: String = "Satoshi", links: [[String: String]]? = nil, image: String? = nil, status: String? = nil) throws -> NexusUser {
     var object = NexusFixtures.userJSON(id: viewer, name: name, image: image)
-    if let links, var details = object["details"] as? [String: Any] {
-        details["links"] = links
+    if var details = object["details"] as? [String: Any] {
+        if let links { details["links"] = links }
+        if let status { details["status"] = status }
         object["details"] = details
     }
     return try JSONDecoder().decode(NexusUser.self, from: NexusFixtures.data(object))
+}
+
+/// The cache's clock, moved by hand to make an entry stale.
+private final class TestClock: Sendable {
+    private let time = OSAllocatedUnfairLock(initialState: Date(timeIntervalSince1970: 1_800_000_000))
+    var now: Date { time.withLock { $0 } }
+    func advance(_ seconds: TimeInterval) { time.withLock { $0 = $0.addingTimeInterval(seconds) } }
+
+    /// Past `NexusPolicy.userTTL`: a cached user is stale from here.
+    func passUserTTL() { advance(Double(NexusPolicy.userTTL.components.seconds) + 1) }
 }
 
 /// The session store, counting its reads (a save reads the Keychain once).
@@ -75,6 +86,7 @@ private final class Outcomes {
 @MainActor
 private struct Rig {
     let http: FakeHTTPClient
+    let clock: TestClock
     let sdk = FakePubkySDKClient()
     let transport = FakeBlobTransport()
     let activity = ManualBackgroundActivity()
@@ -87,8 +99,10 @@ private struct Rig {
 
     init(signedIn: Bool = true, http: FakeHTTPClient = FakeHTTPClient(NexusFixtures.responder())) {
         self.http = http
+        let clock = TestClock()
+        self.clock = clock
         let store = CountingSessionStore(signedIn ? StoredSession(pubky: viewer, sessionSecret: SDKFixtures.wellFormedSessionSecret) : nil)
-        let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly(now: { clock.now }))
         let localProfile = LocalProfileModel(viewer: viewer, repository: repository)
         self.store = store
         self.repository = repository
@@ -199,6 +213,40 @@ struct EditProfileModelTests {
         #expect(rig.model.seedStatus == "🌴 Vacationing" && rig.model.seedImage == nil, "kept for the write")
         #expect(rig.userRequests == 0, "the web fetches only on a local miss")
         #expect(rig.model.nameError == nil && rig.model.canSubmit, "a seed is not an edit")
+    }
+
+    @Test func aStaleCacheIsRefreshedBeforeTheSeed() async throws {
+        let rig = Rig()
+        await rig.cache(try fixtureUser(name: "Old Name", status: "Old status"))
+        rig.clock.passUserTTL()
+        await rig.model.load()
+
+        #expect(rig.userRequests == 1, "stale: fetched first")
+        #expect(rig.model.name == "Satoshi" && rig.model.seedStatus == "🌴 Vacationing", "seeded from the fetch, once")
+        await rig.model.save()?.value
+        #expect(try rig.lastProfileJSON()["status"] as? String == "🌴 Vacationing", "a save writes the newer status, not the stale one")
+    }
+
+    @Test func aStaleCacheIsTheFallbackWhenTheFetchFails() async throws {
+        let rig = Rig(http: FakeHTTPClient { _ in .failure })
+        await rig.cache(try fixtureUser(name: "Cached Name"))
+        rig.clock.passUserTTL()
+        await rig.model.load()
+        #expect(rig.userRequests == 1)
+        #expect(rig.model.phase == .loaded && rig.model.name == "Cached Name", "what is there, rather than nothing")
+    }
+
+    @Test func aStaleSeedStillShowsTheProfileSavedThisSession() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.model.name = "Saved Name"
+        await rig.model.save()?.value
+        // Nexus has not caught up: what it returns, cached or fetched, is the old profile.
+        await rig.cache(try fixtureUser(name: "Old Name"))
+        rig.clock.passUserTTL()
+        let next = rig.makeModel()
+        await next.load()
+        #expect(next.name == "Saved Name")
     }
 
     @Test func nothingCachedMeansOneFetch() async throws {
