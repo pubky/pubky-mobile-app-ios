@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 /// Owns one composer per presentation: `MainView` presents this from `.sheet(item:)`, so every time the
@@ -42,8 +43,8 @@ struct ComposerScreen: View {
 }
 
 /// The composer sheet (web `PostInput` / `DialogReply`): a navigation bar with Cancel and Post, the parent
-/// post for a reply, the viewer's avatar beside a growing text view, the tags row, and above the keyboard the
-/// mention suggestions or the toolbar. Renders `ComposerModel`; every decision is the model's.
+/// post for a reply, the viewer's avatar beside a growing text view, the draft's photos, the tags row, and above
+/// the keyboard the mention suggestions or the toolbar. Renders `ComposerModel`; every decision is the model's.
 struct ComposerView: View {
     @Bindable var model: ComposerModel
     let endpoints: NexusEndpoints
@@ -51,6 +52,9 @@ struct ComposerView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var showsDiscard = false
+    @State private var showsPhotoPicker = false
+    /// What the picker hands over; emptied once passed to the model, so the next pick starts from nothing.
+    @State private var pickedPhotos: [PhotosPickerItem] = []
     @FocusState private var isTagFieldFocused: Bool
 
     /// Avatar diameter, and so the text's leading offset for what hangs under it.
@@ -76,6 +80,11 @@ struct ComposerView: View {
                         // Centre the first line on the avatar.
                         .padding(.top, 10)
                     }
+                    if !model.attachments.isEmpty {
+                        ComposerAttachmentsRow(model: model)
+                            .padding(.top, Spacing.s4)
+                            .padding(.leading, avatarSize + Spacing.s3)
+                    }
                     ComposerTagsRow(model: model, isFieldFocused: $isTagFieldFocused)
                         .padding(.top, Spacing.s4)
                         .padding(.leading, avatarSize + Spacing.s3)
@@ -91,7 +100,7 @@ struct ComposerView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Color.baseBackground)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                ComposerAccessoryBar(model: model, endpoints: endpoints, focusTagField: focusTagField)
+                ComposerAccessoryBar(model: model, endpoints: endpoints, focusTagField: focusTagField) { showsPhotoPicker = true }
             }
             .navigationTitle(model.isReply ? "Reply" : "New post")
             .navigationBarTitleDisplayMode(.inline)
@@ -116,8 +125,23 @@ struct ComposerView: View {
         }
         // One search per keystroke: the text and the caret it moved to arrive together.
         .onChange(of: model.mentionInput) { _, _ in model.syncMentions() }
-        .onChange(of: model.errorMessage) { _, message in
+        .onChange(of: model.inlineMessage) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
+        }
+        // The system picker: images only, HEIC and ProRAW handed over as JPEG (lean upload plan §2).
+        .photosPicker(
+            isPresented: $showsPhotoPicker,
+            selection: $pickedPhotos,
+            maxSelectionCount: model.remainingAttachmentSlots,
+            matching: .images,
+            preferredItemEncoding: .compatible
+        )
+        .onChange(of: pickedPhotos) { _, items in
+            guard !items.isEmpty else { return }
+            pickedPhotos = []
+            model.addAttachments(items.map { item -> ComposerModel.AttachmentLoad in
+                { try? await item.loadTransferable(type: PickedImageFile.self)?.url }
+            })
         }
         .task { await model.loadAuthor() }
         // Closed (or the session ended): no new publish step starts, and a draft's photos are deleted.

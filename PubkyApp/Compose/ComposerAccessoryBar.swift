@@ -1,18 +1,20 @@
 import SwiftUI
 
-/// What rides above the keyboard while composing: the failure of the last publish, then either the mention
-/// suggestions (when a mention is being typed) or the toolbar with `@`, the tag button and the counter.
+/// What rides above the keyboard while composing: the failure of the last publish (else what was not added from
+/// the last pick of photos), then either the mention suggestions (when a mention is being typed) or the toolbar
+/// with `@`, the tag button, the photo button and the counter.
 struct ComposerAccessoryBar: View {
     @Bindable var model: ComposerModel
     let endpoints: NexusEndpoints
     let focusTagField: () -> Void
+    let pickPhotos: () -> Void
 
     @Environment(\.displayScale) private var displayScale
 
     var body: some View {
         VStack(spacing: 0) {
-            if let error = model.errorMessage {
-                Text(error)
+            if let message = model.inlineMessage {
+                Text(message)
                     .font(PubkyFont.caption)
                     .foregroundStyle(Color.baseDestructive)
                     .fixedSize(horizontal: false, vertical: true)
@@ -23,7 +25,7 @@ struct ComposerAccessoryBar: View {
                     .transition(.opacity)
             }
             if model.mentions.suggestions.isEmpty {
-                ComposerToolbar(model: model, focusTagField: focusTagField)
+                ComposerToolbar(model: model, focusTagField: focusTagField, pickPhotos: pickPhotos)
             } else {
                 MentionSuggestionsView(suggestions: model.mentions.suggestions, endpoints: endpoints) { model.selectMention($0) }
             }
@@ -33,16 +35,17 @@ struct ComposerAccessoryBar: View {
         .overlay(alignment: .top) {
             Rectangle().fill(Color.baseBorder).frame(height: 1 / displayScale)
         }
-        .animation(.easeOut(duration: 0.15), value: model.errorMessage)
+        .animation(.easeOut(duration: 0.15), value: model.inlineMessage)
     }
 }
 
-/// `@`, tag and the character counter (web `PostInputActionBar`, minus the attachments and emoji that come
-/// with later milestones). The counter shows when 200 or fewer characters remain and turns destructive over
-/// the limit.
+/// `@`, tag, photos and the character counter (web `PostInputActionBar`, minus the emoji that come with a later
+/// milestone). The photo button is off at the attachment limit. The counter shows when 200 or fewer characters
+/// remain and turns destructive over the limit.
 private struct ComposerToolbar: View {
     @Bindable var model: ComposerModel
     let focusTagField: () -> Void
+    let pickPhotos: () -> Void
 
     var body: some View {
         HStack(spacing: Spacing.s1) {
@@ -50,6 +53,11 @@ private struct ComposerToolbar: View {
                 model.insertAt()
             }
             ToolbarIconButton(icon: .iconTag, label: "Add tag", identifier: AccessibilityID.composerTagButton, action: focusTagField)
+            if FeatureFlags.postAttachments {
+                ToolbarIconButton(icon: .iconPicture, label: "Add image", identifier: AccessibilityID.composerPhotoButton, action: pickPhotos)
+                    // `maxSelectionCount: 0` would mean no limit: at the limit the picker does not open at all.
+                    .disabled(!model.canAddAttachments)
+            }
             Spacer(minLength: Spacing.s2)
             if model.showsCounter {
                 Text("\(model.remaining)")
