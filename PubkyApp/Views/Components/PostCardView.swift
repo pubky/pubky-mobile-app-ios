@@ -11,6 +11,7 @@ struct PostCardView: View {
     @Environment(\.compose) private var compose
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
+    @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
 
     /// Parsed `{title, body}` for `kind: long` posts; nil renders the content as a regular post.
     private var article: ArticleContent? {
@@ -128,7 +129,7 @@ struct PostCardView: View {
     }
 
     private var header: some View {
-        PostCardHeader(authorID: post.details.author, displayName: displayName, avatarName: post.author?.name, avatarURL: avatarURL, timestamp: isExpanded ? nil : post.details.indexedAt)
+        PostCardHeader(authorID: post.details.author, displayName: displayName, avatarName: shownAuthor?.name, avatarURL: avatarURL, timestamp: isExpanded ? nil : post.details.indexedAt)
     }
 
     // MARK: Interact row
@@ -164,8 +165,14 @@ struct PostCardView: View {
         return deletedPosts?.replyCount(shown, ofPost: post.id) ?? shown
     }
 
+    /// The author, with the profile the viewer saved this session when it is theirs (the web's cards follow its local
+    /// user row).
+    private var shownAuthor: NexusUserDetails? {
+        post.author.map { localProfile?.details($0) ?? $0 }
+    }
+
     private var displayName: String {
-        let name = post.author?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let name = shownAuthor?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return name.isEmpty ? "Unnamed" : name
     }
 
@@ -211,7 +218,7 @@ private struct PostCardHeader: View {
             linkHandler.open(.profile(pubky: authorID))
         } label: {
             HStack(spacing: Spacing.s2) {
-                AvatarView(url: avatarURL, name: avatarName, size: 40)
+                AvatarView(url: avatarURL, name: avatarName, size: 40, pubky: authorID)
                 VStack(alignment: .leading, spacing: 0) {
                     Text(displayName)
                         .font(.custom(PubkyFont.Family.bold, size: 16, relativeTo: .body))
@@ -315,7 +322,7 @@ struct RepostPreviewCard: View {
                 let post = original.asTimelinePost
                 VStack(alignment: .leading, spacing: Spacing.s3) {
                     HStack(alignment: .center, spacing: Spacing.s2) {
-                        AvatarView(url: avatarURL(post), name: post.author?.name, size: 32)
+                        AvatarView(url: avatarURL(post), name: post.author?.name, size: 32, pubky: post.details.author)
                         VStack(alignment: .leading, spacing: 0) {
                             Text(post.author?.name.isEmpty == false ? post.author!.name : post.details.author.shortPubky.uppercased())
                                 .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))

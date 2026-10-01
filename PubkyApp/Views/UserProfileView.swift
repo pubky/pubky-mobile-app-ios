@@ -165,12 +165,14 @@ private struct ProfileOverviewView: View {
     @Environment(\.openURL) private var openURL
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
+    @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.s6) {
                 switch (model.user.user, model.user.phase) {
-                case (let user?, _):
+                case (let nexusUser?, _):
+                    let user = shown(nexusUser)
                     ProfileHeaderView(user: user, isOwnProfile: model.isOwnProfile, endpoints: endpoints, signOut: signOut)
                     taggedAs(user)
                     links(user)
@@ -227,6 +229,15 @@ private struct ProfileOverviewView: View {
                 .accessibilityIdentifier(AccessibilityID.profileSeeAllTags)
             }
         }
+    }
+
+    /// `user` with the profile the viewer saved this session laid over their details (name, bio, links, image): what
+    /// Nexus will show once it catches up.
+    private func shown(_ user: NexusUser) -> NexusUser {
+        guard let localProfile else { return user }
+        let details = localProfile.details(user.details)
+        guard details != user.details else { return user }
+        return NexusUser(details: details, counts: user.counts, tags: user.tags, relationship: user.relationship, socialGraphStatus: user.socialGraphStatus)
     }
 
     /// Figma "Pubky / Sidebar / Sections" (Links): link icon, title, chevron.
@@ -320,8 +331,14 @@ struct ProfileHeaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
             AdaptiveStack(spacing: Spacing.s4) {
-                AvatarView(url: user.details.image == nil ? nil : endpoints.avatarURL(pubky: user.details.id, indexedAt: user.details.indexedAt), name: user.details.name, size: 64)
-                    .accessibilityIdentifier(AccessibilityID.profileAvatar)
+                AvatarView(
+                    url: user.details.image == nil ? nil : endpoints.avatarURL(pubky: user.details.id, indexedAt: user.details.indexedAt),
+                    name: user.details.name,
+                    size: 64,
+                    pubky: user.details.id,
+                    // The UI-test hook makes the avatar a VoiceOver element: not in Release until profile editing ships.
+                    accessibilityID: FeatureFlags.profileEditing ? AccessibilityID.profileAvatar : nil
+                )
                 VStack(alignment: .leading, spacing: Spacing.s1) {
                     Text(user.details.name.isEmpty ? "Unnamed" : user.details.name)
                         .font(.custom(PubkyFont.Family.bold, size: 24, relativeTo: .title2))
@@ -651,7 +668,8 @@ struct TaggedTabView: View {
                                             AvatarView(
                                                 url: details?.image == nil ? nil : endpoints.avatarURL(pubky: tagger, indexedAt: details?.indexedAt ?? 0),
                                                 name: details?.name ?? tagger,
-                                                size: 28
+                                                size: 28,
+                                                pubky: tagger
                                             )
                                             .overlay(Circle().strokeBorder(Color.baseBackground, lineWidth: 2))
                                         }

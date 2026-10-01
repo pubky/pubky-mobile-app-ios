@@ -393,6 +393,9 @@ struct BottomBar: View {
     let profile: ProfileState
     let endpoints: NexusEndpoints
     let active: Tab?
+
+    /// The profile the viewer saved this session: the avatar and its initial follow it.
+    @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
     /// Unread notifications, shown as the brand badge on the avatar (Figma "Bottombar" with count).
     var badge = 0
     let select: (Tab) -> Void
@@ -408,7 +411,7 @@ struct BottomBar: View {
             RoundBarButton(icon: .iconLibrary, label: "Collections", isActive: active == .collections) { select(.collections) }
             RoundBarButton(icon: .iconSettings, label: "Settings", isActive: active == .settings) { select(.settings) }
             Button { select(.profile) } label: {
-                AvatarView(url: avatarURL, name: name, size: 48)
+                AvatarView(url: avatarURL, name: name, size: 48, pubky: localProfile?.viewer)
                     .overlay {
                         if active == .profile { Circle().strokeBorder(Color.baseForeground, lineWidth: 2) }
                     }
@@ -443,8 +446,11 @@ struct BottomBar: View {
     }
 
     private var name: String? {
-        if case .loaded(let userProfile) = profile { return userProfile.name }
-        return nil
+        guard case .loaded(let userProfile) = profile else { return nil }
+        guard let localProfile, userProfile.pubky == localProfile.viewer else { return userProfile.name }
+        let details = NexusUserDetails(profile: userProfile)
+        let shown = localProfile.details(details)
+        return shown == details ? userProfile.name : shown.name
     }
 
     private var avatarURL: URL? {

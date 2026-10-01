@@ -61,7 +61,7 @@ struct CollectionCardView: View {
                 Button {
                     linkHandler.open(.profile(pubky: post.details.author))
                 } label: {
-                    AvatarView(url: avatarURL, name: post.author?.name, size: 24)
+                    AvatarView(url: avatarURL, name: post.author?.name, size: 24, pubky: post.details.author)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Open profile of \(post.author?.name ?? post.details.author.shortPubky)")
