@@ -61,12 +61,14 @@ struct ProfileJson<'a> {
 
 impl<'a> From<&'a PubkyAppUser> for ProfileJson<'a> {
     fn from(user: &'a PubkyAppUser) -> Self {
+        // Exhaustive on purpose: a field added in a specs bump breaks the build instead of being dropped.
+        let PubkyAppUser { name, bio, image, links, status } = user;
         ProfileJson {
-            name: &user.name,
-            bio: user.bio.as_ref(),
-            image: user.image.as_ref(),
-            links: user.links.as_ref(),
-            status: user.status.as_ref(),
+            name,
+            bio: bio.as_ref(),
+            image: image.as_ref(),
+            links: links.as_ref(),
+            status: status.as_ref(),
         }
     }
 }
