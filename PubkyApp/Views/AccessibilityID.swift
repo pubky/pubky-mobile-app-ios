@@ -96,6 +96,10 @@ enum AccessibilityID {
     static let composerTagField = "composer.tagField"
     static let composerTagButton = "composer.tagButton"
     static let composerMentionButton = "composer.mentionButton"
+    static let composerPhotoButton = "composer.photoButton"
+    /// The draft's photo at `index` (0-based, in the order added).
+    static func composerAttachment(_ index: Int) -> String { "composer.attachment.\(index)" }
+    static func composerRemoveAttachment(_ index: Int) -> String { "composer.removeAttachment.\(index)" }
     static let composerDiscardButton = "composer.discard"
     static let composerKeepEditingButton = "composer.keepEditing"
     static let composerParentPreview = "composer.parent"
