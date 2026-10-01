@@ -148,7 +148,9 @@ enum ComposeRules {
 
     // MARK: Internals
 
-    private static func specsLimit(_ key: String) -> Int? {
+    /// A positive limit from the specs' `validationLimitsJson` (camelCase keys), nil when absent. Also read by
+    /// `ProfileFormRules`.
+    static func specsLimit(_ key: String) -> Int? {
         guard let data = validationLimitsJson().data(using: .utf8),
               let limits = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let value = limits[key] as? Int, value > 0
