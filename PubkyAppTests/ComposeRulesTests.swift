@@ -37,8 +37,10 @@ struct ComposeCountingTests {
         let limits = try #require(JSONSerialization.jsonObject(with: Data(validationLimitsJson().utf8)) as? [String: Any])
         #expect(ComposeRules.postMaxLength == limits["postShortContentMaxLength"] as? Int)
         #expect(ComposeRules.maxTags == limits["feedTagsMaxCount"] as? Int)
+        #expect(ComposeRules.maxAttachments == limits["postAttachmentsMaxCount"] as? Int)
         #expect(ComposeRules.postMaxLength == 2000)
         #expect(ComposeRules.maxTags == 5)
+        #expect(ComposeRules.maxAttachments == 10)
     }
 }
 
