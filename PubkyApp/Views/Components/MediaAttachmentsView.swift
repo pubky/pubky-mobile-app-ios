@@ -7,24 +7,28 @@ import SwiftUI
 /// local file (`LocalPostsModel`) while the CDN may not have it yet.
 ///
 /// A card shows at most `maxVisibleMedia` images and videos, the last one badged with how many more there are; the
-/// post's detail shows them all (Q7, decided for iOS: the web caps at 4 with the same "+N" only in its wide list
-/// layout, `PostAttachmentsImagesAndVideos`). Behind `FeatureFlags.postAttachments` until uploads ship: without it
-/// every view shows the first four, with no badge, as before.
+/// post's detail shows them all (web `PostAttachmentsImagesAndVideos`: `MAX_VISIBLE_MEDIA` and its "+N" overlay in
+/// the list layout, every item elsewhere).
 struct MediaAttachmentsView: View {
     let files: [NexusFileDetails]
     let endpoints: NexusEndpoints
-    /// The post's detail: every image and video (with `FeatureFlags.postAttachments`).
+    /// The post's detail: every image and video.
     var showsAll = false
 
     /// Web `MAX_VISIBLE_MEDIA`.
-    static let maxVisibleMedia = 4
+    nonisolated static let maxVisibleMedia = 4
+
+    /// The images and videos a view draws, and how many it leaves out (the "+N" on the last tile).
+    nonisolated static func visibleMedia(_ visual: [NexusFileDetails], showsAll: Bool) -> (shown: [NexusFileDetails], hidden: Int) {
+        let shown = showsAll ? visual : Array(visual.prefix(maxVisibleMedia))
+        return (shown, visual.count - shown.count)
+    }
 
     var body: some View {
         let visual = files.filter { $0.isImage || $0.isVideo }
         let audios = files.filter(\.isAudio)
         let others = files.filter { !$0.isImage && !$0.isVideo && !$0.isAudio }
-        let shown = showsAll && FeatureFlags.postAttachments ? visual : Array(visual.prefix(Self.maxVisibleMedia))
-        let hiddenCount = FeatureFlags.postAttachments ? visual.count - shown.count : 0
+        let (shown, hiddenCount) = Self.visibleMedia(visual, showsAll: showsAll)
 
         VStack(alignment: .leading, spacing: Spacing.s2) {
             if !visual.isEmpty {
