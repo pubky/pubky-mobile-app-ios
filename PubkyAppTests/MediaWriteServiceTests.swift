@@ -527,7 +527,8 @@ struct MediaWriteServiceTests {
         let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
         let task = Task { () async -> Result<UploadedAttachment, MediaPublishError> in
             withUnsafeCurrentTask { $0?.cancel() }
-            do {
+            // Swift 6.0 does not infer a closure's caught error type: name it.
+            do throws(MediaPublishError) {
                 return .success(try await rig.service.uploadImage(input, with: pinned))
             } catch {
                 return .failure(error)
