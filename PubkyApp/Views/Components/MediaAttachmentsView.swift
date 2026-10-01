@@ -5,18 +5,30 @@ import SwiftUI
 /// grid (images via the CDN `feed` variant, videos via `main`), audio as a player row, anything
 /// else as a file row that opens the `main` URL. An image the viewer just published shows from its
 /// local file (`LocalPostsModel`) while the CDN may not have it yet.
+///
+/// A card shows at most `maxVisibleMedia` images and videos, the last one badged with how many more there are; the
+/// post's detail shows them all (Q7, decided for iOS: the web caps at 4 with the same "+N" only in its wide list
+/// layout, `PostAttachmentsImagesAndVideos`). Behind `FeatureFlags.postAttachments` until uploads ship: without it
+/// every view shows the first four, with no badge, as before.
 struct MediaAttachmentsView: View {
     let files: [NexusFileDetails]
     let endpoints: NexusEndpoints
+    /// The post's detail: every image and video (with `FeatureFlags.postAttachments`).
+    var showsAll = false
+
+    /// Web `MAX_VISIBLE_MEDIA`.
+    static let maxVisibleMedia = 4
 
     var body: some View {
         let visual = files.filter { $0.isImage || $0.isVideo }
         let audios = files.filter(\.isAudio)
         let others = files.filter { !$0.isImage && !$0.isVideo && !$0.isAudio }
+        let shown = showsAll && FeatureFlags.postAttachments ? visual : Array(visual.prefix(Self.maxVisibleMedia))
+        let hiddenCount = FeatureFlags.postAttachments ? visual.count - shown.count : 0
 
         VStack(alignment: .leading, spacing: Spacing.s2) {
             if !visual.isEmpty {
-                VisualGrid(files: Array(visual.prefix(4)), endpoints: endpoints)
+                VisualGrid(files: shown, hiddenCount: hiddenCount, endpoints: endpoints)
             }
             ForEach(audios, id: \.uri) { file in
                 AudioAttachmentRow(url: endpoints.fileURL(relativePath: file.urls.main), name: file.name)
@@ -30,6 +42,8 @@ struct MediaAttachmentsView: View {
 
 private struct VisualGrid: View {
     let files: [NexusFileDetails]
+    /// Images and videos left out: a "+N" on the last tile.
+    let hiddenCount: Int
     let endpoints: NexusEndpoints
 
     var body: some View {
@@ -46,9 +60,30 @@ private struct VisualGrid: View {
                                 .accessibilityLabel(file.name)
                         }
                     }
+                    .overlay(alignment: .bottomTrailing) {
+                        if hiddenCount > 0, file.uri == files.last?.uri {
+                            MoreMediaBadge(count: hiddenCount)
+                        }
+                    }
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
+    }
+}
+
+/// "+N" in a dark circle at the bottom right of the last tile (web `REMAINING_OVERLAY_CLASS`).
+private struct MoreMediaBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text("+\(count)")
+            .font(.custom(PubkyFont.Family.bold, size: 16, relativeTo: .body))
+            .foregroundStyle(Color.white)
+            .frame(minWidth: 40, minHeight: 40)
+            .background(Color.black.opacity(0.8), in: Circle())
+            .overlay(Circle().strokeBorder(Color.baseSecondaryForeground.opacity(0.4), lineWidth: 1))
+            .padding(Spacing.s3)
+            .accessibilityLabel("\(count) more")
     }
 }
 
