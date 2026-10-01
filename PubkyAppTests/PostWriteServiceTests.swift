@@ -305,6 +305,23 @@ struct PostTagWritingTests {
         #expect(outcome == TagWriteOutcome(written: [], failed: ["a", "b"]))
     }
 
+    @Test(.timeLimit(.minutes(1))) func cancellingStopsTheTagsNotYetSent() async throws {
+        let sdk = FakePubkySDKClient()
+        let service = makeService(sdk: sdk)
+        let post = try service.prepare(content: "hi #one #two", replyingTo: nil, explicitTags: [])
+        sdk.holdWrites()
+        let task = Task { await service.writeTags(for: post) }
+
+        await sdk.waitUntilWritesHeld(1)  // the first tag, already on the lane
+        task.cancel()
+        sdk.releaseWrites()
+        let outcome = await task.value
+
+        #expect(outcome.written == ["one"], "what was on the lane lands")
+        #expect(outcome.failed == ["two"], "nothing new starts")
+        #expect(sdk.writeCalls.count == 1)
+    }
+
     @Test func tagsOnAReplyTargetTheReplyNotTheParent() async throws {
         let sdk = FakePubkySDKClient()
         let service = makeService(sdk: sdk)
