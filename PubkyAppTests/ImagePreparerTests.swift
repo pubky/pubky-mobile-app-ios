@@ -396,6 +396,20 @@ struct ImagePreparerTests {
         #expect(prepared.fileName.hasSuffix(".png"))
         let size = TestImages.pixelSize(of: prepared.fileURL)
         #expect(size.width == 300 && size.height == 200)
+        #expect((TestImages.properties(of: prepared.fileURL)[kCGImagePropertyHasAlpha] as? NSNumber)?.boolValue == true, "the transparency is kept")
+    }
+
+    /// An opaque PNG is redrawn without alpha: the output's IHDR colour type is 2 (RGB), not 6 (RGBA).
+    @Test func anOpaquePNGComesOutWithoutAlpha() async throws {
+        let scratch = Scratch()
+        let png = try #require(TestImages.encode([TestImages.marked(width: 300, height: 200)], type: .png))
+        let prepared = try await scratch.preparer.prepare(try scratch.file(png, ext: "png"))
+        #expect(prepared.contentType == "image/png")
+        let bytes = [UInt8](try Data(contentsOf: prepared.fileURL))
+        // Signature (8), IHDR length (4) and type (4), width (4), height (4), bit depth (1): the colour type is byte 25.
+        try #require(bytes.count > 25 && bytes[12..<16].elementsEqual("IHDR".utf8), "the first chunk is IHDR")
+        #expect(bytes[25] == 2, "IHDR colour type \(bytes[25])")
+        #expect((TestImages.properties(of: prepared.fileURL)[kCGImagePropertyHasAlpha] as? NSNumber)?.boolValue != true)
     }
 
     @Test func aSmallImageIsNotUpscaled() async throws {
