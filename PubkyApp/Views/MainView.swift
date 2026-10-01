@@ -52,10 +52,6 @@ struct MainView: View {
     /// Whether a side drawer is open, so the bottom bar can step out of VoiceOver's way.
     @State private var drawers = DrawerPresence()
     private let postWrites: PostWriteService
-    #if DEBUG
-    /// Settings ▸ Account ▸ "Test upload": debug builds only, run by hand, never in UI-test fixtures.
-    private let uploadCanary: UploadCanarySource?
-    #endif
 
     init(session: AppSessionModel, pubky: String, profile: ProfileState, nexus: NexusRepository, preferencesStore: PreferencesStore, feeds: CustomFeedsRepository, writes: SocialWriteService, preferencesSync: PreferencesSyncService) {
         self.session = session
@@ -77,9 +73,6 @@ struct MainView: View {
         _localPosts = State(initialValue: localPosts)
         _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts))
         postWrites = PostWriteService(service: writes)
-        #if DEBUG
-        uploadCanary = DebugFixture.fromLaunchArguments(ProcessInfo.processInfo.arguments) == nil ? UploadCanarySource(writes: writes) : nil
-        #endif
     }
 
     var body: some View {
@@ -114,9 +107,6 @@ struct MainView: View {
         // links and the app's own routes goes any further, whatever put it in front of `openURL`.
         .modifier(ExternalLinkGate(preferences: preferences, router: router))
         .environment(\.postLinkHandler, PostLinkHandler(router: router))
-        #if DEBUG
-        .environment(\.uploadCanary, uploadCanary)
-        #endif
     }
 
     @ViewBuilder

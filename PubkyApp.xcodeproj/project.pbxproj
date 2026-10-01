@@ -70,7 +70,6 @@
 		483A5425F14D1D233ACBE5AF /* FollowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1A93FE069BC26C1CFF6F46 /* FollowTests.swift */; };
 		498C8EF05E4B379666ACC60E /* OwnProfileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAB8729BF2D6767F42AA4F81 /* OwnProfileTests.swift */; };
 		4B166090678A2C52D2A53E91 /* MarkdownBlocks.swift in Sources */ = {isa = PBXBuildFile; fileRef = B346E3B8AAAD780DFB123735 /* MarkdownBlocks.swift */; };
-		4BBF5033C08EC6994BD2584D /* UploadCanaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD942DF88D2E851957748BAA /* UploadCanaryTests.swift */; };
 		4C602F71B6AF979EA0190B44 /* StatusViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DCC1A0EDD424F7E3E80F375 /* StatusViews.swift */; };
 		4DC57696B9E772158E20A5E0 /* production-chain-4.der in Resources */ = {isa = PBXBuildFile; fileRef = EE2EC7DEC394DC476C09BA5B /* production-chain-4.der */; };
 		4E3040F5DC39B4EF737A1E07 /* LocalPreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E7103088C462A1C724B4BF5 /* LocalPreferences.swift */; };
@@ -226,7 +225,6 @@
 		FC9CE54715EB507B187E6602 /* KeyboardStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 20425E5267DC03FE802DD050 /* KeyboardStateTests.swift */; };
 		FE10711297612CEB88A2381C /* production-chain-3.der in Resources */ = {isa = PBXBuildFile; fileRef = 2A2BDA40827C945D6F2461F2 /* production-chain-3.der */; };
 		FE4668EBA520CAA50772FC51 /* KeychainSessionStoreTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 643E8CC82FD8ED7B3E444FD3 /* KeychainSessionStoreTests.swift */; };
-		FF0B82416E5EB58465E693EB /* UploadCanary.swift in Sources */ = {isa = PBXBuildFile; fileRef = DCBEEF38D5F04A4809AB7A47 /* UploadCanary.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -404,7 +402,6 @@
 		AB87FA19A609F59E2B4117B5 /* SDKLaneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SDKLaneTests.swift; sourceTree = "<group>"; };
 		ACB82F342D84F1958CF2F42A /* NexusLayerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusLayerTests.swift; sourceTree = "<group>"; };
 		AD3F06E6638EB8625F7D2CD6 /* CollectionContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionContent.swift; sourceTree = "<group>"; };
-		AD942DF88D2E851957748BAA /* UploadCanaryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadCanaryTests.swift; sourceTree = "<group>"; };
 		AFE49DE69D37033D27B48FE4 /* PubkyCoreKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = PubkyCoreKit; path = Packages/PubkyCoreKit; sourceTree = SOURCE_ROOT; };
 		B05DC95221E46D64EDEDEF71 /* DrawerAccessibilityUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DrawerAccessibilityUITests.swift; sourceTree = "<group>"; };
 		B0FC84811D750A221EE7BB01 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
@@ -448,7 +445,6 @@
 		DA67A4197A52BB920A23E205 /* PubkyAppUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PubkyAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DB79B1B75300AD54BC76B4B7 /* MediaAttachmentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaAttachmentsView.swift; sourceTree = "<group>"; };
 		DCA8707906E2DC3333BE9D6D /* SideDrawer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SideDrawer.swift; sourceTree = "<group>"; };
-		DCBEEF38D5F04A4809AB7A47 /* UploadCanary.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UploadCanary.swift; sourceTree = "<group>"; };
 		DE438D5E7AC7CB8D33F9CC52 /* NexusSearchEndpointsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusSearchEndpointsTests.swift; sourceTree = "<group>"; };
 		DED8A27C7477E8D77B9645DF /* PubkyAppLiveTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = PubkyAppLiveTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		DF9E9FB9BB7A5B288E75B784 /* DeletedPostsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DeletedPostsTests.swift; sourceTree = "<group>"; };
@@ -913,7 +909,6 @@
 				84BDBBDAA8B02D4455EFBA3C /* SessionStoreTests.swift */,
 				689C170F7072D22F69C7F66D /* TestPosts.swift */,
 				330A2FBBAE8B73AECC673D3B /* TombstoneTests.swift */,
-				AD942DF88D2E851957748BAA /* UploadCanaryTests.swift */,
 				604C3640FAE794422C629BF9 /* UploadRetryPolicyTests.swift */,
 				37E0BF273D2D85DAFEFB7FE3 /* URLSessionBlobTransportTests.swift */,
 				0B570783F232539EEC216116 /* URLSessionWireFormatTests.swift */,
@@ -927,7 +922,6 @@
 			children = (
 				E8C3C58F8BC953E5E628AF09 /* DebugFixture.swift */,
 				F887CF2A8C13C6C101ED25EB /* Fakes.swift */,
-				DCBEEF38D5F04A4809AB7A47 /* UploadCanary.swift */,
 			);
 			path = Debug;
 			sourceTree = "<group>";
@@ -1241,7 +1235,6 @@
 				375D33A06FB158C9101B09D5 /* Theme.swift in Sources */,
 				A0B81AC030063C0872154253 /* URLOpener.swift in Sources */,
 				30CA0438C285AF5B1CFA501F /* URLSessionBlobTransport.swift in Sources */,
-				FF0B82416E5EB58465E693EB /* UploadCanary.swift in Sources */,
 				85E1B75D0F726F52F9F03155 /* UploadRetryPolicy.swift in Sources */,
 				B0EF835CA02412F6D0D3D7AA /* UserProfile.swift in Sources */,
 				3DD720150A288AB2D74370B4 /* UserProfileView.swift in Sources */,
@@ -1344,7 +1337,6 @@
 				1C637417865E92FF7E156391 /* TombstoneTests.swift in Sources */,
 				F85EA7839F05C60DAB357210 /* URLSessionBlobTransportTests.swift in Sources */,
 				B2536C45549DC5C8981B3495 /* URLSessionWireFormatTests.swift in Sources */,
-				4BBF5033C08EC6994BD2584D /* UploadCanaryTests.swift in Sources */,
 				3CC0857CE228DB9F1ACB1882 /* UploadRetryPolicyTests.swift in Sources */,
 				43E997247405DFC3A269BD72 /* XCallbackTests.swift in Sources */,
 			);
