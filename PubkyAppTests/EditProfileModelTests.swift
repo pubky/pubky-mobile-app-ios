@@ -676,6 +676,38 @@ struct EditProfileModelTests {
         #expect(ComposeFailure.write(.notSignedIn).profileMessage == "Session expired. Please sign in.")
     }
 
+    @Test func aNewAvatarNeverDeletesTheOldOne() async throws {
+        let rig = Rig()
+        let old = "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0"
+        await rig.cache(try fixtureUser(image: old))
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.saved])
+        #expect(!rig.sdk.writeCalls.contains { $0.method == "DELETE" }, "the old avatar's blob and file stay, as on the web")
+        let image = try #require(try rig.lastProfileJSON()["image"] as? String)
+        #expect(image != old && image == rig.fileRecordPuts.first?.url, "the new file is written")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundTimeRunningOutDuringTheFileRecordSendsNoProfile() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        rig.sdk.holdWrites()
+        let saving = try #require(rig.model.save())
+        await rig.sdk.waitUntilWritesHeld(1)
+        #expect(rig.fileRecordPuts.count == 1, "the file record PUT is held")
+
+        rig.activity.expire()
+        rig.sdk.releaseWrites()  // a call already on the SDK lane still lands
+        await saving.value
+        #expect(rig.profilePuts.isEmpty, "the check before the profile PUT stops it")
+        #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
+        #expect(rig.model.submitText == .tryAgain)
+        #expect(rig.activity.ended.count == 1)
+    }
+
     @Test func aFailedPUTAfterTheUploadKeepsItAndARetryUploadsAgain() async throws {
         let rig = Rig()
         await rig.model.load()

@@ -56,7 +56,7 @@ private struct Rig {
     let mentions: MentionSearchModel
     let model: ComposerModel
 
-    init(context: ComposeContext = .post, signedIn: Bool = true, author: NexusUserDetails? = nil, loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil) {
+    init(context: ComposeContext = .post, signedIn: Bool = true, author: NexusUserDetails? = nil, loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil, localProfile: LocalProfileModel? = nil) {
         let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
         let store = signedIn ? InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.wellFormedSessionSecret)) : InMemorySessionStore()
         let social = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
@@ -70,7 +70,7 @@ private struct Rig {
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         localPosts = LocalPostsModel(viewer: viewer, repository: repository)
         mentions = MentionSearchModel(repository: repository, viewer: viewer, debounce: .zero)
-        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: activity, localPosts: localPosts, mentions: mentions, author: author, loadAuthor: loadAuthor)
+        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: activity, localPosts: localPosts, mentions: mentions, localProfile: localProfile, author: author, loadAuthor: loadAuthor)
     }
 
     /// Adds one picked JPEG and waits until it is loaded.
@@ -539,6 +539,7 @@ struct ComposerPublishTests {
         #expect(rig.postCalls.count == 2 && rig.postCalls[0].url == rig.postCalls[1].url, "the same post again")
         #expect(rig.postCalls[0].content == rig.postCalls[1].content)
         #expect(rig.transport.putCalls.count == 1 && rig.fileRecordCalls.count == 1, "nothing uploaded again")
+        #expect(rig.model.published?.post.attachments.count == 1, "the kept uploads went with it")
     }
 
     @Test func aFailureKeepsTheTextAndThePreparedObject() async throws {
@@ -677,6 +678,25 @@ struct ComposerPublishTests {
         await missing.model.publish()
         let published = try #require(missing.model.published)
         #expect(published.post.author == nil, "an unknown author renders as unnamed")
+    }
+
+    @Test func theAuthorIsTheProfileSavedThisSession() async throws {
+        let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let localProfile = LocalProfileModel(viewer: viewer, repository: repository)
+        let written = try SocialWriteService(sdk: FakePubkySDKClient(), store: InMemorySessionStore(), pubky: viewer)
+            .profileObject(name: "Saved Name", bio: "", image: nil, links: [], status: nil)
+        await localProfile.record(json: written.json, avatar: .unchanged)
+
+        let known = NexusUserDetails(id: viewer, name: "From profile", bio: "", image: nil, links: nil, status: nil, indexedAt: 0)
+        let rig = Rig(author: known, loadAuthor: { viewerDetails }, localProfile: localProfile)
+        #expect(rig.model.author?.name == "Saved Name", "the session profile, overlaid")
+        await rig.model.loadAuthor()
+        #expect(rig.model.author?.name == "Saved Name", "and the loaded details, overlaid")
+
+        rig.type("Hello")
+        await rig.model.publish()
+        #expect(rig.model.published?.post.author?.name == "Saved Name", "a new post's local card names the saved profile")
+        #expect(rig.localPosts.rootPosts(for: .default, excluding: []).first?.author?.name == "Saved Name")
     }
 
     @Test func theKnownProfileIsNotReplacedByAFailedLoad() async {
