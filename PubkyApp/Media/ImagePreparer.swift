@@ -32,9 +32,11 @@ enum ImagePreparationError: Error, Equatable, Sendable {
 /// - JPEG, HEIC/HEIF and still WebP are re-encoded as JPEG (a still WebP with alpha as PNG: ImageIO cannot write WebP);
 ///   PNG stays PNG. Longest edge 2048 → 1536 → 1280 → 1024 → 768, never upscaled; for JPEG, quality 0.82 → 0.72 →
 ///   0.62 → 0.52 at each edge. The first result of at most 5 MiB wins.
-/// - Orientation is baked into the pixels. No source property is written (no EXIF, GPS, TIFF, IPTC or XMP), and
-///   `kCGImageDestinationOptimizeColorForSharing` converts to sRGB, so the source ICC profile (which can name the
-///   device) is not carried over, as with a canvas re-encode.
+/// - Orientation is baked into the pixels. No source property is written (no EXIF, GPS, TIFF, IPTC or XMP).
+/// - Each edge is decoded once and redrawn into an 8-bit sRGB context, as a canvas draws (web `sanitizeRasterImage`);
+///   every quality step encodes that one image. The output is sRGB, never the source's profile (which can name the
+///   device) and never wide gamut: `kCGImageDestinationOptimizeColorForSharing` alone would keep a Display P3 photo
+///   wide, tagged with Apple's wide-colour sharing profile.
 /// - GIF bytes pass through unchanged, refused over 5 MiB. Animated WebP, TIFF, DNG/RAW, BMP and anything else are
 ///   refused.
 ///
@@ -106,9 +108,17 @@ struct ImagePreparer: Sendable {
         let longestEdge = max(width, height)
         guard longestEdge > 0 else { throw .unreadable }
 
+        // One decode and one sRGB redraw per edge; the quality steps of that edge all encode the same image.
+        var current: (edge: Int, image: CGImage)?
         for attempt in Self.attempts(longestEdge: longestEdge, lossy: output == .jpeg) {
-            guard let image = Self.thumbnail(source, maxPixelSize: attempt.edge) else { throw .unreadable }
-            guard let data = Self.encode(image, as: output, quality: attempt.quality) else { throw .unreadable }
+            if current?.edge != attempt.edge {
+                current = nil
+                guard let thumbnail = Self.thumbnail(source, maxPixelSize: attempt.edge),
+                      let image = Self.redrawnInSRGB(thumbnail, keepsAlpha: output == .png)
+                else { throw .unreadable }
+                current = (attempt.edge, image)
+            }
+            guard let image = current?.image, let data = Self.encode(image, as: output, quality: attempt.quality) else { throw .unreadable }
             if data.count <= Self.maxUploadBytes {
                 return try write(data, as: output)
             }
@@ -175,7 +185,19 @@ struct ImagePreparer: Sendable {
         return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
     }
 
-    /// `image` encoded with no source properties: nothing but the pixels and an sRGB profile.
+    /// `image` drawn into an 8-bit sRGB bitmap: what a canvas holds. ColorSync converts from the image's own colour
+    /// space, so wide-gamut colours are mapped into sRGB and the source profile is gone. A PNG keeps its alpha
+    /// (premultiplied, as in a canvas); a JPEG has none.
+    private static func redrawnInSRGB(_ image: CGImage, keepsAlpha: Bool) -> CGImage? {
+        guard let sRGB = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let alpha = keepsAlpha ? CGImageAlphaInfo.premultipliedLast : CGImageAlphaInfo.noneSkipLast
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0, space: sRGB, bitmapInfo: alpha.rawValue) else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return context.makeImage()
+    }
+
+    /// `image` encoded with no source properties: nothing but the pixels and their (sRGB) colour space.
     private static func encode(_ image: CGImage, as output: OutputType, quality: Double?) -> Data? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, output.utType.identifier as CFString, 1, nil) else { return nil }
