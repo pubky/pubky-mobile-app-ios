@@ -82,7 +82,7 @@ struct PostCardView: View {
                 }
 
                 if !post.attachments.isEmpty {
-                    MediaAttachmentsView(files: post.attachments, endpoints: endpoints)
+                    MediaAttachmentsView(files: post.attachments, endpoints: endpoints, showsAll: isExpanded)
                 } else if let attachments = post.details.attachments, !attachments.isEmpty {
                     HStack(spacing: Spacing.s2) {
                         Image(.iconPaperclip).resizable().frame(width: 16, height: 16)
