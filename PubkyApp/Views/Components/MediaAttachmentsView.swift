@@ -83,6 +83,8 @@ private struct MoreMediaBadge: View {
             .background(Color.black.opacity(0.8), in: Circle())
             .overlay(Circle().strokeBorder(Color.baseSecondaryForeground.opacity(0.4), lineWidth: 1))
             .padding(Spacing.s3)
+            // Only a label (iOS has no carousel to open): taps reach a video's controls underneath.
+            .allowsHitTesting(false)
             .accessibilityLabel("\(count) more")
     }
 }

@@ -46,6 +46,9 @@ private struct ComposerAttachmentTile: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            // `clipShape` clips drawing only: without this, a wide picture's overflow covers the previous tile's
+            // remove button and takes its taps.
+            .contentShape(RoundedRectangle(cornerRadius: 8))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(attachment.isLoading ? "Loading image \(index + 1) of \(count)" : "Image \(index + 1) of \(count)")
             .accessibilityIdentifier(AccessibilityID.composerAttachment(index))
