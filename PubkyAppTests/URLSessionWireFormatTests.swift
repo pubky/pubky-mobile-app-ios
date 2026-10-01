@@ -62,15 +62,36 @@ struct URLSessionWireFormatTests {
         #expect(capture.body == bytes)
 
         let ours: Set<String> = ["cookie", "pubky-host", "if-none-match", "content-length", "content-type", "user-agent", "accept", "host"]
-        // Listed, not asserted: expected are Accept-Language, Accept-Encoding and Connection. The homeserver reads none
-        // of them; the list goes into the PR.
+        // What URLSession adds on its own. The two `Upload-*` headers make every PUT from a file a resumable upload
+        // (Apple's draft): a `104` answer would hand the upload to another URL, which the delegates refuse (see
+        // `aResumableUploadHandOffIsRefused`). The homeserver reads none of these.
         let added = headers.map { $0.name.lowercased() }.filter { !ours.contains($0) }
+        #expect(Set(added) == ["accept-language", "accept-encoding", "connection", "upload-draft-interop-version", "upload-complete"], "\(added)")
+        #expect(added.count == Set(added).count, "none twice")
 
         print("""
         --- Wire capture (\(route), If-None-Match: \(ifNoneMatch)), cookie redacted ---
         \(redacted(capture.head))
         --- Added by URLSession: \(added.sorted())
         """)
+    }
+
+    /// An upload task from a file is a resumable upload. A `104 Upload Resumption Supported` with a `Location`, then a
+    /// dropped connection, would make URLSession send a HEAD to that Location with the hand-set Cookie, without asking
+    /// the redirect delegate. The delegates stop the task at the 104.
+    @Test func aResumableUploadHandOffIsRefused() async throws {
+        let second = try RawHTTPListener { _ in created }
+        let secondPort = try await second.start()
+        defer { second.stop() }
+        let first = try RawHTTPListener(resetsAfterResponse: true) { _ in
+            "HTTP/1.1 104 Upload Resumption Supported\r\nUpload-Draft-Interop-Version: 6\r\nLocation: http://localhost:\(secondPort)/uploads/1\r\n\r\n"
+        }
+        let firstPort = try await first.start()
+        defer { first.stop() }
+
+        #expect(try await put(port: firstPort, route: .pathAddressed, ifNoneMatch: false, bytes: Data(repeating: 2, count: 1000)) == .failure(.redirect(status: 104)))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(second.connections == 0, "no HEAD, and so no cookie, went to the Location")
     }
 
     @Test func aRedirectIsRefusedAndTheSecondHostSeesNothing() async throws {

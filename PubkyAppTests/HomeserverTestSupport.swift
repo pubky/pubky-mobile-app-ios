@@ -167,11 +167,15 @@ final class RawHTTPListener: @unchecked Sendable {
 
     private let listener: NWListener
     private let respond: @Sendable (Capture) -> String
+    private let resetsAfterResponse: Bool
     private let queue = DispatchQueue(label: "app.pubky.ios.tests.listener")
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     /// `tls` nil: plain HTTP.
-    init(tls: NWProtocolTLS.Options? = nil, respond: @escaping @Sendable (Capture) -> String) throws {
+    /// `resetsAfterResponse`: drop the connection without a clean close once the response is out (a server that
+    /// hands an upload off and goes away).
+    init(tls: NWProtocolTLS.Options? = nil, resetsAfterResponse: Bool = false, respond: @escaping @Sendable (Capture) -> String) throws {
+        self.resetsAfterResponse = resetsAfterResponse
         let parameters = tls.map { NWParameters(tls: $0, tcp: NWProtocolTCP.Options()) } ?? NWParameters.tcp
         // Loopback only. (`acceptLocalOnly` makes the simulator refuse loopback connections: the listener is ready but
         // never sees one.)
@@ -225,7 +229,10 @@ final class RawHTTPListener: @unchecked Sendable {
             }
             if let capture = Self.complete(buffer) {
                 state.withLockUnchecked { $0.captures.append(capture) }
-                connection.send(content: Data(respond(capture).utf8), completion: .contentProcessed { _ in connection.cancel() })
+                let reset = resetsAfterResponse
+                connection.send(content: Data(respond(capture).utf8), completion: .contentProcessed { _ in
+                    if reset { connection.forceCancel() } else { connection.cancel() }
+                })
                 return
             }
             if isComplete || error != nil {
