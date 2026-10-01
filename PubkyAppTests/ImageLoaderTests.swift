@@ -76,6 +76,36 @@ struct ImageLoaderTests {
         #expect(await ImageLoader(http: junk).image(for: ImageRequest(url: url, maxPixelSize: 64)) == nil)
     }
 
+    // MARK: Local files
+
+    @Test func aFileInTheScratchDirectoryIsReadWithoutTheNetwork() async throws {
+        let scratch = MediaScratch(directory: FileManager.default.temporaryDirectory.appending(path: "ImageLoaderTests-\(UUID().uuidString)", directoryHint: .isDirectory))
+        defer { scratch.purge() }
+        let file = try scratch.newFileURL(pathExtension: "png")
+        try png(width: 600, height: 400).write(to: file)
+        let http = FakeHTTPClient(status: 200, body: png(width: 10, height: 10))
+        let loader = ImageLoader(http: http, scratch: scratch)
+
+        let image = await loader.image(for: ImageRequest(url: file, maxPixelSize: 256))
+        let size = try #require(pixels(image), "read from the file")
+        #expect(max(size.0, size.1) == 256, "decoded at the size drawn, like a download: \(size)")
+        #expect(http.requests.isEmpty)
+    }
+
+    @Test func noOtherFileIsRead() async throws {
+        let scratch = MediaScratch(directory: FileManager.default.temporaryDirectory.appending(path: "ImageLoaderTests-\(UUID().uuidString)", directoryHint: .isDirectory))
+        let outside = FileManager.default.temporaryDirectory.appending(path: "ImageLoaderTests-outside-\(UUID().uuidString).png")
+        try png(width: 40, height: 40).write(to: outside)
+        defer { try? FileManager.default.removeItem(at: outside) }
+        let http = FakeHTTPClient(status: 200, body: png(width: 10, height: 10))
+        let loader = ImageLoader(http: http, scratch: scratch)
+
+        #expect(await loader.image(for: ImageRequest(url: outside, maxPixelSize: 64)) == nil, "a file outside the scratch directory")
+        let escaping = scratch.directory.appending(path: "../\(outside.lastPathComponent)")
+        #expect(await loader.image(for: ImageRequest(url: escaping, maxPixelSize: 64)) == nil, "`..` out of it")
+        #expect(http.requests.isEmpty, "none of them reached the session")
+    }
+
     // MARK: Size
 
     @Test func pictureIsDecodedNoBiggerThanItIsDrawn() async throws {

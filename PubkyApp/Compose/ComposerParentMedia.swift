@@ -28,7 +28,7 @@ struct ComposerParentThumbnails: View {
                 if file.isVideo {
                     Image(.iconPlay).resizable().frame(width: 24, height: 24).foregroundStyle(Color.baseForeground)
                 } else {
-                    RemoteImage(url: endpoints.fileURL(relativePath: file.urls.smallOrMain))
+                    RemoteImage(url: endpoints.fileURL(relativePath: file.urls.smallOrMain), fileURI: file.uri)
                 }
             }
             .overlay {
