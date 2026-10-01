@@ -488,6 +488,20 @@ struct ImagePreparerTests {
         #expect(size.width == 400 && size.height == 300)
     }
 
+    @Test func aHEICWithAlphaBecomesPNG() async throws {
+        let scratch = Scratch()
+        guard let heic = TestImages.encode([TestImages.marked(width: 400, height: 300, alpha: true)], type: .heic) else {
+            recordMissingHEICEncoder()
+            return
+        }
+        let input = try scratch.file(heic, ext: "heic")
+        try #require((TestImages.properties(of: input)[kCGImagePropertyHasAlpha] as? NSNumber)?.boolValue == true, "ImageIO wrote the HEIC with alpha")
+        let prepared = try await scratch.preparer.prepare(input)
+        #expect(prepared.contentType == "image/png")
+        #expect(prepared.fileName.hasSuffix(".png"))
+        #expect((TestImages.properties(of: prepared.fileURL)[kCGImagePropertyHasAlpha] as? NSNumber)?.boolValue == true)
+    }
+
     /// Sync, so the synchronous `withKnownIssue` is the one called.
     private func recordMissingHEICEncoder() {
         withKnownIssue("U10: ImageIO cannot encode HEIC in this simulator, so the HEIC path is not exercised") {
