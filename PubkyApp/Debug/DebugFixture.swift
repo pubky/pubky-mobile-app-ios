@@ -81,13 +81,20 @@ enum DebugFixture: String, CaseIterable {
             sdk = FakePubkySDKClient(revalidateBehavior: .hang)
             store = InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
         case .authenticated:
-            sdk = FakePubkySDKClient(awaitBehavior: .immediate(SDKFixtures.sessionResponse()))
+            sdk = FakePubkySDKClient(awaitBehavior: .immediate(SDKFixtures.sessionResponse(sessionSecret: SDKFixtures.wellFormedSessionSecret)))
             store = InMemorySessionStore()
         case .restored:
             let viewer = liveViewer ?? SDKFixtures.pubky
-            sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.sessionResponse(pubky: viewer)))
-            store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.sessionSecret))
+            let secret = SDKFixtures.wellFormedSecret(for: viewer)
+            sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.sessionResponse(pubky: viewer, sessionSecret: secret)))
+            store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: secret))
         }
+        // Photo posts resolve the viewer's homeserver (homeserver.pubky.app's records); the blobs go to a
+        // `FakeBlobTransport`.
+        for viewer in Set([SDKFixtures.pubky, liveViewer ?? SDKFixtures.pubky]) {
+            sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
+        }
+        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
 
         let auth = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
         let profile = ProfileService(configuration: .production, http: http)
