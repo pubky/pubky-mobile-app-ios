@@ -283,6 +283,22 @@ struct EditProfileModelTests {
         #expect(failing.requests.count == 2, "the failure view's retry does")
     }
 
+    /// Save PUTs the whole profile.json: a form that never seeded would write over a status and an avatar it never read.
+    @Test func aFormThatNeverSeededIsNotSaved() async throws {
+        let rig = Rig(http: FakeHTTPClient { _ in .failure })
+        await rig.model.load()
+        guard case .failed = rig.model.phase else {
+            Issue.record("expected a failure, got \(rig.model.phase)")
+            return
+        }
+        rig.model.name = "Satoshi"
+        #expect(rig.model.canSubmit, "a typed name alone passes the field checks")
+        let task = rig.model.save()
+        await task?.value
+        #expect(task == nil, "nothing is saved before the form has its profile")
+        #expect(rig.profilePuts.isEmpty, "no profile.json written")
+    }
+
     // MARK: Validation
 
     @Test func theNameIsCheckedOnEveryChange() async throws {
