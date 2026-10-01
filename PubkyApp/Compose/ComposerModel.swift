@@ -10,9 +10,13 @@ import Observation
 /// discarding the draft deletes its file.
 ///
 /// Publishing keeps the sheet open with the text read-only; the post only appears in the app once the
-/// homeserver accepted it. A failure keeps the `PreparedPost`, so the next tap re-sends the *same* object
-/// (same id and JSON: a PUT that landed but whose response was lost is overwritten, not duplicated). Any
-/// edit to the text or tags drops it, and the next publish prepares a new one.
+/// homeserver accepted it. It runs in a task the model keeps (`cancelPublish()` stops it when the sheet goes away)
+/// inside a background activity. A text-only failure keeps the `PreparedPost`, so the next tap re-sends the *same*
+/// object (same id and JSON: a PUT that landed but whose response was lost is overwritten, not duplicated). With
+/// photos (`MediaWriteService`, lean upload plan §5) the post is prepared after the uploads of each attempt: a failed
+/// upload or a definite rejection drops it, so the next tap uploads again with new ids (reusing the sanitized files);
+/// a post PUT with an unknown outcome keeps it and its uploads, and the next tap re-sends it without uploading. Any
+/// edit to the text, tags or photos drops it, and the next publish prepares a new one.
 @MainActor
 @Observable
 final class ComposerModel {
@@ -121,10 +125,19 @@ final class ComposerModel {
     private(set) var author: NexusUserDetails?
 
     @ObservationIgnored private let writes: PostWriteService
+    @ObservationIgnored private let media: MediaWriteService
+    @ObservationIgnored private let backgroundActivity: any BackgroundActivity
     @ObservationIgnored private let localPosts: LocalPostsModel
     @ObservationIgnored private let authorLoader: (@Sendable () async -> NexusUserDetails?)?
     /// The object built for the current text and tags, kept so a retry re-sends it.
     @ObservationIgnored private var prepared: PreparedPost?
+    /// The uploads `prepared` points at when it has photos: a retry re-sends the post without uploading them again.
+    @ObservationIgnored private var preparedUploads: [UploadedAttachment] = []
+    /// The publish under way.
+    @ObservationIgnored private var publishTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundToken: BackgroundActivityToken?
+    /// The sheet went away: files left by a publish that was under way are deleted when it ends.
+    @ObservationIgnored private var isDiscarded = false
     /// The loads of the slots still loading.
     @ObservationIgnored private var loadTasks: [UUID: Task<Void, Never>] = [:]
     /// Rejections since `attachmentMessage` was last cleared, in the order first seen.
@@ -135,6 +148,8 @@ final class ComposerModel {
     init(
         context: ComposeContext,
         writes: PostWriteService,
+        media: MediaWriteService,
+        backgroundActivity: any BackgroundActivity,
         localPosts: LocalPostsModel,
         mentions: MentionSearchModel,
         author: NexusUserDetails? = nil,
@@ -142,6 +157,8 @@ final class ComposerModel {
     ) {
         self.context = context
         self.writes = writes
+        self.media = media
+        self.backgroundActivity = backgroundActivity
         self.localPosts = localPosts
         self.mentions = mentions
         self.author = author
@@ -337,14 +354,33 @@ final class ComposerModel {
         attachmentsDidChange()
     }
 
-    /// The sheet went away without publishing: loads stop and every file of the draft is deleted. After a publish
-    /// there is nothing left to delete: the files went to `LocalPostsModel`.
+    /// The sheet went away (the view calls `cancelPublish()` first): loads stop, and the draft's files are deleted, at
+    /// once or when a publish under way ends. After a publish succeeded nothing is deleted: its files are
+    /// `LocalPostsModel`'s.
     func discard() {
+        isDiscarded = true
         for task in loadTasks.values { task.cancel() }
         loadTasks = [:]
+        deleteDiscardedFiles()
+    }
+
+    /// While a publish runs its files are in use, and after one succeeded they are local display's: only a draft's go.
+    private func deleteDiscardedFiles() {
+        guard isDiscarded, isEditable else { return }
         let files = attachments.compactMap(\.fileURL)
         attachments = []
         files.forEach(Self.deleteFile)
+    }
+
+    /// A publish prepared a picked original: the draft item holds the sanitized file from now on, and the original
+    /// (which can carry GPS) is deleted. An item that is gone has its new file deleted instead.
+    private func didPrepare(_ id: Attachment.ID, _ image: PreparedImage) {
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else {
+            Self.deleteFile(image.fileURL)
+            return
+        }
+        if case .original(let url)? = attachments[index].file { Self.deleteFile(url) }
+        attachments[index].file = .prepared(image)
     }
 
     /// A picked item's file arrived, or its load failed. The slot may be gone (removed, discarded): then the file is
@@ -390,21 +426,55 @@ final class ComposerModel {
 
     // MARK: Publishing
 
-    /// Prepares (unless a retry already has an object), publishes, writes the tags and records the post
-    /// locally. Does nothing while a publish is under way or when Post is disabled. On failure the object is
-    /// kept and the phase is `.failed`; on success `published` is set and the phase is `.published`.
-    func publish() async {
-        guard canPublish else { return }
+    /// Post. Starts a publish in a task the model keeps, so `cancelPublish()` can stop it, and returns that task; does
+    /// nothing (nil) while a publish is under way or when Post is disabled. On failure the phase is `.failed`, the
+    /// draft stays and the `prepared` rules above apply; on success `published` is set and the phase is `.published`.
+    @discardableResult
+    func startPublish() -> Task<Void, Never>? {
+        guard canPublish else { return nil }
         phase = .publishing
         mentions.dismiss()
         clearAttachmentMessage()
+        let task = Task { await run() }
+        publishTask = task
+        return task
+    }
 
+    /// `startPublish()`, then waits for it to end.
+    func publish() async {
+        await startPublish()?.value
+    }
+
+    /// Stops the publish under way (the sheet closed, the session ended): no new step starts. A call already handed
+    /// to the SDK may still land, and what landed stays (lean upload plan §5).
+    func cancelPublish() {
+        publishTask?.cancel()
+    }
+
+    /// One publish, inside a background activity. If the background time runs out, the publish is cancelled, then
+    /// the activity ends, and the generic copy is shown.
+    private func run() async {
+        backgroundToken = backgroundActivity.begin(name: "app.pubky.ios.publish") { [weak self] in
+            self?.backgroundTimeExpired()
+        }
+        if attachments.isEmpty {
+            await publishText()
+        } else {
+            await publishWithPhotos()
+        }
+        endBackgroundActivity()
+        publishTask = nil
+        deleteDiscardedFiles()
+    }
+
+    /// Text only: prepare (unless a retry already has the object), publish, write the tags. A failure keeps the object.
+    private func publishText() async {
         let post: PreparedPost
         if let prepared {
             post = prepared
         } else {
             do {
-                post = try writes.prepare(content: text, replyingTo: parent.map { (author: $0.details.author, id: $0.details.id) }, explicitTags: explicitTags)
+                post = try writes.prepare(content: text, replyingTo: parentReference, explicitTags: explicitTags)
             } catch {
                 phase = .failed(.write(error))
                 return
@@ -412,6 +482,10 @@ final class ComposerModel {
             prepared = post
         }
 
+        guard !Task.isCancelled else {
+            phase = .failed(.cancelled)
+            return
+        }
         let outcome: TagWriteOutcome
         do {
             outcome = try await writes.publishAndTag(post)
@@ -419,11 +493,63 @@ final class ComposerModel {
             phase = .failed(.write(error))
             return
         }
+        await finish(post, tags: outcome, uploads: [])
+    }
 
-        let local = await localPosts.record(post, writtenTags: outcome.written, author: author, parentReplyCount: parent?.post.counts.replies)
-        prepared = nil
-        published = Published(post: local, tags: outcome)
+    /// With photos: re-sends the kept post when the last attempt's outcome is unknown, else prepares and uploads every
+    /// photo and the post (new ids; a photo prepared before is not re-encoded).
+    private func publishWithPhotos() async {
+        let result: MediaPublishResult
+        do {
+            if let prepared {
+                result = try await media.resend(prepared, attachments: preparedUploads)
+            } else {
+                let ids = attachments.map(\.id)
+                let files = attachments.compactMap(\.file)
+                result = try await media.publish(content: text, replyingTo: parentReference, explicitTags: explicitTags, attachments: files) { index, image in
+                    await self.didPrepare(ids[index], image)
+                }
+            }
+        } catch {
+            switch error {
+            case .failed(let failure):
+                // An upload failed or the post was refused (and rolled back): the next tap starts over.
+                dropPrepared()
+                phase = .failed(failure)
+            case .postOutcomeUnknown(let failure, let post, let uploads):
+                // The post may have landed: the next tap re-sends this one, not a duplicate.
+                prepared = post
+                preparedUploads = uploads
+                phase = .failed(failure)
+            case .cancelled:
+                phase = .failed(.cancelled)
+            }
+            return
+        }
+        await finish(result.post, tags: result.tags, uploads: result.attachments)
+    }
+
+    /// The post landed: it is recorded locally (with its photos' files, which are local display's from now on).
+    private func finish(_ post: PreparedPost, tags: TagWriteOutcome, uploads: [UploadedAttachment]) async {
+        let local = await localPosts.record(post, writtenTags: tags.written, author: author, parentReplyCount: parent?.post.counts.replies, attachments: uploads)
+        dropPrepared()
+        published = Published(post: local, tags: tags)
         phase = .published
+    }
+
+    private func backgroundTimeExpired() {
+        publishTask?.cancel()
+        endBackgroundActivity()
+    }
+
+    private func endBackgroundActivity() {
+        guard let token = backgroundToken else { return }
+        backgroundToken = nil
+        backgroundActivity.end(token)
+    }
+
+    private var parentReference: (author: String, id: String)? {
+        parent.map { (author: $0.details.author, id: $0.details.id) }
     }
 
     // MARK: Internals
@@ -432,7 +558,7 @@ final class ComposerModel {
     /// the hashtag chips follow. Ignored while publishing (the text is read-only then).
     private func contentDidChange() {
         guard isEditable else { return }
-        prepared = nil
+        dropPrepared()
         if case .failed = phase { phase = .editing }
         characterCount = ComposeRules.characterCount(text)
         let merged = ComposeRules.mergeTagLabels(explicit: explicitTags, extracted: ComposeRules.hashtagLabels(in: text), max: ComposeRules.maxTags)
@@ -442,8 +568,14 @@ final class ComposerModel {
 
     /// A photo was added or removed: what was prepared no longer matches, and a failure no longer applies.
     private func attachmentsDidChange() {
-        prepared = nil
+        dropPrepared()
         if case .failed = phase { phase = .editing }
+    }
+
+    /// The next publish prepares a new post (and uploads its photos again).
+    private func dropPrepared() {
+        prepared = nil
+        preparedUploads = []
     }
 
     private static func sanitizedDraft(_ draft: String) -> String {

@@ -18,21 +18,68 @@ private func parentPost(replies: Int = 2) throws -> TimelinePost {
     return TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
 }
 
-/// A composer over the fake SDK and Nexus fixtures, the way `MainView` wires one.
+/// A background activity whose time the test runs out by hand, as iOS does.
+@MainActor
+private final class ManualBackgroundActivity: BackgroundActivity {
+    private(set) var begun: [String] = []
+    private(set) var ended: [BackgroundActivityToken] = []
+    private var expirations: [Int: @MainActor () -> Void] = [:]
+
+    func begin(name: String, expiration: @escaping @MainActor () -> Void) -> BackgroundActivityToken? {
+        begun.append(name)
+        let token = BackgroundActivityToken(rawValue: begun.count)
+        expirations[token.rawValue] = expiration
+        return token
+    }
+
+    func end(_ token: BackgroundActivityToken) {
+        ended.append(token)
+        expirations[token.rawValue] = nil
+    }
+
+    /// Calls the expiration handler of every activity still running.
+    func expire() {
+        let pending = Array(expirations.values)
+        pending.forEach { $0() }
+    }
+}
+
+/// A composer over the fake SDK, a fake blob transport and the Nexus fixtures, the way `MainView` wires one. The
+/// session secret is one `SessionCookie` accepts, and the viewer's homeserver resolves, so photo posts upload.
 @MainActor
 private struct Rig {
     let sdk = FakePubkySDKClient()
+    let transport = FakeBlobTransport()
+    let activity = ManualBackgroundActivity()
+    let files = PickedFiles()
     let localPosts: LocalPostsModel
     let mentions: MentionSearchModel
     let model: ComposerModel
 
     init(context: ComposeContext = .post, signedIn: Bool = true, author: NexusUserDetails? = nil, loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil) {
         let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
-        let store = signedIn ? InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.sessionSecret)) : InMemorySessionStore()
-        let writes = PostWriteService(service: SocialWriteService(sdk: sdk, store: store, pubky: viewer))
+        let store = signedIn ? InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.wellFormedSessionSecret)) : InMemorySessionStore()
+        let social = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
+        let media = MediaWriteService(
+            writes: social,
+            transport: transport,
+            preparer: ImagePreparer(outputDirectory: files.directory.appending(path: "out", directoryHint: .isDirectory)),
+            sleep: { _ in }
+        )
+        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
+        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         localPosts = LocalPostsModel(viewer: viewer, repository: repository)
         mentions = MentionSearchModel(repository: repository, viewer: viewer, debounce: .zero)
-        model = ComposerModel(context: context, writes: writes, localPosts: localPosts, mentions: mentions, author: author, loadAuthor: loadAuthor)
+        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: activity, localPosts: localPosts, mentions: mentions, author: author, loadAuthor: loadAuthor)
+    }
+
+    /// Adds one picked JPEG and waits until it is loaded.
+    @discardableResult
+    func attachPhoto() async throws -> URL {
+        let url = try files.jpeg()
+        model.addAttachments([loaded(url)])
+        #expect(await eventually { !model.isLoadingAttachments })
+        return url
     }
 
     /// Types `text` with the caret at its end, like the text view reports it.
@@ -44,6 +91,12 @@ private struct Rig {
     var putCalls: [(method: String, url: String, content: String)] { sdk.writeCalls.filter { $0.method == "PUT" } }
     var postCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/posts/") } }
     var tagCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/tags/") } }
+    var fileRecordCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/files/") } }
+    var deleteCalls: [(method: String, url: String, content: String)] { sdk.writeCalls.filter { $0.method == "DELETE" } }
+}
+
+private func ffiError(_ status: String) -> String {
+    "Failed to put: Request failed: Server responded with an error: \(status) - x"
 }
 
 /// Files standing in for picked photos: JPEGs written to a test directory, or one over the raw-size limit.
@@ -759,6 +812,187 @@ struct ComposerAttachmentTests {
         #expect(rig.model.attachments.isEmpty)
         rig.sdk.releaseWrites()
         await publishing.value
+    }
+}
+
+// MARK: - Publishing with photos
+
+@MainActor
+struct ComposerPhotoPublishTests {
+    @Test func aPhotoPostUploadsThenPublishesAndShowsTheUploadedFile() async throws {
+        let rig = Rig()
+        rig.type("Look")
+        let original = try await rig.attachPhoto()
+        await rig.model.publish()
+
+        #expect(rig.model.phase == .published)
+        #expect(rig.transport.putCalls.count == 1, "one blob")
+        #expect(rig.fileRecordCalls.count == 1, "one file record")
+        let post = try #require(rig.postCalls.first)
+        let json = try #require(JSONSerialization.jsonObject(with: Data(post.content.utf8)) as? [String: Any])
+        #expect(json["kind"] as? String == "image")
+        #expect(json["attachments"] as? [String] == rig.fileRecordCalls.map { $0.url })
+
+        let published = try #require(rig.model.published)
+        let file = try #require(published.post.attachments.first)
+        #expect(file.uri == rig.fileRecordCalls.first?.url)
+        let local = try #require(rig.localPosts.localFileURL(for: file.uri), "shown at once from a local file")
+        #expect(local == rig.transport.putCalls.first?.upload.fileURL, "the file that was uploaded")
+        #expect(!PickedFiles.exists(original), "the picked original (it can carry GPS) is gone")
+
+        rig.model.cancelPublish()
+        rig.model.discard()
+        #expect(PickedFiles.exists(local), "closing the sheet after a publish leaves the file to local display")
+    }
+
+    @Test func aPhotoAloneIsAnImagePost() async throws {
+        let rig = Rig()
+        try await rig.attachPhoto()
+        #expect(rig.model.canPublish)
+        await rig.model.publish()
+        let post = try #require(rig.postCalls.first)
+        let json = try #require(JSONSerialization.jsonObject(with: Data(post.content.utf8)) as? [String: Any])
+        #expect(json["kind"] as? String == "image" && json["content"] as? String == "")
+        #expect(rig.model.phase == .published)
+    }
+
+    @Test func aPublishRunsInsideABackgroundActivity() async throws {
+        let rig = Rig()
+        rig.type("Text")
+        await rig.model.publish()
+        let photo = Rig()
+        try await photo.attachPhoto()
+        await photo.model.publish()
+        for activity in [rig.activity, photo.activity] {
+            #expect(activity.begun == ["app.pubky.ios.publish"])
+            #expect(activity.ended.count == 1, "ended once the publish is over")
+        }
+    }
+
+    @Test func aRetryAfterADefiniteRejectionUploadsAgainWithNewIDs() async throws {
+        let rig = Rig()
+        rig.type("Look")
+        let original = try await rig.attachPhoto()
+        rig.sdk.setWriteFailure(ffiError("400 Bad Request"), forURLsContaining: "/posts/")
+        await rig.model.publish()
+
+        #expect(rig.model.errorMessage == "Could not create post. Try again.")
+        #expect(rig.model.preparedPostID == nil, "refused: there is nothing to re-send")
+        #expect(!rig.deleteCalls.isEmpty, "its uploads were rolled back")
+        #expect(rig.model.text == "Look" && rig.model.attachments.count == 1, "the draft stays")
+        guard case .prepared(let sanitized)? = rig.model.attachments.first?.file else {
+            Issue.record("the draft item holds the sanitized file")
+            return
+        }
+        #expect(!PickedFiles.exists(original), "and the original is deleted")
+
+        rig.sdk.setWriteFailure(nil)
+        await rig.model.publish()
+        #expect(rig.model.phase == .published)
+        #expect(rig.postCalls.count == 2 && rig.postCalls[0].url != rig.postCalls[1].url, "a new post id")
+        #expect(rig.fileRecordCalls.count == 2 && rig.fileRecordCalls[0].url != rig.fileRecordCalls[1].url, "a new file id")
+        #expect(rig.transport.putCalls.map(\.upload.fileURL) == [sanitized.fileURL, sanitized.fileURL], "the same sanitized file, not encoded again")
+    }
+
+    @Test func anUploadFailureStartsOverToo() async throws {
+        let rig = Rig()
+        try await rig.attachPhoto()
+        rig.transport.scriptPuts([.failure(.http(status: 507, contentType: "text/plain", bodyPrefix: "", retryAfter: nil))])
+        await rig.model.publish()
+        #expect(rig.model.errorMessage == ComposeFailure.storageLimitMessage)
+        #expect(rig.model.preparedPostID == nil)
+        #expect(rig.postCalls.isEmpty, "no post without its photos")
+
+        await rig.model.publish()
+        #expect(rig.model.phase == .published)
+        #expect(rig.transport.putCalls.count == 2)
+    }
+
+    @Test func aRetryAfterAnUnknownOutcomeResendsTheSamePostWithoutUploading() async throws {
+        let rig = Rig()
+        rig.type("Look")
+        try await rig.attachPhoto()
+        rig.sdk.setWriteFailure(ffiError("503 Service Unavailable"), forURLsContaining: "/posts/")
+        await rig.model.publish()
+
+        #expect(rig.model.errorMessage == "Could not create post. Try again.")
+        let id = try #require(rig.model.preparedPostID, "it may have landed: kept")
+        #expect(rig.deleteCalls.isEmpty, "nothing rolled back")
+
+        rig.sdk.setWriteFailure(nil)
+        await rig.model.publish()
+        #expect(rig.model.phase == .published)
+        #expect(rig.postCalls.count == 2)
+        #expect(rig.postCalls[0].url == rig.postCalls[1].url && rig.postCalls[1].url.hasSuffix("/posts/\(id)"), "the same post")
+        #expect(rig.postCalls[0].content == rig.postCalls[1].content, "with the same JSON")
+        #expect(rig.transport.putCalls.count == 1 && rig.fileRecordCalls.count == 1, "nothing uploaded again")
+        #expect(rig.model.published?.post.attachments.count == 1)
+    }
+
+    @Test func removingAPhotoAfterAnUnknownOutcomeDropsThePost() async throws {
+        let rig = Rig()
+        try await rig.attachPhoto()
+        try await rig.attachPhoto()
+        rig.sdk.setWriteFailure(ffiError("503 Service Unavailable"), forURLsContaining: "/posts/")
+        await rig.model.publish()
+        #expect(rig.model.preparedPostID != nil)
+
+        rig.model.removeAttachment(try #require(rig.model.attachments.last).id)
+        #expect(rig.model.preparedPostID == nil, "the kept post points at both photos")
+        rig.sdk.setWriteFailure(nil)
+        await rig.model.publish()
+        #expect(rig.postCalls.count == 2 && rig.postCalls[0].url != rig.postCalls[1].url, "a new post")
+        #expect(rig.model.published?.post.attachments.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingMidUploadSendsNothingMore() async throws {
+        let rig = Rig()
+        try await rig.attachPhoto()
+        rig.transport.hold()
+        let publishing = try #require(rig.model.startPublish())
+        await rig.transport.waitUntilPutsHeld(1)
+
+        rig.model.cancelPublish()
+        rig.transport.release()
+        await publishing.value
+        #expect(rig.fileRecordCalls.isEmpty && rig.postCalls.isEmpty, "no record PUT, no post PUT")
+        #expect(rig.model.phase == .failed(.cancelled))
+        #expect(rig.activity.ended.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundTimeRunningOutCancelsThePublishThenEndsTheActivity() async throws {
+        let rig = Rig()
+        rig.type("Look")
+        try await rig.attachPhoto()
+        rig.transport.hold()
+        let publishing = try #require(rig.model.startPublish())
+        await rig.transport.waitUntilPutsHeld(1)
+
+        rig.activity.expire()
+        #expect(rig.activity.ended.count == 1, "the activity ends at once")
+        rig.transport.release()
+        await publishing.value
+        #expect(rig.fileRecordCalls.isEmpty && rig.postCalls.isEmpty, "nothing more was sent")
+        #expect(rig.model.errorMessage == "Could not create post. Try again.", "the generic copy")
+        #expect(rig.activity.ended.count == 1, "and is not ended twice")
+        #expect(rig.model.attachments.count == 1 && rig.model.canPublish, "the draft stays for a retry")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func closingTheSheetMidPublishDeletesTheDraftsFilesWhenItStops() async throws {
+        let rig = Rig()
+        try await rig.attachPhoto()
+        rig.transport.hold()
+        let publishing = try #require(rig.model.startPublish())
+        await rig.transport.waitUntilPutsHeld(1)
+        let sanitized = try #require(rig.model.attachments.first?.fileURL)
+
+        rig.model.cancelPublish()
+        rig.model.discard()
+        #expect(PickedFiles.exists(sanitized), "in use until the publish stops")
+        rig.transport.release()
+        await publishing.value
+        #expect(!PickedFiles.exists(sanitized))
+        #expect(rig.model.attachments.isEmpty)
     }
 }
 
