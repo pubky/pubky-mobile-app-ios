@@ -75,6 +75,37 @@ struct SocialWriteServiceMediaTests {
         #expect(plain["attachments"] == nil || plain["attachments"] is NSNull, "an empty list writes none")
     }
 
+    // MARK: Profile
+
+    @Test func aProfileWritesEmptyLinksAndBioAndKeepsTheStatus() throws {
+        let service = service(InMemorySessionStore())
+        let bare = try service.profileObject(name: "Satoshi", bio: "", image: nil, links: [], status: nil)
+        #expect(bare.json == #"{"name":"Satoshi","bio":"","links":[]}"#, "bio and links always written, as the web's body")
+        #expect(bare.url == "pubky://\(viewer)/pub/pubky.app/profile.json")
+        #expect(bare.url == SocialWriteService.profileURI(viewer))
+
+        let away = try service.profileObject(name: "Satoshi", bio: "", image: nil, links: [], status: "🌴 Vacationing")
+        #expect(away.json == #"{"name":"Satoshi","bio":"","links":[],"status":"🌴 Vacationing"}"#)
+        let empty = try service.profileObject(name: "Satoshi", bio: "", image: "", links: [], status: "")
+        #expect(empty.json == bare.json, "an empty status is left out (web `status || undefined`), and an empty image")
+        #expect(sdk.writeCalls.isEmpty, "building writes nothing")
+    }
+
+    @Test func aProfileCarriesItsImageAndSpecsNormalisedLinks() throws {
+        let image = "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0"
+        let object = try service(InMemorySessionStore()).profileObject(
+            name: "  Satoshi  ", bio: " Bitcoin ", image: image,
+            links: [SpecsUserLink(title: "WEBSITE", url: "https://example.com")], status: nil
+        )
+        let json = try #require(JSONSerialization.jsonObject(with: Data(object.json.utf8)) as? [String: Any])
+        #expect(json["name"] as? String == "Satoshi" && json["bio"] as? String == "Bitcoin", "trimmed by specs")
+        #expect(json["image"] as? String == image)
+        let links = try #require(json["links"] as? [[String: String]])
+        #expect(links == [["title": "WEBSITE", "url": "https://example.com/"]], "specs normalises the URL")
+
+        #expect(throws: SocialWriteError.self) { try service(InMemorySessionStore()).profileObject(name: "ab", bio: "", image: nil, links: [], status: nil) }
+    }
+
     @Test func deleteGoesThroughTheSDKWithTheSession() async throws {
         let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
         let url = "pubky://\(viewer)/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER"
