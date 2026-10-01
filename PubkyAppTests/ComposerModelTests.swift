@@ -1,5 +1,9 @@
+import CoreGraphics
 import Foundation
+import ImageIO
+import os
 import Testing
+import UniformTypeIdentifiers
 @testable import PubkyApp
 
 private let viewer = SDKFixtures.pubky
@@ -40,6 +44,81 @@ private struct Rig {
     var putCalls: [(method: String, url: String, content: String)] { sdk.writeCalls.filter { $0.method == "PUT" } }
     var postCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/posts/") } }
     var tagCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/tags/") } }
+}
+
+/// Files standing in for picked photos: JPEGs written to a test directory, or one over the raw-size limit.
+private struct PickedFiles {
+    let directory = FileManager.default.temporaryDirectory.appending(path: "ComposerModelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+
+    /// A small real JPEG, so a publish can prepare it.
+    func jpeg() throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let context = CGContext(data: nil, width: 32, height: 24, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: 32, height: 24))
+        let data = NSMutableData()
+        let destination = CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil)!
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        _ = CGImageDestinationFinalize(destination)
+        let url = directory.appending(path: "picked-\(UUID().uuidString).jpeg")
+        try (data as Data).write(to: url)
+        return url
+    }
+
+    /// A file one byte over `ImagePreparer.maxRawBytes` (sparse: nothing is written).
+    func oversized() throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appending(path: "picked-\(UUID().uuidString).jpeg")
+        FileManager.default.createFile(atPath: url.path(percentEncoded: false), contents: nil)
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: UInt64(ImagePreparer.maxRawBytes + 1))
+        try handle.close()
+        return url
+    }
+
+    static func exists(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+    }
+}
+
+/// A picked item whose file arrives when the test says so (`PhotosPicker` loads asynchronously, from iCloud too).
+private final class PendingLoad: Sendable {
+    private enum State {
+        case waiting(CheckedContinuation<URL?, Never>?)
+        case finished(URL?)
+    }
+
+    private let state = OSAllocatedUnfairLock<State>(uncheckedState: .waiting(nil))
+
+    var load: ComposerModel.AttachmentLoad {
+        { await self.value() }
+    }
+
+    private func value() async -> URL? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<URL?, Never>) in
+            let finished = state.withLockUnchecked { state -> URL?? in
+                if case .finished(let url) = state { return .some(url) }
+                state = .waiting(continuation)
+                return nil
+            }
+            if let finished { continuation.resume(returning: finished) }
+        }
+    }
+
+    /// Delivers the file, or a failed load (nil).
+    func finish(_ url: URL?) {
+        let waiting = state.withLockUnchecked { state -> CheckedContinuation<URL?, Never>? in
+            defer { state = .finished(url) }
+            if case .waiting(let continuation) = state { return continuation }
+            return nil
+        }
+        waiting?.resume(returning: url)
+    }
+}
+
+/// A load that hands over `url` at once.
+private func loaded(_ url: URL?) -> ComposerModel.AttachmentLoad {
+    { url }
 }
 
 /// Polls until `condition` holds; false on timeout.
@@ -518,6 +597,168 @@ struct ComposerPublishTests {
         #expect(details.image != nil && details.indexedAt == 1_757_000_000_000, "the avatar and its version")
         let bare = NexusUserDetails(profile: UserProfile(pubky: viewer, name: nil, avatarURL: nil))
         #expect(bare.name.isEmpty && bare.image == nil)
+    }
+}
+
+// MARK: - Photos
+
+@MainActor
+struct ComposerAttachmentTests {
+    @Test func aPickedPhotoIsALoadingSlotUntilItsFileArrives() async throws {
+        let rig = Rig()
+        let files = PickedFiles()
+        let pending = PendingLoad()
+        rig.model.addAttachments([pending.load])
+
+        #expect(rig.model.attachments.count == 1 && rig.model.isLoadingAttachments)
+        #expect(rig.model.hasContent, "a photo is something to lose")
+        #expect(!rig.model.canPublish, "Post waits for the photo")
+
+        let url = try files.jpeg()
+        pending.finish(url)
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+        #expect(rig.model.attachments.first?.file == .original(url))
+        #expect(rig.model.canPublish, "a photo alone is a post")
+        #expect(rig.model.attachmentMessage == nil)
+    }
+
+    @Test func noPublishWhileAPhotoIsLoading() async throws {
+        let rig = Rig()
+        rig.type("With a photo")
+        let pending = PendingLoad()
+        rig.model.addAttachments([pending.load])
+        #expect(!rig.model.canPublish)
+
+        await rig.model.publish()
+        #expect(rig.sdk.writeCalls.isEmpty, "nothing is sent")
+        #expect(rig.model.phase == .editing)
+        pending.finish(nil)
+    }
+
+    @Test func aPickBeyondTheLimitAddsWhatFitsAndSaysSo() async throws {
+        let rig = Rig()
+        let files = PickedFiles()
+        let urls = try (0..<12).map { _ in try files.jpeg() }
+        rig.model.addAttachments(urls.map { loaded($0) })
+        #expect(rig.model.attachments.count == ComposeRules.maxAttachments)
+        #expect(rig.model.attachmentMessage == "Maximum 10 files allowed. Some files were not added.")
+        #expect(rig.model.remainingAttachmentSlots == 0 && !rig.model.canAddAttachments, "the photo button is disabled at 10")
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+
+        rig.model.addAttachments([loaded(try files.jpeg())])
+        #expect(rig.model.attachments.count == 10)
+        #expect(rig.model.attachmentMessage == "Maximum 10 files allowed", "a pick when full is refused whole, as on the web")
+    }
+
+    @Test func rejectionsAreTalliedOneLinePerReason() async throws {
+        let rig = Rig()
+        let files = PickedFiles()
+        let tooBig = try [files.oversized(), files.oversized()]
+        rig.model.addAttachments([loaded(tooBig[0]), loaded(nil), loaded(try files.jpeg()), loaded(tooBig[1])])
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+
+        #expect(rig.model.attachments.count == 1, "only the good one is added")
+        let lines = try #require(rig.model.attachmentMessage).split(separator: "\n").map(String.init)
+        #expect(Set(lines) == ["2 images exceed the 20MB limit.", "An image could not be loaded."], "\(lines)")
+        #expect(!tooBig.contains(where: PickedFiles.exists), "refused files are deleted")
+        #expect(rig.model.inlineMessage == rig.model.attachmentMessage, "on the inline line")
+        #expect(rig.model.errorMessage == nil && rig.model.phase == .editing, "not a publish failure")
+    }
+
+    @Test func oneRefusalIsSingular() async throws {
+        let rig = Rig()
+        rig.model.addAttachments([loaded(try PickedFiles().oversized())])
+        #expect(await eventually { rig.model.attachmentMessage != nil })
+        #expect(rig.model.attachmentMessage == "Image exceeds the 20MB limit.")
+        #expect(rig.model.attachments.isEmpty)
+    }
+
+    @Test func theMessageIsClearedByTheNextPickARemovalOrAPublish() async throws {
+        let rig = Rig()
+        let files = PickedFiles()
+        rig.model.addAttachments([loaded(nil)])
+        #expect(await eventually { rig.model.attachmentMessage != nil })
+        rig.model.addAttachments([loaded(try files.jpeg())])
+        #expect(rig.model.attachmentMessage == nil, "the next pick")
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+
+        rig.model.addAttachments([loaded(nil)])
+        #expect(await eventually { rig.model.attachmentMessage != nil })
+        rig.model.removeAttachment(try #require(rig.model.attachments.first).id)
+        #expect(rig.model.attachmentMessage == nil, "a removal")
+
+        rig.type("Text only")
+        rig.model.addAttachments([loaded(nil)])
+        #expect(await eventually { rig.model.attachmentMessage != nil })
+        await rig.model.publish()
+        #expect(rig.model.attachmentMessage == nil, "a publish")
+        #expect(rig.model.phase == .published)
+    }
+
+    @Test func removingAPhotoDeletesItsFile() async throws {
+        let rig = Rig()
+        let files = PickedFiles()
+        let urls = try [files.jpeg(), files.jpeg()]
+        rig.model.addAttachments(urls.map { loaded($0) })
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+
+        rig.model.removeAttachment(rig.model.attachments[0].id)
+        #expect(rig.model.attachments.map(\.fileURL) == [urls[1]])
+        #expect(!PickedFiles.exists(urls[0]) && PickedFiles.exists(urls[1]))
+    }
+
+    @Test func aLoadingSlotCanBeRemovedAndItsLateFileIsDeleted() async throws {
+        let rig = Rig()
+        let pending = PendingLoad()
+        rig.model.addAttachments([pending.load])
+        rig.model.removeAttachment(try #require(rig.model.attachments.first).id)
+        #expect(rig.model.attachments.isEmpty && !rig.model.isLoadingAttachments)
+
+        let late = try PickedFiles().jpeg()
+        pending.finish(late)
+        #expect(await eventually { !PickedFiles.exists(late) }, "it arrived after all: deleted")
+        #expect(rig.model.attachmentMessage == nil, "not reported")
+    }
+
+    @Test func discardingTheDraftDeletesEveryFile() async throws {
+        let rig = Rig()
+        let files = PickedFiles()
+        let ready = try files.jpeg()
+        let pending = PendingLoad()
+        rig.model.addAttachments([loaded(ready), pending.load])
+        #expect(await eventually { rig.model.attachments.first?.isLoading == false })
+
+        rig.model.discard()
+        #expect(rig.model.attachments.isEmpty)
+        #expect(!PickedFiles.exists(ready))
+        let late = try files.jpeg()
+        pending.finish(late)
+        #expect(await eventually { !PickedFiles.exists(late) })
+    }
+
+    @Test func addingOrRemovingAPhotoDropsThePreparedPost() async throws {
+        let rig = Rig()
+        rig.type("Will fail")
+        rig.sdk.setWriteFailure("Request failed: 503")
+        await rig.model.publish()
+        #expect(rig.model.preparedPostID != nil)
+
+        rig.model.addAttachments([loaded(try PickedFiles().jpeg())])
+        #expect(rig.model.preparedPostID == nil, "the post would not point at the photo")
+        #expect(rig.model.phase == .editing && rig.model.errorMessage == nil, "the failure was about the old draft")
+    }
+
+    @Test func nothingChangesWhilePublishing() async throws {
+        let rig = Rig()
+        rig.type("Hello")
+        rig.sdk.holdWrites()
+        let publishing = Task { await rig.model.publish() }
+        #expect(await rig.sdk.waitForHeldWrites(1))
+        #expect(!rig.model.canAddAttachments, "the photo button is disabled")
+        rig.model.addAttachments([loaded(try PickedFiles().jpeg())])
+        #expect(rig.model.attachments.isEmpty)
+        rig.sdk.releaseWrites()
+        await publishing.value
     }
 }
 

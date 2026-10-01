@@ -29,6 +29,9 @@ enum ComposeRules {
     /// `tagLabelMaxLength` (web `TAG_MAX_LENGTH`): the longest tag label, in the same characters as content.
     static let tagMaxLength: Int = specsLimit("tagLabelMaxLength") ?? 20
 
+    /// `postAttachmentsMaxCount` (web `POST_ATTACHMENT_MAX_FILES`): files on one post.
+    static let maxAttachments: Int = specsLimit("postAttachmentsMaxCount") ?? 10
+
     /// Characters as specs counts them: Rust `content.trim().chars().count()`, i.e. Unicode scalars of the
     /// trimmed text. Not `String.count` (grapheme clusters: a family emoji is 1, specs counts 5) and not
     /// UTF-16. Trimming uses the Unicode `White_Space` property, the set of Rust's `char::is_whitespace`.

@@ -5,6 +5,10 @@ import Observation
 /// the explicit tags, the mention search, and the publish flow with its retry rules. No views in here, so
 /// everything a composer does can be tested by calling methods.
 ///
+/// Photos (web `usePostInput` attachments): each picked item is a slot that loads, then holds its file; the
+/// add-time checks (count, raw size) and failed loads are reported in `attachmentMessage`. Removing an item or
+/// discarding the draft deletes its file.
+///
 /// Publishing keeps the sheet open with the text read-only; the post only appears in the app once the
 /// homeserver accepted it. A failure keeps the `PreparedPost`, so the next tap re-sends the *same* object
 /// (same id and JSON: a PUT that landed but whose response was lost is overwritten, not duplicated). Any
@@ -41,6 +45,35 @@ final class ComposerModel {
         }
     }
 
+    /// One picked photo: a placeholder while it loads, then the file it is uploaded from.
+    struct Attachment: Identifiable, Equatable, Sendable {
+        let id: UUID
+        /// Nil while the picked item loads. The picked original until a publish prepared it, then the sanitized
+        /// file (the original is deleted then), which a retry uploads as it is.
+        var file: MediaAttachment?
+
+        var isLoading: Bool { file == nil }
+
+        /// The file on disk now.
+        var fileURL: URL? {
+            switch file {
+            case .original(let url)?: url
+            case .prepared(let image)?: image.fileURL
+            case nil: nil
+            }
+        }
+    }
+
+    /// Loads one picked item into a file of the scratch directory; nil when it could not be loaded.
+    typealias AttachmentLoad = @Sendable () async -> URL?
+
+    /// Why a picked item was not added (web `AttachmentRejectionReason`, plus a load that failed).
+    enum AttachmentRejection: Equatable, Sendable {
+        case maxFiles
+        case imageTooLarge
+        case loadFailed
+    }
+
     /// The counter shows up when this many characters or fewer remain (web `useCharacterLimitWarning`).
     static let counterThreshold = 200
 
@@ -75,6 +108,11 @@ final class ComposerModel {
     private(set) var derivedTags: [String] = []
     /// A short reason the last tag was not added, next to the field. Static copy.
     private(set) var tagMessage: String?
+    /// The picked photos, in the order added; at most `ComposeRules.maxAttachments`.
+    private(set) var attachments: [Attachment] = []
+    /// What was not added from the last picks, one line per reason with counts (web `formatAttachmentRejection`).
+    /// Cleared on the next pick, a removal or a publish. Not a publish failure.
+    private(set) var attachmentMessage: String?
     private(set) var characterCount = 0
     private(set) var phase: Phase = .editing
     private(set) var published: Published?
@@ -87,6 +125,10 @@ final class ComposerModel {
     @ObservationIgnored private let authorLoader: (@Sendable () async -> NexusUserDetails?)?
     /// The object built for the current text and tags, kept so a retry re-sends it.
     @ObservationIgnored private var prepared: PreparedPost?
+    /// The loads of the slots still loading.
+    @ObservationIgnored private var loadTasks: [UUID: Task<Void, Never>] = [:]
+    /// Rejections since `attachmentMessage` was last cleared, in the order first seen.
+    @ObservationIgnored private var rejections: [(reason: AttachmentRejection, count: Int)] = []
 
     /// `author` is what is known up front (the session profile); `loadAuthor` refines it best-effort when
     /// the composer opens (cached user, else the details batch).
@@ -119,10 +161,17 @@ final class ComposerModel {
     var isPublishing: Bool { phase == .publishing }
     /// The text and tags can change: not while publishing, and not after it succeeded.
     var isEditable: Bool { phase != .publishing && phase != .published }
-    /// Post is enabled: something to say, within the limit, and no publish under way.
-    var canPublish: Bool { isEditable && characterCount > 0 && !isOverLimit }
+    /// Post is enabled: something to say or show, within the limit, no photo still loading, and no publish under way.
+    var canPublish: Bool { isEditable && (characterCount > 0 || !attachments.isEmpty) && !isOverLimit && !isLoadingAttachments }
     /// There is something to lose: the sheet asks before discarding and swipe-to-dismiss is off.
-    var hasContent: Bool { characterCount > 0 || !explicitTags.isEmpty || !tagDraft.isEmpty }
+    var hasContent: Bool { characterCount > 0 || !explicitTags.isEmpty || !tagDraft.isEmpty || !attachments.isEmpty }
+
+    /// A picked photo is still loading: Post waits for it.
+    var isLoadingAttachments: Bool { attachments.contains(where: \.isLoading) }
+    /// How many more photos fit. The picker's limit: 0 there would mean no limit, so the button is disabled instead.
+    var remainingAttachmentSlots: Int { max(0, ComposeRules.maxAttachments - attachments.count) }
+    /// The photo button works: not while publishing, and not when the post is full.
+    var canAddAttachments: Bool { isEditable && remainingAttachmentSlots > 0 }
 
     /// The id of the object a retry would re-send; nil when the next publish prepares a new one.
     var preparedPostID: String? { prepared?.id }
@@ -133,6 +182,22 @@ final class ComposerModel {
     var errorMessage: String? {
         guard case .failed(let failure) = phase else { return nil }
         return failure.message(isReply: isReply)
+    }
+
+    /// The composer's one inline line: the publish failure, else what was not added.
+    var inlineMessage: String? { errorMessage ?? attachmentMessage }
+
+    /// The lines of `attachmentMessage` (web `formatAttachmentRejection`); a failed load is iOS's own.
+    nonisolated static func rejectionLine(_ reason: AttachmentRejection, count: Int) -> String {
+        switch reason {
+        case .maxFiles:
+            return "Maximum \(ComposeRules.maxAttachments) files allowed. Some files were not added."
+        case .imageTooLarge:
+            let limit = "\(ImagePreparer.maxRawBytes / (1024 * 1024))MB"
+            return count == 1 ? "Image exceeds the \(limit) limit." : "\(count) images exceed the \(limit) limit."
+        case .loadFailed:
+            return count == 1 ? "An image could not be loaded." : "\(count) images could not be loaded."
+        }
     }
 
     /// What VoiceOver says for the Post button, which is disabled and dimmed when it cannot be used: why not,
@@ -231,6 +296,98 @@ final class ComposerModel {
         isFocused = true
     }
 
+    // MARK: Photos
+
+    /// Adds picked items (web `handleFilesAdded`): as many as fit, each a loading slot until its file arrives; the rest
+    /// are refused. A file over `ImagePreparer.maxRawBytes`, or one that could not be loaded, is refused when it
+    /// arrives. Clears the last `attachmentMessage`.
+    func addAttachments(_ loads: [AttachmentLoad]) {
+        guard isEditable, !loads.isEmpty else { return }
+        clearAttachmentMessage()
+        let free = remainingAttachmentSlots
+        guard free > 0 else {
+            // Web: the whole pick is refused with this line.
+            attachmentMessage = "Maximum \(ComposeRules.maxAttachments) files allowed"
+            return
+        }
+        for load in loads.prefix(free) {
+            let id = UUID()
+            attachments.append(Attachment(id: id, file: nil))
+            loadTasks[id] = Task { [weak self] in
+                let url = await load()
+                guard let self else {
+                    // The composer is gone: nothing holds the file.
+                    if let url { try? FileManager.default.removeItem(at: url) }
+                    return
+                }
+                self.finishLoading(id, url: url)
+            }
+        }
+        if loads.count > free { reject(.maxFiles) }
+        attachmentsDidChange()
+    }
+
+    /// Takes an item out of the draft (a loading one too) and deletes its file. Clears `attachmentMessage`.
+    func removeAttachment(_ id: Attachment.ID) {
+        guard isEditable, let index = attachments.firstIndex(where: { $0.id == id }) else { return }
+        let removed = attachments.remove(at: index)
+        loadTasks.removeValue(forKey: id)?.cancel()
+        if let url = removed.fileURL { Self.deleteFile(url) }
+        clearAttachmentMessage()
+        attachmentsDidChange()
+    }
+
+    /// The sheet went away without publishing: loads stop and every file of the draft is deleted. After a publish
+    /// there is nothing left to delete: the files went to `LocalPostsModel`.
+    func discard() {
+        for task in loadTasks.values { task.cancel() }
+        loadTasks = [:]
+        let files = attachments.compactMap(\.fileURL)
+        attachments = []
+        files.forEach(Self.deleteFile)
+    }
+
+    /// A picked item's file arrived, or its load failed. The slot may be gone (removed, discarded): then the file is
+    /// deleted and nothing is reported.
+    private func finishLoading(_ id: Attachment.ID, url: URL?) {
+        loadTasks[id] = nil
+        guard let index = attachments.firstIndex(where: { $0.id == id }) else {
+            if let url { Self.deleteFile(url) }
+            return
+        }
+        guard let url, let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
+            if let url { Self.deleteFile(url) }
+            attachments.remove(at: index)
+            reject(.loadFailed)
+            return
+        }
+        guard size <= ImagePreparer.maxRawBytes else {
+            Self.deleteFile(url)
+            attachments.remove(at: index)
+            reject(.imageTooLarge)
+            return
+        }
+        attachments[index].file = .original(url)
+    }
+
+    private func reject(_ reason: AttachmentRejection) {
+        if let index = rejections.firstIndex(where: { $0.reason == reason }) {
+            rejections[index].count += 1
+        } else {
+            rejections.append((reason: reason, count: 1))
+        }
+        attachmentMessage = rejections.map { Self.rejectionLine($0.reason, count: $0.count) }.joined(separator: "\n")
+    }
+
+    private func clearAttachmentMessage() {
+        rejections = []
+        attachmentMessage = nil
+    }
+
+    private static func deleteFile(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
+    }
+
     // MARK: Publishing
 
     /// Prepares (unless a retry already has an object), publishes, writes the tags and records the post
@@ -240,6 +397,7 @@ final class ComposerModel {
         guard canPublish else { return }
         phase = .publishing
         mentions.dismiss()
+        clearAttachmentMessage()
 
         let post: PreparedPost
         if let prepared {
@@ -280,6 +438,12 @@ final class ComposerModel {
         let merged = ComposeRules.mergeTagLabels(explicit: explicitTags, extracted: ComposeRules.hashtagLabels(in: text), max: ComposeRules.maxTags)
         let derived = Array(merged.dropFirst(explicitTags.count))
         if derived != derivedTags { derivedTags = derived }
+    }
+
+    /// A photo was added or removed: what was prepared no longer matches, and a failure no longer applies.
+    private func attachmentsDidChange() {
+        prepared = nil
+        if case .failed = phase { phase = .editing }
     }
 
     private static func sanitizedDraft(_ draft: String) -> String {
