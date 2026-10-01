@@ -41,7 +41,7 @@ final class Router {
         switch path.last {
         case nil: return .home
         case .profile: return .profile
-        case .settings: return .settings
+        case .settings, .editProfile: return .settings
         case .hot: return .hot
         case .search: return .search
         case .collections, .bookmarks: return .collections

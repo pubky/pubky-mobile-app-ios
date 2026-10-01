@@ -14,6 +14,8 @@ enum AppRoute: Hashable {
     case search
     case collections
     case bookmarks
+    /// The viewer's Edit profile form (web `/settings/edit`), behind `FeatureFlags.profileEditing`.
+    case editProfile
     /// Bottom-bar destinations that arrive with later milestones.
     case comingSoon(title: String)
 }
@@ -56,6 +58,8 @@ struct MainView: View {
     private let postWrites: PostWriteService
     /// Posts with photos: uploads, then the post.
     private let mediaWrites: MediaWriteService
+    /// Edit profile: the `profile.json` PUT.
+    private let writes: SocialWriteService
     private let backgroundActivity: any BackgroundActivity
 
     init(
@@ -91,6 +95,7 @@ struct MainView: View {
         _localProfile = State(initialValue: LocalProfileModel(viewer: pubky, repository: nexus))
         postWrites = PostWriteService(service: writes)
         mediaWrites = MediaWriteService(writes: writes, transport: blobTransport)
+        self.writes = writes
         self.backgroundActivity = backgroundActivity
     }
 
@@ -135,7 +140,7 @@ struct MainView: View {
         case .post(let author, let id):
             PostDetailScreen(nexus: nexus, author: author, postID: id, viewer: pubky, profile: profile, home: home, localPosts: localPosts)
         case .profile:
-            UserProfileScreen(nexus: nexus, pubky: pubky, viewer: pubky, notifications: notifications) { Task { await session.signOut() } }
+            UserProfileScreen(nexus: nexus, pubky: pubky, viewer: pubky, notifications: notifications, signOut: { Task { await session.signOut() } }, editProfile: editProfile)
         case .user(let target):
             UserProfileScreen(nexus: nexus, pubky: target, viewer: pubky)
         case .tag(let label):
@@ -149,10 +154,27 @@ struct MainView: View {
         case .search:
             SearchView(model: search, endpoints: nexus.endpoints)
         case .settings(let section):
-            SettingsScreen(initial: section ?? .account, preferences: preferences, nexus: nexus) { Task { await session.signOut() } }
+            SettingsScreen(initial: section ?? .account, preferences: preferences, nexus: nexus, signOut: { Task { await session.signOut() } }, editProfile: editProfile)
+        case .editProfile:
+            if FeatureFlags.profileEditing {
+                EditProfileScreen(viewer: pubky, nexus: nexus, writes: writes, media: mediaWrites, backgroundActivity: backgroundActivity, localProfile: localProfile) { [notices, router] outcome in
+                    // The web's toast, then `/profile`; the save reports here after the screen is gone too.
+                    notices.profileSaved(outcome)
+                    if outcome == .saved { router.select(.profile) }
+                }
+            } else {
+                ComingSoonView(title: "Edit profile")
+            }
         case .comingSoon(let title):
             ComingSoonView(title: title)
         }
+    }
+
+    /// What the Edit profile entry points do (the own profile's header and Links section, Settings ▸ Account). Nil
+    /// keeps them as the disabled "coming soon" buttons until profile editing ships.
+    private var editProfile: (() -> Void)? {
+        guard FeatureFlags.profileEditing else { return nil }
+        return { [router] in router.push(.editProfile) }
     }
 }
 
@@ -292,11 +314,20 @@ private struct ExternalLinkGate: ViewModifier {
     }
 }
 
-/// The confirmation of the last publish, on its way out after a few seconds.
+/// A failed Edit profile save's message (web: the save's error toast). Its own each time, so the same message twice
+/// restarts the dismiss timer.
+struct ProfileSaveError: Identifiable, Equatable {
+    let id = UUID()
+    let message: String
+}
+
+/// The confirmation of the last publish or profile save, on its way out after a few seconds, and the last profile save
+/// that failed.
 @MainActor
 @Observable
 final class PublishNoticeCenter {
     private(set) var notice: PublishNotice?
+    private(set) var profileError: ProfileSaveError?
 
     /// After a publish: remember it for the banner, unless the reply is already in front of the reader (its
     /// thread is on top of the stack) and nothing else needs saying.
@@ -311,9 +342,26 @@ final class PublishNoticeCenter {
     func dismiss(_ notice: PublishNotice) {
         if self.notice?.id == notice.id { self.notice = nil }
     }
+
+    /// After an Edit profile save (web `handleSubmit`'s toasts): "Profile updated", or the failure's message. A save
+    /// that worked takes down the error of the attempt before it, which no longer holds.
+    func profileSaved(_ outcome: ProfileSaveOutcome) {
+        switch outcome {
+        case .saved:
+            profileError = nil
+            notice = .profileUpdated()
+        case .failed(let message):
+            profileError = ProfileSaveError(message: message)
+        }
+    }
+
+    /// Dismisses `error` only if it is still the one showing.
+    func dismiss(_ error: ProfileSaveError) {
+        if profileError?.id == error.id { profileError = nil }
+    }
 }
 
-/// The transient notices at the top of the screen: the first write error of the four sources, else the publish
+/// The transient notices at the top of the screen: the first write error of the five sources, else the publish
 /// confirmation (a write error is more important and takes the spot; the notice waits).
 private struct WriteBanners: View {
     let follows: FollowModel
@@ -329,6 +377,7 @@ private struct WriteBanners: View {
             .animation(.default, value: tagWrites.lastError)
             .animation(.default, value: deletedPosts.lastError)
             .animation(.default, value: preferences.lastError)
+            .animation(.default, value: notices.profileError)
             .animation(.default, value: notices.notice)
     }
 
@@ -342,6 +391,9 @@ private struct WriteBanners: View {
             errorBanner(error, undone: true) { deletedPosts.dismissError() }
         } else if let error = preferences.lastError {
             errorBanner(error, undone: false) { preferences.dismissError() }
+        } else if let error = notices.profileError {
+            let dismiss = { notices.dismiss(error) }
+            errorBanner(WriteErrorBanner(message: error.message, dismiss: dismiss), id: error.id, announcing: error.message, dismiss: dismiss)
         } else if let notice = notices.notice {
             PublishNoticeBanner(notice: notice, view: { viewPublished(notice) }, dismiss: { notices.dismiss() })
                 .padding(.top, Spacing.s2)
@@ -353,20 +405,24 @@ private struct WriteBanners: View {
         }
     }
 
+    private func errorBanner(_ error: SocialWriteError, undone: Bool, dismiss: @escaping @MainActor () -> Void) -> some View {
+        errorBanner(WriteErrorBanner(error: error, undone: undone, dismiss: dismiss), id: error, announcing: WriteErrorBanner.message(for: error, undone: undone), dismiss: dismiss)
+    }
+
     /// Per error: a second error that replaces this one while it shows (two follows failing) is announced and gets
     /// its own five seconds, instead of being dismissed early by the first one's timer.
-    private func errorBanner(_ error: SocialWriteError, undone: Bool, dismiss: @escaping @MainActor () -> Void) -> some View {
-        WriteErrorBanner(error: error, undone: undone, dismiss: dismiss)
+    private func errorBanner(_ banner: WriteErrorBanner, id: some Equatable, announcing message: String, dismiss: @escaping @MainActor () -> Void) -> some View {
+        banner
             .padding(.top, Spacing.s2)
             .transition(.move(edge: .top).combined(with: .opacity))
-            .task(id: error) {
-                await BannerLifecycle.run(announcing: WriteErrorBanner.message(for: error, undone: undone), lifetime: .seconds(5), dismiss: dismiss)
+            .task(id: id) {
+                await BannerLifecycle.run(announcing: message, lifetime: .seconds(5), dismiss: dismiss)
             }
     }
 
     private func viewPublished(_ notice: PublishNotice) {
         notices.dismiss()
-        router.push(notice.target)
+        if let target = notice.target { router.push(target) }
     }
 }
 
@@ -407,39 +463,62 @@ private struct SettingsScreen: View {
     @Bindable var preferences: PreferencesModel
     let nexus: NexusRepository
     let signOut: () -> Void
+    let editProfile: (() -> Void)?
     @State private var section: SettingsSection
 
-    init(initial: SettingsSection, preferences: PreferencesModel, nexus: NexusRepository, signOut: @escaping () -> Void) {
+    init(initial: SettingsSection, preferences: PreferencesModel, nexus: NexusRepository, signOut: @escaping () -> Void, editProfile: (() -> Void)?) {
         self.preferences = preferences
         self.nexus = nexus
         self.signOut = signOut
+        self.editProfile = editProfile
         _section = State(initialValue: initial)
     }
 
     var body: some View {
-        SettingsView(section: $section, preferences: preferences, repository: nexus, signOut: signOut)
+        SettingsView(section: $section, preferences: preferences, repository: nexus, signOut: signOut, editProfile: editProfile)
     }
 }
 
-/// Owns a `ProfileScreenModel` per pushed profile; the viewer's own pubky gets the sign-out action.
+/// Owns a `ProfileScreenModel` per pushed profile; the viewer's own pubky gets the sign-out and Edit profile actions.
 private struct UserProfileScreen: View {
     let nexus: NexusRepository
     let pubky: String
     let viewer: String
     let notifications: NotificationsModel?
     var signOut: (() -> Void)?
+    var editProfile: (() -> Void)?
     @State private var lazyModel = LazyModel<ProfileScreenModel>()
 
-    init(nexus: NexusRepository, pubky: String, viewer: String, notifications: NotificationsModel? = nil, signOut: (() -> Void)? = nil) {
+    init(nexus: NexusRepository, pubky: String, viewer: String, notifications: NotificationsModel? = nil, signOut: (() -> Void)? = nil, editProfile: (() -> Void)? = nil) {
         self.nexus = nexus
         self.pubky = pubky
         self.viewer = viewer
         self.notifications = notifications
         self.signOut = signOut
+        self.editProfile = editProfile
     }
 
     var body: some View {
-        UserProfileView(model: lazyModel { ProfileScreenModel(repository: nexus, pubky: pubky, viewer: viewer, notifications: notifications) }, endpoints: nexus.endpoints, signOut: signOut)
+        UserProfileView(model: lazyModel { ProfileScreenModel(repository: nexus, pubky: pubky, viewer: viewer, notifications: notifications) }, endpoints: nexus.endpoints, signOut: signOut, editProfile: editProfile)
+    }
+}
+
+/// Owns an `EditProfileModel` per pushed form, made when the screen first draws (the `PostDetailScreen` pattern).
+/// `onFinish` is `MainView`'s, so a save that ends after the screen is gone still reports.
+private struct EditProfileScreen: View {
+    let viewer: String
+    let nexus: NexusRepository
+    let writes: SocialWriteService
+    let media: MediaWriteService
+    let backgroundActivity: any BackgroundActivity
+    let localProfile: LocalProfileModel
+    let onFinish: @MainActor (ProfileSaveOutcome) -> Void
+    @State private var lazyModel = LazyModel<EditProfileModel>()
+
+    var body: some View {
+        EditProfileView(model: lazyModel {
+            EditProfileModel(viewer: viewer, nexus: nexus, writes: writes, media: media, backgroundActivity: backgroundActivity, localProfile: localProfile, onFinish: onFinish)
+        })
     }
 }
 

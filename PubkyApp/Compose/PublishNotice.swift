@@ -2,24 +2,37 @@ import SwiftUI
 
 /// The short confirmation after a post, reply or repost was published, with the way to look at it: "Post published" /
 /// "Reply published" / "Reposted" (the web's toast), or, when some tags did not land, the post's tag failure (the post
-/// itself is out).
+/// itself is out). After an Edit profile save, "Profile updated" with nothing to view.
 struct PublishNotice: Identifiable, Equatable {
-    enum Kind: Equatable { case post, reply, repost }
+    enum Kind: Equatable { case post, reply, repost, profile }
 
     /// Distinguishes one notice from the next so the auto-dismiss timer restarts for each.
     let id = UUID()
     let kind: Kind
     let someTagsFailed: Bool
-    /// What "View" opens: the new post, or the thread a reply belongs to.
-    let target: AppRoute
+    /// What "View" opens: the new post, or the thread a reply belongs to. Nil for a saved profile: no "View".
+    let target: AppRoute?
 
     var message: String {
+        if kind == .profile { return "Profile updated" }
         if someTagsFailed { return "Posted, but some tags couldn't be added." }
         switch kind {
         case .post: return "Post published"
         case .reply: return "Reply published"
         case .repost: return "Reposted"
+        case .profile: return "Profile updated"
         }
+    }
+
+    /// The web's toast after a profile save, which then opens the profile: text only.
+    static func profileUpdated() -> PublishNotice {
+        PublishNotice(kind: .profile, someTagsFailed: false, target: nil)
+    }
+
+    private init(kind: Kind, someTagsFailed: Bool, target: AppRoute?) {
+        self.kind = kind
+        self.someTagsFailed = someTagsFailed
+        self.target = target
     }
 
     /// The notice for a publish from `context`, viewed from `viewer`'s own homeserver.
@@ -41,7 +54,7 @@ struct PublishNotice: Identifiable, Equatable {
 }
 
 /// Same placement and look as `WriteErrorBanner`: a card at the top of the screen, dismissable, with the
-/// **View** action on it.
+/// **View** action on it when the notice has something to view.
 struct PublishNoticeBanner: View {
     let notice: PublishNotice
     let view: () -> Void
@@ -59,11 +72,13 @@ struct PublishNoticeBanner: View {
                 .foregroundStyle(Color.baseForeground)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button("View", action: view)
-                .font(PubkyFont.buttonLabel)
-                .foregroundStyle(Color.baseBrand)
-                .buttonStyle(.plain)
-                .accessibilityIdentifier(AccessibilityID.publishNoticeView)
+            if notice.target != nil {
+                Button("View", action: view)
+                    .font(PubkyFont.buttonLabel)
+                    .foregroundStyle(Color.baseBrand)
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier(AccessibilityID.publishNoticeView)
+            }
             Button(action: dismiss) {
                 Image(.iconX).resizable().frame(width: 16, height: 16).foregroundStyle(Color.baseMutedForeground)
             }

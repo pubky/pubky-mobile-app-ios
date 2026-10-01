@@ -61,10 +61,19 @@ struct FollowButton: View {
 
 /// Transient notice for a failed write, shown at the top of the screen (web `toast`).
 struct WriteErrorBanner: View {
-    let error: SocialWriteError
-    /// Whether the optimistic change was rolled back (follows) or kept locally (settings).
-    var undone = true
+    let message: String
     let dismiss: () -> Void
+
+    /// `undone`: whether the optimistic change was rolled back (follows) or kept locally (settings).
+    init(error: SocialWriteError, undone: Bool = true, dismiss: @escaping () -> Void) {
+        self.init(message: Self.message(for: error, undone: undone), dismiss: dismiss)
+    }
+
+    /// A write that says what failed itself (an Edit profile save, `ComposeFailure.profileMessage`).
+    init(message: String, dismiss: @escaping () -> Void) {
+        self.message = message
+        self.dismiss = dismiss
+    }
 
     var body: some View {
         HStack(spacing: Spacing.s3) {
@@ -85,8 +94,6 @@ struct WriteErrorBanner: View {
         .padding(.horizontal, Spacing.s4)
         .accessibilityIdentifier(AccessibilityID.writeErrorBanner)
     }
-
-    private var message: String { Self.message(for: error, undone: undone) }
 
     /// What the banner says (and what VoiceOver is told when it appears).
     static func message(for error: SocialWriteError, undone: Bool) -> String {

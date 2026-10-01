@@ -82,6 +82,9 @@ enum AccessibilityID {
     static func profileTab(_ tab: ProfileTab) -> String { "profile.tab.\(tab.rawValue)" }
     static let profileRetryButton = "profile.retry"
     static let profileSignOutButton = "profile.signOut"
+    static let profileEditProfile = "profile.editProfile"
+    static let profileAddLink = "profile.addLink"
+    static let settingsEditProfile = "settings.editProfile"
     static let mentionSuggestions = "mentionSuggestions"
     static func mentionSuggestion(_ index: Int) -> String { "mentionSuggestion.\(index)" }
 
@@ -111,6 +114,27 @@ enum AccessibilityID {
     static func composerDerivedTag(_ label: String) -> String { "composer.derivedTag.\(label)" }
     static let publishNotice = "publish.notice"
     static let publishNoticeView = "publish.notice.view"
+
+    // Edit profile.
+    static let editProfileScreen = "screen.editProfile"
+    static let editProfileRetry = "editProfile.retry"
+    static let editProfileName = "editProfile.name"
+    static let editProfileBio = "editProfile.bio"
+    /// The URL field of the link row at `index` (0-based, in the form's order).
+    static func editProfileLink(_ index: Int) -> String { "editProfile.link.\(index)" }
+    static func editProfileRemoveLink(_ index: Int) -> String { "editProfile.removeLink.\(index)" }
+    static let editProfileAddLink = "editProfile.addLink"
+    static let editProfileNewLinkLabel = "editProfile.newLinkLabel"
+    static let editProfileNewLinkURL = "editProfile.newLinkURL"
+    static let editProfileSaveLink = "editProfile.saveLink"
+    static let editProfileCopyLinkURL = "editProfile.copyLinkURL"
+    /// The avatar preview; `AvatarView` adds `.local`, `.image` or `.initial`.
+    static let editProfileAvatar = "editProfile.avatar"
+    static let editProfileChooseAvatar = "editProfile.chooseAvatar"
+    /// "Delete" or "Choose file" under the preview.
+    static let editProfileAvatarAction = "editProfile.avatarAction"
+    static let editProfileSave = "editProfile.save"
+    static let editProfileCancel = "editProfile.cancel"
 
     // Post menu and deleting.
     static let postMenu = "post.menu"
