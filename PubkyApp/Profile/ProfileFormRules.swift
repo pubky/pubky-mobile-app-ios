@@ -3,7 +3,9 @@ import Foundation
 /// The rules of the Edit profile form, ported from the web (`useProfileForm.tsx`, `user.validator.ts`,
 /// `profileLinks.ts`, `safeExternalUrl.ts`, `DialogAddLink.tsx`). Pure: no IO, no state.
 ///
-/// Lengths are UTF-16 units, as the web's zod `.length` counts them, after trimming whitespace and newlines. The
+/// The name, bio and link label limits count Unicode code points, after trimming whitespace and newlines: zod 4 measures
+/// `min`/`max` with `codePointLength`, and specs counts `chars()`. Two things count UTF-16 units, as on the web: the
+/// fields' input caps (`capped`, like HTML `maxLength`) and the "Add link" URL limit (a refine on `url.length`). The
 /// limits come from the specs (`validationLimitsJson`), as the web's `config/user.ts` reads them. The patterns match
 /// Unicode scalars, as the web's regexes match code units: a letter with a combining mark is not ASCII.
 enum ProfileFormRules {
@@ -111,11 +113,12 @@ enum ProfileFormRules {
         return nil
     }
 
-    /// Web `DialogAddLink` `urlSchema`: the scheme check, then at most 300 units. No `@handle` rewrite here.
+    /// Web `DialogAddLink` `urlSchema`: the scheme check, then at most 300 UTF-16 units (a refine on `url.length`, not
+    /// zod's `max`). No `@handle` rewrite here.
     static func newLinkURLError(_ url: String) -> String? {
         let value = trimmed(url)
         if !isAllowedLinkURL(value) { return "Invalid URL" }
-        if length(value) > linkURLMaxLength { return "Max \(linkURLMaxLength) characters" }
+        if value.utf16.count > linkURLMaxLength { return "Max \(linkURLMaxLength) characters" }
         return nil
     }
 
@@ -141,8 +144,8 @@ enum ProfileFormRules {
         text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The web's `.length`: UTF-16 units.
+    /// What zod 4's `min`/`max` and specs count: Unicode code points (an emoji is one, a family emoji five).
     static func length(_ text: String) -> Int {
-        text.utf16.count
+        text.unicodeScalars.count
     }
 }
