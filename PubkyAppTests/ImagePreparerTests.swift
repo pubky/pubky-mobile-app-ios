@@ -71,21 +71,26 @@ private enum TestImages {
         return pixel[0] > 200 && pixel[1] < 60 && pixel[2] < 60
     }
 
-    /// The text of sRGB's description, and a sentinel of the same length to put in its place.
-    static let sRGBDescription = "sRGB IEC61966-2.1"
-    static let sentinelDescription = "SENTINELDEVICE123"
-
-    static func utf16BE(_ text: String) -> Data {
-        Data(text.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] })
+    /// Pure green with a red top-left quarter in `space`: colours outside sRGB when `space` is wide.
+    static func saturated(width: Int, height: Int, space: CGColorSpace) -> CGImage {
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(CGColor(colorSpace: space, components: [0, 1, 0, 1])!)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(colorSpace: space, components: [1, 0, 0, 1])!)
+        context.fill(CGRect(x: 0, y: height / 2, width: width / 2, height: height - height / 2))
+        return context.makeImage()!
     }
 
-    /// A custom profile that names a "device", as a monitor profile does: sRGB's own profile with its description
-    /// replaced by `sentinelDescription` (in both encodings ICC uses: ASCII in a v2 `desc`, UTF-16BE in a v4 `mluc`;
-    /// same length, so no tag offset moves) and the profile ID zeroed (all zeros means "not computed").
-    static func sentinelProfileSpace() -> CGColorSpace? {
-        guard var icc = CGColorSpace(name: CGColorSpace.sRGB)?.copyICCData() as Data?, icc.count >= 128 else { return nil }
+    /// `space`'s own profile with its description overwritten in place (ASCII and UTF-16BE, same length, so no tag
+    /// offset moves) by `SENTINEL…`, and the profile ID zeroed: a custom profile that names a "device", as a monitor
+    /// profile does. Built from Adobe RGB, its colours are not sRGB's, so encoders keep it (a PNG writes `iCCP`).
+    static func sentinelProfileSpace(from name: CFString = CGColorSpace.adobeRGB1998) -> CGColorSpace? {
+        guard var icc = CGColorSpace(name: name)?.copyICCData() as Data?,
+              let original = ColorTags.description(ofICC: icc), original.count >= 8
+        else { return nil }
+        let sentinel = "SENTINEL" + String(repeating: "X", count: original.utf8.count - 8)
         var replaced = 0
-        for (from, to) in [(Data(sRGBDescription.utf8), Data(sentinelDescription.utf8)), (utf16BE(sRGBDescription), utf16BE(sentinelDescription))] {
+        for (from, to) in [(Data(original.utf8), Data(sentinel.utf8)), (ColorTags.utf16BE(original), ColorTags.utf16BE(sentinel))] {
             var start = icc.startIndex
             while let range = icc.range(of: from, in: start..<icc.endIndex) {
                 icc.replaceSubrange(range, with: to)
@@ -97,15 +102,127 @@ private enum TestImages {
         icc.replaceSubrange(icc.startIndex + 84 ..< icc.startIndex + 100, with: Data(count: 16))
         return CGColorSpace(iccData: icc as CFData)
     }
+}
 
-    /// The ICC profile the decoded image carries (also for PNG, where the file stores it compressed).
-    static func embeddedICC(of url: URL) -> Data? {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        return image.colorSpace?.copyICCData() as Data?
+/// The colour tag a JPEG or PNG file really carries, read from its bytes. Not ImageIO's reader: in the simulator it
+/// reports Apple's wide-colour sharing profile as "sRGB IEC61966-2.1".
+private enum EmbeddedColor: Equatable {
+    case untagged
+    /// A PNG `sRGB` chunk.
+    case sRGBChunk
+    /// An ICC profile: the JPEG `APP2 ICC_PROFILE` segments joined, or the PNG `iCCP` profile inflated.
+    case icc(Data)
+}
+
+private enum ColorTags {
+    static func utf16BE(_ text: String) -> Data {
+        Data(text.utf16.flatMap { [UInt8($0 >> 8), UInt8($0 & 0xFF)] })
     }
 
     static func containsSentinel(_ data: Data) -> Bool {
-        data.range(of: Data(sentinelDescription.utf8)) != nil || data.range(of: utf16BE(sentinelDescription)) != nil
+        data.range(of: Data("SENTINEL".utf8)) != nil || data.range(of: utf16BE("SENTINEL")) != nil
+    }
+
+    /// `nil` when `data` is neither a JPEG nor a PNG this reader can walk.
+    static func embedded(in data: Data) -> EmbeddedColor? {
+        let bytes = [UInt8](data)
+        if bytes.starts(with: [0xFF, 0xD8]) { return jpeg(bytes) }
+        if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) { return png(bytes) }
+        return nil
+    }
+
+    /// Segments up to the start of scan; `APP2` segments starting `ICC_PROFILE\0` carry the profile in numbered parts.
+    private static func jpeg(_ bytes: [UInt8]) -> EmbeddedColor? {
+        let identifier = Array("ICC_PROFILE".utf8) + [0]
+        var parts: [Int: [UInt8]] = [:]
+        var index = 2
+        while index + 4 <= bytes.count {
+            guard bytes[index] == 0xFF else { return nil }
+            let marker = bytes[index + 1]
+            if marker == 0xFF { index += 1; continue }
+            if marker == 0xDA || marker == 0xD9 { break }
+            if marker == 0x01 || (0xD0...0xD7).contains(marker) { index += 2; continue }
+            let length = Int(bytes[index + 2]) << 8 | Int(bytes[index + 3])
+            guard length >= 2, index + 2 + length <= bytes.count else { return nil }
+            let payload = Array(bytes[(index + 4)..<(index + 2 + length)])
+            if marker == 0xE2, payload.starts(with: identifier), payload.count > 14 {
+                parts[Int(payload[12])] = Array(payload[14...])
+            }
+            index += 2 + length
+        }
+        guard !parts.isEmpty else { return .untagged }
+        return .icc(Data(parts.keys.sorted().flatMap { parts[$0]! }))
+    }
+
+    /// Chunks up to the first `IDAT`. `iCCP` is a name, a NUL, a method byte and a zlib stream.
+    private static func png(_ bytes: [UInt8]) -> EmbeddedColor? {
+        var index = 8
+        var sawSRGB = false
+        while index + 8 <= bytes.count {
+            let length = Int(bytes[index]) << 24 | Int(bytes[index + 1]) << 16 | Int(bytes[index + 2]) << 8 | Int(bytes[index + 3])
+            let type = String(decoding: bytes[(index + 4)..<(index + 8)], as: UTF8.self)
+            let start = index + 8
+            guard length >= 0, start + length + 4 <= bytes.count else { return nil }
+            if type == "IDAT" { break }
+            if type == "sRGB" { sawSRGB = true }
+            if type == "iCCP", let nameEnd = bytes[start..<(start + length)].firstIndex(of: 0), nameEnd + 2 <= start + length {
+                guard let profile = inflate(Data(bytes[(nameEnd + 2)..<(start + length)])) else { return nil }
+                return .icc(profile)
+            }
+            index = start + length + 4
+        }
+        return sawSRGB ? .sRGBChunk : .untagged
+    }
+
+    /// A zlib stream (2-byte header, raw DEFLATE, Adler-32): Foundation's `.zlib` takes the raw DEFLATE part.
+    private static func inflate(_ zlib: Data) -> Data? {
+        guard zlib.count > 6 else { return nil }
+        let raw = zlib.subdata(in: (zlib.startIndex + 2)..<(zlib.endIndex - 4)) as NSData
+        return try? raw.decompressed(using: .zlib) as Data
+    }
+
+    private static func uint32(_ data: [UInt8], _ offset: Int) -> Int? {
+        guard offset >= 0, offset + 4 <= data.count else { return nil }
+        return Int(data[offset]) << 24 | Int(data[offset + 1]) << 16 | Int(data[offset + 2]) << 8 | Int(data[offset + 3])
+    }
+
+    /// The `desc` tag's text: a v2 `desc` (ASCII) or a v4 `mluc` (its first record, UTF-16BE).
+    static func description(ofICC icc: Data) -> String? {
+        let bytes = [UInt8](icc)
+        guard let count = uint32(bytes, 128) else { return nil }
+        for entry in 0..<count {
+            let at = 132 + 12 * entry
+            guard at + 12 <= bytes.count else { return nil }
+            guard String(decoding: bytes[at..<(at + 4)], as: UTF8.self) == "desc", let offset = uint32(bytes, at + 4), offset + 12 <= bytes.count else { continue }
+            let type = String(decoding: bytes[offset..<(offset + 4)], as: UTF8.self)
+            if type == "desc", let length = uint32(bytes, offset + 8), offset + 12 + length <= bytes.count {
+                return String(decoding: bytes[(offset + 12)..<(offset + 12 + length)].prefix { $0 != 0 }, as: UTF8.self)
+            }
+            if type == "mluc", let records = uint32(bytes, offset + 8), records > 0,
+               let textLength = uint32(bytes, offset + 16 + 4), let textOffset = uint32(bytes, offset + 16 + 8),
+               offset + textOffset + textLength <= bytes.count {
+                let units = stride(from: offset + textOffset, to: offset + textOffset + textLength - 1, by: 2).map { UInt16(bytes[$0]) << 8 | UInt16(bytes[$0 + 1]) }
+                return String(decoding: units, as: UTF16.self)
+            }
+            return nil
+        }
+        return nil
+    }
+
+    /// Why `url` is not plain sRGB, or nil when it is: untagged, an `sRGB` chunk, or an ICC profile described as sRGB,
+    /// and a decoded colour space that is not wide gamut. Never the source's profile, never Apple's sharing profile.
+    static func notSRGB(_ url: URL) -> String? {
+        guard let data = try? Data(contentsOf: url), let tag = embedded(in: data) else { return "not a JPEG or PNG this reader can walk" }
+        if case .icc(let icc) = tag {
+            if containsSentinel(icc) { return "the source's custom profile is embedded" }
+            let name = Self.description(ofICC: icc) ?? "no description"
+            guard name.contains("sRGB") else { return "the embedded profile is \(name) (\(icc.count) bytes)" }
+        }
+        if let source = CGImageSourceCreateWithURL(url as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+           image.colorSpace?.isWideGamutRGB == true {
+            return "the decoded colour space is wide gamut"
+        }
+        return nil
     }
 }
 
@@ -214,39 +331,59 @@ struct ImagePreparerTests {
         #expect(!TestImages.isRed(url, x: 10, y: 390), "bottom-left is white")
     }
 
-    @Test(arguments: [CGColorSpace.adobeRGB1998 as String, CGColorSpace.displayP3 as String])
-    func aNonSRGBProfileComesOutAsSRGB(spaceName: String) async throws {
+    /// A wide-gamut source comes out sRGB (the web's canvas is sRGB), not wide and not tagged with its own or Apple's
+    /// sharing profile. Read from the output's bytes.
+    @Test(arguments: [CGColorSpace.adobeRGB1998 as String, CGColorSpace.displayP3 as String], ["public.jpeg", "public.png"])
+    func aWideGamutSourceComesOutSRGB(spaceName: String, identifier: String) async throws {
         let scratch = Scratch()
+        let type = try #require(UTType(identifier))
         let space = try #require(CGColorSpace(name: spaceName as CFString))
-        let jpeg = try #require(TestImages.encode([TestImages.marked(width: 300, height: 200, space: space)], type: .jpeg))
-        let input = try scratch.file(jpeg, ext: "jpg")
-        let source = TestImages.properties(of: input)[kCGImagePropertyProfileName] as? String
-        #expect(source?.contains("sRGB") == false, "the input carries its own profile: \(source ?? "none")")
+        let data = try #require(TestImages.encode([TestImages.saturated(width: 300, height: 200, space: space)], type: type))
+        let input = try scratch.file(data, ext: type.preferredFilenameExtension ?? "img")
+        guard case .icc(let sourceProfile)? = ColorTags.embedded(in: data) else {
+            Issue.record("the input carries no ICC profile, so the test proves nothing")
+            return
+        }
+        try #require(ColorTags.description(ofICC: sourceProfile)?.contains("sRGB") == false, "the input's profile is not sRGB")
 
         let prepared = try await scratch.preparer.prepare(input)
-        let profile = TestImages.properties(of: prepared.fileURL)[kCGImagePropertyProfileName] as? String
-        #expect(profile == "sRGB IEC61966-2.1", "\(profile ?? "no profile")")
+        let problem = ColorTags.notSRGB(prepared.fileURL)
+        #expect(problem == nil, "\(problem ?? "")")
     }
 
-    /// The privacy case behind the colour rule (lean upload plan §2, big plan §4.9): a profile close to sRGB whose
-    /// description names a device must not reach the output. This is the brief's gate for the sRGB redraw fallback.
+    /// The privacy case behind the colour rule (lean upload plan §2, big plan §4.9): a custom profile whose description
+    /// names a device must not reach the output, in the file or in its (for PNG, compressed) profile.
     @Test(arguments: ["public.jpeg", "public.png"])
     func aCustomDeviceProfileIsNotCarriedOver(identifier: String) async throws {
         let scratch = Scratch()
         let type = try #require(UTType(identifier))
-        let space = try #require(TestImages.sentinelProfileSpace(), "sRGB's profile with a sentinel description (ColorSync accepted it)")
-        let data = try #require(TestImages.encode([TestImages.marked(width: 300, height: 200, space: space)], type: type))
+        let space = try #require(TestImages.sentinelProfileSpace(), "Adobe RGB's profile with a sentinel description (ColorSync accepted it)")
+        let data = try #require(TestImages.encode([TestImages.saturated(width: 300, height: 200, space: space)], type: type))
         let input = try scratch.file(data, ext: type.preferredFilenameExtension ?? "img")
-        try #require(TestImages.embeddedICC(of: input).map(TestImages.containsSentinel) == true, "the input carries the custom profile")
+        guard case .icc(let sourceProfile)? = ColorTags.embedded(in: data), ColorTags.containsSentinel(sourceProfile) else {
+            Issue.record("the input does not carry the sentinel profile, so the test proves nothing")
+            return
+        }
 
         let prepared = try await scratch.preparer.prepare(input)
-        #expect(!TestImages.containsSentinel(try Data(contentsOf: prepared.fileURL)), "not in the file")
-        #expect(!TestImages.containsSentinel(TestImages.embeddedICC(of: prepared.fileURL) ?? Data()), "not in the decoded profile")
-        let profile = TestImages.properties(of: prepared.fileURL)[kCGImagePropertyProfileName] as? String
-        #expect(profile?.contains("SENTINEL") != true, "\(profile ?? "no profile")")
-        if type == .jpeg {
-            #expect(profile == "sRGB IEC61966-2.1", "\(profile ?? "no profile")")
+        let output = try Data(contentsOf: prepared.fileURL)
+        #expect(!ColorTags.containsSentinel(output), "not in the file's bytes")
+        if case .icc(let profile)? = ColorTags.embedded(in: output) {
+            #expect(!ColorTags.containsSentinel(profile), "not in its profile")
         }
+        let problem = ColorTags.notSRGB(prepared.fileURL)
+        #expect(problem == nil, "\(problem ?? "")")
+    }
+
+    @Test func theTagReaderSeesWhatImageIOWrote() throws {
+        // Untagged output would make the colour tests pass for nothing: the reader must see a JPEG's profile.
+        let p3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+        let jpeg = try #require(TestImages.encode([TestImages.saturated(width: 32, height: 32, space: p3)], type: .jpeg))
+        guard case .icc(let profile)? = ColorTags.embedded(in: jpeg) else {
+            Issue.record("no ICC profile found in a Display P3 JPEG")
+            return
+        }
+        #expect(ColorTags.description(ofICC: profile)?.contains("P3") == true, "\(ColorTags.description(ofICC: profile) ?? "no description")")
     }
 
     // MARK: Types
