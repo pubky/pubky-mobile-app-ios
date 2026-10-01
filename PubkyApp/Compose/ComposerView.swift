@@ -17,6 +17,7 @@ struct ComposerScreen: View {
         mediaWrites: MediaWriteService,
         backgroundActivity: any BackgroundActivity,
         localPosts: LocalPostsModel,
+        localProfile: LocalProfileModel,
         viewer: String,
         profile: ProfileState,
         onPublished: @escaping (ComposerModel.Published) -> Void
@@ -32,6 +33,7 @@ struct ComposerScreen: View {
             backgroundActivity: backgroundActivity,
             localPosts: localPosts,
             mentions: MentionSearchModel(repository: nexus, viewer: viewer),
+            localProfile: localProfile,
             author: known,
             loadAuthor: { try? await nexus.fetchUserDetails([viewer], viewer: viewer)[viewer] }
         ))

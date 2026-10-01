@@ -130,6 +130,7 @@ final class ComposerModel {
     @ObservationIgnored private let backgroundActivity: any BackgroundActivity
     @ObservationIgnored private let localPosts: LocalPostsModel
     @ObservationIgnored private let authorLoader: (@Sendable () async -> NexusUserDetails?)?
+    @ObservationIgnored private let localProfile: LocalProfileModel?
     /// The object built for the current text and tags, kept so a retry re-sends it.
     @ObservationIgnored private var prepared: PreparedPost?
     /// The uploads `prepared` points at when it has photos: a retry re-sends the post without uploading them again.
@@ -145,7 +146,8 @@ final class ComposerModel {
     @ObservationIgnored private var rejections: [(reason: AttachmentRejection, count: Int)] = []
 
     /// `author` is what is known up front (the session profile); `loadAuthor` refines it best-effort when
-    /// the composer opens (cached user, else the details batch).
+    /// the composer opens (cached user, else the details batch). Both go through `localProfile`, so a profile saved this
+    /// session names a new post's local card.
     init(
         context: ComposeContext,
         writes: PostWriteService,
@@ -153,6 +155,7 @@ final class ComposerModel {
         backgroundActivity: any BackgroundActivity,
         localPosts: LocalPostsModel,
         mentions: MentionSearchModel,
+        localProfile: LocalProfileModel? = nil,
         author: NexusUserDetails? = nil,
         loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil
     ) {
@@ -162,7 +165,8 @@ final class ComposerModel {
         self.backgroundActivity = backgroundActivity
         self.localPosts = localPosts
         self.mentions = mentions
-        self.author = author
+        self.localProfile = localProfile
+        self.author = author.map { localProfile?.details($0) ?? $0 }
         self.authorLoader = loadAuthor
     }
 
@@ -241,7 +245,7 @@ final class ComposerModel {
     /// Fills in the viewer's details when the composer opens. Best-effort: a failure leaves what is known.
     func loadAuthor() async {
         guard let authorLoader, let details = await authorLoader() else { return }
-        author = details
+        author = localProfile?.details(details) ?? details
     }
 
     // MARK: Tags

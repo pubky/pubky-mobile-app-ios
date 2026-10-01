@@ -1,6 +1,14 @@
 import CoreGraphics
 import Foundation
 import Observation
+import PubkyAppSpecsKit
+
+/// How a save ended, for the app to show (web: the "Profile updated" toast and the push to the profile, or the error
+/// toast). Built into the model, so it is reported after the screen is gone too.
+enum ProfileSaveOutcome: Equatable, Sendable {
+    case saved
+    case failed(message: String)
+}
 
 /// The Edit profile form's state (web `useProfileForm`, edit mode): the viewer's name, bio, links and avatar, seeded
 /// once from what Nexus has for them, with the web's inline validation. No views in here, so the form can be tested
@@ -9,6 +17,12 @@ import Observation
 /// The avatar: a pick is downsampled (the picked original deleted) and waits in `pendingCrop` for the crop screen;
 /// its Done cuts a square file, which becomes `.picked`. Leaving the screen deletes nothing: a picked file is a
 /// metadata-free crop in the scratch directory, emptied at launch and sign-out.
+///
+/// A save (web `handleSubmit`) runs in a task the model keeps, inside a background activity, and is not cancelled by
+/// leaving the screen: it finishes and reports through `onFinish`, as the web's does. Only the background time running
+/// out cancels it. One session read per save: the pinned service uploads the avatar and PUTs `profile.json`. No
+/// `profile.json` read, no retry, no rollback: an avatar uploaded before a failed PUT stays, and "Try again!" uploads
+/// it again.
 @MainActor
 @Observable
 final class EditProfileModel {
@@ -76,13 +90,35 @@ final class EditProfileModel {
     @ObservationIgnored private(set) var seedImage: String?
 
     @ObservationIgnored private let nexus: NexusRepository
+    @ObservationIgnored private let writes: SocialWriteService
+    @ObservationIgnored private let media: MediaWriteService
+    @ObservationIgnored private let backgroundActivity: any BackgroundActivity
+    @ObservationIgnored private let localProfile: LocalProfileModel
     /// Where a crop is written.
     @ObservationIgnored private let scratch: MediaScratch
+    @ObservationIgnored private let onFinish: @MainActor (ProfileSaveOutcome) -> Void
+    /// The save under way.
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var backgroundToken: BackgroundActivityToken?
 
-    init(viewer: String, nexus: NexusRepository, scratch: MediaScratch = .app) {
+    init(
+        viewer: String,
+        nexus: NexusRepository,
+        writes: SocialWriteService,
+        media: MediaWriteService,
+        backgroundActivity: any BackgroundActivity,
+        localProfile: LocalProfileModel,
+        scratch: MediaScratch = .app,
+        onFinish: @escaping @MainActor (ProfileSaveOutcome) -> Void
+    ) {
         self.viewer = viewer
         self.nexus = nexus
+        self.writes = writes
+        self.media = media
+        self.backgroundActivity = backgroundActivity
+        self.localProfile = localProfile
         self.scratch = scratch
+        self.onFinish = onFinish
     }
 
     // MARK: Derived state
@@ -131,7 +167,8 @@ final class EditProfileModel {
                 return
             }
         }
-        seed(details)
+        // What the viewer saved this session wins over a cache Nexus has not caught up with.
+        seed(localProfile.details(details))
     }
 
     /// The failure view's retry.
@@ -226,6 +263,125 @@ final class EditProfileModel {
     }
 
     // MARK: Submit
+
+    /// Save Profile (web `handleSubmit`): "Saving...", the full validation (inline errors and back to "Save Profile"
+    /// when it fails), then the save in a task the model keeps, which it returns. Nothing happens (nil) when Post is
+    /// disabled or a save is under way.
+    @discardableResult
+    func save() -> Task<Void, Never>? {
+        guard canSubmit, saveTask == nil else { return nil }
+        isSaving = true
+        submitText = .saving
+        guard let draft = validatedDraft() else {
+            submitText = .saveProfile
+            isSaving = false
+            return nil
+        }
+        let task = Task { await run(draft) }
+        saveTask = task
+        return task
+    }
+
+    /// One save inside a background activity: if its time runs out, the save is cancelled, then the activity ends.
+    /// Success records the written profile and reports `.saved`; the form stays busy, as the web's does until it has
+    /// navigated away. A failure shows "Try again!" and reports the web's message.
+    private func run(_ draft: Draft) async {
+        backgroundToken = backgroundActivity.begin(name: "app.pubky.ios.profile-save") { [weak self] in
+            self?.backgroundTimeExpired()
+        }
+        let outcome = await write(draft)
+        endBackgroundActivity()
+        saveTask = nil
+        switch outcome {
+        case .success:
+            onFinish(.saved)
+        case .failure(let failure):
+            submitText = .tryAgain
+            isSaving = false
+            onFinish(.failed(message: failure.profileMessage))
+        }
+    }
+
+    /// The avatar's upload when there is a new one, then one PUT of the whole profile, then the local entry.
+    private func write(_ draft: Draft) async -> Result<Void, ComposeFailure> {
+        let pinned: SocialWriteService
+        do {
+            pinned = try writes.pinned()
+        } catch {
+            return .failure(.write(error))
+        }
+
+        let image: String?
+        let localAvatar: LocalProfileModel.Avatar
+        var uploadedFile: URL?
+        switch avatar {
+        case .unchanged:
+            image = seedImage
+            localAvatar = .unchanged
+        case .deleted:
+            image = nil
+            localAvatar = .deleted
+        case .picked(let file):
+            submitText = .uploadingAvatar
+            do {
+                let uploaded = try await media.uploadImage(file, with: pinned)
+                image = uploaded.fileURI
+                localAvatar = .replaced(uploaded.image.fileURL)
+                uploadedFile = uploaded.image.fileURL
+            } catch {
+                switch error {
+                case .failed(let failure), .postOutcomeUnknown(let failure, _, _): return .failure(failure)
+                case .cancelled: return .failure(.cancelled)
+                }
+            }
+        }
+
+        submitText = .savingProfile
+        let result = await putProfile(draft, image: image, with: pinned)
+        switch result {
+        case .success(let json):
+            await localProfile.record(json: json, avatar: localAvatar)
+            return .success(())
+        case .failure(let failure):
+            // The upload stays on the server; its local copy is not needed (a retry uploads again).
+            if let uploadedFile { try? FileManager.default.removeItem(at: uploadedFile) }
+            return .failure(failure)
+        }
+    }
+
+    /// Builds `profile.json` and PUTs it once to the viewer's profile URI. Returns the JSON that was sent.
+    private func putProfile(_ draft: Draft, image: String?, with pinned: SocialWriteService) async -> Result<String, ComposeFailure> {
+        let object: SpecsObject
+        do {
+            object = try pinned.profileObject(
+                name: draft.name,
+                bio: draft.bio,
+                image: image,
+                links: draft.links.map { SpecsUserLink(title: $0.label, url: $0.url) },
+                status: seedStatus
+            )
+        } catch {
+            return .failure(.write(error))
+        }
+        guard !Task.isCancelled else { return .failure(.cancelled) }
+        do {
+            try await pinned.put(url: SocialWriteService.profileURI(viewer), json: object.json)
+        } catch {
+            return .failure(.write(error))
+        }
+        return .success(object.json)
+    }
+
+    private func backgroundTimeExpired() {
+        saveTask?.cancel()
+        endBackgroundActivity()
+    }
+
+    private func endBackgroundActivity() {
+        guard let token = backgroundToken else { return }
+        backgroundToken = nil
+        backgroundActivity.end(token)
+    }
 
     /// The full validation a submit runs first (web `validateUser` over `UserValidator`): sets the inline errors it finds
     /// and returns nil, or returns what to write. A link error goes under the row it belongs to.
