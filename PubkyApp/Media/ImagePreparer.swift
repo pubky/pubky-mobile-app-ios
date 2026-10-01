@@ -86,12 +86,7 @@ struct ImagePreparer: Sendable {
               let typeIdentifier = CGImageSourceGetType(source) as String?,
               let type = InputType(typeIdentifier)
         else { throw .unsupportedType }
-        let frames = CGImageSourceGetCount(source)
-        guard frames > 0 else { throw .unreadable }
-        // An animated WebP would have to keep its frames, and the web strips its metadata chunks to do that
-        // (lean upload plan Q5): refused until then.
-        if type == .webP, frames > 1 { throw .unsupportedType }
-
+        // Size right after the type, as the web does: before anything walks the frames of a large GIF or WebP.
         let size = try Self.fileSize(of: input)
         guard size <= Self.maxRawBytes else { throw .tooLarge }
 
@@ -99,6 +94,12 @@ struct ImagePreparer: Sendable {
             guard size <= Self.maxUploadBytes else { throw .gifTooLarge }
             return try passThrough(input, size: size)
         }
+
+        let frames = CGImageSourceGetCount(source)
+        guard frames > 0 else { throw .unreadable }
+        // An animated WebP would have to keep its frames, and the web strips its metadata chunks to do that
+        // (lean upload plan Q5): refused until then.
+        if type == .webP, frames > 1 { throw .unsupportedType }
 
         let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any] ?? [:]
         let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
