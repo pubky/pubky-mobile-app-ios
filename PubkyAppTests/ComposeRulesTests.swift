@@ -232,3 +232,70 @@ struct ComposeMergeTests {
         #expect(ComposeRules.mergeTagLabels(explicit: ["a", "b"], extracted: ["A", "B", "c", "d", "e", "f"], max: 5) == ["a", "b", "c", "d", "e"])
     }
 }
+
+/// Web `inferContentKind` with attachments (`post.kind.ts`): a link in the text wins, then the attachments' types.
+struct ComposeKindWithAttachmentsTests {
+    @Test(arguments: [
+        ("", ["image/jpeg"], PostKind.image),
+        ("look", ["image/png", "image/gif"], .image),
+        ("clip", ["image/jpeg", "video/mp4"], .video),
+        ("doc", ["application/pdf"], .file),
+        ("doc and photo", ["application/pdf", "image/png"], .image),
+        ("https://example.com", ["image/jpeg"], .link),
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", ["image/jpeg"], .video),
+        ("plain", [], .short),
+    ] as [(String, [String], PostKind)])
+    func aLinkWinsThenVideoThenImageThenFile(content: String, types: [String], expected: PostKind) {
+        #expect(ComposeRules.inferKind(content, attachmentContentTypes: types) == expected)
+    }
+
+    @Test func textOnlyInferenceIsUnchanged() {
+        #expect(ComposeRules.inferKind("hello") == .short)
+        #expect(ComposeRules.inferKind("see https://example.com") == .link)
+    }
+}
+
+/// One message per failed publish, as web `showCommitErrorToast` picks it.
+struct ComposeFailureTests {
+    private func ffi(_ status: String) -> ComposeFailure {
+        .write(.homeserver("Failed to put: Request failed: Server responded with an error: \(status) - x"))
+    }
+
+    @Test func aFullQuotaOnAnyPutIsTheStorageMessage() {
+        let expected = "You have reached your storage limit. Contact support to request more space."
+        #expect(ffi("507 Insufficient Storage").message(isReply: false) == expected)
+        #expect(ComposeFailure.media(.upload(.http(status: 507, contentType: "text/plain", bodyPrefix: "x", retryAfter: nil))).message(isReply: true) == expected)
+    }
+
+    @Test func aLostSessionIsTheSignInMessage() {
+        let expected = "Session expired. Please sign in."
+        #expect(ComposeFailure.write(.notSignedIn).message(isReply: false) == expected)
+        #expect(ffi("401 Unauthorized").message(isReply: false) == expected)
+        #expect(ComposeFailure.media(.upload(.http(status: 401, contentType: nil, bodyPrefix: "", retryAfter: nil))).message(isReply: true) == expected)
+    }
+
+    @Test func sizeLimitsKeepTheirOwnMessages() {
+        #expect(ComposeFailure.media(.preparation(.tooLarge)).message(isReply: false) == "Image is too large. Maximum size is 20MB.")
+        #expect(ComposeFailure.media(.preparation(.gifTooLarge)).message(isReply: false) == "This GIF exceeds the 5MB upload limit and cannot be compressed. Please use a smaller GIF.")
+        #expect(ComposeFailure.media(.preparation(.cannotCompress)).message(isReply: false) == "Image could not be compressed below 5MB. Please use a smaller or lower-resolution image.")
+        #expect(ComposeFailure.media(.preparation(.unsupportedType)).message(isReply: false) == "Unsupported file type. Supported: gif, jpeg, png, webp.")
+    }
+
+    @Test func everythingElseIsTheGenericMessage() {
+        let failures: [ComposeFailure] = [
+            ffi("502 Bad Gateway"),
+            ffi("400 Bad Request"),
+            .write(.homeserver("Failed to put: Request failed: HTTP transport error: timeout")),
+            .write(.invalid("empty content")),
+            .media(.storage(.noICANNEndpoint)),
+            .media(.storage(.homeserverUnreachable)),
+            .media(.upload(.transport(.timedOut))),
+            .media(.upload(.redirect(status: 307))),
+            .media(.preparation(.unreadable)),
+        ]
+        for failure in failures {
+            #expect(failure.message(isReply: false) == "Could not create post. Try again.", "\(failure)")
+            #expect(failure.message(isReply: true) == "Could not post reply. Try again.", "\(failure)")
+        }
+    }
+}

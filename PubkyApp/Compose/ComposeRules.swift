@@ -1,12 +1,16 @@
 import Foundation
 import PubkyAppSpecsKit
 
-/// The kind of a text post, as `pubky-app-specs` stores it in `kind`. Attachment kinds (`image`, `file`)
-/// and articles (`long`) come with their own composers and are not inferred here.
+/// The kind of a post, as `pubky-app-specs` stores it in `kind`. Articles (`long`) come with their own composer and
+/// are not inferred here.
 enum PostKind: String, Equatable, Sendable {
     case short
     case link
     case video
+    /// An image attachment and no link in the text.
+    case image
+    /// Attachments, none of them an image or a video, and no link in the text.
+    case file
 }
 
 /// The rules of writing a post, ported from the web app (`post.kind.ts`, `videoUrl.ts`, `hashtags.ts`,
@@ -36,12 +40,17 @@ enum ComposeRules {
         return scalars.distance(from: first, to: last) + 1
     }
 
-    // MARK: Kind (web `inferContentKind` for text-only posts)
+    // MARK: Kind (web `inferContentKind`)
 
-    /// A video URL in the text → `video`, any other URL → `link`, none → `short`.
-    static func inferKind(_ content: String) -> PostKind {
-        guard let url = firstLink(in: content) else { return .short }
-        return isVideoURL(url) ? .video : .link
+    /// Web `inferContentKind`, first match wins: a video URL in the text → `video`, any other URL → `link`; then the
+    /// attachments' MIME types: any `video/*` → `video`, any `image/*` → `image`, any other → `file`; else `short`.
+    static func inferKind(_ content: String, attachmentContentTypes: [String] = []) -> PostKind {
+        if let url = firstLink(in: content) {
+            return isVideoURL(url) ? .video : .link
+        }
+        if attachmentContentTypes.contains(where: { $0.hasPrefix("video/") }) { return .video }
+        if attachmentContentTypes.contains(where: { $0.hasPrefix("image/") }) { return .image }
+        return attachmentContentTypes.isEmpty ? .short : .file
     }
 
     /// The first link in `content` as typed (no scheme added), or nil. Ignores `[text](url)` (web strips
