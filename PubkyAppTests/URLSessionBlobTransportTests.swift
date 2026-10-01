@@ -76,10 +76,12 @@ struct URLSessionBlobTransportTests {
         #expect(requests[2].headers["Cookie"] == "\(owner)=SENTINELCOOKIE123", "exactly our header, nothing from a jar")
     }
 
-    @Test func successStatusesAreCreated() async throws {
-        for status in [200, 201, 204] {
+    @Test func only201IsCreatedOtherSuccessesKeepTheirStatus() async throws {
+        let created = try Rig { _ in .response(status: 201) }
+        #expect(try await created.put() == .success(.created))
+        for status in [200, 204] {
             let rig = try Rig { _ in .response(status: status) }
-            #expect(try await rig.put() == .success(.created), "\(status)")
+            #expect(try await rig.put() == .success(.accepted(status: status)), "\(status)")
         }
     }
 
@@ -172,12 +174,13 @@ struct URLSessionBlobTransportTests {
     @Test func aDeclaredHugeBodyIsRefusedAtTheResponse() async throws {
         let chunk = Data(repeating: 0x42, count: 64 * 1024)
         let rig = try Rig { _ in .streaming(status: 500, headers: ["Content-Length": "\(50 * 1024 * 1024)"], chunk: chunk, count: 800) }
-        guard case .failure(.http(let status, _, _, _)) = try await rig.put() else {
+        guard case .failure(.http(let status, _, let prefix, _)) = try await rig.put() else {
             Issue.record("expected an HTTP error")
             return
         }
         #expect(status == 500, "the status still counts")
-        #expect(StubURLProtocol.streamedBytes(for: rig.host) < 8 * 1024 * 1024)
+        // Only the declared-length check refuses before any data: the streaming cap would have kept 256 bytes first.
+        #expect(prefix.isEmpty, "refused at the response, not after the first chunks")
     }
 
     // MARK: /info
@@ -206,6 +209,33 @@ struct URLSessionBlobTransportTests {
             let rig = try Rig { _ in reply }
             #expect(await rig.transport.features(at: rig.storage.endpoint).isEmpty, "\(reply)")
         }
+    }
+
+    @Test func probesReportTheRealStatusOrError() async throws {
+        let notFound = try Rig { _ in .response(status: 404, body: Data("Not found".utf8)) }
+        let info = await notFound.transport.info(at: notFound.storage.endpoint)
+        #expect(info.status == 404)
+        #expect(info.features == nil)
+        #expect(info.errorCode == nil)
+
+        let offline = try Rig { _ in .failure(.timedOut) }
+        let upload = try offline.upload()
+        defer { try? FileManager.default.removeItem(at: upload.fileURL) }
+        let head = await offline.transport.head(upload, at: offline.storage)
+        #expect(head.errorCode == .timedOut)
+        #expect(head.status == nil)
+
+        let found = try Rig { _ in .response(status: 200, headers: ["ETag": "\"\(contentHash)\""]) }
+        let present = await found.transport.head(try found.upload(), at: found.storage)
+        #expect(present.status == 200)
+        #expect(present.etag == "\"\(contentHash)\"")
+    }
+
+    @Test func aRefusedProbeSendsNothing() async throws {
+        let rig = try Rig { _ in .response(status: 200) }
+        let local = HomeserverEndpoint.testing(host: "localhost")
+        #expect(await rig.transport.info(at: local).refused == .schemeNotAllowed)
+        #expect(rig.requests.isEmpty)
     }
 
     // MARK: HEAD

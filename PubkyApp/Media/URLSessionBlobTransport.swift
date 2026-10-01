@@ -34,8 +34,8 @@ extension URLSession {
     }
 }
 
-/// Safety net behind every task's own `UploadTaskDelegate`: refuses redirects and answers server-trust challenges the
-/// same way.
+/// Safety net behind every task's own `UploadTaskDelegate`: refuses redirects, stops resumable-upload hand-offs and
+/// answers server-trust challenges the same way.
 ///
 /// It deliberately implements only the **task-level** challenge method. URLSession sends server-trust challenges to a
 /// session-level `urlSession(_:didReceive:)` when one exists, which would bypass the task delegate that records a
@@ -54,6 +54,10 @@ final class HomeserverSessionDelegate: NSObject, URLSessionTaskDelegate, Sendabl
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
         let answer = trust.disposition(for: challenge)
         return (answer.disposition, answer.credential)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceiveInformationalResponse response: HTTPURLResponse) {
+        if UploadTaskDelegate.isHandOff(response.statusCode) { task.cancel() }
     }
 }
 
@@ -86,6 +90,8 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
         var bodyTruncated = false
         /// The anchored trust evaluation failed, which surfaces as `-999`.
         var trustRejected = false
+        /// A 1xx other than 100 (resumable uploads' `104 Upload Resumption Supported`) stopped the task.
+        var informational: Int?
     }
 
     private struct State: Sendable {
@@ -129,6 +135,22 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
         let answer = trust.disposition(for: challenge)
         if answer.rejected { state.withLock { $0.outcome.trustRejected = true } }
         return (answer.disposition, answer.credential)
+    }
+
+    /// An upload task from a file is a resumable upload (every PUT carries `Upload-Draft-Interop-Version` and
+    /// `Upload-Complete`). After a `104 Upload Resumption Supported` with a `Location`, URLSession sends a HEAD to that
+    /// Location, on any host and with the hand-set Cookie, without asking the redirect delegate. Cancelling here stops
+    /// that request; the transport reports it like a refused redirect.
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceiveInformationalResponse response: HTTPURLResponse) {
+        let status = response.statusCode
+        guard Self.isHandOff(status) else { return }
+        state.withLock { $0.outcome.informational = status }
+        task.cancel()
+    }
+
+    /// Every 1xx but `100 Continue` (which URLSession does not send for, but costs nothing to let pass).
+    static func isHandOff(_ status: Int) -> Bool {
+        (101...199).contains(status)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
@@ -201,24 +223,41 @@ final class URLSessionBlobTransport: BlobTransport {
         self.trust = HomeserverTrust(policy: builder.policy)
     }
 
-    func features(at endpoint: HomeserverEndpoint) async -> Set<String> {
-        guard let request = try? builder.info(at: endpoint) else { return [] }
+    func info(at endpoint: HomeserverEndpoint) async -> ProbeResponse {
+        let request: URLRequest
+        do {
+            request = try builder.info(at: endpoint)
+        } catch {
+            return Self.refused(error)
+        }
         let outcome = await run(UploadTaskDelegate(trust: trust, limits: .info)) { session.dataTask(with: request) }
-        guard outcome.errorCode == nil, !outcome.bodyTruncated, outcome.status == 200,
-              let info = try? JSONDecoder().decode(InfoPayload.self, from: outcome.body)
-        else { return [] }
-        return Set(info.features)
+        var response = Self.probe(outcome)
+        // An oversized body ends as a cancelled task, so it has an error code too: no features.
+        if response.errorCode == nil, response.status == 200, let info = try? JSONDecoder().decode(InfoPayload.self, from: outcome.body) {
+            response.features = Set(info.features)
+        }
+        return response
     }
 
-    func presence(of upload: BlobUpload, at storage: ResolvedStorage) async -> BlobPresence {
-        guard let request = try? builder.head(upload, at: storage) else { return .unknown }
-        let outcome = await run(UploadTaskDelegate(trust: trust, limits: .head)) { session.dataTask(with: request) }
-        guard outcome.errorCode == nil || outcome.bodyTruncated, let status = outcome.status else { return .unknown }
-        switch status {
-        case 404: return .absent
-        case 200: return outcome.headers["etag"] == "\"\(upload.contentHash)\"" ? .matching : .differs
-        default: return .unknown
+    func head(_ upload: BlobUpload, at storage: ResolvedStorage) async -> ProbeResponse {
+        let request: URLRequest
+        do {
+            request = try builder.head(upload, at: storage)
+        } catch {
+            return Self.refused(error)
         }
+        return Self.probe(await run(UploadTaskDelegate(trust: trust, limits: .head)) { session.dataTask(with: request) })
+    }
+
+    /// A probe's outcome as reported: the trust rule as for PUTs, and the final status even when the task then failed.
+    private static func probe(_ outcome: UploadTaskDelegate.Outcome) -> ProbeResponse {
+        let errorCode = outcome.errorCode.map { code -> URLError.Code in outcome.trustRejected ? .serverCertificateUntrusted : code }
+        return ProbeResponse(status: outcome.informational ?? outcome.status, errorCode: errorCode, refused: nil, etag: outcome.headers["etag"], features: nil)
+    }
+
+    private static func refused(_ error: BlobTransportError) -> ProbeResponse {
+        guard case .invalidRequest(let reason) = error else { return ProbeResponse(errorCode: .unknown) }
+        return ProbeResponse(refused: reason)
     }
 
     func put(
@@ -237,7 +276,8 @@ final class URLSessionBlobTransport: BlobTransport {
         }
         let status = try Self.status(of: outcome)
         switch status {
-        case 200...299: return .created
+        case 201: return .created
+        case 200...299: return .accepted(status: status)
         case 412 where ifNoneMatch: return .alreadyPresent
         case 300...399: throw .redirect(status: status)
         default:
@@ -261,6 +301,8 @@ final class URLSessionBlobTransport: BlobTransport {
     /// The status a task ended with, or the error it ended with. A body over the cap still has its status; a trust
     /// rejection is an untrusted certificate, not a cancellation.
     static func status(of outcome: UploadTaskDelegate.Outcome) throws(BlobTransportError) -> Int {
+        // Before anything else: a hand-off was stopped, whatever the task ended with.
+        if let informational = outcome.informational { throw .redirect(status: informational) }
         if let code = outcome.errorCode {
             if outcome.bodyTruncated, let status = outcome.status { return status }
             if outcome.trustRejected { throw .transport(.serverCertificateUntrusted) }

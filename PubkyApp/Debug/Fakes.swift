@@ -823,6 +823,8 @@ final class FakeBlobTransport: BlobTransport {
 
     private struct State {
         var features: Set<String> = [StorageFeature.pathAddressedStorage]
+        /// When set, `/info` answers this instead of a 200 with `features`.
+        var infoResponse: ProbeResponse?
         var presences: [BlobPresence] = []
         var puts: [Result<PutOutcome, BlobTransportError>] = []
         var featureCalls: [HomeserverEndpoint] = []
@@ -834,18 +836,25 @@ final class FakeBlobTransport: BlobTransport {
 
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
-    func features(at endpoint: HomeserverEndpoint) async -> Set<String> {
+    /// A 200 with the scripted features.
+    func info(at endpoint: HomeserverEndpoint) async -> ProbeResponse {
         state.withLockUnchecked { state in
             state.featureCalls.append(endpoint)
-            return state.features
+            return state.infoResponse ?? ProbeResponse(status: 200, features: state.features)
         }
     }
 
-    /// Scripted answers in order, then `.absent`.
-    func presence(of upload: BlobUpload, at storage: ResolvedStorage) async -> BlobPresence {
-        state.withLockUnchecked { state in
+    /// Scripted presences in order, then `.absent`, answered as the HEAD a homeserver would send for each.
+    func head(_ upload: BlobUpload, at storage: ResolvedStorage) async -> ProbeResponse {
+        let presence = state.withLockUnchecked { state -> BlobPresence in
             state.presenceCalls.append((upload, storage.route))
             return state.presences.isEmpty ? .absent : state.presences.removeFirst()
+        }
+        switch presence {
+        case .matching: return ProbeResponse(status: 200, etag: "\"\(upload.contentHash)\"")
+        case .absent: return ProbeResponse(status: 404)
+        case .differs: return ProbeResponse(status: 200, etag: "\"another\"")
+        case .unknown: return ProbeResponse(status: 500)
         }
     }
 
@@ -873,6 +882,7 @@ final class FakeBlobTransport: BlobTransport {
     // MARK: Test controls
 
     func setFeatures(_ features: Set<String>) { state.withLockUnchecked { $0.features = features } }
+    func scriptInfo(_ response: ProbeResponse) { state.withLockUnchecked { $0.infoResponse = response } }
     func scriptPresence(_ answers: [BlobPresence]) { state.withLockUnchecked { $0.presences = answers } }
     func scriptPuts(_ results: [Result<PutOutcome, BlobTransportError>]) { state.withLockUnchecked { $0.puts = results } }
 

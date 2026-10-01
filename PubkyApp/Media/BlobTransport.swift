@@ -39,11 +39,40 @@ enum BlobPresence: Equatable, Sendable {
     case differs
     /// Anything else: another status or a transport error.
     case unknown
+
+    /// Classifies what a HEAD of `contentHash`'s blob saw (§3.4).
+    init(_ response: ProbeResponse, contentHash: String) {
+        guard response.errorCode == nil, response.refused == nil, let status = response.status else {
+            self = .unknown
+            return
+        }
+        switch status {
+        case 404: self = .absent
+        case 200: self = response.etag == "\"\(contentHash)\"" ? .matching : .differs
+        default: self = .unknown
+        }
+    }
+}
+
+/// What one unauthenticated HEAD or `GET /info` saw, in full: the upload logic classifies it, diagnostics show it.
+struct ProbeResponse: Equatable, Sendable {
+    /// The final status, when one arrived.
+    var status: Int?
+    /// How the request failed, if it did. A rejected trust evaluation is `.serverCertificateUntrusted`.
+    var errorCode: URLError.Code?
+    /// The request was refused before it was built (the host policy); nothing was sent.
+    var refused: InvalidRequestReason?
+    var etag: String?
+    /// `/info` only: the advertised features, when the answer was a 200 with the JSON; `nil` otherwise.
+    var features: Set<String>?
 }
 
 /// A PUT that succeeded.
 enum PutOutcome: Equatable, Sendable {
+    /// `201 Created`: this PUT stored the blob.
     case created
+    /// Another 2xx (200, 204): stored, but whether by this PUT or over an existing blob is not known.
+    case accepted(status: Int)
     /// Only as the answer to our own `If-None-Match: *` (412): the blob was already there.
     case alreadyPresent
 }
@@ -55,7 +84,7 @@ enum BlobTransportError: Error, Equatable, Sendable {
     /// A non-success status. `bodyPrefix` is at most 256 bytes of the body (never shown to the user) and
     /// `retryAfter` is parsed from `Retry-After`.
     case http(status: Int, contentType: String?, bodyPrefix: String, retryAfter: Duration?)
-    /// A 3xx: redirects are refused, so a redirect is where the request ended.
+    /// A 3xx, or a 1xx hand-off such as resumable uploads' `104`: both are refused, so the request ended there.
     case redirect(status: Int)
     /// A URLError. A trust evaluation this client rejected is `.serverCertificateUntrusted`, never `.cancelled`.
     case transport(URLError.Code)
@@ -65,11 +94,11 @@ enum BlobTransportError: Error, Equatable, Sendable {
 
 /// Moves blob bytes to the owner's homeserver. Everything else (records, posts, deletes) stays on the FFI.
 protocol BlobTransport: Sendable {
-    /// `GET /info`, no credentials. Never throws: any failure is an empty set.
-    func features(at endpoint: HomeserverEndpoint) async -> Set<String>
+    /// `GET /info`, no credentials. Never throws: a failure is in the response.
+    func info(at endpoint: HomeserverEndpoint) async -> ProbeResponse
 
-    /// `HEAD` of the blob's path on `storage.route`, no credentials.
-    func presence(of upload: BlobUpload, at storage: ResolvedStorage) async -> BlobPresence
+    /// `HEAD` of the blob's path on `storage.route`, no credentials. Never throws: a failure is in the response.
+    func head(_ upload: BlobUpload, at storage: ResolvedStorage) async -> ProbeResponse
 
     /// Authenticated `PUT` of `upload.fileURL` on `storage.route`. `ifNoneMatch` only when `/info` lists
     /// `conditional-writes`.
@@ -80,4 +109,16 @@ protocol BlobTransport: Sendable {
         ifNoneMatch: Bool,
         progress: UploadProgress?
     ) async throws(BlobTransportError) -> PutOutcome
+}
+
+extension BlobTransport {
+    /// The `/info` features; any failure is an empty set (so the legacy route).
+    func features(at endpoint: HomeserverEndpoint) async -> Set<String> {
+        await info(at: endpoint).features ?? []
+    }
+
+    /// The HEAD before a first PUT, classified (§3.4).
+    func presence(of upload: BlobUpload, at storage: ResolvedStorage) async -> BlobPresence {
+        BlobPresence(await head(upload, at: storage), contentHash: upload.contentHash)
+    }
 }
