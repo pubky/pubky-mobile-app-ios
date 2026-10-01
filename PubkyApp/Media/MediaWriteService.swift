@@ -46,11 +46,12 @@ enum MediaPublishError: Error, Equatable, Sendable {
 
 /// Publishes a post with image attachments (web `PostController.commitCreate` → `FileApplication.commitCreate` →
 /// `PostApplication.commitCreate`, lean upload plan §1.1 and §5):
-/// 1. The session is read once (`SocialWriteService.pinned()`) and the cookie built from it.
+/// 1. The session is read once (`SocialWriteService.pinned()`) and, when there are attachments, the cookie is built
+///    from it.
 /// 2. Sequentially, before any network: each original is prepared (and reported back, so the caller swaps its draft
 ///    item to the sanitized file), then its blob and file record are minted, so file ids are distinct and in order.
 ///    The post is prepared then too, with the file URIs in order, as the web builds it before uploading.
-/// 3. The owner's storage is resolved, once.
+/// 3. When there is something to upload, the owner's storage is resolved, once.
 /// 4. Uploads run two at a time: an unauthenticated HEAD (a blob that was already there is never rolled back), the
 ///    blob PUT (one attempt), then the file record PUT. Every started upload is awaited. Any failure stops the publish
 ///    with no rollback of the others (Q1).
@@ -102,10 +103,11 @@ struct MediaWriteService: Sendable {
         onPrepared: @Sendable (Int, PreparedImage) async -> Void = { _, _ in }
     ) async throws(MediaPublishError) -> MediaPublishResult {
         let pinned: SocialWriteService
-        let cookie: SessionCookie
+        let cookie: SessionCookie?
         do {
             pinned = try writes.pinned()
-            cookie = try pinned.sessionCookie()
+            // Only uploads need the cookie: a text-only post goes through the FFI alone, as before.
+            cookie = try attachments.isEmpty ? nil : pinned.sessionCookie()
         } catch {
             throw .failed(.write(error))
         }
@@ -137,14 +139,18 @@ struct MediaWriteService: Sendable {
         }
 
         guard !Task.isCancelled else { throw .cancelled }
-        let storage: ResolvedStorage
-        do {
-            storage = try await HomeserverStorageResolver(sdk: pinned.sdk, transport: transport, policy: policy).storage(for: pinned.pubky)
-        } catch {
-            throw .failed(.media(.storage(error)))
+        // No attachments: nothing to upload, so no resolution either (three network calls, and a failure that would
+        // otherwise fail a text-only post).
+        var uploaded: [UploadedAttachment] = []
+        if let cookie, !minted.isEmpty {
+            let storage: ResolvedStorage
+            do {
+                storage = try await HomeserverStorageResolver(sdk: pinned.sdk, transport: transport, policy: policy).storage(for: pinned.pubky)
+            } catch {
+                throw .failed(.media(.storage(error)))
+            }
+            uploaded = try await upload(minted, cookie: cookie, storage: storage, writes: pinned)
         }
-
-        let uploaded = try await upload(minted, cookie: cookie, storage: storage, writes: pinned)
         return try await finish(post, attachments: uploaded, posts: posts, writes: pinned, mayRollBack: true)
     }
 
