@@ -35,7 +35,7 @@ enum ProfileFormRules {
 
     // MARK: Fields
 
-    /// Web `nameSchema`: trimmed, 3–50 units, not `[DELETED]`.
+    /// Web `nameSchema`: trimmed, 3–50 code points, not `[DELETED]`.
     static func nameError(_ name: String) -> String? {
         let value = trimmed(name)
         if length(value) < nameMinLength { return "Name must be at least \(nameMinLength) characters" }
@@ -44,7 +44,7 @@ enum ProfileFormRules {
         return nil
     }
 
-    /// Web `validateBio`: nothing to say about an empty bio, else at most 160 units.
+    /// Web `validateBio`: nothing to say about an empty bio, else at most 160 code points.
     static func bioError(_ bio: String) -> String? {
         let value = trimmed(bio)
         guard !value.isEmpty else { return nil }
@@ -104,7 +104,7 @@ enum ProfileFormRules {
 
     // MARK: "Add link" dialog
 
-    /// Web `DialogAddLink` `labelSchema`: trimmed, 1–100 units, ASCII letters and digits only.
+    /// Web `DialogAddLink` `labelSchema`: trimmed, 1–100 code points, ASCII letters and digits only.
     static func newLinkLabelError(_ label: String) -> String? {
         let value = trimmed(label)
         if value.isEmpty { return "Label is required" }
