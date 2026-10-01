@@ -183,4 +183,5 @@ libraries coexist in one process, and the limitations inherited from the pinned 
 
 ## License
 
-Application code: see the repository license. Vendored SDK artifacts: see `THIRD_PARTY_NOTICES.md`.
+Application code: see the repository license. Vendored SDK artifacts and the TOCropViewController Swift package: see
+`THIRD_PARTY_NOTICES.md`.
