@@ -463,4 +463,92 @@ struct MediaWriteServiceTests {
         #expect(published.tags.written.isEmpty)
         #expect(Set(published.tags.failed) == ["photos", "swift"])
     }
+
+    // MARK: uploadImage (the profile's avatar)
+
+    /// Files the preparer wrote and left behind.
+    private func preparedFiles(_ rig: Rig) -> [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: rig.directory.appending(path: "out", directoryHint: .isDirectory), includingPropertiesForKeys: nil)) ?? []
+    }
+
+    @Test(.timeLimit(.minutes(1))) func anImageUploadIsHeadThenBlobThenRecordAndNoPost() async throws {
+        let rig = Rig()
+        let input = try rig.originalJPEG()
+        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        rig.transport.hold()
+        let task = Task { try await rig.service.uploadImage(input, with: pinned) }
+        await rig.transport.waitUntilPutsHeld(1)
+        #expect(rig.transport.presenceCalls.count == 1, "the HEAD came first")
+        #expect(rig.puts.isEmpty, "the record waits for the blob")
+        rig.transport.release()
+        let uploaded = try await task.value
+
+        #expect(rig.puts == [uploaded.fileURI], "one record PUT, no post")
+        #expect(rig.deletes.isEmpty)
+        #expect(uploaded.blobURI.contains("/blobs/") && uploaded.fileURI.contains("/files/"))
+        #expect(uploaded.image.contentType == "image/jpeg")
+        #expect(FileManager.default.fileExists(atPath: uploaded.image.fileURL.path(percentEncoded: false)), "the sanitized file is the caller's")
+        #expect(FileManager.default.fileExists(atPath: input.path(percentEncoded: false)), "the input is the caller's too")
+        let record = try #require(rig.sdk.writeCalls.first { $0.url == uploaded.fileURI })
+        let json = try #require(JSONSerialization.jsonObject(with: Data(record.content.utf8)) as? [String: Any])
+        #expect(json["src"] as? String == uploaded.blobURI)
+    }
+
+    @Test func aFailedImageUploadRollsNothingBackAndDropsItsSanitizedFile() async throws {
+        let rig = Rig()
+        let input = try rig.originalJPEG()
+        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        rig.sdk.setWriteFailure(ffiError("put", "503 Service Unavailable"), forURLsContaining: "/files/")
+        do {
+            _ = try await rig.service.uploadImage(input, with: pinned)
+            Issue.record("expected a failure")
+        } catch {
+            #expect(error == .failed(.write(.homeserver(ffiError("put", "503 Service Unavailable")))))
+        }
+        #expect(rig.transport.putCalls.count == 1, "the blob went up")
+        #expect(rig.puts.count == 1, "the record was tried")
+        #expect(rig.deletes.isEmpty, "no rollback")
+        #expect(preparedFiles(rig).isEmpty, "the failed attempt's sanitized file is deleted")
+    }
+
+    @Test func eachImageUploadPreparesAgainAndMintsANewFile() async throws {
+        let rig = Rig()
+        let input = try rig.originalJPEG()
+        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        let first = try await rig.service.uploadImage(input, with: pinned)
+        let second = try await rig.service.uploadImage(input, with: pinned)
+        #expect(first.fileURI != second.fileURI, "a new file id")
+        #expect(first.image.fileURL != second.image.fileURL, "prepared again")
+    }
+
+    @Test func cancellingBeforeTheBlobPutSendsNothing() async throws {
+        let rig = Rig()
+        let input = try rig.originalJPEG()
+        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        let task = Task { () async -> Result<UploadedAttachment, MediaPublishError> in
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                return .success(try await rig.service.uploadImage(input, with: pinned))
+            } catch {
+                return .failure(error)
+            }
+        }
+        let result = await task.value
+        guard case .failure(.cancelled) = result else {
+            Issue.record("expected .cancelled, got \(result)")
+            return
+        }
+        #expect(rig.transport.presenceCalls.isEmpty && rig.transport.putCalls.isEmpty, "no HEAD, no blob PUT")
+        #expect(rig.sdk.writeCalls.isEmpty, "no record PUT")
+        #expect(preparedFiles(rig).isEmpty)
+    }
+
+    @Test func anImageUploadReadsOnlyThePinnedSession() async throws {
+        let rig = Rig()
+        let input = try rig.originalJPEG()
+        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        try rig.store.delete()  // the Keychain is gone (or locked) from here on
+        let uploaded = try await rig.service.uploadImage(input, with: pinned)
+        #expect(rig.puts == [uploaded.fileURI], "the pinned secret did it")
+    }
 }

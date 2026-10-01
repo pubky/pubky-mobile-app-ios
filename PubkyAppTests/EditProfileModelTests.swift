@@ -1,13 +1,16 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 import Testing
+import UniformTypeIdentifiers
 @testable import PubkyApp
 
 private let viewer = SDKFixtures.pubky
 
 /// The viewer as Nexus has them in the fixtures: one link (`bitcoin.org`), no avatar, status "🌴 Vacationing". `links`
 /// replaces the saved links when given.
-private func fixtureUser(name: String = "Satoshi", links: [[String: String]]? = nil) throws -> NexusUser {
-    var object = NexusFixtures.userJSON(id: viewer, name: name)
+private func fixtureUser(name: String = "Satoshi", links: [[String: String]]? = nil, image: String? = nil) throws -> NexusUser {
+    var object = NexusFixtures.userJSON(id: viewer, name: name, image: image)
     if let links, var details = object["details"] as? [String: Any] {
         details["links"] = links
         object["details"] = details
@@ -15,16 +18,49 @@ private func fixtureUser(name: String = "Satoshi", links: [[String: String]]? = 
     return try JSONDecoder().decode(NexusUser.self, from: NexusFixtures.data(object))
 }
 
-/// A form over the fixture Nexus, counting its requests.
+/// A form over the fixture Nexus, counting its requests. Crops go to a scratch directory of its own: the test host
+/// empties the app's at launch.
 @MainActor
 private struct Rig {
     let http = FakeHTTPClient(NexusFixtures.responder())
+    let directory = FileManager.default.temporaryDirectory.appending(path: "EditProfileModelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
     let repository: NexusRepository
     let model: EditProfileModel
 
     init() {
         repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
-        model = EditProfileModel(viewer: viewer, nexus: repository)
+        model = EditProfileModel(viewer: viewer, nexus: repository, scratch: MediaScratch(directory: directory.appending(path: "scratch", directoryHint: .isDirectory)))
+    }
+
+    /// A picked file: a JPEG of `width`×`height`, as `PickedImageFile` leaves one.
+    func pickedJPEG(width: Int = 400, height: Int = 300) throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+        context.setFillColor(red: 0.2, green: 0.6, blue: 0.9, alpha: 1)
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        let data = NSMutableData()
+        let destination = try #require(CGImageDestinationCreateWithData(data as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, context.makeImage()!, nil)
+        _ = CGImageDestinationFinalize(destination)
+        let url = directory.appending(path: "picked-\(UUID().uuidString).jpeg")
+        try (data as Data).write(to: url)
+        return url
+    }
+
+    /// A picked file that is not an image.
+    func pickedText() throws -> URL {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appending(path: "picked-\(UUID().uuidString).jpeg")
+        try Data("not an image".utf8).write(to: url)
+        return url
+    }
+
+    /// Picks `file` and, when it decodes, crops its centred square.
+    func pickAndCrop(_ file: URL) async {
+        await model.pickAvatar { file }
+        guard let source = model.pendingCrop else { return }
+        let side = min(source.image.width, source.image.height)
+        await model.cropFinished(rect: CGRect(x: (source.image.width - side) / 2, y: (source.image.height - side) / 2, width: side, height: side))
     }
 
     func cache(_ user: NexusUser) async {
@@ -191,5 +227,105 @@ struct EditProfileModelTests {
         #expect(!rig.model.canSubmit)
         rig.model.name = "abc"
         #expect(rig.model.canSubmit)
+    }
+
+    // MARK: Avatar
+
+    private static func exists(_ url: URL) -> Bool {
+        FileManager.default.fileExists(atPath: url.path(percentEncoded: false))
+    }
+
+    @Test func theSeedsAvatarIsTheCDNOneOrNone() async throws {
+        let none = Rig()
+        await none.model.load()
+        #expect(none.model.avatar == .unchanged(nil) && !none.model.hasAvatarPreview, "the fixture has no avatar: Choose file")
+
+        let rig = Rig()
+        await rig.cache(try fixtureUser(image: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0"))
+        await rig.model.load()
+        #expect(rig.model.avatar == .unchanged(rig.repository.endpoints.avatarURL(pubky: viewer, indexedAt: 1_757_000_000_000)))
+        #expect(rig.model.hasAvatarPreview, "Delete")
+        #expect(rig.model.seedImage == "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0")
+    }
+
+    @Test func anUndecodablePickSetsTheErrorAndAGoodPickAndCropClearIt() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        let text = try rig.pickedText()
+        await rig.model.pickAvatar { text }
+        #expect(rig.model.avatarError == "Avatar must be an image file")
+        #expect(rig.model.pendingCrop == nil && !rig.model.canSubmit)
+        #expect(!Self.exists(text), "deleted")
+
+        let jpeg = try rig.pickedJPEG()
+        await rig.model.pickAvatar { jpeg }
+        #expect(rig.model.avatarError == nil, "a new pick clears it")
+        #expect(rig.model.pendingCrop?.family == .jpeg)
+        #expect(!Self.exists(jpeg), "the picked original is gone once downsampled")
+
+        await rig.model.cropFinished(rect: CGRect(x: 50, y: 0, width: 300, height: 300))
+        guard case .picked(let file) = rig.model.avatar else {
+            Issue.record("expected a picked avatar, got \(rig.model.avatar)")
+            return
+        }
+        #expect(Self.exists(file) && file.pathExtension == "jpg")
+        #expect(rig.model.pendingCrop == nil && rig.model.avatarError == nil)
+        #expect(rig.model.canSubmit && rig.model.hasAvatarPreview)
+    }
+
+    @Test func deleteAfterAnUndecodablePickClearsTheError() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        let text = try rig.pickedText()
+        await rig.model.pickAvatar { text }
+        #expect(rig.model.avatarError != nil)
+        rig.model.deleteAvatar()
+        #expect(rig.model.avatarError == nil && rig.model.canSubmit)
+        #expect(rig.model.avatar == .deleted && !rig.model.hasAvatarPreview)
+    }
+
+    @Test func cancellingACropKeepsThePreviousPick() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        guard case .picked(let first) = rig.model.avatar else {
+            Issue.record("expected a picked avatar")
+            return
+        }
+        let second = try rig.pickedJPEG(width: 640, height: 480)
+        await rig.model.pickAvatar { second }
+        #expect(rig.model.pendingCrop != nil)
+        rig.model.cropCancelled()
+        #expect(rig.model.pendingCrop == nil)
+        #expect(rig.model.avatar == .picked(first), "the form keeps the first pick")
+        #expect(Self.exists(first))
+    }
+
+    @Test func aNewCropReplacesAndDeletesThePreviousPick() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        guard case .picked(let first) = rig.model.avatar else {
+            Issue.record("expected a picked avatar")
+            return
+        }
+        await rig.pickAndCrop(try rig.pickedJPEG(width: 640, height: 480))
+        guard case .picked(let second) = rig.model.avatar else {
+            Issue.record("expected a picked avatar")
+            return
+        }
+        #expect(second != first)
+        #expect(!Self.exists(first), "replaced: deleted")
+
+        rig.model.deleteAvatar()
+        #expect(!Self.exists(second), "Delete deletes the picked file")
+        #expect(rig.model.avatar == .deleted)
+    }
+
+    @Test func aLoadThatFailsChangesNothing() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        await rig.model.pickAvatar { nil }
+        #expect(rig.model.avatar == .unchanged(nil) && rig.model.pendingCrop == nil && rig.model.avatarError == nil)
     }
 }

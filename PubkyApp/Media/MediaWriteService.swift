@@ -170,6 +170,34 @@ struct MediaWriteService: Sendable {
         return try await finish(post, attachments: attachments, posts: PostWriteService(service: pinned), writes: pinned, mayRollBack: false)
     }
 
+    /// Uploads one picture on its own: the profile's avatar (web `FileController.commitCreate`). `input` is prepared
+    /// again on every attempt (the web re-sanitizes its avatar file), its blob and file record are minted, the owner's
+    /// storage is resolved, then HEAD → blob PUT → record PUT. `pinned` is the caller's `pinned()` service, so a save
+    /// reads the session once (lean upload plan §2). Cancellation is checked before the blob and record PUTs. Nothing
+    /// is rolled back: what was uploaded stays. The sanitized file of a failed attempt is deleted here; a successful
+    /// one is the caller's (`UploadedAttachment.image`).
+    func uploadImage(_ input: URL, with pinned: SocialWriteService) async throws(MediaPublishError) -> UploadedAttachment {
+        let cookie: SessionCookie
+        do {
+            cookie = try pinned.sessionCookie()
+        } catch {
+            throw .failed(.write(error))
+        }
+        let image: PreparedImage
+        do {
+            image = try await preparer.prepare(input)
+        } catch {
+            throw .failed(.media(.preparation(error)))
+        }
+        switch await uploadSingle(image, cookie: cookie, writes: pinned) {
+        case .success(let uploaded):
+            return uploaded
+        case .failure(let error):
+            try? FileManager.default.removeItem(at: image.fileURL)
+            throw error
+        }
+    }
+
     /// Definite rejection: the homeserver answered 4xx (but 408, a timeout) or 507, or nothing was sent at all. Anything
     /// else (no status, 408, a 5xx but 507) may have landed: a gateway 502/504 can follow a committed write.
     static func isDefiniteRejection(_ error: SocialWriteError) -> Bool {
@@ -216,6 +244,24 @@ struct MediaWriteService: Sendable {
         } catch {
             throw .failed(.write(error))
         }
+    }
+
+    /// `uploadImage`'s steps after the preparation: mint, resolve, then one `uploadOne`.
+    private func uploadSingle(_ image: PreparedImage, cookie: SessionCookie, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
+        let file: MintedFile
+        do {
+            file = try mint(image, with: writes, after: [])
+        } catch {
+            return .failure(error)
+        }
+        guard !Task.isCancelled else { return .failure(.cancelled) }
+        let storage: ResolvedStorage
+        do {
+            storage = try await HomeserverStorageResolver(sdk: writes.sdk, transport: transport, policy: policy).storage(for: writes.pubky)
+        } catch {
+            return .failure(.failed(.media(.storage(error))))
+        }
+        return await uploadOne(file, cookie: cookie, storage: storage, writes: writes)
     }
 
     /// Two at a time; the next starts when one finishes. Every started upload is awaited (web `Promise.allSettled`);

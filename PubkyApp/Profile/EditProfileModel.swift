@@ -1,9 +1,14 @@
+import CoreGraphics
 import Foundation
 import Observation
 
-/// The Edit profile form's state (web `useProfileForm`, edit mode): the viewer's name, bio and links, seeded once from
-/// what Nexus has for them, with the web's inline validation. No views in here, so the form can be tested by calling
-/// methods.
+/// The Edit profile form's state (web `useProfileForm`, edit mode): the viewer's name, bio, links and avatar, seeded
+/// once from what Nexus has for them, with the web's inline validation. No views in here, so the form can be tested
+/// by calling methods.
+///
+/// The avatar: a pick is downsampled (the picked original deleted) and waits in `pendingCrop` for the crop screen;
+/// its Done cuts a square file, which becomes `.picked`. Leaving the screen deletes nothing: a picked file is a
+/// metadata-free crop in the scratch directory, emptied at launch and sign-out.
 @MainActor
 @Observable
 final class EditProfileModel {
@@ -16,6 +21,16 @@ final class EditProfileModel {
         case uploadingAvatar = "Uploading avatar..."
         case savingProfile = "Saving profile..."
         case tryAgain = "Try again!"
+    }
+
+    /// The form's avatar.
+    enum Avatar: Equatable, Sendable {
+        /// What Nexus has: its CDN URL, or nil for none.
+        case unchanged(URL?)
+        /// A new crop, uploaded at the next save.
+        case picked(URL)
+        /// Removed: the next save writes no `image`.
+        case deleted
     }
 
     /// What a save writes, after the full validation: the name and bio trimmed, the links normalised with the empty ones
@@ -48,6 +63,10 @@ final class EditProfileModel {
     private(set) var linkErrors: [Int: String] = [:]
     private(set) var avatarError: String?
 
+    private(set) var avatar: Avatar = .unchanged(nil)
+    /// A picked picture waiting for its crop: the screen shows the crop while this is set.
+    private(set) var pendingCrop: AvatarCrop.Source?
+
     private(set) var submitText: SubmitText = .saveProfile
     private(set) var isSaving = false
 
@@ -57,10 +76,13 @@ final class EditProfileModel {
     @ObservationIgnored private(set) var seedImage: String?
 
     @ObservationIgnored private let nexus: NexusRepository
+    /// Where a crop is written.
+    @ObservationIgnored private let scratch: MediaScratch
 
-    init(viewer: String, nexus: NexusRepository) {
+    init(viewer: String, nexus: NexusRepository, scratch: MediaScratch = .app) {
         self.viewer = viewer
         self.nexus = nexus
+        self.scratch = scratch
     }
 
     // MARK: Derived state
@@ -79,6 +101,15 @@ final class EditProfileModel {
 
     /// "Add link" is offered below the limit (web: the dialog is not rendered at 5).
     var canAddLink: Bool { links.count < ProfileFormRules.maxLinks }
+
+    /// There is a picture to show: "Delete" is offered, otherwise "Choose file".
+    var hasAvatarPreview: Bool {
+        switch avatar {
+        case .unchanged(let url): url != nil
+        case .picked: true
+        case .deleted: false
+        }
+    }
 
     // MARK: Seed
 
@@ -116,6 +147,7 @@ final class EditProfileModel {
         links = ProfileFormRules.formLinks(from: details)
         seedStatus = details.status
         seedImage = details.image
+        avatar = .unchanged(details.image == nil ? nil : nexus.endpoints.avatarURL(pubky: viewer, indexedAt: details.indexedAt))
         phase = .loaded
     }
 
@@ -145,6 +177,52 @@ final class EditProfileModel {
         else { return false }
         links.append(ProfileFormRules.Link(label: ProfileFormRules.trimmed(label), url: ProfileFormRules.trimmed(url)))
         return true
+    }
+
+    // MARK: Avatar
+
+    /// A pick started: the last avatar error goes (web `handleFileChange`). `load` brings the picked file
+    /// (`PickedImageFile`); nil when it could not be loaded. A file ImageIO cannot decode sets "Avatar must be an image
+    /// file"; otherwise its downsample waits in `pendingCrop`. The picked file is deleted either way.
+    func pickAvatar(_ load: @Sendable () async -> URL?) async {
+        guard !isSaving else { return }
+        avatarError = nil
+        guard let file = await load() else { return }
+        guard let source = await AvatarCrop.downsample(file) else {
+            avatarError = "Avatar must be an image file"
+            return
+        }
+        pendingCrop = source
+    }
+
+    /// The crop's Done (TOCrop's `didCropImageToRect`, `rect` in the downsampled picture's pixels): the square becomes
+    /// the avatar and a previous pick's file is deleted. If nothing can be written nothing changes, as a failed crop on
+    /// the web only logs.
+    func cropFinished(rect: CGRect) async {
+        guard let source = pendingCrop else { return }
+        pendingCrop = nil
+        guard let file = await AvatarCrop.square(source, rect: rect, scratch: scratch) else { return }
+        if case .picked(let previous) = avatar { Self.deleteFile(previous) }
+        avatar = .picked(file)
+        avatarError = nil
+    }
+
+    /// The crop's Cancel: the picked picture is dropped and the avatar stays as it was.
+    func cropCancelled() {
+        pendingCrop = nil
+    }
+
+    /// "Delete": the next save writes no `image`. A picked file is deleted; nothing is deleted on the server (the old
+    /// avatar's blob and file stay, as on the web).
+    func deleteAvatar() {
+        guard !isSaving else { return }
+        if case .picked(let file) = avatar { Self.deleteFile(file) }
+        avatar = .deleted
+        avatarError = nil
+    }
+
+    private static func deleteFile(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
     }
 
     // MARK: Submit
