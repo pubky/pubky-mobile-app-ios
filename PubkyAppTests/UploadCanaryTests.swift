@@ -65,13 +65,42 @@ struct UploadCanaryTests {
         #expect(transport.putCalls.isEmpty)
     }
 
-    @Test func aRefusedPutIsReportedAndNothingIsDeleted() async {
-        transport.scriptPuts([.failure(.http(status: 401, contentType: "text/plain", bodyPrefix: "Unauthorized", retryAfter: nil))])
+    @Test func anHTTPErrorOnThePutIsReportedAndStillCleanedUp() async {
+        // A proxy 5xx can follow a stored blob, so an error response still gets the checks and the DELETE.
+        transport.scriptPresence([.absent, .absent, .absent])
+        transport.scriptPuts([.failure(.http(status: 502, contentType: "text/html", bodyPrefix: "<html>Bad Gateway</html>", retryAfter: nil))])
+        let log = await run(canary())
+        #expect(log.statuses[6] == .failed)
+        #expect(log.steps[6].detail.contains("HTTP 502"))
+        #expect(log.statuses[7] == .failed, "the HEAD after shows nothing was stored")
+        #expect(sdk.writeCalls.map(\.method) == ["DELETE"])
+        #expect(!log.text.contains(sentinel))
+    }
+
+    @Test func aPutRefusedBeforeSendingSkipsTheRest() async {
+        transport.scriptPuts([.failure(.invalidRequest(.hostMismatch))])
         let log = await run(canary())
         #expect(log.statuses == Array(repeating: .passed, count: 6) + [.failed] + Array(repeating: .skipped, count: 4))
-        #expect(log.steps[6].detail.contains("HTTP 401"))
-        #expect(sdk.writeCalls.isEmpty, "a PUT the server refused stored nothing")
-        #expect(!log.text.contains(sentinel))
+        #expect(sdk.writeCalls.isEmpty)
+    }
+
+    @Test func aFailedInfoIsAFailureAndNamesTheFallbackRoute() async {
+        transport.scriptInfo(ProbeResponse(errorCode: .serverCertificateUntrusted))
+        transport.scriptPresence([.absent, .matching, .absent])
+        let log = await run(canary())
+        #expect(log.statuses[3] == .failed, "not green: uploads would fall back")
+        #expect(log.steps[3].detail.contains("untrusted certificate"))
+        #expect(log.steps[3].detail.contains("route used: legacy"))
+        #expect(transport.putCalls.first?.route == .legacy, "the run goes on with the route it named")
+    }
+
+    @Test func theStepsShowRealStatuses() async {
+        transport.scriptPresence([.absent, .matching, .absent])
+        let log = await run(canary())
+        #expect(log.steps[3].detail.contains("HTTP 200"))
+        #expect(log.steps[5].detail.contains("HTTP 404"))
+        #expect(log.steps[6].detail.contains("HTTP 201 Created"))
+        #expect(log.steps[7].detail.contains("HTTP 200, ETag matches"))
     }
 
     @Test func aPutLostInTransitIsStillCleanedUp() async {
