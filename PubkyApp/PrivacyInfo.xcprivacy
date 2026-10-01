@@ -11,9 +11,11 @@
 	<!-- What leaves the device, and where it goes:
 	     - the user's public key: `viewer_id` on Nexus reads, and the identity every homeserver write is filed under;
 	     - what the user writes (posts, replies, tags, follows, mutes, settings.json): PUT to their homeserver;
+	     - the photos the user attaches to a post or reply, re-encoded without their metadata (no location, no
+	       camera details): PUT to their homeserver;
 	     - search terms: Nexus search routes, sent without the user's key;
 	     - the address of a link shown in a post: the pubky.app link-preview proxy, sent without the user's key.
-	     Nothing else is sent: no device identifiers, no location, no contacts, no photos, no diagnostics. -->
+	     Nothing else is sent: no device identifiers, no location, no contacts, no diagnostics. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
 		<dict>
@@ -31,6 +33,18 @@
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeOtherUserContent</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypePhotosorVideos</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
