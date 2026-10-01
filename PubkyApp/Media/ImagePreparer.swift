@@ -29,8 +29,8 @@ enum ImagePreparationError: Error, Equatable, Sendable {
 }
 
 /// The web's upload sanitization (`stripImageMetadata.ts`), with ImageIO instead of a canvas (lean upload plan §1.1, §2):
-/// - JPEG, HEIC/HEIF and still WebP are re-encoded as JPEG (a still WebP with alpha as PNG: ImageIO cannot write WebP);
-///   PNG stays PNG. Longest edge 2048 → 1536 → 1280 → 1024 → 768, never upscaled; for JPEG, quality 0.82 → 0.72 →
+/// - JPEG, HEIC/HEIF and still WebP are re-encoded as JPEG; a HEIC/HEIF or still WebP with alpha as PNG, so its
+///   transparency does not turn black (ImageIO cannot write WebP). PNG stays PNG. Longest edge 2048 → 1536 → 1280 → 1024 → 768, never upscaled; for JPEG, quality 0.82 → 0.72 →
 ///   0.62 → 0.52 at each edge. The first result of at most 5 MiB wins.
 /// - Orientation is baked into the pixels. No source property is written (no EXIF, GPS, TIFF, IPTC or XMP).
 /// - Each edge is decoded once and redrawn into an 8-bit sRGB context, as a canvas draws (web `sanitizeRasterImage`);
@@ -107,7 +107,7 @@ struct ImagePreparer: Sendable {
         let width = (properties[kCGImagePropertyPixelWidth] as? NSNumber)?.intValue ?? 0
         let height = (properties[kCGImagePropertyPixelHeight] as? NSNumber)?.intValue ?? 0
         let hasAlpha = (properties[kCGImagePropertyHasAlpha] as? NSNumber)?.boolValue ?? false
-        let output: OutputType = type == .png || (type == .webP && hasAlpha) ? .png : .jpeg
+        let output: OutputType = type == .png || ((type == .webP || type == .heic) && hasAlpha) ? .png : .jpeg
         let longestEdge = max(width, height)
         guard longestEdge > 0 else { throw .unreadable }
 
