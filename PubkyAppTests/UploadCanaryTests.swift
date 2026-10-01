@@ -94,6 +94,15 @@ struct UploadCanaryTests {
         #expect(transport.putCalls.first?.route == .legacy, "the run goes on with the route it named")
     }
 
+    @Test func aPutAnsweredWithoutCreatedIsAWarning() async {
+        transport.scriptPresence([.absent, .matching, .absent])
+        transport.scriptPuts([.success(.accepted(status: 200))])
+        let log = await run(canary())
+        #expect(log.statuses[6] == .warning, "a non-201 stands out")
+        #expect(log.steps[6].detail.contains("HTTP 200"))
+        #expect(log.statuses.filter { $0 == .passed }.count == 10)
+    }
+
     @Test func theStepsShowRealStatuses() async {
         transport.scriptPresence([.absent, .matching, .absent])
         let log = await run(canary())

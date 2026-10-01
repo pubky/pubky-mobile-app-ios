@@ -38,7 +38,8 @@ struct UploadCanary: Sendable {
 
     struct Step: Identifiable, Equatable, Sendable {
         enum Status: String, Equatable, Sendable {
-            case running, passed, failed, skipped
+            /// `warning`: it worked, but not as a healthy run shows (a PUT answered 200/204 instead of 201).
+            case running, passed, warning, failed, skipped
         }
 
         let id: Int
@@ -61,8 +62,10 @@ struct UploadCanary: Sendable {
         var value: Value?
         var passed: Bool
         var detail: String
+        var warning = false
 
         static func pass(_ value: Value, _ detail: String) -> Outcome { Outcome(value: value, passed: true, detail: detail) }
+        static func warn(_ value: Value, _ detail: String) -> Outcome { Outcome(value: value, passed: true, detail: detail, warning: true) }
         static func fail(_ detail: String, value: Value? = nil) -> Outcome { Outcome(value: value, passed: false, detail: detail) }
     }
 
@@ -203,13 +206,12 @@ struct UploadCanary: Sendable {
             let outcome = try await transport.put(upload, cookie: cookie, at: storage, ifNoneMatch: storage.supportsConditionalWrites, progress: nil)
             let seconds = Self.seconds(ContinuousClock.now - started)
             let rate = seconds > 0 ? String(format: ", %.0f KB/s", Double(upload.byteCount) / 1024 / seconds) : ""
-            let answer: String
+            let route = "via \(storage.route) to \(Self.origin(storage.endpoint)), \(upload.byteCount) bytes\(rate)"
             switch outcome {
-            case .created: answer = "HTTP 201 Created"
-            case .accepted(let status): answer = "HTTP \(status) (stored; 201 was expected for a new blob)"
-            case .alreadyPresent: answer = "HTTP 412 (already present)"
+            case .created: return .pass(true, "HTTP 201 Created \(route)")
+            case .accepted(let status): return .warn(true, "HTTP \(status): stored, but 201 was expected for a new blob, \(route)")
+            case .alreadyPresent: return .pass(true, "HTTP 412 (already present) \(route)")
             }
-            return .pass(true, "\(answer) via \(storage.route) to \(Self.origin(storage.endpoint)), \(upload.byteCount) bytes\(rate)")
         } catch {
             switch error {
             case .invalidRequest:
@@ -250,7 +252,7 @@ struct UploadCanary: Sendable {
         await report(Step(id: id, title: title, status: .running, detail: "", duration: nil))
         let started = ContinuousClock.now
         let outcome = await body()
-        await report(Step(id: id, title: title, status: outcome.passed ? .passed : .failed, detail: outcome.detail, duration: ContinuousClock.now - started))
+        await report(Step(id: id, title: title, status: outcome.passed ? (outcome.warning ? .warning : .passed) : .failed, detail: outcome.detail, duration: ContinuousClock.now - started))
         return outcome.value
     }
 
@@ -500,6 +502,7 @@ private struct UploadCanaryStepRow: View {
         switch step.status {
         case .running: return "circle.dotted"
         case .passed: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.triangle.fill"
         case .failed: return "xmark.octagon.fill"
         case .skipped: return "minus.circle"
         }
@@ -509,6 +512,7 @@ private struct UploadCanaryStepRow: View {
         switch step.status {
         case .running: return .secondary
         case .passed: return .green
+        case .warning: return .orange
         case .failed: return .red
         case .skipped: return .secondary
         }
