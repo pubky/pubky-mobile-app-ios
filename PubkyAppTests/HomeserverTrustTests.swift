@@ -28,6 +28,28 @@ private func challenge(_ method: String, host: String = "homeserver.pubky.app") 
     return URLAuthenticationChallenge(protectionSpace: space, proposedCredential: nil, previousFailureCount: 0, failureResponse: nil, error: nil, sender: InertChallengeSender())
 }
 
+/// A server-trust protection space carrying a given trust; the real class only gets one from the loading system.
+private final class ServerTrustSpace: URLProtectionSpace, @unchecked Sendable {
+    private let trust: SecTrust
+
+    init(host: String, trust: SecTrust) {
+        self.trust = trust
+        super.init(host: host, port: 443, protocol: NSURLProtectionSpaceHTTPS, realm: nil, authenticationMethod: NSURLAuthenticationMethodServerTrust)
+    }
+
+    required init?(coder: NSCoder) {
+        return nil
+    }
+
+    override var serverTrust: SecTrust? { trust }
+}
+
+/// A server-trust challenge for homeserver.pubky.app with a fresh copy of the production chain.
+private func productionChallenge() throws -> URLAuthenticationChallenge {
+    let space = ServerTrustSpace(host: "homeserver.pubky.app", trust: try productionTrust())
+    return URLAuthenticationChallenge(protectionSpace: space, proposedCredential: nil, previousFailureCount: 0, failureResponse: nil, error: nil, sender: InertChallengeSender())
+}
+
 private final class InertChallengeSender: NSObject, URLAuthenticationChallengeSender {
     func use(_ credential: URLCredential, for challenge: URLAuthenticationChallenge) {}
     func continueWithoutCredential(for challenge: URLAuthenticationChallenge) {}
@@ -49,6 +71,34 @@ struct HomeserverTrustTests {
         let policy = TransportSecurityPolicy.anchoredForTesting(["homeserver.pubky.app": [unrelated]])
         let decision = HomeserverTrust(policy: policy).decide(authenticationMethod: serverTrust, host: "homeserver.pubky.app", serverTrust: try productionTrust())
         #expect(decision == .reject, "anchors only: the system roots do not rescue it")
+    }
+
+    @Test func anAnchoredChainIsAnsweredWithATrustCredential() throws {
+        let answer = HomeserverTrust(policy: .production).disposition(for: try productionChallenge())
+        #expect(answer.disposition == .useCredential)
+        #expect(answer.credential != nil)
+        #expect(!answer.rejected)
+    }
+
+    /// §8.1: a rejected chain cancels the challenge, and the task delegate records it, so the `-999` that follows is
+    /// reported as an untrusted certificate, never as a cancellation.
+    @Test func aRejectedChainCancelsTheChallengeAndIsRecorded() async throws {
+        let policy = TransportSecurityPolicy.anchoredForTesting(["homeserver.pubky.app": [try TestFixtures.data("unrelated-root", "der")]])
+        let answer = HomeserverTrust(policy: policy).disposition(for: try productionChallenge())
+        #expect(answer.disposition == .cancelAuthenticationChallenge)
+        #expect(answer.credential == nil)
+        #expect(answer.rejected)
+
+        let session = URLSession(configuration: .ephemeral)
+        let task = session.dataTask(with: try #require(URL(string: "https://homeserver.pubky.app/info")))
+        let delegate = UploadTaskDelegate(trust: HomeserverTrust(policy: policy), limits: .put)
+        let fromTask = await delegate.urlSession(session, task: task, didReceive: try productionChallenge())
+        #expect(fromTask.0 == .cancelAuthenticationChallenge)
+        delegate.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))
+        let outcome = await delegate.outcome()
+        #expect(outcome.trustRejected)
+        #expect(throws: BlobTransportError.transport(.serverCertificateUntrusted)) { try URLSessionBlobTransport.status(of: outcome) }
+        session.invalidateAndCancel()
     }
 
     @Test func noParsableAnchorFailsClosed() throws {
