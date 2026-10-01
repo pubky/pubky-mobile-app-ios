@@ -243,6 +243,12 @@ struct EditProfileView: View {
 
     /// The circle and "Choose file" both open the picker (web `handleChooseFileClick`).
     private func chooseAvatar() {
+        #if DEBUG
+        if DebugFixture.picksSampleAvatar {
+            Task { await DebugFixture.pickSampleAvatar(model) }
+            return
+        }
+        #endif
         showsPhotoPicker = true
     }
 
