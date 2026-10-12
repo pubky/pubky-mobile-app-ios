@@ -1,5 +1,5 @@
-/// Features that are built but not shipped yet. Compile-time constants: on in Debug builds, off in Release until the
-/// release stage of the upload plan turns them on. No runtime toggles.
+/// Features gated at compile time. Photo attachments and profile editing have shipped: on in Debug and in Release.
+/// No runtime toggles.
 enum FeatureFlags {
     #if DEBUG
     /// Images on posts and replies (upload plan stages 2a, 2b, 4).
@@ -7,7 +7,7 @@ enum FeatureFlags {
     /// Edit profile, with the avatar (stage 3): the screen, its three entry points and the avatar UI-test hooks.
     static let profileEditing = true
     #else
-    static let postAttachments = false
-    static let profileEditing = false
+    static let postAttachments = true
+    static let profileEditing = true
     #endif
 }
