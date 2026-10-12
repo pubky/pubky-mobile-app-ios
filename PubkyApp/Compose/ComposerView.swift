@@ -227,6 +227,8 @@ private struct ComposerPostButton: View {
             model.startPublish()
         } label: {
             Text(model.isRepost ? "Repost" : "Post")
+                // The toolbar proposes the width of "Post": the longer label would truncate to "Rep…".
+                .fixedSize()
                 .opacity(model.isPublishing ? 0 : 1)
                 .overlay {
                     if model.isPublishing { ProgressView().tint(Color.basePrimaryForeground) }
