@@ -68,6 +68,7 @@
 		3E8C6671D67829A747EA7526 /* AppDependencies.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3AE805E289AC322098016390 /* AppDependencies.swift */; };
 		3FA8CBFCDED3DDF01FC809DC /* CardOpenButton.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44BFF46C05B188E47F602C47 /* CardOpenButton.swift */; };
 		41091EA2DD26A4296BCD352D /* DiscoverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 473865AC31C7D00859EC1391 /* DiscoverTests.swift */; };
+		411BDB1AF916F25D24BFC888 /* CropViewController in Frameworks */ = {isa = PBXBuildFile; productRef = 69E383DE50EE7BFE111EB81E /* CropViewController */; };
 		428575911F1E032266F003B8 /* ImagePreparerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33D771926903A6D0A4E3B60F /* ImagePreparerTests.swift */; };
 		43E997247405DFC3A269BD72 /* XCallbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C289ED0F117E5D18C5E069 /* XCallbackTests.swift */; };
 		4483A9DB8A7C8F8DCCD8A220 /* CardSemanticsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E9F054802CEB32DE6B58FBB1 /* CardSemanticsUITests.swift */; };
@@ -93,6 +94,7 @@
 		54FFD5584083D8C30287AE44 /* NexusEndpoints.swift in Sources */ = {isa = PBXBuildFile; fileRef = 07126EC814EF73AB31D6ED62 /* NexusEndpoints.swift */; };
 		557F21C5AEF2707BB2EDF84B /* PostTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9EABECAD0DA2AFED2850C44 /* PostTextView.swift */; };
 		55F0451CD352C9D6A47E2728 /* RelativeTime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A40AFC768A7E8F337700931F /* RelativeTime.swift */; };
+		57ADFECE0F6C7DD5F040AC11 /* EditProfileUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 581792550DDA9A57CE7892A0 /* EditProfileUITests.swift */; };
 		58CC479285170ACB9F46C34C /* ImagePreparer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9966521576F6FA2934ECA53F /* ImagePreparer.swift */; };
 		59CCDFC6BF7691759F76ACF7 /* localhost-identity.p12 in Resources */ = {isa = PBXBuildFile; fileRef = 8086608300E7E3DB23F6933E /* localhost-identity.p12 */; };
 		5A0F487B2432E29E6AA4AAB9 /* PostMenuTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D6F21D7F4E8D98EA3389F98 /* PostMenuTests.swift */; };
@@ -142,6 +144,7 @@
 		900BE8FACBA1692B4D9416B6 /* TestPosts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 689C170F7072D22F69C7F66D /* TestPosts.swift */; };
 		90F703F8786A1F300B0C6F84 /* PublishNoticeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D367CB6E53FE756BEDA3A3AD /* PublishNoticeTests.swift */; };
 		91F8A7F28CC781A72D0D1103 /* TagColor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F3EE08B77860B05BADE0915D /* TagColor.swift */; };
+		9258E39DF6A931700DB5D904 /* EditProfileView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D34CC368846A3B88938B1FA /* EditProfileView.swift */; };
 		932315A1CC6C2F4B7688E0DB /* ProfileFormRules.swift in Sources */ = {isa = PBXBuildFile; fileRef = 087E939148CE93D18924D8BC /* ProfileFormRules.swift */; };
 		96C634986BA48F2F4CFB400B /* MentionQueryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 590730C1CEC144A80321AA7B /* MentionQueryTests.swift */; };
 		97C1A2932669246E10E844FA /* OwnProfileLocalPostsUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C6F9999DF9AF96B1540F650A /* OwnProfileLocalPostsUITests.swift */; };
@@ -198,6 +201,7 @@
 		CA38C9CAE9A1009E42FC0273 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99E4AF4FE2B83EF35053AEFD /* RootView.swift */; };
 		CBB3FE22D14B9FEAD909F960 /* MediaScratch.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5716E4363D621538E5F9222 /* MediaScratch.swift */; };
 		CCAB25E87B2DF814958D9C07 /* LocalProfileModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9BA98CB6F4B0C48CDE969EC9 /* LocalProfileModelTests.swift */; };
+		CD380610C97548A9A68627A6 /* AddLinkDraftTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 50BDFDA0536D6F33F57A84BC /* AddLinkDraftTests.swift */; };
 		CE07CE0D48AA46A1519CDF85 /* ExternalLinks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6EBE2E922C61604F8EDB3FDE /* ExternalLinks.swift */; };
 		CE6DE17153B616DA124AE9A3 /* LinkPreviewService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17B3D9D57DCD51047EE06BDB /* LinkPreviewService.swift */; };
 		CF0D0E0310ECD731BA9D5F47 /* root-yr.der in Resources */ = {isa = PBXBuildFile; fileRef = E2AB90BFF7078181BA699147 /* root-yr.der */; };
@@ -364,8 +368,10 @@
 		4F90820E6D9EB6A3025DC843 /* ProfileService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileService.swift; sourceTree = "<group>"; };
 		4FB30CA2F5151AA34A45EADA /* Router.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Router.swift; sourceTree = "<group>"; };
 		4FEE84F31FB8A1FDA59FD65B /* Session.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Session.swift; sourceTree = "<group>"; };
+		50BDFDA0536D6F33F57A84BC /* AddLinkDraftTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddLinkDraftTests.swift; sourceTree = "<group>"; };
 		566ADEAE6D6FBBF1C3605693 /* MainView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainView.swift; sourceTree = "<group>"; };
 		57E196F10B17B64E46032245 /* OFL.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = OFL.txt; sourceTree = "<group>"; };
+		581792550DDA9A57CE7892A0 /* EditProfileUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditProfileUITests.swift; sourceTree = "<group>"; };
 		590730C1CEC144A80321AA7B /* MentionQueryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MentionQueryTests.swift; sourceTree = "<group>"; };
 		5C0E6E5CDDDBC58383FC6AE0 /* NotificationsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationsView.swift; sourceTree = "<group>"; };
 		5EA58D34D990216CD7B574CB /* ComposerParentPreview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerParentPreview.swift; sourceTree = "<group>"; };
@@ -385,6 +391,7 @@
 		68BFAABCBC7C3ADB02E2CED2 /* LivePubkySDKClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LivePubkySDKClient.swift; sourceTree = "<group>"; };
 		6B8F3E301158B85B8567DDD3 /* HTTPClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HTTPClient.swift; sourceTree = "<group>"; };
 		6CC4FC03464A79BAD20C1BBB /* KeychainSessionStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeychainSessionStore.swift; sourceTree = "<group>"; };
+		6D34CC368846A3B88938B1FA /* EditProfileView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditProfileView.swift; sourceTree = "<group>"; };
 		6D66512A9F84028B14124796 /* MarkdownBlockIdentityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarkdownBlockIdentityTests.swift; sourceTree = "<group>"; };
 		6EBE2E922C61604F8EDB3FDE /* ExternalLinks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExternalLinks.swift; sourceTree = "<group>"; };
 		6ED8C44D6EAD27117F9FE829 /* NexusDuplicateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NexusDuplicateTests.swift; sourceTree = "<group>"; };
@@ -536,6 +543,7 @@
 			files = (
 				66B048811EFF68F379729B05 /* PubkyCoreKit in Frameworks */,
 				46CCCB85824334AB1B4635CF /* PubkyAppSpecsKit in Frameworks */,
+				411BDB1AF916F25D24BFC888 /* CropViewController in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -692,6 +700,7 @@
 				FF36AE913241503E84529347 /* ComposeWithPhotoUITests.swift */,
 				B05DC95221E46D64EDEDEF71 /* DrawerAccessibilityUITests.swift */,
 				0DB3B29385E3B4E7EF34FA22 /* DynamicTypeUITests.swift */,
+				581792550DDA9A57CE7892A0 /* EditProfileUITests.swift */,
 				1D3B74FC1638927D6DE0284C /* FeedScrolling.swift */,
 				A8104C8C9A2DE3E1E83F8F9C /* HomeFeedTabsUITests.swift */,
 				98F6C4581F1D8DE3EC1CDA51 /* LinkPreviewUITests.swift */,
@@ -847,6 +856,7 @@
 			children = (
 				E78B82F39FD181CFA6CC3C1D /* AvatarCrop.swift */,
 				4A7DDAA4B0DDE722CB41A26B /* EditProfileModel.swift */,
+				6D34CC368846A3B88938B1FA /* EditProfileView.swift */,
 				6B8F3E301158B85B8567DDD3 /* HTTPClient.swift */,
 				782E65C7D756959F234A483E /* LocalProfileModel.swift */,
 				087E939148CE93D18924D8BC /* ProfileFormRules.swift */,
@@ -915,6 +925,7 @@
 			children = (
 				124865E91920E853D27774CA /* Fixtures */,
 				4F4F75805A92E1A9EFF503E6 /* AccountScopeTests.swift */,
+				50BDFDA0536D6F33F57A84BC /* AddLinkDraftTests.swift */,
 				040C81CC174F5C4808BF91A3 /* AppSessionModelTests.swift */,
 				63E1764A198BCDF55D44AA0D /* ArticleTests.swift */,
 				41BD856664579C5C176FEAC0 /* AvatarCropTests.swift */,
@@ -1103,6 +1114,7 @@
 			packageProductDependencies = (
 				31F416433F6DD7A22BBB7578 /* PubkyCoreKit */,
 				60CF547A1F1303B23F16EF02 /* PubkyAppSpecsKit */,
+				69E383DE50EE7BFE111EB81E /* CropViewController */,
 			);
 			productName = PubkyApp;
 			productReference = 7588EDAE16BDBDED731039B5 /* Pubky.app */;
@@ -1142,6 +1154,7 @@
 			mainGroup = 0EC465AF4B880FD4B1D45735;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
+				47678BA4F22A1B1142D37438 /* XCRemoteSwiftPackageReference "TOCropViewController" */,
 				6F0B964022EA2F492490B28F /* XCLocalSwiftPackageReference "Packages/PubkyAppSpecsKit" */,
 				94483F9F457FE332769D3E1D /* XCLocalSwiftPackageReference "Packages/PubkyCoreKit" */,
 			);
@@ -1242,6 +1255,7 @@
 				3C8A5168998724BA2B3E15E4 /* DiscoverModels.swift in Sources */,
 				C8532A9CB28DD3CE8D78CBA0 /* DiscoveryDrawerView.swift in Sources */,
 				A8DE9ED0535400FF3474F185 /* EditProfileModel.swift in Sources */,
+				9258E39DF6A931700DB5D904 /* EditProfileView.swift in Sources */,
 				CE07CE0D48AA46A1519CDF85 /* ExternalLinks.swift in Sources */,
 				88F990C8E364076359F20AE3 /* Fakes.swift in Sources */,
 				B519884378B8722525C2A74A /* FeatureFlags.swift in Sources */,
@@ -1353,6 +1367,7 @@
 				80551703879478D4DBFE7C79 /* ComposeWithPhotoUITests.swift in Sources */,
 				9BB75F322037746FFA380D9B /* DrawerAccessibilityUITests.swift in Sources */,
 				99E95BAB1D56A999B59400D1 /* DynamicTypeUITests.swift in Sources */,
+				57ADFECE0F6C7DD5F040AC11 /* EditProfileUITests.swift in Sources */,
 				D93836DEF01A6B021BD970C1 /* FeedScrolling.swift in Sources */,
 				00604B00869107B34865B24D /* HomeFeedTabsUITests.swift in Sources */,
 				C782A3C64E8C6B2C542E57F1 /* LinkPreviewUITests.swift in Sources */,
@@ -1370,6 +1385,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				0B48062987EB497324815C43 /* AccountScopeTests.swift in Sources */,
+				CD380610C97548A9A68627A6 /* AddLinkDraftTests.swift in Sources */,
 				79097E6B534A1DAB64EBE2F8 /* AppSessionModelTests.swift in Sources */,
 				A420E84C7C5B0F28CA66D113 /* ArticleTests.swift in Sources */,
 				77E27EEABD0381CEC17F51B4 /* AvatarCropTests.swift in Sources */,
@@ -1797,6 +1813,17 @@
 		};
 /* End XCLocalSwiftPackageReference section */
 
+/* Begin XCRemoteSwiftPackageReference section */
+		47678BA4F22A1B1142D37438 /* XCRemoteSwiftPackageReference "TOCropViewController" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/TimOliver/TOCropViewController";
+			requirement = {
+				kind = exactVersion;
+				version = 3.2.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
 /* Begin XCSwiftPackageProductDependency section */
 		31F416433F6DD7A22BBB7578 /* PubkyCoreKit */ = {
 			isa = XCSwiftPackageProductDependency;
@@ -1805,6 +1832,11 @@
 		60CF547A1F1303B23F16EF02 /* PubkyAppSpecsKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = PubkyAppSpecsKit;
+		};
+		69E383DE50EE7BFE111EB81E /* CropViewController */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 47678BA4F22A1B1142D37438 /* XCRemoteSwiftPackageReference "TOCropViewController" */;
+			productName = CropViewController;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

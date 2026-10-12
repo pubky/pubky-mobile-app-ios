@@ -1,0 +1,15 @@
+{
+  "originHash" : "9c09cf2241fc79a38a460995533adc43aea9e3e3911cc12c79b197c3ecc20ac1",
+  "pins" : [
+    {
+      "identity" : "tocropviewcontroller",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/TimOliver/TOCropViewController",
+      "state" : {
+        "revision" : "9782ecf30b5d16dfc95c89c939180adf457a2e82",
+        "version" : "3.2.0"
+      }
+    }
+  ],
+  "version" : 3
+}
