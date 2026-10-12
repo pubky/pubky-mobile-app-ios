@@ -36,6 +36,8 @@ struct EditProfileView: View {
             }
             .padding(.horizontal, Spacing.s4)
             .padding(.vertical, Spacing.s6)
+            // Cancel and Save end the form: keep them clear of the floating bottom bar when scrolled to the end.
+            .padding(.bottom, BottomBar.height)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Color.baseBackground)
