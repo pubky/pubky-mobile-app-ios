@@ -163,11 +163,12 @@ struct CachedAsyncImage<Content: View>: View {
         return .empty
     }
 
+    /// Always records the outcome, also when the picture was already in memory or the task was cancelled: `phase` reads
+    /// the loader's memory, which SwiftUI does not observe, so this is what redraws a view whose first draw found nothing
+    /// (another avatar of the same picture can fill the memory in between). `phase` ignores an outcome for an old request.
     private func load() async {
         let request = request
-        guard loader.cachedImage(for: request) == nil else { return }
         let image = await loader.image(for: request)
-        guard !Task.isCancelled else { return }
         finished = (request, image.map { .success(Image(uiImage: $0)) } ?? .failure(ImageLoadError()))
     }
 }
