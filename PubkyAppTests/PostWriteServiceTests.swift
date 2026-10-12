@@ -333,3 +333,60 @@ struct PostTagWritingTests {
         #expect(tag["uri"] as? String != reply.parentURI)
     }
 }
+
+/// Reposts and quotes (web `commitCreate` with `originalPostId`): the original goes in the embed, the text is optional,
+/// and a plain repost's tags go on the original (web `resolveTagTargetCompositeIdForPostCreate`).
+struct RepostPreparationTests {
+    private let original = RepostTarget(author: parentAuthor, id: parentID, kind: "short")
+    private var originalURI: String { SocialWriteService.postURI(author: parentAuthor, id: parentID) }
+
+    @Test func aPlainRepostNeedsNoTextAndEmbedsTheOriginal() throws {
+        let post = try makeService().prepare(content: "  ", replyingTo: nil, reposting: original, explicitTags: [])
+        #expect(post.content == "")
+        #expect(post.kind == .short)
+        #expect(post.repostedURI == originalURI)
+        #expect(post.isPlainRepost)
+        #expect(post.parentURI == nil)
+
+        let json = try fields(post.json)
+        let embed = try #require(json["embed"] as? [String: Any])
+        #expect(embed["uri"] as? String == originalURI)
+        #expect(embed["kind"] as? String == "short")
+    }
+
+    @Test func aQuoteKeepsItsText() throws {
+        let post = try makeService().prepare(content: " So true ", replyingTo: nil, reposting: original, explicitTags: [])
+        #expect(post.content == "So true")
+        #expect(post.repostedURI == originalURI)
+        #expect(!post.isPlainRepost)
+        #expect(post.tagTargetURI == post.url)
+        let embed = try #require(try fields(post.json)["embed"] as? [String: Any])
+        #expect(embed["uri"] as? String == originalURI)
+    }
+
+    @Test func aPostThatIsNotARepostHasNoEmbed() throws {
+        let post = try makeService().prepare(content: "Hello", replyingTo: nil, explicitTags: [])
+        #expect(post.repostedURI == nil && !post.isPlainRepost)
+        let json = try fields(post.json)
+        #expect(json["embed"] == nil || json["embed"] is NSNull)
+    }
+
+    @Test func aPlainRepostsTagsGoOnTheOriginal() async throws {
+        let sdk = FakePubkySDKClient()
+        let service = makeService(sdk: sdk)
+        let post = try service.prepare(content: "", replyingTo: nil, reposting: original, explicitTags: ["art"])
+        let outcome = try await service.publishAndTag(post)
+        #expect(outcome.written == ["art"])
+        let tag = try fields(try #require(sdk.writeCalls.last).content)
+        #expect(tag["uri"] as? String == originalURI)
+    }
+
+    @Test func aQuotesTagsGoOnTheQuote() async throws {
+        let sdk = FakePubkySDKClient()
+        let service = makeService(sdk: sdk)
+        let post = try service.prepare(content: "Look #here", replyingTo: nil, reposting: original, explicitTags: [])
+        _ = try await service.publishAndTag(post)
+        let tag = try fields(try #require(sdk.writeCalls.last).content)
+        #expect(tag["uri"] as? String == post.url)
+    }
+}

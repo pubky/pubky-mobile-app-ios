@@ -1,9 +1,10 @@
 import SwiftUI
 
-/// The short confirmation after a post or reply was published, with the way to look at it: "Post published" /
-/// "Reply published", or, when some tags did not land, the post's tag failure (the post itself is out).
+/// The short confirmation after a post, reply or repost was published, with the way to look at it: "Post published" /
+/// "Reply published" / "Reposted" (the web's toast), or, when some tags did not land, the post's tag failure (the post
+/// itself is out).
 struct PublishNotice: Identifiable, Equatable {
-    enum Kind: Equatable { case post, reply }
+    enum Kind: Equatable { case post, reply, repost }
 
     /// Distinguishes one notice from the next so the auto-dismiss timer restarts for each.
     let id = UUID()
@@ -14,7 +15,11 @@ struct PublishNotice: Identifiable, Equatable {
 
     var message: String {
         if someTagsFailed { return "Posted, but some tags couldn't be added." }
-        return kind == .post ? "Post published" : "Reply published"
+        switch kind {
+        case .post: return "Post published"
+        case .reply: return "Reply published"
+        case .repost: return "Reposted"
+        }
     }
 
     /// The notice for a publish from `context`, viewed from `viewer`'s own homeserver.
@@ -24,7 +29,7 @@ struct PublishNotice: Identifiable, Equatable {
             kind = .reply
             target = .post(author: parent.details.author, id: parent.details.id)
         } else {
-            kind = .post
+            kind = context.isRepost ? .repost : .post
             target = .post(author: published.post.details.author, id: published.post.details.id)
         }
     }

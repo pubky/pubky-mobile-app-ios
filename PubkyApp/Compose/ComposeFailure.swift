@@ -34,7 +34,7 @@ enum ComposeFailure: Error, Equatable, Sendable {
     static let unsupportedTypeMessage = "Unsupported file type. Supported: gif, jpeg, png, webp."
 
     /// Static copy, never the SDK's or the server's own text.
-    func message(isReply: Bool) -> String {
+    func message(isReply: Bool, isRepost: Bool = false) -> String {
         if httpStatus == 507 { return Self.storageLimitMessage }
         if isSessionExpired { return Self.sessionExpiredMessage }
         if case .media(.preparation(let error)) = self {
@@ -47,6 +47,7 @@ enum ComposeFailure: Error, Equatable, Sendable {
             }
         }
         // Web `usePost.tsx` fallbacks.
+        if isRepost { return "Could not repost. Try again." }
         return isReply ? "Could not post reply. Try again." : "Could not create post. Try again."
     }
 

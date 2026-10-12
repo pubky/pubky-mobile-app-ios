@@ -501,6 +501,36 @@ struct ComposerPublishTests {
         #expect(rig.localPosts.displayedReplyCount(for: parent) == 3)
     }
 
+    @Test func aRepostPublishesWithoutTextAndShowsTheOriginal() async throws {
+        let original = try parentPost()
+        let rig = Rig(context: .repost(of: original))
+        #expect(rig.model.isRepost && rig.model.original == original)
+        #expect(rig.model.canPublish, "the text of a repost is optional")
+        #expect(!rig.model.hasContent, "nothing typed: Cancel closes at once")
+        await rig.model.publish()
+
+        let call = try #require(rig.postCalls.first)
+        let json = try #require(JSONSerialization.jsonObject(with: Data(call.content.utf8)) as? [String: Any])
+        let embed = try #require(json["embed"] as? [String: Any])
+        #expect(embed["uri"] as? String == "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)")
+        #expect(json["content"] as? String == "")
+
+        let published = try #require(rig.model.published)
+        #expect(published.post.post.relationships.reposted == "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)")
+        #expect(published.post.original?.post.details.id == parentID, "the local card shows the original")
+        #expect(published.post.isPlainRepost)
+        #expect(rig.localPosts.rootPosts(for: .default, excluding: []).map(\.id) == [published.post.id], "shown in the feed at once")
+    }
+
+    @Test func aQuoteKeepsItsText() async throws {
+        let rig = Rig(context: .repost(of: try parentPost()))
+        rig.type("So true")
+        await rig.model.publish()
+        let published = try #require(rig.model.published)
+        #expect(published.post.details.content == "So true")
+        #expect(published.post.original != nil && !published.post.isPlainRepost)
+    }
+
     @Test func cancellingBeforeTheTextPUTSendsNothingAndKeepsThePost() async throws {
         let rig = Rig()
         rig.type("Not yet")
@@ -1088,6 +1118,14 @@ struct ComposerCopyTests {
         #expect(rig.model.errorMessage == "Could not post reply. Try again.")
     }
 
+    @Test @MainActor func aRepostFailureIsWordedForARepost() async throws {
+        let rig = Rig(context: .repost(of: try parentPost()))
+        rig.sdk.setWriteFailure("Request failed: 503")
+        await rig.model.publish()
+        #expect(rig.model.errorMessage == "Could not repost. Try again.")
+        #expect(rig.model.canPublish, "Repost retries")
+    }
+
     @Test func rawSDKTextNeverReachesTheCopy() {
         for error in [SocialWriteError.invalid("secret detail"), .homeserver("Request failed: 500 at https://x")] {
             for isReply in [false, true] {
@@ -1105,5 +1143,7 @@ struct ComposerCopyTests {
         #expect(ComposeContext.reply(to: parent) == ComposeContext.reply(to: other), "same target, same presentation")
         #expect(ComposeContext.reply(to: parent) != ComposeContext.post)
         #expect(Set([ComposeContext.post, .reply(to: parent), .reply(to: other)]).count == 2)
+        #expect(ComposeContext.repost(of: parent).id == "repost:\(parent.id)")
+        #expect(ComposeContext.repost(of: parent) != ComposeContext.reply(to: parent), "a repost is not a reply")
     }
 }

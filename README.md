@@ -28,6 +28,9 @@ through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky
   autocomplete that writes `pubky<id>` like the web, up to five tags plus the hashtags in the text, and the post
   kind (short, link, video) inferred like the web. The homeserver has to accept the post before it shows up; a
   failure keeps the text and Post retries the same object.
+- Repost and quote: the repost pill on any post opens the same composer with the post shown under an optional
+  comment, like the web's repost dialog. Without text it is a plain repost (tags then go on the original), with text
+  a quote. A plain repost's pill reposts its original.
 - Your new post or reply appears at once in the feed, on your profile and in its thread while Nexus catches up,
   with a "Post published" banner that opens it.
 - The "More" menu of a post: copy its link, copy its text (not for articles and collections, whose content is
@@ -46,7 +49,7 @@ Deleted posts that Nexus keeps show the placeholder on cards, in the detail and 
 buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
 menu on them stay separate controls.
 
-**Not yet**: reposts and quotes, editing posts, deleting collections and the files of a deleted post, attachments
+**Not yet**: editing posts, deleting collections and the files of a deleted post, attachments
 and media upload, articles, drafts that survive an app kill, bookmarks, editing the profile, creating feeds and
 collections, push notifications.
 

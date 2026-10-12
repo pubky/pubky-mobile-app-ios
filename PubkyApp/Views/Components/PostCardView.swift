@@ -155,9 +155,18 @@ struct PostCardView: View {
         PostActionPill(icon: .iconMessageCircle, count: replyCount, accessibilityLabel: "\(replyCount) replies", hint: "Reply to this post", identifier: AccessibilityID.replyPill) {
             compose(.reply(to: post))
         }
-        PostActionPill(icon: .iconRepeat, count: post.post.counts.reposts, accessibilityLabel: "\(post.post.counts.reposts) reposts")
+        PostActionPill(icon: .iconRepeat, count: post.post.counts.reposts, accessibilityLabel: "\(post.post.counts.reposts) reposts", hint: "Repost this post", identifier: AccessibilityID.repostPill) {
+            compose(.repost(of: repostTarget))
+        }
         PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
         PostMenuButton(post: post, endpoints: endpoints)
+    }
+
+    /// What the repost pill reposts: the original of a plain repost (the web flattens one into the post it shows),
+    /// else this post.
+    private var repostTarget: TimelinePost {
+        if post.isPlainRepost, let original = post.original { return original.asTimelinePost }
+        return post
     }
 
     private var replyCount: Int {

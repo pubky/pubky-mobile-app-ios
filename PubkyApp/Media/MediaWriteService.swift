@@ -98,6 +98,7 @@ struct MediaWriteService: Sendable {
     func publish(
         content: String,
         replyingTo parent: (author: String, id: String)?,
+        reposting original: RepostTarget? = nil,
         explicitTags: [String],
         attachments: [MediaAttachment],
         onPrepared: @Sendable (Int, PreparedImage) async -> Void = { _, _ in }
@@ -133,7 +134,7 @@ struct MediaWriteService: Sendable {
 
         let post: PreparedPost
         do {
-            post = try posts.prepare(content: content, replyingTo: parent, explicitTags: explicitTags, attachments: minted.map(\.postAttachment))
+            post = try posts.prepare(content: content, replyingTo: parent, reposting: original, explicitTags: explicitTags, attachments: minted.map(\.postAttachment))
         } catch {
             throw .failed(.write(error))
         }

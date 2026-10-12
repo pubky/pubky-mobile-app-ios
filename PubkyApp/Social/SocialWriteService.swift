@@ -68,9 +68,9 @@ struct SocialWriteService: Sendable {
     /// A post or reply object from `pubky-app-specs`: trims the content, mints a new timestamp id and
     /// validates. Nothing is written; `put(url:json:)` sends it, and may send it again. `attachments` are file
     /// URIs (`pubky://…/files/{id}`) in the order added; `nil` or empty writes none.
-    func postObject(content: String, kind: String, parent: String?, attachments: [String]? = nil) throws(SocialWriteError) -> SpecsObject {
+    func postObject(content: String, kind: String, parent: String?, embed: SpecsPostEmbed? = nil, attachments: [String]? = nil) throws(SocialWriteError) -> SpecsObject {
         do {
-            return try createPost(author: pubky, content: content, kind: kind, parent: parent, attachments: attachments?.isEmpty == true ? nil : attachments)
+            return try createPost(author: pubky, content: content, kind: kind, parent: parent, embed: embed, attachments: attachments?.isEmpty == true ? nil : attachments)
         } catch {
             throw .invalid(String(describing: error))
         }

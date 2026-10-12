@@ -174,6 +174,8 @@ final class ComposerModel {
 
     var isReply: Bool { context.isReply }
     var parent: TimelinePost? { context.parent }
+    var isRepost: Bool { context.isRepost }
+    var original: TimelinePost? { context.original }
 
     /// Characters left under the limit, negative once over it. Counted like specs: trimmed Unicode scalars.
     var remaining: Int { ComposeRules.postMaxLength - characterCount }
@@ -183,8 +185,9 @@ final class ComposerModel {
     var isPublishing: Bool { phase == .publishing }
     /// The text and tags can change: not while publishing, and not after it succeeded.
     var isEditable: Bool { phase != .publishing && phase != .published }
-    /// Post is enabled: something to say or show, within the limit, no photo still loading, and no publish under way.
-    var canPublish: Bool { isEditable && (characterCount > 0 || !attachments.isEmpty) && !isOverLimit && !isLoadingAttachments }
+    /// Post is enabled: something to say or show (a repost needs neither: web `usePostInput`), within the limit, no
+    /// photo still loading, and no publish under way.
+    var canPublish: Bool { isEditable && (characterCount > 0 || !attachments.isEmpty || isRepost) && !isOverLimit && !isLoadingAttachments }
     /// There is something to lose: the sheet asks before discarding and swipe-to-dismiss is off.
     var hasContent: Bool { characterCount > 0 || !explicitTags.isEmpty || !tagDraft.isEmpty || !attachments.isEmpty }
 
@@ -203,7 +206,7 @@ final class ComposerModel {
     /// Static copy for the last failure, never the SDK's own message: the one table, `ComposeFailure`'s (the web's).
     var errorMessage: String? {
         guard case .failed(let failure) = phase else { return nil }
-        return failure.message(isReply: isReply)
+        return failure.message(isReply: isReply, isRepost: isRepost)
     }
 
     /// The composer's one inline line: the publish failure, else what was not added.
@@ -228,10 +231,11 @@ final class ComposerModel {
     /// when the limit is the reason.
     var postAccessibilityLabel: String {
         switch phase {
-        case .publishing: return "Posting"
-        case .published: return "Posted"
+        case .publishing: return isRepost ? "Reposting" : "Posting"
+        case .published: return isRepost ? "Reposted" : "Posted"
         case .editing, .failed:
-            return isOverLimit ? "Post, \(-remaining) characters over the limit" : "Post"
+            let action = isRepost ? "Repost" : "Post"
+            return isOverLimit ? "\(action), \(-remaining) characters over the limit" : action
         }
     }
 
@@ -489,7 +493,7 @@ final class ComposerModel {
             post = prepared
         } else {
             do {
-                post = try writes.prepare(content: text, replyingTo: parentReference, explicitTags: explicitTags)
+                post = try writes.prepare(content: text, replyingTo: parentReference, reposting: repostTarget, explicitTags: explicitTags)
             } catch {
                 phase = .failed(.write(error))
                 return
@@ -521,7 +525,7 @@ final class ComposerModel {
             } else {
                 let ids = attachments.map(\.id)
                 let files = attachments.compactMap(\.file)
-                result = try await media.publish(content: text, replyingTo: parentReference, explicitTags: explicitTags, attachments: files) { index, image in
+                result = try await media.publish(content: text, replyingTo: parentReference, reposting: repostTarget, explicitTags: explicitTags, attachments: files) { index, image in
                     await self.didPrepare(ids[index], image)
                 }
             }
@@ -546,7 +550,7 @@ final class ComposerModel {
 
     /// The post landed: it is recorded locally (with its photos' files, which are local display's from now on).
     private func finish(_ post: PreparedPost, tags: TagWriteOutcome, uploads: [UploadedAttachment]) async {
-        let local = await localPosts.record(post, writtenTags: tags.written, author: author, parentReplyCount: parent?.post.counts.replies, attachments: uploads)
+        let local = await localPosts.record(post, writtenTags: tags.written, author: author, parentReplyCount: parent?.post.counts.replies, attachments: uploads, original: original.map { EmbeddedPost($0) })
         dropPrepared()
         published = Published(post: local, tags: tags)
         phase = .published
@@ -565,6 +569,10 @@ final class ComposerModel {
 
     private var parentReference: (author: String, id: String)? {
         parent.map { (author: $0.details.author, id: $0.details.id) }
+    }
+
+    private var repostTarget: RepostTarget? {
+        original.map { RepostTarget(author: $0.details.author, id: $0.details.id, kind: $0.details.kind) }
     }
 
     // MARK: Internals
