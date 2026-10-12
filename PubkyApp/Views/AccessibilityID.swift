@@ -88,6 +88,7 @@ enum AccessibilityID {
     // Composing.
     static let composeButton = "home.compose"
     static let replyPill = "post.reply"
+    static let repostPill = "post.repost"
     static let replyBar = "postDetail.replyBar"
     static let composerScreen = "screen.composer"
     static let composerText = "composer.text"

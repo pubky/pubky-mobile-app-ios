@@ -1,4 +1,5 @@
 import Foundation
+import PubkyAppSpecsKit
 
 /// A post or reply built by `pubky-app-specs` and ready to PUT: everything needed to send it (again) and to
 /// show it locally before Nexus has it. Plain fields, so it can be kept across retries and compared.
@@ -24,9 +25,28 @@ struct PreparedPost: Equatable, Sendable {
     let authorPubky: String
     /// File URIs (`pubky://…/files/{id}`) in the order added; empty for a text-only post.
     var attachments: [String] = []
+    /// `pubky://…/posts/{id}` of the post reposted (the embed); nil when this is not a repost.
+    var repostedURI: String? = nil
 
     /// `author:id`, the id Nexus and the caches use.
     var compositeID: String { "\(authorPubky):\(id)" }
+
+    /// A repost with no text and no attachments of its own (web `isSimpleRepost`): its tags go on the reposted post.
+    var isPlainRepost: Bool { repostedURI != nil && content.isEmpty && attachments.isEmpty }
+
+    /// Where the tags are written (web `resolveTagTargetCompositeIdForPostCreate`): the reposted post for a plain
+    /// repost, else this post.
+    var tagTargetURI: String {
+        if isPlainRepost, let repostedURI { return repostedURI }
+        return SocialWriteService.postURI(author: authorPubky, id: id)
+    }
+}
+
+/// The post a repost points at: who wrote it, its id and its kind (specs stores the kind in the embed).
+struct RepostTarget: Equatable, Sendable {
+    let author: String
+    let id: String
+    let kind: String
 }
 
 /// A file record a post points at: its URI, and the MIME type it describes (for the post's kind).
@@ -49,12 +69,14 @@ struct PostWriteService: Sendable {
     let service: SocialWriteService
 
     /// Builds the object; nothing is written. `.invalid` when the trimmed text is empty (and there are no
-    /// attachments) or over `ComposeRules.postMaxLength`, when an explicit tag is not a valid label (or there are more
-    /// than `maxTags`), or when specs rejects the object (more than 10 attachments, say). `attachments` go into the
-    /// post in the order given, and decide its kind when the text has no link (web `inferContentKind`).
-    func prepare(content: String, replyingTo parent: (author: String, id: String)?, explicitTags: [String], attachments: [PostAttachment] = []) throws(SocialWriteError) -> PreparedPost {
+    /// attachments and it is not a repost) or over `ComposeRules.postMaxLength`, when an explicit tag is not a valid
+    /// label (or there are more than `maxTags`), or when specs rejects the object (more than 10 attachments, say).
+    /// `attachments` go into the post in the order given, and decide its kind when the text has no link (web
+    /// `inferContentKind`). `original` makes it a repost (web `commitCreate` with `originalPostId`), which may have no
+    /// text at all.
+    func prepare(content: String, replyingTo parent: (author: String, id: String)?, reposting original: RepostTarget? = nil, explicitTags: [String], attachments: [PostAttachment] = []) throws(SocialWriteError) -> PreparedPost {
         let count = ComposeRules.characterCount(content)
-        guard count > 0 || !attachments.isEmpty else { throw .invalid("empty content") }
+        guard count > 0 || !attachments.isEmpty || original != nil else { throw .invalid("empty content") }
         guard count <= ComposeRules.postMaxLength else { throw .invalid("content over \(ComposeRules.postMaxLength) characters") }
 
         var explicit: [String] = []
@@ -67,7 +89,9 @@ struct PostWriteService: Sendable {
 
         let kind = ComposeRules.inferKind(content, attachmentContentTypes: attachments.map(\.contentType))
         let parentURI = parent.map { SocialWriteService.postURI(author: $0.author, id: $0.id) }
-        let object = try service.postObject(content: content, kind: kind.rawValue, parent: parentURI, attachments: attachments.map(\.uri))
+        let repostedURI = original.map { SocialWriteService.postURI(author: $0.author, id: $0.id) }
+        let embed = original.map { SpecsPostEmbed(uri: SocialWriteService.postURI(author: $0.author, id: $0.id), kind: $0.kind) }
+        let object = try service.postObject(content: content, kind: kind.rawValue, parent: parentURI, embed: embed, attachments: attachments.map(\.uri))
         let stored = Self.stringField("content", in: object.json) ?? content.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return PreparedPost(
@@ -81,7 +105,8 @@ struct PostWriteService: Sendable {
             parentCompositeID: parent.map { "\($0.author):\($0.id)" },
             tagLabels: ComposeRules.mergeTagLabels(explicit: explicit, extracted: ComposeRules.hashtagLabels(in: stored), max: ComposeRules.maxTags),
             authorPubky: service.pubky,
-            attachments: attachments.map(\.uri)
+            attachments: attachments.map(\.uri),
+            repostedURI: repostedURI
         )
     }
 
@@ -91,11 +116,11 @@ struct PostWriteService: Sendable {
         try await service.put(url: post.url, json: post.json)
     }
 
-    /// One tag per label on the post, in order, one PUT each. Failures are collected, never thrown; call
-    /// after `publish` succeeded (a tag on a post that does not exist is an orphan). Once the task is cancelled no
-    /// further tag is sent; those labels count as failed.
+    /// One tag per label on the post (on the reposted post for a plain repost), in order, one PUT each. Failures are
+    /// collected, never thrown; call after `publish` succeeded (a tag on a post that does not exist is an orphan). Once
+    /// the task is cancelled no further tag is sent; those labels count as failed.
     func writeTags(for post: PreparedPost) async -> TagWriteOutcome {
-        let target = SocialWriteService.postURI(author: post.authorPubky, id: post.id)
+        let target = post.tagTargetURI
         var outcome = TagWriteOutcome()
         for label in post.tagLabels {
             guard !Task.isCancelled else {

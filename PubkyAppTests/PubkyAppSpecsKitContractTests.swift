@@ -29,11 +29,11 @@ struct PubkyAppSpecsKitContractTests {
     }
 
     @Test func createPostMintsTimestampIdAndRejectsBadKind() throws {
-        let post = try createPost(author: author, content: "  hello world  ", kind: "short", parent: nil, attachments: nil)
+        let post = try createPost(author: author, content: "  hello world  ", kind: "short", parent: nil, embed: nil, attachments: nil)
         #expect(post.id.count == 13)
         #expect(post.path == "/pub/pubky.app/posts/\(post.id)")
         #expect(post.json.contains("\"content\":\"hello world\""))
-        #expect(throws: SpecsError.self) { try createPost(author: author, content: "x", kind: "nope", parent: nil, attachments: nil) }
+        #expect(throws: SpecsError.self) { try createPost(author: author, content: "x", kind: "nope", parent: nil, embed: nil, attachments: nil) }
     }
 
     @Test func validationErrorsSurfaceAsSwiftErrors() {

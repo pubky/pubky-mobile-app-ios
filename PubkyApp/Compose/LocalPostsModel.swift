@@ -74,11 +74,12 @@ final class LocalPostsModel {
     /// the first suspension, so views update at once. `author` is the viewer's details (cached user, else
     /// built from the session profile); nil renders as an unknown author. For a reply, `parentReplyCount` is
     /// the parent's `counts.replies` as the composer showed it (see `displayedReplyCount`). `attachments` are the
-    /// files the post points at, in its order: from now on this model owns their local files.
+    /// files the post points at, in its order: from now on this model owns their local files. For a repost, `original`
+    /// is the reposted post, shown nested in it.
     @discardableResult
-    func record(_ post: PreparedPost, writtenTags: [String], author: NexusUserDetails?, parentReplyCount: Int? = nil, attachments: [UploadedAttachment] = []) async -> TimelinePost {
+    func record(_ post: PreparedPost, writtenTags: [String], author: NexusUserDetails?, parentReplyCount: Int? = nil, attachments: [UploadedAttachment] = [], original: EmbeddedPost? = nil) async -> TimelinePost {
         let recordedAt = now()
-        let timelinePost = Self.synthesize(post, writtenTags: writtenTags, author: author, indexedAt: recordedAt, attachments: attachments)
+        let timelinePost = Self.synthesize(post, writtenTags: writtenTags, author: author, indexedAt: recordedAt, attachments: attachments, original: original)
         entries.removeAll { $0.compositeID == timelinePost.id || isExpired($0, at: recordedAt) }
         entries.append(Entry(post: timelinePost, parentCompositeID: post.parentCompositeID, parentReplyCount: parentReplyCount, recordedAt: recordedAt))
         dropExpiredFiles(at: recordedAt)
@@ -260,7 +261,7 @@ final class LocalPostsModel {
     /// What Nexus will report once it indexes the post: details as specs stored them, no engagement, the
     /// viewer's own tags (each `relationship: true`, tagger the viewer), the parent link of a reply, and its files
     /// as Nexus describes them (CDN paths `{owner}/{id}/main|feed|small`; views show the local file meanwhile).
-    static func synthesize(_ post: PreparedPost, writtenTags: [String], author: NexusUserDetails?, indexedAt: Date, attachments: [UploadedAttachment] = []) -> TimelinePost {
+    static func synthesize(_ post: PreparedPost, writtenTags: [String], author: NexusUserDetails?, indexedAt: Date, attachments: [UploadedAttachment] = [], original: EmbeddedPost? = nil) -> TimelinePost {
         let milliseconds = NexusTimestamp(indexedAt.timeIntervalSince1970 * 1000)
         let details = NexusPostDetails(
             id: post.id,
@@ -288,15 +289,16 @@ final class LocalPostsModel {
                 urls: NexusFileURLs(main: "\(path)/main", feed: isImage ? "\(path)/feed" : nil, small: isImage ? "\(path)/small" : nil)
             )
         }
-        let tags = writtenTags.map { NexusTag(label: $0, taggers: [post.authorPubky], taggersCount: 1, relationship: true) }
+        // A plain repost's tags went on the reposted post, not on the repost.
+        let tags = post.isPlainRepost ? [] : writtenTags.map { NexusTag(label: $0, taggers: [post.authorPubky], taggersCount: 1, relationship: true) }
         let nexus = NexusPost(
             details: details,
             counts: NexusPostCounts(tags: tags.count, uniqueTags: tags.count, replies: 0, reposts: 0),
             tags: tags,
-            relationships: NexusPostRelationships(replied: post.parentURI, reposted: nil, mentioned: []),
+            relationships: NexusPostRelationships(replied: post.parentURI, reposted: post.repostedURI, mentioned: []),
             bookmark: nil
         )
-        return TimelinePost(post: nexus, author: author, attachments: files)
+        return TimelinePost(post: nexus, author: author, attachments: files, original: original)
     }
 
     /// The cached views that would not show the post: the parent's post (reply count) and replies, and the

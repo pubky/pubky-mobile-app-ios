@@ -1,10 +1,12 @@
 import SwiftUI
 
-/// What a composer is for: a new root post, or a reply to a post. Entry points never present the sheet
-/// themselves; they hand a context to `\.compose` and `MainView` presents it.
+/// What a composer is for: a new root post, a reply to a post, or a repost of one (web `DialogRepost`: with
+/// text it is a quote). Entry points never present the sheet themselves; they hand a context to `\.compose` and
+/// `MainView` presents it.
 enum ComposeContext: Identifiable, Hashable {
     case post
     case reply(to: TimelinePost)
+    case repost(of: TimelinePost)
 
     /// Stable for one target, so `.sheet(item:)` keeps its identity while a presentation lives and a new
     /// one (after dismissal) gets a fresh composer.
@@ -12,6 +14,7 @@ enum ComposeContext: Identifiable, Hashable {
         switch self {
         case .post: return "post"
         case .reply(let parent): return "reply:\(parent.id)"
+        case .repost(let original): return "repost:\(original.id)"
         }
     }
 
@@ -23,7 +26,15 @@ enum ComposeContext: Identifiable, Hashable {
 
     var isReply: Bool { parent != nil }
 
-    /// A reply is identified by its target: the snapshot's counts and text are not part of what makes two
+    /// The post being reposted.
+    var original: TimelinePost? {
+        if case .repost(let original) = self { return original }
+        return nil
+    }
+
+    var isRepost: Bool { original != nil }
+
+    /// A reply or repost is identified by its target: the snapshot's counts and text are not part of what makes two
     /// contexts the same presentation.
     static func == (lhs: ComposeContext, rhs: ComposeContext) -> Bool { lhs.id == rhs.id }
 

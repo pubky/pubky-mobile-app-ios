@@ -15,7 +15,7 @@ use pubky_app_specs::{
     tag_uri_builder, user_uri_builder,
     traits::{HasIdPath, HasPath, HashId, TimestampId, Validatable},
     ParsedUri, PubkyAppBlob, PubkyAppFile, PubkyAppFollow, PubkyAppMute, PubkyAppPost,
-    PubkyAppPostKind, PubkyAppTag, PubkyAppUser, PubkyAppUserLink, PubkyId, VALIDATION_LIMITS,
+    PubkyAppPostEmbed, PubkyAppPostKind, PubkyAppTag, PubkyAppUser, PubkyAppUserLink, PubkyId, VALIDATION_LIMITS,
 };
 use std::str::FromStr;
 
@@ -130,18 +130,35 @@ pub fn create_tag(author: String, uri: String, label: String) -> Result<SpecsObj
     })
 }
 
+/// The post a repost points at (web `PubkyAppPostEmbed`): its `pubky://…/posts/<id>` URI and its kind.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SpecsPostEmbed {
+    pub uri: String,
+    pub kind: String,
+}
+
+fn post_kind(kind: &str) -> Result<PubkyAppPostKind, SpecsError> {
+    PubkyAppPostKind::from_str(kind).map_err(|e| SpecsError::Validation { message: e.to_string() })
+}
+
 /// `/pub/pubky.app/posts/<timestamp id>`; `kind` is one of short|long|image|video|link|file|collection.
+/// `embed` makes it a repost; with an embed the content may be empty.
 #[uniffi::export]
 pub fn create_post(
     author: String,
     content: String,
     kind: String,
     parent: Option<String>,
+    embed: Option<SpecsPostEmbed>,
     attachments: Option<Vec<String>>,
 ) -> Result<SpecsObject, SpecsError> {
     PubkyId::try_from(author.as_str())?;
-    let kind = PubkyAppPostKind::from_str(&kind).map_err(|e| SpecsError::Validation { message: e.to_string() })?;
-    let post = PubkyAppPost::new(content, kind, parent, None, attachments);
+    let kind = post_kind(&kind)?;
+    let embed = match embed {
+        Some(embed) => Some(PubkyAppPostEmbed { kind: post_kind(&embed.kind)?, uri: embed.uri }),
+        None => None,
+    };
+    let post = PubkyAppPost::new(content, kind, parent, embed, attachments);
     let id = post.create_id();
     post.validate(Some(&id))?;
     Ok(SpecsObject {
@@ -343,6 +360,26 @@ mod media_tests {
         assert_eq!(json["image"], image);
         assert_eq!(json["links"][0]["url"], "https://pubky.app/", "already in the form specs sanitizes to");
         assert!(create_user("not-a-pubky".into(), "Alice".into(), None, None, None, None).is_err());
+    }
+
+    #[test]
+    fn create_post_with_an_embed_is_a_repost() {
+        let original = post_uri(AUTHOR.into(), "0034A0X7NJ52G".into());
+        let embed = || Some(SpecsPostEmbed { uri: original.clone(), kind: "short".into() });
+        let plain = create_post(AUTHOR.into(), "".into(), "short".into(), None, embed(), None).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&plain.json).unwrap();
+        assert_eq!(json["content"], "");
+        assert_eq!(json["embed"]["uri"], original);
+        assert_eq!(json["embed"]["kind"], "short");
+
+        let quote = create_post(AUTHOR.into(), " so true ".into(), "short".into(), None, embed(), None).unwrap();
+        let json: serde_json::Value = serde_json::from_str(&quote.json).unwrap();
+        assert_eq!(json["content"], "so true");
+        assert_eq!(json["embed"]["uri"], original);
+
+        assert!(create_post(AUTHOR.into(), "".into(), "short".into(), None, None, None).is_err(), "no content, no embed");
+        let unknown = Some(SpecsPostEmbed { uri: original.clone(), kind: "nope".into() });
+        assert!(create_post(AUTHOR.into(), "".into(), "short".into(), None, unknown, None).is_err());
     }
 
     #[test]

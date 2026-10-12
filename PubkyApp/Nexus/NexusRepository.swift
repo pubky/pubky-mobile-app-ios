@@ -29,6 +29,13 @@ struct EmbeddedPost: Equatable, Sendable, Codable {
     var asTimelinePost: TimelinePost { TimelinePost(post: post, author: author, attachments: attachments) }
 }
 
+extension EmbeddedPost {
+    /// The post as nested in a repost of it: its own original is dropped, so previews never recurse.
+    init(_ post: TimelinePost) {
+        self.init(post: post.post, author: post.author, attachments: post.attachments)
+    }
+}
+
 /// Who-to-follow and hot tags for the discovery drawer.
 struct DiscoveryPage: Equatable, Sendable, Codable {
     var suggestions: [NexusUserDetails]

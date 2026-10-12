@@ -35,6 +35,14 @@ struct PublishNoticeTests {
         #expect(!notice.isVisible(onTopOf: .post(author: parentAuthor, id: "0035Q4D3H1SF9")), "another post's thread")
     }
 
+    @Test func aRepostSaysRepostedAndViewOpensTheRepost() throws {
+        let context = ComposeContext.repost(of: try timelinePost(id: parentID, author: parentAuthor))
+        let notice = PublishNotice(published: try published(id: "0035Q4D3H1SF1"), context: context)
+        #expect(notice.message == "Reposted")
+        #expect(notice.target == .post(author: viewer, id: "0035Q4D3H1SF1"))
+        #expect(!notice.isVisible(onTopOf: .post(author: parentAuthor, id: parentID)), "the original's thread does not show the repost")
+    }
+
     @Test func failedTagsChangeTheMessageForBothKinds() throws {
         let result = try published(id: "0035Q4D3H1SF1", tagsFailed: ["pubky"])
         #expect(result.someTagsFailed)

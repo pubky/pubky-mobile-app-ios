@@ -82,7 +82,7 @@ struct ComposerView: View {
                             text: $model.text,
                             selection: $model.selection,
                             isFocused: $model.isFocused,
-                            placeholder: model.isReply ? "Post your reply" : "What's on your mind?",
+                            placeholder: placeholder,
                             isEditable: model.isEditable,
                             accessibilityIdentifier: AccessibilityID.composerText
                         )
@@ -91,6 +91,13 @@ struct ComposerView: View {
                     }
                     if !model.attachments.isEmpty {
                         ComposerAttachmentsRow(model: model)
+                            .padding(.top, Spacing.s4)
+                            .padding(.leading, avatarSize + Spacing.s3)
+                    }
+                    // Web `PostInput` shows the post being reposted under the text.
+                    if let original = model.original {
+                        RepostPreviewCard(original: EmbeddedPost(original), endpoints: endpoints)
+                            .allowsHitTesting(false)
                             .padding(.top, Spacing.s4)
                             .padding(.leading, avatarSize + Spacing.s3)
                     }
@@ -111,7 +118,7 @@ struct ComposerView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ComposerAccessoryBar(model: model, endpoints: endpoints, focusTagField: focusTagField) { showsPhotoPicker = true }
             }
-            .navigationTitle(model.isReply ? "Reply" : "New post")
+            .navigationTitle(model.isRepost ? "Repost" : model.isReply ? "Reply" : "New post")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(Color.baseBackground, for: .navigationBar)
             .toolbar { toolbar }
@@ -119,7 +126,7 @@ struct ComposerView: View {
         .presentationDetents([.large])
         .presentationBackground(Color.baseBackground)
         .interactiveDismissDisabled(model.hasContent || model.isPublishing)
-        .confirmationDialog(model.isReply ? "Discard reply?" : "Discard post?", isPresented: $showsDiscard, titleVisibility: .visible) {
+        .confirmationDialog(model.isRepost ? "Discard repost?" : model.isReply ? "Discard reply?" : "Discard post?", isPresented: $showsDiscard, titleVisibility: .visible) {
             Button("Discard", role: .destructive) { dismiss() }
                 .accessibilityIdentifier(AccessibilityID.composerDiscardButton)
             // No `.cancel` role: iOS 26 shows this dialog as a popover, which leaves out cancel-role buttons.
@@ -199,6 +206,12 @@ struct ComposerView: View {
         isTagFieldFocused = true
     }
 
+    /// Web `POST_INPUT_PLACEHOLDER`, but the reply's, which keeps iOS's own.
+    private var placeholder: String {
+        if model.isRepost { return "Optional comment" }
+        return model.isReply ? "Post your reply" : "What's on your mind?"
+    }
+
     private var authorAvatarURL: URL? {
         guard let author = model.author, author.image != nil else { return nil }
         return endpoints.avatarURL(pubky: author.id, indexedAt: author.indexedAt)
@@ -213,7 +226,7 @@ private struct ComposerPostButton: View {
         Button {
             model.startPublish()
         } label: {
-            Text("Post")
+            Text(model.isRepost ? "Repost" : "Post")
                 .opacity(model.isPublishing ? 0 : 1)
                 .overlay {
                     if model.isPublishing { ProgressView().tint(Color.basePrimaryForeground) }
