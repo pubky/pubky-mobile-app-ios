@@ -18,10 +18,13 @@ final class EditProfileUITests: XCTestCase {
         app.descendants(matching: .any)[id]
     }
 
-    /// The form is one scroll view: swipe until `element` can be tapped.
+    /// The form is one scroll view: swipe until `element` can be tapped. `isHittable` does not see the floating bottom
+    /// bar, so an element under its buttons also has to be swiped above them.
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        for _ in 0..<6 where !element.isHittable { app.swipeUp() }
-        XCTAssertTrue(element.isHittable, "\(element) can be tapped", file: file, line: line)
+        let barButton = self.element(app, "home.bottomBar").buttons.firstMatch
+        func tappable() -> Bool { element.isHittable && (!barButton.exists || element.frame.maxY <= barButton.frame.minY) }
+        for _ in 0..<6 where !tappable() { app.swipeUp() }
+        XCTAssertTrue(tappable(), "\(element) can be tapped: hittable \(element.isHittable), \(element.frame) vs bar \(barButton.frame)", file: file, line: line)
     }
 
     private func openOwnProfile(_ app: XCUIApplication) {
