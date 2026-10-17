@@ -357,6 +357,14 @@ struct ProfileHeaderView: View {
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
+    #if DEBUG
+    /// The UI tests' hook on the avatar, which makes it a VoiceOver element. Release keeps it hidden, beside the name
+    /// it would repeat.
+    private static let avatarAccessibilityID: String? = AccessibilityID.profileAvatar
+    #else
+    private static let avatarAccessibilityID: String? = nil
+    #endif
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
             AdaptiveStack(spacing: Spacing.s4) {
@@ -365,8 +373,9 @@ struct ProfileHeaderView: View {
                     name: user.details.name,
                     size: 64,
                     pubky: user.details.id,
-                    // The UI-test hook makes the avatar a VoiceOver element: not in Release until profile editing ships.
-                    accessibilityID: FeatureFlags.profileEditing ? AccessibilityID.profileAvatar : nil
+                    accessibilityID: Self.avatarAccessibilityID,
+                    // The web's `alt`: the person's name.
+                    accessibilityName: user.details.name.isEmpty ? "Unnamed" : user.details.name
                 )
                 VStack(alignment: .leading, spacing: Spacing.s1) {
                     Text(user.details.name.isEmpty ? "Unnamed" : user.details.name)

@@ -20,6 +20,14 @@ struct EditProfileView: View {
     /// What the picker hands over; cleared once passed to the model, so the next pick arrives even if it is the same.
     @State private var pickedPhoto: PhotosPickerItem?
 
+    #if DEBUG
+    /// The UI tests' hook on the avatar preview, which makes it a VoiceOver element. Release keeps it hidden under the
+    /// "Choose avatar image" button laid over it.
+    private static let avatarAccessibilityID: String? = AccessibilityID.editProfileAvatar
+    #else
+    private static let avatarAccessibilityID: String? = nil
+    #endif
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.s6) {
@@ -181,8 +189,8 @@ struct EditProfileView: View {
             FormSectionTitle(text: "Avatar")
             VStack(spacing: Spacing.s6) {
                 avatarPreview
-                    // The picture stays an element of its own (its identifier says what it shows); the tap target is
-                    // laid over it.
+                    // In the UI tests the picture is an element of its own (its identifier says what it shows); the tap
+                    // target is laid over it.
                     .overlay {
                         Button(action: chooseAvatar) {
                             Circle().fill(Color.clear).contentShape(Circle())
@@ -220,11 +228,11 @@ struct EditProfileView: View {
         let size: CGFloat = 192
         switch model.avatar {
         case .unchanged(let url?):
-            AvatarView(url: url, name: model.name, size: size, pubky: model.viewer, accessibilityID: AccessibilityID.editProfileAvatar)
+            AvatarView(url: url, name: model.name, size: size, pubky: model.viewer, accessibilityID: Self.avatarAccessibilityID)
         case .picked(let file):
-            AvatarView(url: file, name: model.name, size: size, accessibilityID: AccessibilityID.editProfileAvatar)
+            AvatarView(url: file, name: model.name, size: size, accessibilityID: Self.avatarAccessibilityID)
         case .unchanged(nil), .deleted:
-            AvatarView(url: nil, name: model.name, size: size, accessibilityID: AccessibilityID.editProfileAvatar)
+            AvatarView(url: nil, name: model.name, size: size, accessibilityID: Self.avatarAccessibilityID)
         }
     }
 
