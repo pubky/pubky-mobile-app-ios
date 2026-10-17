@@ -30,4 +30,12 @@ extension String {
         guard count > 12 else { return self }
         return "\(prefix(5))…\(suffix(4))"
     }
+
+    /// `pubkyh3trk…`: the key as the web copies it (`withPubkyPrefix`), so a pasted copy is a mention. A legacy `pk:`
+    /// key takes the current prefix; a key that has it already, or an empty one, is left as it is.
+    var prefixedPubky: String {
+        if isEmpty || hasPrefix("pubky") { return self }
+        if hasPrefix("pk:") { return "pubky\(dropFirst(3))" }
+        return "pubky\(self)"
+    }
 }

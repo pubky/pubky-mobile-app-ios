@@ -35,6 +35,18 @@ struct PostContentParserTests {
         #expect(result[0].0 == "@" + pubky.shortPubky)
     }
 
+    @Test func aCopiedKeyIsPrefixedAsTheWebCopiesIt() throws {
+        let pubky = SDKFixtures.pubky
+        #expect(pubky.prefixedPubky == "pubky" + pubky)
+        #expect(("pubky" + pubky).prefixedPubky == "pubky" + pubky, "already prefixed")
+        #expect(("pk:" + pubky).prefixedPubky == "pubky" + pubky, "the legacy prefix is replaced")
+        #expect("".prefixedPubky == "")
+        let pasted = links(in: "follow \(pubky.prefixedPubky)")
+        try #require(pasted.count == 1, "a pasted copy is a mention")
+        #expect(PostLink(url: pasted[0].1) == .profile(pubky: pubky))
+        #expect(links(in: "follow \(pubky)").isEmpty, "the bare key is not")
+    }
+
     @Test func markdownLinksAreNotHonouredButURLStaysVisible() {
         let result = links(in: "See [my site](https://example.com/path) today")
         #expect(result.count == 1)
