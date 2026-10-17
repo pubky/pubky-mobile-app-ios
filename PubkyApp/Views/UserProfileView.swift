@@ -401,7 +401,7 @@ struct ProfileHeaderView: View {
 
             AdaptiveStack(spacing: Spacing.s2) {
                 HeaderPill(icon: .iconKeyRound, title: copiedPubky ? "Copied" : user.details.id.shortPubky.uppercased()) {
-                    UIPasteboard.general.string = user.details.id
+                    UIPasteboard.general.string = user.details.id.prefixedPubky
                     copiedPubky = true
                     Task { try? await Task.sleep(for: .seconds(1.5)); copiedPubky = false }
                 }

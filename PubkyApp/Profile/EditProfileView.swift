@@ -289,7 +289,7 @@ private struct EditProfileHeader: View {
                 .foregroundStyle(Color.baseMutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
             HeaderPill(icon: .iconKeyRound, title: copiedPubky ? "Copied" : viewer.shortPubky.uppercased()) {
-                UIPasteboard.general.string = viewer
+                UIPasteboard.general.string = viewer.prefixedPubky
                 copiedPubky = true
                 Task { try? await Task.sleep(for: .seconds(1.5)); copiedPubky = false }
             }
