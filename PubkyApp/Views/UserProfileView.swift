@@ -166,6 +166,7 @@ private struct ProfileOverviewView: View {
     var editProfile: (() -> Void)?
 
     @Environment(\.openURL) private var openURL
+    @Environment(\.postLinkHandler) private var linkHandler
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
     @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
@@ -296,12 +297,16 @@ private struct ProfileOverviewView: View {
         }
     }
 
-    /// A web link goes through the app's `openURL` (the "Leave Pubky?" prompt when it is on), which lets nothing else
-    /// through. `mailto:` and `tel:` open straight away, as on the web (`shouldBypassLinkConfirmation`).
+    /// A pubky.app link to a profile or a post opens that screen in the app (`ExternalLinkPolicy.appScreen`); any other
+    /// pubky.app link, and `mailto:` and `tel:`, open straight away, as on the web (`bypassesConfirmation`). Every other
+    /// link goes through the app's `openURL` (the "Leave Pubky?" prompt when it is on), which lets nothing else through.
     private func open(_ url: URL) {
-        switch url.scheme?.lowercased() {
-        case "mailto", "tel": UIApplication.shared.open(url)
-        default: openURL(url)
+        if let screen = ExternalLinkPolicy.appScreen(for: url) {
+            linkHandler.open(screen)
+        } else if ExternalLinkPolicy.bypassesConfirmation(url) {
+            UIApplication.shared.open(url)
+        } else {
+            openURL(url)
         }
     }
 

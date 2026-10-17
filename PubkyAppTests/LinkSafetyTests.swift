@@ -156,6 +156,59 @@ struct ExternalLinkPolicyTests {
         #expect(ExternalLinkPolicy.decision(for: PostLink.post(author: pubky, id: "P1").url, showConfirm: true) == .route(.post(author: pubky, id: "P1")))
     }
 
+    @Test(arguments: [
+        ("mailto:someone@example.com", true),
+        ("tel:+15551234567", true),
+        ("https://pubky.app/profile/\(SDKFixtures.pubky)", true),
+        ("https://www.pubky.app/about", true),
+        ("http://PUBKY.app", true),
+        ("https://pubky.app:8443/x", true),
+        ("https://staging.pubky.app", false),
+        ("https://pubky.app.evil.example", false),
+        ("https://pubky.app@evil.example", false),
+        ("https://evilpubky.app", false),
+        ("https://example.com", false),
+        ("sms:+15551234567", false),
+        ("pubkyapp://profile/\(SDKFixtures.pubky)", false),
+    ])
+    func theProfilesLinksSkipTheConfirmationOnlyWhereTheWebDoes(_ destination: String, bypasses: Bool) throws {
+        let url = try #require(URL(string: destination))
+        #expect(ExternalLinkPolicy.bypassesConfirmation(url) == bypasses, "web shouldBypassLinkConfirmation on https://pubky.app")
+    }
+
+    @Test(arguments: [
+        ("https://pubky.app/profile/\(SDKFixtures.pubky)", PostLink.profile(pubky: SDKFixtures.pubky)),
+        ("https://www.pubky.app/profile/\(SDKFixtures.pubky)/", .profile(pubky: SDKFixtures.pubky)),
+        ("https://pubky.app/post/\(SDKFixtures.pubky)/0035Q4D3H1SF0", .post(author: SDKFixtures.pubky, id: "0035Q4D3H1SF0")),
+        ("http://PUBKY.app/post/\(SDKFixtures.pubky)/0035Q4D3H1SF0/", .post(author: SDKFixtures.pubky, id: "0035Q4D3H1SF0")),
+        ("https://pubky.app/profile/pubky\(SDKFixtures.pubky)", .profile(pubky: SDKFixtures.pubky)),
+        ("https://pubky.app/profile/pk:\(SDKFixtures.pubky)", .profile(pubky: SDKFixtures.pubky)),
+    ] as [(String, PostLink)])
+    func aPubkyAppProfileOrPostLinkOpensItsScreen(_ destination: String, screen: PostLink) throws {
+        let url = try #require(URL(string: destination))
+        #expect(ExternalLinkPolicy.appScreen(for: url) == screen)
+    }
+
+    @Test(arguments: [
+        "https://pubky.app/about",
+        "https://pubky.app/",
+        "https://pubky.app/profile/\(SDKFixtures.pubky)/posts",
+        "https://pubky.app/post/\(SDKFixtures.pubky)",
+        "https://pubky.app/profile/not-a-pubky",
+        "https://pubky.app/profile/\(SDKFixtures.pubky.dropLast())",
+        "https://pubky.app/post/\(SDKFixtures.pubky.uppercased())/0035Q4D3H1SF0",
+        "https://pubky.app/post/pubky\(SDKFixtures.pubky)/0035Q4D3H1SF0",
+        "https://pubky.app/profile/pubky\(SDKFixtures.pubky.dropLast())",
+        "https://staging.pubky.app/profile/\(SDKFixtures.pubky)",
+        "https://example.com/profile/\(SDKFixtures.pubky)",
+        "pubky://\(SDKFixtures.pubky)",
+        "mailto:someone@example.com",
+    ])
+    func anyOtherLinkHasNoScreen(_ destination: String) throws {
+        let url = try #require(URL(string: destination))
+        #expect(ExternalLinkPolicy.appScreen(for: url) == nil, "\(destination)")
+    }
+
     @Test func unknownAppRoutesAndHostlessWebURLsAreDiscarded() throws {
         #expect(ExternalLinkPolicy.decision(for: try #require(URL(string: "pubkyapp://unknown/x")), showConfirm: true) == .discard)
         #expect(ExternalLinkPolicy.decision(for: try #require(URL(string: "pubkyapp://profile")), showConfirm: true) == .discard)
