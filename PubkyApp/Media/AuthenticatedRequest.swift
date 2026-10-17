@@ -58,13 +58,12 @@ struct StorageRequestBuilder: Sendable {
 
     /// Authenticated PUT of the blob bytes on `storage.route`. The transport attaches the body (the file's bytes, as
     /// `httpBody`), so `Content-Length` is the file size and the request is never chunked.
-    func put(_ upload: BlobUpload, cookie: SessionCookie, at storage: ResolvedStorage, ifNoneMatch: Bool) throws(BlobTransportError) -> URLRequest {
+    func put(_ upload: BlobUpload, cookie: SessionCookie, at storage: ResolvedStorage) throws(BlobTransportError) -> URLRequest {
         guard cookie.owner == upload.owner else { throw .invalidRequest(.ownerMismatch) }
         var request = try blobRequest(method: "PUT", upload: upload, storage: storage)
         request.setValue(cookie.headerValue, forHTTPHeaderField: "Cookie")
         request.setValue(upload.contentType, forHTTPHeaderField: "Content-Type")
         request.setValue("*/*", forHTTPHeaderField: "Accept")
-        if ifNoneMatch { request.setValue("*", forHTTPHeaderField: "If-None-Match") }
         return request
     }
 

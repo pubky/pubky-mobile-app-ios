@@ -865,7 +865,6 @@ final class FakeBlobTransport: BlobTransport {
         let cookieOwner: String
         let route: StorageRoute
         let host: String
-        let ifNoneMatch: Bool
     }
 
     private struct State {
@@ -923,8 +922,8 @@ final class FakeBlobTransport: BlobTransport {
     }
 
     /// Scripted results in order, then `.created`.
-    func put(_ upload: BlobUpload, cookie: SessionCookie, at storage: ResolvedStorage, ifNoneMatch: Bool, progress: UploadProgress?) async throws(BlobTransportError) -> PutOutcome {
-        let call = PutCall(upload: upload, cookieOwner: cookie.owner, route: storage.route, host: storage.endpoint.host, ifNoneMatch: ifNoneMatch)
+    func put(_ upload: BlobUpload, cookie: SessionCookie, at storage: ResolvedStorage, progress: UploadProgress?) async throws(BlobTransportError) -> PutOutcome {
+        let call = PutCall(upload: upload, cookieOwner: cookie.owner, route: storage.route, host: storage.endpoint.host)
         // Recording, deciding to hold and parking happen under one lock, so a `release()` in between cannot miss it.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let (proceed, ready) = state.withLockUnchecked { state -> (Bool, [CheckedContinuation<Void, Never>]) in

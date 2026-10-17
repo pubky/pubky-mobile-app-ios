@@ -270,10 +270,9 @@ final class URLSessionBlobTransport: BlobTransport {
         _ upload: BlobUpload,
         cookie: SessionCookie,
         at storage: ResolvedStorage,
-        ifNoneMatch: Bool,
         progress: UploadProgress?
     ) async throws(BlobTransportError) -> PutOutcome {
-        var request = try builder.put(upload, cookie: cookie, at: storage, ifNoneMatch: ifNoneMatch)
+        var request = try builder.put(upload, cookie: cookie, at: storage)
         // The allow-rule once more, right before the cookie leaves.
         guard request.url?.host(percentEncoded: false)?.lowercased() == storage.endpoint.host else { throw .invalidRequest(.hostMismatch) }
         guard !Task.isCancelled else { throw .cancelled }
@@ -287,14 +286,12 @@ final class URLSessionBlobTransport: BlobTransport {
         switch status {
         case 201: return .created
         case 200...299: return .accepted(status: status)
-        case 412 where ifNoneMatch: return .alreadyPresent
         case 300...399: throw .redirect(status: status)
         default:
             throw .http(
                 status: status,
                 contentType: outcome.headers["content-type"],
-                bodyPrefix: Self.prefix(of: outcome.body),
-                retryAfter: RetryAfter.parse(outcome.headers["retry-after"], now: Date())
+                bodyPrefix: Self.prefix(of: outcome.body)
             )
         }
     }

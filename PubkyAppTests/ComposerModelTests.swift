@@ -1049,7 +1049,7 @@ struct ComposerPhotoPublishTests {
     @Test func anUploadFailureStartsOverToo() async throws {
         let rig = Rig()
         try await rig.attachPhoto()
-        rig.transport.scriptPuts([.failure(.http(status: 507, contentType: "text/plain", bodyPrefix: "", retryAfter: nil))])
+        rig.transport.scriptPuts([.failure(.http(status: 507, contentType: "text/plain", bodyPrefix: ""))])
         await rig.model.publish()
         #expect(rig.model.errorMessage == ComposeFailure.storageLimitMessage)
         #expect(rig.model.preparedPostID == nil)

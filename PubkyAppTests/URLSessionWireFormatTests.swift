@@ -22,27 +22,27 @@ struct URLSessionWireFormatTests {
         return URLSessionBlobTransport(session: .homeserverUploads(policy: policy), builder: StorageRequestBuilder(policy: policy))
     }
 
-    private func put(port: Int, route: StorageRoute, ifNoneMatch: Bool, bytes: Data) async throws -> Result<PutOutcome, BlobTransportError> {
+    private func put(port: Int, route: StorageRoute, bytes: Data) async throws -> Result<PutOutcome, BlobTransportError> {
         let file = try TestFixtures.temporaryFile(bytes)
         defer { try? FileManager.default.removeItem(at: file) }
         let upload = BlobUpload(owner: owner, blobID: "F9YN1FRPBR0WHXM88VKZAQ49ER", contentHash: "", fileURL: file, byteCount: Int64(bytes.count), contentType: "image/jpeg")
         let storage = ResolvedStorage.testing(endpoint: .testing(scheme: .http, host: "localhost", port: port), route: route)
         let cookie = try SessionCookie(sessionSecret: "\(owner):\(sentinel)", expectedOwner: owner)
         do {
-            return .success(try await transport(port: port).put(upload, cookie: cookie, at: storage, ifNoneMatch: ifNoneMatch, progress: nil))
+            return .success(try await transport(port: port).put(upload, cookie: cookie, at: storage, progress: nil))
         } catch {
             return .failure(error)
         }
     }
 
-    @Test(arguments: [(StorageRoute.pathAddressed, false), (.pathAddressed, true), (.legacy, false), (.legacy, true)])
-    func theHeaderSetIsExactlyOurs(route: StorageRoute, ifNoneMatch: Bool) async throws {
+    @Test(arguments: [StorageRoute.pathAddressed, .legacy])
+    func theHeaderSetIsExactlyOurs(route: StorageRoute) async throws {
         let listener = try RawHTTPListener { _ in created }
         let port = try await listener.start()
         defer { listener.stop() }
         let bytes = Data(repeating: 0xAB, count: 100_000)
 
-        #expect(try await put(port: port, route: route, ifNoneMatch: ifNoneMatch, bytes: bytes) == .success(.created))
+        #expect(try await put(port: port, route: route, bytes: bytes) == .success(.created))
         let capture = try #require(listener.captures.first)
         let headers = headerLines(of: capture.head)
         func values(_ name: String) -> [String] { headers.filter { $0.name.lowercased() == name }.map(\.value) }
@@ -53,7 +53,7 @@ struct URLSessionWireFormatTests {
         #expect(values("cookie") == ["\(owner)=\(sentinel)"], "exactly one Cookie, ours")
         #expect(capture.head.components(separatedBy: sentinel).count == 2, "the secret appears once, in the Cookie header")
         #expect(values("pubky-host") == (route == .legacy ? [owner] : []))
-        #expect(values("if-none-match") == (ifNoneMatch ? ["*"] : []))
+        #expect(values("if-none-match").isEmpty, "unconditional")
         #expect(values("content-length") == ["\(bytes.count)"])
         #expect(values("transfer-encoding").isEmpty, "never chunked")
         #expect(values("expect").isEmpty, "no 100-continue")
@@ -62,7 +62,7 @@ struct URLSessionWireFormatTests {
         #expect(values("host") == ["localhost:\(port)"])
         #expect(fingerprint(capture.body) == fingerprint(bytes))
 
-        let ours: Set<String> = ["cookie", "pubky-host", "if-none-match", "content-length", "content-type", "user-agent", "accept", "host"]
+        let ours: Set<String> = ["cookie", "pubky-host", "content-length", "content-type", "user-agent", "accept", "host"]
         // What URLSession adds on its own; the homeserver reads none of these. No `Upload-*` headers: the PUT is a data
         // task, so never a resumable upload (see `aResumableUploadHandOffIsRefused`).
         let added = headers.map { $0.name.lowercased() }.filter { !ours.contains($0) }
@@ -70,7 +70,7 @@ struct URLSessionWireFormatTests {
         #expect(added.count == Set(added).count, "none twice")
 
         print("""
-        --- Wire capture (\(route), If-None-Match: \(ifNoneMatch)), cookie redacted ---
+        --- Wire capture (\(route)), cookie redacted ---
         \(redacted(capture.head))
         --- Added by URLSession: \(added.sorted())
         """)
@@ -90,7 +90,7 @@ struct URLSessionWireFormatTests {
         let firstPort = try await first.start()
         defer { first.stop() }
 
-        #expect(try await put(port: firstPort, route: .pathAddressed, ifNoneMatch: false, bytes: Data(repeating: 2, count: 1000)) == .failure(.redirect(status: 104)))
+        #expect(try await put(port: firstPort, route: .pathAddressed, bytes: Data(repeating: 2, count: 1000)) == .failure(.redirect(status: 104)))
         try await Task.sleep(for: .milliseconds(500))
         #expect(second.connections == 0, "no HEAD, and so no cookie, went to the Location")
     }
@@ -108,7 +108,7 @@ struct URLSessionWireFormatTests {
         let cookie = try SessionCookie(sessionSecret: "\(owner):\(sentinel)", expectedOwner: owner)
         let reports = OSAllocatedUnfairLock<[(sent: Int64, expected: Int64)]>(initialState: [])
 
-        let outcome = try await transport(port: port).put(upload, cookie: cookie, at: storage, ifNoneMatch: false) { sent, expected in
+        let outcome = try await transport(port: port).put(upload, cookie: cookie, at: storage) { sent, expected in
             reports.withLock { $0.append((sent, expected)) }
         }
         #expect(outcome == .created)
@@ -128,7 +128,7 @@ struct URLSessionWireFormatTests {
         let firstPort = try await first.start()
         defer { first.stop() }
 
-        #expect(try await put(port: firstPort, route: .pathAddressed, ifNoneMatch: false, bytes: Data(repeating: 1, count: 1000)) == .failure(.redirect(status: 307)))
+        #expect(try await put(port: firstPort, route: .pathAddressed, bytes: Data(repeating: 1, count: 1000)) == .failure(.redirect(status: 307)))
         try await Task.sleep(for: .milliseconds(300))
         #expect(first.captures.count == 1)
         #expect(second.connections == 0, "the cookie and the body never reached the Location")

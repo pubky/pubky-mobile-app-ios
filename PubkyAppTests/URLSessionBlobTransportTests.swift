@@ -29,19 +29,19 @@ private struct Rig {
         return BlobUpload(owner: owner, blobID: blobID, contentHash: contentHash, fileURL: file, byteCount: Int64(bytes.count), contentType: "image/jpeg")
     }
 
-    func put(ifNoneMatch: Bool = false) async throws -> Result<PutOutcome, BlobTransportError> {
+    func put() async throws -> Result<PutOutcome, BlobTransportError> {
         let upload = try upload()
         defer { try? FileManager.default.removeItem(at: upload.fileURL) }
         do {
-            return .success(try await transport.put(upload, cookie: cookie, at: storage, ifNoneMatch: ifNoneMatch, progress: nil))
+            return .success(try await transport.put(upload, cookie: cookie, at: storage, progress: nil))
         } catch {
             return .failure(error)
         }
     }
 }
 
-private func http(_ status: Int, _ contentType: String?, _ body: String, retryAfter: Duration? = nil) -> Result<PutOutcome, BlobTransportError> {
-    .failure(.http(status: status, contentType: contentType, bodyPrefix: body, retryAfter: retryAfter))
+private func http(_ status: Int, _ contentType: String?, _ body: String) -> Result<PutOutcome, BlobTransportError> {
+    .failure(.http(status: status, contentType: contentType, bodyPrefix: body))
 }
 
 /// The URLSession transport against a URLProtocol stub (§8.1 of the upload plan).
@@ -52,7 +52,7 @@ struct URLSessionBlobTransportTests {
         let upload = try rig.upload(bytes)
         defer { try? FileManager.default.removeItem(at: upload.fileURL) }
         // No progress assertion here: a URLProtocol load has no way to report upload progress.
-        let outcome = try await rig.transport.put(upload, cookie: rig.cookie, at: rig.storage, ifNoneMatch: false, progress: nil)
+        let outcome = try await rig.transport.put(upload, cookie: rig.cookie, at: rig.storage, progress: nil)
         #expect(outcome == .created)
         let request = try #require(rig.requests.first)
         #expect(request.method == "PUT")
@@ -116,18 +116,15 @@ struct URLSessionBlobTransportTests {
         }
     }
 
-    @Test func retryAfterIsParsedFromSecondsAndHTTPDates() async throws {
-        let seconds = try Rig { _ in .response(status: 429, headers: ["Content-Type": "text/plain", "Retry-After": "7"], body: Data("Rate limit exceeded".utf8)) }
-        #expect(try await seconds.put() == http(429, "text/plain", "Rate limit exceeded", retryAfter: .seconds(7)))
+    /// One unconditional attempt, as the web's `putBlob`: nothing waits on `Retry-After`, nothing reads a 412 as stored.
+    @Test func a429OrA412IsAnErrorLikeAnyOther() async throws {
+        let throttled = try Rig { _ in .response(status: 429, headers: ["Content-Type": "text/plain", "Retry-After": "7"], body: Data("Rate limit exceeded".utf8)) }
+        #expect(try await throttled.put() == http(429, "text/plain", "Rate limit exceeded"))
+        #expect(throttled.requests.count == 1)
 
-        let date = try Rig { _ in .response(status: 429, headers: ["Retry-After": "Sun, 06 Nov 1994 08:49:37 GMT"]) }
-        #expect(try await date.put() == http(429, nil, "", retryAfter: .zero), "a date in the past is no wait")
-    }
-
-    @Test func a412AnsweringOurIfNoneMatchMeansAlreadyStored() async throws {
-        let rig = try Rig { _ in .response(status: 412) }
-        #expect(try await rig.put(ifNoneMatch: true) == .success(.alreadyPresent))
-        #expect(rig.requests.first?.headers["If-None-Match"] == "*")
+        let locked = try Rig { _ in .response(status: 412) }
+        #expect(try await locked.put() == http(412, nil, ""))
+        #expect(locked.requests.first?.headers["If-None-Match"] == nil, "the PUT is unconditional")
     }
 
     /// Through a URLProtocol a 3xx is just a response (only `wasRedirectedTo` redirects), so this checks the mapping;
@@ -153,7 +150,7 @@ struct URLSessionBlobTransportTests {
         // Gone before the PUT: the scratch directory emptied at sign-out, say.
         try FileManager.default.removeItem(at: upload.fileURL)
         do {
-            _ = try await rig.transport.put(upload, cookie: rig.cookie, at: rig.storage, ifNoneMatch: false, progress: nil)
+            _ = try await rig.transport.put(upload, cookie: rig.cookie, at: rig.storage, progress: nil)
             Issue.record("the PUT should have failed")
         } catch {
             #expect(error == .transport(.cannotOpenFile))
@@ -174,7 +171,7 @@ struct URLSessionBlobTransportTests {
         let chunk = Data(repeating: 0x41, count: 64 * 1024)
         let rig = try Rig { _ in .streaming(status: 500, headers: ["Content-Type": "text/plain"], chunk: chunk, count: 800) }
         let result = try await rig.put()
-        guard case .failure(.http(let status, _, let prefix, _)) = result else {
+        guard case .failure(.http(let status, _, let prefix)) = result else {
             Issue.record("expected an HTTP error, got \(result)")
             return
         }
@@ -188,7 +185,7 @@ struct URLSessionBlobTransportTests {
     @Test func aDeclaredHugeBodyIsRefusedAtTheResponse() async throws {
         let chunk = Data(repeating: 0x42, count: 64 * 1024)
         let rig = try Rig { _ in .streaming(status: 500, headers: ["Content-Length": "\(50 * 1024 * 1024)"], chunk: chunk, count: 800) }
-        guard case .failure(.http(let status, _, let prefix, _)) = try await rig.put() else {
+        guard case .failure(.http(let status, _, let prefix)) = try await rig.put() else {
             Issue.record("expected an HTTP error")
             return
         }
@@ -203,7 +200,7 @@ struct URLSessionBlobTransportTests {
         let rig = try Rig { _ in
             .response(status: 200, headers: ["Content-Type": "application/json"], body: Data(#"{"features":["path-addressed-storage","conditional-writes"]}"#.utf8))
         }
-        #expect(await rig.transport.features(at: rig.storage.endpoint) == ["path-addressed-storage", "conditional-writes"])
+        #expect(await rig.transport.info(at: rig.storage.endpoint).features == ["path-addressed-storage", "conditional-writes"])
         let request = try #require(rig.requests.first)
         #expect(request.url?.path() == "/info")
         #expect(request.method == "GET")
@@ -221,7 +218,7 @@ struct URLSessionBlobTransportTests {
         ]
         for reply in replies {
             let rig = try Rig { _ in reply }
-            #expect(await rig.transport.features(at: rig.storage.endpoint).isEmpty, "\(reply)")
+            #expect((await rig.transport.info(at: rig.storage.endpoint).features ?? []).isEmpty, "\(reply)")
         }
     }
 

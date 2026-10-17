@@ -13,14 +13,14 @@ private func upload(owner: String = owner, blobID: String = blobID) -> BlobUploa
 }
 
 private let production = ResolvedStorage.testing(endpoint: .testing(host: "homeserver.pubky.app"))
-private let productionLegacy = ResolvedStorage.testing(endpoint: .testing(host: "homeserver.pubky.app"), route: .legacy, features: [])
+private let productionLegacy = ResolvedStorage.testing(endpoint: .testing(host: "homeserver.pubky.app"), route: .legacy)
 private let builder = StorageRequestBuilder(policy: .production)
 
 /// The Keychain secret `"<owner>:<cookie>"` becomes `Cookie: <owner>=<cookie>`, or nothing at all (§3.5).
 struct SessionCookieTests {
     private func cookieHeader(_ secret: String) throws -> String? {
         let cookie = try SessionCookie(sessionSecret: secret, expectedOwner: owner)
-        return try builder.put(upload(), cookie: cookie, at: production, ifNoneMatch: false).value(forHTTPHeaderField: "Cookie")
+        return try builder.put(upload(), cookie: cookie, at: production).value(forHTTPHeaderField: "Cookie")
     }
 
     @Test func splitsAtTheFirstColonAndKeepsColonsInTheCookie() throws {
@@ -70,7 +70,7 @@ struct StorageRequestBuilderTests {
     }
 
     @Test func pathAddressedPUT() throws {
-        let request = try builder.put(upload(), cookie: cookie(), at: production, ifNoneMatch: false)
+        let request = try builder.put(upload(), cookie: cookie(), at: production)
         #expect(request.httpMethod == "PUT")
         #expect(request.url?.absoluteString == "https://homeserver.pubky.app/storage/\(owner)/pub/pubky.app/blobs/\(blobID)")
         #expect(request.value(forHTTPHeaderField: "Cookie") == "\(owner)=\(cookieValue)")
@@ -81,19 +81,14 @@ struct StorageRequestBuilderTests {
         #expect(request.value(forHTTPHeaderField: "If-None-Match") == nil)
         #expect(request.httpShouldHandleCookies == false)
         #expect(request.httpBody == nil, "the transport attaches the bytes")
-
-        let conditional = try builder.put(upload(), cookie: cookie(), at: production, ifNoneMatch: true)
-        #expect(conditional.value(forHTTPHeaderField: "If-None-Match") == "*")
     }
 
     @Test func legacyPUT() throws {
-        let request = try builder.put(upload(), cookie: cookie(), at: productionLegacy, ifNoneMatch: false)
+        let request = try builder.put(upload(), cookie: cookie(), at: productionLegacy)
         #expect(request.url?.absoluteString == "https://homeserver.pubky.app/pub/pubky.app/blobs/\(blobID)")
         #expect(request.value(forHTTPHeaderField: "pubky-host") == owner)
         #expect(request.value(forHTTPHeaderField: "Cookie") == "\(owner)=\(cookieValue)")
         #expect(request.value(forHTTPHeaderField: "If-None-Match") == nil)
-        let conditional = try builder.put(upload(), cookie: cookie(), at: productionLegacy, ifNoneMatch: true)
-        #expect(conditional.value(forHTTPHeaderField: "If-None-Match") == "*")
     }
 
     @Test func headsNeverCarryTheCookie() throws {
@@ -124,23 +119,23 @@ struct StorageRequestBuilderTests {
 
     @Test func aRecordPortIsKept() throws {
         let storage = ResolvedStorage.testing(endpoint: .testing(host: "hs.example.org", port: 8443))
-        let request = try builder.put(upload(), cookie: cookie(), at: storage, ifNoneMatch: false)
+        let request = try builder.put(upload(), cookie: cookie(), at: storage)
         #expect(request.url?.absoluteString == "https://hs.example.org:8443/storage/\(owner)/pub/pubky.app/blobs/\(blobID)")
     }
 
     @Test func refusesBadBlobIDs() throws {
         for id in ["f9yn1frpbr0whxm88vkzaq49er", "F9YN1FRPBR0WHXM88VKZAQ49E", "F9YN1FRPBR0WHXM88VKZAQ49ERX", "U9YN1FRPBR0WHXM88VKZAQ49ER", "F9YN1FRPBR0WHXM88VKZAQ49/R", "F9YN1FRPBR0WHXM88VKZAQ%2F9", ""] {
-            #expect(throws: BlobTransportError.invalidRequest(.badBlobID), "\(id)") { try builder.put(upload(blobID: id), cookie: cookie(), at: production, ifNoneMatch: false) }
+            #expect(throws: BlobTransportError.invalidRequest(.badBlobID), "\(id)") { try builder.put(upload(blobID: id), cookie: cookie(), at: production) }
             #expect(throws: BlobTransportError.invalidRequest(.badBlobID)) { try builder.head(upload(blobID: id), at: production) }
         }
     }
 
     @Test func refusesACookieOfAnotherOwner() throws {
         #expect(throws: BlobTransportError.invalidRequest(.ownerMismatch)) {
-            try builder.put(upload(), cookie: cookie(other), at: production, ifNoneMatch: false)
+            try builder.put(upload(), cookie: cookie(other), at: production)
         }
         #expect(throws: BlobTransportError.invalidRequest(.ownerMismatch)) {
-            try builder.put(upload(owner: "pubky" + owner), cookie: cookie(), at: production, ifNoneMatch: false)
+            try builder.put(upload(owner: "pubky" + owner), cookie: cookie(), at: production)
         }
     }
 
@@ -155,17 +150,17 @@ struct StorageRequestBuilderTests {
         ]
         for endpoint in refused {
             let storage = ResolvedStorage.testing(endpoint: endpoint)
-            #expect(throws: BlobTransportError.invalidRequest(.schemeNotAllowed), "\(endpoint)") { try builder.put(upload(), cookie: cookie(), at: storage, ifNoneMatch: false) }
+            #expect(throws: BlobTransportError.invalidRequest(.schemeNotAllowed), "\(endpoint)") { try builder.put(upload(), cookie: cookie(), at: storage) }
             #expect(throws: BlobTransportError.invalidRequest(.schemeNotAllowed)) { try builder.info(at: endpoint) }
         }
         let publicIPv4 = ResolvedStorage.testing(endpoint: .testing(host: "8.8.8.8", hostKind: .ipv4))
-        #expect(try builder.put(upload(), cookie: cookie(), at: publicIPv4, ifNoneMatch: false).url?.host() == "8.8.8.8")
+        #expect(try builder.put(upload(), cookie: cookie(), at: publicIPv4).url?.host() == "8.8.8.8")
     }
 
     @Test func theLoopbackPolicyAllowsItsLocalhostAndNothingElse() throws {
         let loopback = StorageRequestBuilder(policy: .loopbackForTesting(scheme: .http, port: 6286))
         let local = ResolvedStorage.testing(endpoint: .testing(scheme: .http, host: "localhost", port: 6286))
-        let request = try loopback.put(upload(), cookie: cookie(), at: local, ifNoneMatch: false)
+        let request = try loopback.put(upload(), cookie: cookie(), at: local)
         #expect(request.url?.absoluteString == "http://localhost:6286/storage/\(owner)/pub/pubky.app/blobs/\(blobID)")
 
         for endpoint: HomeserverEndpoint in [
@@ -175,7 +170,7 @@ struct StorageRequestBuilderTests {
             .testing(host: "homeserver.pubky.app"),
         ] {
             #expect(throws: BlobTransportError.invalidRequest(.schemeNotAllowed), "\(endpoint)") {
-                try loopback.put(upload(), cookie: cookie(), at: .testing(endpoint: endpoint), ifNoneMatch: false)
+                try loopback.put(upload(), cookie: cookie(), at: .testing(endpoint: endpoint))
             }
         }
     }

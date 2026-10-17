@@ -298,7 +298,7 @@ struct MediaWriteService: Sendable {
         return uploaded
     }
 
-    /// HEAD (unauthenticated), blob PUT (one attempt, `ifNoneMatch: false`; `.alreadyPresent` and `.accepted` count as
+    /// HEAD (unauthenticated), blob PUT (one unconditional attempt, as the web's `putBlob`; `.accepted` counts as
     /// stored), then the file record PUT through the FFI.
     private func uploadOne(_ file: MintedFile, cookie: SessionCookie, storage: ResolvedStorage, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
@@ -306,10 +306,9 @@ struct MediaWriteService: Sendable {
         // Anything but a 404 counts as "was there before": a rollback must never delete someone else's (or an older
         // post's) blob. The PUT happens either way.
         let existedBefore = await transport.presence(of: upload, at: storage) != .absent
+        guard !Task.isCancelled else { return .failure(.cancelled) }
         do {
-            _ = try await UploadRetryPolicy(maxAttempts: 1).run(sleep: sleep, isCurrent: { !Task.isCancelled }) { (_: Int) async throws(BlobTransportError) -> PutOutcome in
-                try await transport.put(upload, cookie: cookie, at: storage, ifNoneMatch: false, progress: nil)
-            }
+            _ = try await transport.put(upload, cookie: cookie, at: storage, progress: nil)
         } catch {
             return .failure(error == .cancelled ? .cancelled : .failed(.media(.upload(error))))
         }
