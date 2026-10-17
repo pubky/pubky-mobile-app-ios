@@ -1,7 +1,7 @@
 import Foundation
 import PubkyAppSpecsKit
 
-/// A post or reply built by `pubky-app-specs` and ready to PUT: everything needed to send it (again) and to
+/// A post, reply or repost built by `pubky-app-specs` and ready to PUT: everything needed to send it (again) and to
 /// show it locally before Nexus has it. Plain fields, so it can be kept across retries and compared.
 ///
 /// The id is a timestamp minted by specs, so the object is created once per attempt at publishing and the
@@ -62,7 +62,7 @@ struct TagWriteOutcome: Equatable, Sendable {
     var failed: [String] = []
 }
 
-/// Writes posts and replies (web `PostController.commitCreate` → `PostApplication.commitCreate`): build with
+/// Writes posts, replies and reposts (web `PostController.commitCreate` → `PostApplication.commitCreate`): build with
 /// specs, PUT, then one tag per label. Built on `SocialWriteService`, which stays the only type that
 /// touches the SDK and the session.
 struct PostWriteService: Sendable {
@@ -89,8 +89,8 @@ struct PostWriteService: Sendable {
 
         let kind = ComposeRules.inferKind(content, attachmentContentTypes: attachments.map(\.contentType))
         let parentURI = parent.map { SocialWriteService.postURI(author: $0.author, id: $0.id) }
-        let repostedURI = original.map { SocialWriteService.postURI(author: $0.author, id: $0.id) }
         let embed = original.map { SpecsPostEmbed(uri: SocialWriteService.postURI(author: $0.author, id: $0.id), kind: $0.kind) }
+        let repostedURI = embed?.uri
         let object = try service.postObject(content: content, kind: kind.rawValue, parent: parentURI, embed: embed, attachments: attachments.map(\.uri))
         let stored = Self.stringField("content", in: object.json) ?? content.trimmingCharacters(in: .whitespacesAndNewlines)
 
