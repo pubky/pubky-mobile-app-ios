@@ -10,7 +10,8 @@ struct PublishNotice: Identifiable, Equatable {
     let id = UUID()
     let kind: Kind
     let someTagsFailed: Bool
-    /// What "View" opens: the new post, or the thread a reply belongs to. Nil for a saved profile: no "View".
+    /// What "View" opens: the new post (a plain repost's original, which its card opens), or the thread a reply belongs
+    /// to. Nil for a saved profile: no "View".
     let target: AppRoute?
 
     var message: String {
@@ -41,6 +42,9 @@ struct PublishNotice: Identifiable, Equatable {
         if let parent = context.parent {
             kind = .reply
             target = .post(author: parent.details.author, id: parent.details.id)
+        } else if let original = context.original, published.post.isPlainRepost {
+            kind = .repost
+            target = .post(author: original.details.author, id: original.details.id)
         } else {
             kind = context.isRepost ? .repost : .post
             target = .post(author: published.post.details.author, id: published.post.details.id)
@@ -50,6 +54,13 @@ struct PublishNotice: Identifiable, Equatable {
     /// A reply is already in front of the reader when the thread it joined is on top of the stack.
     func isVisible(onTopOf route: AppRoute?) -> Bool {
         kind == .reply && route == target
+    }
+
+    /// What the banner shows over `route`: nothing when the reply is already in front of the reader and nothing else
+    /// needs saying; else this notice, without "View" when its target is the route on top (`Router.push` ignores it).
+    func shown(onTopOf route: AppRoute?) -> PublishNotice? {
+        if isVisible(onTopOf: route) && !someTagsFailed { return nil }
+        return route == target ? PublishNotice(kind: kind, someTagsFailed: someTagsFailed, target: nil) : self
     }
 }
 

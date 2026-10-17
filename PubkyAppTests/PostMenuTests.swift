@@ -54,3 +54,68 @@ struct PostMenuActionsTests {
         #expect(!actions(mine, isDeleted: true).canDelete)
     }
 }
+
+/// What a card's tags, reply and repost act on (web `getDisplayedPostId`, `PostMain`).
+struct PostActionTargetTests {
+    private let original = fixturePost("0035Q2WK2N3QG", content: "The original", replies: 2, reposts: 3, tags: [("pubky", 4)])
+
+    private func repost(by author: String, content: String = "", replied: String? = nil, original: TimelinePost?) -> TimelinePost {
+        var post = fixturePost("0035QREP0ST00", author: author, content: content, replied: replied, reposted: postURI("0035Q2WK2N3QG"))
+        post.original = original.map { EmbeddedPost($0) }
+        return post
+    }
+
+    @Test func theViewersOwnPlainRepostActsOnTheOriginal() throws {
+        let target = try #require(repost(by: viewer, original: original).actionTarget(viewer: viewer))
+        #expect(target.id == original.id)
+        #expect(target.post.counts.reposts == 3 && target.post.counts.replies == 2 && target.post.tags.map(\.label) == ["pubky"], "its counts and tags too")
+    }
+
+    @Test func anotherUsersPlainRepostKeepsItsOwnActions() {
+        let theirs = repost(by: other, original: original)
+        #expect(theirs.actionTarget(viewer: viewer)?.id == theirs.id, "the web redirects only the viewer's own")
+    }
+
+    @Test func aQuoteOrAReplyKeepsItsOwnActions() {
+        let quote = repost(by: viewer, content: "Look at this", original: original)
+        #expect(quote.actionTarget(viewer: viewer)?.id == quote.id)
+        let reply = repost(by: viewer, replied: postURI("0035Q4D3H1SF0"), original: original)
+        #expect(reply.actionTarget(viewer: viewer)?.id == reply.id, "a reply keeps its own thread")
+    }
+
+    @Test func theViewersOwnRepostOfATombstonedOrMissingOriginalHasNoActions() {
+        let tombstone = fixturePost("0035Q2WK2N3QG", content: PostTombstone.content)
+        #expect(repost(by: viewer, original: tombstone).actionTarget(viewer: viewer) == nil, "the web shows only \"deleted\" there")
+        #expect(repost(by: viewer, original: original).actionTarget(viewer: viewer) { _ in true } == nil, "deleted by the viewer this session")
+        #expect(repost(by: viewer, original: nil).actionTarget(viewer: viewer) == nil, "the web shows only \"not found\"")
+
+        let theirs = repost(by: other, original: tombstone)
+        #expect(theirs.actionTarget(viewer: viewer)?.id == theirs.id, "another user's repost of it keeps its own actions, as on the web")
+    }
+
+    @Test func theViewersOwnRepostOfACollectionHasNoActions() {
+        let collection = fixturePost("0035Q2WK2N3QG", content: NexusFixtures.collectionContent, kind: "collection")
+        #expect(repost(by: viewer, original: collection).actionTarget(viewer: viewer) == nil, "the web's collection share: the collection's own card and tags, no actions")
+
+        let theirs = repost(by: other, original: collection)
+        #expect(theirs.actionTarget(viewer: viewer)?.id == theirs.id, "another user's share of it keeps its own actions, as on the web")
+    }
+
+    @Test func noViewerNoRedirect() {
+        let mine = repost(by: viewer, original: original)
+        #expect(mine.actionTarget(viewer: nil)?.id == mine.id)
+    }
+
+    @Test func theCardOpensWhatItsActionsActOn() {
+        let mine = repost(by: viewer, original: original)
+        #expect(PostCardView.link(opening: mine, actionTarget: mine.actionTarget(viewer: viewer)) == .post(author: other, id: original.details.id), "the viewer's own plain repost opens its original, as on the web")
+
+        let theirs = repost(by: other, original: original)
+        #expect(PostCardView.link(opening: theirs, actionTarget: theirs.actionTarget(viewer: viewer)) == .post(author: other, id: theirs.details.id))
+        let quote = repost(by: viewer, content: "Look at this", original: original)
+        #expect(PostCardView.link(opening: quote, actionTarget: quote.actionTarget(viewer: viewer)) == .post(author: viewer, id: quote.details.id))
+
+        let orphan = repost(by: viewer, original: nil)
+        #expect(PostCardView.link(opening: orphan, actionTarget: orphan.actionTarget(viewer: viewer)) == .post(author: viewer, id: orphan.details.id), "no original to open: the repost opens")
+    }
+}

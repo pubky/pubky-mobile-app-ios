@@ -6,14 +6,14 @@ private let viewer = SDKFixtures.pubky
 private let parentAuthor = NexusFixtures.author
 private let parentID = "0035Q4D3H1SF0"
 
-private func timelinePost(id: String, author: String) throws -> TimelinePost {
-    let object = NexusFixtures.postJSON(id: id, author: author, content: "content", indexedAt: 1_789_530_927_344)
+private func timelinePost(id: String, author: String, content: String = "content", reposted: String? = nil) throws -> TimelinePost {
+    let object = NexusFixtures.postJSON(id: id, author: author, content: content, indexedAt: 1_789_530_927_344, reposted: reposted)
     return TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
 }
 
 /// What a publish hands back, without going through a composer.
-private func published(id: String, tagsFailed: [String] = []) throws -> ComposerModel.Published {
-    ComposerModel.Published(post: try timelinePost(id: id, author: viewer), tags: TagWriteOutcome(written: [], failed: tagsFailed))
+private func published(id: String, content: String = "content", reposted: String? = nil, tagsFailed: [String] = []) throws -> ComposerModel.Published {
+    ComposerModel.Published(post: try timelinePost(id: id, author: viewer, content: content, reposted: reposted), tags: TagWriteOutcome(written: [], failed: tagsFailed))
 }
 
 struct PublishNoticeTests {
@@ -35,12 +35,38 @@ struct PublishNoticeTests {
         #expect(!notice.isVisible(onTopOf: .post(author: parentAuthor, id: "0035Q4D3H1SF9")), "another post's thread")
     }
 
-    @Test func aRepostSaysRepostedAndViewOpensTheRepost() throws {
+    @Test func aPlainRepostSaysRepostedAndViewOpensTheOriginal() throws {
         let context = ComposeContext.repost(of: try timelinePost(id: parentID, author: parentAuthor))
-        let notice = PublishNotice(published: try published(id: "0035Q4D3H1SF1"), context: context)
+        let repost = try published(id: "0035Q4D3H1SF1", content: "", reposted: postURI(parentID, author: parentAuthor))
+        let notice = PublishNotice(published: repost, context: context)
         #expect(notice.message == "Reposted")
-        #expect(notice.target == .post(author: viewer, id: "0035Q4D3H1SF1"))
-        #expect(!notice.isVisible(onTopOf: .post(author: parentAuthor, id: parentID)), "the original's thread does not show the repost")
+        #expect(notice.target == .post(author: parentAuthor, id: parentID), "like the repost's card, which shows the original")
+        #expect(!notice.isVisible(onTopOf: .post(author: parentAuthor, id: parentID)), "only a reply's banner gives way to its thread")
+    }
+
+    @Test func aNoticeOverItsOwnTargetHasNothingToView() throws {
+        let original = try timelinePost(id: parentID, author: parentAuthor)
+        let repost = try published(id: "0035Q4D3H1SF1", content: "", reposted: postURI(parentID, author: parentAuthor))
+        let notice = PublishNotice(published: repost, context: .repost(of: original))
+        let overTheOriginal = try #require(notice.shown(onTopOf: .post(author: parentAuthor, id: parentID)))
+        #expect(overTheOriginal.message == "Reposted")
+        #expect(overTheOriginal.target == nil, "reposted from the original's own thread: View would open what is already on top")
+        #expect(notice.shown(onTopOf: nil)?.target == .post(author: parentAuthor, id: parentID))
+
+        let reply = PublishNotice(published: try published(id: "0035Q4D3H1SF2"), context: .reply(to: original))
+        #expect(reply.shown(onTopOf: .post(author: parentAuthor, id: parentID)) == nil, "the reply is right there")
+        let tagsFailed = PublishNotice(published: try published(id: "0035Q4D3H1SF3", tagsFailed: ["pubky"]), context: .reply(to: original))
+        let overTheThread = try #require(tagsFailed.shown(onTopOf: .post(author: parentAuthor, id: parentID)))
+        #expect(overTheThread.target == nil, "the failed tags still need saying, over the thread the reply joined")
+    }
+
+    @Test func aQuoteSaysRepostedAndViewOpensTheQuote() throws {
+        let context = ComposeContext.repost(of: try timelinePost(id: parentID, author: parentAuthor))
+        let quote = try published(id: "0035Q4D3H1SF1", content: "Look at this", reposted: postURI(parentID, author: parentAuthor))
+        let notice = PublishNotice(published: quote, context: context)
+        #expect(notice.message == "Reposted")
+        #expect(notice.target == .post(author: viewer, id: "0035Q4D3H1SF1"), "a quote is a post of its own")
+        #expect(!notice.isVisible(onTopOf: .post(author: parentAuthor, id: parentID)), "the original's thread does not show the quote")
     }
 
     @Test func failedTagsChangeTheMessageForBothKinds() throws {
