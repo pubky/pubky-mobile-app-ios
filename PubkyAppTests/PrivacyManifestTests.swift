@@ -38,6 +38,7 @@ struct PrivacyManifestTests {
         let types = Set(collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String })
         #expect(types == [
             "NSPrivacyCollectedDataTypeUserID",
+            "NSPrivacyCollectedDataTypeName",
             "NSPrivacyCollectedDataTypeOtherUserContent",
             "NSPrivacyCollectedDataTypePhotosorVideos",
             "NSPrivacyCollectedDataTypeSearchHistory",
@@ -54,5 +55,12 @@ struct PrivacyManifestTests {
         let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
         let photos = try #require(collected.first { $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypePhotosorVideos" })
         #expect(photos["NSPrivacyCollectedDataTypeLinked"] as? Bool == true)
+    }
+
+    @Test func theProfileNameIsLinkedToTheUser() throws {
+        // Edit profile writes the name to the user's profile.json, under their key.
+        let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let name = try #require(collected.first { $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypeName" })
+        #expect(name["NSPrivacyCollectedDataTypeLinked"] as? Bool == true)
     }
 }
