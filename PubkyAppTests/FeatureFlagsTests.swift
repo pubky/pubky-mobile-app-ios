@@ -1,9 +1,9 @@
 import Testing
 @testable import PubkyApp
 
-/// Tests run on Debug builds, where the unreleased features are on. Release builds compile them off.
+/// The flags have no Debug or Release branch: what this Debug test reads is what a Release build compiles.
 struct FeatureFlagsTests {
-    @Test func unreleasedFeaturesAreOnInDebugBuilds() {
+    @Test func shippedFeaturesAreOn() {
         #expect(FeatureFlags.postAttachments)
         #expect(FeatureFlags.profileEditing)
     }
