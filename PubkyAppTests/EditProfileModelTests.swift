@@ -361,6 +361,17 @@ struct EditProfileModelTests {
         #expect(rig.model.linkErrors.isEmpty, "web handleDeleteLink clears them all")
     }
 
+    @Test func deletingARowKeepsTheIdentityOfTheRowsBelow() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.model.addLink(label: "Blog", url: "https://blog.example")
+        rig.model.addLink(label: "Shop", url: "https://shop.example")
+        let below = rig.model.links[1...].map(\.id)
+        rig.model.removeLink(at: 0)
+        #expect(rig.model.links.map(\.id) == below, "the rows below move up with their fields, so typing stays in its own row")
+        #expect(rig.model.links.map(\.url) == ["https://blog.example", "https://shop.example"])
+    }
+
     @Test func addLinkAppendsTrimmedUntilFive() async throws {
         let rig = Rig()
         await rig.model.load()

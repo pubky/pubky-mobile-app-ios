@@ -97,6 +97,16 @@ struct ProfileFormRulesTests {
         #expect((ProfileFormRules.linkURLError(label: "WEBSITE", url: url) == nil) == (allowed || url.isEmpty))
     }
 
+    @Test func aRowsIdentityIsNotPartOfItsValue() {
+        let first = ProfileFormRules.Link(label: "WEBSITE", url: "https://example.com")
+        let second = ProfileFormRules.Link(label: "WEBSITE", url: "https://example.com")
+        #expect(first == second, "the same link")
+        #expect(first.id != second.id, "two rows")
+        var edited = first
+        edited.url = "https://example.org"
+        #expect(edited.id == first.id, "an edit keeps the row")
+    }
+
     @Test func aSaveWritesNormalisedLinksWithoutTheEmptyOnes() {
         let rows = [
             ProfileFormRules.Link(label: "WEBSITE", url: ""),
