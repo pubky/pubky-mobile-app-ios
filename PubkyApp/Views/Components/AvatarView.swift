@@ -38,6 +38,13 @@ struct AvatarView: View {
         return url.map(Source.remote) ?? .initial
     }
 
+    /// The name the initial is drawn from: the viewer's saved one after a save (Nexus may still have the old one),
+    /// else `name`.
+    nonisolated static func initialName(name: String?, pubky: String?, viewer: String?, entry: LocalProfileModel.Entry?) -> String? {
+        guard let pubky, pubky == viewer, let entry else { return name }
+        return entry.name
+    }
+
     /// The viewer's saved entry when this is their avatar. Read only then, so other avatars do not observe it.
     private var entry: LocalProfileModel.Entry? {
         guard let localProfile, let pubky, pubky == localProfile.viewer else { return nil }
@@ -47,7 +54,7 @@ struct AvatarView: View {
     var body: some View {
         let saved = entry
         let source = Self.source(url: url, pubky: pubky, viewer: localProfile?.viewer, entry: saved)
-        let initialName = saved?.name ?? name
+        let initialName = Self.initialName(name: name, pubky: pubky, viewer: localProfile?.viewer, entry: saved)
         Group {
             switch source {
             case .remote(let url), .local(let url):

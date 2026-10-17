@@ -192,10 +192,14 @@ struct PostCardView: View {
         return deletedPosts?.replyCount(shown, ofPost: target.id) ?? shown
     }
 
-    /// The author, with the profile the viewer saved this session when it is theirs (the web's cards follow its local
-    /// user row).
     private var shownAuthor: NexusUserDetails? {
-        post.author.map { localProfile?.details($0) ?? $0 }
+        Self.shownAuthor(post.author, localProfile: localProfile)
+    }
+
+    /// `author`, with the profile the viewer saved this session when it is theirs (the web's cards follow its local
+    /// user row).
+    static func shownAuthor(_ author: NexusUserDetails?, localProfile: LocalProfileModel?) -> NexusUserDetails? {
+        author.map { localProfile?.details($0) ?? $0 }
     }
 
     private var displayName: String {
