@@ -329,11 +329,9 @@ final class PublishNoticeCenter {
     private(set) var notice: PublishNotice?
     private(set) var profileError: ProfileSaveError?
 
-    /// After a publish: remember it for the banner, unless the reply is already in front of the reader (its
-    /// thread is on top of the stack) and nothing else needs saying.
+    /// After a publish: remember it for the banner, as `PublishNotice.shown(onTopOf:)` decides.
     func published(_ published: ComposerModel.Published, from context: ComposeContext, over route: AppRoute?) {
-        let notice = PublishNotice(published: published, context: context)
-        self.notice = notice.isVisible(onTopOf: route) && !notice.someTagsFailed ? nil : notice
+        notice = PublishNotice(published: published, context: context).shown(onTopOf: route)
     }
 
     func dismiss() { notice = nil }

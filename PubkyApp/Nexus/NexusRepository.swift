@@ -17,6 +17,18 @@ struct TimelinePost: Identifiable, Equatable, Sendable, Codable {
     var isPlainRepost: Bool {
         post.relationships.reposted != nil && details.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && (details.attachments ?? []).isEmpty
     }
+
+    /// The post a card's tags, reply and repost act on (web `getDisplayedPostId`, `PostMain`): the original of
+    /// `viewer`'s own plain repost that is not a reply, which the web shows in the repost's place; else this post.
+    /// Another user's plain repost keeps its own actions, as on the web. Nil, no actions at all, when that original is
+    /// missing or `isDeleted`: the web shows only "deleted" or "not found" there. Nil too when it is a collection, shown
+    /// as its own card with its own tags (`RepostPreviewCard`): the web's collection share has no actions.
+    func actionTarget(viewer: String?, isDeleted: (TimelinePost) -> Bool = { $0.isTombstone }) -> TimelinePost? {
+        guard isPlainRepost, post.relationships.replied == nil, let viewer, details.author == viewer else { return self }
+        guard let original = original?.asTimelinePost, !isDeleted(original) else { return nil }
+        guard original.details.kind != "collection" || PostRenderCache.shared.collection(original.details.content) == nil else { return nil }
+        return original
+    }
 }
 
 /// A post nested in another (the original of a repost). Same shape as `TimelinePost` minus the

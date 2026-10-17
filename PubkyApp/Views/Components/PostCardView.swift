@@ -107,7 +107,14 @@ struct PostCardView: View {
     }
 
     private func openPost() {
-        linkHandler.open(.post(author: post.details.author, id: post.details.id))
+        linkHandler.open(Self.link(opening: post, actionTarget: actionTarget))
+    }
+
+    /// What the card opens: the post its actions act on, as the web's `handlePostClick(displayedPostId)` does, so the
+    /// viewer's own plain repost opens its original; the card's own post when there is no such target.
+    nonisolated static func link(opening post: TimelinePost, actionTarget: TimelinePost?) -> PostLink {
+        let target = actionTarget ?? post
+        return .post(author: target.details.author, id: target.details.id)
     }
 
     /// What VoiceOver says for the card as a button; the text and the controls are read after it, each on its own.
@@ -136,7 +143,9 @@ struct PostCardView: View {
 
     private var interactRow: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
-            TagsEditor(uri: SocialWriteService.postURI(author: post.details.author, id: post.details.id), nexusTags: post.post.tags)
+            if let target = actionTarget {
+                TagsEditor(uri: SocialWriteService.postURI(author: target.details.author, id: target.details.id), nexusTags: target.post.tags)
+            }
             // One trailing row as designed while the pills fit; at large text sizes they wrap onto a second row
             // instead of squeezing the counts until they clip. No Spacer in the row: its spacing would count towards
             // the row's ideal width and give way to the wrapping layout 8pt before the pills stop fitting.
@@ -150,28 +159,32 @@ struct PostCardView: View {
 
     @ViewBuilder
     private var actionPills: some View {
-        PostActionPill(icon: .iconTag, count: post.post.counts.tags, accessibilityLabel: "\(post.post.counts.tags) tags")
-        // Replies the viewer just wrote count at once, and once (see `displayedReplyCount`).
-        PostActionPill(icon: .iconMessageCircle, count: replyCount, accessibilityLabel: "\(replyCount) replies", hint: "Reply to this post", identifier: AccessibilityID.replyPill) {
-            compose(.reply(to: post))
+        if let target = actionTarget {
+            let replies = replyCount(of: target)
+            PostActionPill(icon: .iconTag, count: target.post.counts.tags, accessibilityLabel: "\(target.post.counts.tags) tags")
+            // Replies the viewer just wrote count at once, and once (see `displayedReplyCount`).
+            PostActionPill(icon: .iconMessageCircle, count: replies, accessibilityLabel: "\(replies) replies", hint: "Reply to this post", identifier: AccessibilityID.replyPill) {
+                compose(.reply(to: target))
+            }
+            PostActionPill(icon: .iconRepeat, count: target.post.counts.reposts, accessibilityLabel: "\(target.post.counts.reposts) reposts", hint: "Repost this post", identifier: AccessibilityID.repostPill) {
+                compose(.repost(of: target))
+            }
+            PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
         }
-        PostActionPill(icon: .iconRepeat, count: post.post.counts.reposts, accessibilityLabel: "\(post.post.counts.reposts) reposts", hint: "Repost this post", identifier: AccessibilityID.repostPill) {
-            compose(.repost(of: repostTarget))
-        }
-        PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
+        // The menu stays on the card's own post: deleting a repost is how iOS undoes one (the web has Undo).
         PostMenuButton(post: post, endpoints: endpoints)
     }
 
-    /// What the repost pill reposts: the original of a plain repost (the web flattens one into the post it shows),
-    /// else this post.
-    private var repostTarget: TimelinePost {
-        if post.isPlainRepost, let original = post.original { return original.asTimelinePost }
-        return post
+    /// What the tags, reply and repost act on, with their counts (`TimelinePost.actionTarget`): the original of the
+    /// viewer's own plain repost, else this post; nil, and only the menu, when that original is deleted, missing or a
+    /// collection.
+    private var actionTarget: TimelinePost? {
+        post.actionTarget(viewer: deletedPosts?.pubky) { deletedPosts?.isDeleted($0) ?? $0.isTombstone }
     }
 
-    private var replyCount: Int {
-        let shown = localPosts?.displayedReplyCount(for: post) ?? post.post.counts.replies
-        return deletedPosts?.replyCount(shown, ofPost: post.id) ?? shown
+    private func replyCount(of target: TimelinePost) -> Int {
+        let shown = localPosts?.displayedReplyCount(for: target) ?? target.post.counts.replies
+        return deletedPosts?.replyCount(shown, ofPost: target.id) ?? shown
     }
 
     /// The author, with the profile the viewer saved this session when it is theirs (the web's cards follow its local
