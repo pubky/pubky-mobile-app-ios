@@ -96,6 +96,16 @@ final class ImageLoader: Sendable {
         return await task.value
     }
 
+    /// A view's load of `request` (`CachedAsyncImage`): the picture, or `ImageLoadError` when it cannot be loaded. A
+    /// picture already in memory is an outcome too. Nil when the calling task was cancelled meanwhile: its view moved on
+    /// to a newer request or went away, and recording this outcome would overwrite the current request's.
+    func outcome(for request: ImageRequest) async -> Result<UIImage, ImageLoadError>? {
+        let image = await image(for: request)
+        guard !Task.isCancelled else { return nil }
+        guard let image else { return .failure(ImageLoadError()) }
+        return .success(image)
+    }
+
     private func fetch(_ request: ImageRequest) async -> UIImage? {
         if request.url.isFileURL {
             guard scratch.contains(request.url), let data = try? Data(contentsOf: request.url) else { return nil }
@@ -163,12 +173,17 @@ struct CachedAsyncImage<Content: View>: View {
         return .empty
     }
 
-    /// Always records the outcome, also when the picture was already in memory or the task was cancelled: `phase` reads
-    /// the loader's memory, which SwiftUI does not observe, so this is what redraws a view whose first draw found nothing
-    /// (another avatar of the same picture can fill the memory in between). `phase` ignores an outcome for an old request.
+    /// Records the outcome, also when the picture was already in memory: `phase` reads the loader's memory, which SwiftUI
+    /// does not observe, so this is what redraws a view whose first draw found nothing (another avatar of the same
+    /// picture can fill the memory in between). A cancelled load records nothing: a newer request's load has taken over.
     private func load() async {
         let request = request
-        let image = await loader.image(for: request)
-        finished = (request, image.map { .success(Image(uiImage: $0)) } ?? .failure(ImageLoadError()))
+        guard let outcome = await loader.outcome(for: request) else { return }
+        // Again on the main actor, which writes `finished`: `outcome(for:)` checks before the hop back here.
+        guard !Task.isCancelled else { return }
+        switch outcome {
+        case .success(let image): finished = (request, .success(Image(uiImage: image)))
+        case .failure(let error): finished = (request, .failure(error))
+        }
     }
 }
