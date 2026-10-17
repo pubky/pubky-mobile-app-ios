@@ -2,8 +2,8 @@ import SwiftUI
 import UIKit
 
 /// The draft's photos under the text (web `PostInputAttachments`): a square tile each, showing the whole picture on
-/// black (the web's `bg-black object-contain`), decoded small from its file, with a trash button; a plain spinner while
-/// the picked item still loads. Nothing can be removed while publishing.
+/// black (the web's `bg-black object-contain`), decoded small from its file in the scratch directory by `ImageLoader`,
+/// with a trash button; a plain spinner while the picked item still loads. Nothing can be removed while publishing.
 struct ComposerAttachmentsRow: View {
     let model: ComposerModel
 
@@ -33,6 +33,7 @@ private struct ComposerAttachmentTile: View {
     let remove: () -> Void
 
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.imageLoader) private var loader
     @State private var thumbnail: UIImage?
 
     var body: some View {
@@ -71,14 +72,9 @@ private struct ComposerAttachmentTile: View {
             // Again when the picked original is swapped for its sanitized file; the old picture stays until then.
             .task(id: attachment.fileURL) {
                 guard let url = attachment.fileURL else { return }
-                let pixels = Int((ComposerAttachmentsRow.side * max(displayScale, 1)).rounded(.up))
-                if let image = await Self.thumbnail(of: url, maxPixelSize: pixels) { thumbnail = image }
+                let request = ImageRequest(url: url, points: ComposerAttachmentsRow.side, scale: displayScale)
+                // A cancelled load (the file was swapped meanwhile) records nothing.
+                if case .success(let image)? = await loader.outcome(for: request) { thumbnail = image }
             }
-    }
-
-    /// Off the main actor: the file is mapped, not read, and decoded no bigger than the tile.
-    nonisolated private static func thumbnail(of url: URL, maxPixelSize: Int) async -> UIImage? {
-        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
-        return ImageLoader.decode(data, maxPixelSize: maxPixelSize)
     }
 }
