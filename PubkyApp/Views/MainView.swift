@@ -173,8 +173,8 @@ struct MainView: View {
         }
     }
 
-    /// What the Edit profile entry points do (the own profile's header and Links section, Settings ▸ Account). Nil
-    /// keeps them as the disabled "coming soon" buttons until profile editing ships.
+    /// What the Edit profile entry points do (the own profile's header and Links section, Settings ▸ Account). Nil, when
+    /// `FeatureFlags.profileEditing` is switched off, keeps them as the disabled "coming soon" buttons.
     private var editProfile: (() -> Void)? {
         guard FeatureFlags.profileEditing else { return nil }
         return { [router] in router.push(.editProfile) }
