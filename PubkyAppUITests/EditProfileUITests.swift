@@ -138,6 +138,11 @@ final class EditProfileUITests: XCTestCase {
         XCTAssertTrue(element(app, "screen.editProfile").waitForNonExistence(timeout: 15))
         XCTAssertTrue(element(app, "screen.profile").waitForExistence(timeout: 10))
         XCTAssertTrue(element(app, "profile.avatar.initial").waitForExistence(timeout: 10), "no picture any more")
+
+        // A card of the viewer's that Nexus still serves with the old name shows the saved one.
+        let ownCard = app.buttons["Open profile of Satoshi 21"].firstMatch
+        for _ in 0..<6 where !ownCard.exists { app.swipeUp() }
+        XCTAssertTrue(ownCard.exists, "the viewer's post card follows the profile saved this session")
     }
 
     /// The profile's Links section: the own profile's Add Link opens Edit profile, and a profile left without links
