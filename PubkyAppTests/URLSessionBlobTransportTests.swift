@@ -147,6 +147,20 @@ struct URLSessionBlobTransportTests {
         }
     }
 
+    @Test func aFileThatCannotBeReadSendsNothing() async throws {
+        let rig = try Rig { _ in .response(status: 201) }
+        let upload = try rig.upload()
+        // Gone before the PUT: the scratch directory emptied at sign-out, say.
+        try FileManager.default.removeItem(at: upload.fileURL)
+        do {
+            _ = try await rig.transport.put(upload, cookie: rig.cookie, at: rig.storage, ifNoneMatch: false, progress: nil)
+            Issue.record("the PUT should have failed")
+        } catch {
+            #expect(error == .transport(.cannotOpenFile))
+        }
+        #expect(rig.requests.isEmpty, "no request, so no cookie, left")
+    }
+
     @Test(.timeLimit(.minutes(1))) func cancellingTheCallerCancelsTheUpload() async throws {
         let rig = try Rig { _ in .hang }
         let task = Task { try await rig.put() }
