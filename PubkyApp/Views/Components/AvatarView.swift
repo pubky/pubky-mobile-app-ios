@@ -18,9 +18,11 @@ struct AvatarView: View {
     var size: CGFloat = 40
     /// Whose avatar this is, when the call site knows.
     var pubky: String?
-    /// UI tests only: the avatar becomes an element named "Avatar" with this identifier plus `.local`, `.image` or
-    /// `.initial`, by what it draws. Without it the avatar stays hidden from accessibility, as before.
+    /// UI tests only: the avatar becomes an element named `accessibilityName` with this identifier plus `.local`,
+    /// `.image` or `.initial`, by what it draws. Without it the avatar stays hidden from accessibility, as before.
     var accessibilityID: String?
+    /// What VoiceOver calls the avatar when `accessibilityID` makes it an element.
+    var accessibilityName = "Avatar"
 
     @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
 
@@ -53,7 +55,7 @@ struct AvatarView: View {
                     switch phase {
                     case .success(let image):
                         image.resizable().scaledToFill()
-                            .modifier(AvatarAccessibility(identifier: accessibilityID.map { $0 + (source == .local(url) ? ".local" : ".image") }))
+                            .modifier(AvatarAccessibility(identifier: accessibilityID.map { $0 + (source == .local(url) ? ".local" : ".image") }, label: accessibilityName))
                     default:
                         placeholder(initialName)
                     }
@@ -81,13 +83,14 @@ struct AvatarView: View {
                     .foregroundStyle(Color.baseMutedForeground)
             }
         }
-        .modifier(AvatarAccessibility(identifier: accessibilityID.map { $0 + ".initial" }))
+        .modifier(AvatarAccessibility(identifier: accessibilityID.map { $0 + ".initial" }, label: accessibilityName))
     }
 }
 
-/// The UI-test hook: an image element named "Avatar" with `identifier`; nothing without one.
+/// The UI-test hook: an image element named `label` with `identifier`; nothing without one.
 private struct AvatarAccessibility: ViewModifier {
     let identifier: String?
+    let label: String
 
     @ViewBuilder
     func body(content: Content) -> some View {
@@ -95,7 +98,7 @@ private struct AvatarAccessibility: ViewModifier {
             content
                 .accessibilityElement(children: .ignore)
                 .accessibilityAddTraits(.isImage)
-                .accessibilityLabel("Avatar")
+                .accessibilityLabel(label)
                 .accessibilityIdentifier(identifier)
         } else {
             content
