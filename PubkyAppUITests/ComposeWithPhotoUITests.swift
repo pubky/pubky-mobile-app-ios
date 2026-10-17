@@ -40,4 +40,31 @@ final class ComposeWithPhotoUITests: XCTestCase {
         XCTAssertTrue(card.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "A photo from the fixture")).firstMatch.waitForExistence(timeout: 10), "the new post is the first card")
         XCTAssertTrue(card.images["post.image.loaded"].waitForExistence(timeout: 10), "with its picture, drawn from the uploaded file (the CDN has no such file)")
     }
+
+    func testRemovingThePhotoLeavesNothingToPost() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiFixture", "restored", "-uiAttachSampleImage"]
+        app.launch()
+
+        let compose = app.buttons["home.compose"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 15), "the Home compose button")
+        compose.tap()
+        let attachment = element(app, "composer.attachment.0")
+        XCTAssertTrue(attachment.waitForExistence(timeout: 10), "the sample photo is in the draft")
+        expectation(for: NSPredicate(format: "label == %@", "Image 1 of 1"), evaluatedWith: attachment)
+        waitForExpectations(timeout: 10)
+        let post = app.buttons["composer.post"]
+        XCTAssertTrue(post.isEnabled, "a photo alone can be posted")
+
+        app.buttons["composer.removeAttachment.0"].tap()
+        XCTAssertTrue(attachment.waitForNonExistence(timeout: 5), "the photo is gone from the draft")
+        XCTAssertFalse(app.buttons["composer.removeAttachment.0"].exists)
+        XCTAssertFalse(post.isEnabled, "nothing left to post")
+        XCTAssertTrue(app.buttons["composer.photoButton"].isEnabled)
+
+        // Nothing to lose: Cancel closes at once.
+        app.buttons["composer.cancel"].tap()
+        XCTAssertTrue(element(app, "screen.composer").waitForNonExistence(timeout: 10), "the sheet closed")
+    }
 }
