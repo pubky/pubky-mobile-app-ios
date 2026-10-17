@@ -82,8 +82,11 @@ struct PostCardView: View {
                     RepostPreviewCard(original: post.original, endpoints: endpoints)
                 }
 
-                if !post.attachments.isEmpty {
-                    MediaAttachmentsView(files: post.attachments, endpoints: endpoints, showsAll: isExpanded)
+                // While the files recorded when the viewer published it are kept, they are shown instead of Nexus's
+                // (web `PostAttachments`).
+                let files = localPosts?.shownAttachments(for: post) ?? post.attachments
+                if !files.isEmpty {
+                    MediaAttachmentsView(files: files, endpoints: endpoints, showsAll: isExpanded)
                 } else if let attachments = post.details.attachments, !attachments.isEmpty {
                     HStack(spacing: Spacing.s2) {
                         Image(.iconPaperclip).resizable().frame(width: 16, height: 16)
