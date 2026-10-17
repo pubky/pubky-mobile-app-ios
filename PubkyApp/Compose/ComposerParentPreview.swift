@@ -44,7 +44,7 @@ struct ComposerParentPreview: View, Equatable {
         // Read-only: links in the text must not navigate behind the sheet.
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(content.isDeleted ? content.spokenSummary : "Replying to \(displayName): \(content.spokenSummary)")
+        .accessibilityLabel(ComposerParentContent.spokenLabel("Replying to", for: post))
         .accessibilityIdentifier(AccessibilityID.composerParentPreview)
     }
 

@@ -102,6 +102,21 @@ struct ComposerParentContent: Equatable {
         return parts.joined(separator: ". ")
     }
 
+    /// What VoiceOver reads for the post a composer shows, read-only, as one element: what the composer does with it
+    /// ("Replying to", "Reposting"), its author and `spokenSummary`; a deleted post is only the deleted message. A
+    /// nameless author is `unnamed`, what the preview shows for them.
+    static func spokenLabel(_ action: String, for post: TimelinePost, unnamed: String = "Unnamed") -> String {
+        let content = ComposerParentContent(post)
+        guard !content.isDeleted else { return content.spokenSummary }
+        let name = post.author?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return "\(action) \(name.isEmpty ? unnamed : name): \(content.spokenSummary)"
+    }
+
+    /// `spokenLabel` for the repost's preview, `RepostPreviewCard`, which shows a nameless author's short pubky.
+    static func spokenRepostLabel(for original: TimelinePost) -> String {
+        spokenLabel("Reposting", for: original, unnamed: original.details.author.shortPubky)
+    }
+
     static func attachmentCountLabel(_ count: Int) -> String {
         "\(count) attachment\(count == 1 ? "" : "s")"
     }

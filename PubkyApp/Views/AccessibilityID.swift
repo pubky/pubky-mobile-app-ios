@@ -109,6 +109,8 @@ enum AccessibilityID {
     static let composerDiscardButton = "composer.discard"
     static let composerKeepEditingButton = "composer.keepEditing"
     static let composerParentPreview = "composer.parent"
+    /// The post being reposted, under the composer's text.
+    static let composerRepostPreview = "composer.repostPreview"
     static let composerTagMessage = "composer.tagMessage"
     static func composerTag(_ label: String) -> String { "composer.tag.\(label)" }
     static func composerDerivedTag(_ label: String) -> String { "composer.derivedTag.\(label)" }

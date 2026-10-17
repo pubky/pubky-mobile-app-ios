@@ -96,10 +96,14 @@ struct ComposerView: View {
                             .padding(.top, Spacing.s4)
                             .padding(.leading, avatarSize + Spacing.s3)
                     }
-                    // Web `PostInput` shows the post being reposted under the text.
+                    // Web `PostInput` shows the post being reposted under the text. Read-only, like the reply's parent:
+                    // one element, so neither a tap nor VoiceOver opens the card or its links behind the sheet.
                     if let original = model.original {
                         RepostPreviewCard(original: EmbeddedPost(original), endpoints: endpoints)
                             .allowsHitTesting(false)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(ComposerParentContent.spokenRepostLabel(for: original))
+                            .accessibilityIdentifier(AccessibilityID.composerRepostPreview)
                             .padding(.top, Spacing.s4)
                             .padding(.leading, avatarSize + Spacing.s3)
                     }

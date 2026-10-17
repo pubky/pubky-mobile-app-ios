@@ -131,6 +131,16 @@ struct ComposerParentContentTests {
         #expect(!ComposerParentContent(try parent(content: " [DELETED]")).isDeleted)
     }
 
+    @Test func aPreviewIsReadAsWhatTheComposerDoesWithIt() throws {
+        var post = try parent(content: "Hello there")
+        #expect(ComposerParentContent.spokenLabel("Replying to", for: post) == "Replying to Unnamed: Hello there", "no author loaded, as the parent shows it")
+        #expect(ComposerParentContent.spokenRepostLabel(for: post) == "Reposting \(author.shortPubky): Hello there", "the short pubky, as the repost's card shows it")
+        post = TimelinePost(post: post.post, author: NexusUserDetails(id: author, name: " Satoshi ", bio: "", image: nil, links: nil, status: nil, indexedAt: 0), attachments: [])
+        #expect(ComposerParentContent.spokenLabel("Replying to", for: post) == "Replying to Satoshi: Hello there")
+        #expect(ComposerParentContent.spokenRepostLabel(for: post) == "Reposting Satoshi: Hello there")
+        #expect(ComposerParentContent.spokenRepostLabel(for: try parent(content: "[DELETED]")) == "This post has been deleted by its author.")
+    }
+
     @Test func aBrokenArticleEnvelopeFallsBackToItsText() throws {
         let content = ComposerParentContent(try parent(content: "not json at all", kind: "long"))
         #expect(content.body == .text("not json at all"))
