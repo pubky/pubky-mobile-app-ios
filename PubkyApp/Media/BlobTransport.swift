@@ -26,7 +26,6 @@ enum InvalidRequestReason: Equatable, Sendable {
     case pathMismatch
     case badBlobID
     case schemeNotAllowed
-    case homeserverChanged
 }
 
 /// A HEAD of the blob's path before its first PUT (§3.4 of the upload plan).
@@ -73,17 +72,14 @@ enum PutOutcome: Equatable, Sendable {
     case created
     /// Another 2xx (200, 204): stored, but whether by this PUT or over an existing blob is not known.
     case accepted(status: Int)
-    /// Only as the answer to our own `If-None-Match: *` (412): the blob was already there.
-    case alreadyPresent
 }
 
 /// What the transport reports; the upload service turns it into user-facing errors.
 enum BlobTransportError: Error, Equatable, Sendable {
     /// The request builder or the allow-rule refused; nothing was sent.
     case invalidRequest(InvalidRequestReason)
-    /// A non-success status. `bodyPrefix` is at most 256 bytes of the body (never shown to the user) and
-    /// `retryAfter` is parsed from `Retry-After`.
-    case http(status: Int, contentType: String?, bodyPrefix: String, retryAfter: Duration?)
+    /// A non-success status. `bodyPrefix` is at most 256 bytes of the body (never shown to the user).
+    case http(status: Int, contentType: String?, bodyPrefix: String)
     /// A 3xx, or a 1xx hand-off such as resumable uploads' `104`: both are refused, so the request ended there.
     case redirect(status: Int)
     /// A URLError. A trust evaluation this client rejected is `.serverCertificateUntrusted`, never `.cancelled`.
@@ -100,23 +96,16 @@ protocol BlobTransport: Sendable {
     /// `HEAD` of the blob's path on `storage.route`, no credentials. Never throws: a failure is in the response.
     func head(_ upload: BlobUpload, at storage: ResolvedStorage) async -> ProbeResponse
 
-    /// Authenticated `PUT` of `upload.fileURL` on `storage.route`. `ifNoneMatch` only when `/info` lists
-    /// `conditional-writes`.
+    /// Authenticated, unconditional `PUT` of `upload.fileURL` on `storage.route`, one attempt (the web's `putBlob`).
     func put(
         _ upload: BlobUpload,
         cookie: SessionCookie,
         at storage: ResolvedStorage,
-        ifNoneMatch: Bool,
         progress: UploadProgress?
     ) async throws(BlobTransportError) -> PutOutcome
 }
 
 extension BlobTransport {
-    /// The `/info` features; any failure is an empty set (so the legacy route).
-    func features(at endpoint: HomeserverEndpoint) async -> Set<String> {
-        await info(at: endpoint).features ?? []
-    }
-
     /// The HEAD before a first PUT, classified (§3.4).
     func presence(of upload: BlobUpload, at storage: ResolvedStorage) async -> BlobPresence {
         BlobPresence(await head(upload, at: storage), contentHash: upload.contentHash)

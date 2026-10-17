@@ -120,7 +120,7 @@ struct MediaWriteServiceTests {
         let published = try await rig.publish(images.map { .prepared($0) }, tags: ["photos"]).get()
 
         #expect(rig.transport.putCalls.count == 2)
-        #expect(rig.transport.putCalls.allSatisfy { !$0.ifNoneMatch && $0.cookieOwner == owner && $0.host == "homeserver.pubky.app" && $0.route == .pathAddressed })
+        #expect(rig.transport.putCalls.allSatisfy { $0.cookieOwner == owner && $0.host == "homeserver.pubky.app" && $0.route == .pathAddressed })
         #expect(rig.transport.presenceCalls.count == 2, "one HEAD per blob")
         let puts = rig.puts
         #expect(puts.count == 4, "two records, the post, one tag: \(puts)")
@@ -162,7 +162,7 @@ struct MediaWriteServiceTests {
     @Test func aFailedUploadStopsThePublishWithoutRollingBackItsSiblings() async throws {
         let rig = Rig()
         let images = try (1...3).map { try rig.image($0) }
-        let failing = BlobTransportError.http(status: 500, contentType: "text/plain", bodyPrefix: "boom", retryAfter: nil)
+        let failing = BlobTransportError.http(status: 500, contentType: "text/plain", bodyPrefix: "boom")
         rig.transport.scriptPut(.failure(failing), forBlob: try rig.blobID(images[1]))
 
         let outcome = await rig.publish(images.map { .prepared($0) })

@@ -110,8 +110,6 @@ struct LocalProfileModelTests {
 
         let someoneElse = details(other)
         #expect(rig.model.details(someoneElse) == someoneElse)
-        #expect(rig.model.avatar(for: other) == nil && rig.model.avatar(for: nil) == nil)
-        #expect(rig.model.avatar(for: viewer) == .unchanged)
     }
 
     @Test func recordingDropsTheViewersUserCacheEntries() async throws {

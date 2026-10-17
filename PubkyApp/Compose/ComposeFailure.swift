@@ -72,7 +72,7 @@ enum ComposeFailure: Error, Equatable, Sendable {
     var httpStatus: Int? {
         switch self {
         case .write(let error): return error.httpStatus
-        case .media(.upload(.http(let status, _, _, _))): return status
+        case .media(.upload(.http(let status, _, _))): return status
         case .media, .cancelled: return nil
         }
     }

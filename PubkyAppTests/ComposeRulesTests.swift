@@ -266,14 +266,14 @@ struct ComposeFailureTests {
     @Test func aFullQuotaOnAnyPutIsTheStorageMessage() {
         let expected = "You have reached your storage limit. Contact support to request more space."
         #expect(ffi("507 Insufficient Storage").message(isReply: false) == expected)
-        #expect(ComposeFailure.media(.upload(.http(status: 507, contentType: "text/plain", bodyPrefix: "x", retryAfter: nil))).message(isReply: true) == expected)
+        #expect(ComposeFailure.media(.upload(.http(status: 507, contentType: "text/plain", bodyPrefix: "x"))).message(isReply: true) == expected)
     }
 
     @Test func aLostSessionIsTheSignInMessage() {
         let expected = "Session expired. Please sign in."
         #expect(ComposeFailure.write(.notSignedIn).message(isReply: false) == expected)
         #expect(ffi("401 Unauthorized").message(isReply: false) == expected)
-        #expect(ComposeFailure.media(.upload(.http(status: 401, contentType: nil, bodyPrefix: "", retryAfter: nil))).message(isReply: true) == expected)
+        #expect(ComposeFailure.media(.upload(.http(status: 401, contentType: nil, bodyPrefix: ""))).message(isReply: true) == expected)
     }
 
     @Test func sizeLimitsKeepTheirOwnMessages() {

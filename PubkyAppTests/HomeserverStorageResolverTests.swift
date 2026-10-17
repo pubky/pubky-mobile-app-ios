@@ -47,7 +47,6 @@ struct HomeserverStorageResolverTests {
         transport.scriptInfo(ProbeResponse(errorCode: .timedOut))
         let storage = try await resolver().storage(for: owner)
         #expect(storage.route == .legacy)
-        #expect(storage.features.isEmpty)
         #expect(storage.endpoint.host == "homeserver.pubky.app")
     }
 

@@ -53,29 +53,24 @@ enum StorageRoute: Equatable, Sendable {
     case legacy
 }
 
-/// One resolution of the owner's storage: the endpoint, the route to use there, and the `/info` features it came
-/// with. A publish takes one snapshot and uses it for all its requests.
+/// One resolution of the owner's storage: the endpoint and the route to use there. A publish takes one snapshot and
+/// uses it for all its requests.
 struct ResolvedStorage: Equatable, Sendable {
     let endpoint: HomeserverEndpoint
     let route: StorageRoute
-    let features: Set<String>
 
-    fileprivate init(endpoint: HomeserverEndpoint, route: StorageRoute, features: Set<String>) {
+    fileprivate init(endpoint: HomeserverEndpoint, route: StorageRoute) {
         self.endpoint = endpoint
         self.route = route
-        self.features = features
     }
 
     /// The storage `/info` describes at a resolved endpoint: the route follows the features. The endpoint itself can
     /// only come from `HTTPSRecordSelector`, so this cannot point anywhere the selector would not.
     init(endpoint: HomeserverEndpoint, features: Set<String>) {
-        self.init(endpoint: endpoint, route: Self.route(for: features), features: features)
+        self.init(endpoint: endpoint, route: Self.route(for: features))
     }
 
     var homeserver: String { endpoint.homeserver }
-
-    /// Blob PUTs may send `If-None-Match: *` (homeserver PR #578, not released yet).
-    var supportsConditionalWrites: Bool { features.contains(StorageFeature.conditionalWrites) }
 
     /// The route `/info` asks for: path-addressed when advertised, legacy otherwise (including when `/info` failed).
     static func route(for features: Set<String>) -> StorageRoute {
@@ -86,7 +81,6 @@ struct ResolvedStorage: Equatable, Sendable {
 /// `/info` feature names this client acts on.
 enum StorageFeature {
     static let pathAddressedStorage = "path-addressed-storage"
-    static let conditionalWrites = "conditional-writes"
 }
 
 /// What the transport may connect to, and which hosts are anchored to which roots (§4.4, §4.5 of the upload plan).
@@ -322,8 +316,8 @@ extension HomeserverEndpoint {
 
 extension ResolvedStorage {
     /// Tests only.
-    static func testing(endpoint: HomeserverEndpoint, route: StorageRoute = .pathAddressed, features: Set<String> = [StorageFeature.pathAddressedStorage]) -> ResolvedStorage {
-        ResolvedStorage(endpoint: endpoint, route: route, features: features)
+    static func testing(endpoint: HomeserverEndpoint, route: StorageRoute = .pathAddressed) -> ResolvedStorage {
+        ResolvedStorage(endpoint: endpoint, route: route)
     }
 }
 #endif

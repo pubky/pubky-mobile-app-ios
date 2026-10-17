@@ -100,12 +100,6 @@ final class LocalProfileModel {
         )
     }
 
-    /// The saved picture for `pubky`: nil for anyone but the viewer, or before a save.
-    func avatar(for pubky: String?) -> Avatar? {
-        guard pubky == viewer else { return nil }
-        return entry?.avatar
-    }
-
     /// `profile.json` as specs writes it.
     private struct WrittenProfile: Decodable {
         let name: String

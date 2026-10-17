@@ -57,7 +57,7 @@ struct HomeserverTrustWireTests {
         let storage = ResolvedStorage.testing(endpoint: .testing(scheme: .https, host: "localhost", port: port))
         let cookie = try SessionCookie(sessionSecret: "\(owner):SENTINELCOOKIE123", expectedOwner: owner)
         do {
-            return .success(try await transport.put(upload, cookie: cookie, at: storage, ifNoneMatch: false, progress: nil))
+            return .success(try await transport.put(upload, cookie: cookie, at: storage, progress: nil))
         } catch {
             return .failure(error)
         }
