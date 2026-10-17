@@ -345,11 +345,11 @@ private final class TaskHandle: Sendable {
         var cancelled = false
     }
 
-    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+    private let state = OSAllocatedUnfairLock(initialState: State())
 
     /// Resumes `task`, or cancels it at once when the caller was cancelled before it started.
     func start(_ task: URLSessionTask) {
-        let cancelled = state.withLockUnchecked { state -> Bool in
+        let cancelled = state.withLock { state -> Bool in
             state.task = task
             return state.cancelled
         }
@@ -358,7 +358,7 @@ private final class TaskHandle: Sendable {
     }
 
     func cancel() {
-        let task = state.withLockUnchecked { state -> URLSessionTask? in
+        let task = state.withLock { state -> URLSessionTask? in
             state.cancelled = true
             return state.task
         }

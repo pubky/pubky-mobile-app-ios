@@ -19,8 +19,7 @@ enum AvatarCrop {
     }
 
     /// A picked picture, downsampled: oriented up, at scale 1, so its points are its pixels (the crop rect's space).
-    /// `CGImage` is immutable, hence `@unchecked Sendable`.
-    struct Source: @unchecked Sendable {
+    struct Source: Sendable {
         let image: CGImage
         let family: Family
     }
