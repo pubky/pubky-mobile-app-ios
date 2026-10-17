@@ -106,7 +106,7 @@ final class EditProfileModel {
     /// A picked picture waiting for its crop: the screen shows the crop while this is set.
     private(set) var pendingCrop: AvatarCrop.Source?
     /// Picks loading (an iCloud original can take seconds) and crops being written: Save waits for them, as Post waits
-    /// for the composer's photos (lean upload plan §2).
+    /// for the composer's photos.
     private(set) var avatarJobs = 0
     /// Which pick is the latest: an older one that finishes late is dropped.
     @ObservationIgnored private var pickGeneration = 0

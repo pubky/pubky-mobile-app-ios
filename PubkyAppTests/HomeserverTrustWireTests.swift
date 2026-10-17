@@ -42,8 +42,8 @@ private func tlsListener() async throws -> (RawHTTPListener, Int) {
     return (listener, try await listener.start())
 }
 
-/// Real TLS handshakes against the upload session (§8.2 of the upload plan): an anchored host is trusted only through
-/// its anchors, and there is no path that accepts any certificate. Also shows which delegate gets the challenge (U22):
+/// Real TLS handshakes against the upload session: an anchored host is trusted only through its anchors, and there is
+/// no path that accepts any certificate. Also shows which delegate gets the challenge:
 /// a rejection reported as `.serverCertificateUntrusted` was recorded by the task's own delegate.
 @Suite(.serialized, .timeLimit(.minutes(1)), .enabled(if: testIdentityAvailable, "SecPKCS12Import produced no identity in this test host"))
 struct HomeserverTrustWireTests {

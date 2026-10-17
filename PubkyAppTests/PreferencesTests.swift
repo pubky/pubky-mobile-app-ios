@@ -144,7 +144,7 @@ struct PreferencesSyncTests {
         #expect(model.preferences.muted.isEmpty)
     }
 
-    // MARK: Mutes and the settings document (M7)
+    // MARK: Mutes and the settings document
 
     /// The remote document of a device that changed a toggle at `updatedAt`.
     private static func remoteDocument(updatedAt: Int64, replyNotifications: Bool = true) -> String {

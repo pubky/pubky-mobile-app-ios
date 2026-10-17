@@ -28,7 +28,7 @@ enum InvalidRequestReason: Equatable, Sendable {
     case schemeNotAllowed
 }
 
-/// A HEAD of the blob's path before its first PUT (§3.4 of the upload plan).
+/// A HEAD of the blob's path before its first PUT: a blob that was already there is never rolled back.
 enum BlobPresence: Equatable, Sendable {
     /// 200 with the ETag of these exact bytes.
     case matching
@@ -39,7 +39,7 @@ enum BlobPresence: Equatable, Sendable {
     /// Anything else: another status or a transport error.
     case unknown
 
-    /// Classifies what a HEAD of `contentHash`'s blob saw (§3.4).
+    /// Classifies what a HEAD of `contentHash`'s blob saw.
     init(_ response: ProbeResponse, contentHash: String) {
         guard response.errorCode == nil, response.refused == nil, let status = response.status else {
             self = .unknown
@@ -106,7 +106,7 @@ protocol BlobTransport: Sendable {
 }
 
 extension BlobTransport {
-    /// The HEAD before a first PUT, classified (§3.4).
+    /// The HEAD before a first PUT, classified.
     func presence(of upload: BlobUpload, at storage: ResolvedStorage) async -> BlobPresence {
         BlobPresence(await head(upload, at: storage), contentHash: upload.contentHash)
     }

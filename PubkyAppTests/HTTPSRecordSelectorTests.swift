@@ -19,7 +19,7 @@ private func endpoint(for target: String, port: Int? = nil) -> HomeserverEndpoin
     return nil
 }
 
-/// §3.1 of the upload plan: the first ICANN record, the host rules, the port rules.
+/// Which HTTPS record a blob goes to: the first ICANN record, the host rules, the port rules.
 struct HTTPSRecordSelectorTests {
     @Test func productionFixtureSelectsHomeserverPubkyApp() throws {
         let records = try SDKResponseDecoder.httpsRecords(from: SDKFixtures.httpsRecordsResponse()).get()

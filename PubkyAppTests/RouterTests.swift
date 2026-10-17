@@ -4,8 +4,8 @@ import Testing
 import UIKit
 @testable import PubkyApp
 
-/// `MainView` used to hand every card a new closure each time its body ran, which invalidated all of them (review
-/// M8). Navigation now lives in a `Router`, and the environment value wraps it and compares by identity.
+/// `MainView` used to hand every card a new closure each time its body ran, which invalidated all of them.
+/// Navigation now lives in a `Router`, and the environment value wraps it and compares by identity.
 @MainActor
 struct RouterTests {
     private let viewer = SDKFixtures.pubky

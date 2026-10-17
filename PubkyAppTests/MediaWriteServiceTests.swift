@@ -95,7 +95,7 @@ private func result(of task: Task<MediaPublishResult, any Error>) async -> Resul
     }
 }
 
-/// Upload and publish with attachments (lean upload plan §1.1, §5; web `commitCreate`).
+/// Upload and publish with attachments (architecture.md, Binary uploads; web `commitCreate`).
 struct MediaWriteServiceTests {
     // MARK: Order
 
@@ -167,7 +167,7 @@ struct MediaWriteServiceTests {
 
         let outcome = await rig.publish(images.map { .prepared($0) })
         #expect(outcome == .failure(.failed(.media(.upload(failing)))))
-        #expect(rig.deletes.isEmpty, "no sibling rollback (web create path, Q1)")
+        #expect(rig.deletes.isEmpty, "no sibling rollback (web create path)")
         #expect(!rig.puts.contains { $0.contains("/posts/") }, "no post")
         let failedBlob = "pubky://\(owner)/pub/pubky.app/blobs/\(try rig.blobID(images[1]))"
         #expect(!rig.sdk.writeCalls.contains { $0.content.contains(failedBlob) }, "the failed blob's record is never PUT")

@@ -4,7 +4,7 @@ import Testing
 
 /// The error banner's timer had no id: when a second error replaced the first while the banner showed, the timer was
 /// not restarted, and (because a cancelled sleep fell through to `dismissError()`) the first one's timer cleared the
-/// newer error early. Nothing was announced to VoiceOver (review L6).
+/// newer error early. Nothing was announced to VoiceOver.
 @MainActor
 struct BannerLifecycleTests {
     /// A sleep the test finishes by hand, so nothing waits on the clock.

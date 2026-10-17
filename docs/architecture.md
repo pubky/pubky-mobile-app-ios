@@ -7,6 +7,9 @@ SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
                      ├──▶ PubkyAuthService ──▶ SessionStore (KeychainSessionStore)
                      │          └──────────▶ PubkySDKClient (LivePubkySDKClient) ──▶ PubkyCoreKit (uniffi bindings)
                      └──▶ ProfileService ──▶ HTTPClient (URLSession) ──▶ Nexus
+
+Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + PubkySDKClient (JSON PUT/DELETE) ──▶ homeserver
+         MediaWriteService ──▶ ImagePreparer, HomeserverStorageResolver, URLSessionBlobTransport (blobs) ──▶ homeserver
 ```
 
 - **Views** render `AppSessionState` and call model methods. No IO.
@@ -19,6 +22,9 @@ SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
   (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
 - **ProfileService** reads `GET {nexus}/v0/user/{pubky}/details` and builds `{cdn}/avatar/{pubky}?v={indexed_at}`
   only when `image` is non-null.
+- **SocialWriteService** builds the objects with `pubky-app-specs` and writes them through the FFI, all but
+  `settings.json` and the mutes, which **PreferencesSyncService** writes; **MediaWriteService** adds the photo
+  uploads, whose bytes take their own transport (see "Binary uploads").
 
 Everything is constructor-injected (`AppDependencies.live()`); tests and `-uiFixture` journeys swap in the fakes
 under `PubkyApp/Debug/` (compiled only in Debug).
@@ -45,7 +51,9 @@ pubky-core-ffi `74fea507`, `pubky` 0.10.0:
 
 ## Execution lanes
 
-Every FFI call runs on a `Thread`, never on the main actor or the cooperative pool:
+Every pubky-core-ffi call runs on a `Thread`, never on the main actor or the cooperative pool. The
+`pubky-app-specs` builders (`PubkyAppSpecsKit`) do no IO and run inline wherever they are called; the costliest is
+`createBlob`, which hashes the whole sanitized file (at most 5 MiB today):
 
 - **General lane** (`SerialLane`): one thread, FIFO, for the auth calls: `startCookieAuthFlow`, `revalidateSession`,
   `signOut`. Nothing else runs here.
@@ -163,7 +171,13 @@ resolve to a Pubky screen (`pubky.app` URLs, `pubky://` URIs) are tappable; ever
 destination after the text. An article link whose text looks like a different address (`[paypal.com](https://evil.example)`)
 gets the real host appended in muted text. Behind the parsers, the app-wide `openURL` action (`ExternalLinkPolicy`)
 discards anything but web links, which ask "Leave Pubky?" with the full URL when the privacy setting is on, and the app's
-own `pubkyapp://` routes.
+own `pubkyapp://` routes. One place opens more, as the web's `shouldBypassLinkConfirmation`: a profile's Links section
+opens its `mailto:` and `tel:` links, and links to pubky.app itself (the host, ignoring `www.`), without the question
+(`ExternalLinkPolicy.bypassesConfirmation`). The web opens its own links in a new tab of the app; on iOS a pubky.app
+link to a profile (`/profile/<pubky>`) or a post (`/post/<author>/<id>`) opens that screen in the app
+(`ExternalLinkPolicy.appScreen`), and any other pubky.app page opens in Safari. On the web, article links follow the
+same `shouldBypassLinkConfirmation` rule, and links in a short post's text never ask; on iOS both ask like every web
+link outside a profile's Links section.
 
 Link previews (`PubkyApp/LinkPreview/`, `LinkPreviewView`) go through the web app's first-party proxy,
 `GET https://pubky.app/api/og-metadata?url=<encodeURIComponent(url)>`, like the web's `useOgMetadata`, so the device never
@@ -174,11 +188,16 @@ links are not fetched (the web plays them inline) and YouTube/Vimeo get the same
 
 ## Write side: pubky-app-specs as a second package
 
-Writes need two things: the object to PUT (validated JSON, id, homeserver path) and the transport. The transport is
-pubky-core-ffi's `putWithSession` / `deleteWithSession`, exposed through `PubkySDKClient`. The objects come from
-`pubky-app-specs`, wrapped by UniFFI in `Packages/PubkyAppSpecsKit` (`createFollow`, `createTag`, `createPost`,
-`parseUri`, `validationLimitsJson`), so ids and sanitization are byte-identical to the web app (verified against the
-npm package in `PubkyAppSpecsKitContractTests`).
+Writes need two things: the object to PUT (validated JSON, id, homeserver path) and the transport. Every JSON object
+(follows, mutes, tags, posts, file records, `profile.json`, `settings.json`) goes through pubky-core-ffi's
+`putWithSession` / `deleteWithSession`, exposed through `PubkySDKClient`. Blob bytes are the exception: the FFI PUTs
+text only, so they take `URLSessionBlobTransport` (see "Binary uploads"). The objects come from `pubky-app-specs`,
+wrapped by UniFFI in `Packages/PubkyAppSpecsKit` (`createFollow`, `createMute`, `createTag`, `createPost`, `createUser`,
+`createBlob`, `createFile`, the URI builders, `parseUri`, `validationLimitsJson`), so ids and sanitization are
+byte-identical to the web app (verified against the npm package in `PubkyAppSpecsKitContractTests`). The one JSON
+object specs does not define is `settings.json`, the web's `SettingsNormalizer` document, which
+`PreferencesSyncService` encodes itself (see "Settings and mutes"); that service also writes the mutes, and
+`SocialWriteService` writes the rest.
 
 Two constraints were found while proving this on device:
 
@@ -197,11 +216,16 @@ lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the pu
 `PostWriteService` (`PubkyApp/Compose/`) is the post flow over `SocialWriteService`:
 
 1. `prepare` builds the object with specs `createPost`: the trimmed text, the kind inferred like the web
-   (`ComposeRules.inferKind`: a video URL is `video`, any other link `link`, else `short`) and the parent URI for a
-   reply. Ids are timestamps, so this happens once per attempt.
+   (`ComposeRules.inferKind`: a video URL in the text is `video`, any other link `link`; then by the attachments' types,
+   `video`, `image` or `file`; else `short`. The composer attaches only images today, so `image`), the parent URI
+   for a reply, the embed for a repost and the file URIs of its photos. Ids are timestamps, so this happens once per
+   attempt.
 2. `publish` PUTs the JSON at its URL. A failure keeps the `PreparedPost` and tapping Post again re-sends the same
    object (same id, same JSON), so a PUT that landed but whose response was lost is overwritten, not duplicated.
-   Any edit to the text or the tags drops it and the next attempt prepares a new one.
+   Any edit to the text, the tags or the photos drops it and the next attempt prepares a new one. A post with photos
+   goes through `MediaWriteService` instead, and its retry depends on how it failed: after a failed upload or a
+   definite rejection of the post (rolled back), the next tap uploads again with new ids, reusing the sanitized files;
+   after a post PUT with an unknown outcome, it re-sends the same post without uploading (see "Binary uploads").
 3. Only once the post is accepted, one tag PUT per label: the explicit composer tags first, then the hashtags in the
    text, deduplicated case-insensitively and capped at 5 together. A tag that fails does not fail the post; the
    banner says "Posted, but some tags couldn't be added."
@@ -213,7 +237,7 @@ not `String.count`. Typing past the limit is allowed; Post is disabled.
 
 `ComposerModel` is one composer's state machine (`editing` → `publishing` → `failed` or `published`) and
 `ComposerView` renders it as the sheet `MainView` presents from the `\.compose` environment action (entry points
-hand it a `ComposeContext`: a new post or a reply to a `TimelinePost`). Mentions follow the web's
+hand it a `ComposeContext`: a new post, a reply to a `TimelinePost`, or a repost of one). Mentions follow the web's
 `useMentionAutocomplete`: `MentionRules` finds the `@name` or `pubky<id>` pattern ending at the UTF-16 caret,
 `MentionSearchModel` debounces 250 ms, searches `by_name` / `by_id`, hydrates through the users batch and drops stale
 responses, and a selection writes `pubky<id> ` into the text (the renderer turns it into `@name` afterwards).
@@ -229,7 +253,34 @@ list, `rootPosts` is the name the list view calls), and the post and reply count
 local ones, never counting twice a post Nexus already indexed (the entry keeps the counts of the cached profile from
 when it was recorded), less the ones just deleted (`DeletedPostsModel.ownPostCount` / `ownReplyCount`).
 Recording drops the affected cache entries. A post detail opened for a post that only exists locally is seeded with
-the local copy: a failed refetch keeps it and a failed replies fetch shows "No replies yet."
+the local copy: a failed refetch keeps it and a failed replies fetch shows "No replies yet." The overlay also keeps
+the photos of what the viewer published: `localFiles` maps each file URI to the sanitized file that was uploaded, for
+the same 15 minutes and also once Nexus lists the post (its CDN copies can lag), and cards draw those files instead of
+the CDN's. While the overlay keeps any of a post's files, the card shows those rather than Nexus's file records
+(`shownAttachments(for:)`), as the web's local attachments win, so a fresh post that Nexus lists before all its file
+records shows every picture, not "N attachments" or only some. The files are deleted when their time is up, and the
+scratch directory goes at launch and sign-out.
+
+**Reposts** (web `commitCreate` with `originalPostId`). The repost pill opens the composer on `.repost(of:)`: the
+original shows under an optional comment as one read-only VoiceOver element, like the reply's parent (the web's preview
+there is a "View original post" link). The post carries specs' `embed` (the original's URI and *its* kind; the post's
+own kind comes from its own text and photos). Without text or photos it is a plain repost: its tags go on the original
+(`PreparedPost.tagTargetURI`, web `resolveTagTargetCompositeIdForPostCreate`), its local copy carries none, and
+`TagModel` shows them on the original at once (`showWritten`). On cards, `TimelinePost.actionTarget` follows the web's
+`getDisplayedPostId` (`PostMain`): on the viewer's own plain repost that is not a reply, the tags, the reply and the
+repost pill, with their counts, act on the original, and the card opens it, as a click on the web's card opens
+`displayedPostId`; the "Reposted" banner's "View" opens it too. That repost has no tags, reply or repost pill when its
+original is deleted or missing, as the web shows only "deleted" or "not found" there, or is a collection, as the web's
+collection share has no actions or tags; its card then opens the repost itself. Other people's reposts and quotes keep
+their own. The local overlay counts a repost on its original at once (`displayedRepostCount`, the `displayedReplyCount`
+rule) and drops the original's cached post. Differences from the web that stay: iOS has no Undo (the repost's menu
+Delete removes it, which is why the menu stays on the repost, also over a deleted original); the banner after a repost
+offers "View" where the web's toast and repost header offer Undo; the viewer's own plain repost keeps its own header
+above the original's preview instead of the web's flattened card; that repost opens itself when its original is deleted,
+missing or a collection, where a click on the web's card opens the original anyway; its own detail, reached from a
+notification, keeps its thread and reply bar while its pills act on the original, where the web shows the original's
+thread; and when the viewer deletes a repost that Nexus already counted and nothing points at, the original keeps that
+count until Nexus catches up, where the web takes it off at once.
 
 ### Deleting
 
@@ -273,8 +324,46 @@ with stale toggles look newer than the one that just changed them, and the next 
 The sync takes the `mutes/` listing as the truth except for the targets the viewer muted or unmuted since it started
 reading it, in flight or already written: the listing predates those, and their own write confirms or rolls them back.
 Signing out (and launching with no session, or one the homeserver rejected) removes every account's preferences, recent
-searches and notification marks from `UserDefaults` (`AccountDefaults` names the keys), next to the Nexus cache: nothing
-recorded for an account stays on the device. The next sign-in reads the toggles and mutes from the homeserver again.
+searches and notification marks from `UserDefaults` (`AccountDefaults` names the keys), next to the Nexus cache, and
+empties the scratch directory of photos (`MediaScratch`, emptied at every launch too): nothing recorded for an account
+stays on the device. The next sign-in reads the toggles and mutes from the homeserver again.
+
+### Profile editing
+
+Edit profile (web `/settings/edit`, `useProfileForm` in edit mode) opens from the own profile's Edit profile pill and
+Add Link, and from Settings ▸ Account. Each push gets its own `EditProfileModel`; `ProfileFormRules` holds the web's
+rules (lengths in code points, the X handle rewrite, the URL scheme check, the Add link dialog).
+
+- **Seed.** The form is filled once, for display and to tell an edit from an untouched field: from a fresh cached user,
+  else one fetch (falling back to a stale cached copy only when it fails), with the profile saved this session laid
+  over it. The seed runs in a task the model keeps, so a screen that leaves mid-fetch does not stop it and a `.task`
+  that runs again never seeds over edits.
+- **Avatar.** A pick (the photo picker, HEIC as JPEG) is downsampled to at most 2048 px with its orientation applied,
+  and the picked file deleted (`AvatarCrop.downsample`); TOCropViewController crops a square from that, written as JPEG
+  or PNG into the scratch directory (`AvatarCrop.square`). Save waits while a pick loads or a crop is written. The save
+  uploads the crop like a photo (`MediaWriteService.uploadImage`: prepared again, blob, file record) and writes its file
+  URI as `image`.
+- **Save** (web `ProfileApplication.commitChanges`, pubky-app #2709). It sends only what changed against the seed
+  (`EditProfileModel.changes`, web `getProfileChanges`): the name and bio when they differ, the links when the rows were
+  edited and save something else, the image only when the avatar was picked or deleted. Holding the session's profile
+  lock (`LocalProfileModel.withWriteLock`, web `withProfileLock`), so two saves from two forms never read the same copy,
+  it reads `profile.json` fresh on the homeserver lane, applies the changes to it, and PUTs the result: the status and
+  every field the form left alone stay as the homeserver has them (except an empty `image`, which is left out, where the
+  web passes it to specs and its save fails). A failed or unreadable read sends no `profile.json`; a 404 (a deleted
+  profile) is refused rather than recreated. The messages are the web's: "Session expired. Please sign in." (no session,
+  401), "Could not save profile" (403), "Could not update profile" (anything else, the 404 included). No retry, no
+  rollback: a picked avatar's blob and file record go up before the lock and the read, as on the web, so they stay after
+  a failed read or PUT, and "Try again!" uploads it again.
+- **Lifetime.** The save runs in a task the model keeps, inside a background activity, and reports through `MainView`
+  ("Profile updated", then the profile) after the screen is gone too. Only the background time running out cancels it,
+  before the PUT. One session read per save (`pinned()`).
+- **Local profile.** `LocalProfileModel` (one per signed-in session, in the environment) records the `profile.json`
+  that was sent and lays its name, bio, links and image over the viewer's details everywhere: cards, avatars (the
+  uploaded file for a new picture, the initial after a removal), the profile and the next form's seed. An untouched
+  avatar keeps this session's file only while the published image is still that one (the web's local avatar stays
+  until its own next avatar change, even when the picture was changed elsewhere). It drops the viewer's user cache
+  entries so the next read goes to Nexus. Unlike the web's local user row (IndexedDB, reconciled with Nexus) it is not
+  persisted and has no expiry: an accepted difference, since iOS has no local user database.
 
 ### Cards as buttons
 
@@ -284,6 +373,97 @@ the menu are siblings above it, never nested inside it. A tap gesture on the car
 touches on selectable text, which would otherwise never reach the button behind; it stops short of the tag editor and the
 pills, so a control that changes the view under the finger (the tag editor's "+") cannot also open the post. The same
 applies to collection cards and to the repost preview (which opens the original).
+
+## Binary uploads
+
+Photos on posts, replies and reposts, and the avatar, are blobs on the user's homeserver, written in the web's order:
+the blob, then a file record pointing at it, then the post or `profile.json` pointing at the file. The file records,
+posts and `profile.json` are JSON and go through the FFI like every other write; only the blob bytes do not.
+
+**Why URLSession.** The pinned FFI's `putWithSession` PUTs UTF-8 text only (a bytes PUT is pubky-core-ffi #25), so blob
+bytes go out through `URLSessionBlobTransport` (`PubkyApp/Media/`), a small transport built around the one secret it
+carries, the session cookie. Its session is its own: ephemeral, no cookie storage, credential store or URL cache, the
+User-Agent its only shared header, 60 s idle and 600 s per task, TLS 1.2 or later, two connections per host. It is
+never `.shared`, the Nexus session or a background session.
+
+**Where the bytes go.** `HomeserverStorageResolver` resolves once per publish or save, uncached: `getHomeserver` gives
+the owner's homeserver key and `resolveHttps` its signed HTTPS records, both on the homeserver lane.
+`HTTPSRecordSelector` picks the endpoint the way pubky 0.10 does for ICANN hosts: the records of the homeserver's own
+name, lowest priority first; the direct (PubkyTLS) record skipped; a port that is absent, 0 or 443 is the default and
+any other in range is used as given; an alias target is followed at most 3 hops (the SDK allows 7), with cycles refused.
+The endpoint keeps the homeserver key, which the cookie belongs to. Then `GET /info`, with no cookie and a 5 s timeout:
+when its features list `path-addressed-storage` the blob goes to `PUT /storage/<owner>/pub/pubky.app/blobs/<id>`,
+otherwise (a failed `/info` included, as in the SDK) to the legacy `PUT /pub/pubky.app/blobs/<id>` with
+`pubky-host: <owner>`.
+
+**Which hosts.** `HostPolicy` accepts a plain public DNS name (ASCII labels of `[a-z0-9-]`, at least one dot, a last
+label that is not all digits, no special-use suffix such as `local`, `internal`, `onion` or `test`) or a public
+dotted-quad IPv4, always over `https`. Loose IPv4 forms, IPv6 and `localhost` are refused; only DEBUG test policies
+allow `http://localhost:<port>`. Endpoints can only be made by the selector (their initialisers are file-private), the
+request builder (`StorageRequestBuilder`) is the only place a cookie goes on a request and checks scheme, host, port
+and the exact path, and the transport checks the host once more right before the request leaves.
+
+**The PUT.** One unconditional attempt per blob, as the web's `putBlob`. The sanitized file (at most 5 MiB) is read
+into memory and sent as the `httpBody` of a data task, so `Content-Length` is the file size and nothing is chunked.
+Never an upload task: from a file URLSession makes a resumable upload (`Upload-Draft-Interop-Version`,
+`Upload-Complete`), which a server can hand to another URL with a `104` that URLSession follows with the cookie before
+any delegate can stop it. Redirects are refused (`willPerformHTTPRedirection` answers nil, and a 3xx is an error), and
+so is every 1xx but 100: the delegate cancels the task and the status is reported as a refused hand-off. Response
+bodies are capped: a PUT keeps 256 bytes and is cancelled past 64 KiB, `/info` keeps 16 KiB, a HEAD nothing. A 201 is
+created, another 2xx accepted, anything else an HTTP error whose body is never shown.
+
+**Trust.** `HomeserverTrust` evaluates `homeserver.pubky.app` against the ISRG roots only (X1, X2, YE and YR, bundled
+in `Resources/ISRG` with their SHA-256 pinned by a test, through `SecTrustSetAnchorCertificatesOnly`), so a
+TLS-inspection root installed by MDM or the user cannot read the cookie; a rejected chain is reported as an untrusted
+certificate. Every other homeserver gets iOS system trust. That is the residual: the app cannot know which roots another
+homeserver uses. No other kind of challenge gets a credential.
+
+**The cookie.** `SessionCookie` turns the Keychain secret `<owner>:<cookie>` into `Cookie: <owner>=<cookie>`, as the SDK
+derives it, and refuses a malformed value or another owner; every textual form of it is `<redacted>`. The cookie is a
+bearer credential bound to no homeserver, so any host it reached could replay it, which is why the host rules above
+are strict. The FFI's own text writes send the same cookie the same way; binding it is upstream (pubky-core #578).
+
+**Order and rollback** (`MediaWriteService`, web `PostController.commitCreate` → `FileApplication.commitCreate` →
+`PostApplication.commitCreate`). The session is read once (`SocialWriteService.pinned()`: the Keychain item is
+`WhenUnlockedThisDeviceOnly`, and a publish can outlast the lock). Before any network each photo is prepared and its
+blob and file record minted (a file id is a microsecond timestamp; a duplicate is minted again), and the post is
+built with the file URIs in order. The storage is resolved once. Uploads run two at a time (URLSession runs a task's
+timeouts while it waits for one of its two connections): an unauthenticated HEAD (anything but a 404 marks the blob as
+there before), the blob PUT, then the file record PUT through the FFI. A failed upload ends the publish without rolling
+back the others, as on the web's create path. Then the post PUT and its tags.
+
+- A **definite rejection** of the post (a 4xx but 408, a 507, or nothing sent) rolls the uploads back, best effort,
+  like the web's `commitDeleteUploaded`: per attachment the blob, then its record, which is kept when the blob DELETE
+  failed; three tries, 500 ms × n apart, a 404 counting as done. A blob the HEAD found there before is never
+  deleted: the web skips a blob that another of its cached file records uses, and iOS has no such file table.
+- Anything else (no status, a 408, another 5xx: a gateway 502 or 504 can follow a committed write) is **ambiguous**:
+  nothing is rolled back, the composer keeps the post and its uploads, and the next tap re-sends that same post
+  without uploading. A re-send never rolls back. This is a deliberate difference: the web rolls back after any failed
+  post PUT, which can delete the files of a post that did land.
+
+Cancellation (the sheet closing, the background time running out) is checked before every PUT, tag and rollback
+DELETE; a call already on the SDK lane still lands, and what landed stays.
+
+**Image preparation** (`ImagePreparer`, web `stripImageMetadata.ts`, with ImageIO instead of a canvas). The type is
+read from the bytes: JPEG, PNG, GIF, WebP or HEIC/HEIF; anything else is refused, and so is an original over 20 MiB.
+A GIF is uploaded unchanged, as on the web, and refused over 5 MiB. An animated WebP is refused (keeping its frames
+would need the web's chunk stripping). Everything else is drawn from its primary image into an 8-bit sRGB context with
+its orientation applied, and written with no source property (no EXIF, GPS, TIFF, IPTC or XMP, and never the source's
+colour profile, which can name the device): PNG stays PNG, HEIC/HEIF or WebP with transparency becomes PNG, the rest
+JPEG (ImageIO cannot write WebP). The longest edge steps 2048 → 1536 → 1280 → 1024 → 768, never upscaled, with JPEG
+qualities 0.82 → 0.52 at each edge, and the first result of at most 5 MiB wins. The photo picker hands HEIC and
+ProRAW over as JPEG (`.compatible`).
+
+**Scratch directory.** `MediaScratch` (`tmp/PubkyMedia/`) holds the picks (copied out of the picker), their sanitized
+copies and the avatar crops. A picked original is deleted once it is prepared (it can carry GPS); a sanitized file is
+kept for retries until the publish succeeds, the photo is removed or the draft is discarded. The directory is emptied
+at launch (`AppDependencies.forCurrentProcess`) and at sign-out (`AppSessionModel`), and iOS may clear `tmp` as well.
+
+**Local display.** After a publish the post's photos show from the uploaded files (see "Local overlay" under
+Composing), and a saved avatar from its uploaded file for the session (`LocalProfileModel`). `ImageLoader` reads a
+`file:` URL only inside the scratch directory and never hands one to its URL session.
+
+**Not yet.** Video, audio and other files, and deleting the files of a deleted post.
 
 ## Later upgrade path
 

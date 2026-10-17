@@ -1,7 +1,7 @@
 import Foundation
 
 /// `tmp/PubkyMedia/`: the composer's photos (as picked, then sanitized) while a draft holds them, and after a publish
-/// while the new post shows from them (lean upload plan §2, §3). Emptied at launch and on sign-out; the system may also
+/// while the new post shows from them, and the avatar's crops. Emptied at launch and on sign-out; the system may also
 /// clear `tmp` while the app is not running.
 struct MediaScratch: Sendable {
     let directory: URL

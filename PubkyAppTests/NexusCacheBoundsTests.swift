@@ -3,8 +3,8 @@ import Testing
 import UIKit
 @testable import PubkyApp
 
-/// `NexusCache`'s memory layer was an unbounded dictionary for the life of the process (review L12). It is bounded in
-/// bytes now, and what it drops is still on disk.
+/// `NexusCache`'s memory layer was an unbounded dictionary for the life of the process. It is bounded in bytes now, and
+/// what it drops is still on disk.
 struct NexusCacheBoundsTests {
     private func directory() -> URL {
         FileManager.default.temporaryDirectory.appending(path: "nexus-cache-bounds-\(UUID().uuidString)")

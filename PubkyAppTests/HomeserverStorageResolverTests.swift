@@ -5,7 +5,7 @@ import Testing
 private let owner = SDKFixtures.pubky
 private let homeserver = SDKFixtures.productionHomeserver
 
-/// One resolution per publish: homeserver key, ICANN endpoint, `/info` route (lean upload plan §3, big plan §3.1).
+/// One resolution per publish: homeserver key, ICANN endpoint, `/info` route (architecture.md, Binary uploads).
 struct HomeserverStorageResolverTests {
     private let sdk = FakePubkySDKClient()
     private let transport = FakeBlobTransport()

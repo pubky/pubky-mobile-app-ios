@@ -29,8 +29,8 @@ enum ComposeFailure: Error, Equatable, Sendable {
     static let rawSizeLimitMessage = "Image is too large. Maximum size is 20MB."
     static let gifSizeLimitMessage = "This GIF exceeds the 5MB upload limit and cannot be compressed. Please use a smaller GIF."
     static let rasterSizeLimitMessage = "Image could not be compressed below 5MB. Please use a smaller or lower-resolution image."
-    /// Web `formatAttachmentRejection` for one unsupported file (`usePostInput.ts`), listing the types this stage
-    /// uploads (images; HEIC arrives as JPEG). Stage 4 widens the list to every specs type.
+    /// Web `formatAttachmentRejection` for one unsupported file (`usePostInput.ts`), listing the types the composer
+    /// uploads (images; HEIC arrives as JPEG), where the web lists every specs type.
     static let unsupportedTypeMessage = "Unsupported file type. Supported: gif, jpeg, png, webp."
 
     /// Static copy, never the SDK's or the server's own text.

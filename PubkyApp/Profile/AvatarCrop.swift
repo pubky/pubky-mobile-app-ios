@@ -11,8 +11,8 @@ import UniformTypeIdentifiers
 /// nothing that would be thrown away. Off the main actor.
 enum AvatarCrop {
     /// What the crop is written as (web: the source's MIME type, PNG for what a canvas cannot encode). HEIC is the iOS
-    /// mapping to JPEG; WebP follows lean upload plan §2 (ImageIO cannot write it). A picture with alpha in either stays
-    /// PNG, as `ImagePreparer` keeps it, so its transparency does not turn black.
+    /// mapping to JPEG; WebP becomes JPEG too, as in `ImagePreparer` (ImageIO cannot write WebP). A picture with alpha
+    /// in either stays PNG, as `ImagePreparer` keeps it, so its transparency does not turn black.
     enum Family: Equatable, Sendable {
         case jpeg
         case png

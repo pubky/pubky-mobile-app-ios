@@ -1,8 +1,8 @@
 import Foundation
 
 /// Where the signed-in user's blobs go: the user's homeserver key (`getHomeserver`), its ICANN endpoint
-/// (`resolveHttps` through `HTTPSRecordSelector`), and the route `/info` asks for. Composes the stage 1 primitives;
-/// uncached, one resolution per publish (lean upload plan §3).
+/// (`resolveHttps` through `HTTPSRecordSelector`), and the route `/info` asks for. Uncached: one resolution per publish
+/// or save, two lane calls and a `GET /info`, is cheap next to the uploads.
 ///
 /// The cookie only ever goes to the endpoint this returns: the owner's own signed homeserver record names it, and
 /// `HTTPSRecordSelector` and `TransportSecurityPolicy` decide which hosts are acceptable.

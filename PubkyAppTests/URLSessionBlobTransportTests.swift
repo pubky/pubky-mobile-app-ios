@@ -44,7 +44,7 @@ private func http(_ status: Int, _ contentType: String?, _ body: String) -> Resu
     .failure(.http(status: status, contentType: contentType, bodyPrefix: body))
 }
 
-/// The URLSession transport against a URLProtocol stub (§8.1 of the upload plan).
+/// The URLSession transport against a URLProtocol stub: what it sends and how it reads each answer.
 struct URLSessionBlobTransportTests {
     @Test func theBodyIsTheFileAndTheHeadersAreOurs() async throws {
         let bytes = Data((0..<200_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })

@@ -30,7 +30,7 @@ struct MediaPublishResult: Equatable, Sendable {
     let tags: TagWriteOutcome
 }
 
-/// How a publish with attachments failed (lean upload plan §5).
+/// How a publish with attachments failed (architecture.md, Binary uploads).
 enum MediaPublishError: Error, Equatable, Sendable {
     /// Nothing to keep: a preparation, the resolution or an upload failed (no sibling is rolled back, as on the web),
     /// or the post was definitely rejected and its uploads were rolled back. A retry runs everything again with new
@@ -45,7 +45,7 @@ enum MediaPublishError: Error, Equatable, Sendable {
 }
 
 /// Publishes a post with image attachments (web `PostController.commitCreate` → `FileApplication.commitCreate` →
-/// `PostApplication.commitCreate`, lean upload plan §1.1 and §5):
+/// `PostApplication.commitCreate`; architecture.md, Binary uploads):
 /// 1. The session is read once (`SocialWriteService.pinned()`) and, when there are attachments, the cookie is built
 ///    from it.
 /// 2. Sequentially, before any network: each original is prepared (and reported back, so the caller swaps its draft
@@ -54,7 +54,7 @@ enum MediaPublishError: Error, Equatable, Sendable {
 /// 3. When there is something to upload, the owner's storage is resolved, once.
 /// 4. Uploads run two at a time: an unauthenticated HEAD (a blob that was already there is never rolled back), the
 ///    blob PUT (one attempt), then the file record PUT. Every started upload is awaited. Any failure stops the publish
-///    with no rollback of the others (Q1).
+///    with no rollback of the others, as on the web's create path.
 /// 5. The post PUT, then its tags. A definite rejection (4xx but 408, or 507) rolls the uploads back; any other
 ///    failure keeps everything so the same post can be re-sent. A re-send never rolls back.
 ///
@@ -174,9 +174,9 @@ struct MediaWriteService: Sendable {
     /// Uploads one picture on its own: the profile's avatar (web `FileController.commitCreate`). `input` is prepared
     /// again on every attempt (the web re-sanitizes its avatar file), its blob and file record are minted, the owner's
     /// storage is resolved, then HEAD → blob PUT → record PUT. `pinned` is the caller's `pinned()` service, so a save
-    /// reads the session once (lean upload plan §2). Cancellation is checked before the blob and record PUTs. Nothing
-    /// is rolled back: what was uploaded stays. The sanitized file of a failed attempt is deleted here; a successful
-    /// one is the caller's (`UploadedAttachment.image`).
+    /// reads the session once (the Keychain item locks with the phone). Cancellation is checked before the blob and
+    /// record PUTs. Nothing is rolled back: what was uploaded stays. The sanitized file of a failed attempt is deleted
+    /// here; a successful one is the caller's (`UploadedAttachment.image`).
     func uploadImage(_ input: URL, with pinned: SocialWriteService) async throws(MediaPublishError) -> UploadedAttachment {
         let cookie: SessionCookie
         do {

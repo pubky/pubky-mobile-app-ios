@@ -56,7 +56,7 @@ private final class InertChallengeSender: NSObject, URLAuthenticationChallengeSe
     func cancel(_ challenge: URLAuthenticationChallenge) {}
 }
 
-/// §4.5 of the upload plan.
+/// Which roots a host's chain is checked against (architecture.md, Binary uploads).
 struct HomeserverTrustTests {
     private let serverTrust = NSURLAuthenticationMethodServerTrust
 
@@ -80,7 +80,7 @@ struct HomeserverTrustTests {
         #expect(!answer.rejected)
     }
 
-    /// §8.1: a rejected chain cancels the challenge, and the task delegate records it, so the `-999` that follows is
+    /// A rejected chain cancels the challenge, and the task delegate records it, so the `-999` that follows is
     /// reported as an untrusted certificate, never as a cancellation.
     @Test func aRejectedChainCancelsTheChallengeAndIsRecorded() async throws {
         let policy = TransportSecurityPolicy.anchoredForTesting(["homeserver.pubky.app": [try TestFixtures.data("unrelated-root", "der")]])

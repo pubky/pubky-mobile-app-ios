@@ -150,7 +150,7 @@ struct ComposerView: View {
         .onChange(of: model.inlineMessage) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
         }
-        // The system picker: images only, HEIC and ProRAW handed over as JPEG (lean upload plan §2).
+        // The system picker: images only, HEIC and ProRAW handed over as JPEG (specs has no HEIC or DNG type).
         .photosPicker(
             isPresented: $showsPhotoPicker,
             selection: $pickedPhotos,

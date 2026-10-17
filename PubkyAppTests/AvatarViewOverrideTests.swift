@@ -11,8 +11,8 @@ private func entry(_ avatar: LocalProfileModel.Avatar) -> LocalProfileModel.Entr
     LocalProfileModel.Entry(name: "Saved", bio: "", links: [], image: nil, avatar: avatar)
 }
 
-/// What `AvatarView` draws for the viewer after a save, while Nexus is stale (lean upload plan §1.3; web
-/// `AvatarWithFallback`). Render-free: the decision function alone.
+/// What `AvatarView` draws for the viewer after a save, while Nexus is stale (web `AvatarWithFallback`). Render-free:
+/// the decision function alone.
 struct AvatarViewOverrideTests {
     @Test func theViewersSavedPictureWins() {
         #expect(AvatarView.source(url: cdn, pubky: viewer, viewer: viewer, entry: entry(.replaced(file))) == .local(file))

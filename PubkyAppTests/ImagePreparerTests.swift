@@ -276,7 +276,7 @@ private func failure(of body: () async throws(ImagePreparationError) -> Prepared
     }
 }
 
-/// The web's upload sanitization with ImageIO (lean upload plan §1.1, §2; web `stripImageMetadata.ts`).
+/// The web's upload sanitization with ImageIO (architecture.md, Binary uploads; web `stripImageMetadata.ts`).
 struct ImagePreparerTests {
     // MARK: The ladder
 
@@ -371,8 +371,8 @@ struct ImagePreparerTests {
         #expect(problem == nil, "\(problem ?? "")")
     }
 
-    /// The privacy case behind the colour rule (lean upload plan §2, big plan §4.9): a custom profile whose description
-    /// names a device must not reach the output, in the file or in its (for PNG, compressed) profile.
+    /// The privacy case behind the colour rule (a canvas re-encode never carries the source profile): a custom profile
+    /// whose description names a device must not reach the output, in the file or in its (for PNG, compressed) profile.
     @Test(arguments: ["public.jpeg", "public.png"])
     func aCustomDeviceProfileIsNotCarriedOver(identifier: String) async throws {
         let scratch = Scratch()
@@ -536,7 +536,7 @@ struct ImagePreparerTests {
 
     /// Sync, so the synchronous `withKnownIssue` is the one called.
     private func recordMissingHEICEncoder() {
-        withKnownIssue("U10: ImageIO cannot encode HEIC in this simulator, so the HEIC path is not exercised") {
+        withKnownIssue("ImageIO cannot encode HEIC in this simulator, so the HEIC path is not exercised") {
             Issue.record("CGImageDestinationCreateWithData(public.heic) returned nil")
         }
     }

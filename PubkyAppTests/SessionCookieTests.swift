@@ -16,7 +16,7 @@ private let production = ResolvedStorage.testing(endpoint: .testing(host: "homes
 private let productionLegacy = ResolvedStorage.testing(endpoint: .testing(host: "homeserver.pubky.app"), route: .legacy)
 private let builder = StorageRequestBuilder(policy: .production)
 
-/// The Keychain secret `"<owner>:<cookie>"` becomes `Cookie: <owner>=<cookie>`, or nothing at all (§3.5).
+/// The Keychain secret `"<owner>:<cookie>"` becomes `Cookie: <owner>=<cookie>`, or nothing at all.
 struct SessionCookieTests {
     private func cookieHeader(_ secret: String) throws -> String? {
         let cookie = try SessionCookie(sessionSecret: secret, expectedOwner: owner)
@@ -63,7 +63,7 @@ struct SessionCookieTests {
     }
 }
 
-/// The exact requests of §3.4, and the allow-rule of §4.3.
+/// The exact blob requests, and the allow-rule that decides where the cookie may go.
 struct StorageRequestBuilderTests {
     private func cookie(_ owner: String = owner) throws -> SessionCookie {
         try SessionCookie(sessionSecret: "\(owner):\(cookieValue)", expectedOwner: owner)
