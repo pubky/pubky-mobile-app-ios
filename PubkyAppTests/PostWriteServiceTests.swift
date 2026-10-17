@@ -381,6 +381,32 @@ struct RepostPreparationTests {
         #expect(tag["uri"] as? String == originalURI)
     }
 
+    @Test func theEmbedCarriesTheOriginalsKindNotTheNewPosts() throws {
+        let article = RepostTarget(author: parentAuthor, id: parentID, kind: "long")
+        let post = try makeService().prepare(content: "Worth a read", replyingTo: nil, reposting: article, explicitTags: [])
+        #expect(post.kind == .short, "the quote's own kind")
+        let json = try fields(post.json)
+        #expect(json["kind"] as? String == "short")
+        let embed = try #require(json["embed"] as? [String: Any])
+        #expect(embed["kind"] as? String == "long", "the original's")
+    }
+
+    @Test func aRepostWithAPhotoAndNoTextIsNotPlain() async throws {
+        let sdk = FakePubkySDKClient()
+        let service = makeService(sdk: sdk)
+        let photo = PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0", contentType: "image/jpeg")
+        let post = try service.prepare(content: "", replyingTo: nil, reposting: original, explicitTags: ["art"], attachments: [photo])
+        #expect(!post.isPlainRepost, "it has something of its own")
+        #expect(post.kind == .image)
+        #expect(post.tagTargetURI == post.url)
+        let embed = try #require(try fields(post.json)["embed"] as? [String: Any])
+        #expect(embed["kind"] as? String == "short", "the original's kind, not the new post's image")
+
+        _ = try await service.publishAndTag(post)
+        let tag = try fields(try #require(sdk.writeCalls.last).content)
+        #expect(tag["uri"] as? String == post.url, "its tags stay on it")
+    }
+
     @Test func aQuotesTagsGoOnTheQuote() async throws {
         let sdk = FakePubkySDKClient()
         let service = makeService(sdk: sdk)

@@ -99,6 +99,60 @@ final class ComposeJourneyUITests: XCTestCase {
         XCTAssertTrue(text(app, containing: "Visible on my profile").waitForExistence(timeout: 10), "the overview's latest posts")
     }
 
+    // MARK: Repost pill
+
+    /// The pill reposts the card's post; on the viewer's own plain repost it reposts the original instead (web
+    /// `getDisplayedPostId`), whose count already shows the repost.
+    func testRepostPillRepostsAndTheOwnRepostActsOnTheOriginal() {
+        let app = launch()
+        let original = firstCard(app)
+        XCTAssertTrue(original.waitForExistence(timeout: 15))
+        let pill = original.buttons["post.repost"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 10))
+        XCTAssertEqual(pill.label, "0 reposts")
+        pill.tap()
+
+        XCTAssertTrue(app.navigationBars["Repost"].waitForExistence(timeout: 10))
+        let preview = element(app, "composer.repostPreview")
+        XCTAssertTrue(preview.waitForExistence(timeout: 5))
+        XCTAssertTrue(preview.label.hasPrefix("Reposting Fixture Author: Hello from the fixture feed"), preview.label)
+        XCTAssertFalse(element(app, "screen.postDetail").exists, "the pill reposts, it does not navigate")
+        post(app)
+        assertComposerClosed(app)
+        XCTAssertTrue(element(app, "publish.notice").staticTexts["Reposted"].waitForExistence(timeout: 5), "the banner")
+
+        // The viewer's repost is the first card now; its pill acts on the original, counted once.
+        let repost = firstCard(app)
+        XCTAssertTrue(repost.staticTexts["Satoshi"].waitForExistence(timeout: 10), "the viewer's own repost")
+        let ownPill = repost.buttons["post.repost"]
+        XCTAssertEqual(ownPill.label, "1 reposts", "the original's count with the new repost")
+        XCTAssertTrue(repost.buttons["Tag pubky, 3"].exists && repost.buttons["2 replies"].exists, "its tags and replies are the original's too")
+        // The repost card is taller than the original's: bring its pills above the floating bar (which `isHittable`
+        // does not see) before tapping.
+        let bar = element(app, "home.bottomBar").buttons.firstMatch
+        func clearOfTheBar() -> Bool { ownPill.isHittable && (!bar.exists || ownPill.frame.maxY <= bar.frame.minY) }
+        for _ in 0..<3 where !clearOfTheBar() {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)))
+        }
+        XCTAssertTrue(clearOfTheBar(), "\(ownPill.frame) vs the bar's \(bar.frame)")
+        ownPill.tap()
+        XCTAssertTrue(preview.waitForExistence(timeout: 10))
+        XCTAssertTrue(preview.label.hasPrefix("Reposting Fixture Author: Hello from the fixture feed"), "the original, not the repost: \(preview.label)")
+        app.buttons["composer.cancel"].tap()
+        assertComposerClosed(app)
+
+        // The card opens the original too, with its thread: the "Reposted" line, not the preview, which always does.
+        let header = repost.staticTexts["Reposted"]
+        for _ in 0..<3 where !header.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
+        }
+        header.tap()
+        XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["First reply."].waitForExistence(timeout: 10), "the original's replies, not the repost's")
+    }
+
     // MARK: Reply pill
 
     func testReplyPillOpensTheReplyComposerAndPublishesWithABanner() {
