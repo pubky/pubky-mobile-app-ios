@@ -551,6 +551,20 @@ struct ComposerPublishTests {
         #expect(rig.localPosts.displayedRepostCount(for: original) == original.post.counts.reposts + 1, "a quote is a repost too")
     }
 
+    @Test func aRepostEmbedsTheOriginalsKind() async throws {
+        let object = NexusFixtures.postJSON(id: parentID, author: parentAuthor, content: "", indexedAt: 1_789_530_927_344, kind: "image", attachments: [NexusFixtures.fileURI])
+        let picture = TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
+        let rig = Rig(context: .repost(of: picture))
+        rig.type("Look at this")
+        await rig.model.publish()
+
+        let call = try #require(rig.postCalls.first)
+        let json = try #require(JSONSerialization.jsonObject(with: Data(call.content.utf8)) as? [String: Any])
+        #expect(json["kind"] as? String == "short", "the quote is text")
+        let embed = try #require(json["embed"] as? [String: Any])
+        #expect(embed["kind"] as? String == "image", "the embed names the original's kind")
+    }
+
     @Test func aQuoteKeepsItsText() async throws {
         let rig = Rig(context: .repost(of: try parentPost()))
         rig.type("So true")

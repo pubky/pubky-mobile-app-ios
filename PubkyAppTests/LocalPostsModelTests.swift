@@ -513,6 +513,16 @@ private func originalPost(reposts: Int) -> TimelinePost {
 
 @MainActor
 struct LocalPostsRepostCountTests {
+    @Test func onlyAPlainRepostsLocalCopyLeavesItsTagsToTheOriginal() {
+        let plain = repostOfParent("0035Q4D3H1SF1")
+        var photo = repostOfParent("0035Q4D3H1SF2")
+        photo.attachments = ["pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SG1"]
+        let at = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(LocalPostsModel.synthesize(plain, writtenTags: ["art"], author: nil, indexedAt: at).post.tags.isEmpty, "they went on the original")
+        let tags = LocalPostsModel.synthesize(photo, writtenTags: ["art"], author: nil, indexedAt: at).post.tags
+        #expect(tags.map(\.label) == ["art"], "a repost with a photo keeps its own")
+    }
+
     @Test func aRepostCountsOnItsOriginalAtOnceAndOnce() async throws {
         let rig = Rig()
         #expect(rig.model.displayedRepostCount(for: originalPost(reposts: 2)) == 2)
