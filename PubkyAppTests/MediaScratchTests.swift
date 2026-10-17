@@ -37,6 +37,17 @@ struct MediaScratchTests {
         scratch.purge()  // nothing there: no error
     }
 
+    /// The only test that touches the app's own scratch: none writes there (each uses a directory of its own).
+    @MainActor
+    @Test func theLaunchEmptiesTheAppScratch() throws {
+        // A photo left from the last run: a draft's pick (which can carry GPS) or a published post's local copy.
+        let leftover = try MediaScratch.app.newFileURL(pathExtension: "jpeg")
+        try Data([0xFF, 0xD8, 0xFF]).write(to: leftover)
+        #expect(FileManager.default.fileExists(atPath: leftover.path(percentEncoded: false)))
+        _ = AppDependencies.forCurrentProcess()
+        #expect(!FileManager.default.fileExists(atPath: leftover.path(percentEncoded: false)), "the launch wiring deletes it first")
+    }
+
     @Test func theAppScratchIsWhereSanitizedImagesGo() {
         #expect(ImagePreparer.defaultOutputDirectory == MediaScratch.app.directory)
         #expect(MediaScratch.app.directory.lastPathComponent == "PubkyMedia")
