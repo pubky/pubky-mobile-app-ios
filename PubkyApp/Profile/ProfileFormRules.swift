@@ -10,9 +10,16 @@ import Foundation
 /// Unicode scalars, as the web's regexes match code units: a letter with a combining mark is not ASCII.
 enum ProfileFormRules {
     /// One row of the Links section: the label shown above the field and its URL as typed.
-    struct Link: Equatable, Sendable {
+    struct Link: Equatable, Identifiable, Sendable {
+        /// The row's identity while the form is open, so deleting a row takes its field with it. Not part of `==`: two
+        /// links with the same label and URL are equal.
+        let id = UUID()
         var label: String
         var url: String
+
+        static func == (lhs: Link, rhs: Link) -> Bool {
+            lhs.label == rhs.label && lhs.url == rhs.url
+        }
     }
 
     /// `userNameMinLength`.

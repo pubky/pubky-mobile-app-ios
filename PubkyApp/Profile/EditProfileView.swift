@@ -136,8 +136,9 @@ struct EditProfileView: View {
     private var linksSection: some View {
         VStack(alignment: .leading, spacing: Spacing.s6) {
             FormSectionTitle(text: "Links")
-            // The rows have no identity of their own: the web keys them by position too, and the model edits by index.
-            ForEach(Array(model.links.enumerated()), id: \.offset) { index, link in
+            // Keyed by each row's own id, so deleting a row above the one being typed in leaves the typing on its own
+            // row (the web keys rows by label and index). The model edits by index.
+            ForEach(Array(model.links.enumerated()), id: \.element.id) { index, link in
                 FormField(label: link.label.uppercased(), error: model.linkErrors[index]) {
                     HStack(spacing: Spacing.s2) {
                         TextField(ProfileFormRules.isXLabel(link.label) ? "@user" : "https://", text: Binding(
