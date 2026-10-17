@@ -625,6 +625,43 @@ struct LocalPostsPhotosTests {
         #expect(rig.model.localFiles.isEmpty)
     }
 
+    @Test func aPostNexusListsBeforeItsFileRecordsKeepsItsLocalFiles() async throws {
+        let rig = Rig()
+        let files = try Uploads().make(["0035Q4D3H1SG1", "0035Q4D3H1SG2"])
+        let local = await rig.model.record(photoPost("0035Q4D3H1SF1", files: files), writtenTags: [], author: nil, attachments: files)
+
+        // Nexus lists the post, pointing at its files, before it has indexed them.
+        let object = NexusFixtures.postJSON(id: "0035Q4D3H1SF1", author: viewer, content: "Look", indexedAt: 1_800_000_000_500, kind: "image", attachments: files.map(\.fileURI))
+        let listed = TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
+        rig.model.reconcile(with: [listed])
+        #expect(rig.model.entries.isEmpty, "the entry goes")
+        #expect(rig.model.shownAttachments(for: listed) == local.attachments, "but the card still has the files to show, in order")
+        #expect(rig.model.shownAttachments(for: try nexusPost("0035Q4D3H1SF2")).isEmpty, "another post has none")
+
+        let nexusFile = try JSONDecoder().decode(NexusFileDetails.self, from: NexusFixtures.data(NexusFixtures.fileJSON()))
+        let indexed = TimelinePost(post: listed.post, author: nil, attachments: [nexusFile])
+        #expect(rig.model.shownAttachments(for: indexed) == local.attachments, "once Nexus has its files too, the local ones still win")
+
+        rig.clock.advance(LocalPostsModel.lifetime)
+        #expect(rig.model.shownAttachments(for: listed).isEmpty, "time is up: Nexus has had its chance")
+        #expect(rig.model.shownAttachments(for: indexed) == [nexusFile], "and its files are the ones shown")
+    }
+
+    @Test func aPostNexusListsWithSomeOfItsFilesShowsAllItsLocalOnes() async throws {
+        let rig = Rig()
+        let files = try Uploads().make(["0035Q4D3H1SG1", "0035Q4D3H1SG2", "0035Q4D3H1SG3", "0035Q4D3H1SG4"])
+        let local = await rig.model.record(photoPost("0035Q4D3H1SF1", files: files), writtenTags: [], author: nil, attachments: files)
+
+        // Nexus lists the post with the records of 2 of its 4 files.
+        let object = NexusFixtures.postJSON(id: "0035Q4D3H1SF1", author: viewer, content: "Look", indexedAt: 1_800_000_000_500, kind: "image", attachments: files.map(\.fileURI))
+        let indexed = try zip(files.prefix(2), ["0035Q4D3H1SG1", "0035Q4D3H1SG2"]).map { file, id in
+            try JSONDecoder().decode(NexusFileDetails.self, from: NexusFixtures.data(NexusFixtures.fileJSON(uri: file.fileURI, owner: viewer, id: id)))
+        }
+        let listed = TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: indexed)
+        rig.model.reconcile(with: [listed])
+        #expect(rig.model.shownAttachments(for: listed) == local.attachments, "all 4, in order, as on the web")
+    }
+
     @Test func recordingAgainDeletesExpiredFiles() async throws {
         let rig = Rig()
         let uploads = Uploads()

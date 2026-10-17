@@ -60,6 +60,8 @@ final class LocalPostsModel {
     struct LocalFile: Equatable, Sendable {
         let url: URL
         let recordedAt: Date
+        /// The file as the post's local copy describes it (`synthesize`), for `shownAttachments(for:)`.
+        var details: NexusFileDetails? = nil
     }
 
     @ObservationIgnored private let viewer: String
@@ -95,8 +97,8 @@ final class LocalPostsModel {
             originalRepostCount: original?.post.counts.reposts
         ))
         dropExpiredFiles(at: recordedAt)
-        for attachment in attachments {
-            localFiles[attachment.fileURI] = LocalFile(url: attachment.image.fileURL, recordedAt: recordedAt)
+        for (attachment, details) in zip(attachments, timelinePost.attachments) {
+            localFiles[attachment.fileURI] = LocalFile(url: attachment.image.fileURL, recordedAt: recordedAt, details: details)
         }
         // The cached profile is what the viewer's counts were, and `invalidateCaches` drops it: read it first.
         if let counts = await cachedProfileCounts(), let index = entries.lastIndex(where: { $0.compositeID == timelinePost.id }) {
@@ -121,6 +123,19 @@ final class LocalPostsModel {
     func localFileURL(for fileURI: String) -> URL? {
         guard let file = localFiles[fileURI], !isExpired(file.recordedAt, at: now()) else { return nil }
         return file.url
+    }
+
+    /// The files a card shows for `post`: for a post the viewer published, the files its local copy described while
+    /// they are kept, whatever Nexus has indexed of them (web `PostAttachments`: a post's local attachments win), so a
+    /// post Nexus lists before all its file records shows every picture instead of some, or "N attachments"; else
+    /// Nexus's. Empty for a post with neither.
+    func shownAttachments(for post: TimelinePost) -> [NexusFileDetails] {
+        let current = now()
+        let local = (post.details.attachments ?? []).compactMap { uri -> NexusFileDetails? in
+            guard let file = localFiles[uri], !isExpired(file.recordedAt, at: current) else { return nil }
+            return file.details
+        }
+        return local.isEmpty ? post.attachments : local
     }
 
     /// The viewer deleted this post: it is no longer listed, merged into a feed or returned by `post(_:)`. The
