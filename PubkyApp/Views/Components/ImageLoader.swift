@@ -108,7 +108,8 @@ final class ImageLoader: Sendable {
 
     private func fetch(_ request: ImageRequest) async -> UIImage? {
         if request.url.isFileURL {
-            guard scratch.contains(request.url), let data = try? Data(contentsOf: request.url) else { return nil }
+            // Mapped, not read: a picked original can be large, and several thumbnails load at once.
+            guard scratch.contains(request.url), let data = try? Data(contentsOf: request.url, options: .mappedIfSafe) else { return nil }
             return Self.decode(data, maxPixelSize: request.maxPixelSize)
         }
         var urlRequest = URLRequest(url: request.url)
