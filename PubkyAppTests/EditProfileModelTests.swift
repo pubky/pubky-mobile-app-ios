@@ -81,8 +81,9 @@ private final class Outcomes {
     var list: [ProfileSaveOutcome] = []
 }
 
-/// A form over the fixture Nexus (counting its requests), a fake homeserver and blob transport, and a session `SessionCookie`
-/// accepts. Crops and sanitized files go to a directory of its own: the test host empties the app's scratch at launch.
+/// A form over the fixture Nexus (counting its requests), a fake homeserver with the viewer's `profile.json` (as Nexus
+/// has them) and a blob transport, and a session `SessionCookie` accepts. Crops and sanitized files go to a directory of
+/// its own: the test host empties the app's scratch at launch.
 @MainActor
 private struct Rig {
     let http: FakeHTTPClient
@@ -109,6 +110,7 @@ private struct Rig {
         self.localProfile = localProfile
         sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
+        sdk.setPublicFile(SDKFixtures.profileJSON, at: Self.profileURI)
         model = Self.form(sdk: sdk, store: store, transport: transport, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory)
     }
 
@@ -146,8 +148,24 @@ private struct Rig {
         )
     }
 
+    static let profileURI = "pubky://\(viewer)/pub/pubky.app/profile.json"
+
     var profilePuts: [(method: String, url: String, content: String)] {
-        sdk.writeCalls.filter { $0.method == "PUT" && $0.url == "pubky://\(viewer)/pub/pubky.app/profile.json" }
+        sdk.writeCalls.filter { $0.method == "PUT" && $0.url == Self.profileURI }
+    }
+
+    /// Replaces the viewer's `profile.json` on the homeserver, as a save on another client does.
+    func publish(
+        name: String = "Satoshi",
+        bio: String = "",
+        image: String? = nil,
+        links: [[String: String]] = [["title": "bitcoin.org", "url": "https://bitcoin.org"]],
+        status: String? = "🌴 Vacationing"
+    ) {
+        var object: [String: Any] = ["name": name, "bio": bio, "links": links]
+        if let image { object["image"] = image }
+        if let status { object["status"] = status }
+        sdk.setPublicFile(String(decoding: NexusFixtures.data(object), as: UTF8.self), at: Self.profileURI)
     }
 
     var fileRecordPuts: [(method: String, url: String, content: String)] {
@@ -210,7 +228,6 @@ struct EditProfileModelTests {
         #expect(rig.model.phase == .loaded)
         #expect(rig.model.name == "Cached Satoshi" && rig.model.bio == "")
         #expect(rig.model.links == [ProfileFormRules.Link(label: "BITCOIN.ORG", url: "https://bitcoin.org")], "titles upper-cased")
-        #expect(rig.model.seedStatus == "🌴 Vacationing" && rig.model.seedImage == nil, "kept for the write")
         #expect(rig.userRequests == 0, "the web fetches only on a local miss")
         #expect(rig.model.nameError == nil && rig.model.canSubmit, "a seed is not an edit")
     }
@@ -222,9 +239,7 @@ struct EditProfileModelTests {
         await rig.model.load()
 
         #expect(rig.userRequests == 1, "stale: fetched first")
-        #expect(rig.model.name == "Satoshi" && rig.model.seedStatus == "🌴 Vacationing", "seeded from the fetch, once")
-        await rig.model.save()?.value
-        #expect(try rig.lastProfileJSON()["status"] as? String == "🌴 Vacationing", "a save writes the newer status, not the stale one")
+        #expect(rig.model.name == "Satoshi" && rig.model.seedDetails?.status == "🌴 Vacationing", "seeded from the fetch, once")
     }
 
     @Test func aStaleCacheIsTheFallbackWhenTheFetchFails() async throws {
@@ -283,7 +298,7 @@ struct EditProfileModelTests {
         #expect(failing.requests.count == 2, "the failure view's retry does")
     }
 
-    /// Save PUTs the whole profile.json: a form that never seeded would write over a status and an avatar it never read.
+    /// A save sends what changed against the seed: a form that never seeded has nothing to compare with.
     @Test func aFormThatNeverSeededIsNotSaved() async throws {
         let rig = Rig(http: FakeHTTPClient { _ in .failure })
         await rig.model.load()
@@ -423,7 +438,6 @@ struct EditProfileModelTests {
         await rig.model.load()
         #expect(rig.model.avatar == .unchanged(rig.repository.endpoints.avatarURL(pubky: viewer, indexedAt: 1_757_000_000_000)))
         #expect(rig.model.hasAvatarPreview, "Delete")
-        #expect(rig.model.seedImage == "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0")
     }
 
     @Test func anUndecodablePickSetsTheErrorAndAGoodPickAndCropClearIt() async throws {
@@ -513,7 +527,7 @@ struct EditProfileModelTests {
         "Failed to put: Request failed: Server responded with an error: \(status) - x"
     }
 
-    @Test func aSaveIsOnePUTOfTheWholeProfileAsTheWebWritesIt() async throws {
+    @Test func aSaveReadsTheProfileThenPUTsItOnceAsTheWebWritesIt() async throws {
         let rig = Rig()
         await rig.model.load()
         #expect(rig.model.addLink(label: "Twitter", url: "https://x.com/someone"))
@@ -521,12 +535,13 @@ struct EditProfileModelTests {
         await rig.model.save()?.value
 
         #expect(rig.outcomes.list == [.saved])
+        #expect(rig.sdk.publicReadCalls == [Rig.profileURI], "one fresh read of profile.json")
         #expect(rig.profilePuts.count == 1, "one PUT")
-        #expect(rig.sdk.writeCalls.count == 1, "nothing else: no read, no file")
+        #expect(rig.sdk.writeCalls.count == 1, "nothing else: no file")
         let json = try rig.lastProfileJSON()
         #expect(json["name"] as? String == "Satoshi")
         #expect(json["bio"] as? String == "", "bio is always written")
-        #expect(json["status"] as? String == "🌴 Vacationing", "the status is kept")
+        #expect(json["status"] as? String == "🌴 Vacationing", "the published status is kept")
         #expect(json["image"] == nil, "no avatar, none written")
         let links = try #require(json["links"] as? [[String: String]])
         #expect(links == [
@@ -538,13 +553,11 @@ struct EditProfileModelTests {
     @Test(arguments: [nil, ""] as [String?])
     func anEmptyOrMissingStatusIsLeftOut(status: String?) async throws {
         let rig = Rig()
-        var object = NexusFixtures.userJSON(id: viewer, name: "Satoshi")
-        var details = try #require(object["details"] as? [String: Any])
-        details["status"] = (status as Any?) ?? NSNull()
-        object["details"] = details
-        await rig.cache(try JSONDecoder().decode(NexusUser.self, from: NexusFixtures.data(object)))
+        rig.publish(status: status)
         await rig.model.load()
+        rig.model.bio = "Edited"
         await rig.model.save()?.value
+        #expect(rig.outcomes.list == [.saved])
         #expect(try rig.lastProfileJSON()["status"] == nil)
     }
 
@@ -557,20 +570,200 @@ struct EditProfileModelTests {
         #expect(put.content.contains(#""links":[]"#), "\(put.content)")
     }
 
-    @Test func anUnchangedAvatarWritesTheSeedsImage() async throws {
+    @Test func anUntouchedAvatarKeepsTheHomeserversImage() async throws {
         let rig = Rig()
-        let image = "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0"
-        await rig.cache(try fixtureUser(image: image))
+        // Nexus still has the old picture; the homeserver has the one set since on another client.
+        await rig.cache(try fixtureUser(image: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0"))
+        let current = "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF1"
+        rig.publish(image: current)
         await rig.model.load()
+        rig.model.bio = "Edited"
         await rig.model.save()?.value
-        #expect(try rig.lastProfileJSON()["image"] as? String == image, "byte for byte")
+        #expect(try rig.lastProfileJSON()["image"] as? String == current, "byte for byte, not the seed's")
         #expect(rig.transport.putCalls.isEmpty, "nothing uploaded")
-        #expect(rig.localProfile.entry?.avatar == .unchanged)
+        #expect(rig.localProfile.entry?.image == current && rig.localProfile.entry?.avatar == .unchanged)
+    }
+
+    @Test func aStatusSetElsewhereSurvivesABioOnlySave() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        #expect(rig.model.seedDetails?.status == "🌴 Vacationing", "what Nexus has")
+        rig.publish(name: "Satoshi", status: "Set on the web")
+        rig.model.bio = "Only the bio"
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.saved])
+        let json = try rig.lastProfileJSON()
+        #expect(json["status"] as? String == "Set on the web", "the homeserver's, not the seed's")
+        #expect(json["bio"] as? String == "Only the bio")
+    }
+
+    @Test func fieldsTheFormLeftAloneKeepTheirPublishedValues() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.publish(name: "Renamed Elsewhere", links: [["title": "blog", "url": "https://blog.example/"]])
+        rig.model.bio = "Only the bio"
+        await rig.model.save()?.value
+
+        let json = try rig.lastProfileJSON()
+        #expect(json["name"] as? String == "Renamed Elsewhere")
+        #expect(json["links"] as? [[String: String]] == [["title": "blog", "url": "https://blog.example/"]], "as published, title and all")
+        #expect(rig.localProfile.entry?.name == "Renamed Elsewhere", "the local entry is what was sent")
+    }
+
+    @Test func anEditedNameIsSentEvenWhenTheRestIsLeftAlone() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.publish(bio: "Bio set elsewhere")
+        rig.model.name = "  New Name  "
+        await rig.model.save()?.value
+        let json = try rig.lastProfileJSON()
+        #expect(json["name"] as? String == "New Name")
+        #expect(json["bio"] as? String == "Bio set elsewhere")
+    }
+
+    @Test func editedRowsThatSaveTheSeedsLinksAreNotAChange() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.publish(links: [["title": "blog", "url": "https://blog.example/"]])
+        // Edited, then back to what the seed had (with spaces the save trims).
+        rig.model.setLinkURL("https://example.com", at: 0)
+        rig.model.setLinkURL(" https://bitcoin.org ", at: 0)
+        rig.model.bio = "Edited"
+        await rig.model.save()?.value
+        #expect(try rig.lastProfileJSON()["links"] as? [[String: String]] == [["title": "blog", "url": "https://blog.example/"]])
+    }
+
+    /// A stored link the form's rules would rewrite (a bare X handle) is sent only once its row is edited, as on the web:
+    /// left alone, the published link is kept as it is, and specs refuses it, as it refuses it on the web.
+    @Test func aStoredLinkTheRowsWouldRewriteIsSentOnlyWhenItsRowIsEdited() async throws {
+        let rig = Rig()
+        let handle = [["title": "twitter", "url": "@satoshi"]]
+        await rig.cache(try fixtureUser(links: handle))
+        rig.publish(links: handle)
+        await rig.model.load()
+        #expect(rig.model.links == [ProfileFormRules.Link(label: "TWITTER", url: "@satoshi")])
+
+        rig.model.bio = "Only the bio"
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list == [.failed(message: "Could not update profile")], "the published handle is not rewritten behind the user's back")
+        #expect(rig.profilePuts.isEmpty)
+
+        rig.model.setLinkURL("satoshi", at: 0)
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list.last == .saved)
+        #expect(try rig.lastProfileJSON()["links"] as? [[String: String]] == [["title": "TWITTER", "url": "https://x.com/satoshi"]], "edited: the row's normalised URL")
+    }
+
+    @Test func aDeletedProfileIsRefusedAndNothingIsSent() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.sdk.setPublicFile(nil, at: Rig.profileURI)
+        rig.model.bio = "Edited"
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.failed(message: "Could not update profile")], "the web's toast for its \"Cannot update a deleted profile\"")
+        #expect(rig.sdk.publicReadCalls == [Rig.profileURI])
+        #expect(rig.profilePuts.isEmpty, "no PUT: the profile is not recreated")
+        #expect(rig.model.submitText == .tryAgain && rig.localProfile.entry == nil)
+    }
+
+    @Test func aDeletedProfileIsRefusedEvenWhenTheSaveHasAName() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.sdk.setPublicFile(nil, at: Rig.profileURI)
+        rig.model.name = "New Name"
+        rig.model.bio = "Edited"
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
+        #expect(rig.profilePuts.isEmpty, "a name to write does not make the 404 a new, empty profile to fill in")
+        #expect(rig.localProfile.entry == nil)
+    }
+
+    @Test(arguments: [
+        "Request failed: Server responded with an error: 503 Service Unavailable - x",
+        "Request failed: error sending request",
+    ])
+    func aFailedReadSendsNoPUT(message: String) async throws {
+        let rig = Rig()
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        rig.sdk.setReadFailure(message)
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
+        #expect(rig.transport.putCalls.count == 1, "the avatar went up first, as on the web")
+        #expect(rig.profilePuts.isEmpty, "the PUT waits for a read that worked")
+        #expect(rig.model.submitText == .tryAgain)
+    }
+
+    @Test func anUnreadableProfileSendsNoPUT() async throws {
+        let rig = Rig()
+        await rig.model.load()
+        rig.sdk.setPublicFile(#"{"bio":"no name"}"#, at: Rig.profileURI)
+        rig.model.bio = "Edited"
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
+        #expect(rig.profilePuts.isEmpty)
+    }
+
+    @Test func anEarlierSavesEntryCannotRevertAnAvatarChangedElsewhere() async throws {
+        let rig = Rig()
+        rig.sdk.storeWrites(toURLsContaining: "/profile.json")
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        await rig.model.save()?.value
+        let uploaded = try #require(rig.fileRecordPuts.first?.url)
+        #expect(rig.localProfile.entry?.image == uploaded)
+
+        // The picture is changed on another client; Nexus has not caught up, so the next form seeds from this
+        // session's entry.
+        let elsewhere = "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF1"
+        rig.publish(name: "Satoshi", image: elsewhere)
+        let next = rig.makeModel()
+        await next.load()
+        #expect(next.seedDetails?.image == uploaded, "the form still shows this session's picture")
+        next.bio = "Only the bio"
+        await next.save()?.value
+
+        #expect(try rig.lastProfileJSON()["image"] as? String == elsewhere, "the other client's picture stays")
+        #expect(rig.localProfile.entry?.image == elsewhere)
+        #expect(rig.localProfile.entry?.avatar == .unchanged, "and Nexus's copy of it is shown, not this session's file")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSecondFormsSaveWaitsForTheFirstsPUTBeforeItReads() async throws {
+        let rig = Rig()
+        rig.sdk.storeWrites(toURLsContaining: "/profile.json")
+        await rig.model.load()
+        rig.model.name = "First Name"
+        rig.sdk.holdWrites()
+        let first = try #require(rig.model.save())
+        await rig.sdk.waitUntilWritesHeld(1)
+
+        // The first form was left while saving; a second one seeds from the same old profile and saves the bio.
+        let second = rig.makeModel()
+        await second.load()
+        second.bio = "Second bio"
+        let saving = try #require(second.save())
+        while second.submitText != .savingProfile { await Task.yield() }
+        for _ in 0..<20 { await Task.yield() }
+        #expect(rig.sdk.publicReadCalls.count == 1, "the second save has not read profile.json yet")
+
+        rig.sdk.releaseWrites()
+        await first.value
+        await saving.value
+        #expect(rig.sdk.publicReadCalls.count == 2 && rig.profilePuts.count == 2)
+        let json = try rig.lastProfileJSON()
+        #expect(json["name"] as? String == "First Name", "read after the first PUT, so it keeps the first save's name")
+        #expect(json["bio"] as? String == "Second bio")
+        #expect(rig.outcomes.list == [.saved, .saved])
     }
 
     @Test func aDeletedAvatarWritesNoImage() async throws {
         let rig = Rig()
         await rig.cache(try fixtureUser(image: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0"))
+        rig.publish(image: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0")
         await rig.model.load()
         rig.model.deleteAvatar()
         await rig.model.save()?.value
@@ -814,6 +1007,7 @@ struct EditProfileModelTests {
     @Test func anEmptySeedImageIsNoAvatar() async throws {
         let rig = Rig()
         await rig.cache(try fixtureUser(image: ""))
+        rig.publish(image: "")
         await rig.model.load()
         #expect(rig.model.avatar == .unchanged(nil) && !rig.model.hasAvatarPreview)
         await rig.model.save()?.value

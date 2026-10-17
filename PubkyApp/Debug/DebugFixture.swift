@@ -191,6 +191,10 @@ enum DebugFixture: String, CaseIterable {
             cache: cache
         )
         sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
+        // A profile save reads `profile.json` first and merges into it: the fixture viewer's, which then holds what the
+        // last save sent.
+        sdk.setPublicFile(SDKFixtures.profileJSON, at: SocialWriteService.profileURI(SDKFixtures.pubky))
+        sdk.storeWrites(toURLsContaining: "/profile.json")
         if let viewer = liveViewer, let index = arguments.firstIndex(of: Self.liveMutesArgument), arguments.indices.contains(index + 2), let delay = Double(arguments[index + 2]) {
             let directory = "pubky://\(viewer)/pub/pubky.app/mutes/"
             let files = arguments[index + 1].split(separator: ",").map { ("\(directory)\($0)", "{\"created_at\":0}") }
