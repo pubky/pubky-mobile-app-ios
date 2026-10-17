@@ -459,6 +459,25 @@ struct BottomBar: View {
     }
 }
 
+/// Room at the end of a form's scrolling content (Edit profile, Settings) so its last buttons clear the floating bottom
+/// bar once scrolled to the end: the shell's inset does not reach the screens in its stack. None while the keyboard is
+/// up: the bar is hidden then, and the keyboard is the bottom edge.
+struct BottomBarClearance: ViewModifier {
+    /// The shell's, which also hides the bar.
+    @Environment(KeyboardState.self) private var keyboard: KeyboardState?
+
+    func body(content: Content) -> some View {
+        content.padding(.bottom, keyboard?.isVisible == true ? 0 : BottomBar.height)
+    }
+}
+
+extension View {
+    /// `BottomBarClearance`.
+    func clearsBottomBar() -> some View {
+        modifier(BottomBarClearance())
+    }
+}
+
 private struct RoundBarButton: View {
     let icon: ImageResource
     let label: String

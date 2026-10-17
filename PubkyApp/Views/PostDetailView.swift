@@ -5,8 +5,9 @@ struct PostDetailView: View {
     let endpoints: NexusEndpoints
     /// The viewer, for the reply bar's avatar.
     var viewer: UserProfile?
-    /// Room the reply bar leaves below itself for the floating bottom bar `MainView` overlays. That bar's own
-    /// inset reaches scrolling content but not a bar pinned to the bottom edge, which would sit under it.
+    /// Room the reply bar leaves below itself for the floating bottom bar `MainView` overlays, whose own inset does
+    /// not reach this screen: the reply bar would sit under it. The thread scrolls above the reply bar, so it clears
+    /// the floating bar too.
     var bottomInset: CGFloat = 0
 
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
