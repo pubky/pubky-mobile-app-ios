@@ -52,6 +52,8 @@ struct SettingsView: View {
                 content
                     .padding(.horizontal, Spacing.s4)
                     .padding(.vertical, Spacing.s6)
+                    // Account ends with Delete Account: keep it clear of the floating bottom bar when scrolled to the end.
+                    .clearsBottomBar()
             }
             .id(section)
         }

@@ -106,7 +106,9 @@ struct MainView: View {
                     destination(for: route)
                 }
         }
-        // Content scrolls under the floating bar, with room reserved so the last item clears it.
+        // Content scrolls under the floating bar. This inset does not reach the screens in the stack: their scrolling
+        // ends at the device's safe area, so a screen whose end must clear the bar reserves the room itself
+        // (`clearsBottomBar`, the reply bar's `bottomInset`).
         .safeAreaInset(edge: .bottom, spacing: 0) {
             BottomBarInset(keyboard: keyboard)
         }
@@ -123,6 +125,7 @@ struct MainView: View {
         .environment(deletedPosts)
         .environment(localProfile)
         .environment(drawers)
+        .environment(keyboard)
         .environment(\.compose, ComposeAction(presenter: composer))
         .overlay(alignment: .top) {
             WriteBanners(follows: follows, tagWrites: tagWrites, deletedPosts: deletedPosts, preferences: preferences, notices: notices, router: router)
@@ -222,9 +225,8 @@ private struct BottomBarHost: View {
     }
 }
 
-/// The room reserved above the floating bar so the last item clears it. With the keyboard up the bar is gone and
-/// the keyboard is the bottom edge, so nothing is reserved: a field being edited sits right above the keyboard
-/// instead of a bar's height above it.
+/// The room the shell reserves above the floating bar, which does not reach the screens in its stack (see
+/// `MainView.body`). With the keyboard up the bar is gone and the keyboard is the bottom edge, so nothing is reserved.
 private struct BottomBarInset: View {
     let keyboard: KeyboardState
 
