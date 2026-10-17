@@ -65,13 +65,14 @@ final class ComposeJourneyUITests: XCTestCase {
         XCTAssertTrue(element(app, "composer.tag.art").waitForExistence(timeout: 5), "lower-cased chip")
 
         post(app)
+        // The banner first: it is gone four seconds after it shows, which the card checks below can outlast.
+        XCTAssertTrue(app.staticTexts["Post published"].waitForExistence(timeout: 10), "the confirmation banner")
         assertComposerClosed(app)
 
         let card = firstCard(app)
         XCTAssertTrue(card.staticTexts["Satoshi"].waitForExistence(timeout: 10), "the viewer's own post is the first card")
         XCTAssertTrue(card.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Shipping the composer")).firstMatch.exists)
         XCTAssertTrue(card.buttons["Tag art, 1"].exists && card.buttons["Tag composetest, 1"].exists, "explicit and hashtag tags, as written")
-        XCTAssertTrue(app.staticTexts["Post published"].waitForExistence(timeout: 5), "the confirmation banner")
     }
 
     func testViewOnTheBannerOpensTheNewPostBeforeNexusHasIt() {
@@ -118,8 +119,8 @@ final class ComposeJourneyUITests: XCTestCase {
         XCTAssertTrue(preview.label.hasPrefix("Reposting Fixture Author: Hello from the fixture feed"), preview.label)
         XCTAssertFalse(element(app, "screen.postDetail").exists, "the pill reposts, it does not navigate")
         post(app)
+        XCTAssertTrue(element(app, "publish.notice").staticTexts["Reposted"].waitForExistence(timeout: 10), "the banner, before it goes")
         assertComposerClosed(app)
-        XCTAssertTrue(element(app, "publish.notice").staticTexts["Reposted"].waitForExistence(timeout: 5), "the banner")
 
         // The viewer's repost is the first card now; its pill acts on the original, counted once.
         let repost = firstCard(app)
