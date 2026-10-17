@@ -60,7 +60,7 @@ struct URLSessionWireFormatTests {
         #expect(values("content-type") == ["image/jpeg"])
         #expect(values("user-agent") == [UserAgent.value])
         #expect(values("host") == ["localhost:\(port)"])
-        #expect(capture.body == bytes)
+        #expect(fingerprint(capture.body) == fingerprint(bytes))
 
         let ours: Set<String> = ["cookie", "pubky-host", "if-none-match", "content-length", "content-type", "user-agent", "accept", "host"]
         // What URLSession adds on its own; the homeserver reads none of these. No `Upload-*` headers: the PUT is a data
