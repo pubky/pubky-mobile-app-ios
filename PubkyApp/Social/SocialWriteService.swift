@@ -65,7 +65,7 @@ struct SocialWriteService: Sendable {
         try Self.check(await sdk.deleteWithSession(url: object.url, sessionSecret: secret))
     }
 
-    /// A post or reply object from `pubky-app-specs`: trims the content, mints a new timestamp id and
+    /// A post, reply or repost object from `pubky-app-specs`: trims the content, mints a new timestamp id and
     /// validates. Nothing is written; `put(url:json:)` sends it, and may send it again. `attachments` are file
     /// URIs (`pubky://…/files/{id}`) in the order added; `nil` or empty writes none.
     func postObject(content: String, kind: String, parent: String?, embed: SpecsPostEmbed? = nil, attachments: [String]? = nil) throws(SocialWriteError) -> SpecsObject {

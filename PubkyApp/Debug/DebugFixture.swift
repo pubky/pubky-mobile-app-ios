@@ -8,7 +8,7 @@ import UniformTypeIdentifiers
 /// release builds contain no fixture path.
 enum DebugFixture: String, CaseIterable {
     static let launchArgument = "-uiFixture"
-    /// `-uiFailPostWrites <n>`: the first n post or reply writes to the fake homeserver fail (a 503), then
+    /// `-uiFailPostWrites <n>`: the first n post, reply or repost writes to the fake homeserver fail (a 503), then
     /// writes succeed, so a journey can fail a publish and retry it.
     static let failPostWritesArgument = "-uiFailPostWrites"
     /// `-uiFailProfileWrites <n>`: the same for the first n `profile.json` writes (an Edit profile save). The fake

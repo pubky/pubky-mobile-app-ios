@@ -1,7 +1,7 @@
 import Foundation
 import Observation
 
-/// What the viewer published this session, as synthesized `TimelinePost`s, so a new post or reply shows up
+/// What the viewer published this session, as synthesized `TimelinePost`s, so a new post, reply or repost shows up
 /// at once in the home feed, on the own profile and in the thread it belongs to while Nexus catches up
 /// with the homeserver (seconds to minutes). One per signed-in session, in the environment like `TagModel`.
 ///
