@@ -30,8 +30,6 @@ final class EditProfileModel {
     /// The submit button's text (web `PROFILE_SUBMIT_TEXT`).
     enum SubmitText: String, Equatable, Sendable {
         case saveProfile = "Save Profile"
-        /// Onboarding's; iOS has no onboarding form.
-        case `continue` = "Continue"
         case saving = "Saving..."
         case uploadingAvatar = "Uploading avatar..."
         case savingProfile = "Saving profile..."
@@ -337,7 +335,7 @@ final class EditProfileModel {
 
     /// Save Profile (web `handleSubmit`): "Saving...", the full validation (inline errors and back to "Save Profile"
     /// when it fails), then the save of what changed in a task the model keeps, which it returns. Nothing happens (nil)
-    /// when Post is disabled or a save is under way.
+    /// when Save is disabled or a save is under way.
     @discardableResult
     func save() -> Task<Void, Never>? {
         guard isSeeded, canSubmit, saveTask == nil, let seed = seedDetails else { return nil }

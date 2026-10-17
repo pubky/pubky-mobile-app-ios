@@ -15,7 +15,7 @@ struct PublishNotice: Identifiable, Equatable {
     let target: AppRoute?
 
     var message: String {
-        if kind == .profile { return "Profile updated" }
+        // Only a publish can have failed tags: a profile notice never does.
         if someTagsFailed { return "Posted, but some tags couldn't be added." }
         switch kind {
         case .post: return "Post published"
