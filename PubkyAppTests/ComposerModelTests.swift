@@ -53,6 +53,7 @@ private struct Rig {
     let activity = ManualBackgroundActivity()
     let files = PickedFiles()
     let localPosts: LocalPostsModel
+    let tagWrites: TagModel
     let mentions: MentionSearchModel
     let model: ComposerModel
 
@@ -69,8 +70,9 @@ private struct Rig {
         sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         localPosts = LocalPostsModel(viewer: viewer, repository: repository)
+        tagWrites = TagModel(service: social, repository: repository)
         mentions = MentionSearchModel(repository: repository, viewer: viewer, debounce: .zero)
-        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: activity, localPosts: localPosts, mentions: mentions, localProfile: localProfile, author: author, loadAuthor: loadAuthor)
+        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: activity, localPosts: localPosts, mentions: mentions, localProfile: localProfile, tagWrites: tagWrites, author: author, loadAuthor: loadAuthor)
     }
 
     /// Adds one picked JPEG and waits until it is loaded.
@@ -520,6 +522,33 @@ struct ComposerPublishTests {
         #expect(published.post.original?.post.details.id == parentID, "the local card shows the original")
         #expect(published.post.isPlainRepost)
         #expect(rig.localPosts.rootPosts(for: .default, excluding: []).map(\.id) == [published.post.id], "shown in the feed at once")
+    }
+
+    @Test func aRepostUpdatesTheOriginalLocally() async throws {
+        let original = try parentPost()
+        let rig = Rig(context: .repost(of: original))
+        rig.model.tagDraft = "bitcoin"
+        #expect(rig.model.addTag())
+        await rig.model.publish()
+
+        let originalURI = "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)"
+        #expect(rig.tagCalls.count == 1, "the tag went on the original")
+        #expect(rig.tagWrites.tags(for: originalURI, nexus: original.post.tags).map(\.label) == ["bitcoin"], "and shows there at once")
+        #expect(rig.localPosts.displayedRepostCount(for: original) == original.post.counts.reposts + 1)
+    }
+
+    @Test func aQuotesTagsStayOnTheQuote() async throws {
+        let original = try parentPost()
+        let rig = Rig(context: .repost(of: original))
+        rig.type("So true")
+        rig.model.tagDraft = "bitcoin"
+        #expect(rig.model.addTag())
+        await rig.model.publish()
+
+        let published = try #require(rig.model.published)
+        #expect(rig.tagWrites.tags(for: "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)", nexus: []).isEmpty)
+        #expect(published.post.post.tags.map(\.label) == ["bitcoin"], "the quote's local card carries them")
+        #expect(rig.localPosts.displayedRepostCount(for: original) == original.post.counts.reposts + 1, "a quote is a repost too")
     }
 
     @Test func aQuoteKeepsItsText() async throws {

@@ -44,6 +44,12 @@ final class TagModel {
 
     func isPending(uri: String, label: String) -> Bool { pending.contains(Key(uri: uri, label: label)) }
 
+    /// Labels a publish has written on `uri` (for a plain repost, the reposted post): shown there at once, as the
+    /// web's `TagApplication.commitCreate` writes each tag locally first. Nothing is sent.
+    func showWritten(_ labels: [String], on uri: String) {
+        for label in labels { overrides[Key(uri: uri, label: label)] = true }
+    }
+
     /// Adds the viewer's tag when they don't have it, removes it when they do.
     func toggle(uri: String, label: String, nexusRelationship: Bool) async {
         let key = Key(uri: uri, label: label)

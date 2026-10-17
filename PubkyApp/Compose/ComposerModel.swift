@@ -131,6 +131,8 @@ final class ComposerModel {
     @ObservationIgnored private let localPosts: LocalPostsModel
     @ObservationIgnored private let authorLoader: (@Sendable () async -> NexusUserDetails?)?
     @ObservationIgnored private let localProfile: LocalProfileModel?
+    /// Shows a plain repost's tags on the post they were written on.
+    @ObservationIgnored private let tagWrites: TagModel?
     /// The object built for the current text and tags, kept so a retry re-sends it.
     @ObservationIgnored private var prepared: PreparedPost?
     /// The uploads `prepared` points at when it has photos: a retry re-sends the post without uploading them again.
@@ -156,6 +158,7 @@ final class ComposerModel {
         localPosts: LocalPostsModel,
         mentions: MentionSearchModel,
         localProfile: LocalProfileModel? = nil,
+        tagWrites: TagModel? = nil,
         author: NexusUserDetails? = nil,
         loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil
     ) {
@@ -166,6 +169,7 @@ final class ComposerModel {
         self.localPosts = localPosts
         self.mentions = mentions
         self.localProfile = localProfile
+        self.tagWrites = tagWrites
         self.author = author.map { localProfile?.details($0) ?? $0 }
         self.authorLoader = loadAuthor
     }
@@ -548,8 +552,10 @@ final class ComposerModel {
         await finish(result.post, tags: result.tags, uploads: result.attachments)
     }
 
-    /// The post landed: it is recorded locally (with its photos' files, which are local display's from now on).
+    /// The post landed: it is recorded locally (with its photos' files, which are local display's from now on). A plain
+    /// repost's tags went on the original, so they show there; any other post carries its own.
     private func finish(_ post: PreparedPost, tags: TagWriteOutcome, uploads: [UploadedAttachment]) async {
+        if post.isPlainRepost { tagWrites?.showWritten(tags.written, on: post.tagTargetURI) }
         let local = await localPosts.record(post, writtenTags: tags.written, author: author, parentReplyCount: parent?.post.counts.replies, attachments: uploads, original: original.map { EmbeddedPost($0) })
         dropPrepared()
         published = Published(post: local, tags: tags)

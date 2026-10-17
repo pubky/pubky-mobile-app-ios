@@ -161,12 +161,14 @@ struct PostCardView: View {
     private var actionPills: some View {
         if let target = actionTarget {
             let replies = replyCount(of: target)
+            // A repost the viewer just made counts at once (see `displayedRepostCount`).
+            let reposts = localPosts?.displayedRepostCount(for: target) ?? target.post.counts.reposts
             PostActionPill(icon: .iconTag, count: target.post.counts.tags, accessibilityLabel: "\(target.post.counts.tags) tags")
             // Replies the viewer just wrote count at once, and once (see `displayedReplyCount`).
             PostActionPill(icon: .iconMessageCircle, count: replies, accessibilityLabel: "\(replies) replies", hint: "Reply to this post", identifier: AccessibilityID.replyPill) {
                 compose(.reply(to: target))
             }
-            PostActionPill(icon: .iconRepeat, count: target.post.counts.reposts, accessibilityLabel: "\(target.post.counts.reposts) reposts", hint: "Repost this post", identifier: AccessibilityID.repostPill) {
+            PostActionPill(icon: .iconRepeat, count: reposts, accessibilityLabel: "\(reposts) reposts", hint: "Repost this post", identifier: AccessibilityID.repostPill) {
                 compose(.repost(of: target))
             }
             PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
