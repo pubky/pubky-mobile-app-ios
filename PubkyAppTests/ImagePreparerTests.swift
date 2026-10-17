@@ -502,6 +502,38 @@ struct ImagePreparerTests {
         #expect((TestImages.properties(of: prepared.fileURL)[kCGImagePropertyHasAlpha] as? NSNumber)?.boolValue == true)
     }
 
+    @Test func aMultiImageHEICIsPreparedFromItsPrimaryImage() async throws {
+        let scratch = Scratch()
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, UTType.heic.identifier as CFString, 2, nil) else {
+            recordMissingHEICEncoder()
+            return
+        }
+        // Index 0 is red; the primary, index 1, is blue. The key marks the image it is added with.
+        let red = TestImages.solid(width: 200, height: 100, space: TestImages.sRGB, components: [1, 0, 0])
+        let blue = TestImages.solid(width: 400, height: 300, space: TestImages.sRGB, components: [0, 0, 1])
+        CGImageDestinationAddImage(destination, red, nil)
+        CGImageDestinationAddImage(destination, blue, [kCGImagePropertyPrimaryImage: true] as CFDictionary)
+        try #require(CGImageDestinationFinalize(destination), "ImageIO wrote the HEIC")
+        let input = try scratch.file(data as Data, ext: "heic")
+        let source = try #require(CGImageSourceCreateWithURL(input as CFURL, nil))
+        guard CGImageSourceGetCount(source) == 2, CGImageSourceGetPrimaryImageIndex(source) == 1 else {
+            recordUnwrittenPrimaryIndex(frames: CGImageSourceGetCount(source), primary: CGImageSourceGetPrimaryImageIndex(source))
+            return
+        }
+        let prepared = try await scratch.preparer.prepare(input)
+        // Not the size: ImageIO caps a thumbnail of a later HEIC image at the first image's dimensions (200×150 here).
+        let pixel = try #require(TestImages.pixel(of: prepared.fileURL, x: 10, y: 10, in: TestImages.sRGB))
+        #expect(pixel[2] > 200 && pixel[0] < 60 && pixel[1] < 60, "the primary image's pixels, not index 0's: \(pixel)")
+    }
+
+    /// Sync, so the synchronous `withKnownIssue` is the one called.
+    private func recordUnwrittenPrimaryIndex(frames: Int, primary: Int) {
+        withKnownIssue("ImageIO did not write the primary index, so the primary image is not exercised") {
+            Issue.record("frames \(frames), primary index \(primary)")
+        }
+    }
+
     /// Sync, so the synchronous `withKnownIssue` is the one called.
     private func recordMissingHEICEncoder() {
         withKnownIssue("U10: ImageIO cannot encode HEIC in this simulator, so the HEIC path is not exercised") {
