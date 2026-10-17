@@ -363,6 +363,22 @@ mod media_tests {
     }
 
     #[test]
+    fn create_user_leaves_out_absent_fields() {
+        let user = create_user(AUTHOR.into(), "Alice".into(), None, None, None, None).unwrap();
+        assert_eq!(user.json, r#"{"name":"Alice"}"#);
+
+        let full = create_user(AUTHOR.into(), "Alice".into(), Some("bio".into()), None, None, Some("away".into())).unwrap();
+        assert_eq!(full.json, r#"{"name":"Alice","bio":"bio","status":"away"}"#, "specs field order");
+    }
+}
+
+#[cfg(test)]
+mod post_tests {
+    use super::*;
+
+    const AUTHOR: &str = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy";
+
+    #[test]
     fn create_post_with_an_embed_is_a_repost() {
         let original = post_uri(AUTHOR.into(), "0034A0X7NJ52G".into());
         let embed = || Some(SpecsPostEmbed { uri: original.clone(), kind: "short".into() });
@@ -380,14 +396,5 @@ mod media_tests {
         assert!(create_post(AUTHOR.into(), "".into(), "short".into(), None, None, None).is_err(), "no content, no embed");
         let unknown = Some(SpecsPostEmbed { uri: original.clone(), kind: "nope".into() });
         assert!(create_post(AUTHOR.into(), "".into(), "short".into(), None, unknown, None).is_err());
-    }
-
-    #[test]
-    fn create_user_leaves_out_absent_fields() {
-        let user = create_user(AUTHOR.into(), "Alice".into(), None, None, None, None).unwrap();
-        assert_eq!(user.json, r#"{"name":"Alice"}"#);
-
-        let full = create_user(AUTHOR.into(), "Alice".into(), Some("bio".into()), None, None, Some("away".into())).unwrap();
-        assert_eq!(full.json, r#"{"name":"Alice","bio":"bio","status":"away"}"#, "specs field order");
     }
 }
