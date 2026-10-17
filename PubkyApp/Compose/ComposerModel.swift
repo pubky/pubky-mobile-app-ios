@@ -13,10 +13,10 @@ import Observation
 /// homeserver accepted it. It runs in a task the model keeps (`cancelPublish()` stops it when the sheet goes away)
 /// inside a background activity. A text-only failure keeps the `PreparedPost`, so the next tap re-sends the *same*
 /// object (same id and JSON: a PUT that landed but whose response was lost is overwritten, not duplicated). With
-/// photos (`MediaWriteService`, lean upload plan §5) the post is prepared after the uploads of each attempt: a failed
-/// upload or a definite rejection drops it, so the next tap uploads again with new ids (reusing the sanitized files);
-/// a post PUT with an unknown outcome keeps it and its uploads, and the next tap re-sends it without uploading. Any
-/// edit to the text, tags or photos drops it, and the next publish prepares a new one.
+/// photos (`MediaWriteService`; architecture.md, Binary uploads) each attempt prepares the post before it uploads: a
+/// failed upload or a definite rejection drops it, so the next tap uploads again with new ids (reusing the sanitized
+/// files); a post PUT with an unknown outcome keeps it and its uploads, and the next tap re-sends it without
+/// uploading. Any edit to the text, tags or photos drops it, and the next publish prepares a new one.
 @MainActor
 @Observable
 final class ComposerModel {
@@ -469,7 +469,7 @@ final class ComposerModel {
     }
 
     /// Stops the publish under way (the sheet closed, the session ended): no new step starts. A call already handed
-    /// to the SDK may still land, and what landed stays (lean upload plan §5).
+    /// to the SDK may still land, and what landed stays (nothing is rolled back on a cancel).
     func cancelPublish() {
         publishTask?.cancel()
     }

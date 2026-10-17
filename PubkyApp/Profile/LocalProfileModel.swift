@@ -4,9 +4,9 @@ import Observation
 /// The viewer's profile as they last saved it in this session, shown everywhere at once while Nexus catches up (web:
 /// the `localFiles` avatar override in `AvatarWithFallback`, and the local user row the save writes). One entry for the
 /// app session, with no expiry and no reconcile, as the web's avatar override. Unlike the web's user row (IndexedDB,
-/// reconciled with Nexus) it is not persisted (lean upload plan §2: iOS has no local user database): on record the
-/// viewer's user cache entries are dropped, so the next read goes to Nexus. One per signed-in session, in the
-/// environment like `LocalPostsModel`.
+/// reconciled with Nexus) it is not persisted (iOS has no local user database): on record the viewer's user cache
+/// entries are dropped, so the next read goes to Nexus. One per signed-in session, in the environment like
+/// `LocalPostsModel`.
 ///
 /// The entry is filled from the `profile.json` the PUT sent (specs' output: trimmed, URLs normalised, and the fields
 /// the form left alone as the homeserver had them), not from the form, so the next form seed and the profile page show

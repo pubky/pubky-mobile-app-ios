@@ -112,13 +112,13 @@ struct SocialWriteService: Sendable {
     /// A copy of this service that read the session once, now, and never reads the store again: every later write of
     /// one publish (file records, the post, its tags, rollback DELETEs) uses this secret. The Keychain item is
     /// `WhenUnlockedThisDeviceOnly`, so a publish that goes on after the phone locks would otherwise fail as a lost
-    /// session (lean upload plan §2). `.notSignedIn` when there is no session for `pubky`.
+    /// session. `.notSignedIn` when there is no session for `pubky`.
     func pinned() throws(SocialWriteError) -> SocialWriteService {
         let secret = try sessionSecret()
         return SocialWriteService(sdk: sdk, store: PinnedSessionStore(session: StoredSession(pubky: pubky, sessionSecret: secret)), pubky: pubky)
     }
 
-    /// The session cookie for the blob transport (stage 1 `SessionCookie`). `.notSignedIn` when there is no session or
+    /// The session cookie for the blob transport (`SessionCookie`). `.notSignedIn` when there is no session or
     /// its secret is not a well-formed cookie for `pubky`; the reason is never kept.
     func sessionCookie() throws(SocialWriteError) -> SessionCookie {
         let secret = try sessionSecret()

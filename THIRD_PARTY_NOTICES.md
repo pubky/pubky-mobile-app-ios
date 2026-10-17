@@ -1,7 +1,8 @@
 # Third-party notices
 
 This app vendors prebuilt artifacts (not source) from pubky-core-ffi via `scripts/bootstrap.sh`. The artifacts are not
-committed to this repository; see `Dependencies.lock` for the pinned revision and checksums. It also links one Swift
+committed to this repository; see `Dependencies.lock` for the pinned revision and checksums. `bootstrap.sh` also builds
+PubkyAppSpecsKit from `rust/pubky-app-specs-ffi/` over the published `pubky-app-specs` crate. The app links one Swift
 package from source, TOCropViewController, pinned in `project.yml`.
 
 ## pubky-core-ffi
@@ -35,6 +36,41 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+## PubkyAppSpecsKit (pubky-app-specs)
+
+- Crate: https://crates.io/crates/pubky-app-specs, version 0.8.0 (repository https://github.com/pubky/pubky-app-specs)
+- Built by `scripts/bootstrap.sh` into the git-ignored `Packages/PubkyAppSpecsKit/Vendor/`: a dynamic framework with
+  UniFFI bindings over the crate. `rust/pubky-app-specs-ffi/Cargo.lock` pins every crate it links. The direct ones:
+  `pubky-app-specs` (MIT), `uniffi` 0.25.3 (MPL-2.0; it also generates the Swift bindings), `blake3` 1.8 (CC0-1.0 OR
+  Apache-2.0 OR Apache-2.0 WITH LLVM-exception), `base64` 0.22, `serde`, `serde_json` and `thiserror` 1 (each MIT OR
+  Apache-2.0).
+
+pubky-app-specs LICENSE, as in its repository:
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2024-2026 Synonym
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 ```
 
 ## TOCropViewController

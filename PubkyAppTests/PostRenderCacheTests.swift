@@ -3,8 +3,8 @@ import Testing
 import UIKit
 @testable import PubkyApp
 
-/// Post text is worked out once per content, not once per `body` pass (review M9): a miss is one parse, so the
-/// counters say how many parses a scroll costs.
+/// Post text is worked out once per content, not once per `body` pass: a miss is one parse, so the counters say how
+/// many parses a scroll costs.
 struct PostRenderCacheTests {
     private let content = "Read https://www.github.com/pubky and follow #pubky, **bold** and pk:\(SDKFixtures.pubky)"
 

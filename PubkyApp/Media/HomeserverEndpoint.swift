@@ -83,7 +83,7 @@ enum StorageFeature {
     static let pathAddressedStorage = "path-addressed-storage"
 }
 
-/// What the transport may connect to, and which hosts are anchored to which roots (§4.4, §4.5 of the upload plan).
+/// What the transport may connect to, and which hosts are anchored to which roots (architecture.md, Binary uploads).
 struct TransportSecurityPolicy: Sendable {
     /// DEBUG only: where a `localhost` target points (the contract suite's testnet, the wire tests' listeners).
     struct Loopback: Equatable, Sendable {
@@ -130,7 +130,7 @@ struct TransportSecurityPolicy: Sendable {
     }
 }
 
-/// Which ICANN hosts a cookie may be sent to (§3.1 of the upload plan). Pure.
+/// Which ICANN hosts a cookie may be sent to (architecture.md, Binary uploads). Pure.
 enum HostPolicy {
     static let localhost = "localhost"
 

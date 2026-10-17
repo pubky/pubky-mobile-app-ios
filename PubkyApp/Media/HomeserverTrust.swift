@@ -1,7 +1,7 @@
 import Foundation
 import Security
 
-/// Server-trust decisions for the upload session (§4.5 of the upload plan).
+/// Server-trust decisions for the upload session (architecture.md, Binary uploads).
 ///
 /// A host in `policy.anchoredHosts` is evaluated against those roots **only** (`SecTrustSetAnchorCertificatesOnly`),
 /// so a TLS-inspection root installed by MDM or the user cannot read the cookie. Every other host gets iOS system

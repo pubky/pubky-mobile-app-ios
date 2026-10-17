@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import PubkyApp
 
-/// The composer's scratch directory (lean upload plan stage 2b).
+/// The scratch directory of picks, sanitized copies and avatar crops (architecture.md, Binary uploads).
 struct MediaScratchTests {
     private let scratch = MediaScratch(directory: FileManager.default.temporaryDirectory.appending(path: "MediaScratchTests-\(UUID().uuidString)", directoryHint: .isDirectory))
 

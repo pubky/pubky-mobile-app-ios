@@ -3,7 +3,7 @@ import Testing
 import UIKit
 @testable import PubkyApp
 
-/// Images used to reload on scroll: `AsyncImage` on a 512 KB `URLCache`, no decoded-image cache (review M10).
+/// Images used to reload on scroll: `AsyncImage` on a 512 KB `URLCache`, no decoded-image cache.
 /// The loader keeps decoded pictures in a bounded memory cache and shares one download between callers.
 struct ImageLoaderTests {
     private let url = URL(string: "https://cdn.example/files/a/1/feed")!

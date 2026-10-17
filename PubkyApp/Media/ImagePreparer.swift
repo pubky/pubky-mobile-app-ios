@@ -28,10 +28,12 @@ enum ImagePreparationError: Error, Equatable, Sendable {
     case unreadable
 }
 
-/// The web's upload sanitization (`stripImageMetadata.ts`), with ImageIO instead of a canvas (lean upload plan §1.1, §2):
+/// The web's upload sanitization (`stripImageMetadata.ts`), with ImageIO instead of a canvas (architecture.md, Binary
+/// uploads):
 /// - JPEG, HEIC/HEIF and still WebP are re-encoded as JPEG; a HEIC/HEIF or still WebP with alpha as PNG, so its
-///   transparency does not turn black (ImageIO cannot write WebP). PNG stays PNG. Longest edge 2048 → 1536 → 1280 → 1024 → 768, never upscaled; for JPEG, quality 0.82 → 0.72 →
-///   0.62 → 0.52 at each edge. The first result of at most 5 MiB wins.
+///   transparency does not turn black (ImageIO cannot write WebP). PNG stays PNG. Longest edge 2048 → 1536 → 1280 →
+///   1024 → 768, never upscaled; for JPEG, quality 0.82 → 0.72 → 0.62 → 0.52 at each edge. The first result of at most
+///   5 MiB wins.
 /// - Orientation is baked into the pixels. No source property is written (no EXIF, GPS, TIFF, IPTC or XMP).
 /// - Each edge is decoded once and redrawn into an 8-bit sRGB context, as a canvas draws (web `sanitizeRasterImage`);
 ///   every quality step encodes that one image. The output is sRGB, never the source's profile (which can name the
@@ -105,8 +107,8 @@ struct ImagePreparer: Sendable {
 
         let frames = CGImageSourceGetCount(source)
         guard frames > 0 else { throw .unreadable }
-        // An animated WebP would have to keep its frames, and the web strips its metadata chunks to do that
-        // (lean upload plan Q5): refused until then.
+        // An animated WebP would have to keep its frames, and the web strips its metadata chunks to do that, which
+        // ImageIO cannot, so it is refused.
         if type == .webP, frames > 1 { throw .unsupportedType }
 
         // The primary image, not index 0: a multi-image HEIC can keep its primary elsewhere.

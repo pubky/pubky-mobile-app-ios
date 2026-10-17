@@ -2,7 +2,7 @@ import CoreTransferable
 import Foundation
 import UniformTypeIdentifiers
 
-/// A photo from `PhotosPicker`, as a file in the scratch directory (lean upload plan stage 2b). The system's copy is
+/// A photo from `PhotosPicker`, as a file in the scratch directory (`MediaScratch`). The system's copy is
 /// deleted when the import closure returns, so the copy is made inside it. The composer owns the file from then on.
 struct PickedImageFile: Transferable, Sendable {
     let url: URL

@@ -2,8 +2,7 @@ import Foundation
 import Testing
 @testable import PubkyApp
 
-/// `MarkdownBlock` ids used to collide (every `---` was `"hr"`), which `ForEach` answers with undefined
-/// behaviour (review L2).
+/// `MarkdownBlock` ids used to collide (every `---` was `"hr"`), which `ForEach` answers with undefined behaviour.
 struct MarkdownBlockIdentityTests {
     private func ids(_ markdown: String) -> [String] {
         MarkdownBlockParser.items(from: markdown).map(\.id)

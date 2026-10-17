@@ -27,8 +27,8 @@ private final class FakeSession: AudioSessionControlling {
     func endPlayback() { ends += 1 }
 }
 
-/// The video player used to be made when a card appeared and never let go (review M10), and the audio row
-/// stayed on "pause" after the item ended and played nothing with the silent switch on (review L10).
+/// The video player used to be made when a card appeared and never let go, and the audio row stayed on "pause" after
+/// the item ended and played nothing with the silent switch on.
 @MainActor
 struct MediaPlaybackTests {
     private let session = FakeSession()
@@ -45,7 +45,7 @@ struct MediaPlaybackTests {
         }
     }
 
-    // MARK: M10: no player until play
+    // MARK: No player until play
 
     @Test func noPlayerIsMadeUntilTheUserPlays() throws {
         let made = Counter()
@@ -89,7 +89,7 @@ struct MediaPlaybackTests {
         #expect(session.begins == 0 && session.ends == 0)
     }
 
-    // MARK: L10: the end of the item
+    // MARK: The end of the item
 
     @Test func atTheEndTheRowGoesBackToPlayAndPlaysAgainFromTheStart() throws {
         let media = playback()
@@ -108,7 +108,7 @@ struct MediaPlaybackTests {
         #expect(engine.pauses == 0)
     }
 
-    // MARK: L10: the audio session
+    // MARK: The audio session
 
     @Test func theSessionIsPlaybackOnlyWhileSomethingPlays() {
         let media = playback()

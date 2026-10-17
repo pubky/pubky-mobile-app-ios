@@ -79,7 +79,7 @@ private final class Folder {
     }
 }
 
-/// The avatar's downsample and square cut (lean upload plan §1.3; web `cropImage.ts`).
+/// The avatar's downsample and square cut (web `cropImage.ts`).
 struct AvatarCropTests {
     @Test func anOpaquePNGCropIsASquarePNGWithOpaqueCorners() async throws {
         let folder = Folder()

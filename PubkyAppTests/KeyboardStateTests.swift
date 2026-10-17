@@ -5,7 +5,7 @@ import UIKit
 @testable import PubkyApp
 
 /// `keyboardVisible` was "the bottom safe-area inset is over 100": a hardware keyboard's shortcut bar (under 100)
-/// left the bar riding on top of the keyboard, and every toggle re-ran the whole shell (review L4).
+/// left the bar riding on top of the keyboard, and every toggle re-ran the whole shell.
 @MainActor
 struct KeyboardStateTests {
     private let center = NotificationCenter()

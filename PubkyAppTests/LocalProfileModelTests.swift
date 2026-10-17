@@ -39,7 +39,7 @@ private struct Rig {
     }
 }
 
-/// The profile the viewer saved this session (lean upload plan §1.3, §2; web local user row and `localFiles`).
+/// The profile the viewer saved this session (architecture.md, Profile editing; web local user row and `localFiles`).
 @MainActor
 struct LocalProfileModelTests {
     @Test func theEntryHoldsWhatSpecsWrote() async throws {

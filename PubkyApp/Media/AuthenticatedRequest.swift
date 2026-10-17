@@ -48,8 +48,8 @@ enum UserAgent {
     }()
 }
 
-/// The only way to build a request to the homeserver, and the only place the cookie goes on one (§3.4 and §4.3 of
-/// the upload plan). Every check that fails throws a fixed reason before a request exists.
+/// The only way to build a request to the homeserver, and the only place the cookie goes on one (architecture.md,
+/// Binary uploads). Every check that fails throws a fixed reason before a request exists.
 struct StorageRequestBuilder: Sendable {
     let policy: TransportSecurityPolicy
 
@@ -84,7 +84,7 @@ struct StorageRequestBuilder: Sendable {
         return request
     }
 
-    /// The path of `upload` on `route` (§3.4): `/storage/<owner>/pub/pubky.app/blobs/<id>` or `/pub/pubky.app/blobs/<id>`.
+    /// The path of `upload` on `route`: `/storage/<owner>/pub/pubky.app/blobs/<id>` or `/pub/pubky.app/blobs/<id>`.
     static func blobPath(owner: String, blobID: String, route: StorageRoute) -> String {
         switch route {
         case .pathAddressed: return "/storage/\(owner)/pub/pubky.app/blobs/\(blobID)"

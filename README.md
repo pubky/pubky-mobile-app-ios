@@ -2,9 +2,10 @@
 
 Native SwiftUI iPhone app for [Pubky](https://pubky.app), built to reach feature parity with the web app
 ([`pubky/franky`](https://github.com/pubky/franky)) while reusing its data model and design system. It signs in
-with [Pubky Ring](https://pubkyring.app/), reads the social graph from Nexus, and writes to the user's homeserver
-through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky-core-ffi) with objects built by
-[`pubky-app-specs`](https://github.com/pubky/pubky-app-specs).
+with [Pubky Ring](https://pubkyring.app/), reads the social graph from Nexus, and writes to the user's homeserver:
+objects built by [`pubky-app-specs`](https://github.com/pubky/pubky-app-specs) (and the web's own `settings.json`)
+through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky-core-ffi), and photo bytes through
+the app's own URLSession upload (the FFI sends text only).
 
 ## What works today
 
@@ -21,18 +22,28 @@ through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky
   chips), Collections (bookmarks, yours, followed, discover), tag feeds.
 - Settings to the web's layout: account, notification and privacy toggles, muted users, FAQ, legal.
 
-**Writing (homeserver, through `pubky-app-specs` + `pubky-core-ffi`)**
+**Writing (homeserver: JSON through `pubky-core-ffi`, photo bytes through the app's own URLSession upload)**
 
 - Compose posts and replies: the Home "+" button, the reply pill on any post and the reply bar on a post's detail
   open one composer sheet. Text up to 2000 characters (typing past it is allowed, Post is not), `@` mention
   autocomplete that writes `pubky<id>` like the web, up to five tags plus the hashtags in the text, and the post
-  kind (short, link, video) inferred like the web. The homeserver has to accept the post before it shows up; a
-  failure keeps the text and Post retries the same object.
+  kind (short, link, video, or image for a post with photos and no link) inferred like the web. The homeserver has
+  to accept the post before it shows up; a failure keeps the text and Post retries the same object.
+- Photos on posts, replies and reposts: up to 10 from the photo picker (HEIC arrives as JPEG). Each is re-encoded
+  without its metadata before it is uploaded: a PNG, or a picture with transparency, as PNG, anything else as JPEG,
+  to at most 2048 px on its longest edge and 5 MiB (smaller edges and lower JPEG qualities are tried until it fits).
+  Originals over 20 MiB are refused, and GIFs are uploaded unchanged (at most 5 MiB), as on the web. The post shows
+  its pictures at once, from the files that were uploaded, while Nexus catches up.
 - Repost and quote: the repost pill on any post opens the same composer with the post shown under an optional
   comment, like the web's repost dialog. Without text it is a plain repost (tags then go on the original), with text
-  a quote. A plain repost's pill reposts its original.
-- Your new post or reply appears at once in the feed, on your profile and in its thread while Nexus catches up,
-  with a "Post published" banner that opens it.
+  a quote. On your own plain repost the card opens the original and the tags, reply and repost act on it, as on the
+  web, and the original's repost count goes up at once.
+- Edit profile, from your profile (Edit profile, Add Link) and Settings ▸ Account: name, bio, up to five links and
+  the avatar, which is picked, cropped to a square and uploaded like a photo. A save sends only what you changed,
+  merged into the `profile.json` your homeserver has, so a status or anything else set on another client stays. The
+  saved profile shows everywhere at once.
+- Your new post, reply or repost appears at once in the feed, on your profile and in its thread while Nexus catches
+  up, with a "Post published" (or "Reply published", "Reposted") banner that opens it, or a plain repost's original.
 - The "More" menu of a post: copy its link, copy its text (not for articles and collections, whose content is
   JSON) and, on your own posts, delete. Deleting asks first and is optimistic: the post is gone at once (or turns
   into a "deleted by its author" placeholder when replies, reposts or tags still point at it, as Nexus keeps it),
@@ -49,8 +60,8 @@ Deleted posts that Nexus keeps show the placeholder on cards, in the detail and 
 buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
 menu on them stay separate controls.
 
-**Not yet**: editing posts, deleting collections and the files of a deleted post, attachments
-and media upload, articles, drafts that survive an app kill, bookmarks, editing the profile, creating feeds and
+**Not yet**: setting a status, deleting the account, editing posts, deleting collections and the files of a deleted
+post, video, audio and file uploads, articles, drafts that survive an app kill, bookmarks, creating feeds and
 collections, push notifications.
 
 ## Requirements
@@ -113,9 +124,12 @@ Debug builds accept `-uiFixture <signedOut|waiting|finishingPrevious|error|resto
 launch argument to select a scripted journey with fake SDK, Keychain and Nexus (`PubkyApp/Debug/`); release builds
 contain no fixture path. The XCUITests in `PubkyAppUITests` use these fixtures. `restored` is the everyday one: a
 signed-in account with a small feed, a profile, notifications, two custom feeds and working (fake) writes.
-`-uiFailPostWrites <n>` makes the first n post or reply writes fail (deletes included) with a 503 before writes
-succeed again, for retry journeys. `-uiDeletionFixtures` adds the posts the deleting journeys need to the feed: two
-of the account's own, a tombstone with a reply under it, and a repost of that tombstone.
+`-uiFailPostWrites <n>` makes the first n post, reply or repost writes fail (deletes included) with a 503 before
+writes succeed again, for retry journeys, and `-uiFailProfileWrites <n>` does the same for `profile.json` (an Edit
+profile save). `-uiDeletionFixtures` adds the posts the deleting journeys need to the feed: two of the account's own,
+a tombstone with a reply under it, and a repost of that tombstone. `-uiAttachSampleImage` opens every composer with
+one photo attached (a JPEG drawn at launch), and `-uiAvatarSampleImage` makes Edit profile's avatar pick take that
+picture cropped to its centre, since UI tests can drive neither the photo picker nor the crop screen.
 
 To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
 `-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
@@ -135,19 +149,22 @@ Packages/PubkyCoreKit/      Swift 5-mode package wrapping the vendored pubky-cor
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)
   App/                      @main, AppDependencies (live wiring; fixtures in Debug)
+  Configuration/            AppConfiguration (Nexus, CDN and web app URLs), FeatureFlags
   SDK/                      PubkySDKClient over pubky-core-ffi: auth, session, homeserver PUT/DELETE, public reads
   Auth/                     PubkyAuthService, x-callback URL builder, callback validation, deadline clock
   Session/                  SessionStore, KeychainSessionStore, InMemorySessionStore
   Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds
   Social/                   SocialWriteService: specs object -> PUT/DELETE with the Keychain session
+  Media/                    Binary uploads: homeserver resolution, URLSession blob transport with anchored trust,
+                            image preparation, the scratch directory, the photo publish and its rollback
   Compose/                  Composer sheet and model, mentions, post write flow, overlay of just-published posts
   Settings/                 LocalPreferences (web SettingsState shape), homeserver sync of settings.json and mutes
-  Profile/                  ProfileService (Nexus details + avatar URL for the signed-in user)
+  Profile/                  Edit profile (form, rules, avatar crop, the profile saved this session), ProfileService
   Model/                    Observable models: session state machine, feeds, profile tabs, hot, search,
                             notifications, follows, tags, custom feeds, deleted posts
   DesignSystem/             Figma tokens: fonts, spacing, button styles, tag colours (web hash)
   Views/                    SwiftUI screens; Components/ holds cards, chips, editors, drawers
-  Resources/                Asset catalogue (base/* colours, Lucide icons, logo), Inter Tight fonts
+  Resources/                Asset catalogue (base/* colours, Lucide icons, logo), Inter Tight fonts, ISRG roots
   Debug/                    #if DEBUG fakes (SDK, HTTP, Nexus fixtures) and -uiFixture journeys
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys over the fixtures
@@ -177,11 +194,13 @@ libraries coexist in one process, and the limitations inherited from the pinned 
 3. Run the `PubkyCoreKitContract` scheme tests (UniFFI contract gate) on a simulator and `build-for-testing` for a
    device.
 4. Re-verify the revalidation error strings in `RevalidationFailure` against the new `src/lib.rs`
-   (`revalidate_session`), and the response shape `[error.to_string(), payload]` in `src/utils.rs`.
+   (`revalidate_session`), the `get_homeserver` / `resolve_https` strings in `HomeserverStorageResolver`, the
+   `"Server responded with an error: "` marker in `FFIHTTPStatus`, and the response shape
+   `[error.to_string(), payload]` in `src/utils.rs`.
 5. If the UniFFI version changed, match it in `rust/pubky-app-specs-ffi/Cargo.toml` and rebuild the specs kit.
 6. Update `THIRD_PARTY_NOTICES.md` if the upstream license changed, then commit `Dependencies.lock`.
 
 ## License
 
-Application code: see the repository license. Vendored SDK artifacts and the TOCropViewController Swift package: see
-`THIRD_PARTY_NOTICES.md`.
+Application code: see the repository license. Vendored SDK artifacts, PubkyAppSpecsKit and the TOCropViewController
+Swift package: see `THIRD_PARTY_NOTICES.md`.

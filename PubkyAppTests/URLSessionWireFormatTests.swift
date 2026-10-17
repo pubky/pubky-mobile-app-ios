@@ -13,8 +13,8 @@ private func redacted(_ head: String) -> String {
     head.replacingOccurrences(of: sentinel, with: "<redacted>")
 }
 
-/// What URLSession really puts on the wire for a blob PUT (§8.2 of the upload plan), captured by a loopback listener.
-/// The printed, redacted capture goes into the PR; it settles which headers URLSession adds (U5).
+/// What URLSession really puts on the wire for a blob PUT, captured by a loopback listener. The printed, redacted
+/// capture shows which headers URLSession adds on its own.
 @Suite(.serialized, .timeLimit(.minutes(1)))
 struct URLSessionWireFormatTests {
     private func transport(port: Int) -> URLSessionBlobTransport {

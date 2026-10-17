@@ -2,9 +2,9 @@ import Foundation
 import os
 
 extension URLSessionConfiguration {
-    /// The configuration of the only session that ever carries a homeserver session cookie (§4.1 of the upload plan):
-    /// no cookie jar, no cache, no credential store, a User-Agent but never a Cookie in the shared headers, bounded
-    /// timeouts, TLS 1.2 or later. A new instance every call, so a test can add URLProtocol stubs to its own copy.
+    /// The configuration of the only session that ever carries a homeserver session cookie: no cookie jar, no cache, no
+    /// credential store, a User-Agent but never a Cookie in the shared headers, bounded timeouts, TLS 1.2 or later. A
+    /// new instance every call, so a test can add URLProtocol stubs to its own copy.
     static func homeserverUploads() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -61,8 +61,8 @@ final class HomeserverSessionDelegate: NSObject, URLSessionTaskDelegate, Sendabl
     }
 }
 
-/// One task's delegate (§4.2, §4.5, §4.7 of the upload plan): refuses redirects, evaluates trust, forwards upload
-/// progress and caps the response body. Its mutable state is behind a lock, so it is checked `Sendable`.
+/// One task's delegate: refuses redirects, evaluates trust, forwards upload progress and caps the response body. Its
+/// mutable state is behind a lock, so it is checked `Sendable`.
 final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
     /// How much of a response body is kept and read.
     struct Limits: Sendable {
@@ -211,9 +211,9 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
     }
 }
 
-/// The URLSession transport (§4 of the upload plan). Every request runs as a data task with a per-task delegate, never
-/// through the async `upload(for:…)`/`data(for:)`, which buffer the whole response body and skip the delegate's data
-/// callbacks.
+/// The URLSession transport (architecture.md, Binary uploads). Every request runs as a data task with a per-task
+/// delegate, never through the async `upload(for:…)`/`data(for:)`, which buffer the whole response body and skip the
+/// delegate's data callbacks.
 ///
 /// The PUT body is read into memory and sent as a data task, not as an upload task from the file: an upload task is a
 /// resumable upload (`Upload-Draft-Interop-Version`, `Upload-Complete`), which a server can hand to another URL with a

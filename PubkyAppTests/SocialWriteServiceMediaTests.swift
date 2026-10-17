@@ -8,7 +8,7 @@ private let viewer = SDKFixtures.pubky
 private let wellFormedSecret = "\(SDKFixtures.pubky):fixture-cookie"
 private let jpegHeader = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01])
 
-/// The `SocialWriteService` members the upload pipeline uses (lean upload plan, stage 2a).
+/// The `SocialWriteService` members the upload pipeline and the profile save use.
 struct SocialWriteServiceMediaTests {
     private let sdk = FakePubkySDKClient()
 
