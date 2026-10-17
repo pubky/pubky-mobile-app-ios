@@ -119,6 +119,37 @@ struct ProfileFormRulesTests {
         ])
     }
 
+    // MARK: The profile's Links section
+
+    @Test func theLinksSectionShowsOnlyWhatTheWebWouldOpen() throws {
+        let rows = ProfileLinkRow.rows([
+            NexusUserDetails.Link(title: "Site", url: " https://example.com/a "),
+            NexusUserDetails.Link(title: "Files", url: "ftp://files.example"),
+            NexusUserDetails.Link(title: "Script", url: "javascript:alert(1)"),
+            NexusUserDetails.Link(title: "Hostless", url: "https:///path"),
+            NexusUserDetails.Link(title: "Mail", url: "mailto:satoshi@example.com"),
+            NexusUserDetails.Link(title: "Phone", url: "tel:+15551234567"),
+            NexusUserDetails.Link(title: "Handle", url: "@satoshi"),
+        ])
+        #expect(rows.map(\.title) == ["Site", "Mail", "Phone"], "the scheme check, as the web's getSafeExternalUrl")
+        #expect(rows[0].url.absoluteString == "https://example.com/a", "trimmed")
+        #expect(rows[1].url.scheme == "mailto" && ExternalLinkPolicy.bypassesConfirmation(rows[1].url), "opened directly")
+        #expect(rows[2].url.scheme == "tel" && ExternalLinkPolicy.bypassesConfirmation(rows[2].url))
+        #expect(!ExternalLinkPolicy.bypassesConfirmation(rows[0].url), "a web link elsewhere asks first")
+    }
+
+    @Test func theLinksSectionKeepsEveryRowInOrder() {
+        let same = NexusUserDetails.Link(title: "Site", url: "https://example.com")
+        let rows = ProfileLinkRow.rows([NexusUserDetails.Link(title: "", url: "https://blog.example/post"), same, same])
+        #expect(rows.map(\.title) == ["blog.example", "Site", "Site"], "untitled: its host; two rows may share a URL (keyed by position)")
+    }
+
+    @Test func noOpenableLinkIsTheEmptyState() {
+        #expect(ProfileLinkRow.rows(nil).isEmpty && ProfileLinkRow.rows([]).isEmpty)
+        #expect(ProfileLinkRow.rows([NexusUserDetails.Link(title: "Files", url: "ftp://files.example")]).isEmpty)
+        #expect(ProfileLinkRow.emptyMessage == "No links added yet.", "the web's copy")
+    }
+
     // MARK: "Add link" dialog
 
     @Test func theDialogLabelIsAsciiLettersAndDigits() {

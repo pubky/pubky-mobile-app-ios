@@ -143,6 +143,26 @@ struct UserProfileView: View {
     }
 }
 
+/// One row of a profile's Links section (web `ProfilePageLinks`): its title and what it opens.
+struct ProfileLinkRow: Equatable, Sendable {
+    /// What the section says when no row is left (web copy).
+    static let emptyMessage = "No links added yet."
+
+    let title: String
+    let url: URL
+
+    /// A row for each link the web would open (`ProfileFormRules.isAllowedLinkURL`: http(s) with a host, `mailto:`,
+    /// `tel:`; the URL trimmed), in their order, duplicates kept. A link without a title is titled by its host, else
+    /// its URL, so the row is never blank (the web shows the empty title).
+    static func rows(_ links: [NexusUserDetails.Link]?) -> [ProfileLinkRow] {
+        (links ?? []).compactMap { link -> ProfileLinkRow? in
+            let value = ProfileFormRules.trimmed(link.url)
+            guard ProfileFormRules.isAllowedLinkURL(value), let url = URL(string: value) else { return nil }
+            return ProfileLinkRow(title: link.title.isEmpty ? (url.host ?? value) : link.title, url: url)
+        }
+    }
+}
+
 /// `text-2xl/light` muted section heading.
 struct SectionTitle: View {
     let text: String
@@ -244,17 +264,12 @@ private struct ProfileOverviewView: View {
         return NexusUser(details: details, counts: user.counts, tags: user.tags, relationship: user.relationship, socialGraphStatus: user.socialGraphStatus)
     }
 
-    /// Figma "Pubky / Sidebar / Sections" (Links), web `ProfilePageLinks`: link icon, title, chevron for each link the web
-    /// would open (`ProfileFormRules.isAllowedLinkURL`: http(s) with a host, `mailto:`, `tel:`), "No links added yet."
-    /// when there are none, and on the viewer's own profile "Add Link", which opens Edit profile.
+    /// Figma "Pubky / Sidebar / Sections" (Links), web `ProfilePageLinks`: link icon, title, chevron for each of
+    /// `ProfileLinkRow.rows`, `ProfileLinkRow.emptyMessage` when there are none, and on the viewer's own profile
+    /// "Add Link", which opens Edit profile.
     @ViewBuilder
     private func links(_ user: NexusUser) -> some View {
-        let links = (user.details.links ?? []).compactMap { link -> (title: String, url: URL)? in
-            let value = ProfileFormRules.trimmed(link.url)
-            guard ProfileFormRules.isAllowedLinkURL(value), let url = URL(string: value) else { return nil }
-            let title = link.title.isEmpty ? (url.host ?? value) : link.title
-            return (title, url)
-        }
+        let links = ProfileLinkRow.rows(user.details.links)
         VStack(alignment: .leading, spacing: Spacing.s2) {
             SectionTitle(text: "Links")
             // By position, as the web: two links may share a URL.
@@ -282,7 +297,7 @@ private struct ProfileOverviewView: View {
                 .accessibilityLabel("Open \(link.title)")
             }
             if links.isEmpty {
-                Text("No links added yet.")
+                Text(ProfileLinkRow.emptyMessage)
                     .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
                     .foregroundStyle(Color.baseMutedForeground)
             }
