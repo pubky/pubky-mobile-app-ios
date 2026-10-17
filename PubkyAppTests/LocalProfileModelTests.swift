@@ -83,6 +83,19 @@ struct LocalProfileModelTests {
         #expect(Rig.exists(file))
     }
 
+    @Test func anUnchangedAvatarWithAnotherImageDropsThePreviousPicture() async throws {
+        let rig = Rig()
+        let file = try rig.avatarFile()
+        await rig.model.record(json: try written(name: "First", image: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0"), avatar: .replaced(file))
+        // The save left the avatar alone, and the homeserver had a picture set on another client since.
+        let elsewhere = "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF1"
+        await rig.model.record(json: try written(name: "Second", image: elsewhere), avatar: .unchanged)
+
+        #expect(rig.model.entry?.image == elsewhere)
+        #expect(rig.model.entry?.avatar == .unchanged, "Nexus's copy of the other picture, not this session's file")
+        #expect(!Rig.exists(file), "the file is no longer shown")
+    }
+
     @Test func detailsChangesOnlyTheViewer() async throws {
         let rig = Rig()
         let untouched = details(viewer)

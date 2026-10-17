@@ -8,8 +8,13 @@ import Observation
 /// viewer's user cache entries are dropped, so the next read goes to Nexus. One per signed-in session, in the
 /// environment like `LocalPostsModel`.
 ///
-/// The entry is filled from the `profile.json` the PUT sent (specs' output: trimmed, URLs normalised), not from the
-/// form, so the next form seed and the profile page show what Nexus will show.
+/// The entry is filled from the `profile.json` the PUT sent (specs' output: trimmed, URLs normalised, and the fields
+/// the form left alone as the homeserver had them), not from the form, so the next form seed and the profile page show
+/// what Nexus will show.
+///
+/// It also runs the session's profile writes one at a time (`withWriteLock`, web `withProfileLock`): a save reads
+/// `profile.json` before it PUTs, so a save from a second form that overlapped the first's would read the copy the
+/// first is about to replace, and write it back.
 @MainActor
 @Observable
 final class LocalProfileModel {
@@ -36,20 +41,41 @@ final class LocalProfileModel {
     private(set) var entry: Entry?
 
     @ObservationIgnored private let repository: NexusRepository
+    /// A write holds the lock.
+    @ObservationIgnored private var isWriting = false
+    /// Writes waiting for the lock, oldest first.
+    @ObservationIgnored private var writeWaiters: [CheckedContinuation<Void, Never>] = []
 
     init(viewer: String, repository: NexusRepository) {
         self.viewer = viewer
         self.repository = repository
     }
 
+    /// Runs `write` once no other profile write of this session is running, then lets the next one in. Not reentrant:
+    /// `write` must not take the lock again.
+    func withWriteLock<T>(_ write: @MainActor () async -> T) async -> T {
+        while isWriting {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                writeWaiters.append(continuation)
+            }
+        }
+        isWriting = true
+        defer {
+            isWriting = false
+            if !writeWaiters.isEmpty { writeWaiters.removeFirst().resume() }
+        }
+        return await write()
+    }
+
     /// Records a save. `json` is the `profile.json` that was PUT; `avatar` what the save did to the picture. The entry
-    /// replaces the last one; an unchanged picture keeps the last entry's. A replaced file the entry no longer uses is
-    /// deleted. The entry is in place before the first suspension, so views update at once; then the viewer's user cache
-    /// entries are dropped, also when `json` cannot be read (then the entry is left as it was).
+    /// replaces the last one; an unchanged picture keeps the last entry's while the written `image` is still the one
+    /// it shows (a picture changed on another client since is Nexus's to show). A replaced file the entry no longer
+    /// uses is deleted. The entry is in place before the first suspension, so views update at once; then the viewer's
+    /// user cache entries are dropped, also when `json` cannot be read (then the entry is left as it was).
     func record(json: String, avatar: Avatar) async {
         if let written = try? JSONDecoder().decode(WrittenProfile.self, from: Data(json.utf8)) {
             let previous = entry?.avatar
-            let kept = avatar == .unchanged ? (previous ?? .unchanged) : avatar
+            let kept = avatar == .unchanged ? (written.image == entry?.image ? (previous ?? .unchanged) : .unchanged) : avatar
             if case .replaced(let old)? = previous, kept != previous {
                 try? FileManager.default.removeItem(at: old)
             }

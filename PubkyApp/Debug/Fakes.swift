@@ -45,6 +45,13 @@ final class FakePubkySDKClient: PubkySDKClient {
         var holdWrites = false
         var heldWrites: [CheckedContinuation<Void, Never>] = []
         var heldWriteWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
+        /// When set, `getPublic` answers with this SDK error message for URLs containing `readFailureFragment` (nil:
+        /// every URL).
+        var readFailure: String?
+        var readFailureFragment: String?
+        /// Successful PUTs to URLs containing this fragment are stored as public files, so a later `getPublic` reads
+        /// what was written, as from a homeserver.
+        var storedWriteFragment: String?
         /// Every `listPublic` / `getPublic` URL, in call order.
         var publicReadCalls: [String] = []
         /// While set, public reads after the first `readHoldAfter` calls wait in `heldReads` until
@@ -123,6 +130,9 @@ final class FakePubkySDKClient: PubkySDKClient {
         state.withLock { $0.writeCalls.append(("PUT", url, content)) }
         await waitWhileWritesHeld()
         if let failure = writeFailure(for: url) { return ["true", failure] }
+        state.withLock { state in
+            if let fragment = state.storedWriteFragment, url.contains(fragment) { state.publicFiles[url] = content }
+        }
         return ["false", url]
     }
 
@@ -150,6 +160,19 @@ final class FakePubkySDKClient: PubkySDKClient {
             $0.transientFailureFragment = fragment
             $0.transientFailureMessage = message
         }
+    }
+
+    /// Makes `getPublic` fail with `message` (nil restores the files), only for URLs containing `fragment` when given.
+    func setReadFailure(_ message: String?, forURLsContaining fragment: String? = nil) {
+        state.withLock {
+            $0.readFailure = message
+            $0.readFailureFragment = fragment
+        }
+    }
+
+    /// From now on, successful PUTs to URLs containing `fragment` replace the public file at that URL.
+    func storeWrites(toURLsContaining fragment: String) {
+        state.withLock { $0.storedWriteFragment = fragment }
     }
 
     private func waitWhileWritesHeld() async {
@@ -190,7 +213,14 @@ final class FakePubkySDKClient: PubkySDKClient {
     func getPublic(url: String) async -> [String] {
         state.withLock { $0.publicReadCalls.append(url) }
         await waitWhileReadsHeld()
-        guard let content = state.withLock({ $0.publicFiles[url] }) else { return ["true", "Request failed: 404"] }
+        let (content, failure) = state.withLock { state -> (String?, String?) in
+            let fails = state.readFailure != nil && (state.readFailureFragment.map { url.contains($0) } ?? true)
+            return (state.publicFiles[url], fails ? state.readFailure : nil)
+        }
+        if let failure { return ["true", failure] }
+        // What pubky-core-ffi's `get` answers for a missing file (`FFIHTTPStatus`): its own "Request failed: " before
+        // pubky's, which starts the same, and the homeserver's "Not Found" body.
+        guard let content else { return ["true", "Request failed: Request failed: Server responded with an error: 404 Not Found - Not Found"] }
         return ["false", content]
     }
 
@@ -238,6 +268,11 @@ final class FakePubkySDKClient: PubkySDKClient {
 
     var homeserverCalls: [String] { state.withLock { $0.homeserverCalls } }
     var httpsCalls: [String] { state.withLock { $0.httpsCalls } }
+
+    /// Sets (or with nil removes) one public file for `getPublic`, without a directory listing.
+    func setPublicFile(_ content: String?, at url: String) {
+        state.withLock { $0.publicFiles[url] = content }
+    }
 
     /// Seeds a public directory and its files for `listPublic` / `getPublic`.
     func seedPublic(directory: String, files: [String: String]) {
@@ -395,6 +430,10 @@ enum SDKFixtures {
     static func httpsRecordsResponse(_ json: String = productionHTTPSRecordsJSON) -> [String] {
         ["false", json]
     }
+
+    /// The fixture viewer's `profile.json` on the fake homeserver, as Nexus has them (`NexusFixtures.userJSON`): one
+    /// `bitcoin.org` link, no avatar, status "🌴 Vacationing".
+    static let profileJSON = #"{"name":"Satoshi","bio":"","links":[{"title":"bitcoin.org","url":"https://bitcoin.org"}],"status":"🌴 Vacationing"}"#
 }
 
 /// Scriptable `HTTPClient`.

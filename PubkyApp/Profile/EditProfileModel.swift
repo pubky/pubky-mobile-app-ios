@@ -20,9 +20,10 @@ enum ProfileSaveOutcome: Equatable, Sendable {
 ///
 /// A save (web `handleSubmit`) runs in a task the model keeps, inside a background activity, and is not cancelled by
 /// leaving the screen: it finishes and reports through `onFinish`, as the web's does. Only the background time running
-/// out cancels it. One session read per save: the pinned service uploads the avatar and PUTs `profile.json`. No
-/// `profile.json` read, no retry, no rollback: an avatar uploaded before a failed PUT stays, and "Try again!" uploads
-/// it again.
+/// out cancels it. One session read per save: the pinned service uploads the avatar and PUTs `profile.json`. The PUT
+/// replaces the whole file, so it sends only what the form changed, merged into a fresh read of `profile.json` (web
+/// `commitChanges`, pubky-app #2709): every field the form left alone, the status included, stays as the homeserver
+/// has it. No retry, no rollback: an avatar uploaded before a failed PUT stays, and "Try again!" uploads it again.
 @MainActor
 @Observable
 final class EditProfileModel {
@@ -53,6 +54,32 @@ final class EditProfileModel {
         let name: String
         let bio: String
         let links: [ProfileFormRules.Link]
+    }
+
+    /// The fields a save changes (web `ProfileChanges`, from `getProfileChanges`): nil keeps the published value. The
+    /// avatar is decided by `avatar`.
+    struct Changes: Equatable, Sendable {
+        var name: String?
+        var bio: String?
+        var links: [ProfileFormRules.Link]?
+    }
+
+    /// `profile.json` as the homeserver has it (web `publishedProfileSchema`): a name, the rest optional. Other keys
+    /// are ignored.
+    struct PublishedProfile: Decodable, Equatable, Sendable {
+        let name: String
+        let bio: String?
+        let image: String?
+        let links: [NexusUserDetails.Link]?
+        let status: String?
+    }
+
+    /// What a save does to `image` (web `changes.image`).
+    private enum ImageChange: Sendable {
+        /// Not a change: the published one stays.
+        case keep
+        /// A new file URI, or nil to remove the picture.
+        case set(String?)
     }
 
     let viewer: String
@@ -89,10 +116,8 @@ final class EditProfileModel {
     private(set) var submitText: SubmitText = .saveProfile
     private(set) var isSaving = false
 
-    /// The seed's `status`, written back as it is (web `profile.ts`, `userDetails.status`).
-    @ObservationIgnored private(set) var seedStatus: String?
-    /// The seed's `image` (a `pubky://` file URI), written back when the avatar is unchanged.
-    @ObservationIgnored private(set) var seedImage: String?
+    /// What the form was seeded with: a save sends only the fields that differ from it.
+    @ObservationIgnored private(set) var seedDetails: NexusUserDetails?
 
     @ObservationIgnored private let nexus: NexusRepository
     @ObservationIgnored private let writes: SocialWriteService
@@ -163,11 +188,11 @@ final class EditProfileModel {
     // MARK: Seed
 
     /// Seeds the form once: from a fresh cached profile, else from one fetch, falling back to a stale cached copy only
-    /// when the fetch fails. A save PUTs the whole profile, the status and image the form never shows included, so a
-    /// stale seed could revert what was set since on another client or in an earlier session. The seed runs in a task
-    /// the model keeps, so every caller waits for the same one and a caller that goes away (a `.task` cancelled when the
-    /// screen leaves) does not stop it. Once seeded or failed, `load()` does nothing: a `.task` that re-runs never seeds
-    /// over edits; `retry()` loads again.
+    /// when the fetch fails, so the form shows what was set since on another client or in an earlier session. The seed
+    /// is for display and for telling an edit from an untouched field; a save reads `profile.json` itself. It runs in a
+    /// task the model keeps, so every caller waits for the same one and a caller that goes away (a `.task` cancelled
+    /// when the screen leaves) does not stop it. Once seeded or failed, `load()` does nothing: a `.task` that re-runs
+    /// never seeds over edits; `retry()` loads again.
     func load() async {
         if case .idle = phase {
             phase = .loading
@@ -211,8 +236,7 @@ final class EditProfileModel {
         name = details.name
         bio = details.bio
         links = ProfileFormRules.formLinks(from: details)
-        seedStatus = details.status
-        seedImage = details.image
+        seedDetails = details
         // An empty `image` is no avatar, as on the web (`userDetails.image &&`).
         avatar = .unchanged(details.image?.isEmpty == false ? nexus.endpoints.avatarURL(pubky: viewer, indexedAt: details.indexedAt) : nil)
         phase = .loaded
@@ -312,11 +336,11 @@ final class EditProfileModel {
     // MARK: Submit
 
     /// Save Profile (web `handleSubmit`): "Saving...", the full validation (inline errors and back to "Save Profile"
-    /// when it fails), then the save in a task the model keeps, which it returns. Nothing happens (nil) when Post is
-    /// disabled or a save is under way.
+    /// when it fails), then the save of what changed in a task the model keeps, which it returns. Nothing happens (nil)
+    /// when Post is disabled or a save is under way.
     @discardableResult
     func save() -> Task<Void, Never>? {
-        guard isSeeded, canSubmit, saveTask == nil else { return nil }
+        guard isSeeded, canSubmit, saveTask == nil, let seed = seedDetails else { return nil }
         isSaving = true
         submitText = .saving
         guard let draft = validatedDraft() else {
@@ -324,7 +348,8 @@ final class EditProfileModel {
             isSaving = false
             return nil
         }
-        let task = Task { await run(draft) }
+        let changes = Self.changes(draft, rows: links, seed: seed)
+        let task = Task { await run(changes) }
         saveTask = task
         return task
     }
@@ -332,11 +357,11 @@ final class EditProfileModel {
     /// One save inside a background activity: if its time runs out, the save is cancelled, then the activity ends.
     /// Success records the written profile and reports `.saved`; the form stays busy, as the web's does until it has
     /// navigated away. A failure shows "Try again!" and reports the web's message.
-    private func run(_ draft: Draft) async {
+    private func run(_ changes: Changes) async {
         backgroundToken = backgroundActivity.begin(name: "app.pubky.ios.profile-save") { [weak self] in
             self?.backgroundTimeExpired()
         }
-        let outcome = await write(draft)
+        let outcome = await write(changes)
         endBackgroundActivity()
         saveTask = nil
         switch outcome {
@@ -349,8 +374,9 @@ final class EditProfileModel {
         }
     }
 
-    /// The avatar's upload when there is a new one, then one PUT of the whole profile, then the local entry.
-    private func write(_ draft: Draft) async -> Result<Void, ComposeFailure> {
+    /// The avatar's upload when there is a new one, then, holding the session's profile lock, one read and one PUT of
+    /// `profile.json` and the local entry of what was sent.
+    private func write(_ changes: Changes) async -> Result<Void, ComposeFailure> {
         let pinned: SocialWriteService
         do {
             pinned = try await Self.pin(writes)
@@ -358,21 +384,21 @@ final class EditProfileModel {
             return .failure(.write(error))
         }
 
-        let image: String?
+        let image: ImageChange
         let localAvatar: LocalProfileModel.Avatar
         var uploadedFile: URL?
         switch avatar {
         case .unchanged:
-            image = seedImage
+            image = .keep
             localAvatar = .unchanged
         case .deleted:
-            image = nil
+            image = .set(nil)
             localAvatar = .deleted
         case .picked(let file):
             submitText = .uploadingAvatar
             do {
                 let uploaded = try await media.uploadImage(file, with: pinned)
-                image = uploaded.fileURI
+                image = .set(uploaded.fileURI)
                 localAvatar = .replaced(uploaded.image.fileURL)
                 uploadedFile = uploaded.image.fileURL
             } catch {
@@ -384,16 +410,19 @@ final class EditProfileModel {
         }
 
         submitText = .savingProfile
-        let result = await putProfile(draft, image: image, with: pinned)
+        let result = await localProfile.withWriteLock { () async -> Result<String, ComposeFailure> in
+            let sent = await putProfile(changes, image: image, with: pinned)
+            if case .success(let json) = sent { await localProfile.record(json: json, avatar: localAvatar) }
+            return sent
+        }
         switch result {
-        case .success(let json):
+        case .success:
             // The crop was uploaded and is no longer needed: the form now shows the saved picture, the sanitized copy
             // that local display owns (`LocalProfileModel`).
             if case .picked(let crop) = avatar {
                 Self.deleteFile(crop)
                 avatar = .unchanged(uploadedFile)
             }
-            await localProfile.record(json: json, avatar: localAvatar)
             return .success(())
         case .failure(let failure):
             // The upload stays on the server; its local copy is not needed (a retry uploads again).
@@ -402,16 +431,35 @@ final class EditProfileModel {
         }
     }
 
-    /// Builds `profile.json` and PUTs it once to the viewer's profile URI. Returns the JSON that was sent.
-    private func putProfile(_ draft: Draft, image: String?, with pinned: SocialWriteService) async -> Result<String, ComposeFailure> {
+    /// Reads `profile.json`, applies `changes` and `image` to it (web `UserNormalizer.merge`), and PUTs the result once
+    /// to the viewer's profile URI. A failed read sends no `profile.json` (a picked avatar is already uploaded by then,
+    /// as on the web). A 404 is refused rather than written: the profile was deleted (web "Cannot update a deleted
+    /// profile", shown as "Could not update profile"). Returns the JSON that was sent.
+    private func putProfile(_ changes: Changes, image: ImageChange, with pinned: SocialWriteService) async -> Result<String, ComposeFailure> {
+        let published: PublishedProfile
+        do {
+            let json = try await pinned.publishedProfile()
+            guard let decoded = try? JSONDecoder().decode(PublishedProfile.self, from: Data(json.utf8)) else {
+                return .failure(.write(.homeserver("malformed profile.json")))
+            }
+            published = decoded
+        } catch {
+            return .failure(.write(error))
+        }
+        let writtenImage: String? = switch image {
+        case .keep: published.image
+        case .set(let uri): uri
+        }
+        let links = changes.links?.map { SpecsUserLink(title: $0.label, url: $0.url) }
+            ?? (published.links ?? []).map { SpecsUserLink(title: $0.title, url: $0.url) }
         let object: SpecsObject
         do {
             object = try pinned.profileObject(
-                name: draft.name,
-                bio: draft.bio,
-                image: image,
-                links: draft.links.map { SpecsUserLink(title: $0.label, url: $0.url) },
-                status: seedStatus
+                name: changes.name ?? published.name,
+                bio: changes.bio ?? published.bio ?? "",
+                image: writtenImage,
+                links: links,
+                status: published.status
             )
         } catch {
             return .failure(.write(error))
@@ -439,6 +487,19 @@ final class EditProfileModel {
         guard let token = backgroundToken else { return }
         backgroundToken = nil
         backgroundActivity.end(token)
+    }
+
+    /// The fields `draft` changes against `seed` (web `getProfileChanges`): the name and bio when they differ from the
+    /// seed's, trimmed; the links when the rows were edited and what they save differs from the seed's links (titles
+    /// upper-cased as the form loads them, URLs trimmed), so a stored link the form's rules would rewrite is kept until
+    /// its row is edited.
+    static func changes(_ draft: Draft, rows: [ProfileFormRules.Link], seed: NexusUserDetails) -> Changes {
+        var changes = Changes()
+        if draft.name != ProfileFormRules.trimmed(seed.name) { changes.name = draft.name }
+        if draft.bio != ProfileFormRules.trimmed(seed.bio) { changes.bio = draft.bio }
+        let original = (seed.links ?? []).map { ProfileFormRules.Link(label: $0.title.uppercased(), url: ProfileFormRules.trimmed($0.url)) }
+        if rows != ProfileFormRules.formLinks(from: seed), draft.links != original { changes.links = draft.links }
+        return changes
     }
 
     /// The full validation a submit runs first (web `validateUser` over `UserValidator`): sets the inline errors it finds

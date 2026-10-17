@@ -78,10 +78,9 @@ struct SocialWriteService: Sendable {
 
     /// `profile.json` from `pubky-app-specs` (web `createUser` over `user.normalizer.ts`): specs trims the name, bio
     /// and link titles and normalises the URLs. Pass what the web passes: `bio` always (`""` writes `"bio":""`),
-    /// `links` as an array (`[]` writes `"links":[]`; nil would leave the key out). `status` is kept as Nexus has it; an
-    /// empty one is left out, as the web's `status || undefined`. An empty `image` is no image, as on the web (specs
-    /// refuses an empty URI). Nothing is read first and nothing is written: `put(url:json:)` sends it to
-    /// `Self.profileURI(pubky)`.
+    /// `links` as an array (`[]` writes `"links":[]`; nil would leave the key out). An empty `status` is left out, as
+    /// the web's `status || undefined`. An empty `image` is left out too; the web passes it to specs, which refuses
+    /// an empty URI, so its save fails. Nothing is written: `put(url:json:)` sends it to `Self.profileURI(pubky)`.
     func profileObject(name: String, bio: String, image: String?, links: [SpecsUserLink]?, status: String?) throws(SocialWriteError) -> SpecsObject {
         do {
             return try createUser(
@@ -94,6 +93,17 @@ struct SocialWriteService: Sendable {
             )
         } catch {
             throw .invalid(String(describing: error))
+        }
+    }
+
+    /// The user's `profile.json` as their homeserver has it now (web `HomeserverService.getFreshJson`): a public read,
+    /// no session. A missing file is a `.homeserver` error whose `httpStatus` is 404.
+    func publishedProfile() async throws(SocialWriteError) -> String {
+        let raw = await sdk.getPublic(url: Self.profileURI(pubky))
+        switch SDKResponseDecoder.payload(from: raw) {
+        case .success(let json): return json
+        case .failure(.sdk(let message)): throw .homeserver(message)
+        case .failure(.malformedResponse), .failure(.malformedPayload): throw .homeserver("malformed response")
         }
     }
 
