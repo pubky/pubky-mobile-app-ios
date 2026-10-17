@@ -140,6 +140,35 @@ final class EditProfileUITests: XCTestCase {
         XCTAssertTrue(element(app, "profile.avatar.initial").waitForExistence(timeout: 10), "no picture any more")
     }
 
+    /// The profile's Links section: the own profile's Add Link opens Edit profile, and a profile left without links
+    /// says so (web `ProfilePageLinks`).
+    func testAddLinkOpensEditProfileAndNoLinksIsSaid() {
+        let app = launch()
+        openOwnProfile(app)
+        let addLink = app.buttons["profile.addLink"]
+        reveal(addLink, in: app)
+        XCTAssertTrue(app.buttons["Open bitcoin.org"].exists, "the fixture viewer's one link, above Add Link")
+        XCTAssertFalse(app.staticTexts["No links added yet."].exists)
+        addLink.tap()
+        XCTAssertTrue(element(app, "screen.editProfile").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.textFields["editProfile.name"].waitForExistence(timeout: 10), "the form, seeded")
+
+        let remove = app.buttons["editProfile.removeLink.0"]
+        reveal(remove, in: app)
+        remove.tap()
+        XCTAssertTrue(app.textFields["editProfile.link.0"].waitForNonExistence(timeout: 5), "the row is gone")
+        let save = app.buttons["editProfile.save"]
+        reveal(save, in: app)
+        save.tap()
+        XCTAssertTrue(element(app, "screen.editProfile").waitForNonExistence(timeout: 15))
+        XCTAssertTrue(element(app, "screen.profile").waitForExistence(timeout: 10))
+        let empty = app.staticTexts["No links added yet."]
+        for _ in 0..<4 where !empty.exists { app.swipeUp() }
+        XCTAssertTrue(empty.exists, "the empty state, from the profile saved this session")
+        XCTAssertFalse(app.buttons["Open bitcoin.org"].exists)
+        XCTAssertTrue(app.buttons["profile.addLink"].exists, "and Add Link still offered")
+    }
+
     func testSettingsOpensEditProfileAndCancelReturns() {
         let app = launch()
         let settings = app.buttons["Settings"]
