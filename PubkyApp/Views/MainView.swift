@@ -393,7 +393,9 @@ private struct WriteBanners: View {
         } else if let error = preferences.lastError {
             errorBanner(error, undone: false) { preferences.dismissError() }
         } else if let error = notices.profileError {
-            let dismiss = { notices.dismiss(error) }
+            // Typed as the banner's `dismiss`: an untyped closure is non-Sendable, and passing it as a `@MainActor`
+            // (so `@Sendable`) one is a Swift 6 warning.
+            let dismiss: @MainActor () -> Void = { notices.dismiss(error) }
             errorBanner(WriteErrorBanner(message: error.message, dismiss: dismiss), id: error.id, announcing: error.message, dismiss: dismiss)
         } else if let notice = notices.notice {
             PublishNoticeBanner(notice: notice, view: { viewPublished(notice) }, dismiss: { notices.dismiss() })
