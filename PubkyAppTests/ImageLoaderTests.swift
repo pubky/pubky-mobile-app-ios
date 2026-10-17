@@ -76,6 +76,35 @@ struct ImageLoaderTests {
         #expect(await ImageLoader(http: junk).image(for: ImageRequest(url: url, maxPixelSize: 64)) == nil)
     }
 
+    // MARK: A view's load
+
+    @Test(.timeLimit(.minutes(1))) func aCancelledViewLoadRecordsNothing() async throws {
+        let (loader, http) = loader(serving: png(width: 300, height: 300))
+        http.hold(matching: { _ in true })
+        let request = ImageRequest(url: url, maxPixelSize: 256)
+        let load = Task { await loader.outcome(for: request) }
+        await http.waitUntilHeld(1)
+        load.cancel()  // the view's `.task(id:)`, cancelled when its request changes
+        http.releaseHeld()
+        #expect(await load.value == nil, "a superseded load must not overwrite the current request's outcome")
+        #expect(loader.cachedImage(for: request) != nil, "the download still lands in memory for the next request")
+    }
+
+    @Test func aViewLoadOfAPictureInMemoryStillRecordsIt() async throws {
+        let (loader, http) = loader(serving: png(width: 300, height: 300))
+        let request = ImageRequest(url: url, maxPixelSize: 256)
+        let cached = try #require(await loader.image(for: request))
+        let outcome = try #require(await loader.outcome(for: request))
+        #expect(try outcome.get() === cached, "recorded, so a view whose first draw found nothing redraws")
+        #expect(http.requests.count == 1)
+    }
+
+    @Test func aViewLoadThatFailsIsAFailure() async throws {
+        let loader = ImageLoader(http: FakeHTTPClient(status: 404, body: Data()))
+        let outcome = try #require(await loader.outcome(for: ImageRequest(url: url, maxPixelSize: 64)))
+        #expect(throws: ImageLoadError.self) { try outcome.get() }
+    }
+
     // MARK: Local files
 
     @Test func aFileInTheScratchDirectoryIsReadWithoutTheNetwork() async throws {
