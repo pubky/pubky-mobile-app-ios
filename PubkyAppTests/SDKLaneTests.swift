@@ -114,6 +114,46 @@ struct LivePubkySDKClientLaneTests {
         gate.release()
     }
 
+    /// The tests above show a call is not on the other lane; this shows it is on its own. A call that ran on no lane
+    /// at all would answer at once (the inputs fail before any network hop) instead of waiting behind the parked one.
+    @Test func dataCallsWaitBehindAParkedHomeserverLane() async {
+        let general = SerialLane(name: "test.general")
+        let homeserver = SerialLane(name: "test.homeserver")
+        let client = LivePubkySDKClient(generalLane: general, homeserverLane: homeserver)
+        let gate = Gate()
+        await gate.park(homeserver)
+
+        let wait = Duration.milliseconds(500)
+        async let listed = finishes(within: wait) { await client.listPublic(url: Self.garbageURL) }
+        async let read = finishes(within: wait) { await client.getPublic(url: Self.garbageURL) }
+        async let written = finishes(within: wait) { await client.putWithSession(url: Self.garbageURL, content: "{}", sessionSecret: Self.garbageSecret) }
+        async let deleted = finishes(within: wait) { await client.deleteWithSession(url: Self.garbageURL, sessionSecret: Self.garbageSecret) }
+        async let resolvedHomeserver = finishes(within: wait) { await client.getHomeserver(pubky: Self.garbageURL) }
+        async let records = finishes(within: wait) { await client.resolveHttps(publicKey: Self.garbageURL) }
+        let results = await [listed, read, written, deleted, resolvedHomeserver, records]
+        #expect(results.allSatisfy { $0 == nil }, "every data call waited for the homeserver lane: \(results)")
+
+        gate.release()
+        let after = await finishes { await client.getPublic(url: Self.garbageURL) }
+        #expect(after?.first == "true", "and runs once it is free")
+    }
+
+    @Test func authCallsWaitBehindAParkedGeneralLane() async {
+        let general = SerialLane(name: "test.general")
+        let homeserver = SerialLane(name: "test.homeserver")
+        let client = LivePubkySDKClient(generalLane: general, homeserverLane: homeserver)
+        let gate = Gate()
+        await gate.park(general)
+
+        let wait = Duration.milliseconds(500)
+        async let restored = finishes(within: wait) { await client.revalidateSession(sessionSecret: Self.garbageSecret) }
+        async let signedOut = finishes(within: wait) { await client.signOut(sessionSecret: Self.garbageSecret) }
+        let results = await [restored, signedOut]
+        #expect(results.allSatisfy { $0 == nil }, "both waited for the general lane: \(results)")
+
+        gate.release()
+    }
+
     @Test func authCallsDoNotWaitBehindAParkedHomeserverLane() async {
         let general = SerialLane(name: "test.general")
         let homeserver = SerialLane(name: "test.homeserver")
