@@ -1,8 +1,15 @@
+import CryptoKit
 import Foundation
 import Network
 import os
 import Testing
 @testable import PubkyApp
+
+/// A body's byte count and SHA-256, compared in place of the bytes: when two large `Data` differ, `#expect`'s
+/// collection diff can run the test host out of memory instead of reporting the failure.
+func fingerprint(_ data: Data) -> String {
+    "\(data.count) bytes, SHA-256 " + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+}
 
 /// Fixture files bundled with the test target (`PubkyAppTests/Fixtures`, copied flat into the bundle).
 enum TestFixtures {

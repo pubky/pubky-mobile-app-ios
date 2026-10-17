@@ -56,7 +56,7 @@ struct URLSessionBlobTransportTests {
         #expect(outcome == .created)
         let request = try #require(rig.requests.first)
         #expect(request.method == "PUT")
-        #expect(request.body == bytes, "the stub read exactly the file through httpBodyStream")
+        #expect(fingerprint(request.body) == fingerprint(bytes), "the stub read exactly the file through httpBodyStream")
         #expect(request.headers["Cookie"] == "\(owner)=SENTINELCOOKIE123")
         #expect(request.headers["Content-Type"] == "image/jpeg")
         if let length = request.headers["Content-Length"] { #expect(length == "\(bytes.count)") }
