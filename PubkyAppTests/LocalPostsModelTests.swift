@@ -499,6 +499,53 @@ struct LocalPostsReplyCountTests {
     }
 }
 
+/// A plain repost of the parent: no text, its embed pointing at it.
+private func repostOfParent(_ id: String) -> PreparedPost {
+    var post = prepared(id, content: "")
+    post.repostedURI = SocialWriteService.postURI(author: other, id: parentID)
+    return post
+}
+
+/// The parent as a card has it, with `reposts` counted by Nexus.
+private func originalPost(reposts: Int) -> TimelinePost {
+    fixturePost(parentID, author: other, content: "original", reposts: reposts)
+}
+
+@MainActor
+struct LocalPostsRepostCountTests {
+    @Test func aRepostCountsOnItsOriginalAtOnceAndOnce() async throws {
+        let rig = Rig()
+        #expect(rig.model.displayedRepostCount(for: originalPost(reposts: 2)) == 2)
+        await rig.model.record(repostOfParent("0035Q4D3H1SF1"), writtenTags: [], author: nil, original: EmbeddedPost(originalPost(reposts: 2)))
+        #expect(rig.model.displayedRepostCount(for: originalPost(reposts: 2)) == 3, "web: the original's reposts + 1")
+        #expect(rig.model.displayedRepostCount(for: originalPost(reposts: 3)) == 3, "Nexus indexed it: not counted twice")
+        #expect(rig.model.displayedRepostCount(for: fixturePost("0035Q4D3H1SF9", author: other, reposts: 5)) == 5, "only the original's")
+    }
+
+    @Test func aDeletedOrExpiredRepostNoLongerCounts() async throws {
+        let rig = Rig()
+        await rig.model.record(repostOfParent("0035Q4D3H1SF1"), writtenTags: [], author: nil, original: EmbeddedPost(originalPost(reposts: 2)))
+        rig.model.markDeleted("\(viewer):0035Q4D3H1SF1")
+        #expect(rig.model.displayedRepostCount(for: originalPost(reposts: 2)) == 2)
+        rig.model.unmarkDeleted("\(viewer):0035Q4D3H1SF1")
+        rig.clock.advance(LocalPostsModel.lifetime)
+        #expect(rig.model.displayedRepostCount(for: originalPost(reposts: 2)) == 2, "expired: Nexus has had its chance")
+    }
+
+    @Test func aRepostDropsItsOriginalsCachedPost() async {
+        let rig = Rig()
+        let original = NexusRepository.Key.post(parent, viewer: viewer)
+        let unrelated = NexusRepository.Key.post(otherParent, viewer: viewer)
+        await rig.seed(original)
+        await rig.seed(unrelated)
+        await rig.model.record(repostOfParent("0035Q4D3H1SF1"), writtenTags: ["pubky"], author: nil, original: EmbeddedPost(originalPost(reposts: 0)))
+        let originalCached = await rig.isCached(original)
+        let unrelatedCached = await rig.isCached(unrelated)
+        #expect(!originalCached, "its count and tags changed")
+        #expect(unrelatedCached)
+    }
+}
+
 // MARK: - Photos
 
 /// Uploaded files, each written to a test directory as its sanitized copy would be.

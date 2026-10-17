@@ -34,6 +34,11 @@ final class LocalPostsModel {
         var viewerCounts: ProfileCounts?
         /// The viewer deleted this post (see `markDeleted`).
         var isDeleted = false
+        /// `author:id` of the post this one reposts; nil when it is not a repost.
+        var repostedCompositeID: String? = nil
+        /// The original's `counts.reposts` when this repost was recorded: the baseline of `displayedRepostCount`, as
+        /// `parentReplyCount` is of `displayedReplyCount`.
+        var originalRepostCount: Int? = nil
 
         var compositeID: String { post.id }
     }
@@ -75,13 +80,20 @@ final class LocalPostsModel {
     /// built from the session profile); nil renders as an unknown author. For a reply, `parentReplyCount` is
     /// the parent's `counts.replies` as the composer showed it (see `displayedReplyCount`). `attachments` are the
     /// files the post points at, in its order: from now on this model owns their local files. For a repost, `original`
-    /// is the reposted post, shown nested in it.
+    /// is the reposted post, shown nested in it, whose repost count goes up by one (see `displayedRepostCount`).
     @discardableResult
     func record(_ post: PreparedPost, writtenTags: [String], author: NexusUserDetails?, parentReplyCount: Int? = nil, attachments: [UploadedAttachment] = [], original: EmbeddedPost? = nil) async -> TimelinePost {
         let recordedAt = now()
         let timelinePost = Self.synthesize(post, writtenTags: writtenTags, author: author, indexedAt: recordedAt, attachments: attachments, original: original)
         entries.removeAll { $0.compositeID == timelinePost.id || isExpired($0, at: recordedAt) }
-        entries.append(Entry(post: timelinePost, parentCompositeID: post.parentCompositeID, parentReplyCount: parentReplyCount, recordedAt: recordedAt))
+        entries.append(Entry(
+            post: timelinePost,
+            parentCompositeID: post.parentCompositeID,
+            parentReplyCount: parentReplyCount,
+            recordedAt: recordedAt,
+            repostedCompositeID: Self.repostedCompositeID(of: post),
+            originalRepostCount: original?.post.counts.reposts
+        ))
         dropExpiredFiles(at: recordedAt)
         for attachment in attachments {
             localFiles[attachment.fileURI] = LocalFile(url: attachment.image.fileURL, recordedAt: recordedAt)
@@ -194,6 +206,19 @@ final class LocalPostsModel {
         return max(reported, (earliest.parentReplyCount ?? reported) + local.count)
     }
 
+    /// The repost count to show for `post` (web `LocalPostService.create` adds one to the original's `reposts`): never
+    /// below what Nexus reports, and never below what it counted before the viewer's reposts of it plus those reposts,
+    /// as `displayedReplyCount` does for replies. A repost the viewer deleted is not added here, but nothing takes it
+    /// off what Nexus reports: once Nexus has counted it, the original keeps that count until Nexus catches up with the
+    /// delete (the web's `LocalPostService.delete` takes one off at once when nothing points at the repost).
+    func displayedRepostCount(for post: TimelinePost) -> Int {
+        let reported = post.post.counts.reposts
+        let current = now()
+        let local = entries.filter { $0.repostedCompositeID == post.id && !$0.isDeleted && !isExpired($0, at: current) }
+        guard let earliest = local.first else { return reported }
+        return max(reported, (earliest.originalRepostCount ?? reported) + local.count)
+    }
+
     /// The viewer's post count for their own profile: never below what Nexus reports, and never below what it
     /// counted before their earliest unexpired local post plus those posts (the same reasoning as
     /// `displayedReplyCount`: adding them to Nexus's count would count one twice once Nexus indexed it but no list
@@ -301,12 +326,18 @@ final class LocalPostsModel {
         return TimelinePost(post: nexus, author: author, attachments: files, original: original)
     }
 
-    /// The cached views that would not show the post: the parent's post (reply count) and replies, and the
-    /// timelines that could contain it (`listingKeys`).
+    /// The cached views that would not show the post: the parent's post (reply count) and replies, the timelines that
+    /// could contain it (`listingKeys`), and a repost's original (its repost count and, for a plain repost, its tags;
+    /// the web touches the original's TTL).
     private func invalidateCaches(for post: PreparedPost) async {
         let cache = repository.cache
-        let keys = Self.listingKeys(viewer: viewer, kind: post.kind.rawValue, parentCompositeID: post.parentCompositeID, tagLabels: post.tagLabels, sorts: [.recent])
+        var keys = Self.listingKeys(viewer: viewer, kind: post.kind.rawValue, parentCompositeID: post.parentCompositeID, tagLabels: post.tagLabels, sorts: [.recent])
+        if let original = Self.repostedCompositeID(of: post) { keys.append(NexusRepository.Key.post(original, viewer: viewer)) }
         for key in keys { await cache.remove(key: key) }
+    }
+
+    private static func repostedCompositeID(of post: PreparedPost) -> String? {
+        post.repostedURI.flatMap { NexusRepository.compositeIDs(fromPostURIs: [$0]).first }
     }
 
     /// Cache keys of every view that lists a post of `kind` with these tags, or counts it. Cache files are keyed
