@@ -608,6 +608,29 @@ struct LocalPostsPhotosTests {
         #expect(rig.model.post(local.id)?.attachments == local.attachments, "a detail opened from the feed has them too")
     }
 
+    @Test func aPublishedVideoShowsFromItsUploadedFile() async throws {
+        let rig = Rig()
+        let uploads = Uploads()
+        try FileManager.default.createDirectory(at: uploads.directory, withIntermediateDirectories: true)
+        let url = uploads.directory.appending(path: "clip.mp4")
+        try Data(repeating: 7, count: 64).write(to: url)
+        let video = UploadedAttachment(
+            image: PreparedImage(fileURL: url, fileName: "Clip.mp4", contentType: "video/mp4", byteCount: 64),
+            blobURI: "pubky://\(viewer)/pub/pubky.app/blobs/BLOBVIDEO",
+            fileURI: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SG1",
+            blobExistedBefore: false
+        )
+        var post = prepared("0035Q4D3H1SF1", content: "Watch", kind: .video)
+        post.attachments = [video.fileURI]
+
+        let local = await rig.model.record(post, writtenTags: [], author: nil, attachments: [video])
+
+        #expect(rig.model.localFileURL(for: video.fileURI) == url, "the card plays the uploaded file")
+        let shown = try #require(rig.model.shownAttachments(for: local).first)
+        #expect(shown.contentType == "video/mp4" && shown.isVideo && shown.name == "Clip.mp4")
+        #expect(shown.urls == NexusFileURLs(main: "\(viewer)/0035Q4D3H1SG1/main", feed: nil, small: nil), "a video has no feed or small variant")
+    }
+
     @Test func eachFileShowsFromItsLocalCopy() async throws {
         let rig = Rig()
         let files = try Uploads().make(["0035Q4D3H1SG1", "0035Q4D3H1SG2"])

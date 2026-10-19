@@ -34,6 +34,10 @@ enum AccessibilityID {
     static let postCard = "post.card"
     /// A post's picture once it is drawn (not its placeholder or the failure icon).
     static let loadedImage = "post.image.loaded"
+    /// A video's or an audio file's Play button, when the card plays the file just uploaded. Debug builds only set
+    /// these identifiers; the CDN's are `post.video` / `post.audio`.
+    static let postVideoLocal = "post.video.local"
+    static let postAudioLocal = "post.audio.local"
     static let linkPreview = "post.linkPreview"
     static let postAuthor = "post.author"
     static let postDetailScreen = "screen.postDetail"

@@ -44,10 +44,9 @@ final class ComposeWithFilesUITests: XCTestCase {
         XCTAssertEqual(files.label, "Choose File")
     }
 
-    func testTheSampleFilesAreInTheDraftWithTheirNames() {
-        let app = launch(["-uiAttachSampleFiles"])
-        openComposer(app)
-
+    /// Waits until the three sample files are in the draft under their final labels. The movie is drawn, then converted
+    /// to an MP4, so the first tile is the last to settle.
+    private func waitForSampleFiles(_ app: XCUIApplication) {
         let expected = [
             "Video 1 of 3, Sample video.mp4",
             "Audio 2 of 3, Sample audio.wav",
@@ -58,13 +57,38 @@ final class ComposeWithFilesUITests: XCTestCase {
             XCTAssertTrue(tile.waitForExistence(timeout: 10), "tile \(index + 1) is in the draft")
             expectation(for: NSPredicate(format: "label == %@", label), evaluatedWith: tile)
         }
-        // The movie is drawn, then converted to an MP4, so the first tile is the last to settle.
         waitForExpectations(timeout: 30)
+    }
+
+    func testTheSampleFilesAreInTheDraftWithTheirNames() {
+        let app = launch(["-uiAttachSampleFiles"])
+        openComposer(app)
+        waitForSampleFiles(app)
 
         for index in 0..<3 {
             XCTAssertTrue(app.buttons["composer.removeAttachment.\(index)"].exists, "tile \(index + 1) has its trash button")
         }
         XCTAssertFalse(element(app, "composer.error").exists, "nothing was refused")
         XCTAssertTrue(app.buttons["composer.post"].isEnabled, "files alone can be posted")
+    }
+
+    func testComposeWithAVideoAnAudioAndAFile() {
+        let app = launch(["-uiAttachSampleFiles"])
+        let field = openComposer(app)
+        waitForSampleFiles(app)
+
+        field.typeText("Files from the fixture")
+        let post = app.buttons["composer.post"]
+        XCTAssertTrue(post.isEnabled)
+        post.tap()
+        XCTAssertTrue(element(app, "screen.composer").waitForNonExistence(timeout: 15), "the sheet closed")
+        XCTAssertTrue(app.staticTexts["Post published"].waitForExistence(timeout: 5), "the confirmation banner")
+
+        let card = app.descendants(matching: .any).matching(identifier: "post.card").firstMatch
+        XCTAssertTrue(card.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Files from the fixture")).firstMatch.waitForExistence(timeout: 10), "the new post is the first card")
+        // The CDN has none of these files: the card plays and opens what was uploaded.
+        XCTAssertTrue(card.descendants(matching: .any)["post.video.local"].waitForExistence(timeout: 10), "the video plays from its uploaded file")
+        XCTAssertTrue(card.descendants(matching: .any)["post.audio.local"].exists, "and so does the audio")
+        XCTAssertTrue(card.descendants(matching: .any)["Open file Sample document.pdf"].exists, "the document is listed under its name")
     }
 }

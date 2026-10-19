@@ -37,4 +37,18 @@ struct MediaAttachmentsLayoutTests {
         #expect(shown.map(\.uri) == all.map(\.uri))
         #expect(hidden == 0)
     }
+
+    /// A video the viewer just posted plays from the file it was uploaded from; Nexus may not have indexed it yet.
+    @Test func aLocalFilePlaysBeforeTheCDN() {
+        let video = NexusFileDetails(
+            id: "F0", name: "Clip.mp4", src: "pubky://owner/pub/pubky.app/blobs/B0", contentType: "video/mp4",
+            size: 1, createdAt: 0, indexedAt: NexusTimestamp(0), ownerID: "owner",
+            uri: "pubky://owner/pub/pubky.app/files/F0", urls: NexusFileURLs(main: "owner/F0/main", feed: nil, small: nil)
+        )
+        let endpoints = NexusEndpoints(configuration: .production)
+        let local = URL(fileURLWithPath: "/tmp/PubkyMedia/clip.mp4")
+
+        #expect(MediaAttachmentsView.playbackURL(video, local: local, endpoints: endpoints) == local)
+        #expect(MediaAttachmentsView.playbackURL(video, local: nil, endpoints: endpoints).absoluteString == "https://nexus.pubky.app/static/files/owner/F0/main")
+    }
 }
