@@ -41,6 +41,10 @@ enum DebugFixture: String, CaseIterable {
     /// for a pubky Ring just signed up, so signing in starts the onboarding. Without it the fixture viewer has one.
     static let newAccountArgument = "-uiNewAccount"
 
+    /// `-uiArticleSampleCover` with a fixture: Add image on an article's Header section takes `sampleImage()` instead of
+    /// opening the photo picker (UI tests cannot drive it).
+    static let articleSampleCoverArgument = "-uiArticleSampleCover"
+
     /// `-uiAvatarSampleImage` with a fixture: choosing an avatar in Edit profile skips the photo picker and the crop
     /// screen and takes `sampleImage()`, cropped to its centred square (UI tests can drive neither the system picker
     /// nor TOCrop's icon buttons).
@@ -65,6 +69,12 @@ enum DebugFixture: String, CaseIterable {
     static var attachesSampleImage: Bool {
         let arguments = ProcessInfo.processInfo.arguments
         return fromLaunchArguments(arguments) != nil && arguments.contains(sampleImageArgument)
+    }
+
+    /// Whether this run picks `sampleImage()` for an article's cover.
+    static var addsArticleSampleCover: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return fromLaunchArguments(arguments) != nil && arguments.contains(articleSampleCoverArgument)
     }
 
     /// Whether this run picks `sampleImage()` for the avatar in Edit profile.
