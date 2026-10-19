@@ -58,29 +58,111 @@ struct HomeDrawerFilterTests {
     }
 }
 
+/// The tab that shows as selected is the saved feed whose id was chosen (the web's route `/feed/<id>`), not the
+/// feed whose filter happens to equal the list's: layout and profile tags are not in a filter, so two feeds can list
+/// the same posts, and a feed can list what the drawer does.
 struct FeedTabSelectionTests {
-    private let drawer = FeedFilter(reach: .friends, sort: .popularity)
-
-    @Test func theDrawerTabIsSelectedWhileTheListShowsTheDrawersFilter() {
-        #expect(FeedTabSelection(drawerFilter: drawer, feeds: savedFeeds(), selected: drawer) == .drawer)
+    @Test func theDrawerTabIsSelectedWhileNoFeedIs() {
+        #expect(FeedTabSelection(feeds: savedFeeds(), selectedFeedID: nil) == .drawer)
     }
 
-    @Test func aSavedFeedsTabIsSelectedWhileTheListShowsItsFilterAndTheDrawerKeepsItsOwn() throws {
+    @Test func aSavedFeedsTabIsSelectedByItsID() throws {
         let feeds = savedFeeds()
         let mining = try #require(feeds.first)
-        #expect(FeedTabSelection(drawerFilter: drawer, feeds: feeds, selected: mining.filter) == .feed(id: mining.id))
-        // Still true after Home has appeared again: nothing but the list's filter and the drawer's decides it.
-        #expect(FeedTabSelection(drawerFilter: drawer, feeds: feeds, selected: mining.filter) == .feed(id: mining.id))
+        #expect(FeedTabSelection(feeds: feeds, selectedFeedID: mining.id) == .feed(id: mining.id))
+        // Still true after Home has appeared again: nothing but the chosen id decides it.
+        #expect(FeedTabSelection(feeds: feeds, selectedFeedID: mining.id) == .feed(id: mining.id))
     }
 
-    @Test func aFilterThatBelongsToNoTabFallsBackToTheDrawerTab() {
-        #expect(FeedTabSelection(drawerFilter: drawer, feeds: savedFeeds(), selected: FeedFilter(reach: .me)) == .drawer)
+    @Test func anIDThatIsNotListedFallsBackToTheDrawerTab() {
+        #expect(FeedTabSelection(feeds: savedFeeds(), selectedFeedID: "FEEDGONE") == .drawer)
+        #expect(FeedTabSelection(feeds: [], selectedFeedID: "FEED0000000001") == .drawer, "the feeds have not loaded, or the feed was deleted elsewhere")
     }
 
-    @Test func whenASavedFeedEqualsTheDrawersFilterTheDrawerTabWins() throws {
+    @Test func feedsWithEqualFiltersAreSelectedByID() throws {
+        func feed(_ id: String, layout: String) throws -> CustomFeed {
+            try #require(CustomFeed.parse(id: id, json: #"{"name":"\#(id)","icon":"tags","created_at":1,"feed":{"tags":["same"],"reach":"all","sort":"recent","layout":"\#(layout)","content":null}}"#))
+        }
+        let first = try feed("FEEDA", layout: "columns")
+        let second = try feed("FEEDB", layout: "cards")
+        #expect(first.filter == second.filter, "only the layout differs, and a filter has none")
+
+        #expect(FeedTabSelection(feeds: [first, second], selectedFeedID: "FEEDB") == .feed(id: "FEEDB"), "the one chosen, not the first with that filter")
+        #expect(FeedTabSelection(feeds: [first, second], selectedFeedID: "FEEDA") == .feed(id: "FEEDA"))
+    }
+}
+
+/// Choosing a tab moves the selection; only a different filter reloads the list.
+@MainActor
+struct SelectedFeedTests {
+    private func makeRig(filter: FeedFilter = .default) -> (model: HomeTimelineModel, http: FakeHTTPClient) {
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        return (HomeTimelineModel(repository: repository, viewer: SDKFixtures.pubky, filter: filter), http)
+    }
+
+    @Test func aFeedEqualToTheDrawersFilterIsSelectedWhenTapped() async throws {
         let feeds = savedFeeds()
         let mining = try #require(feeds.first)
-        #expect(FeedTabSelection(drawerFilter: mining.filter, feeds: feeds, selected: mining.filter) == .drawer)
+        let (model, _) = makeRig(filter: mining.filter)
+        #expect(model.drawerFilter == mining.filter, "the drawer lists what Mining lists")
+        #expect(FeedTabSelection(feeds: feeds, selectedFeedID: model.selectedFeedID) == .drawer)
+
+        await model.apply(filter: mining.filter, feedID: mining.id)
+
+        #expect(model.selectedFeedID == mining.id)
+        #expect(FeedTabSelection(feeds: feeds, selectedFeedID: model.selectedFeedID) == .feed(id: mining.id), "the tapped tab is selected, as the web's route selects it")
+    }
+
+    @Test func tappingAFeedWithTheShownFilterMovesOnlyTheSelection() async throws {
+        let mining = try #require(savedFeeds().first)
+        let (model, http) = makeRig(filter: mining.filter)
+        await model.onAppear()
+        let requests = http.requests.count
+        #expect(requests > 0)
+
+        await model.apply(filter: mining.filter, feedID: mining.id)
+        #expect(model.selectedFeedID == mining.id)
+        #expect(http.requests.count == requests, "the list was not reloaded")
+
+        await model.apply(filter: model.drawerFilter)
+        #expect(model.selectedFeedID == nil, "the drawer's tab again")
+        #expect(http.requests.count == requests, "still the same list")
+    }
+
+    @Test func aDrawerEditSelectsTheDrawerTab() async throws {
+        let mining = try #require(savedFeeds().first)
+        let (model, _) = makeRig()
+        await model.apply(filter: mining.filter, feedID: mining.id)
+        #expect(model.selectedFeedID == mining.id)
+
+        model.drawerFilter.reach = .me
+        await model.apply(filter: model.drawerFilter)
+        #expect(model.selectedFeedID == nil)
+    }
+
+    @Test func anEditedOrDeletedFeedMovesTheSelection() async throws {
+        let feeds = savedFeeds()
+        let mining = try #require(feeds.first)
+        let bitcoin = try #require(feeds.last)
+        let (model, _) = makeRig()
+        await model.apply(filter: mining.filter, feedID: mining.id)
+
+        // Edited under a new id (its config changed): the selection and the list follow it.
+        let moved = try #require(CustomFeed.parse(id: "FEEDMOVED", json: #"{"name":"Mining news","icon":"pickaxe","created_at":9,"feed":{"tags":["mining","hashrate"],"reach":"all","sort":"popularity","layout":"columns","content":null}}"#))
+        await model.followFeedEdit(oldID: mining.id, to: moved)
+        #expect(model.selectedFeedID == "FEEDMOVED")
+        #expect(model.filter == moved.filter)
+
+        // Another feed's edit does not move it.
+        await model.followFeedEdit(oldID: bitcoin.id, to: bitcoin)
+        #expect(model.selectedFeedID == "FEEDMOVED")
+        #expect(model.filter == moved.filter)
+
+        // Deleted: the drawer's tab and the drawer's filter.
+        await model.followFeedEdit(oldID: "FEEDMOVED", to: nil)
+        #expect(model.selectedFeedID == nil)
+        #expect(model.filter == model.drawerFilter)
     }
 }
 
