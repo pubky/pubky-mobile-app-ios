@@ -19,6 +19,11 @@ use pubky_app_specs::{
     ParsedUri, PubkyAppBlob, PubkyAppFile, PubkyAppFollow, PubkyAppMute, PubkyAppPost,
     PubkyAppPostEmbed, PubkyAppPostKind, PubkyAppTag, PubkyAppUser, PubkyAppUserLink, PubkyId, VALIDATION_LIMITS,
 };
+use pubky_app_specs::{
+    bookmark_uri_builder, feed_uri_builder, PubkyAppBookmark, PubkyAppCollectionContent,
+    PubkyAppCollectionLayout, PubkyAppFeed, PubkyAppFeedConfig, PubkyAppFeedLayout,
+    PubkyAppFeedReach, PubkyAppFeedSort,
+};
 use std::str::FromStr;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -294,6 +299,135 @@ pub fn validation_limits_json() -> String {
     serde_json::to_string(&VALIDATION_LIMITS).unwrap_or_else(|_| "{}".to_string())
 }
 
+/// `/pub/pubky.app/bookmarks/<hash(uri)>`: web `createBookmark(uri)`. The id hashes `uri`, so the same call rebuilds
+/// the URL to DELETE.
+#[uniffi::export]
+pub fn create_bookmark(author: String, uri: String) -> Result<SpecsObject, SpecsError> {
+    PubkyId::try_from(author.as_str())?;
+    let bookmark = PubkyAppBookmark::new(uri);
+    let id = bookmark.create_id();
+    bookmark.validate(Some(&id))?;
+    Ok(SpecsObject {
+        path: PubkyAppBookmark::create_path(&id),
+        url: bookmark_uri_builder(author, id.clone()),
+        json: to_json(&bookmark)?,
+        id,
+    })
+}
+
+/// A saved feed's filters (specs `PubkyAppFeedConfig`), as raw values: reach, layout and sort as specs spells them,
+/// `content` a post kind or none.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct SpecsFeedConfig {
+    pub tags: Option<Vec<String>>,
+    pub domain_tags: Option<Vec<String>>,
+    pub reach: String,
+    pub layout: String,
+    pub sort: String,
+    pub content: Option<String>,
+}
+
+/// `/pub/pubky.app/feeds/<hash(config)>`: web `createFeed`. The id hashes the config only: a new name or icon keeps it.
+#[uniffi::export]
+pub fn create_feed(
+    author: String,
+    name: String,
+    icon: String,
+    config: SpecsFeedConfig,
+) -> Result<SpecsObject, SpecsError> {
+    PubkyId::try_from(author.as_str())?;
+    let config = PubkyAppFeedConfig {
+        tags: config.tags,
+        domain_tags: config.domain_tags,
+        reach: PubkyAppFeedReach::from_str(&config.reach)?,
+        layout: PubkyAppFeedLayout::from_str(&config.layout)?,
+        sort: PubkyAppFeedSort::from_str(&config.sort)?,
+        content: config.content.as_deref().map(post_kind).transpose()?,
+    };
+    let feed = PubkyAppFeed::new(config, name, icon);
+    let id = feed.create_id();
+    feed.validate(Some(&id))?;
+    Ok(SpecsObject {
+        path: PubkyAppFeed::create_path(&id),
+        url: feed_uri_builder(author, id.clone()),
+        json: to_json(&feed)?,
+        id,
+    })
+}
+
+/// `pubky://<author>/pub/pubky.app/feeds/<feed_id>`.
+#[uniffi::export]
+pub fn feed_uri(author: String, feed_id: String) -> String {
+    feed_uri_builder(author, feed_id)
+}
+
+/// The JSON envelope a collection post keeps in its `content`: `name, description, items, cover_image, layout`, absent
+/// options left out.
+fn collection_content(
+    name: String,
+    description: Option<String>,
+    items: Vec<String>,
+    cover_image: Option<String>,
+    layout: Option<String>,
+) -> Result<String, SpecsError> {
+    let layout = layout.map(|layout| PubkyAppCollectionLayout::from_str(&layout)).transpose()?;
+    to_json(&PubkyAppCollectionContent { name, description, items, cover_image, layout })
+}
+
+/// `/pub/pubky.app/posts/<timestamp id>` of kind `collection`: web `createCollectionPost`. The envelope is serialized
+/// here, then validated as a post.
+#[uniffi::export]
+pub fn create_collection_post(
+    author: String,
+    name: String,
+    description: Option<String>,
+    items: Vec<String>,
+    cover_image: Option<String>,
+    layout: Option<String>,
+) -> Result<SpecsObject, SpecsError> {
+    PubkyId::try_from(author.as_str())?;
+    let content = collection_content(name, description, items, cover_image, layout)?;
+    let post = PubkyAppPost::new(content, PubkyAppPostKind::Collection, None, None, None);
+    let id = post.create_id();
+    post.validate(Some(&id))?;
+    Ok(SpecsObject {
+        path: PubkyAppPost::create_path(&id),
+        url: post_uri_builder(author, id.clone()),
+        json: to_json(&post)?,
+        id,
+    })
+}
+
+/// An edit of one of the author's collections (web `PostNormalizer.toEdit` -> specs `editPost`): `post_json` is the post
+/// as the homeserver has it; only its content changes, so the kind, `lock` and everything else stay, under the same id.
+#[uniffi::export]
+pub fn edit_collection_post(
+    author: String,
+    post_id: String,
+    post_json: String,
+    name: String,
+    description: Option<String>,
+    items: Vec<String>,
+    cover_image: Option<String>,
+    layout: Option<String>,
+) -> Result<SpecsObject, SpecsError> {
+    PubkyId::try_from(author.as_str())?;
+    let mut post: PubkyAppPost =
+        serde_json::from_str(&post_json).map_err(|e| SpecsError::Validation { message: e.to_string() })?;
+    if post.kind != PubkyAppPostKind::Collection {
+        return Err(SpecsError::Validation { message: "Validation Error: not a collection post".into() });
+    }
+    post.content = collection_content(name, description, items, cover_image, layout)?;
+    let post = post.sanitize();
+    post.validate(Some(&post_id))?;
+    Ok(SpecsObject {
+        path: PubkyAppPost::create_path(&post_id),
+        url: post_uri_builder(author, post_id.clone()),
+        json: to_json(&post)?,
+        id: post_id,
+    })
+}
+
 #[cfg(test)]
 mod media_tests {
     use super::*;
@@ -398,5 +532,261 @@ mod post_tests {
         assert!(create_post(AUTHOR.into(), "".into(), "short".into(), None, None, None).is_err(), "no content, no embed");
         let unknown = Some(SpecsPostEmbed { uri: original.clone(), kind: "nope".into() });
         assert!(create_post(AUTHOR.into(), "".into(), "short".into(), None, unknown, None).is_err());
+    }
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+    use serde_json::{json, Value};
+
+    const AUTHOR: &str = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy";
+    const POST_ID: &str = "0034A0X7NJ52G";
+    const OTHER_POST_ID: &str = "0035Q4D3H1SF0";
+
+    fn json_of(object: &SpecsObject) -> Value {
+        serde_json::from_str(&object.json).unwrap()
+    }
+
+    fn item(id: &str) -> String {
+        post_uri(AUTHOR.into(), id.into())
+    }
+
+    fn envelope_of(post: &SpecsObject) -> Value {
+        serde_json::from_str(json_of(post)["content"].as_str().unwrap()).unwrap()
+    }
+
+    fn feed_config() -> SpecsFeedConfig {
+        SpecsFeedConfig {
+            tags: Some(vec!["bitcoin".into(), "pubky".into()]),
+            domain_tags: None,
+            reach: "all".into(),
+            layout: "columns".into(),
+            sort: "recent".into(),
+            content: None,
+        }
+    }
+
+    fn collection(name: &str, items: Vec<String>) -> Result<SpecsObject, SpecsError> {
+        create_collection_post(AUTHOR.into(), name.into(), Some("".into()), items, None, Some("grid".into()))
+    }
+
+    #[test]
+    fn create_bookmark_uses_the_specs_vector() {
+        let uri = post_uri("user_id".into(), "post_id".into());
+        let bookmark = create_bookmark(AUTHOR.into(), uri.clone()).unwrap();
+        assert_eq!(bookmark.id, "2GN0JCHX9NYXPECQDS8KSMSE7M", "the specs crate's own test vector");
+        assert_eq!(bookmark.path, "/pub/pubky.app/bookmarks/2GN0JCHX9NYXPECQDS8KSMSE7M");
+        assert_eq!(bookmark.url, format!("pubky://{AUTHOR}/pub/pubky.app/bookmarks/2GN0JCHX9NYXPECQDS8KSMSE7M"));
+        let json = json_of(&bookmark);
+        assert_eq!(json["uri"], uri);
+        assert!(json["created_at"].is_i64());
+
+        let again = create_bookmark(AUTHOR.into(), uri).unwrap();
+        assert_eq!(again.url, bookmark.url, "the same uri rebuilds the URL a DELETE needs");
+    }
+
+    #[test]
+    fn create_bookmark_rejects_a_bad_uri_and_author() {
+        assert!(create_bookmark(AUTHOR.into(), "not a uri".into()).is_err());
+        assert!(create_bookmark("not-a-pubky".into(), item(POST_ID)).is_err());
+    }
+
+    #[test]
+    fn create_feed_id_hashes_the_config_and_ignores_name_and_icon() {
+        let feed = create_feed(AUTHOR.into(), "Mining".into(), "activity".into(), feed_config()).unwrap();
+        let renamed = create_feed(AUTHOR.into(), "Mining news".into(), "pickaxe".into(), feed_config()).unwrap();
+        assert_eq!(feed.id, renamed.id, "a new name or icon keeps the file");
+        assert_eq!(feed.path, format!("/pub/pubky.app/feeds/{}", feed.id));
+        assert_eq!(feed.url, feed_uri(AUTHOR.into(), feed.id.clone()));
+        assert_eq!(feed.url, format!("pubky://{AUTHOR}/pub/pubky.app/feeds/{}", feed.id));
+
+        let mut sorted = feed_config();
+        sorted.sort = "popularity".into();
+        assert_ne!(create_feed(AUTHOR.into(), "Mining".into(), "activity".into(), sorted).unwrap().id, feed.id);
+        let mut shouted = feed_config();
+        shouted.tags = Some(vec!["Bitcoin".into(), "PUBKY".into()]);
+        assert_eq!(
+            create_feed(AUTHOR.into(), "Mining".into(), "activity".into(), shouted).unwrap().id,
+            feed.id,
+            "the id hashes the sanitized tags"
+        );
+    }
+
+    #[test]
+    fn create_feed_writes_the_web_json() {
+        let mut config = feed_config();
+        config.tags = Some(vec![]);
+        config.domain_tags = None;
+        let feed = create_feed(AUTHOR.into(), "  Mining  ".into(), " Activity ".into(), config).unwrap();
+        let json = json_of(&feed);
+        assert_eq!(json["name"], "Mining");
+        assert_eq!(json["icon"], "activity");
+        assert_eq!(json["feed"]["tags"], json!([]), "an empty list is kept");
+        assert!(json["feed"].get("domain_tags").is_none(), "domain tags are left out when there are none");
+        assert_eq!(json["feed"]["reach"], "all");
+        assert_eq!(json["feed"]["layout"], "columns");
+        assert_eq!(json["feed"]["sort"], "recent");
+        assert!(json["feed"]["content"].is_null());
+        assert!(json["created_at"].is_i64());
+
+        let mut tagged = feed_config();
+        tagged.domain_tags = Some(vec!["Pubky".into(), "bitcoin".into()]);
+        tagged.reach = "wot".into();
+        tagged.content = Some("image".into());
+        let tagged = create_feed(AUTHOR.into(), "Tagged".into(), "tags".into(), tagged).unwrap();
+        let json = json_of(&tagged);
+        assert_eq!(json["feed"]["domain_tags"], json!(["pubky", "bitcoin"]), "sanitized, in the order given");
+        assert_eq!(json["feed"]["reach"], "wot");
+        assert_eq!(json["feed"]["content"], "image");
+    }
+
+    #[test]
+    fn create_feed_accepts_cards_and_rejects_unknown_values() {
+        let make = |change: &dyn Fn(&mut SpecsFeedConfig)| {
+            let mut config = feed_config();
+            change(&mut config);
+            create_feed(AUTHOR.into(), "Mining".into(), "activity".into(), config)
+        };
+        let cards = make(&|c| c.layout = "cards".into()).unwrap();
+        assert_eq!(json_of(&cards)["feed"]["layout"], "cards", "new in specs 0.8.1");
+        for layout in ["columns", "wide", "visual", "list"] {
+            assert!(make(&|c| c.layout = layout.into()).is_ok(), "{layout}");
+        }
+        for reach in ["following", "followers", "friends", "all", "wot", "me"] {
+            assert!(make(&|c| c.reach = reach.into()).is_ok(), "{reach}");
+        }
+
+        assert!(make(&|c| c.reach = "galaxy".into()).is_err());
+        assert!(make(&|c| c.layout = "grid".into()).is_err());
+        assert!(make(&|c| c.sort = "random".into()).is_err());
+        assert!(make(&|c| c.content = Some("nope".into())).is_err());
+        assert!(make(&|c| c.tags = Some((1..=6).map(|n| format!("tag{n}")).collect())).is_err(), "six tags");
+        assert!(make(&|c| c.domain_tags = Some((1..=6).map(|n| format!("tag{n}")).collect())).is_err());
+        assert!(create_feed(AUTHOR.into(), "   ".into(), "activity".into(), feed_config()).is_err(), "empty name");
+        assert!(create_feed(AUTHOR.into(), "Mining".into(), "Bad Icon".into(), feed_config()).is_err());
+        assert!(create_feed(AUTHOR.into(), "Mining".into(), "".into(), feed_config()).is_err());
+        assert!(create_feed("not-a-pubky".into(), "Mining".into(), "activity".into(), feed_config()).is_err());
+    }
+
+    #[test]
+    fn create_collection_post_builds_the_envelope() {
+        let first = item(POST_ID);
+        let second = item(OTHER_POST_ID);
+        let post = collection("Reading list", vec![first.clone(), second.clone()]).unwrap();
+        assert_eq!(post.id.len(), 13);
+        assert_eq!(post.path, format!("/pub/pubky.app/posts/{}", post.id));
+        assert_eq!(post.url, post_uri(AUTHOR.into(), post.id.clone()));
+        let json = json_of(&post);
+        assert_eq!(json["kind"], "collection");
+        assert!(json["parent"].is_null());
+        assert!(json["embed"].is_null());
+        assert!(json["attachments"].is_null());
+        assert_eq!(
+            json["content"],
+            format!(r#"{{"name":"Reading list","description":"","items":["{first}","{second}"],"layout":"grid"}}"#),
+            "name, description, items, layout, with no cover_image"
+        );
+
+        let covered = create_collection_post(
+            AUTHOR.into(),
+            "Covered".into(),
+            Some("About".into()),
+            vec![],
+            Some(format!("pubky://{AUTHOR}/pub/pubky.app/files/0035Q4D3H1SF1")),
+            Some("visual".into()),
+        )
+        .unwrap();
+        let content = json_of(&covered)["content"].as_str().unwrap().to_string();
+        assert_eq!(
+            content,
+            format!(r#"{{"name":"Covered","description":"About","items":[],"cover_image":"pubky://{AUTHOR}/pub/pubky.app/files/0035Q4D3H1SF1","layout":"visual"}}"#)
+        );
+    }
+
+    #[test]
+    fn create_collection_post_rejects_what_specs_rejects() {
+        assert!(collection("   ", vec![]).is_err(), "blank name");
+        assert!(collection(&"n".repeat(101), vec![]).is_err(), "name over 100");
+        assert!(collection("Many", vec![item(POST_ID); 101]).is_err(), "101 items");
+        assert!(collection("Many", vec![item(POST_ID); 100]).is_ok(), "100 items");
+        assert!(collection("Bad item", vec![format!("pubky://{AUTHOR}/pub/pubky.app/follows/{AUTHOR}")]).is_err(), "not a post URI");
+        assert!(collection("Bad item", vec!["https://pubky.app/".into()]).is_err());
+        let layout = |layout: &str| create_collection_post(AUTHOR.into(), "L".into(), None, vec![], None, Some(layout.into()));
+        assert!(layout("grid2").is_err());
+        for good in ["grid", "list", "visual"] {
+            assert!(layout(good).is_ok(), "{good}");
+        }
+        assert!(create_collection_post(AUTHOR.into(), "L".into(), Some("d".repeat(501)), vec![], None, None).is_err());
+        assert!(create_collection_post("not-a-pubky".into(), "L".into(), None, vec![], None, None).is_err());
+    }
+
+    #[test]
+    fn edit_collection_post_keeps_the_id_kind_and_lock() {
+        let created = collection("Reading list", vec![item(POST_ID)]).unwrap();
+        let lock = format!("pubky://{AUTHOR}/pub/lock/1");
+        let mut stored = json_of(&created);
+        stored["lock"] = json!(lock);
+
+        let items = vec![item(OTHER_POST_ID), item(POST_ID)];
+        let edited = edit_collection_post(
+            AUTHOR.into(),
+            created.id.clone(),
+            stored.to_string(),
+            "Reading list".into(),
+            Some("".into()),
+            items.clone(),
+            None,
+            Some("grid".into()),
+        )
+        .unwrap();
+        assert_eq!(edited.id, created.id);
+        assert_eq!(edited.path, created.path);
+        assert_eq!(edited.url, created.url);
+        let json = json_of(&edited);
+        assert_eq!(json["kind"], "collection");
+        assert_eq!(json["lock"], lock, "the lock stays");
+        assert_eq!(envelope_of(&edited)["items"], json!(items));
+        assert_eq!(envelope_of(&edited)["name"], "Reading list");
+
+        // A post as another client wrote it: no `lock`, and the optional keys absent instead of null.
+        let bare = json!({ "content": json_of(&created)["content"], "kind": "collection" });
+        let edited = edit_collection_post(
+            AUTHOR.into(),
+            created.id.clone(),
+            bare.to_string(),
+            "Renamed".into(),
+            Some("".into()),
+            vec![],
+            None,
+            Some("list".into()),
+        )
+        .unwrap();
+        assert!(json_of(&edited).get("lock").is_none());
+        assert_eq!(envelope_of(&edited)["name"], "Renamed");
+        assert_eq!(envelope_of(&edited)["layout"], "list");
+    }
+
+    #[test]
+    fn edit_collection_post_refuses_a_non_collection_and_a_bad_id() {
+        let created = collection("Reading list", vec![]).unwrap();
+        let edit = |id: &str, post_json: &str| {
+            edit_collection_post(AUTHOR.into(), id.into(), post_json.into(), "Name".into(), None, vec![], None, None)
+        };
+        assert!(edit(&created.id, &created.json).is_ok());
+
+        let short = create_post(AUTHOR.into(), "hello".into(), "short".into(), None, None, None).unwrap();
+        assert!(edit(&short.id, &short.json).is_err(), "a short post is not a collection");
+        assert!(edit("not-an-id", &created.json).is_err(), "a bad id");
+        assert!(edit("0000000000000", &created.json).is_err(), "an id from before 2024");
+        assert!(edit(&created.id, "not json").is_err());
+        assert!(
+            edit_collection_post("not-a-pubky".into(), created.id.clone(), created.json.clone(), "Name".into(), None, vec![], None, None)
+                .is_err()
+        );
+        assert!(
+            edit_collection_post(AUTHOR.into(), created.id.clone(), created.json.clone(), "  ".into(), None, vec![], None, None).is_err(),
+            "the new envelope is validated"
+        );
     }
 }
