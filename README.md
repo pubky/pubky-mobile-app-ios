@@ -34,6 +34,16 @@ the app's own URLSession upload (the FFI sends text only).
   to at most 2048 px on its longest edge and 5 MiB (smaller edges and lower JPEG qualities are tried until it fits).
   Originals over 20 MiB are refused, and GIFs are uploaded unchanged (at most 5 MiB), as on the web. The post shows
   its pictures at once, from the files that were uploaded, while Nexus catches up.
+- Video, audio and files on posts, replies and reposts, in Debug builds until tested on a device: the composer's Add
+  image button becomes a menu, Photo Library (photos and videos) and Choose File, as the web's file input is in
+  iPhone Safari, without its Take Photo or Video (the app has no camera). The types are the web's list without SVG and
+  the generic binary and form types (MP4 and MPEG video, MP3 and WAV audio, PDF, ZIP, JSON, JavaScript, CSS, HTML, plain
+  text, XML, and images); a `.mov`, M4A or Markdown file is refused as on the web. At most 20 MB for an
+  image and 100 MB for anything else, the web's copy for each refusal, and a file the web would refuse is refused when
+  it is picked if its type or size already rules it out. A video from Photos is converted to an MP4 without
+  re-encoding it and without its location; an image from Files is re-encoded like a photo, and other files from Files
+  are uploaded as they are, under their own names. A video or audio file you just posted plays from the uploaded file
+  while Nexus catches up; a document opens from the CDN.
 - Repost and quote: the repost pill on any post opens the same composer with the post shown under an optional
   comment, like the web's repost dialog. Without text it is a plain repost (tags then go on the original), with text
   a quote. On your own plain repost the card opens the original and the tags, reply and repost act on it, as on the
@@ -66,11 +76,12 @@ Deleted posts that Nexus keeps show the placeholder on cards, in the detail and 
 buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
 menu on them stay separate controls.
 
-**Not yet**: editing posts, deleting collections and the files of a deleted post, video, audio and file uploads,
-articles, drafts that survive an app kill, bookmarks, creating feeds and collections, push notifications. Sign-up and
-onboarding is built but on in Debug builds only (`FeatureFlags.onboarding`): the sign-in screen's "New here?" and its
-Pubky Ring install screen, the check for a `profile.json` after sign-in, and, for a pubky with none, the profile, tags
-of interest and follow steps, then Home with the welcome. The account itself is made in Pubky Ring.
+**Not yet**: editing posts, deleting collections and the files of a deleted post, video, audio and file uploads in
+Release builds, articles, drafts that survive an app kill, bookmarks, creating feeds and collections, push
+notifications. Sign-up and onboarding is built but on in Debug builds only (`FeatureFlags.onboarding`): the sign-in
+screen's "New here?" and its Pubky Ring install screen, the check for a `profile.json` after sign-in, and, for a pubky
+with none, the profile, tags of interest and follow steps, then Home with the welcome. The account itself is made in
+Pubky Ring.
 
 ## Requirements
 
@@ -136,10 +147,11 @@ signed-in account with a small feed, a profile, notifications, two custom feeds 
 writes succeed again, for retry journeys, and `-uiFailProfileWrites <n>` does the same for `profile.json` (an Edit
 profile save, a status, or the last DELETE of an account deletion). `-uiDeletionFixtures` adds the posts the deleting
 journeys need to the feed: two of the account's own, a tombstone with a reply under it, and a repost of that tombstone.
-`-uiAttachSampleImage` opens every composer with one photo attached (a JPEG drawn at launch), and `-uiAvatarSampleImage`
-makes Edit profile's avatar pick take that picture cropped to its centre, since UI tests can drive neither the photo
-picker nor the crop screen. `-uiNewAccount` with `authenticated` or `restored` makes the account one that Pubky Ring
-has just signed up: no `profile.json` on the homeserver and unknown to Nexus, so signing in starts the onboarding.
+`-uiAttachSampleImage` opens every composer with one photo attached (a JPEG drawn at launch), `-uiAttachSampleFiles`
+with a video (as if from Photos), a WAV and a PDF (as if from Files), and `-uiAvatarSampleImage` makes Edit profile's
+avatar pick take that picture cropped to its centre, since UI tests can drive neither the system pickers nor the crop
+screen. `-uiNewAccount` with `authenticated` or `restored` makes the account one that Pubky Ring has just signed up: no
+`profile.json` on the homeserver and unknown to Nexus, so signing in starts the onboarding.
 
 To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
 `-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
@@ -166,7 +178,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds
   Social/                   SocialWriteService: specs object -> PUT/DELETE with the Keychain session
   Media/                    Binary uploads: homeserver resolution, URLSession blob transport with anchored trust,
-                            image preparation, the scratch directory, the photo publish and its rollback
+                            image preparation, the scratch directory, the attachment publish and its rollback
   Compose/                  Composer sheet and model, mentions, post write flow, overlay of just-published posts
   Settings/                 LocalPreferences (web SettingsState shape), homeserver sync of settings.json and mutes
   Profile/                  Edit profile (form, rules, avatar crop, the profile saved this session), ProfileService
