@@ -185,6 +185,21 @@ enum AccessibilityID {
     static let feedSave = "feed.save"
     static let feedDelete = "feed.delete"
 
+    // New Collection.
+    static let collectionsNew = "collections.new"
+    static let newCollectionSheet = "collections.newSheet"
+    static let collectionsIntroContinue = "collections.intro.continue"
+    static let collectionsIntroCancel = "collections.intro.cancel"
+    static let collectionFormName = "collectionForm.name"
+    static let collectionFormDescription = "collectionForm.description"
+    static func collectionFormLayout(_ raw: String) -> String { "collectionForm.layout.\(raw)" }
+    static let collectionFormAddImage = "collectionForm.addImage"
+    static let collectionFormRemoveImage = "collectionForm.removeImage"
+    static let collectionFormCoverError = "collectionForm.coverError"
+    static let collectionFormError = "collectionForm.error"
+    static let collectionFormSave = "collectionForm.save"
+    static let collectionFormCancel = "collectionForm.cancel"
+
     // A collection's page.
     static let collectionFollow = "collection.follow"
 
