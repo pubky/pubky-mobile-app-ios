@@ -114,6 +114,17 @@ struct SocialWriteService: Sendable {
     /// static `articleContent` would shadow the kit's function of that name and call itself.
     static func articleJSON(title: String, body: String) -> String { articleContent(title: title, body: body) }
 
+    /// The post `id` rebuilt with `content` under its own id and URL (web `PostNormalizer.toEdit` → specs `editPost`):
+    /// the other fields are the stored post's, sanitized and validated again. Nothing is written; `put(url:json:)` sends
+    /// it.
+    func editedPostObject(id: String, content: String, kind: String, parent: String?, embed: SpecsPostEmbed?, attachments: [String]?, lock: String?) throws(SocialWriteError) -> SpecsObject {
+        do {
+            return try editPost(author: pubky, postId: id, content: content, kind: kind, parent: parent, embed: embed, attachments: attachments?.isEmpty == true ? nil : attachments, lock: lock)
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
     // MARK: Media
 
     /// A copy of this service that read the session once, now, and never reads the store again: every later write of

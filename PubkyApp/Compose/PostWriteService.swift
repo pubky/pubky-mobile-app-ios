@@ -134,6 +134,53 @@ struct PostWriteService: Sendable {
         )
     }
 
+    /// A content-only edit of the viewer's own post (web `PostController.commitEdit` without attachment changes): the
+    /// same id, path and URL, with the stored kind, parent, attachments and lock, and the repost's embed with its
+    /// original's kind. Nothing is written, and no tag labels: an edit writes none. `.invalid` for another author's post,
+    /// a kind `PostKind` does not know (a collection), a repost whose original is not loaded (`original == nil`: the web
+    /// would drop the embed), no text when the post has no attachments, or text past `ComposeRules.postMaxLength` for a
+    /// kind other than `long`.
+    func prepareEdit(of original: TimelinePost, content: String) throws(SocialWriteError) -> PreparedPost {
+        guard original.details.author == service.pubky else { throw .invalid("only the author can edit a post") }
+        guard let kind = PostKind(rawValue: original.details.kind) else { throw .invalid("unsupported post kind: \(original.details.kind)") }
+        let attachments = (original.details.attachments ?? []).isEmpty ? nil : original.details.attachments
+        let count = ComposeRules.characterCount(content)
+        guard count > 0 || attachments != nil else { throw .invalid("empty content") }
+        if kind != .long {
+            guard count <= ComposeRules.postMaxLength else { throw .invalid("content over \(ComposeRules.postMaxLength) characters") }
+        }
+        var embed: SpecsPostEmbed?
+        if let reposted = original.post.relationships.reposted {
+            guard let embedded = original.original else { throw .invalid("the reposted post is not loaded") }
+            embed = SpecsPostEmbed(uri: reposted, kind: embedded.post.details.kind)
+        }
+
+        let replied = original.post.relationships.replied
+        let object = try service.editedPostObject(id: original.details.id, content: content, kind: kind.rawValue, parent: replied, embed: embed, attachments: attachments, lock: original.details.lock)
+        return PreparedPost(
+            id: object.id,
+            path: object.path,
+            url: object.url,
+            json: object.json,
+            content: Self.stringField("content", in: object.json) ?? content.trimmingCharacters(in: .whitespacesAndNewlines),
+            kind: kind,
+            parentURI: replied,
+            parentCompositeID: replied.flatMap { NexusRepository.compositeIDs(fromPostURIs: [$0]).first },
+            tagLabels: [],
+            authorPubky: service.pubky,
+            attachments: attachments ?? [],
+            repostedURI: embed?.uri
+        )
+    }
+
+    /// `prepareEdit` for an article: the content is `SocialWriteService.articleJSON(title:body:)`. `.invalid` unless the
+    /// post is an article and `ArticleRules.canPublish(title:body:)`.
+    func prepareArticleEdit(of original: TimelinePost, title: String, body: String) throws(SocialWriteError) -> PreparedPost {
+        guard original.details.kind == PostKind.long.rawValue else { throw .invalid("not an article") }
+        guard ArticleRules.canPublish(title: title, body: body) else { throw .invalid("an article needs a title and a body within their limits") }
+        return try prepareEdit(of: original, content: SocialWriteService.articleJSON(title: title, body: body))
+    }
+
     /// `PUT`s the post. Safe to call again with the same `PreparedPost` after a failure: it re-sends the
     /// same id and JSON (a PUT that landed but whose response was lost is overwritten, not duplicated).
     func publish(_ post: PreparedPost) async throws(SocialWriteError) {
