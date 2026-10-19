@@ -467,8 +467,8 @@ struct ProfileHeaderView: View {
                 }
             }
 
-            if let status = user.details.status, !status.isEmpty {
-                Text(status)
+            if let line = ProfileStatus.line(user.details.status) {
+                Text(line)
                     .font(.custom(PubkyFont.Family.bold, size: 16, relativeTo: .body))
                     .foregroundStyle(Color.baseForeground)
                     .fixedSize(horizontal: false, vertical: true)
