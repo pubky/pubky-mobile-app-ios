@@ -18,4 +18,10 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.profileStatus)
         #expect(FeatureFlags.accountDeletion)
     }
+
+    /// Release compiles `onboarding` off, a branch the tests cannot see as they run in Debug only: the Release build is
+    /// what proves it compiles off.
+    @Test func onboardingIsOnInDebug() {
+        #expect(FeatureFlags.onboarding)
+    }
 }
