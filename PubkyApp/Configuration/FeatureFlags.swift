@@ -62,4 +62,12 @@ enum FeatureFlags {
     static let postEditing = false
     static let composerDrafts = false
     #endif
+
+    /// Report post (web `DialogReportPost`): the "Report post" item in the More menu of somebody else's post, and its
+    /// sheet. `false` hides the item. On in Debug only until it is tried on a device.
+    #if DEBUG
+    static let reportPost = true
+    #else
+    static let reportPost = false
+    #endif
 }

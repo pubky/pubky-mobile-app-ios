@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// What a post's "More" menu offers and the strings it copies (web `usePostMenuActions`). Pure, so the
-/// rules are tested without a view. The menu holds only what iOS can do today: copying, and editing and deleting your
-/// own posts; Follow, Mute and Report items come with their flows.
+/// rules are tested without a view. The menu holds only what iOS can do today: copying, editing and deleting your
+/// own posts, and reporting somebody else's; Follow and Mute come with their flows.
 struct PostMenuActions: Equatable {
     /// `https://pubky.app/post/<author>/<id>`, the shape `InAppLinkResolver` parses.
     let link: String
@@ -18,6 +18,9 @@ struct PostMenuActions: Equatable {
     /// lock link: iOS has no locks). A repost is edited only with its original loaded, as the web would drop the embed
     /// without it. Behind `FeatureFlags.postEditing`.
     let canEdit: Bool
+    /// Web usePostMenuActions: "Report post" on somebody else's post, never one that is already deleted. The rule
+    /// ignores the kind, as the web's hook does; the item shows only where the menu is drawn, and collection cards draw none.
+    let canReport: Bool
 
     init(post: TimelinePost, viewer: String?, isDeleted: Bool = false, editingEnabled: Bool = FeatureFlags.postEditing, webURL: URL) {
         let details = post.details
@@ -30,17 +33,20 @@ struct PostMenuActions: Equatable {
         let kindIsKnown = PostKind(rawValue: details.kind) != nil
         let embedIsLoaded = post.post.relationships.reposted == nil || post.original != nil
         canEdit = editingEnabled && !isDeleted && isOwn && kindIsKnown && details.lock == nil && embedIsLoaded
+        canReport = !isDeleted && viewer != nil && viewer != details.author
     }
 }
 
 /// The card's "More" pill as a native `Menu`: the same 32pt secondary capsule as the other action pills
-/// (`PostActionPill`), opening copy link, copy text and, on the viewer's own posts, edit and delete.
+/// (`PostActionPill`), opening copy link, copy text and, on the viewer's own posts, edit and delete or, on somebody
+/// else's, report.
 struct PostMenuButton: View {
     let post: TimelinePost
     let endpoints: NexusEndpoints
 
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
     @Environment(\.compose) private var compose
+    @Environment(\.support) private var support
     /// The pill shows a check for a moment after something was copied, like the profile's copy pill.
     @State private var didCopy = false
     @State private var copyFeedback = 0
@@ -69,6 +75,13 @@ struct PostMenuButton: View {
                     compose(.edit(post))
                 } label: {
                     Label { Text("Edit post") } icon: { Image(.iconSquarePen) }
+                }
+            }
+            if FeatureFlags.reportPost, actions.canReport {
+                Button {
+                    support(.reportPost(postURL: actions.link))
+                } label: {
+                    Label { Text("Report post") } icon: { Image(.iconFlag) }
                 }
             }
             if actions.canDelete {
@@ -121,7 +134,9 @@ struct PostMenuButton: View {
 
     private var hint: String {
         if actions.canEdit && actions.canDelete { return "Copy link or text, edit or delete this post" }
-        return actions.canDelete ? "Copy link or text, or delete this post" : "Copy link or text"
+        if actions.canDelete { return "Copy link or text, or delete this post" }
+        if FeatureFlags.reportPost, actions.canReport { return "Copy link or text, or report this post" }
+        return "Copy link or text"
     }
 
     private func copy(_ string: String, announcement: String) {

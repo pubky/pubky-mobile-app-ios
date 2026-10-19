@@ -54,6 +54,8 @@ struct MainView: View {
     @State private var profileStatus: ProfileStatusModel
     /// Which composer is on screen; entry points reach it through `\.compose`.
     @State private var composer = ComposePresenter()
+    /// Which support sheet is on screen (report a post, send feedback); entry points reach it through `\.support`.
+    @State private var support = SupportPresenter()
     /// The confirmation of the last publish, on its way out after a few seconds.
     @State private var notices: PublishNoticeCenter
     @State private var keyboard = KeyboardState()
@@ -139,6 +141,7 @@ struct MainView: View {
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
         .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, drafts: drafts, viewer: pubky, profile: profile, router: router, notices: notices))
+        .modifier(SupportPresentation(presenter: support, viewer: pubky, profile: profile, localProfile: localProfile, nexus: nexus))
         .environment(preferences)
         .environment(follows)
         .environment(tagWrites)
@@ -150,6 +153,7 @@ struct MainView: View {
         .environment(drawers)
         .environment(keyboard)
         .environment(\.compose, ComposeAction(presenter: composer))
+        .environment(\.support, SupportAction(presenter: support))
         .sheet(isPresented: $showsWelcome) {
             WelcomeView(pubky: pubky) { showsWelcome = false }
                 .environment(localProfile)
