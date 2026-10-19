@@ -107,6 +107,13 @@ struct SocialWriteService: Sendable {
         }
     }
 
+    // MARK: Articles and edits
+
+    /// An article's `content` (web `buildArticleContent`): `{"title":…,"body":…}`, each trimmed as JavaScript trims,
+    /// serialized as `JSON.stringify` does. Built by the specs kit, so the bytes match. Named `articleJSON` because a
+    /// static `articleContent` would shadow the kit's function of that name and call itself.
+    static func articleJSON(title: String, body: String) -> String { articleContent(title: title, body: body) }
+
     // MARK: Media
 
     /// A copy of this service that read the session once, now, and never reads the store again: every later write of
