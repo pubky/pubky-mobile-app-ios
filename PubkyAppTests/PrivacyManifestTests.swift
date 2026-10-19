@@ -44,6 +44,7 @@ struct PrivacyManifestTests {
             "NSPrivacyCollectedDataTypeSearchHistory",
             "NSPrivacyCollectedDataTypeBrowsingHistory",
             "NSPrivacyCollectedDataTypeCustomerSupport",
+            "NSPrivacyCollectedDataTypePhoneNumber",
         ])
         for entry in collected {
             #expect(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool == false)
@@ -63,6 +64,13 @@ struct PrivacyManifestTests {
         let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
         let name = try #require(collected.first { $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypeName" })
         #expect(name["NSPrivacyCollectedDataTypeLinked"] as? Bool == true)
+    }
+
+    @Test func thePhoneNumberIsLinkedToTheUser() throws {
+        // Homegate stores a hash of the number with the verified session, and that session's invite code signs up the pubky.
+        let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let phone = try #require(collected.first { $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypePhoneNumber" })
+        #expect(phone["NSPrivacyCollectedDataTypeLinked"] as? Bool == true)
     }
 
     @Test func supportRequestsAreLinkedToTheUser() throws {
