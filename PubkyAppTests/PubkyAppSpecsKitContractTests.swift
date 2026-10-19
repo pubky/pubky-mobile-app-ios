@@ -3,7 +3,7 @@ import PubkyAppSpecsKit
 import PubkyCoreKit
 import Testing
 
-/// Contract gate for PubkyAppSpecsKit (pubky-app-specs 0.8 through UniFFI as a dynamic framework):
+/// Contract gate for PubkyAppSpecsKit (pubky-app-specs 0.8.1 through UniFFI as a dynamic framework):
 /// ids and paths must match the npm package, and the framework must coexist with PubkyCore's static
 /// library in one process.
 struct PubkyAppSpecsKitContractTests {
@@ -95,6 +95,68 @@ struct PubkyAppSpecsKitContractTests {
         let json = try JSONSerialization.jsonObject(with: Data(user.json.utf8)) as? [String: Any]
         #expect(json?["name"] as? String == "Alice")
         #expect(json?["image"] as? String == image)
+    }
+
+    // MARK: Bookmarks, saved feeds and collections
+
+    @Test func createBookmarkHashesTheURIAsSpecsDoes() throws {
+        // The specs crate's own vector (`models/bookmark.rs`, `test_create_bookmark_id`).
+        let uri = postUri(author: "user_id", postId: "post_id")
+        let bookmark = try createBookmark(author: author, uri: uri)
+        #expect(bookmark.id == "2GN0JCHX9NYXPECQDS8KSMSE7M")
+        #expect(bookmark.path == "/pub/pubky.app/bookmarks/2GN0JCHX9NYXPECQDS8KSMSE7M")
+        #expect(bookmark.url == "pubky://\(author)/pub/pubky.app/bookmarks/2GN0JCHX9NYXPECQDS8KSMSE7M")
+        let json = try JSONSerialization.jsonObject(with: Data(bookmark.json.utf8)) as? [String: Any]
+        #expect(json?["uri"] as? String == uri)
+        #expect((json?["created_at"] as? NSNumber) != nil)
+        #expect(throws: SpecsError.self) { try createBookmark(author: author, uri: "not a uri") }
+    }
+
+    @Test func createFeedKeepsItsIDAcrossNameAndIcon() throws {
+        let config = SpecsFeedConfig(tags: ["bitcoin", "pubky"], domainTags: nil, reach: "all", layout: "cards", sort: "recent", content: nil)
+        let feed = try createFeed(author: author, name: "Mining", icon: "activity", config: config)
+        let renamed = try createFeed(author: author, name: " Mining news ", icon: "Pickaxe", config: config)
+        #expect(feed.id == renamed.id, "the id hashes the config only")
+        #expect(feed.path == "/pub/pubky.app/feeds/\(feed.id)")
+        #expect(feed.url == feedUri(author: author, feedId: feed.id))
+        let json = try JSONSerialization.jsonObject(with: Data(renamed.json.utf8)) as? [String: Any]
+        #expect(json?["name"] as? String == "Mining news")
+        #expect(json?["icon"] as? String == "pickaxe")
+        let stored = json?["feed"] as? [String: Any]
+        #expect(stored?["layout"] as? String == "cards")
+        #expect(stored?["domain_tags"] == nil, "left out when there are none")
+        #expect(throws: SpecsError.self) {
+            try createFeed(author: author, name: "Mining", icon: "activity", config: SpecsFeedConfig(tags: ["a"], domainTags: nil, reach: "galaxy", layout: "columns", sort: "recent", content: nil))
+        }
+    }
+
+    @Test func createCollectionPostWritesTheEnvelope() throws {
+        let member = postUri(author: author, postId: "0035Q4D3H1SF0")
+        let post = try createCollectionPost(author: author, name: "Reading list", description: "", items: [member], coverImage: nil, layout: "grid")
+        #expect(post.id.count == 13)
+        #expect(post.path == "/pub/pubky.app/posts/\(post.id)")
+        let json = try JSONSerialization.jsonObject(with: Data(post.json.utf8)) as? [String: Any]
+        #expect(json?["kind"] as? String == "collection")
+        #expect(json?["content"] as? String == #"{"name":"Reading list","description":"","items":["\#(member)"],"layout":"grid"}"#)
+        #expect(throws: SpecsError.self) { try createCollectionPost(author: author, name: "  ", description: "", items: [], coverImage: nil, layout: "grid") }
+        #expect(throws: SpecsError.self) { try createCollectionPost(author: author, name: "A", description: "", items: ["https://pubky.app/"], coverImage: nil, layout: "grid") }
+    }
+
+    @Test func editCollectionPostKeepsTheLock() throws {
+        let created = try createCollectionPost(author: author, name: "Reading list", description: "", items: [], coverImage: nil, layout: "grid")
+        var stored = try #require(try JSONSerialization.jsonObject(with: Data(created.json.utf8)) as? [String: Any])
+        let lock = "pubky://\(author)/pub/lock/1"
+        stored["lock"] = lock
+        let storedJSON = String(decoding: try JSONSerialization.data(withJSONObject: stored), as: UTF8.self)
+        let member = postUri(author: author, postId: "0035Q4D3H1SF0")
+
+        let edited = try editCollectionPost(author: author, postId: created.id, postJson: storedJSON, name: "Reading list", description: "", items: [member], coverImage: nil, layout: "grid")
+        #expect(edited.id == created.id)
+        #expect(edited.url == created.url)
+        let json = try JSONSerialization.jsonObject(with: Data(edited.json.utf8)) as? [String: Any]
+        #expect(json?["lock"] as? String == lock)
+        #expect((json?["content"] as? String)?.contains(member) == true)
+        #expect(throws: SpecsError.self) { try editCollectionPost(author: author, postId: "not-an-id", postJson: storedJSON, name: "A", description: "", items: [], coverImage: nil, layout: "grid") }
     }
 
     @Test func bothRustLibrariesWorkInTheSameProcess() throws {

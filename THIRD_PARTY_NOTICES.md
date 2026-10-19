@@ -40,7 +40,7 @@ SOFTWARE.
 
 ## PubkyAppSpecsKit (pubky-app-specs)
 
-- Crate: https://crates.io/crates/pubky-app-specs, version 0.8.0 (repository https://github.com/pubky/pubky-app-specs)
+- Crate: https://crates.io/crates/pubky-app-specs, version 0.8.1 (repository https://github.com/pubky/pubky-app-specs)
 - Built by `scripts/bootstrap.sh` into the git-ignored `Packages/PubkyAppSpecsKit/Vendor/`: a dynamic framework with
   UniFFI bindings over the crate. `rust/pubky-app-specs-ffi/Cargo.lock` pins every crate it links. The direct ones:
   `pubky-app-specs` (MIT), `uniffi` 0.25.3 (MPL-2.0; it also generates the Swift bindings), `blake3` 1.8 (CC0-1.0 OR

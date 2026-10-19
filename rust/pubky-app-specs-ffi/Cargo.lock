@@ -1886,9 +1886,9 @@ dependencies = [
 
 [[package]]
 name = "pubky-app-specs"
-version = "0.8.0"
+version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e3f048c60ac2f9176d26cbbb82789193d454d90ae3cb3bb8333972e2f02a53c"
+checksum = "5e1caa913bcc6162471069e5cb9cf6325ccb5b41195c4ce74697801ba0dd9f22"
 dependencies = [
  "base32",
  "blake3",
