@@ -61,7 +61,7 @@ the app's own URLSession upload (the FFI sends text only).
 - Your new post, reply or repost appears at once in the feed, on your profile and in its thread while Nexus catches
   up, with a "Post published" (or "Reply published", "Reposted") banner that opens it, or a plain repost's original.
 - The "More" menu of a post: copy its link, copy its text (not for articles and collections, whose content is
-  JSON) and, on your own posts, delete. Deleting asks first and is optimistic: the post is gone at once (or turns
+  JSON) and, on your own posts, delete (and edit, in Debug builds for now: see below). Deleting asks first and is optimistic: the post is gone at once (or turns
   into a "deleted by its author" placeholder when replies, reposts or tags still point at it, as Nexus keeps it),
   the parent's reply count drops, and a refused delete is undone with a notice.
 - Follow / unfollow, tag / untag posts and profiles, mute / unmute.
@@ -76,12 +76,15 @@ Deleted posts that Nexus keeps show the placeholder on cards, in the detail and 
 buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
 menu on them stay separate controls.
 
-**Not yet**: editing posts, deleting collections and the files of a deleted post, video, audio and file uploads in
-Release builds, articles, drafts that survive an app kill, bookmarks, creating feeds and collections, push
-notifications. Sign-up and onboarding is built but on in Debug builds only (`FeatureFlags.onboarding`): the sign-in
-screen's "New here?" and its Pubky Ring install screen, the check for a `profile.json` after sign-in, and, for a pubky
-with none, the profile, tags of interest and follow steps, then Home with the welcome. The account itself is made in
-Pubky Ring.
+Built and off in Release builds until tested on a device (`FeatureFlags`): writing articles (a title, a markdown body, a
+cover and a preview; no inline images yet), editing posts (text only, from the More menu of your own posts), and a
+composer draft that survives an app kill (saved when the app leaves the foreground, reopened at the next launch).
+
+**Not yet**: deleting collections and the files of a deleted post, video, audio and file uploads in Release builds,
+bookmarks, creating feeds and collections, push notifications. Sign-up and onboarding is built but on in Debug builds
+only (`FeatureFlags.onboarding`): the sign-in screen's "New here?" and its Pubky Ring install screen, the check for a
+`profile.json` after sign-in, and, for a pubky with none, the profile, tags of interest and follow steps, then Home with
+the welcome. The account itself is made in Pubky Ring.
 
 ## Requirements
 
@@ -150,8 +153,12 @@ journeys need to the feed: two of the account's own, a tombstone with a reply un
 `-uiAttachSampleImage` opens every composer with one photo attached (a JPEG drawn at launch), `-uiAttachSampleFiles`
 with a video (as if from Photos), a WAV and a PDF (as if from Files), and `-uiAvatarSampleImage` makes Edit profile's
 avatar pick take that picture cropped to its centre, since UI tests can drive neither the system pickers nor the crop
-screen. `-uiNewAccount` with `authenticated` or `restored` makes the account one that Pubky Ring has just signed up: no
-`profile.json` on the homeserver and unknown to Nexus, so signing in starts the onboarding.
+screen; `-uiArticleSampleCover` makes an article's Add image attach that picture as it is instead of opening the photo
+picker. `-uiEditFixtures` adds a short post and an article of the account's own to the top of the feed, for the editing
+journeys. `-uiKeepDrafts` keeps the composer's saved draft across a launch (any other fixture launch starts with
+none), so a journey can kill the app and see the draft come back. `-uiNewAccount` with `authenticated` or `restored`
+makes the account one that Pubky Ring has just signed up: no `profile.json` on the homeserver and unknown to Nexus, so
+signing in starts the onboarding.
 
 To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
 `-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
@@ -179,7 +186,8 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Social/                   SocialWriteService: specs object -> PUT/DELETE with the Keychain session
   Media/                    Binary uploads: homeserver resolution, URLSession blob transport with anchored trust,
                             image preparation, the scratch directory, the attachment publish and its rollback
-  Compose/                  Composer sheet and model, mentions, post write flow, overlay of just-published posts
+  Compose/                  Composer sheet and model (posts, articles, edits, the saved draft), mentions, post write
+                            flow, overlays of just-published and just-edited posts
   Settings/                 LocalPreferences (web SettingsState shape), homeserver sync of settings.json and mutes
   Profile/                  Edit profile (form, rules, avatar crop, the profile saved this session), ProfileService
   Onboarding/               A new account's onboarding: profile, tags of interest and follow steps, the welcome
