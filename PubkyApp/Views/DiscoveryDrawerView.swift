@@ -11,6 +11,8 @@ struct DiscoveryDrawerView: View {
 
     private static let vibesURL = URL(string: "https://vibes.pubky.app/")!
 
+    @Environment(\.support) private var support
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s6) {
             VStack(alignment: .leading, spacing: Spacing.s2) {
@@ -53,21 +55,37 @@ struct DiscoveryDrawerView: View {
 
             VStack(alignment: .leading, spacing: Spacing.s2) {
                 DrawerSectionTitle(title: "Feedback")
-                VStack(alignment: .leading, spacing: Spacing.s4) {
-                    Image(.iconInbox).resizable().frame(width: 24, height: 24)
-                        .foregroundStyle(Color.baseMutedForeground)
-                        .frame(width: 48, height: 48)
-                    Text("What do you think about Pubky?")
-                        .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
-                        .foregroundStyle(Color.baseMutedForeground)
+                if FeatureFlags.sendFeedback {
+                    Button {
+                        support(.feedback)
+                    } label: {
+                        feedbackCard
+                    }
+                    .buttonStyle(.plain)
+                    .contentShape(Rectangle())
+                    .accessibilityIdentifier(AccessibilityID.drawerFeedback)
+                } else {
+                    feedbackCard
                 }
-                .padding(Spacing.s6)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseInput, style: StrokeStyle(lineWidth: 1, dash: [4])))
             }
         }
         .task { await model.load() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.discoveryDrawer)
+    }
+
+    /// The web's Feedback card; with `FeatureFlags.sendFeedback` it opens the feedback form.
+    private var feedbackCard: some View {
+        VStack(alignment: .leading, spacing: Spacing.s4) {
+            Image(.iconInbox).resizable().frame(width: 24, height: 24)
+                .foregroundStyle(Color.baseMutedForeground)
+                .frame(width: 48, height: 48)
+            Text("What do you think about Pubky?")
+                .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
+                .foregroundStyle(Color.baseMutedForeground)
+        }
+        .padding(Spacing.s6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseInput, style: StrokeStyle(lineWidth: 1, dash: [4])))
     }
 }

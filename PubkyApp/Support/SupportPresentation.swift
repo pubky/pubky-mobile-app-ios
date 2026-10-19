@@ -5,12 +5,15 @@ import SwiftUI
 enum SupportContext: Identifiable, Hashable {
     /// `postURL` is `PostMenuActions.link`, the web's `postUrl`.
     case reportPost(postURL: String)
+    /// Web `DialogFeedback`, from the discovery drawer's Feedback card and Settings ▸ FAQ.
+    case feedback
 
     /// Stable for one target, so `.sheet(item:)` keeps its identity while a presentation lives and a new one (after
     /// dismissal) gets a fresh form.
     var id: String {
         switch self {
         case .reportPost(let postURL): return "report:\(postURL)"
+        case .feedback: return "feedback"
         }
     }
 }
@@ -61,6 +64,42 @@ struct SupportViewer: Sendable {
     let avatarURL: URL?
     /// One Nexus read for when no name is known yet: `nexus.fetchUserDetails([pubky], viewer: pubky)[pubky]?.name`.
     let loadName: @Sendable () async -> String?
+}
+
+/// The viewer's profile name for a support form (web `useCurrentUserProfile`): the one already known, else one Nexus read.
+/// The forms send the name with every report or message, and send nothing without one.
+@MainActor
+@Observable
+final class ViewerNameLookup {
+    /// Nil until a name that is not blank is known.
+    private(set) var name: String?
+
+    @ObservationIgnored private let loadName: @Sendable () async -> String?
+    /// The Nexus read while it runs: a send during the sheet's own lookup waits for it instead of asking again.
+    @ObservationIgnored private var inFlight: Task<String?, Never>?
+
+    init(viewer: SupportViewer) {
+        loadName = viewer.loadName
+        name = Self.usable(viewer.knownName)
+    }
+
+    /// The name to send, or nil when the viewer has none. A name that was found is kept; a failed read is asked again
+    /// by the next call.
+    func resolve() async -> String? {
+        if let name { return name }
+        let loadName = self.loadName
+        let lookup = inFlight ?? Task<String?, Never> { await loadName() }
+        inFlight = lookup
+        let found = await lookup.value
+        inFlight = nil
+        if name == nil { name = Self.usable(found) }
+        return name
+    }
+
+    private static func usable(_ name: String?) -> String? {
+        guard let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return name
+    }
 }
 
 /// The sheet with the support forms. Reads which one is on screen, so opening and closing it does not re-evaluate the
@@ -119,6 +158,8 @@ private struct SupportSheet: View {
         switch context {
         case .reportPost(let postURL):
             ReportPostScreen(postURL: postURL, viewer: viewer, service: service, onRedirect: onRedirect)
+        case .feedback:
+            FeedbackScreen(viewer: viewer, service: service)
         }
     }
 }

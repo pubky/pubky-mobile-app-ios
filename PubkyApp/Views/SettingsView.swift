@@ -514,6 +514,7 @@ struct HelpCard: View {
 
     @State private var expanded: Set<String> = []
     @Environment(\.openURL) private var openURL
+    @Environment(\.support) private var support
 
     var body: some View {
         SettingsCard(section: .help, description: "Frequently asked questions from Pubky users") {
@@ -528,6 +529,20 @@ struct HelpCard: View {
                 }
             }
             SettingsDivider()
+            if FeatureFlags.sendFeedback {
+                VStack(alignment: .leading, spacing: Spacing.s3) {
+                    HStack(spacing: Spacing.s3) {
+                        Image(.iconMessageSquare).resizable().frame(width: 24, height: 24)
+                        Text("Feedback").font(.custom(PubkyFont.Family.bold, size: 24, relativeTo: .title2))
+                    }
+                    .foregroundStyle(Color.baseForeground)
+                    .accessibilityAddTraits(.isHeader)
+                    SettingsParagraph(text: "We'd love to hear your thoughts on Pubky. Share your feedback with us!")
+                    SettingsButton(title: "Send feedback", icon: .iconSend) { support(.feedback) }
+                        .accessibilityIdentifier(AccessibilityID.settingsSendFeedback)
+                }
+                SettingsDivider()
+            }
             VStack(alignment: .leading, spacing: Spacing.s3) {
                 HStack(spacing: Spacing.s3) {
                     Image(.iconFileText).resizable().frame(width: 24, height: 24)
