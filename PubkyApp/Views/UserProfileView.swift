@@ -364,7 +364,7 @@ private struct ProfileOverviewView: View {
 
 /// Figma "Pubky / Profile / Header": 64pt avatar, `text-2xl/bold` name, short pubky and follower
 /// count, bio, then 32pt secondary pills (copy pubky, profile link, and Edit profile / Sign out or
-/// Follow), then the status line.
+/// Follow), then the status line; on the own profile, the status picker's button.
 struct ProfileHeaderView: View {
     let user: NexusUser
     let isOwnProfile: Bool
@@ -374,7 +374,9 @@ struct ProfileHeaderView: View {
     var editProfile: (() -> Void)?
 
     @State private var copiedPubky = false
+    @State private var choosingStatus = false
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
+    @Environment(ProfileStatusModel.self) private var statusModel: ProfileStatusModel?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     #if DEBUG
@@ -467,7 +469,16 @@ struct ProfileHeaderView: View {
                 }
             }
 
-            if let line = ProfileStatus.line(user.details.status) {
+            if isOwnProfile, FeatureFlags.profileStatus, let statusModel {
+                let shown = statusModel.shown(user.details)
+                StatusPickerButton(status: shown, isOpen: choosingStatus) { choosingStatus = true }
+                    .sheet(isPresented: $choosingStatus) {
+                        StatusPickerSheet(current: shown) { choice in
+                            choosingStatus = false
+                            statusModel.set(choice, over: user.details.indexedAt)
+                        }
+                    }
+            } else if let line = ProfileStatus.line(user.details.status) {
                 Text(line)
                     .font(.custom(PubkyFont.Family.bold, size: 16, relativeTo: .body))
                     .foregroundStyle(Color.baseForeground)

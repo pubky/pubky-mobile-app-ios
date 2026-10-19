@@ -84,6 +84,10 @@ enum AccessibilityID {
     static let profileSignOutButton = "profile.signOut"
     static let profileEditProfile = "profile.editProfile"
     static let profileAddLink = "profile.addLink"
+    static let profileStatus = "profile.status"
+    static let statusPickerScreen = "screen.statusPicker"
+    static func statusOption(_ value: String) -> String { "status.option.\(value)" }
+    static let statusCustomField = "status.custom"
     static let settingsEditProfile = "settings.editProfile"
     static let mentionSuggestions = "mentionSuggestions"
     static func mentionSuggestion(_ index: Int) -> String { "mentionSuggestion.\(index)" }

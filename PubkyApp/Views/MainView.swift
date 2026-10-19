@@ -48,10 +48,12 @@ struct MainView: View {
     @State private var deletedPosts: DeletedPostsModel
     /// The profile the viewer saved this session, shown everywhere at once.
     @State private var localProfile: LocalProfileModel
+    /// The status the viewer set this session, shown until Nexus catches up.
+    @State private var profileStatus: ProfileStatusModel
     /// Which composer is on screen; entry points reach it through `\.compose`.
     @State private var composer = ComposePresenter()
     /// The confirmation of the last publish, on its way out after a few seconds.
-    @State private var notices = PublishNoticeCenter()
+    @State private var notices: PublishNoticeCenter
     @State private var keyboard = KeyboardState()
     /// Whether a side drawer is open, so the bottom bar can step out of VoiceOver's way.
     @State private var drawers = DrawerPresence()
@@ -93,7 +95,14 @@ struct MainView: View {
         let localPosts = LocalPostsModel(viewer: pubky, repository: nexus)
         _localPosts = State(initialValue: localPosts)
         _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts, tags: tagWrites))
-        _localProfile = State(initialValue: LocalProfileModel(viewer: pubky, repository: nexus))
+        let localProfile = LocalProfileModel(viewer: pubky, repository: nexus)
+        _localProfile = State(initialValue: localProfile)
+        let notices = PublishNoticeCenter()
+        _notices = State(initialValue: notices)
+        // A failed status save uses the profile-error banner; a success shows nothing, as on the web.
+        _profileStatus = State(initialValue: ProfileStatusModel(viewer: pubky, writes: writes, localProfile: localProfile) { [notices] message in
+            notices.profileSaved(.failed(message: message))
+        })
         postWrites = PostWriteService(service: writes)
         mediaWrites = MediaWriteService(writes: writes, transport: blobTransport, files: nexus.cache)
         self.writes = writes
@@ -125,6 +134,7 @@ struct MainView: View {
         .environment(localPosts)
         .environment(deletedPosts)
         .environment(localProfile)
+        .environment(profileStatus)
         .environment(drawers)
         .environment(keyboard)
         .environment(\.compose, ComposeAction(presenter: composer))
