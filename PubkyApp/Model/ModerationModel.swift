@@ -27,16 +27,18 @@ struct ModerationRules: Equatable, Sendable {
 @MainActor
 @Observable
 final class ModerationModel {
-    /// Composite post ids the viewer chose to see (web `setUnBlur`). Session memory only.
+    /// Composite post ids and pubkys the viewer chose to see (web `setUnBlur`). Session memory only.
     private(set) var unblurred: Set<String> = []
 
     @ObservationIgnored let rules: ModerationRules
     @ObservationIgnored private let preferences: PreferencesModel
+    @ObservationIgnored private let users: ModeratedUsers?
     @ObservationIgnored private let isEnabled: Bool
 
-    init(preferences: PreferencesModel, rules: ModerationRules, isEnabled: Bool = FeatureFlags.moderationBlur) {
+    init(preferences: PreferencesModel, rules: ModerationRules, users: ModeratedUsers? = nil, isEnabled: Bool = FeatureFlags.moderationBlur) {
         self.preferences = preferences
         self.rules = rules
+        self.users = users
         self.isEnabled = isEnabled
     }
 
@@ -51,7 +53,15 @@ final class ModerationModel {
         return !unblurred.contains(id)
     }
 
-    /// Shows `id` for the rest of the session, wherever it is drawn.
+    /// Whether `pubky`'s profile picture is flagged, the setting is on and the viewer has not shown it. A flag that lands
+    /// after an avatar is drawn blurs it then (web: "Show image immediately, apply blur only when status confirms"). With
+    /// the feature off, or for an avatar that is not flagged, nothing but the set of flagged users is read.
+    func isAvatarBlurred(_ pubky: String) -> Bool {
+        guard isEnabled, users?.flagged.contains(pubky) == true, preferences.preferences.privacy.blurCensored else { return false }
+        return !unblurred.contains(pubky)
+    }
+
+    /// Shows `id` (a composite post id, or a pubky for a profile picture) for the rest of the session, wherever it is drawn.
     func unblur(_ id: String) {
         unblurred.insert(id)
     }

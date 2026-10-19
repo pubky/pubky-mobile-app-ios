@@ -80,11 +80,14 @@ struct NexusRepository: Sendable {
     let client: NexusClient
     let endpoints: NexusEndpoints
     let cache: NexusCache
+    /// Told which users the moderation account flagged, from every user decoded. Nil records nothing.
+    let moderatedUsers: ModeratedUsers?
 
-    init(client: NexusClient, endpoints: NexusEndpoints, cache: NexusCache) {
+    init(client: NexusClient, endpoints: NexusEndpoints, cache: NexusCache, moderatedUsers: ModeratedUsers? = nil) {
         self.client = client
         self.endpoints = endpoints
         self.cache = cache
+        self.moderatedUsers = moderatedUsers
     }
 
     // MARK: Cache keys
@@ -153,7 +156,7 @@ struct NexusRepository: Sendable {
     func fetchUser(_ pubky: String, viewer: String?) async throws(NexusError) -> NexusUser {
         let user = try await client.get(NexusUser.self, from: endpoints.userView(pubky, viewerID: viewer))
         await cache.write(user, key: Key.userView(pubky, viewer: viewer))
-        await cache.write(user.details, key: Key.user(pubky))
+        await remember([user])
         return user
     }
 
@@ -167,14 +170,14 @@ struct NexusRepository: Sendable {
     func fetchUsers(_ source: UserStreamSource, of pubky: String, viewer: String) async throws(NexusError) -> [NexusUser] {
         let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage)).uniqued(by: \.details.id)
         await cache.write(users, key: Key.users(source, of: pubky, viewer: viewer))
-        for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
+        await remember(users)
         return users
     }
 
     /// Next page by offset; not cached.
     func fetchMoreUsers(_ source: UserStreamSource, of pubky: String, viewer: String, skip: Int) async throws(NexusError) -> [NexusUser] {
         let users = try await client.getLossy(NexusUser.self, from: endpoints.userStream(source: source, userID: pubky, viewerID: viewer, limit: NexusPolicy.usersPerPage, skip: skip)).uniqued(by: \.details.id)
-        for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
+        await remember(users)
         return users
     }
 
@@ -190,11 +193,9 @@ struct NexusRepository: Sendable {
             }
         }
         if !missing.isEmpty {
-            let users = try await client.postLossy(NexusUser.self, to: endpoints.usersByIDs, body: NexusUsersByIDsBody(userIDs: missing.sorted(), viewerID: viewer, depth: 0))
-            for user in users.uniqued(by: \.details.id) {
-                found[user.details.id] = user.details
-                await cache.write(user.details, key: Key.user(user.details.id))
-            }
+            let users = try await client.postLossy(NexusUser.self, to: endpoints.usersByIDs, body: NexusUsersByIDsBody(userIDs: missing.sorted(), viewerID: viewer, depth: 0)).uniqued(by: \.details.id)
+            for user in users { found[user.details.id] = user.details }
+            await remember(users)
         }
         return found
     }
@@ -219,9 +220,7 @@ struct NexusRepository: Sendable {
         }
         let page = DiscoveryPage(suggestions: users.map(\.details).uniqued(by: \.id), hotTags: tags.uniqued(by: \.label))
         await cache.write(page, key: Key.discovery(viewer: viewer))
-        for details in page.suggestions {
-            await cache.write(details, key: Key.user(details.id))
-        }
+        await remember(users.uniqued(by: \.details.id))
         return page
     }
 
@@ -238,9 +237,7 @@ struct NexusRepository: Sendable {
         let usersByID = Dictionary(bootstrap.users.map { ($0.details.id, $0.details) }, uniquingKeysWith: { first, _ in first })
         let filesByURI = Dictionary(bootstrap.files.map { ($0.uri, $0) }, uniquingKeysWith: { first, _ in first })
         await cache.recordFiles(Array(filesByURI.values), blobsOf: viewer)
-        for details in usersByID.values {
-            await cache.write(details, key: Key.user(details.id))
-        }
+        await remember(bootstrap.users.uniqued(by: \.details.id))
         let postsByID = Dictionary(bootstrap.posts.map { ($0.details.compositeID, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = bootstrap.ids.stream.uniqued(by: \.self).compactMap { postsByID[$0] }
         let posts = ordered.map { post in
@@ -303,7 +300,7 @@ struct NexusRepository: Sendable {
         let url = endpoints.userStream(source: .influencers, userID: viewer, viewerID: viewer, limit: NexusPolicy.hotUsersCount, reach: filter.reach.hotReachParameter, timeframe: filter.timeframe)
         let users = try await client.getLossy(NexusUser.self, from: url).uniqued(by: \.details.id)
         await cache.write(users, key: Key.hotUsers(filter, viewer: viewer))
-        for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
+        await remember(users)
         return users
     }
 
@@ -444,11 +441,9 @@ struct NexusRepository: Sendable {
                 NexusUser.self,
                 to: endpoints.usersByIDs,
                 body: NexusUsersByIDsBody(userIDs: missingAuthors.sorted(), viewerID: viewer, depth: 0)
-            )
-            for user in users.uniqued(by: \.details.id) {
-                authors[user.details.id] = user.details
-                await cache.write(user.details, key: Key.user(user.details.id))
-            }
+            ).uniqued(by: \.details.id)
+            for user in users { authors[user.details.id] = user.details }
+            await remember(users)
         }
 
         let uris = Array(Set(posts.flatMap { $0.details.attachments ?? [] })).sorted()
@@ -476,6 +471,18 @@ struct NexusRepository: Sendable {
         case .miss: break
         }
         return read
+    }
+
+    /// Caches each user's details, and tells `moderatedUsers` which of them the moderation account flagged. Every user the
+    /// repository decodes goes through here, except the onboarding's follow suggestions (`OnboardingNexus`, drawn before
+    /// `MainView`, so unblurred): avatars are drawn from details alone, which carry no tags, and whole pages come back
+    /// from the cache without a user read, so the flags are kept apart from both.
+    private func remember(_ users: [NexusUser]) async {
+        for user in users { await cache.write(user.details, key: Key.user(user.details.id)) }
+        guard let moderatedUsers else { return }
+        let rules = ModerationRules(configuration: endpoints.configuration)
+        let flags = Dictionary(users.map { ($0.details.id, rules.isModerated($0.tags)) }, uniquingKeysWith: { first, _ in first })
+        await moderatedUsers.record(flags)
     }
 
     /// The post's files in order, one per URI (an author can list the same file twice; the cards key rows by URI).

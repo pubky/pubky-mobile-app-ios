@@ -5,6 +5,10 @@ import SwiftUI
 /// With `pubky`, the viewer's avatar shows what they saved this session (`LocalProfileModel`) everywhere at once, as the
 /// web's `AvatarWithFallback` override: the uploaded file, or the initial after a removal, whatever `url` says. Passing
 /// `pubky` also covers a first avatar, which has no `url` yet (the web keys its override on the URL, so it does not).
+///
+/// A picture of a profile the moderation account flagged is blurred behind an eye-off icon while the Privacy setting
+/// is on, until a tap shows it (web `AvatarWithFallback`). The tap is taken only then; every other avatar leaves its
+/// taps to the button around it.
 struct AvatarView: View {
     /// What an avatar draws.
     enum Source: Equatable {
@@ -25,6 +29,7 @@ struct AvatarView: View {
     var accessibilityName = "Avatar"
 
     @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
+    @Environment(ModerationModel.self) private var moderation: ModerationModel?
 
     /// `url`, unless `pubky` is the viewer and they saved a new picture (the local file) or removed it (the initial).
     nonisolated static func source(url: URL?, pubky: String?, viewer: String?, entry: LocalProfileModel.Entry?) -> Source {
@@ -45,6 +50,16 @@ struct AvatarView: View {
         return entry.name
     }
 
+    /// Whose avatar this is: `pubky` when the call site knows, else the user in a CDN avatar URL (`{cdn}/avatar/{pubky}?v=`,
+    /// as `NexusEndpoints.avatarURL` builds it; web `extractUserIdFromAvatarUrl`). Nil for any other URL.
+    nonisolated static func owner(url: URL?, pubky: String?) -> String? {
+        if let pubky { return pubky }
+        guard let url, !url.isFileURL else { return nil }
+        let parts = url.pathComponents
+        guard parts.count >= 2, parts[parts.count - 2] == "avatar" else { return nil }
+        return parts[parts.count - 1]
+    }
+
     /// The viewer's saved entry when this is their avatar. Read only then, so other avatars do not observe it.
     private var entry: LocalProfileModel.Entry? {
         guard let localProfile, let pubky, pubky == localProfile.viewer else { return nil }
@@ -55,6 +70,9 @@ struct AvatarView: View {
         let saved = entry
         let source = Self.source(url: url, pubky: pubky, viewer: localProfile?.viewer, entry: saved)
         let initialName = Self.initialName(name: name, pubky: pubky, viewer: localProfile?.viewer, entry: saved)
+        // Read here, not in the picture's closure: this body is what redraws when a flag arrives or the setting changes.
+        let moderation = self.moderation
+        let blurredOwner = Self.owner(url: url, pubky: pubky).flatMap { moderation?.isAvatarBlurred($0) == true ? $0 : nil }
         Group {
             switch source {
             case .remote(let url), .local(let url):
@@ -63,6 +81,7 @@ struct AvatarView: View {
                     case .success(let image):
                         image.resizable().scaledToFill()
                             .modifier(AvatarAccessibility(identifier: accessibilityID.map { $0 + (source == .local(url) ? ".local" : ".image") }, label: accessibilityName))
+                            .modifier(AvatarModeration(owner: blurredOwner, size: size) { moderation?.unblur($0) })
                     default:
                         placeholder(initialName)
                     }
@@ -91,6 +110,33 @@ struct AvatarView: View {
             }
         }
         .modifier(AvatarAccessibility(identifier: accessibilityID.map { $0 + ".initial" }, label: accessibilityName))
+    }
+}
+
+/// The blur of a flagged profile's picture (web `blur-xs` and the eye-off overlay). Only a blurred picture takes the tap
+/// that shows it: an unconditional gesture would swallow every avatar tap inside the author buttons.
+private struct AvatarModeration: ViewModifier {
+    /// The user whose picture this is, when it is blurred; nil when it is shown.
+    let owner: String?
+    let size: CGFloat
+    let unblur: (String) -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let owner {
+            content
+                .blur(radius: 4)
+                .overlay {
+                    Image(.iconEyeOff)
+                        .resizable()
+                        .frame(width: min(size / 2, 40), height: min(size / 2, 40))
+                        .foregroundStyle(Color.baseForeground)
+                }
+                .contentShape(Circle())
+                .onTapGesture { unblur(owner) }
+        } else {
+            content
+        }
     }
 }
 

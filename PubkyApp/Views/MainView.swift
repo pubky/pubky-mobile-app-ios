@@ -97,7 +97,7 @@ struct MainView: View {
         _discovery = State(initialValue: DiscoveryModel(repository: nexus, viewer: pubky))
         let preferences = PreferencesModel(store: preferencesStore, pubky: pubky, sync: preferencesSync)
         _preferences = State(initialValue: preferences)
-        _moderation = State(initialValue: ModerationModel(preferences: preferences, rules: ModerationRules(configuration: nexus.endpoints.configuration)))
+        _moderation = State(initialValue: ModerationModel(preferences: preferences, rules: ModerationRules(configuration: nexus.endpoints.configuration), users: nexus.moderatedUsers))
         _hot = State(initialValue: HotModel(repository: nexus, viewer: pubky))
         _search = State(initialValue: SearchModel(repository: nexus, viewer: pubky))
         _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))

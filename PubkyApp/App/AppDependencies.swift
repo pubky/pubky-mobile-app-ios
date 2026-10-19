@@ -46,7 +46,9 @@ struct AppDependencies {
         let nexus = NexusRepository(
             client: NexusClient(http: http),
             endpoints: NexusEndpoints(configuration: .production),
-            cache: cache
+            cache: cache,
+            // Without the feature there is nothing to blur, so nothing about flagged users is kept.
+            moderatedUsers: FeatureFlags.moderationBlur ? ModeratedUsers(defaults: .standard) : nil
         )
         return AppDependencies(
             model: model,
