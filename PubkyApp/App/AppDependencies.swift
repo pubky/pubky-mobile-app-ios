@@ -16,6 +16,8 @@ struct AppDependencies {
     let backgroundActivity: any BackgroundActivity
     /// Blob uploads to the signed-in user's homeserver, over the app's one upload session.
     let blobTransport: any BlobTransport
+    /// Reports and feedback, posted to the web app's support routes.
+    let support: SupportService
     /// Avatars, media and link-preview images: decoded images in memory over a sized `URLCache`.
     var imageLoader: ImageLoader = .shared
     /// Keeps the read cache's memory layer emptying on a memory warning for as long as the app lives.
@@ -56,6 +58,7 @@ struct AppDependencies {
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) },
             backgroundActivity: backgroundActivity,
             blobTransport: URLSessionBlobTransport(session: .homeserverUploads(policy: .production), builder: StorageRequestBuilder(policy: .production)),
+            support: SupportService(http: http, webURL: AppConfiguration.production.webURL),
             imageLoader: .shared,
             memoryWarnings: cache.observeMemoryWarnings()
         )
