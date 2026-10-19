@@ -28,6 +28,7 @@ private struct Rig {
     let sdk: FakePubkySDKClient
     let repository: NexusRepository
     let localPosts: LocalPostsModel
+    let tags: TagModel
     let model: DeletedPostsModel
     let clock = TestClock()
 
@@ -39,7 +40,10 @@ private struct Rig {
         self.sdk = sdk
         self.repository = repository
         self.localPosts = localPosts
-        model = DeletedPostsModel(service: SocialWriteService(sdk: sdk, store: signedIn(), pubky: viewer), repository: repository, localPosts: localPosts, now: { clock.now })
+        let service = SocialWriteService(sdk: sdk, store: signedIn(), pubky: viewer)
+        let tags = TagModel(service: service, repository: repository)
+        self.tags = tags
+        model = DeletedPostsModel(service: service, repository: repository, localPosts: localPosts, tags: tags, now: { clock.now })
     }
 
     func seed(_ key: String) async { await repository.cache.write(TimelinePage(posts: []), key: key) }
@@ -112,6 +116,54 @@ struct DeletedPostsModelTests {
             #expect(rig.model.visible([post]) == [post])
         }
         #expect(rig.sdk.writeCalls.count == 3, "the DELETE is sent either way: Nexus decides")
+    }
+
+    /// A reply, a repost or a tag the viewer wrote, which Nexus has not counted yet: the web's local counts include it
+    /// (`isPostLinked`), so it keeps the post as a tombstone.
+    enum Connection: Sendable, CaseIterable {
+        case reply, repost, tag
+    }
+
+    @Test(arguments: Connection.allCases)
+    func aConnectionNexusHasNotIndexedYetMakesATombstone(connection: Connection) async {
+        let rig = Rig()
+        let post = own("0035Q4D3H1SF1")
+        switch connection {
+        case .reply:
+            await rig.localPosts.record(prepared("0035Q4D3H1SF2", replyingTo: post.id), writtenTags: [], author: nil, parentReplyCount: 0)
+        case .repost:
+            var repost = prepared("0035Q4D3H1SF2")
+            repost.repostedURI = SocialWriteService.postURI(author: viewer, id: "0035Q4D3H1SF1")
+            await rig.localPosts.record(repost, writtenTags: [], author: nil, original: EmbeddedPost(post))
+        case .tag:
+            rig.tags.showWritten(["keeper"], on: SocialWriteService.postURI(author: viewer, id: "0035Q4D3H1SF1"))
+        }
+
+        await rig.model.delete(post)
+        #expect(rig.model.entries[post.id]?.outcome == .tombstone, "\(connection)")
+        #expect(!rig.model.hides(post), "it stays in the list, as the placeholder")
+    }
+
+    @Test func aReplyOfSomeoneElsesKeepsThePostEvenAfterTheViewerDeletedAReplyOfTheirOwn() async {
+        let rig = Rig()
+        let parentPost = own("0035Q4D3H1SF1")
+        await rig.model.delete(own("0035Q4D3H1SF2", replied: parentPost.id))
+
+        // Nexus has processed the delete; one reply is left, someone else's, and no local reply remains.
+        let refreshed = own("0035Q4D3H1SF1", replies: 1)
+        await rig.model.delete(refreshed)
+        #expect(rig.model.entries[refreshed.id]?.outcome == .tombstone, "the count must not be read one low")
+    }
+
+    @Test func aReplyPublishedAfterOneWasDeletedKeepsThePost() async {
+        let rig = Rig()
+        let parentPost = own("0035Q4D3H1SF1")
+        await rig.model.delete(own("0035Q4D3H1SF2", replied: parentPost.id))
+
+        // Nexus has processed the delete (no replies left); the viewer replies again before the entry expires.
+        await rig.localPosts.record(prepared("0035Q4D3H1SF3", replyingTo: parentPost.id), writtenTags: [], author: nil, parentReplyCount: 0)
+        await rig.model.delete(own("0035Q4D3H1SF1"))
+        #expect(rig.model.entries[parentPost.id]?.outcome == .tombstone)
     }
 
     @Test func theOverlayIsInPlaceWhileTheWriteIsInFlightAndRollsBackOnFailure() async throws {

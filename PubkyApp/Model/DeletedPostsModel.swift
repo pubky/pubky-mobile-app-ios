@@ -9,8 +9,9 @@ import Observation
 /// Like the web's `PostApplication.commitDelete`, the homeserver `DELETE` is always sent and Nexus decides
 /// the final state: the post disappears, or it stays with the content `[DELETED]` when replies, reposts or
 /// tags point at it (web `isPostLinked`). Until Nexus has done so the model predicts the same from the counts
-/// the viewer saw. Attachments are not deleted: the web only does so "unless shared" by another file, which
-/// iOS cannot check yet, and deleting a shared blob would break another post. Tags on the post stay too.
+/// the viewer's cards show (their own replies, reposts and tags Nexus has not indexed yet included).
+/// Attachments are not deleted: the web only does so "unless shared" by another file, which iOS cannot check yet,
+/// and deleting a shared blob would break another post. Tags on the post stay too.
 ///
 /// Views ask, never write: `visible(_:)` filters a list, `isDeleted(_:)` says whether a card shows the
 /// placeholder, `replyCount(_:ofPost:)` adjusts a parent's count, and models call `reconcile(with:)` when their
@@ -52,12 +53,14 @@ final class DeletedPostsModel {
     @ObservationIgnored private let service: SocialWriteService
     @ObservationIgnored private let repository: NexusRepository
     @ObservationIgnored private let localPosts: LocalPostsModel?
+    @ObservationIgnored private let tags: TagModel?
     @ObservationIgnored private let now: @Sendable () -> Date
 
-    init(service: SocialWriteService, repository: NexusRepository, localPosts: LocalPostsModel? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+    init(service: SocialWriteService, repository: NexusRepository, localPosts: LocalPostsModel? = nil, tags: TagModel? = nil, now: @escaping @Sendable () -> Date = Date.init) {
         self.service = service
         self.repository = repository
         self.localPosts = localPosts
+        self.tags = tags
         self.now = now
         self.pubky = service.pubky
     }
@@ -118,6 +121,21 @@ final class DeletedPostsModel {
         counts.replies > 0 || counts.reposts > 0 || counts.tags > 0 ? .tombstone : .removed
     }
 
+    /// The counts as the viewer's cards show them: Nexus's, plus the viewer's own replies, reposts and tags it has not
+    /// indexed yet (web: the local writes bump the counts `isPostLinked` reads), less the replies they deleted for good.
+    private func shownCounts(of post: TimelinePost) -> NexusPostCounts {
+        let counts = post.post.counts
+        // Floored at Nexus's count and at the viewer's live local replies: `replyCount` may read one low once
+        // Nexus has processed a reply delete (see its doc), and a low count must never let the files go while a
+        // reply remains.
+        let liveLocal = localPosts?.pendingReplyCount(for: post.id, loadedReplies: nil) ?? 0
+        let replies = max(counts.replies, liveLocal, replyCount(localPosts?.displayedReplyCount(for: post) ?? counts.replies, ofPost: post.id))
+        let reposts = localPosts?.displayedRepostCount(for: post) ?? counts.reposts
+        let uri = SocialWriteService.postURI(author: post.details.author, id: post.details.id)
+        let viewerTags = tags?.tags(for: uri, nexus: post.post.tags).filter(\.relationship).count ?? 0
+        return NexusPostCounts(tags: max(counts.tags, viewerTags), uniqueTags: counts.uniqueTags, replies: replies, reposts: reposts)
+    }
+
     /// Forgets the entries Nexus has caught up with: a loaded list that returns the post as a tombstone (and the
     /// expired ones). Call when a model's loaded list changes. A post Nexus dropped cannot be seen in a list,
     /// so `removed` entries only expire.
@@ -140,7 +158,7 @@ final class DeletedPostsModel {
         lastError = nil
 
         let recordedAt = now()
-        let outcome = Self.predictedOutcome(for: post.post.counts)
+        let outcome = Self.predictedOutcome(for: shownCounts(of: post))
         let parent = post.post.relationships.replied.flatMap { NexusRepository.compositeIDs(fromPostURIs: [$0]).first }
         entries = entries.filter { !isExpired($0.value, at: recordedAt) }
         entries[id] = Entry(author: post.details.author, postID: post.details.id, outcome: outcome, parentCompositeID: parent, recordedAt: recordedAt)
