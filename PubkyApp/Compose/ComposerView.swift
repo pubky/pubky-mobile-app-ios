@@ -70,6 +70,8 @@ struct ComposerView: View {
     @State private var showsDiscard = false
     @State private var showsPhotoPicker = false
     @State private var showsFileImporter = false
+    /// The part of the article being edited, while `model.isArticle`.
+    @State private var articleSection: ArticleSection = .content
     /// What the picker hands over; emptied once passed to the model, so the next pick starts from nothing.
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @FocusState private var isTagFieldFocused: Bool
@@ -84,23 +86,27 @@ struct ComposerView: View {
                     if let parent = model.parent {
                         ComposerParentPreview(post: parent, endpoints: endpoints).equatable()
                     }
-                    HStack(alignment: .top, spacing: Spacing.s3) {
-                        AvatarView(url: authorAvatarURL, name: model.author?.name, size: avatarSize, pubky: model.author?.id)
-                        ComposerTextView(
-                            text: $model.text,
-                            selection: $model.selection,
-                            isFocused: $model.isFocused,
-                            placeholder: placeholder,
-                            isEditable: model.isEditable,
-                            accessibilityIdentifier: AccessibilityID.composerText
-                        )
-                        // Centre the first line on the avatar.
-                        .padding(.top, 10)
-                    }
-                    if !model.attachments.isEmpty {
-                        ComposerAttachmentsRow(model: model)
-                            .padding(.top, Spacing.s4)
-                            .padding(.leading, avatarSize + Spacing.s3)
+                    if model.isArticle {
+                        articleEditor
+                    } else {
+                        HStack(alignment: .top, spacing: Spacing.s3) {
+                            AvatarView(url: authorAvatarURL, name: model.author?.name, size: avatarSize, pubky: model.author?.id)
+                            ComposerTextView(
+                                text: $model.text,
+                                selection: $model.selection,
+                                isFocused: $model.isFocused,
+                                placeholder: model.placeholder,
+                                isEditable: model.isEditable,
+                                accessibilityIdentifier: AccessibilityID.composerText
+                            )
+                            // Centre the first line on the avatar.
+                            .padding(.top, 10)
+                        }
+                        if !model.attachments.isEmpty {
+                            ComposerAttachmentsRow(model: model)
+                                .padding(.top, Spacing.s4)
+                                .padding(.leading, avatarSize + Spacing.s3)
+                        }
                     }
                     // Web `PostInput` shows the post being reposted under the text. Read-only, like the reply's parent:
                     // one element, so neither a tap nor VoiceOver opens the card or its links behind the sheet.
@@ -113,9 +119,10 @@ struct ComposerView: View {
                             .padding(.top, Spacing.s4)
                             .padding(.leading, avatarSize + Spacing.s3)
                     }
+                    // An article has no avatar beside its editor: its tags line up with the editor (web `PostInput`).
                     ComposerTagsRow(model: model, isFieldFocused: $isTagFieldFocused)
                         .padding(.top, Spacing.s4)
-                        .padding(.leading, avatarSize + Spacing.s3)
+                        .padding(.leading, model.isArticle ? 0 : avatarSize + Spacing.s3)
                 }
                 .padding(.horizontal, Spacing.s4)
                 .padding(.top, Spacing.s4)
@@ -127,10 +134,18 @@ struct ComposerView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(Color.baseBackground)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if model.isArticle {
+                    ArticleSectionPicker(selection: $articleSection, sections: articleSections)
+                        .padding(.horizontal, Spacing.s4)
+                        .padding(.vertical, Spacing.s2)
+                        .background(Color.baseBackground)
+                }
+            }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 ComposerAccessoryBar(model: model, endpoints: endpoints, focusTagField: focusTagField, pickFiles: { showsFileImporter = true }, pickPhotos: { showsPhotoPicker = true })
             }
-            .navigationTitle(model.isRepost ? "Repost" : model.isReply ? "Reply" : "New post")
+            .navigationTitle(model.screenTitle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(Color.baseBackground, for: .navigationBar)
             .toolbar { toolbar }
@@ -138,7 +153,7 @@ struct ComposerView: View {
         .presentationDetents([.large])
         .presentationBackground(Color.baseBackground)
         .interactiveDismissDisabled(model.hasContent || model.isPublishing)
-        .confirmationDialog(model.isRepost ? "Discard repost?" : model.isReply ? "Discard reply?" : "Discard post?", isPresented: $showsDiscard, titleVisibility: .visible) {
+        .confirmationDialog(model.discardTitle, isPresented: $showsDiscard, titleVisibility: .visible) {
             Button("Discard", role: .destructive) { dismiss() }
                 .accessibilityIdentifier(AccessibilityID.composerDiscardButton)
             // No `.cancel` role: iOS 26 shows this dialog as a popover, which leaves out cancel-role buttons.
@@ -153,6 +168,10 @@ struct ComposerView: View {
         }
         // One search per keystroke: the text and the caret it moved to arrive together.
         .onChange(of: model.mentionInput) { _, _ in model.syncMentions() }
+        // Back on the body, the keyboard comes back with it.
+        .onChange(of: articleSection) { _, section in
+            if section == .content { model.isFocused = true }
+        }
         .onChange(of: model.inlineMessage) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
         }
@@ -229,10 +248,30 @@ struct ComposerView: View {
         isTagFieldFocused = true
     }
 
-    /// Web `POST_INPUT_PLACEHOLDER`, but the reply's, which keeps iOS's own.
-    private var placeholder: String {
-        if model.isRepost { return "Optional comment" }
-        return model.isReply ? "Post your reply" : "What's on your mind?"
+    /// The article editor: one part at a time, chosen by the picker pinned above (web `ArticleComposerTabs`).
+    @ViewBuilder
+    private var articleEditor: some View {
+        switch articleSection {
+        case .content:
+            ArticleBodySection(model: model)
+        case .title:
+            ArticleTitleField(model: model)
+        case .header:
+            ArticleCoverSlot(model: model) { showsPhotoPicker = true }
+        case .preview:
+            ArticleComposerPreview(title: model.articleTitle, text: model.text, coverURL: previewCoverURL, attachments: [], endpoints: endpoints)
+        }
+    }
+
+    /// Header is the cover's place: without photos there is none.
+    private var articleSections: [ArticleSection] {
+        FeatureFlags.postAttachments ? ArticleSection.allCases : ArticleSection.allCases.filter { $0 != .header }
+    }
+
+    /// The cover the published article will show: its picture, unless the body uses that slot inline (the card's rule).
+    private var previewCoverURL: URL? {
+        guard let url = model.attachments.first?.fileURL, !ArticleContent(title: model.articleTitle, body: model.text).referencesSlotZero else { return nil }
+        return url
     }
 
     private var authorAvatarURL: URL? {
@@ -249,7 +288,7 @@ private struct ComposerPostButton: View {
         Button {
             model.startPublish()
         } label: {
-            Text(model.isRepost ? "Repost" : "Post")
+            Text(model.publishLabel)
                 // The toolbar proposes the width of "Post": the longer label would truncate to "Rep…".
                 .fixedSize()
                 .opacity(model.isPublishing ? 0 : 1)

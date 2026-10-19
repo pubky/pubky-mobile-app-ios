@@ -40,10 +40,11 @@ struct ComposerAccessoryBar: View {
     }
 }
 
-/// `@`, tag, Add image and the character counter (web `PostInputActionBar`, minus the emoji that come with a later
-/// milestone). Add image is a menu of Photo Library and Choose File with `postFileAttachments` (the items of iPhone
-/// Safari's own menu for the web's file input), else a plain photo button; it is off at the attachment limit. The
-/// counter shows when 200 or fewer characters remain and turns destructive over the limit.
+/// `@`, tag, Add image, Add article and the character counter (web `PostInputActionBar`, minus the emoji that come with
+/// a later milestone). Add image is a menu of Photo Library and Choose File with `postFileAttachments` (the items of
+/// iPhone Safari's own menu for the web's file input), else a plain photo button; it is off at the attachment limit, and
+/// an article has neither it nor `@`. The counter shows when 200 or fewer characters remain and turns destructive over
+/// the limit.
 private struct ComposerToolbar: View {
     @Bindable var model: ComposerModel
     let focusTagField: () -> Void
@@ -52,11 +53,13 @@ private struct ComposerToolbar: View {
 
     var body: some View {
         HStack(spacing: Spacing.s1) {
-            ToolbarIconButton(icon: .iconAtSign, label: "Mention someone", identifier: AccessibilityID.composerMentionButton) {
-                model.insertAt()
+            if !model.isArticle {
+                ToolbarIconButton(icon: .iconAtSign, label: "Mention someone", identifier: AccessibilityID.composerMentionButton) {
+                    model.insertAt()
+                }
             }
             ToolbarIconButton(icon: .iconTag, label: "Add tag", identifier: AccessibilityID.composerTagButton, action: focusTagField)
-            if FeatureFlags.postAttachments {
+            if FeatureFlags.postAttachments && model.showsPhotoButton {
                 if FeatureFlags.postFileAttachments {
                     Menu {
                         Button(action: pickPhotos) { Label("Photo Library", systemImage: "photo.on.rectangle") }
@@ -79,6 +82,11 @@ private struct ComposerToolbar: View {
                     ToolbarIconButton(icon: .iconPicture, label: "Add image", identifier: AccessibilityID.composerPhotoButton, action: pickPhotos)
                         // `maxSelectionCount: 0` would mean no limit: at the limit the picker does not open at all.
                         .disabled(!model.canAddAttachments)
+                }
+            }
+            if FeatureFlags.articleWriting && model.canStartArticle {
+                ToolbarIconButton(icon: .iconNewspaper, label: "Add article", identifier: AccessibilityID.composerArticleButton) {
+                    model.startArticle()
                 }
             }
             Spacer(minLength: Spacing.s2)

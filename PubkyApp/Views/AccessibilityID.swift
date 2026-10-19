@@ -129,6 +129,16 @@ enum AccessibilityID {
     static let composerTagMessage = "composer.tagMessage"
     static func composerTag(_ label: String) -> String { "composer.tag.\(label)" }
     static func composerDerivedTag(_ label: String) -> String { "composer.derivedTag.\(label)" }
+    static let composerArticleButton = "composer.articleButton"
+    static let composerArticleSections = "composer.articleSections"
+    static let composerArticleTitle = "composer.articleTitle"
+    static let composerArticleBody = "composer.articleBody"
+    static let composerArticleLengthWarning = "composer.articleLengthWarning"
+    static let composerCover = "composer.cover"
+    static let composerCoverAdd = "composer.cover.add"
+    static let composerCoverRemove = "composer.cover.remove"
+    static let composerArticlePreview = "composer.articlePreview"
+    static let composerEditAttachments = "composer.editAttachments"
     static let publishNotice = "publish.notice"
     static let publishNoticeView = "publish.notice.view"
 
