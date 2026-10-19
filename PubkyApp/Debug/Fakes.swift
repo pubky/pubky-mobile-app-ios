@@ -50,7 +50,7 @@ final class FakePubkySDKClient: PubkySDKClient {
         var readFailure: String?
         var readFailureFragment: String?
         /// Successful PUTs to URLs containing this fragment are stored as public files, so a later `getPublic` reads
-        /// what was written, as from a homeserver.
+        /// what was written, as from a homeserver; a successful DELETE of one removes it.
         var storedWriteFragment: String?
         /// Every `listPublic` / `getPublic` URL, in call order.
         var publicReadCalls: [String] = []
@@ -140,6 +140,9 @@ final class FakePubkySDKClient: PubkySDKClient {
         state.withLock { $0.writeCalls.append(("DELETE", url, "")) }
         await waitWhileWritesHeld()
         if let failure = writeFailure(for: url) { return ["true", failure] }
+        state.withLock { state in
+            if let fragment = state.storedWriteFragment, url.contains(fragment) { state.publicFiles[url] = nil }
+        }
         return ["false", "Deleted successfully"]
     }
 
