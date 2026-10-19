@@ -10,6 +10,8 @@ SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
 
 Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + PubkySDKClient (JSON PUT/DELETE) ──▶ homeserver
          MediaWriteService ──▶ ImagePreparer, HomeserverStorageResolver, URLSessionBlobTransport (blobs) ──▶ homeserver
+         FeedWriteService, CollectionWriteService ──▶ SocialWriteService (saved feeds; collections, whose cover goes
+                                                       through MediaWriteService)
 Support: SupportService ──▶ HTTPClient (URLSession) ──▶ pubky.app /api/report, /api/feedback (the web app files them in Chatwoot)
 ```
 
@@ -26,7 +28,9 @@ Support: SupportService ──▶ HTTPClient (URLSession) ──▶ pubky.app /a
   only when `image` is non-null.
 - **SocialWriteService** builds the objects with `pubky-app-specs` and writes them through the FFI, all but
   `settings.json` and the mutes, which **PreferencesSyncService** writes; **MediaWriteService** adds the attachment
-  uploads, whose bytes take their own transport (see "Binary uploads").
+  uploads, whose bytes take their own transport (see "Binary uploads"). Bookmarks, saved feeds and collections add
+  their writes as extensions of it in files of their own (`SocialWriteService+Bookmarks`, `+Feeds`, `+Collections`),
+  with **FeedWriteService** and **CollectionWriteService** over them.
 - **SupportService** posts a report or feedback to the web app's own routes; it is not a homeserver write and holds no
   credential (see "Reports, feedback and moderation").
 
@@ -307,11 +311,11 @@ Writes need two things: the object to PUT (validated JSON, id, homeserver path) 
 `putWithSession` / `deleteWithSession`, exposed through `PubkySDKClient`. Blob bytes are the exception: the FFI PUTs
 text only, so they take `URLSessionBlobTransport` (see "Binary uploads"). The objects come from `pubky-app-specs`,
 wrapped by UniFFI in `Packages/PubkyAppSpecsKit` (`createFollow`, `createMute`, `createTag`, `createPost`, `createUser`,
-`createBlob`, `createFile`, `articleContent`, `editPost`, the URI builders, `parseUri`, `validationLimitsJson`), so ids and sanitization are
-byte-identical to the web app (verified against the npm package in `PubkyAppSpecsKitContractTests`). The one JSON
-object specs does not define is `settings.json`, the web's `SettingsNormalizer` document, which
-`PreferencesSyncService` encodes itself (see "Settings and mutes"); that service also writes the mutes, and
-`SocialWriteService` writes the rest.
+`createBlob`, `createFile`, `articleContent`, `editPost`, `createBookmark`, `createFeed`, `createCollectionPost`,
+`editCollectionPost`, the URI builders, `parseUri`, `validationLimitsJson`), so ids and sanitization are byte-identical
+to the web app (verified against the npm package in `PubkyAppSpecsKitContractTests`). The one JSON object specs does not
+define is `settings.json`, the web's `SettingsNormalizer` document, which `PreferencesSyncService` encodes itself (see
+"Settings and mutes"); that service also writes the mutes, and `SocialWriteService` writes the rest.
 
 Two constraints were found while proving this on device:
 
@@ -424,7 +428,8 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
 - **Search.** Results and the tagged-posts stream of the search screen go through `visible(_:)` like the feeds, so a
   post Nexus still returns for a while is not listed.
 - **UI.** The "More" pill is a `Menu` (`PostMenuButton`; `PostMenuActions` holds the rules: copy link, copy text unless
-  the post is an article or collection, delete for the viewer's own non-collection posts). Delete asks through a
+  the post is an article or collection, delete for the viewer's own non-collection posts; a collection is deleted from
+  its page, see "Collections"). Delete asks through a
   `confirmationDialog`; iOS 26 shows it as a popover that leaves out cancel-role buttons, so Cancel is a plain button
   there. `MainView` pops the detail of a post that was just deleted, plays the success haptic and announces "Post
   deleted" to VoiceOver when the homeserver accepts.
@@ -450,7 +455,7 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
   emptied at sign-out and on an account switch, which also stops a cleanup under way before its next file (the cleanup
   reads the table's generation before the post DELETE, so a sign-out while that is in flight starts none), and kept on a
   memory warning: a forgotten record could let a blob another post still shows be deleted.
-- **Left alone.** Tags on the post, and collections (their cover file is deleted on the web).
+- **Left alone.** Tags on the post, and a deleted collection's cover file (the web deletes it).
 
 Differences from the web that stay: the file table is in memory (the web's is IndexedDB until sign-out), so a record
 seen only in an earlier launch does not protect its blob (cache hits narrow that); the detail pops as soon as the delete
@@ -773,6 +778,120 @@ Deliberate differences from the web:
 14. The onboarding's follow suggestions show a flagged profile picture unblurred, where the web blurs it: the onboarding
     is drawn before `MainView`, so no `ModerationModel` reaches its avatars, and its reads skip `remember`.
 
+### Feature flags that are not shipped
+
+`FeatureFlags.bookmarks`, `customFeedWrites` and `collectionWrites` are `true` in Debug and `false` in Release until
+they have been tested on a device; the two shipped flags stay plain constants. With a flag off what the user can do is
+what they could before: the card's save pill is inert, Create Feed and New Collection are the disabled "coming soon"
+elements, collections cannot be deleted. Five changes are not behind a flag: a saved feed's tab is selected by its id
+(see "Saved feeds"), a cached `CustomFeed` now holds its config (an older entry reads as a miss), `counts.collections`
+is decoded when Nexus sends it, a deleted collection's card says it is a collection, and a post page without a reply bar
+(a collection, a deleted post) keeps the floating bar's room under its last post. A Debug test cannot read a Release
+value, so the flags test only checks the Debug ones; the Release build is what shows the rest.
+
+### Bookmarks
+
+A bookmark is one object per bookmarked post, `PUT /pub/pubky.app/bookmarks/{hash(uri)}`, built by specs
+`createBookmark` (the id is the hash of the post's URI, so the same call rebuilds the URL to DELETE). The save pill on
+every non-collection card opens the web's "Save post" sheet, whose first row is Bookmarks; following a collection is
+bookmarking it, so the collection page's Follow / Unfollow is the same toggle with other copy ("You are now following
+this collection."). The pill acts on the card's own post, not the displayed original of a flattened repost.
+
+`BookmarkModel` (one per session, in the environment) lays the viewer's choices over Nexus:
+
+- **Toggle.** The choice is set before the request starts and put back if the homeserver refuses, with the web's "Could
+  not add bookmark" / "Could not remove bookmark"; one toggle runs at a time per post. The choice holds for the session,
+  like `FollowModel`'s overrides, so a stale Home card (`bookmark: nil`) and a fresh Bookmarks card agree. Difference:
+  the web writes a local row first and, when the sync fails, keeps the bookmark "on this device"; iOS has no persisted
+  rows, so a refused write is rolled back. A change made on another client meanwhile shows after the next launch.
+- **Lists.** Bookmarks drops a post the viewer unbookmarked, but only once its Save post sheet closes (the web's card does
+  not move while the picker is open); a bookmarked collection is not in Bookmarks but in Followed Collections (the web
+  filters `kind: collection` out of the bookmark stream). A post just saved is listed on top of Bookmarks for up to 15
+  minutes, until Nexus lists it.
+- **Count.** The Bookmarks card shows the cached `counts.bookmarks` plus the viewer's toggles (collections excluded) for 15
+  minutes after the last one, then Nexus's. The web has no such window (its next Nexus read replaces the local ±1).
+- **Caches.** An accepted write drops the post, the viewer's profile and both bookmark lists.
+
+Sheets report inside the sheet: the app's banners sit behind a sheet, so Save post shows its own banner at the bottom,
+where the web's toasts float over its dialogs, clear of the sheet's Close button and rows.
+
+### Saved feeds
+
+A saved feed is `/pub/pubky.app/feeds/{hash(config)}`, built by specs `createFeed`. The id hashes the feed's config
+only, so a new name or icon keeps the file and a changed config is a new one. `CustomFeed` keeps its config exactly as
+the homeserver has it (`CustomFeedConfig`: raw reach, layout, sort, content, post and profile tags), and the tab filter
+is derived from it with the same lenient mapping as before; the cache holds the config, and an entry cached before it did
+reads as a miss.
+
+- **Rules.** `CustomFeedRules` is the web's `FeedNormalizer` and `FeedValidators`: tags trimmed, lower-cased,
+  deduplicated, always an array; profile tags sorted, left out when empty; the icon coerced to `activity` when specs would
+  refuse it; "At least one tag is required", "Maximum 5 tags allowed" and "Profile tags are not supported for this feed
+  reach".
+- **Writes.** `FeedWriteService` PUTs a new feed; an update with the same id PUTs the same URL, and one with a new id PUTs
+  the new file and then DELETEs the old one, its failure ignored (the old file is the one the listing found, `existing.id`;
+  the web re-derives a hash id on read). Delete is a DELETE without a question. Writes are not optimistic: the tab appears
+  when the PUT succeeded, which is what the web user sees too, since its dialog covers the strip until it closes.
+- **List.** `CustomFeedsModel` upserts by the written id (the same config created twice is one tab, and an edit can land
+  on another feed's id) and caches the list. A listing that began before a write may predate it, so `fetch` drops its
+  result and writes the list back to the cache, which the listing had overwritten (a 404 included).
+- **Selection.** The selected tab is the saved feed whose id was chosen (`HomeTimelineModel.selectedFeedID`), as the web's
+  route `/feed/<id>` selects it, not the first whose filter equals the list's: two feeds can list the same posts (layout
+  and profile tags are not in a filter), and a feed can equal the drawer's filter. Tapping a feed whose filter is already
+  shown moves only the selection. This is not behind a flag.
+- **Form.** Create Feed and the pencil on the selected tab open the web's dialog as a sheet. Differences: no icon picker
+  (new feeds get `activity`, an edit keeps the stored icon); "Tagged as" cannot be authored, since Home has no profile-tag
+  reach, but a Tagged-as feed made elsewhere is edited with its profile tags kept; a reach or content the form has no entry
+  for shows as "Unsupported (set elsewhere)" and is written back as it was (a sort or layout the menus have no entry for
+  starts from the default, and an edit writes that); the Layout field is written for the web's sake but iOS shows every
+  feed in one column, so the web's layout hint is left out; no tag suggestions, as in the composer.
+
+### Collections
+
+A collection is a post of kind `collection` whose `content` is the JSON envelope `{name, description, items, cover_image,
+layout}`, `items` being member post URIs, newest first. `CollectionRules` is the web's `CollectionPostContent`: trimming,
+deduplication, the `pubky`/`http`/`https` scheme check, an unknown layout becoming Cards (`grid` on the wire), lengths in
+Unicode scalars as specs counts them, and the web's messages. The JSON itself is written by Rust (`create_collection_post`,
+`edit_collection_post`), never by Swift, so its key order is serde's.
+
+- **Create.** `CollectionWriteService` uploads the cover first (a blob, then its file record: `cover_image` is the file's
+  URI), then PUTs the post. Nothing is rolled back when the post is refused, as on the web. The rules run before the upload,
+  so a form they refuse uploads nothing.
+- **Membership.** Adding or removing a post reads the collection fresh from the homeserver, changes its members and PUTs it
+  back under the same id through `edit_collection_post`, which replaces only the content: the kind, a `lock` and anything else
+  iOS does not model stay. Nothing is sent when the fresh read already has the change. Difference: the web reads its local
+  row; iOS has none, and Nexus lags (a second add read from there would drop the first).
+- **One at a time.** Every collection write of a session, deleting included, runs under one lock
+  (`LocalCollectionsModel.withWriteLock`), so two quick toggles read each other's result and a DELETE never lands between a
+  write's read and its PUT (the late PUT would bring the collection back).
+- **Overlay.** `LocalCollectionsModel` keeps, for the session, the envelope last written for each collection (every card,
+  list and page shows it whatever snapshot they hold), the posts the viewer added (for the page), the collections created
+  this session (still listed after Home returned them but the collections list has not reloaded) and the ones deleted. It
+  has no reconcile and no expiry, as `FollowModel` and `TagModel`. `ownCollections` is the one source for My Collections,
+  Save post, the pill's saved state and New Collection's intro, and the collections list is loaded when the session starts,
+  so a card of a post already in one of them shows saved at launch.
+- **Counts.** A post's `counts.collections` shows the viewer's change for five minutes after their last write on that post
+  (the web's `recentCollectionCounts` window), then Nexus's: the displayed count ±1, never below 0, for each post a write
+  adds or drops and only when the write changed the envelope.
+- **Save post.** The sheet lists the viewer's collections under Bookmarks with a spinner, a check, "Loading
+  collections..." and "Load more", and a "New Collection" field that makes a collection of Cards holding the post. When
+  the session's load of them failed or is still running, the sheet loads them again as it opens (the web's picker reads
+  them each time) and says "Failed to load collections." when that fails. The pill is `SquareLibrary` in brand colour
+  when the post is bookmarked or in one of the viewer's collections, in the foreground colour when only others'
+  collections hold it, with the count next to it. The web's "Also in collections:" sample (a separate Nexus stream) is
+  not there.
+- **New Collection.** From the Collections screen: the first-time intro, then the form (title, description, layout, background
+  image), with the web's copy and cover checks (an image, at most 20 MiB). A picked original is deleted when replaced, removed,
+  discarded and after a save, and a pick that lands after a newer pick, Remove image, a discard or a save started changes
+  nothing.
+- **Delete.** The page of the viewer's own collection has Delete, which asks ("Delete collection?") and then sends the
+  same DELETE as for a post; Nexus keeps a tombstone when something points at the collection, whose card says "This
+  collection has been deleted by its author." The page is left with the haptic and the announcement "Your collection has
+  been deleted"; the web toasts and opens /collections, and a refused delete shows the existing write-error banner instead of
+  "Failed to delete collection. Please try again.", as posts already do. The cover file stays on the homeserver; the web
+  deletes it.
+- **Not there.** Editing a collection's name, description, cover or layout, reordering, "Add content" on its page, the context
+  button on /collections and sharing it; layouts other than one column.
+
 ### Cards as buttons
 
 A post card is a `Button` (`CardOpenButton`) laid behind its content, so VoiceOver, Switch Control and Full Keyboard
@@ -784,10 +903,10 @@ applies to collection cards and to the repost preview (which opens the original)
 
 ## Binary uploads
 
-Photos (and, behind `postFileAttachments`, videos, audio and files) on posts, replies and reposts, and the avatar, are
-blobs on the user's homeserver, written in the web's order:
-the blob, then a file record pointing at it, then the post or `profile.json` pointing at the file. The file records,
-posts and `profile.json` are JSON and go through the FFI like every other write; only the blob bytes do not.
+Photos (and, behind `postFileAttachments`, videos, audio and files) on posts, replies and reposts, the avatar and a
+collection's background are blobs on the user's homeserver, written in the web's order: the blob, then a file record
+pointing at it, then the post or `profile.json` pointing at the file. The file records, posts and `profile.json` are JSON
+and go through the FFI like every other write; only the blob bytes do not.
 
 **Why URLSession.** The pinned FFI's `putWithSession` PUTs UTF-8 text only (a bytes PUT is pubky-core-ffi #25), so blob
 bytes go out through `URLSessionBlobTransport` (`PubkyApp/Media/`), a small transport built around the one secret it
