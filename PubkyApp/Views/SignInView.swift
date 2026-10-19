@@ -2,10 +2,13 @@ import SwiftUI
 
 /// Landing / sign-in screen, from the "Home - 375px" frame of the Pubky SHADCN library.
 /// Only the hero is implemented: logo, title, lead text and the primary action, which signs in
-/// with Pubky Ring. The web landing page's secondary actions and marketing sections are omitted.
+/// with Pubky Ring, and "New here?" (web `HeaderButtonSignIn`) when `join` is given. The web landing page's other
+/// secondary actions and marketing sections are omitted.
 struct SignInView: View {
     let notice: SignInNotice?
     var isStarting = false
+    /// "New here?" opens the join screen (`FeatureFlags.onboarding`); nil leaves it out.
+    var join: (() -> Void)? = nil
     let signIn: () -> Void
 
     private static let ringStoreURL = URL(string: "https://pubkyring.app/")!
@@ -68,6 +71,20 @@ struct SignInView: View {
                 .disabled(isStarting)
                 .accessibilityIdentifier(AccessibilityID.signInButton)
                 .padding(.top, Spacing.s6)
+
+                if let join {
+                    Button(action: join) {
+                        Label {
+                            Text("New here?")
+                        } icon: {
+                            Image(.iconUserRoundPlus).resizable()
+                        }
+                    }
+                    .buttonStyle(.pubky(.secondary, size: .large))
+                    .disabled(isStarting)
+                    .accessibilityIdentifier(AccessibilityID.signInJoin)
+                    .padding(.top, Spacing.s3)
+                }
 
                 Spacer()
             }

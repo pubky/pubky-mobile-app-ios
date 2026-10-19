@@ -10,6 +10,8 @@ struct RootView: View {
     let backgroundActivity: any BackgroundActivity
     let blobTransport: any BlobTransport
 
+    /// The join screen ("New here?") is showing instead of the sign-in screen.
+    @State private var joining = false
     /// What the onboarding hands to the shell it ends in. Kept here, over the change of state, and dropped on sign-out.
     @State private var carryOver: SessionCarryOver?
 
@@ -19,11 +21,20 @@ struct RootView: View {
             case .launching, .restoring:
                 RestoringView()
             case .signedOut(let notice):
-                SignInView(notice: notice) {
-                    Task { await model.signIn() }
+                if joining {
+                    // "Continue with Pubky Ring" is the ordinary sign-in: a Ring that is missing gives the same notice.
+                    JoinView(back: { joining = false }, continueWithRing: {
+                        joining = false
+                        Task { await model.signIn() }
+                    })
+                } else {
+                    SignInView(notice: notice, join: FeatureFlags.onboarding ? { joining = true } : nil) {
+                        Task { await model.signIn() }
+                    }
                 }
             case .starting:
-                SignInView(notice: nil, isStarting: true) {}
+                // "New here?" stays, disabled, so the screen does not change shape while Ring is being prepared.
+                SignInView(notice: nil, isStarting: true, join: FeatureFlags.onboarding ? {} : nil) {}
             case .waitingForRing(_, let awaiting):
                 WaitingForRingView(isFinishing: awaiting) {
                     model.cancelSignIn()
@@ -53,7 +64,10 @@ struct RootView: View {
         }
         .animation(.default, value: stateKey)
         .onChange(of: stateKey) { _, key in
-            if key == "signedOut" { carryOver = nil }
+            if key == "signedOut" {
+                joining = false
+                carryOver = nil
+            }
         }
         .background(Color.baseBackground.ignoresSafeArea())
         .preferredColorScheme(.dark)
