@@ -38,4 +38,12 @@ enum FeatureFlags {
     #else
     static let onboarding = false
     #endif
+    /// Video, audio and other files on posts, replies and reposts, next to photos (architecture.md, Binary uploads).
+    /// `false` keeps the photo picker to photos and the Add image button a plain photo button (no Choose File), and the
+    /// composer refuses anything but images. On in Debug, off in Release until tested on a device.
+    #if DEBUG
+    static let postFileAttachments = true
+    #else
+    static let postFileAttachments = false
+    #endif
 }

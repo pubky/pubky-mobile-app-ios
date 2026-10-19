@@ -17,6 +17,7 @@ struct FeatureFlagsTests {
     @Test func untestedFeaturesAreOnInDebugBuilds() {
         #expect(FeatureFlags.profileStatus)
         #expect(FeatureFlags.accountDeletion)
+        #expect(FeatureFlags.postFileAttachments)
     }
 
     /// Release compiles `onboarding` off, a branch the tests cannot see as they run in Debug only: the Release build is
