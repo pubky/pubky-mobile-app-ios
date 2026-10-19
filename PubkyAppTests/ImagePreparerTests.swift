@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 @testable import PubkyApp
 
 /// Images drawn and encoded here with CoreGraphics and ImageIO: no binary fixtures.
-private enum TestImages {
+enum TestImages {
     static let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
 
     /// White with a red top-left quarter (so orientation can be checked), in `space`.

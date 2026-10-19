@@ -30,8 +30,10 @@ enum ComposeFailure: Error, Equatable, Sendable {
     static let gifSizeLimitMessage = "This GIF exceeds the 5MB upload limit and cannot be compressed. Please use a smaller GIF."
     static let rasterSizeLimitMessage = "Image could not be compressed below 5MB. Please use a smaller or lower-resolution image."
     /// Web `formatAttachmentRejection` for one unsupported file (`usePostInput.ts`), listing the types the composer
-    /// uploads (images; HEIC arrives as JPEG), where the web lists every specs type.
-    static let unsupportedTypeMessage = "Unsupported file type. Supported: gif, jpeg, png, webp."
+    /// uploads (`AttachmentTypes`; HEIC arrives as JPEG), where the web lists every specs type.
+    static func unsupportedTypeMessage(acceptsFiles: Bool = FeatureFlags.postFileAttachments) -> String {
+        "Unsupported file type. Supported: \(AttachmentTypes.supportedList(acceptsFiles: acceptsFiles))."
+    }
 
     /// Static copy, never the SDK's or the server's own text.
     func message(isReply: Bool, isRepost: Bool = false) -> String {
@@ -42,7 +44,7 @@ enum ComposeFailure: Error, Equatable, Sendable {
             case .tooLarge: return Self.rawSizeLimitMessage
             case .gifTooLarge: return Self.gifSizeLimitMessage
             case .cannotCompress: return Self.rasterSizeLimitMessage
-            case .unsupportedType: return Self.unsupportedTypeMessage
+            case .unsupportedType: return Self.unsupportedTypeMessage()
             case .unreadable: break
             }
         }

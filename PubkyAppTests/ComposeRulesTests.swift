@@ -280,7 +280,12 @@ struct ComposeFailureTests {
         #expect(ComposeFailure.media(.preparation(.tooLarge)).message(isReply: false) == "Image is too large. Maximum size is 20MB.")
         #expect(ComposeFailure.media(.preparation(.gifTooLarge)).message(isReply: false) == "This GIF exceeds the 5MB upload limit and cannot be compressed. Please use a smaller GIF.")
         #expect(ComposeFailure.media(.preparation(.cannotCompress)).message(isReply: false) == "Image could not be compressed below 5MB. Please use a smaller or lower-resolution image.")
-        #expect(ComposeFailure.media(.preparation(.unsupportedType)).message(isReply: false) == "Unsupported file type. Supported: gif, jpeg, png, webp.")
+        #expect(ComposeFailure.media(.preparation(.unsupportedType)).message(isReply: false) == ComposeFailure.unsupportedTypeMessage(acceptsFiles: FeatureFlags.postFileAttachments))
+    }
+
+    @Test func theUnsupportedLineListsWhatTheComposerTakes() {
+        #expect(ComposeFailure.unsupportedTypeMessage(acceptsFiles: false) == "Unsupported file type. Supported: gif, jpeg, png, webp.")
+        #expect(ComposeFailure.unsupportedTypeMessage(acceptsFiles: true) == "Unsupported file type. Supported: javascript, json, pdf, zip, mpeg, wav, gif, jpeg, png, webp, css, html, plain, xml, mp4, mpeg.")
     }
 
     @Test func everythingElseIsTheGenericMessage() {

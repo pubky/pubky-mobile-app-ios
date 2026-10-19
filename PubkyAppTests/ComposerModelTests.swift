@@ -57,7 +57,7 @@ private struct Rig {
     let mentions: MentionSearchModel
     let model: ComposerModel
 
-    init(context: ComposeContext = .post, signedIn: Bool = true, author: NexusUserDetails? = nil, loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil, localProfile: LocalProfileModel? = nil) {
+    init(context: ComposeContext = .post, signedIn: Bool = true, author: NexusUserDetails? = nil, loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil, localProfile: LocalProfileModel? = nil, acceptsFiles: Bool = true) {
         let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
         let store = signedIn ? InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.wellFormedSessionSecret)) : InMemorySessionStore()
         let social = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
@@ -72,7 +72,8 @@ private struct Rig {
         localPosts = LocalPostsModel(viewer: viewer, repository: repository)
         tagWrites = TagModel(service: social, repository: repository)
         mentions = MentionSearchModel(repository: repository, viewer: viewer, debounce: .zero)
-        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: activity, localPosts: localPosts, mentions: mentions, localProfile: localProfile, tagWrites: tagWrites, author: author, loadAuthor: loadAuthor)
+        let intake = AttachmentIntake(remuxer: VideoRemuxer(outputDirectory: files.directory.appending(path: "remux", directoryHint: .isDirectory)), acceptsFiles: acceptsFiles)
+        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: activity, localPosts: localPosts, mentions: mentions, localProfile: localProfile, tagWrites: tagWrites, author: author, loadAuthor: loadAuthor, intake: intake)
     }
 
     /// Adds one picked JPEG and waits until it is loaded.
@@ -860,13 +861,13 @@ struct ComposerAttachmentTests {
         let tiff = try files.image(.tiff)
         rig.model.addAttachments([loaded(tiff)])
         #expect(await eventually { rig.model.attachmentMessage != nil })
-        #expect(rig.model.attachmentMessage == "Unsupported file type. Supported: gif, jpeg, png, webp.")
+        #expect(rig.model.attachmentMessage == ComposeFailure.unsupportedTypeMessage(acceptsFiles: true))
         #expect(rig.model.attachments.isEmpty)
         #expect(!PickedFiles.exists(tiff), "deleted")
 
         rig.model.addAttachments([loaded(try files.image(.tiff)), loaded(try files.image(.bmp)), loaded(try files.jpeg())])
         #expect(await eventually { !rig.model.isLoadingAttachments })
-        #expect(rig.model.attachmentMessage == "2 files have an unsupported type. Supported: gif, jpeg, png, webp.")
+        #expect(rig.model.attachmentMessage == "2 files have an unsupported type. Supported: \(AttachmentTypes.supportedList(acceptsFiles: true)).")
         #expect(rig.model.attachments.count == 1, "the JPEG is added")
     }
 
@@ -1188,5 +1189,275 @@ struct ComposerCopyTests {
         #expect(Set([ComposeContext.post, .reply(to: parent), .reply(to: other)]).count == 2)
         #expect(ComposeContext.repost(of: parent).id == "repost:\(parent.id)")
         #expect(ComposeContext.repost(of: parent) != ComposeContext.reply(to: parent), "a repost is not a reply")
+    }
+}
+
+// MARK: - Videos, audio and files
+
+/// A pick that hands over `url` at once.
+private func pick(_ url: URL, named name: String, from origin: PickedFile.Origin, expected: AttachmentKind?) -> AttachmentPick {
+    AttachmentPick(expected: expected) { PickedFile(url: url, name: name, origin: origin) }
+}
+
+private func jsonObject(_ text: String) throws -> [String: Any] {
+    try #require(JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+}
+
+private extension Rig {
+    /// Where `document` copies the files chosen in Files.
+    var scratch: MediaScratch { MediaScratch(directory: files.directory.appending(path: "scratch", directoryHint: .isDirectory)) }
+
+    /// `url`'s file moved to `name` in a new directory of the test's, so that `document` picks it under that name.
+    func named(_ name: String, from url: URL) throws -> URL {
+        let directory = files.directory.appending(path: "named-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let target = directory.appending(path: name, directoryHint: .notDirectory)
+        try FileManager.default.moveItem(at: url, to: target)
+        return target
+    }
+
+    /// A file chosen in Files, as the composer's importer hands it over.
+    func document(_ url: URL, acceptsFiles: Bool = true) -> AttachmentPick {
+        AttachmentPick.document(url, acceptsFiles: acceptsFiles, scratch: scratch)
+    }
+
+    /// A PDF named `name`, ready for `document`.
+    func pdf(named name: String) throws -> URL {
+        try named(name, from: MediaFixtures.pdf(in: files.directory))
+    }
+
+    var scratchFiles: [String] {
+        (try? FileManager.default.contentsOfDirectory(atPath: scratch.directory.path(percentEncoded: false))) ?? []
+    }
+
+    /// Nine photos in the draft, loaded.
+    func fillWithNinePhotos() async throws {
+        model.addAttachments(try (0..<9).map { _ in loaded(try files.jpeg()) })
+        #expect(await eventually { !model.isLoadingAttachments })
+        #expect(model.attachments.count == 9)
+    }
+}
+
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct ComposerFileAttachmentTests {
+    @Test func aVideoAnAudioAndAFileKeepTheirOrderAndNames() async throws {
+        let rig = Rig()
+        let movie = try await MediaFixtures.quickTimeMovie(in: rig.files.directory)
+        let wav = try MediaFixtures.wav(in: rig.files.directory)
+        let pdf = try MediaFixtures.pdf(in: rig.files.directory)
+
+        rig.model.addPicks([
+            pick(movie, named: "Sample video.mov", from: .photos, expected: .video),
+            pick(wav, named: "Sample audio.wav", from: .files, expected: nil),
+            pick(pdf, named: "Sample document.pdf", from: .files, expected: nil),
+        ])
+        let loading: [AttachmentKind?] = [.video, nil, nil]
+        #expect(rig.model.attachments.map(\.kind) == loading, "while they load: the video is known, the files are not")
+        // The movie is converted by AVFoundation, which can take a while on a busy simulator.
+        #expect(await eventually(timeout: .seconds(30)) { !rig.model.isLoadingAttachments })
+
+        let kinds: [AttachmentKind?] = [.video, .audio, .file]
+        #expect(rig.model.attachments.map(\.kind) == kinds)
+        #expect(rig.model.attachments.map(\.name) == ["Sample video.mp4", "Sample audio.wav", "Sample document.pdf"])
+        #expect(rig.model.attachmentMessage == nil)
+        #expect(rig.model.canPublish, "files alone are a post")
+    }
+
+    @Test func fileRejectionsAreTheWebsLines() async throws {
+        let rig = Rig()
+        let limit = AttachmentTypes.maxFileBytes
+        let first = try rig.named("One.pdf", from: MediaFixtures.sparse(in: rig.files.directory, pathExtension: "pdf", bytes: limit + 1))
+        let second = try rig.named("Two.pdf", from: MediaFixtures.sparse(in: rig.files.directory, pathExtension: "pdf", bytes: limit + 1))
+        let notes = try rig.named("notes.md", from: MediaFixtures.sparse(in: rig.files.directory, pathExtension: "md", bytes: 10))
+
+        rig.model.addPicks([rig.document(first), rig.document(second), rig.document(notes)])
+
+        let supported = "javascript, json, pdf, zip, mpeg, wav, gif, jpeg, png, webp, css, html, plain, xml, mp4, mpeg"
+        #expect(rig.model.attachmentMessage == "2 files exceed the 100MB limit.\nUnsupported file type. Supported: \(supported).")
+        #expect(rig.model.attachments.isEmpty, "a file the web refuses at once never gets a slot")
+        #expect(rig.scratchFiles.isEmpty, "and is never copied")
+    }
+
+    @Test func aFileThatCannotLoadIsItsOwnLine() async throws {
+        let rig = Rig()
+        rig.model.addPicks([AttachmentPick(expected: nil) { nil }])
+        #expect(await eventually { rig.model.attachmentMessage != nil })
+        #expect(rig.model.attachmentMessage == "A file could not be loaded.")
+
+        rig.model.addPicks([AttachmentPick(expected: nil) { nil }, AttachmentPick(expected: .video) { nil }])
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+        #expect(rig.model.attachmentMessage == "2 files could not be loaded.")
+        #expect(rig.model.attachments.isEmpty)
+    }
+
+    @Test func withFilesOffAPDFIsUnsupported() async throws {
+        let rig = Rig(acceptsFiles: false)
+        let pdf = try rig.pdf(named: "Report.pdf")
+
+        rig.model.addPicks([rig.document(pdf, acceptsFiles: false)])
+
+        #expect(rig.model.attachmentMessage == "Unsupported file type. Supported: gif, jpeg, png, webp.")
+        #expect(rig.model.attachments.isEmpty)
+    }
+
+    @Test func aPDFPostWritesItsRecordUnderItsNameAndIsAFilePost() async throws {
+        let rig = Rig()
+        let original = try rig.pdf(named: "Report.pdf")
+        let bytes = try Data(contentsOf: original)
+        rig.model.addPicks([rig.document(original)])
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+
+        await rig.model.publish()
+
+        #expect(rig.model.phase == .published)
+        let record = try jsonObject(try #require(rig.fileRecordCalls.first).content)
+        #expect(record["name"] as? String == "Report.pdf")
+        #expect(record["content_type"] as? String == "application/pdf")
+        #expect((record["size"] as? NSNumber)?.intValue == bytes.count)
+        let post = try jsonObject(try #require(rig.postCalls.first).content)
+        #expect(post["kind"] as? String == "file")
+        let put = try #require(rig.transport.putCalls.first)
+        #expect(put.upload.contentType == "application/pdf")
+        #expect(try Data(contentsOf: put.upload.fileURL) == bytes, "uploaded byte for byte: a genuine PDF is never sniffed into an image")
+        let published = try #require(rig.model.published)
+        #expect(published.post.attachments.first?.contentType == "application/pdf")
+        #expect(published.post.attachments.first?.name == "Report.pdf")
+    }
+
+    @Test func aJPEGNamedPDFIsUploadedAsASanitizedImage() async throws {
+        let rig = Rig()
+        let properties: [CFString: Any] = [
+            kCGImagePropertyGPSDictionary: [
+                kCGImagePropertyGPSLatitude: 51.5007, kCGImagePropertyGPSLatitudeRef: "N",
+                kCGImagePropertyGPSLongitude: 0.1246, kCGImagePropertyGPSLongitudeRef: "W",
+            ] as [CFString: Any],
+            kCGImagePropertyTIFFDictionary: [kCGImagePropertyTIFFMake: "SENTINELMAKE"] as [CFString: Any],
+        ]
+        let jpeg = try #require(TestImages.encode([TestImages.marked(width: 64, height: 48)], type: .jpeg, properties: properties))
+        #expect(jpeg.range(of: Data("SENTINELMAKE".utf8)) != nil, "the picked file carries the metadata")
+        try FileManager.default.createDirectory(at: rig.files.directory, withIntermediateDirectories: true)
+        let source = rig.files.directory.appending(path: "photo-\(UUID().uuidString)", directoryHint: .notDirectory)
+        try jpeg.write(to: source)
+        let original = try rig.named("Report.pdf", from: source)
+        rig.model.addPicks([rig.document(original)])
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+        #expect(rig.model.attachments.first?.kind == .image, "by its bytes, whatever its name")
+
+        await rig.model.publish()
+
+        #expect(rig.model.phase == .published)
+        let put = try #require(rig.transport.putCalls.first)
+        #expect(put.upload.contentType == "image/jpeg")
+        let uploaded = try Data(contentsOf: put.upload.fileURL)
+        #expect(uploaded.range(of: Data("SENTINELMAKE".utf8)) == nil, "the metadata is gone")
+        #expect(TestImages.properties(of: put.upload.fileURL)[kCGImagePropertyGPSDictionary] == nil)
+        let record = try jsonObject(try #require(rig.fileRecordCalls.first).content)
+        #expect(record["name"] as? String != "Report.pdf", "a random name, as for a photo")
+        #expect(record["content_type"] as? String == "image/jpeg")
+        let post = try jsonObject(try #require(rig.postCalls.first).content)
+        #expect(post["kind"] as? String == "image")
+    }
+
+    @Test func anSVGUnderAnotherNameNeverReachesTheDraft() async throws {
+        let rig = Rig()
+        try FileManager.default.createDirectory(at: rig.files.directory, withIntermediateDirectories: true)
+        let source = rig.files.directory.appending(path: "drawing-\(UUID().uuidString)", directoryHint: .notDirectory)
+        try Data(#"<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>"#.utf8).write(to: source)
+        let original = try rig.named("drawing.xml", from: source)
+
+        rig.model.addPicks([rig.document(original)])
+        #expect(await eventually { rig.model.attachmentMessage != nil })
+
+        #expect(rig.model.attachmentMessage == ComposeFailure.unsupportedTypeMessage(acceptsFiles: true))
+        #expect(rig.model.attachments.isEmpty, "publish uploads only the draft's attachments, so it is never uploaded")
+        #expect(rig.scratchFiles.isEmpty, "the copy is deleted")
+    }
+
+    @Test func aRefusedFileTakesNoSlot() async throws {
+        let rig = Rig()
+        try await rig.fillWithNinePhotos()
+        let tooBig = try rig.named("Big.pdf", from: MediaFixtures.sparse(in: rig.files.directory, pathExtension: "pdf", bytes: AttachmentTypes.maxFileBytes + 1))
+        let small = try rig.pdf(named: "a.pdf")
+
+        rig.model.addPicks([rig.document(tooBig), rig.document(small)])
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+
+        #expect(rig.model.attachments.count == 10, "the refused file took no slot")
+        #expect(rig.model.attachments.last?.name == "a.pdf")
+        #expect(rig.model.attachmentMessage == "File exceeds the 100MB limit.")
+        #expect(rig.scratchFiles.count == 1, "no copy of the oversized one")
+
+        let other = Rig()
+        try await other.fillWithNinePhotos()
+        let notes = try other.named("notes.md", from: MediaFixtures.sparse(in: other.files.directory, pathExtension: "md", bytes: 10))
+        let picks = [other.document(notes), other.document(try other.pdf(named: "a.pdf")), other.document(try other.pdf(named: "b.pdf"))]
+
+        other.model.addPicks(picks)
+        #expect(await eventually { !other.model.isLoadingAttachments })
+
+        #expect(other.model.attachments.count == 10 && other.model.attachments.last?.name == "a.pdf")
+        let lines = try #require(other.model.attachmentMessage).split(separator: "\n").map(String.init)
+        #expect(lines == [ComposeFailure.unsupportedTypeMessage(acceptsFiles: true), "Maximum 10 files allowed. Some files were not added."], "\(lines)")
+
+        // Once the draft is full the rest of the pick is not examined: a later bad file is not reported.
+        let third = Rig()
+        try await third.fillWithNinePhotos()
+        let more = [third.document(try third.pdf(named: "a.pdf")), third.document(try third.named("notes.md", from: MediaFixtures.sparse(in: third.files.directory, pathExtension: "md", bytes: 10)))]
+        third.model.addPicks(more)
+        #expect(await eventually { !third.model.isLoadingAttachments })
+        #expect(third.model.attachments.count == 10)
+        #expect(third.model.attachmentMessage == "Maximum 10 files allowed. Some files were not added.", "as on the web, where the loop stops at the full draft")
+    }
+
+    @Test func aFileRefusedWhenPickedKeepsThePostOfAnUnknownOutcome() async throws {
+        let rig = Rig()
+        rig.type("Look")
+        try await rig.attachPhoto()
+        rig.sdk.setWriteFailure(ffiError("503 Service Unavailable"), forURLsContaining: "/posts/")
+        await rig.model.publish()
+        let id = try #require(rig.model.preparedPostID, "an unknown outcome keeps the post")
+        rig.sdk.setWriteFailure(nil)
+
+        let notes = try rig.named("notes.md", from: MediaFixtures.sparse(in: rig.files.directory, pathExtension: "md", bytes: 10))
+        rig.model.addPicks([rig.document(notes)])
+        #expect(rig.model.attachments.count == 1, "nothing was added")
+        #expect(rig.model.preparedPostID == id, "so the kept post still matches the draft")
+        #expect(rig.model.inlineMessage == ComposeFailure.unsupportedTypeMessage(acceptsFiles: true), "the refusal shows, not the failure")
+
+        await rig.model.publish()
+        #expect(rig.model.phase == .published)
+        #expect(rig.postCalls.count == 2 && rig.postCalls[0].url == rig.postCalls[1].url, "the same post again, not a duplicate")
+        #expect(rig.transport.putCalls.count == 1 && rig.fileRecordCalls.count == 1, "nothing uploaded again")
+    }
+
+    @Test func aVideoMakesItAVideoPost() async throws {
+        let rig = Rig()
+        let movie = try await MediaFixtures.quickTimeMovie(in: rig.files.directory)
+        rig.model.addPicks([pick(movie, named: "Clip.mov", from: .photos, expected: .video)])
+        // The movie is converted by AVFoundation, which can take a while on a busy simulator.
+        #expect(await eventually(timeout: .seconds(30)) { !rig.model.isLoadingAttachments })
+        try await rig.attachPhoto()
+
+        await rig.model.publish()
+
+        #expect(rig.model.phase == .published)
+        let post = try jsonObject(try #require(rig.postCalls.first).content)
+        #expect(post["kind"] as? String == "video")
+        #expect(Set(rig.transport.putCalls.map(\.upload.contentType)) == ["video/mp4", "image/jpeg"])
+    }
+
+    @Test func removingAFileDeletesOnlyTheScratchCopy() async throws {
+        let rig = Rig()
+        let original = try rig.pdf(named: "Report.pdf")
+        rig.model.addPicks([rig.document(original)])
+        #expect(await eventually { !rig.model.isLoadingAttachments })
+        let copy = try #require(rig.model.attachments.first?.fileURL)
+        #expect(copy != original && rig.scratch.contains(copy) && PickedFiles.exists(copy))
+
+        rig.model.removeAttachment(try #require(rig.model.attachments.first).id)
+
+        #expect(!PickedFiles.exists(copy), "the draft's copy is deleted")
+        #expect(PickedFiles.exists(original), "the user's file is not")
     }
 }

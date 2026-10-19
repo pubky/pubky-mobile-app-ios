@@ -5,7 +5,7 @@ import os
 enum MediaAttachment: Equatable, Sendable {
     /// A picked file, not processed yet: it goes through `ImagePreparer`, and the result is reported back.
     case original(URL)
-    /// The sanitized file from an earlier attempt: uploaded as it is, never re-encoded.
+    /// Uploaded as it is, never re-encoded: an image sanitized by an earlier attempt, or a video, audio or other file.
     case prepared(PreparedImage)
 }
 
