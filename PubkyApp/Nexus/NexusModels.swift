@@ -47,9 +47,12 @@ struct NexusPostCounts: Codable, Equatable, Sendable {
     let uniqueTags: Int
     let replies: Int
     let reposts: Int
+    /// How many collections hold the post (pubky-nexus#1067); nil from a Nexus that does not report it, and in older
+    /// cached rows.
+    var collections: Int? = nil
 
     enum CodingKeys: String, CodingKey {
-        case tags, replies, reposts
+        case tags, replies, reposts, collections
         case uniqueTags = "unique_tags"
     }
 }

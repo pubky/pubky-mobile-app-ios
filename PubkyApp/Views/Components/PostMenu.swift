@@ -30,9 +30,10 @@ struct PostMenuActions: Equatable {
         text = isEnvelope || !hasText || isDeleted ? nil : details.content
         canDelete = !isDeleted && details.kind != "collection" && viewer != nil && viewer == details.author
         let isOwn = viewer != nil && viewer == details.author
-        let kindIsKnown = PostKind(rawValue: details.kind) != nil
+        // A kind the composer writes: `PostKind` knows a collection too, which has its own editor on the web.
+        let composerWritesKind = PostKind(rawValue: details.kind).map { $0 != .collection } ?? false
         let embedIsLoaded = post.post.relationships.reposted == nil || post.original != nil
-        canEdit = editingEnabled && !isDeleted && isOwn && kindIsKnown && details.lock == nil && embedIsLoaded
+        canEdit = editingEnabled && !isDeleted && isOwn && composerWritesKind && details.lock == nil && embedIsLoaded
         canReport = !isDeleted && viewer != nil && viewer != details.author
     }
 }

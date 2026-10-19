@@ -13,6 +13,8 @@ enum PostKind: String, Equatable, Sendable {
     case image
     /// Attachments, none of them an image or a video, and no link in the text.
     case file
+    /// A collection: its content is the JSON envelope of `CollectionRules`, never inferred from text.
+    case collection
 }
 
 /// The rules of writing a post, ported from the web app (`post.kind.ts`, `videoUrl.ts`, `hashtags.ts`,

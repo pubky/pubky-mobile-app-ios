@@ -108,6 +108,14 @@ final class LocalPostsModel {
         return timelinePost
     }
 
+    /// Keeps the file the viewer uploaded outside a post (a new collection's cover) for `lifetime`, as the photos of a post:
+    /// cards draw it instead of the CDN's copy, which can lag behind. The file is deleted when that time is up.
+    func keepLocalFile(_ attachment: UploadedAttachment) {
+        let recordedAt = now()
+        dropExpiredFiles(at: recordedAt)
+        localFiles[attachment.fileURI] = LocalFile(url: attachment.image.fileURL, recordedAt: recordedAt)
+    }
+
     /// Forgets the posts Nexus now returns (and the expired ones). Call when a model's loaded list changes.
     func reconcile(with loaded: [TimelinePost]) {
         let ids = Set(loaded.map(\.id))
