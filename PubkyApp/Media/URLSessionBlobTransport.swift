@@ -77,6 +77,8 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
         static let put = Limits(keep: 256, cap: 64 * 1024, checksDeclaredLength: true)
         static let info = Limits(keep: 16 * 1024, cap: 16 * 1024, checksDeclaredLength: true)
         static let head = Limits(keep: 0, cap: 0, checksDeclaredLength: false)
+        /// A listing page: 500 lines of about 100 bytes, with room to spare. A page cut at the cap fails.
+        static let list = Limits(keep: 1 << 20, cap: 1 << 20, checksDeclaredLength: true)
     }
 
     /// How the task ended, in Sendable pieces (header names lower-cased).
@@ -294,6 +296,28 @@ final class URLSessionBlobTransport: BlobTransport {
                 bodyPrefix: Self.prefix(of: outcome.body)
             )
         }
+    }
+
+    func listPage(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) async throws(BlobTransportError) -> [String] {
+        let request = try builder.list(owner: owner, cursor: cursor, limit: limit, at: storage)
+        guard !Task.isCancelled else { throw .cancelled }
+        let outcome = await run(UploadTaskDelegate(trust: trust, limits: .list)) { session.dataTask(with: request) }
+        // A listing cut at the cap would leave files out of a deletion.
+        if outcome.bodyTruncated { throw .transport(.dataLengthExceedsMaximum) }
+        let status = try Self.status(of: outcome)
+        switch status {
+        case 200: return Self.lines(of: outcome.body)
+        case 300...399: throw .redirect(status: status)
+        default: throw .http(status: status, contentType: outcome.headers["content-type"], bodyPrefix: Self.prefix(of: outcome.body))
+        }
+    }
+
+    /// pubky 0.10 `ListBuilder.send`'s parse: lossy UTF-8, one entry per line, trimmed, empty lines skipped.
+    static func lines(of body: Data) -> [String] {
+        String(decoding: body, as: UTF8.self)
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
     }
 
     /// At most 256 bytes of the body as text. A character cut in half becomes U+FFFD (3 bytes), so the text is trimmed

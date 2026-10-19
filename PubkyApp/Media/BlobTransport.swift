@@ -88,7 +88,8 @@ enum BlobTransportError: Error, Equatable, Sendable {
     case cancelled
 }
 
-/// Moves blob bytes to the owner's homeserver. Everything else (records, posts, deletes) stays on the FFI.
+/// Moves blob bytes to the owner's homeserver, and pages the app directory's listing, which the pinned FFI cannot page.
+/// Everything else (records, posts, deletes) stays on the FFI.
 protocol BlobTransport: Sendable {
     /// `GET /info`, no credentials. Never throws: a failure is in the response.
     func info(at endpoint: HomeserverEndpoint) async -> ProbeResponse
@@ -103,6 +104,11 @@ protocol BlobTransport: Sendable {
         at storage: ResolvedStorage,
         progress: UploadProgress?
     ) async throws(BlobTransportError) -> PutOutcome
+
+    /// Unauthenticated `GET` of one page of the owner's `/pub/pubky.app/` directory, deep and oldest path first, as pubky
+    /// 0.10's `ListBuilder` asks: the non-empty, trimmed lines of a 200 (`pubky://` URLs), in the homeserver's order.
+    /// Anything but a 200 throws (a missing directory is `.http(404, …)`).
+    func listPage(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) async throws(BlobTransportError) -> [String]
 }
 
 extension BlobTransport {

@@ -55,6 +55,7 @@ struct StorageRequestBuilder: Sendable {
 
     static let headTimeout: TimeInterval = 15
     static let infoTimeout: TimeInterval = 5
+    static let listTimeout: TimeInterval = 30
 
     /// Authenticated PUT of the blob bytes on `storage.route`. The transport attaches the body (the file's bytes, as
     /// `httpBody`), so `Content-Length` is the file size and the request is never chunked.
@@ -84,6 +85,40 @@ struct StorageRequestBuilder: Sendable {
         return request
     }
 
+    /// Unauthenticated GET of one page of the owner's app directory listing (deep, oldest first): never a cookie;
+    /// `pubky-host` on the legacy route only. `cursor` is the last URL of the previous page, form-encoded into the query.
+    func list(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) throws(BlobTransportError) -> URLRequest {
+        guard Z32PublicKey.isValid(owner) else { throw .invalidRequest(.ownerMismatch) }
+        guard policy.allows(storage.endpoint) else { throw .invalidRequest(.schemeNotAllowed) }
+        var query = "limit=\(limit)"
+        if let cursor {
+            guard cursor.hasPrefix("pubky://\(owner)/pub/pubky.app/"),
+                  let encoded = cursor.addingPercentEncoding(withAllowedCharacters: Self.formUnreserved)
+            else { throw .invalidRequest(.pathMismatch) }
+            query += "&cursor=\(encoded)"
+        }
+        let path = Self.appDirectoryPath(owner: owner, route: storage.route)
+        guard let base = storage.endpoint.url(path: path), var components = URLComponents(url: base, resolvingAgainstBaseURL: false) else {
+            throw .invalidRequest(.hostMismatch)
+        }
+        components.percentEncodedQuery = query
+        guard let url = components.url, Self.matches(url, storage.endpoint) else { throw .invalidRequest(.hostMismatch) }
+        guard url.path(percentEncoded: true) == path else { throw .invalidRequest(.pathMismatch) }
+        var request = Self.baseRequest(url: url, method: "GET")
+        request.setValue("text/plain", forHTTPHeaderField: "Accept")
+        request.timeoutInterval = Self.listTimeout
+        if storage.route == .legacy { request.setValue(owner, forHTTPHeaderField: "pubky-host") }
+        return request
+    }
+
+    /// The owner's app directory on `route`: `/storage/<owner>/pub/pubky.app/` or `/pub/pubky.app/`.
+    static func appDirectoryPath(owner: String, route: StorageRoute) -> String {
+        switch route {
+        case .pathAddressed: return "/storage/\(owner)/pub/pubky.app/"
+        case .legacy: return "/pub/pubky.app/"
+        }
+    }
+
     /// The path of `upload` on `route`: `/storage/<owner>/pub/pubky.app/blobs/<id>` or `/pub/pubky.app/blobs/<id>`.
     static func blobPath(owner: String, blobID: String, route: StorageRoute) -> String {
         switch route {
@@ -98,6 +133,10 @@ struct StorageRequestBuilder: Sendable {
     }
 
     private static let crockford = Set("0123456789ABCDEFGHJKMNPQRSTVWXYZ".utf8)
+
+    /// What a form-encoded query value leaves as it is: ASCII letters, digits and `-._~`. Not `.alphanumerics`, which
+    /// admits letters outside ASCII.
+    private static let formUnreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
 
     private func blobRequest(method: String, upload: BlobUpload, storage: ResolvedStorage) throws(BlobTransportError) -> URLRequest {
         guard Z32PublicKey.isValid(upload.owner) else { throw .invalidRequest(.ownerMismatch) }
