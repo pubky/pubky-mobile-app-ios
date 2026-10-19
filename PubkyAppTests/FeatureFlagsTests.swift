@@ -13,4 +13,8 @@ struct FeatureFlagsTests {
     @Test func deletingAPostsFilesIsOnInDebugBuilds() {
         #expect(FeatureFlags.deletePostFiles)
     }
+
+    @Test func untestedFeaturesAreOnInDebugBuilds() {
+        #expect(FeatureFlags.profileStatus)
+    }
 }
