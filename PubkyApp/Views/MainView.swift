@@ -103,7 +103,7 @@ struct MainView: View {
         _hot = State(initialValue: HotModel(repository: nexus, viewer: pubky))
         _search = State(initialValue: SearchModel(repository: nexus, viewer: pubky))
         _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
-        _feeds = State(initialValue: CustomFeedsModel(repository: feeds, pubky: pubky))
+        _feeds = State(initialValue: CustomFeedsModel(repository: feeds, pubky: pubky, writes: FeedWriteService(service: writes)))
         _collections = State(initialValue: CollectionsModel(repository: nexus, viewer: pubky))
         _follows = State(initialValue: carryOver?.follows ?? FollowModel(service: writes, repository: nexus))
         let tagWrites = TagModel(service: writes, repository: nexus)

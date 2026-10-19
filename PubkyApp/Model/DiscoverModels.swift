@@ -506,7 +506,7 @@ final class NotificationsModel {
 
 // MARK: - Custom feeds
 
-/// The signed-in user's saved feeds for the home tabs.
+/// The signed-in user's saved feeds for the home tabs, and the writes that change them (create, edit, delete).
 @MainActor
 @Observable
 final class CustomFeedsModel {
@@ -515,10 +515,15 @@ final class CustomFeedsModel {
 
     private let repository: CustomFeedsRepository
     private let pubky: String
+    private let writes: FeedWriteService?
+    /// Counts the writes that changed `feeds`. A listing that began before the latest one may predate it, so `fetch`
+    /// drops its result instead of undoing the write.
+    @ObservationIgnored private var writeGeneration = 0
 
-    init(repository: CustomFeedsRepository, pubky: String) {
+    init(repository: CustomFeedsRepository, pubky: String, writes: FeedWriteService? = nil) {
         self.repository = repository
         self.pubky = pubky
+        self.writes = writes
     }
 
     func onAppear() async {
@@ -539,9 +544,76 @@ final class CustomFeedsModel {
 
     func refresh() async { await fetch() }
 
+    // MARK: Writing
+
+    /// Writes a new feed and, once the homeserver has it, adds its tab. Not optimistic: the form that asks is modal
+    /// and shows progress, as the web's dialog covers the tab strip until it closes. A refused write changes nothing.
+    func create(_ draft: CustomFeedDraft) async -> Result<CustomFeed, FeedWriteError> {
+        guard let writes else { return .failure(.write(.notSignedIn)) }
+        do throws(FeedWriteError) {
+            let feed = try await writes.create(draft)
+            await record(feed, replacing: nil)
+            return .success(feed)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Writes `feed` again as `draft`. The tab keeps its place when the file does (a new name or icon); a changed
+    /// config is a new file, so the old tab goes and the new one is added.
+    func update(_ feed: CustomFeed, to draft: CustomFeedDraft) async -> Result<CustomFeed, FeedWriteError> {
+        guard let writes else { return .failure(.write(.notSignedIn)) }
+        do throws(FeedWriteError) {
+            let updated = try await writes.update(feed, to: draft)
+            await record(updated, replacing: feed.id)
+            return .success(updated)
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Deletes the feed's file and, once the homeserver has done it, its tab.
+    func delete(_ feed: CustomFeed) async -> Result<Void, FeedWriteError> {
+        guard let writes else { return .failure(.write(.notSignedIn)) }
+        do throws(FeedWriteError) {
+            try await writes.delete(feed)
+            feeds.removeAll { $0.id == feed.id }
+            writeGeneration += 1
+            await repository.cache.write(feeds, key: CustomFeedsRepository.Key.feeds(pubky))
+            return .success(())
+        } catch {
+            return .failure(error)
+        }
+    }
+
+    /// Upserts by the written id (web `LocalFeedService.createOrUpdate`, "a plain upsert"): the same config created twice
+    /// is one file, and an edit can land on another feed's id. An edit that moved the file first drops the tab of the old
+    /// one. The row is the feed as written. The list goes to the cache too, as the web keeps its feeds table.
+    private func record(_ feed: CustomFeed, replacing oldID: String?) async {
+        if let oldID, oldID != feed.id { feeds.removeAll { $0.id == oldID } }
+        if let index = feeds.firstIndex(where: { $0.id == feed.id }) {
+            feeds[index] = feed
+        } else {
+            feeds.append(feed)
+        }
+        writeGeneration += 1
+        await repository.cache.write(feeds, key: CustomFeedsRepository.Key.feeds(pubky))
+    }
+
+    // MARK: Reading
+
     private func fetch() async {
+        let generation = writeGeneration
         do {
-            feeds = try await repository.fetch(pubky)
+            let listed = try await repository.fetch(pubky)
+            guard generation == writeGeneration else {
+                // A write landed while the listing ran, and the listing may predate it: keep the list as the write left
+                // it. The repository cached that listing, the 404 of a missing directory included, so the list goes back.
+                phase = .loaded
+                await repository.cache.write(feeds, key: CustomFeedsRepository.Key.feeds(pubky))
+                return
+            }
+            feeds = listed
             phase = .loaded
         } catch {
             // The home screen's task is cancelled whenever it leaves the screen, and on sign-out. That is not a

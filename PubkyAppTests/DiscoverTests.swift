@@ -27,6 +27,23 @@ struct CustomFeedTests {
         #expect(CustomFeed.parse(id: "x", json: "nope") == nil)
     }
 
+    @Test func parseKeepsTheStoredConfig() throws {
+        let json = #"{"name":"Odd","icon":"pickaxe","created_at":5,"feed":{"tags":["a","b"],"domain_tags":["x"],"reach":"followers","layout":"cards","sort":"popularity","content":"image"}}"#
+        let feed = try #require(CustomFeed.parse(id: "FEED1", json: json))
+        #expect(feed.config == CustomFeedConfig(tags: ["a", "b"], domainTags: ["x"], reach: "followers", layout: "cards", sort: "popularity", content: "image"), "every field as stored, the raw reach included")
+        #expect(feed.filter.reach == .following, "the tab lists `followers` as Following")
+        #expect(feed.filter.kind == .images)
+
+        let bare = try #require(CustomFeed.parse(id: "FEED2", json: #"{"name":"Bare","feed":{}}"#))
+        #expect(bare.config == CustomFeedConfig(tags: nil, domainTags: nil, reach: "", layout: "", sort: "", content: nil), "what the file lacks stays missing")
+        #expect(bare.filter == FeedFilter(reach: .all, sort: .recent, kind: .all))
+
+        let cached = try JSONDecoder().decode(CustomFeed.self, from: JSONEncoder().encode(feed))
+        #expect(cached == feed, "the cache keeps the config")
+        let old = #"{"id":"x","name":"Old","icon":null,"createdAt":1,"filter":{"reach":"all","sort":"recent","kind":"all","tags":[],"authorReplies":false,"bookmarks":false}}"#
+        #expect((try? JSONDecoder().decode(CustomFeed.self, from: Data(old.utf8))) == nil, "an entry cached before the config was kept reads as a miss")
+    }
+
     @Test func repositoryListsReadsSortsAndCaches() async throws {
         let sdk = FakePubkySDKClient()
         sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)

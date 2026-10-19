@@ -246,6 +246,10 @@ enum DebugFixture: String, CaseIterable {
             if let liveViewer { UserDefaults.standard.set(true, forKey: AccountDefaults.profileExistsKey(liveViewer)) }
         }
         sdk.storeWrites(toURLsContaining: "/profile.json")
+        // Saved feeds and posts the viewer writes (a collection is a post) are on the fake homeserver afterwards: listed
+        // in `feeds/`, read back by the edit that follows.
+        sdk.storeWrites(toURLsContaining: "/feeds/")
+        sdk.storeWrites(toURLsContaining: "/pub/pubky.app/posts/")
         if let viewer = liveViewer, let index = arguments.firstIndex(of: Self.liveMutesArgument), arguments.indices.contains(index + 2), let delay = Double(arguments[index + 2]) {
             let directory = "pubky://\(viewer)/pub/pubky.app/mutes/"
             let files = arguments[index + 1].split(separator: ",").map { ("\(directory)\($0)", "{\"created_at\":0}") }
