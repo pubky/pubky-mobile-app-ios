@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What a post's "More" menu offers and the strings it copies (web `usePostMenuActions`). Pure, so the
-/// rules are tested without a view. The menu holds only what iOS can do today: copying, and deleting your
+/// rules are tested without a view. The menu holds only what iOS can do today: copying, and editing and deleting your
 /// own posts; Follow, Mute and Report items come with their flows.
 struct PostMenuActions: Equatable {
     /// `https://pubky.app/post/<author>/<id>`, the shape `InAppLinkResolver` parses.
@@ -13,24 +13,34 @@ struct PostMenuActions: Equatable {
     /// Only the viewer's own posts, never a collection (its cover file goes with it on the web, which iOS
     /// does not do yet) and never one that is already deleted.
     let canDelete: Bool
+    /// Edit post (web `usePostMenuActions`): only the viewer's own posts, of a kind the composer writes (a collection has
+    /// its own editor on the web, which iOS does not have), not one that is deleted, and not a lock post (it would lose its
+    /// lock link: iOS has no locks). A repost is edited only with its original loaded, as the web would drop the embed
+    /// without it. Behind `FeatureFlags.postEditing`.
+    let canEdit: Bool
 
-    init(post: TimelinePost, viewer: String?, isDeleted: Bool = false, webURL: URL) {
+    init(post: TimelinePost, viewer: String?, isDeleted: Bool = false, editingEnabled: Bool = FeatureFlags.postEditing, webURL: URL) {
         let details = post.details
         link = webURL.appendingPathComponent("post").appendingPathComponent(details.author).appendingPathComponent(details.id).absoluteString
         let isEnvelope = details.kind == "collection" || (details.kind == "long" && PostRenderCache.shared.article(details.content) != nil)
         let hasText = !details.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         text = isEnvelope || !hasText || isDeleted ? nil : details.content
         canDelete = !isDeleted && details.kind != "collection" && viewer != nil && viewer == details.author
+        let isOwn = viewer != nil && viewer == details.author
+        let kindIsKnown = PostKind(rawValue: details.kind) != nil
+        let embedIsLoaded = post.post.relationships.reposted == nil || post.original != nil
+        canEdit = editingEnabled && !isDeleted && isOwn && kindIsKnown && details.lock == nil && embedIsLoaded
     }
 }
 
 /// The card's "More" pill as a native `Menu`: the same 32pt secondary capsule as the other action pills
-/// (`PostActionPill`), opening copy link, copy text and, on the viewer's own posts, delete.
+/// (`PostActionPill`), opening copy link, copy text and, on the viewer's own posts, edit and delete.
 struct PostMenuButton: View {
     let post: TimelinePost
     let endpoints: NexusEndpoints
 
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
+    @Environment(\.compose) private var compose
     /// The pill shows a check for a moment after something was copied, like the profile's copy pill.
     @State private var didCopy = false
     @State private var copyFeedback = 0
@@ -54,6 +64,13 @@ struct PostMenuButton: View {
                     Label { Text("Copy text of post") } icon: { Image(.iconFileText) }
                 }
             }
+            if actions.canEdit {
+                Button {
+                    compose(.edit(post))
+                } label: {
+                    Label { Text("Edit post") } icon: { Image(.iconSquarePen) }
+                }
+            }
             if actions.canDelete {
                 Divider()
                 Button(role: .destructive) {
@@ -75,7 +92,7 @@ struct PostMenuButton: View {
         .menuOrder(.fixed)
         .buttonStyle(.plain)
         .accessibilityLabel("More")
-        .accessibilityHint(actions.canDelete ? "Copy link or text, or delete this post" : "Copy link or text")
+        .accessibilityHint(hint)
         .accessibilityIdentifier(AccessibilityID.postMenu)
         .confirmationDialog("Delete post?", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -100,6 +117,11 @@ struct PostMenuButton: View {
             try? await Task.sleep(for: .seconds(1.5))
             didCopy = false
         }
+    }
+
+    private var hint: String {
+        if actions.canEdit && actions.canDelete { return "Copy link or text, edit or delete this post" }
+        return actions.canDelete ? "Copy link or text, or delete this post" : "Copy link or text"
     }
 
     private func copy(_ string: String, announcement: String) {
