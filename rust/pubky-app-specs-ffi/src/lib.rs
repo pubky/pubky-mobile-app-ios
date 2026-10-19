@@ -9,6 +9,8 @@
 
 uniffi::setup_scaffolding!();
 
+mod composer;
+
 use base64::Engine as _;
 use pubky_app_specs::{
     blob_uri_builder, file_uri_builder, follow_uri_builder, mute_uri_builder, post_uri_builder,
