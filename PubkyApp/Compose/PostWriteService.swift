@@ -136,13 +136,13 @@ struct PostWriteService: Sendable {
 
     /// A content-only edit of the viewer's own post (web `PostController.commitEdit` without attachment changes): the
     /// same id, path and URL, with the stored kind, parent, attachments and lock, and the repost's embed with its
-    /// original's kind. Nothing is written, and no tag labels: an edit writes none. `.invalid` for another author's post,
-    /// a kind `PostKind` does not know (a collection), a repost whose original is not loaded (`original == nil`: the web
-    /// would drop the embed), no text when the post has no attachments, or text past `ComposeRules.postMaxLength` for a
-    /// kind other than `long`.
+    /// original's kind. Nothing is written, and no tag labels: an edit writes none. `.invalid` for another author's
+    /// post, a kind the composer does not write (a collection, or one `PostKind` does not know), a repost whose
+    /// original is not loaded (`original == nil`: the web would drop the embed), no text when the post has no
+    /// attachments, or text past `ComposeRules.postMaxLength` for a kind other than `long`.
     func prepareEdit(of original: TimelinePost, content: String) throws(SocialWriteError) -> PreparedPost {
         guard original.details.author == service.pubky else { throw .invalid("only the author can edit a post") }
-        guard let kind = PostKind(rawValue: original.details.kind) else { throw .invalid("unsupported post kind: \(original.details.kind)") }
+        guard let kind = PostKind(rawValue: original.details.kind), kind != .collection else { throw .invalid("unsupported post kind: \(original.details.kind)") }
         let attachments = (original.details.attachments ?? []).isEmpty ? nil : original.details.attachments
         let count = ComposeRules.characterCount(content)
         guard count > 0 || attachments != nil else { throw .invalid("empty content") }

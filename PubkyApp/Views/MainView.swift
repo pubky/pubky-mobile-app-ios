@@ -52,6 +52,8 @@ struct MainView: View {
     @State private var deletedPosts: DeletedPostsModel
     /// What the viewer edited this session, shown until Nexus indexes the edit.
     @State private var editedPosts: EditedPostsModel
+    /// The viewer's collections and what they changed in them this session (`FeatureFlags.collectionWrites`).
+    @State private var localCollections: LocalCollectionsModel
     /// The profile the viewer saved this session, shown everywhere at once.
     @State private var localProfile: LocalProfileModel
     /// The status the viewer set this session, shown until Nexus catches up.
@@ -104,14 +106,16 @@ struct MainView: View {
         _search = State(initialValue: SearchModel(repository: nexus, viewer: pubky))
         _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
         _feeds = State(initialValue: CustomFeedsModel(repository: feeds, pubky: pubky, writes: FeedWriteService(service: writes)))
-        _collections = State(initialValue: CollectionsModel(repository: nexus, viewer: pubky))
+        let collections = CollectionsModel(repository: nexus, viewer: pubky)
+        _collections = State(initialValue: collections)
         _follows = State(initialValue: carryOver?.follows ?? FollowModel(service: writes, repository: nexus))
         let tagWrites = TagModel(service: writes, repository: nexus)
         _tagWrites = State(initialValue: tagWrites)
         _bookmarks = State(initialValue: BookmarkModel(service: writes, repository: nexus))
         let localPosts = LocalPostsModel(viewer: pubky, repository: nexus)
         _localPosts = State(initialValue: localPosts)
-        _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts, tags: tagWrites))
+        let deletedPosts = DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts, tags: tagWrites)
+        _deletedPosts = State(initialValue: deletedPosts)
         _editedPosts = State(initialValue: EditedPostsModel(viewer: pubky, repository: nexus))
         let localProfile = carryOver?.localProfile ?? LocalProfileModel(viewer: pubky, repository: nexus)
         _localProfile = State(initialValue: localProfile)
@@ -123,7 +127,9 @@ struct MainView: View {
             notices.profileSaved(.failed(message: message))
         })
         postWrites = PostWriteService(service: writes)
-        mediaWrites = MediaWriteService(writes: writes, transport: blobTransport, files: nexus.cache)
+        let mediaWrites = MediaWriteService(writes: writes, transport: blobTransport, files: nexus.cache)
+        self.mediaWrites = mediaWrites
+        _localCollections = State(initialValue: LocalCollectionsModel(viewer: pubky, ownList: collections.mine, writes: CollectionWriteService(service: writes, media: mediaWrites), repository: nexus, localPosts: localPosts, deletedPosts: deletedPosts))
         self.writes = writes
         self.backgroundActivity = backgroundActivity
         self.drafts = FeatureFlags.composerDrafts ? drafts : nil
@@ -158,6 +164,7 @@ struct MainView: View {
         .environment(localPosts)
         .environment(deletedPosts)
         .environment(editedPosts)
+        .environment(localCollections)
         .environment(localProfile)
         .environment(profileStatus)
         .environment(drawers)
