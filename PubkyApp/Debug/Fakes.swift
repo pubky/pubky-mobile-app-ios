@@ -591,7 +591,8 @@ enum NexusFixtures {
         replies: Int = 0,
         tags: [(String, Int)] = [],
         replied: String? = nil,
-        reposted: String? = nil
+        reposted: String? = nil,
+        bookmarked: Bool = false
     ) -> [String: Any] {
         [
             "details": [
@@ -601,7 +602,7 @@ enum NexusFixtures {
             "counts": ["tags": tags.count, "unique_tags": tags.count, "replies": replies, "reposts": 0],
             "tags": tags.map { ["label": $0.0, "taggers": [SDKFixtures.pubky], "taggers_count": $0.1, "relationship": false] },
             "relationships": ["replied": (replied as Any?) ?? NSNull(), "reposted": (reposted as Any?) ?? NSNull(), "mentioned": []],
-            "bookmark": NSNull(),
+            "bookmark": bookmarked ? ["id": "2GN0JCHX9NYXPECQDS8KSMSE7M", "indexed_at": indexedAt] as [String: Any] : NSNull(),
         ]
     }
 
@@ -643,14 +644,15 @@ enum NexusFixtures {
         try! JSONSerialization.data(withJSONObject: object)
     }
 
-    /// Timeline of three posts (one with an image, one reply-tagged) by two authors.
+    /// Timeline of three posts (one with an image, one reply-tagged) by two authors. The image post and the collection
+    /// are the viewer's bookmarks, the two the fake bookmarks stream returns (`responder`).
     static var timelinePosts: [[String: Any]] {
         [
         postJSON(id: "0035Q4D3H1SF0", content: "Hello from the fixture feed. Read https://pubky.app/about and follow #pubky and pk:\(SDKFixtures.pubky)", indexedAt: 1_789_530_927_344, replies: 2, tags: [("pubky", 3), ("bitcoin", 21)]),
-        postJSON(id: "0035Q2WK2N3QG", content: "A picture is worth a thousand words.", indexedAt: 1_789_504_888_072, kind: "image", attachments: [fileURI]),
+        postJSON(id: "0035Q2WK2N3QG", content: "A picture is worth a thousand words.", indexedAt: 1_789_504_888_072, kind: "image", attachments: [fileURI], bookmarked: true),
         postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "Second author checking in.", indexedAt: 1_789_400_000_000),
         postJSON(id: "0035Q0ART1CLE", content: articleContent, indexedAt: 1_789_300_000_000, kind: "long", attachments: [fileURI], tags: [("pubky-weekly", 1)]),
-        postJSON(id: "0035Q0C0LLECT", content: collectionContent, indexedAt: 1_789_200_000_000, kind: "collection", tags: [("bitcoin", 4)]),
+        postJSON(id: "0035Q0C0LLECT", content: collectionContent, indexedAt: 1_789_200_000_000, kind: "collection", tags: [("bitcoin", 4)], bookmarked: true),
         postJSON(id: "0035Q0REP0ST0", author: SDKFixtures.pubky, content: "", indexedAt: 1_789_100_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/0035Q2WK2N3QG"),
         ]
     }
