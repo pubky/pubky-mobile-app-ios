@@ -79,13 +79,7 @@ struct PostWriteService: Sendable {
         guard count > 0 || !attachments.isEmpty || original != nil else { throw .invalid("empty content") }
         guard count <= ComposeRules.postMaxLength else { throw .invalid("content over \(ComposeRules.postMaxLength) characters") }
 
-        var explicit: [String] = []
-        for tag in explicitTags {
-            guard let label = SocialWriteService.sanitizedLabel(tag) else { throw .invalid("invalid tag: \(tag)") }
-            explicit.append(label)
-        }
-        explicit = ComposeRules.mergeTagLabels(explicit: explicit, extracted: [], max: ComposeRules.maxTags)
-        guard explicit.count <= ComposeRules.maxTags else { throw .invalid("more than \(ComposeRules.maxTags) tags") }
+        let explicit = try Self.sanitizedExplicitTags(explicitTags)
 
         let kind = ComposeRules.inferKind(content, attachmentContentTypes: attachments.map(\.contentType))
         let parentURI = parent.map { SocialWriteService.postURI(author: $0.author, id: $0.id) }
@@ -107,6 +101,36 @@ struct PostWriteService: Sendable {
             authorPubky: service.pubky,
             attachments: attachments.map(\.uri),
             repostedURI: repostedURI
+        )
+    }
+
+    /// An article (web `usePost.post` with `isArticle` → `PostController.commitCreate`): kind `long`, `content` the
+    /// `SocialWriteService.articleJSON` envelope, `attachments` its cover (none or one), tags the explicit ones then
+    /// the hashtags of the body (`ArticleRules.hashtagLabels`, never the title), at most `ComposeRules.maxTags`.
+    /// Nothing is written. `.invalid` unless `ArticleRules.canPublish(title:body:)`, when an explicit tag is not a
+    /// valid label (or there are more than `maxTags`), or when specs rejects the object.
+    func prepareArticle(title: String, body: String, explicitTags: [String], attachments: [PostAttachment] = []) throws(SocialWriteError) -> PreparedPost {
+        guard ArticleRules.canPublish(title: title, body: body) else { throw .invalid("an article needs a title and a body within their limits") }
+        let explicit = try Self.sanitizedExplicitTags(explicitTags)
+
+        let envelope = SocialWriteService.articleJSON(title: title, body: body)
+        let object = try service.postObject(content: envelope, kind: PostKind.long.rawValue, parent: nil, attachments: attachments.map(\.uri))
+        let stored = Self.stringField("content", in: object.json) ?? envelope
+        let hashtags = ArticleContent.parse(stored).map { ArticleRules.hashtagLabels(inBody: $0.body) } ?? []
+
+        return PreparedPost(
+            id: object.id,
+            path: object.path,
+            url: object.url,
+            json: object.json,
+            content: stored,
+            kind: .long,
+            parentURI: nil,
+            parentCompositeID: nil,
+            tagLabels: ComposeRules.mergeTagLabels(explicit: explicit, extracted: hashtags, max: ComposeRules.maxTags),
+            authorPubky: service.pubky,
+            attachments: attachments.map(\.uri),
+            repostedURI: nil
         )
     }
 
@@ -140,6 +164,18 @@ struct PostWriteService: Sendable {
     func publishAndTag(_ post: PreparedPost) async throws(SocialWriteError) -> TagWriteOutcome {
         try await publish(post)
         return await writeTags(for: post)
+    }
+
+    /// The explicit tags as specs will store them. `.invalid` for a label specs rejects or more than `maxTags`.
+    private static func sanitizedExplicitTags(_ tags: [String]) throws(SocialWriteError) -> [String] {
+        var explicit: [String] = []
+        for tag in tags {
+            guard let label = SocialWriteService.sanitizedLabel(tag) else { throw .invalid("invalid tag: \(tag)") }
+            explicit.append(label)
+        }
+        explicit = ComposeRules.mergeTagLabels(explicit: explicit, extracted: [], max: ComposeRules.maxTags)
+        guard explicit.count <= ComposeRules.maxTags else { throw .invalid("more than \(ComposeRules.maxTags) tags") }
+        return explicit
     }
 
     private static func stringField(_ name: String, in json: String) -> String? {

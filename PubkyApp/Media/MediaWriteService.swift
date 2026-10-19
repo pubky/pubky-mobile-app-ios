@@ -97,7 +97,8 @@ struct MediaWriteService: Sendable {
         self.files = files
     }
 
-    /// Prepares, uploads and publishes. `onPrepared(index, image)` is called for every original once it is prepared,
+    /// Prepares, uploads and publishes; with an `articleTitle` the post is an article whose body is `content`.
+    /// `onPrepared(index, image)` is called for every original once it is prepared,
     /// also when a later step fails: the caller swaps that draft item to the sanitized file and deletes the original,
     /// so a retry passes `.prepared` and nothing is re-encoded.
     func publish(
@@ -105,6 +106,7 @@ struct MediaWriteService: Sendable {
         replyingTo parent: (author: String, id: String)?,
         reposting original: RepostTarget? = nil,
         explicitTags: [String],
+        articleTitle: String? = nil,
         attachments: [MediaAttachment],
         onPrepared: @Sendable (Int, PreparedImage) async -> Void = { _, _ in }
     ) async throws(MediaPublishError) -> MediaPublishResult {
@@ -139,7 +141,11 @@ struct MediaWriteService: Sendable {
 
         let post: PreparedPost
         do {
-            post = try posts.prepare(content: content, replyingTo: parent, reposting: original, explicitTags: explicitTags, attachments: minted.map(\.postAttachment))
+            if let articleTitle {
+                post = try posts.prepareArticle(title: articleTitle, body: content, explicitTags: explicitTags, attachments: minted.map(\.postAttachment))
+            } else {
+                post = try posts.prepare(content: content, replyingTo: parent, reposting: original, explicitTags: explicitTags, attachments: minted.map(\.postAttachment))
+            }
         } catch {
             throw .failed(.write(error))
         }
