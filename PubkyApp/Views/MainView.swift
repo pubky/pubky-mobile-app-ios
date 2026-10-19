@@ -94,7 +94,7 @@ struct MainView: View {
         _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts))
         _localProfile = State(initialValue: LocalProfileModel(viewer: pubky, repository: nexus))
         postWrites = PostWriteService(service: writes)
-        mediaWrites = MediaWriteService(writes: writes, transport: blobTransport)
+        mediaWrites = MediaWriteService(writes: writes, transport: blobTransport, files: nexus.cache)
         self.writes = writes
         self.backgroundActivity = backgroundActivity
     }

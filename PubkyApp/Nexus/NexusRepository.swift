@@ -113,7 +113,8 @@ struct NexusRepository: Sendable {
     // MARK: Home timeline
 
     func cachedTimeline(_ filter: FeedFilter, viewer: String) async -> LocalFirstRead<TimelinePage> {
-        await cache.localFirst(TimelinePage.self, key: Key.timeline(filter, viewer: viewer), ttl: NexusPolicy.postTTL)
+        let read = await cache.localFirst(TimelinePage.self, key: Key.timeline(filter, viewer: viewer), ttl: NexusPolicy.postTTL)
+        return await recordingFiles(read, viewer: viewer, posts: { $0.posts })
     }
 
     /// First page. For the default following feed a cold cache is filled from `v0/bootstrap`,
@@ -236,6 +237,7 @@ struct NexusRepository: Sendable {
         // Nexus data can repeat a key (the same author twice, two posts sharing a file): first wins, never trap.
         let usersByID = Dictionary(bootstrap.users.map { ($0.details.id, $0.details) }, uniquingKeysWith: { first, _ in first })
         let filesByURI = Dictionary(bootstrap.files.map { ($0.uri, $0) }, uniquingKeysWith: { first, _ in first })
+        await cache.recordFiles(Array(filesByURI.values), blobsOf: viewer)
         for details in usersByID.values {
             await cache.write(details, key: Key.user(details.id))
         }
@@ -250,7 +252,8 @@ struct NexusRepository: Sendable {
     // MARK: Post detail
 
     func cachedPost(_ compositeID: String, viewer: String?) async -> LocalFirstRead<TimelinePost> {
-        await cache.localFirst(TimelinePost.self, key: Key.post(compositeID, viewer: viewer), ttl: NexusPolicy.postTTL)
+        let read = await cache.localFirst(TimelinePost.self, key: Key.post(compositeID, viewer: viewer), ttl: NexusPolicy.postTTL)
+        return await recordingFiles(read, viewer: viewer, posts: { [$0] })
     }
 
     func fetchPost(author: String, postID: String, viewer: String?) async throws(NexusError) -> TimelinePost {
@@ -261,7 +264,8 @@ struct NexusRepository: Sendable {
     }
 
     func cachedReplies(_ compositeID: String, viewer: String?) async -> LocalFirstRead<TimelinePage> {
-        await cache.localFirst(TimelinePage.self, key: Key.replies(compositeID, viewer: viewer), ttl: NexusPolicy.postTTL)
+        let read = await cache.localFirst(TimelinePage.self, key: Key.replies(compositeID, viewer: viewer), ttl: NexusPolicy.postTTL)
+        return await recordingFiles(read, viewer: viewer, posts: { $0.posts })
     }
 
     func fetchReplies(author: String, postID: String, viewer: String?) async throws(NexusError) -> TimelinePage {
@@ -366,7 +370,8 @@ struct NexusRepository: Sendable {
     // MARK: Collections
 
     func cachedCollectionItems(_ compositeID: String, viewer: String?) async -> LocalFirstRead<TimelinePage> {
-        await cache.localFirst(TimelinePage.self, key: Key.collectionItems(compositeID, viewer: viewer), ttl: NexusPolicy.postTTL)
+        let read = await cache.localFirst(TimelinePage.self, key: Key.collectionItems(compositeID, viewer: viewer), ttl: NexusPolicy.postTTL)
+        return await recordingFiles(read, viewer: viewer, posts: { $0.posts })
     }
 
     /// The collection's member posts in envelope order, from `posts/by_ids` (the envelope is the
@@ -451,11 +456,26 @@ struct NexusRepository: Sendable {
         if !uris.isEmpty {
             let fetched = try await client.postLossy(NexusFileDetails.self, to: endpoints.filesByIDs, body: NexusFilesByIDsBody(uris: uris))
             for file in fetched.uniqued(by: \.uri) { files[file.uri] = file }
+            await cache.recordFiles(Array(files.values), blobsOf: viewer)
         }
 
         return posts.map { post in
             TimelinePost(post: post, author: authors[post.details.author], attachments: Self.attachments(of: post, in: files))
         }
+    }
+
+    /// The files of `posts` and of their reposted originals into the file table.
+    private func recordFiles(of posts: [TimelinePost], viewer: String?) async {
+        await cache.recordFiles(posts.flatMap { $0.attachments + ($0.original?.attachments ?? []) }, blobsOf: viewer)
+    }
+
+    /// A cache hit teaches the file table what the fetch that stored it did.
+    private func recordingFiles<Value: Sendable>(_ read: LocalFirstRead<Value>, viewer: String?, posts: (Value) -> [TimelinePost]) async -> LocalFirstRead<Value> {
+        switch read {
+        case .fresh(let value), .stale(let value): await recordFiles(of: posts(value), viewer: viewer)
+        case .miss: break
+        }
+        return read
     }
 
     /// The post's files in order, one per URI (an author can list the same file twice; the cards key rows by URI).

@@ -21,6 +21,7 @@ private struct Rig: Sendable {
     let transport = FakeBlobTransport()
     let store = InMemorySessionStore(initial: StoredSession(pubky: owner, sessionSecret: secret))
     let sleeper = ManualSleeper()
+    let cache = NexusCache.inMemoryOnly()
     let directory = FileManager.default.temporaryDirectory.appending(path: "MediaWriteServiceTests-\(UUID().uuidString)", directoryHint: .isDirectory)
 
     init() {
@@ -34,7 +35,8 @@ private struct Rig: Sendable {
             writes: SocialWriteService(sdk: sdk, store: store, pubky: owner),
             transport: transport,
             preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)),
-            sleep: sleeper.sleep
+            sleep: sleeper.sleep,
+            files: cache
         )
     }
 
@@ -236,6 +238,9 @@ struct MediaWriteServiceTests {
 
         #expect(rig.deletes == [blobURL, blobURL, blobURL], "three tries, then the record is kept")
         #expect(rig.sleeper.requested == [.milliseconds(500), .milliseconds(1000)], "500 ms × attempt")
+        let recordURL = try #require(rig.puts.first { $0.contains("/files/") })
+        let kept = await rig.cache.fileSource(recordURL)
+        #expect(kept == blobURL, "a record that stays on the homeserver stays in the file table")
     }
 
     @Test func aDeleteThatFindsNothingIsDone() async throws {
@@ -314,6 +319,32 @@ struct MediaWriteServiceTests {
             #expect(error == .postOutcomeUnknown(.write(.homeserver(message)), post: post, attachments: attachments), "the same post is kept")
         }
         #expect(rig.deletes.isEmpty)
+    }
+
+    @Test func anUploadedRecordIsInTheFileTableEvenWhenThePostMayNotHaveLanded() async throws {
+        let rig = Rig()
+        let image = try rig.image(1)
+        rig.sdk.setWriteFailure(ffiError("put", "504 Gateway Timeout"), forURLsContaining: "/posts/")
+
+        guard case .failure(.postOutcomeUnknown(_, _, let attachments)) = await rig.publish([.prepared(image)]) else {
+            Issue.record("expected an unknown post outcome")
+            return
+        }
+        let attachment = try #require(attachments.first)
+        let source = await rig.cache.fileSource(attachment.fileURI)
+        #expect(source == attachment.blobURI, "the record protects its blob until the post's fate is known")
+    }
+
+    @Test func aRolledBackRecordLeavesTheFileTable() async throws {
+        let rig = Rig()
+        let image = try rig.image(1)
+        rig.sdk.setWriteFailure(ffiError("put", "400 Bad Request"), forURLsContaining: "/posts/")
+
+        _ = await rig.publish([.prepared(image)])
+        let recordURL = try #require(rig.puts.first { $0.contains("/files/") })
+        #expect(rig.deletes.contains(recordURL), "the rollback deleted the record")
+        let source = await rig.cache.fileSource(recordURL)
+        #expect(source == nil)
     }
 
     @Test func classification() {
@@ -492,6 +523,8 @@ struct MediaWriteServiceTests {
         let record = try #require(rig.sdk.writeCalls.first { $0.url == uploaded.fileURI })
         let json = try #require(JSONSerialization.jsonObject(with: Data(record.content.utf8)) as? [String: Any])
         #expect(json["src"] as? String == uploaded.blobURI)
+        let source = await rig.cache.fileSource(uploaded.fileURI)
+        #expect(source == uploaded.blobURI, "the avatar's record is in the file table too")
     }
 
     @Test func aFailedImageUploadRollsNothingBackAndDropsItsSanitizedFile() async throws {

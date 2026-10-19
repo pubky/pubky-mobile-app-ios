@@ -77,19 +77,24 @@ struct MediaWriteService: Sendable {
     let policy: TransportSecurityPolicy
     /// The wait between rollback DELETE attempts; tests end it by hand.
     let sleep: DebounceSleep
+    /// The file table (web `LocalFileService`): every uploaded record is entered right after its PUT, a rolled-back one
+    /// leaves it. Nil keeps no table (tests that do not read it).
+    let files: NexusCache?
 
     init(
         writes: SocialWriteService,
         transport: any BlobTransport,
         preparer: ImagePreparer = ImagePreparer(),
         policy: TransportSecurityPolicy = .production,
-        sleep: @escaping DebounceSleep = systemSleep
+        sleep: @escaping DebounceSleep = systemSleep,
+        files: NexusCache? = nil
     ) {
         self.writes = writes
         self.transport = transport
         self.preparer = preparer
         self.policy = policy
         self.sleep = sleep
+        self.files = files
     }
 
     /// Prepares, uploads and publishes. `onPrepared(index, image)` is called for every original once it is prepared,
@@ -318,6 +323,8 @@ struct MediaWriteService: Sendable {
         } catch {
             return .failure(.failed(.write(error)))
         }
+        // Known before the post PUT, as on the web: a post whose outcome is unknown, or still in flight, protects its blob.
+        await files?.recordFile(file.fileURI, source: file.blobURI, blobsOf: writes.pubky)
         return .success(UploadedAttachment(image: file.image, blobURI: file.blobURI, fileURI: file.fileURI, blobExistedBefore: existedBefore))
     }
 
@@ -343,7 +350,9 @@ struct MediaWriteService: Sendable {
             if !attachment.blobExistedBefore {
                 guard await Self.deleteIdempotent(attachment.blobURI, writes: writes, sleep: sleep) else { continue }
             }
-            _ = await Self.deleteIdempotent(attachment.fileURI, writes: writes, sleep: sleep)
+            if await Self.deleteIdempotent(attachment.fileURI, writes: writes, sleep: sleep) {
+                await files?.forgetFile(attachment.fileURI)
+            }
         }
     }
 

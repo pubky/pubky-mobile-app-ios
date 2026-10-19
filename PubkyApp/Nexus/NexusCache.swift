@@ -90,6 +90,8 @@ actor NexusCache {
 
     func removeAll() {
         trimMemory()
+        fileSources = [:]
+        fileTableGeneration += 1
         try? FileManager.default.removeItem(at: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
@@ -102,6 +104,43 @@ actor NexusCache {
         memory.removeAll()
         memoryBytes = 0
     }
+
+    // MARK: File records (web `FileDetailsModel`, as `FileApplication.commitDelete` reads it)
+
+    /// `src` (the blob URI) by file record URI, for each record of the account's own blobs that Nexus returned or that was
+    /// uploaded since launch. In memory only. Not dropped on a memory warning: a forgotten record could let a blob another
+    /// post still shows be deleted. `removeAll()` empties it.
+    private var fileSources: [String: String] = [:]
+
+    /// Bumped by `removeAll()` (sign-out, account switch). A file cleanup reads it before its post DELETE and stops once it
+    /// changed: the emptied table no longer protects a shared blob.
+    private(set) var fileTableGeneration = 0
+
+    /// Records the files whose blob is `owner`'s; nil records nothing. Only those can ever share a blob the owner deletes.
+    func recordFiles(_ files: [NexusFileDetails], blobsOf owner: String?) {
+        guard let owner else { return }
+        for file in files { recordFile(file.uri, source: file.src, blobsOf: owner) }
+    }
+
+    /// One record, kept when its blob is `owner`'s (`src` starts with `pubky://<owner>/`). An upload's, right after its
+    /// record PUT (web `LocalFileService.create`).
+    func recordFile(_ fileURI: String, source src: String, blobsOf owner: String) {
+        guard src.hasPrefix("pubky://\(owner)/") else { return }
+        fileSources[fileURI] = src
+    }
+
+    /// The blob a recorded file record points at.
+    func fileSource(_ fileURI: String) -> String? { fileSources[fileURI] }
+
+    /// Whether a recorded file other than those in `batch` points at `src` (web `hasOtherBlobReference`); nil when the
+    /// table was emptied since `generation`.
+    func isBlob(_ src: String, usedOutside batch: Set<String>, since generation: Int) -> Bool? {
+        guard generation == fileTableGeneration else { return nil }
+        return fileSources.contains { uri, source in source == src && !batch.contains(uri) }
+    }
+
+    /// Drops a record that was deleted (web `LocalFileService.deleteById`).
+    func forgetFile(_ fileURI: String) { fileSources[fileURI] = nil }
 
     private func remember(_ data: Data, storedAt: Date, for key: String) {
         forget(key)
