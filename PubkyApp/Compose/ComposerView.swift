@@ -168,7 +168,7 @@ struct ComposerView: View {
         .onChange(of: pickedPhotos) { _, items in
             guard !items.isEmpty else { return }
             pickedPhotos = []
-            model.addPicks(items.map { AttachmentPick.photosItem($0, acceptsVideos: FeatureFlags.postFileAttachments) })
+            model.addPicks(items.map { AttachmentPick.photosItem($0, acceptsVideos: model.photosAcceptVideos) })
         }
         // Files offers the types in the table (`AttachmentTypes`) and what conforms to them (Markdown is plain text); the
         // exact-type check on the picked file's name refuses what the table does not name.
@@ -218,9 +218,9 @@ struct ComposerView: View {
         }
     }
 
-    /// What the Photo Library shows: photos, and with `postFileAttachments` videos too.
+    /// What the Photo Library shows: photos, and with `postFileAttachments` videos too (not for an article's cover).
     private var pickerFilter: PHPickerFilter {
-        FeatureFlags.postFileAttachments ? .any(of: [.images, .videos]) : .images
+        model.photosAcceptVideos ? .any(of: [.images, .videos]) : .images
     }
 
     /// The text view gives up the keyboard to the tag field; both would otherwise ask for it.
