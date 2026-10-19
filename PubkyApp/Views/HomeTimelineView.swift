@@ -14,6 +14,30 @@ struct HomeTimelineView: View {
 
     @State private var showsFilters = false
     @State private var showsDiscovery = false
+    /// The Create Feed / Edit Feed sheet (`FeatureFlags.customFeedWrites`).
+    @State private var feedEditor: FeedEditor?
+    /// For the confirmations of a saved feed's write.
+    @Environment(PublishNoticeCenter.self) private var notices: PublishNoticeCenter?
+
+    /// What opens the feed sheet: a new feed, or one being edited.
+    private enum FeedEditor: Identifiable {
+        case create
+        case edit(CustomFeed)
+
+        var id: String {
+            switch self {
+            case .create: return "create"
+            case .edit(let feed): return "edit.\(feed.id)"
+            }
+        }
+
+        var mode: CustomFeedFormModel.Mode {
+            switch self {
+            case .create: return .create
+            case .edit(let feed): return .edit(feed)
+            }
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -22,7 +46,7 @@ struct HomeTimelineView: View {
                 .padding(.top, Spacing.s6)
                 .padding(.bottom, Spacing.s6)
 
-            FeedTabsBar(drawerFilter: model.drawerFilter, feeds: feeds.feeds, selectedFeedID: model.selectedFeedID) { feed in
+            FeedTabsBar(drawerFilter: model.drawerFilter, feeds: feeds.feeds, selectedFeedID: model.selectedFeedID, edit: openFeedEditor) { feed in
                 Task {
                     if let feed {
                         await model.apply(filter: feed.filter, feedID: feed.id)
@@ -62,6 +86,9 @@ struct HomeTimelineView: View {
                 )
             }
         }
+        .sheet(item: $feedEditor) { editor in
+            CustomFeedSheet(mode: editor.mode, feeds: feeds, onFinish: finishFeedEdit)
+        }
         .task { await model.onAppear() }
         .task { await feeds.onAppear() }
         // Only an edit in the drawer changes it: appearing again (after a pushed screen, a bottom-bar tab) or
@@ -71,6 +98,34 @@ struct HomeTimelineView: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.homeScreen)
+    }
+
+    /// What the tab bar's Create Feed and pencil do (`FeatureFlags.customFeedWrites`); nil keeps them off.
+    private var openFeedEditor: ((CustomFeed?) -> Void)? {
+        guard FeatureFlags.customFeedWrites else { return nil }
+        return { feed in
+            if let feed {
+                feedEditor = .edit(feed)
+            } else {
+                feedEditor = .create
+            }
+        }
+    }
+
+    /// The web's toast after a saved feed was written, and the tab it leaves selected: a new feed opens, an edited one
+    /// stays open under its new id if its config changed, a deleted one gives way to the drawer's tab.
+    private func finishFeedEdit(_ outcome: CustomFeedOutcome) {
+        switch outcome {
+        case .created(let feed):
+            notices?.confirm("Feed created")
+            Task { await model.apply(filter: feed.filter, feedID: feed.id) }
+        case .updated(let old, let feed):
+            notices?.confirm("Feed updated")
+            Task { await model.followFeedEdit(oldID: old.id, to: feed) }
+        case .deleted(let feed):
+            notices?.confirm("Feed deleted")
+            Task { await model.followFeedEdit(oldID: feed.id, to: nil) }
+        }
     }
 
     /// Figma "Pubky / Navbar / Signed in": filters (ghost icon), centered logo, feed tips (ghost icon).
@@ -113,13 +168,17 @@ struct GhostIconButton: View {
 }
 
 /// Figma "Pubky / Navbar / Feeds": the drawer-driven feed first, then the user's saved feeds
-/// (read from their homeserver, read-only), then "Create Feed" which is a homeserver write and
-/// stays disabled. Scrolls horizontally when the feeds overflow.
+/// (read from their homeserver), then "Create Feed". With `edit` (`FeatureFlags.customFeedWrites`) Create Feed opens
+/// the feed sheet and the selected saved feed has a pencil that opens it on that feed; without it Create Feed is the
+/// disabled "coming soon" tab. Scrolls horizontally when the feeds overflow.
 struct FeedTabsBar: View {
     let drawerFilter: FeedFilter
     let feeds: [CustomFeed]
     /// The saved feed whose tab is selected; nil is the drawer's.
     let selectedFeedID: String?
+    /// Opens the feed sheet: on a new feed (nil) or on the saved feed. Nil leaves Create Feed disabled and the tabs
+    /// without a pencil.
+    var edit: ((CustomFeed?) -> Void)?
     /// A tab was tapped: the saved feed's, or nil for the drawer's own.
     let select: (CustomFeed?) -> Void
 
@@ -136,23 +195,11 @@ struct FeedTabsBar: View {
                         select(nil)
                     }
                     ForEach(feeds) { feed in
-                        tab(id: feed.id, title: feed.name, image: feedIcon(feed), isSelected: selectedTab == .feed(id: feed.id)) {
+                        tab(id: feed.id, title: feed.name, image: feedIcon(feed), isSelected: selectedTab == .feed(id: feed.id), editing: feed) {
                             select(feed)
                         }
                     }
-                    HStack(spacing: Spacing.s2) {
-                        Image(.iconCirclePlus).resizable().frame(width: iconSide, height: iconSide)
-                        if feeds.isEmpty {
-                            Text("Create Feed").font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
-                        }
-                    }
-                    .foregroundStyle(Color.baseMutedForeground.opacity(0.5))
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 14)
-                    // Takes what the tabs leave, so the hairline runs the full width (and "Create Feed" all of it).
-                    .frame(minWidth: 48, maxWidth: .infinity)
-                    .overlay(alignment: .bottom) { Rectangle().fill(Color.baseBorder).frame(height: 1) }
-                    .accessibilityLabel("Create Feed (coming soon)")
+                    createTab
                 }
                 .atLeastScrollViewWidth()
             }
@@ -164,29 +211,77 @@ struct FeedTabsBar: View {
         // bottom edge) is 48pt at the default text size and grows with its label, instead of clipping it.
     }
 
-    private func tab(id: String, title: String, image: Image, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: Spacing.s2) {
-                image.resizable().frame(width: iconSide, height: iconSide)
-                Text(title)
-                    .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
-                    .lineLimit(1)
-                    // The bar scrolls sideways when the tabs are wider than the screen; a title is never
-                    // squeezed into "My net…" to avoid that.
-                    .fixedSize(horizontal: true, vertical: false)
+    /// "Create Feed": the sheet's entry point, or without `edit` the disabled "coming soon" tab.
+    @ViewBuilder
+    private var createTab: some View {
+        let label = HStack(spacing: Spacing.s2) {
+            Image(.iconCirclePlus).resizable().frame(width: iconSide, height: iconSide)
+            if feeds.isEmpty {
+                Text("Create Feed").font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
             }
-            .foregroundStyle(isSelected ? Color.baseForeground : Color.baseMutedForeground)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 14)
-            .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
-            .overlay(alignment: .bottom) { Rectangle().fill(isSelected ? Color.baseForeground : Color.baseBorder).frame(height: 1) }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(edit == nil ? Color.baseMutedForeground.opacity(0.5) : Color.baseMutedForeground)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 14)
+        // Takes what the tabs leave, so the hairline runs the full width (and "Create Feed" all of it).
+        .frame(minWidth: 48, maxWidth: .infinity)
+        .overlay(alignment: .bottom) { Rectangle().fill(Color.baseBorder).frame(height: 1) }
+        if let edit {
+            Button { edit(nil) } label: { label.contentShape(Rectangle()) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Create feed")
+                .accessibilityIdentifier(AccessibilityID.homeFeedCreate)
+        } else {
+            label
+                .accessibilityLabel("Create Feed (coming soon)")
+        }
+    }
+
+    /// One tab. The selected saved feed (`editing`) has a pencil beside the select button, a sibling of it and not inside
+    /// it, under the same underline.
+    private func tab(id: String, title: String, image: Image, isSelected: Bool, editing feed: CustomFeed? = nil, action: @escaping () -> Void) -> some View {
+        let pencilFeed = isSelected ? feed : nil
+        return HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: Spacing.s2) {
+                    image.resizable().frame(width: iconSide, height: iconSide)
+                    Text(title)
+                        .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+                        .lineLimit(1)
+                        // The bar scrolls sideways when the tabs are wider than the screen; a title is never
+                        // squeezed into "My net…" to avoid that.
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+                .foregroundStyle(isSelected ? Color.baseForeground : Color.baseMutedForeground)
+                .padding(.leading, 10)
+                .padding(.trailing, pencilFeed != nil && edit != nil ? Spacing.s1 : 10)
+                .padding(.vertical, 14)
+                .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
+            .id(id)
+            .accessibilityIdentifier(AccessibilityID.feedTab(id))
+            .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+
+            if let pencilFeed, let edit {
+                Button { edit(pencilFeed) } label: {
+                    Image(.iconPencil)
+                        .resizable()
+                        .frame(width: 12, height: 12)
+                        .foregroundStyle(Color.baseMutedForeground)
+                        .frame(width: 32, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, Spacing.s1)
+                .accessibilityLabel("Edit \(pencilFeed.name)")
+                .accessibilityIdentifier(AccessibilityID.homeFeedEdit)
+            }
+        }
         .frame(maxWidth: feeds.isEmpty ? .infinity : nil)
-        .id(id)
-        .accessibilityIdentifier(AccessibilityID.feedTab(id))
-        .accessibilityAddTraits(isSelected ? [.isSelected] : [])
+        .overlay(alignment: .bottom) { Rectangle().fill(isSelected ? Color.baseForeground : Color.baseBorder).frame(height: 1) }
     }
 
     /// The feed's Lucide icon when it is in the asset catalogue, otherwise a tag.
