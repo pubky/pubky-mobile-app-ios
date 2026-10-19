@@ -86,4 +86,29 @@ enum FeatureFlags {
     #else
     static let moderationBlur = false
     #endif
+
+    #if DEBUG
+    /// Bookmarking posts and following collections (architecture.md, Bookmarks). `false` keeps the card's save pill
+    /// inert, the Bookmarks lists as Nexus returns them and the collection page without Follow.
+    static let bookmarks = true
+    #else
+    static let bookmarks = false
+    #endif
+
+    #if DEBUG
+    /// Creating, editing and deleting saved feeds (architecture.md, Saved feeds). `false` keeps Create Feed as the
+    /// disabled "coming soon" tab and no pencil on the tabs.
+    static let customFeedWrites = true
+    #else
+    static let customFeedWrites = false
+    #endif
+
+    #if DEBUG
+    /// Creating collections, adding and removing their posts, deleting your own (architecture.md, Collections).
+    /// `false` keeps New Collection as the disabled "coming soon" card, Save post with Bookmarks only, and
+    /// collections not deletable.
+    static let collectionWrites = true
+    #else
+    static let collectionWrites = false
+    #endif
 }

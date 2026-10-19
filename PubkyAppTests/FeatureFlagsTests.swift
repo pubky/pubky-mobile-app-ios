@@ -32,4 +32,10 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.postEditing)
         #expect(FeatureFlags.composerDrafts)
     }
+
+    @Test func unreleasedFeaturesAreOnInDebugBuilds() {
+        #expect(FeatureFlags.bookmarks)
+        #expect(FeatureFlags.customFeedWrites)
+        #expect(FeatureFlags.collectionWrites)
+    }
 }
