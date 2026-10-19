@@ -20,6 +20,8 @@ struct AppDependencies {
     var imageLoader: ImageLoader = .shared
     /// Keeps the read cache's memory layer emptying on a memory warning for as long as the app lives.
     var memoryWarnings: NotificationObservers?
+    /// The composer's draft, one per account (behind `FeatureFlags.composerDrafts`).
+    var drafts: any ComposerDraftStore = UserDefaultsComposerDraftStore()
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()

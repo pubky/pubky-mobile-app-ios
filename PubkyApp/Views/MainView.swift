@@ -65,6 +65,8 @@ struct MainView: View {
     /// Edit profile: the `profile.json` PUT.
     private let writes: SocialWriteService
     private let backgroundActivity: any BackgroundActivity
+    /// The composer's saved draft, reopened at launch; nil when `FeatureFlags.composerDrafts` is off.
+    private let drafts: (any ComposerDraftStore)?
     /// The welcome after the onboarding (web `DialogWelcome`): shown once, over Home.
     @State private var showsWelcome: Bool
 
@@ -79,6 +81,7 @@ struct MainView: View {
         preferencesSync: PreferencesSyncService,
         backgroundActivity: any BackgroundActivity,
         blobTransport: any BlobTransport,
+        drafts: any ComposerDraftStore,
         carryOver: SessionCarryOver? = nil
     ) {
         self.session = session
@@ -114,6 +117,7 @@ struct MainView: View {
         mediaWrites = MediaWriteService(writes: writes, transport: blobTransport, files: nexus.cache)
         self.writes = writes
         self.backgroundActivity = backgroundActivity
+        self.drafts = FeatureFlags.composerDrafts ? drafts : nil
     }
 
     var body: some View {
@@ -134,7 +138,7 @@ struct MainView: View {
         }
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
-        .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, viewer: pubky, profile: profile, router: router, notices: notices))
+        .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, drafts: drafts, viewer: pubky, profile: profile, router: router, notices: notices))
         .environment(preferences)
         .environment(follows)
         .environment(tagWrites)
@@ -283,17 +287,33 @@ private struct ComposerPresentation: ViewModifier {
     let localProfile: LocalProfileModel
     let tagWrites: TagModel
     let editedPosts: EditedPostsModel
+    let drafts: (any ComposerDraftStore)?
     let viewer: String
     let profile: ProfileState
     let router: Router
     let notices: PublishNoticeCenter
 
+    /// The draft this launch reopened, until its composer is closed: it seeds that composer and no other.
+    @State private var restoredDraft: ComposerDraft?
+
     func body(content: Content) -> some View {
-        content.sheet(item: $composer.context) { context in
-            ComposerScreen(context: context, nexus: nexus, writes: writes, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, viewer: viewer, profile: profile) { published in
-                notices.published(published, from: context, over: router.path.last)
+        content
+            .sheet(item: $composer.context) { context in
+                ComposerScreen(context: context, nexus: nexus, writes: writes, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, drafts: drafts, draft: restoredDraft?.context == context ? restoredDraft : nil, viewer: viewer, profile: profile) { published in
+                    notices.published(published, from: context, over: router.path.last)
+                }
             }
-        }
+            // The composer that was open when the app was last left reopens with what was typed.
+            .task { restoreDraft() }
+            .onChange(of: composer.context) { _, context in
+                if context == nil { restoredDraft = nil }
+            }
+    }
+
+    private func restoreDraft() {
+        guard composer.context == nil, let draft = drafts?.read(pubky: viewer), draft.hasContent else { return }
+        restoredDraft = draft
+        composer.context = draft.context
     }
 }
 

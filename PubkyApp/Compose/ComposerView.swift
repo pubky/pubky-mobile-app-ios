@@ -20,6 +20,8 @@ struct ComposerScreen: View {
         localProfile: LocalProfileModel,
         tagWrites: TagModel,
         editedPosts: EditedPostsModel,
+        drafts: (any ComposerDraftStore)?,
+        draft: ComposerDraft?,
         viewer: String,
         profile: ProfileState,
         onPublished: @escaping (ComposerModel.Published) -> Void
@@ -38,6 +40,8 @@ struct ComposerScreen: View {
             localProfile: localProfile,
             tagWrites: tagWrites,
             editedPosts: editedPosts,
+            drafts: drafts,
+            draft: draft,
             author: known,
             loadAuthor: { try? await nexus.fetchUserDetails([viewer], viewer: viewer)[viewer] }
         ))
@@ -69,6 +73,7 @@ struct ComposerView: View {
     var onPublished: (ComposerModel.Published) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @State private var showsDiscard = false
     @State private var showsPhotoPicker = false
@@ -170,7 +175,10 @@ struct ComposerView: View {
         .presentationBackground(Color.baseBackground)
         .interactiveDismissDisabled(model.hasContent || model.isPublishing)
         .confirmationDialog(model.discardTitle, isPresented: $showsDiscard, titleVisibility: .visible) {
-            Button("Discard", role: .destructive) { dismiss() }
+            Button("Discard", role: .destructive) {
+                model.discardDraft()
+                dismiss()
+            }
                 .accessibilityIdentifier(AccessibilityID.composerDiscardButton)
             // No `.cancel` role: iOS 26 shows this dialog as a popover, which leaves out cancel-role buttons.
             Button("Keep editing") {}
@@ -184,6 +192,12 @@ struct ComposerView: View {
         }
         // One search per keystroke: the text and the caret it moved to arrive together.
         .onChange(of: model.mentionInput) { _, _ in model.syncMentions() }
+        // The draft is kept when the app leaves the foreground: inactive covers the app switcher, background the home
+        // gesture and the lock. Not on every keystroke: the system ends apps in the background, and an article of 50 kB is
+        // not worth encoding on each key.
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { model.saveDraft() }
+        }
         // Back on the body, the keyboard comes back with it.
         .onChange(of: articleSection) { _, section in
             if section == .content { model.isFocused = true }
@@ -249,6 +263,7 @@ struct ComposerView: View {
         if model.hasContent {
             showsDiscard = true
         } else {
+            model.discardDraft()
             dismiss()
         }
     }

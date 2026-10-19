@@ -178,6 +178,8 @@ final class ComposerModel {
     @ObservationIgnored private let localProfile: LocalProfileModel?
     /// Shows an accepted edit on every card until Nexus catches up.
     @ObservationIgnored private let editedPosts: EditedPostsModel?
+    /// Where the draft is kept for the next launch (nil: not kept).
+    @ObservationIgnored private let drafts: (any ComposerDraftStore)?
     /// Shows a plain repost's tags on the post they were written on.
     @ObservationIgnored private let tagWrites: TagModel?
     /// Checks and prepares a pick once its file is loaded.
@@ -193,6 +195,8 @@ final class ComposerModel {
     @ObservationIgnored private var backgroundToken: BackgroundActivityToken?
     /// The sheet went away: files left by a publish that was under way are deleted when it ends.
     @ObservationIgnored private var isDiscarded = false
+    /// The homeserver accepted the post and its draft is removed: nothing saves it again while the publish finishes.
+    @ObservationIgnored private var postAccepted = false
     /// The loads of the slots still loading.
     @ObservationIgnored private var loadTasks: [UUID: Task<Void, Never>] = [:]
     /// Rejections since `attachmentMessage` was last cleared, in the order first seen.
@@ -211,6 +215,8 @@ final class ComposerModel {
         localProfile: LocalProfileModel? = nil,
         tagWrites: TagModel? = nil,
         editedPosts: EditedPostsModel? = nil,
+        drafts: (any ComposerDraftStore)? = nil,
+        draft: ComposerDraft? = nil,
         author: NexusUserDetails? = nil,
         loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil,
         intake: AttachmentIntake = AttachmentIntake()
@@ -224,10 +230,15 @@ final class ComposerModel {
         self.localProfile = localProfile
         self.tagWrites = tagWrites
         self.editedPosts = editedPosts
+        self.drafts = drafts
         self.author = author.map { localProfile?.details($0) ?? $0 }
         self.authorLoader = loadAuthor
         self.intake = intake
-        if case .edit(let post) = context { seedEdit(from: post) }
+        if case .edit(let post) = context {
+            seedEdit(from: post)
+        } else if let draft {
+            seedDraft(draft)
+        }
     }
 
     // MARK: Derived state
@@ -547,6 +558,50 @@ final class ComposerModel {
         phase = .published
     }
 
+    // MARK: Draft
+
+    /// The viewer, whose draft this is.
+    private var viewer: String { writes.service.pubky }
+
+    /// What the composer holds now, or nil for an edit. Both decisions about the saved draft use its `hasContent`, not the
+    /// model's, which counts photos.
+    private var currentDraft: ComposerDraft? {
+        ComposerDraft(context: context, text: text, isArticle: isArticle, articleTitle: articleTitle, tags: explicitTags, tagDraft: tagDraft)
+    }
+
+    /// Keeps what is typed for the next launch (iOS only: the web keeps no draft), or forgets the saved one when nothing
+    /// is worth keeping. The view calls it when the app leaves the foreground. Not for an edit, without a store, or once
+    /// the homeserver has accepted the post.
+    func saveDraft() {
+        guard let drafts, !postAccepted, phase != .published, let draft = currentDraft else { return }
+        if draft.hasContent {
+            drafts.write(draft, pubky: viewer)
+        } else {
+            drafts.remove(pubky: viewer)
+        }
+    }
+
+    /// The user chose to throw this composer away. An edit leaves the draft of a new post alone.
+    func discardDraft() {
+        guard !isEdit else { return }
+        drafts?.remove(pubky: viewer)
+    }
+
+    /// Reopens on a saved draft: text, title, tags and the half-typed tag, with the caret at the end. An article draft
+    /// becomes an article only in a new post's composer.
+    private func seedDraft(_ draft: ComposerDraft) {
+        isArticle = draft.isArticle && context == .post
+        skipsTitleCheck = true
+        articleTitle = draft.articleTitle
+        skipsTitleCheck = false
+        text = draft.text
+        explicitTags = draft.tags
+        tagDraft = draft.tagDraft
+        selection = NSRange(location: text.utf16.count, length: 0)
+        // A field the draft leaves at its default did not run its observer.
+        contentDidChange()
+    }
+
     // MARK: Attachments
 
     /// Adds picked photos (web `handleFilesAdded`): each a photo load of `PickedFile`s. The old entry point of the tests
@@ -622,6 +677,9 @@ final class ComposerModel {
         for task in loadTasks.values { task.cancel() }
         loadTasks = [:]
         deleteDiscardedFiles()
+        // An emptied or swiped-away composer leaves no stale draft; one with something in it keeps what was saved (the
+        // session ended under it, say). Discard and Publish have removed it already. An edit has no draft to forget.
+        if let current = currentDraft, !current.hasContent { drafts?.remove(pubky: viewer) }
     }
 
     /// While a publish runs its files are in use, and after one succeeded they are local display's: only a draft's go.
@@ -753,13 +811,16 @@ final class ComposerModel {
             phase = .failed(.cancelled)
             return
         }
-        let outcome: TagWriteOutcome
         do {
-            outcome = try await writes.publishAndTag(post)
+            try await writes.publish(post)
         } catch {
             phase = .failed(.write(error))
             return
         }
+        // The homeserver accepted the post: the draft is spent before the tags, which a kill could cut short.
+        postAccepted = true
+        drafts?.remove(pubky: viewer)
+        let outcome = await writes.writeTags(for: post)
         await finish(post, tags: outcome, uploads: [])
     }
 
@@ -799,6 +860,10 @@ final class ComposerModel {
     /// The post landed: it is recorded locally (with its photos' files, which are local display's from now on). A plain
     /// repost's tags went on the original, so they show there; any other post carries its own.
     private func finish(_ post: PreparedPost, tags: TagWriteOutcome, uploads: [UploadedAttachment]) async {
+        // The homeserver accepted it: the draft is spent. (A text post removed it right after its PUT; one with photos
+        // gets here when its uploads, post and tags are all done.)
+        postAccepted = true
+        drafts?.remove(pubky: viewer)
         if post.isPlainRepost { tagWrites?.showWritten(tags.written, on: post.tagTargetURI) }
         let local = await localPosts.record(post, writtenTags: tags.written, author: author, parentReplyCount: parent?.post.counts.replies, attachments: uploads, original: original.map { EmbeddedPost($0) })
         dropPrepared()

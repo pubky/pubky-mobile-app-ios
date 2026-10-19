@@ -9,6 +9,7 @@ struct RootView: View {
     let preferencesSync: (String) -> PreferencesSyncService
     let backgroundActivity: any BackgroundActivity
     let blobTransport: any BlobTransport
+    let drafts: any ComposerDraftStore
 
     /// The join screen ("New here?") is showing instead of the sign-in screen.
     @State private var joining = false
@@ -58,7 +59,7 @@ struct RootView: View {
                 }
                 .id(pubky)
             case .authenticated(let pubky, let profile):
-                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds, writes: writes(pubky), preferencesSync: preferencesSync(pubky), backgroundActivity: backgroundActivity, blobTransport: blobTransport, carryOver: carryOver?.pubky == pubky ? carryOver : nil)
+                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds, writes: writes(pubky), preferencesSync: preferencesSync(pubky), backgroundActivity: backgroundActivity, blobTransport: blobTransport, drafts: drafts, carryOver: carryOver?.pubky == pubky ? carryOver : nil)
                     .id(pubky)
             }
         }
