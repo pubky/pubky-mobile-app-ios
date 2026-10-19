@@ -1,15 +1,27 @@
 import Foundation
+import PubkyAppSpecsKit
 import Testing
 @testable import PubkyApp
 
 private let viewer = SDKFixtures.pubky
 private let other = NexusFixtures.author
 
+/// Ids shaped as specs mints them: 13 characters for a record, 26 for a blob.
+private let fileA = "0035Q4D3H1SA0"
+private let fileB = "0035Q4D3H1SB0"
+private let fileC = "0035Q4D3H1SC0"
+private let blobA = "8DRN1DN5GFVPVKDPFR2GA0744A"
+private let blobB = "8DRN1DN5GFVPVKDPFR2GA0744B"
+
 private func fileURI(_ id: String, owner: String = viewer) -> String { "pubky://\(owner)/pub/pubky.app/files/\(id)" }
 private func blobURI(_ id: String, owner: String = viewer) -> String { "pubky://\(owner)/pub/pubky.app/blobs/\(id)" }
 
-/// A file record as Nexus describes it: `src` is its blob.
-private func file(_ id: String, src: String, owner: String = viewer) -> NexusFileDetails {
+private func ffiError(_ verb: String, _ status: String) -> String {
+    "Failed to \(verb): Request failed: Server responded with an error: \(status) - x"
+}
+
+/// A file record as Nexus describes it: `src` is its blob. `uri` is the record's own unless given.
+private func file(_ id: String, src: String, owner: String = viewer, uri: String? = nil) -> NexusFileDetails {
     NexusFileDetails(
         id: id,
         name: "photo.jpg",
@@ -19,7 +31,7 @@ private func file(_ id: String, src: String, owner: String = viewer) -> NexusFil
         createdAt: 1_789_600_000_000_000,
         indexedAt: 1_789_600_000_000,
         ownerID: owner,
-        uri: fileURI(id, owner: owner),
+        uri: uri ?? fileURI(id, owner: owner),
         urls: NexusFileURLs(main: "\(owner)/\(id)/main", feed: nil, small: nil)
     )
 }
@@ -206,5 +218,186 @@ struct FileTableTests {
         #expect(fromCollection == collectionFile.src)
         let fromOriginal = await repository.cache.fileSource(originalFile.uri)
         #expect(fromOriginal == originalFile.src, "a repost's original is read with it")
+    }
+}
+
+/// Deleting a file record and its blob, best effort (web `FileApplication.commitDelete`).
+struct FileDeletionServiceTests {
+    private struct Rig: Sendable {
+        let sdk = FakePubkySDKClient()
+        let cache = NexusCache.inMemoryOnly()
+        let sleeper = ManualSleeper()
+        let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.sessionSecret))
+
+        var writes: SocialWriteService { SocialWriteService(sdk: sdk, store: store, pubky: viewer) }
+        var service: FileDeletionService { FileDeletionService(writes: writes, files: cache, sleep: sleeper.sleep) }
+        /// The DELETEs sent, in order.
+        var deletes: [String] { sdk.writeCalls.filter { $0.method == "DELETE" }.map(\.url) }
+
+        func deleteFiles(_ uris: [String], known: [NexusFileDetails] = []) async {
+            let generation = await cache.fileTableGeneration
+            await service.deleteFiles(uris, known: known, generation: generation)
+        }
+    }
+
+    @Test func eachFileGoesBlobFirstThenRecordAndIsForgotten() async {
+        let rig = Rig()
+        let a = file(fileA, src: blobURI(blobA))
+        let b = file(fileB, src: blobURI(blobB))
+        await rig.cache.recordFiles([a, b], blobsOf: viewer)
+
+        await rig.deleteFiles([a.uri, b.uri])
+        #expect(rig.deletes == [blobURI(blobA), a.uri, blobURI(blobB), b.uri], "a blob before its record, one file at a time")
+        let sourceA = await rig.cache.fileSource(a.uri)
+        let sourceB = await rig.cache.fileSource(b.uri)
+        #expect(sourceA == nil && sourceB == nil, "both records left the table")
+    }
+
+    @Test func aBlobAnotherKnownRecordUsesIsKeptAndOnlyTheRecordGoes() async {
+        let rig = Rig()
+        let a = file(fileA, src: blobURI(blobA))
+        let another = file(fileC, src: blobURI(blobA))
+        await rig.cache.recordFiles([a, another], blobsOf: viewer)
+
+        await rig.deleteFiles([a.uri])
+        #expect(rig.deletes == [a.uri], "the other post's picture still needs the blob")
+        let kept = await rig.cache.fileSource(another.uri)
+        #expect(kept == another.src)
+    }
+
+    @Test func aBlobSharedOnlyWithinThePostIsDeleted() async {
+        let rig = Rig()
+        let a = file(fileA, src: blobURI(blobA))
+        let b = file(fileB, src: blobURI(blobA))
+        await rig.cache.recordFiles([a, b], blobsOf: viewer)
+
+        await rig.deleteFiles([a.uri, b.uri])
+        #expect(rig.deletes == [blobURI(blobA), a.uri, blobURI(blobA), b.uri], "nothing outside the post uses it; the second blob DELETE finds it gone")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aRecordIsKeptWhenItsBlobCannotBeDeletedAndTheNextFileStillGoes() async {
+        let rig = Rig()
+        let a = file(fileA, src: blobURI(blobA))
+        let b = file(fileB, src: blobURI(blobB))
+        await rig.cache.recordFiles([a, b], blobsOf: viewer)
+        rig.sdk.failNextWrites(3, forURLsContaining: "/blobs/\(blobA)", message: ffiError("delete", "500 Internal Server Error"))
+
+        let task = Task { await rig.deleteFiles([a.uri, b.uri]) }
+        await rig.sleeper.waitUntilRequested(1)
+        rig.sleeper.fire()
+        await rig.sleeper.waitUntilRequested(2)
+        rig.sleeper.fire()
+        await task.value
+
+        #expect(rig.deletes == [blobURI(blobA), blobURI(blobA), blobURI(blobA), blobURI(blobB), b.uri], "three tries, then the record is kept and the next file goes")
+        #expect(rig.sleeper.requested == [.milliseconds(500), .milliseconds(1000)], "500 ms × attempt")
+        let keptA = await rig.cache.fileSource(a.uri)
+        let keptB = await rig.cache.fileSource(b.uri)
+        #expect(keptA == a.src, "the record still leads to its blob")
+        #expect(keptB == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aBlobOrRecordAlreadyGoneCountsAsDeleted() async {
+        let rig = Rig()
+        let a = file(fileA, src: blobURI(blobA))
+        let b = file(fileB, src: blobURI(blobB))
+        await rig.cache.recordFiles([a, b], blobsOf: viewer)
+        rig.sdk.failNextWrites(1, forURLsContaining: "/blobs/\(blobA)", message: ffiError("delete", "404 Not Found"))
+        // The fake holds one transient fragment at a time; the second 404 is a standing failure of its own URL.
+        rig.sdk.setWriteFailure(ffiError("delete", "404 Not Found"), forURLsContaining: "/files/\(fileB)")
+
+        await rig.deleteFiles([a.uri, b.uri])
+        #expect(rig.deletes == [blobURI(blobA), a.uri, blobURI(blobB), b.uri], "a 404 is not retried and does not stop the record")
+        #expect(rig.sleeper.requested.isEmpty)
+        let sourceA = await rig.cache.fileSource(a.uri)
+        let sourceB = await rig.cache.fileSource(b.uri)
+        #expect(sourceA == nil && sourceB == nil, "both records are forgotten")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSignOutDuringTheCleanupStopsItBeforeTheNextFile() async {
+        let rig = Rig()
+        let a = file(fileA, src: blobURI(blobA))
+        let b = file(fileB, src: blobURI(blobB))
+        // Another post's record uses blobB, so before the sign-out blobB would be kept.
+        await rig.cache.recordFiles([file(fileC, src: blobURI(blobB))], blobsOf: viewer)
+        rig.sdk.holdWrites()
+
+        let task = Task { await rig.deleteFiles([a.uri, b.uri], known: [a, b]) }
+        await rig.sdk.waitUntilWritesHeld(1)
+        await rig.cache.removeAll()
+        rig.sdk.releaseWrites()
+        await task.value
+
+        #expect(rig.deletes == [blobURI(blobA), a.uri], "the DELETE under way finished, then the cleanup stopped: the emptied table no longer says whether blobB is shared")
+    }
+
+    @Test func anUnknownBlobIsReadFromTheRecordOnTheHomeserver() async throws {
+        let rig = Rig()
+        let record = try createFile(author: viewer, name: "photo.jpg", src: blobURI(blobA), contentType: "image/jpeg", size: 10)
+        rig.sdk.setPublicFile(record.json, at: record.url)
+
+        await rig.deleteFiles([record.url])
+        #expect(rig.sdk.publicReadCalls == [record.url])
+        #expect(rig.deletes == [blobURI(blobA), record.url])
+    }
+
+    @Test func aRecordThatIsGoneOrUnreadableIsLeftAlone() async {
+        let rig = Rig()
+        // The fake answers a file it does not have with the 404 the FFI reports.
+        rig.sdk.setReadFailure("Request failed: 503", forURLsContaining: fileURI(fileB))
+
+        await rig.deleteFiles([fileURI(fileA), fileURI(fileB)])
+        #expect(rig.sdk.writeCalls.isEmpty, "the blob of either is unknown: nothing is deleted")
+        #expect(rig.sdk.publicReadCalls == [fileURI(fileA), fileURI(fileB)], "both were read")
+    }
+
+    @Test(arguments: [
+        fileURI(fileA, owner: other),
+        "pubky://\(viewer)/pub/pubky.app/profile.json",
+        "pubky://\(viewer)/pub/pubky.app/posts/0035Q4D3H1SF0",
+        fileURI(fileA) + "/extra",
+        "https://example.com/pub/pubky.app/files/\(fileA)",
+    ])
+    func anAttachmentThatIsNotTheViewersFileRecordIsSkipped(uri: String) async {
+        let rig = Rig()
+        // The blob is known, so only the record's own URI can stop the DELETEs.
+        await rig.deleteFiles([uri], known: [file(fileA, src: blobURI(blobA), uri: uri)])
+        #expect(rig.sdk.writeCalls.isEmpty, "\(uri)")
+        #expect(rig.sdk.publicReadCalls.isEmpty)
+    }
+
+    @Test(arguments: [
+        blobURI(blobA, owner: other),
+        "https://evil.example/pub/pubky.app/blobs/\(blobA)",
+        fileURI(fileB),
+        blobURI(blobA) + "/extra",
+    ])
+    func aRecordWhoseBlobIsNotTheViewersIsKept(src: String) async {
+        let rig = Rig()
+        await rig.deleteFiles([fileURI(fileA)], known: [file(fileA, src: src)])
+        #expect(rig.sdk.writeCalls.isEmpty, "\(src)")
+    }
+
+    @Test func aFileListedTwiceIsDeletedOnce() async {
+        let rig = Rig()
+        // Known to the call, not only to the table (which forgets it after the first pass): a second pass would delete again.
+        let a = file(fileA, src: blobURI(blobA))
+
+        await rig.deleteFiles([a.uri, a.uri], known: [a])
+        #expect(rig.deletes == [blobURI(blobA), a.uri])
+    }
+
+    @Test func specsNamesFileAndBlobURIs() throws {
+        let parsedFile = try parseUri(uri: fileUri(author: viewer, fileId: fileA))
+        #expect(parsedFile.userId == viewer && parsedFile.resource == "files" && parsedFile.resourceId == fileA)
+        let parsedBlob = try parseUri(uri: blobUri(author: viewer, blobId: blobA))
+        #expect(parsedBlob.userId == viewer && parsedBlob.resource == "blobs" && parsedBlob.resourceId == blobA)
+
+        #expect(FileDeletionService.isOwn(fileURI(fileA), .file, of: viewer))
+        #expect(FileDeletionService.isOwn(blobURI(blobA), .blob, of: viewer))
+        #expect(!FileDeletionService.isOwn(fileURI(fileA), .blob, of: viewer), "a record is not a blob")
+        #expect(!FileDeletionService.isOwn(blobURI(blobA), .file, of: viewer), "and a blob is not a record")
+        #expect(!FileDeletionService.isOwn(fileURI(fileA, owner: other), .file, of: viewer), "another account's is not the viewer's")
+        #expect(!FileDeletionService.isOwn("not a uri", .file, of: viewer))
     }
 }

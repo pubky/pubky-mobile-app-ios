@@ -347,6 +347,30 @@ struct MediaWriteServiceTests {
         #expect(source == nil)
     }
 
+    @Test func anOlderPostsDeleteKeepsTheBlobOfAPostThatMayHaveLanded() async throws {
+        let rig = Rig()
+        let image = try rig.image(1)
+        rig.sdk.setWriteFailure(ffiError("put", "504 Gateway Timeout"), forURLsContaining: "/posts/")
+        guard case .failure(.postOutcomeUnknown(_, _, let attachments)) = await rig.publish([.prepared(image)]) else {
+            Issue.record("expected an unknown post outcome")
+            return
+        }
+        let newer = try #require(attachments.first)
+
+        // An older post of the viewer's lists the same photo: another record, the same blob.
+        let olderURI = "pubky://\(owner)/pub/pubky.app/files/0035Q4D3H1SA0"
+        var object = NexusFixtures.fileJSON(uri: olderURI, owner: owner, id: "0035Q4D3H1SA0")
+        object["src"] = newer.blobURI
+        let older = try JSONDecoder().decode(NexusFileDetails.self, from: NexusFixtures.data(object))
+        let generation = await rig.cache.fileTableGeneration
+        let writes = SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner)
+
+        await FileDeletionService(writes: writes, files: rig.cache, sleep: rig.sleeper.sleep).deleteFiles([olderURI], known: [older], generation: generation)
+        #expect(rig.deletes == [olderURI], "the blob stays: the newer post may be live and its record is known")
+        let stillKnown = await rig.cache.fileSource(newer.fileURI)
+        #expect(stillKnown == newer.blobURI)
+    }
+
     @Test func classification() {
         let definite = ["400 Bad Request", "401 Unauthorized", "403 Forbidden", "404 Not Found", "409 Conflict", "413 Payload Too Large", "429 Too Many Requests", "507 Insufficient Storage"]
         for status in definite {

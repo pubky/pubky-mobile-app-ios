@@ -1,0 +1,98 @@
+import Foundation
+import os
+import PubkyAppSpecsKit
+
+/// Deletes the viewer's file records and their blobs from their homeserver, best effort (web
+/// `FileApplication.commitDelete`): per file, in order, the blob unless another known record uses it, then the record.
+/// `DeletedPostsModel` calls it for a deleted post's attachments; a collection's cover or the files an edit removed go
+/// the same way on the web.
+///
+/// - The blob is the record's `src`: from `known` (the files a card was hydrated with), else `NexusCache`'s file
+///   table, else a public GET of the record. A record that is gone or cannot be read is left: its blob is unknown.
+/// - Each DELETE is `MediaWriteService.deleteIdempotent`. When the blob cannot be deleted the record is kept, so it
+///   still leads to the blob.
+/// - Only `owner`'s own `files/<id>` and `blobs/<id>` URIs, exactly as specs builds them, are ever sent. pubky-core-ffi
+///   deletes the path after `/pub/` on the session's own homeserver whatever the URL's host, so a foreign or malformed
+///   URI must never reach it (the web refuses such writes in `HomeserverService.request`).
+/// - A sign-out or account switch since `generation` (the table was emptied) stops it at the next blob decision; the
+///   web has no session left then.
+/// - Nothing is thrown or shown; failures are logged. `Task.isCancelled` is checked before each file.
+struct FileDeletionService: Sendable {
+    enum Kind: Sendable { case file, blob }
+
+    private static let logger = Logger(subsystem: "app.pubky.ios", category: "media")
+
+    /// A `pinned()` service: one session read for the whole cleanup.
+    let writes: SocialWriteService
+    let files: NexusCache
+    /// The wait between DELETE attempts; tests end it by hand.
+    let sleep: DebounceSleep
+
+    init(writes: SocialWriteService, files: NexusCache, sleep: @escaping DebounceSleep = systemSleep) {
+        self.writes = writes
+        self.files = files
+        self.sleep = sleep
+    }
+
+    /// `generation` is `files.fileTableGeneration` as read before the post DELETE.
+    func deleteFiles(_ fileURIs: [String], known: [NexusFileDetails], generation: Int) async {
+        let owner = writes.pubky
+        let batch = Set(fileURIs)
+        let knownSources = Dictionary(known.map { ($0.uri, $0.src) }, uniquingKeysWith: { first, _ in first })
+        for uri in fileURIs.uniqued(by: \.self) {
+            guard !Task.isCancelled else { return }
+            guard Self.isOwn(uri, .file, of: owner) else {
+                Self.logger.notice("Skipped an attachment that is not one of the viewer's file records")
+                continue
+            }
+            let src: String
+            if let source = knownSources[uri] {
+                src = source
+            } else if let source = await files.fileSource(uri) {
+                src = source
+            } else if let source = await publishedSource(of: uri) {
+                src = source
+            } else {
+                continue
+            }
+            guard Self.isOwn(src, .blob, of: owner) else {
+                Self.logger.notice("Kept a file record whose blob is not the viewer's")
+                continue
+            }
+            guard let shared = await files.isBlob(src, usedOutside: batch, since: generation) else {
+                Self.logger.notice("Stopped deleting files: the account's data was cleared")
+                return
+            }
+            if !shared {
+                guard await MediaWriteService.deleteIdempotent(src, writes: writes, sleep: sleep) else { continue }
+            }
+            guard await MediaWriteService.deleteIdempotent(uri, writes: writes, sleep: sleep) else { continue }
+            await files.forgetFile(uri)
+        }
+    }
+
+    /// Whether `uri` is exactly `owner`'s `files/<id>` (or `blobs/<id>`) URI as specs builds it.
+    static func isOwn(_ uri: String, _ kind: Kind, of owner: String) -> Bool {
+        guard let parsed = try? parseUri(uri: uri), parsed.userId == owner, let id = parsed.resourceId, !id.isEmpty else { return false }
+        switch kind {
+        case .file: return parsed.resource == "files" && fileUri(author: owner, fileId: id) == uri
+        case .blob: return parsed.resource == "blobs" && blobUri(author: owner, blobId: id) == uri
+        }
+    }
+
+    /// The record's `src` as the homeserver has it (web: a GET when no local row has it). Nil when it is gone (404)
+    /// or cannot be read; either way there is nothing this cleanup can do for it.
+    private func publishedSource(of fileURI: String) async -> String? {
+        switch SDKResponseDecoder.payload(from: await writes.sdk.getPublic(url: fileURI)) {
+        case .success(let json):
+            return (try? JSONDecoder().decode(FileRecordSource.self, from: Data(json.utf8)))?.src
+        case .failure(.sdk(let message)) where FFIHTTPStatus.parse(message) == 404:
+            return nil
+        case .failure:
+            Self.logger.error("Could not read a file record to delete")
+            return nil
+        }
+    }
+
+    private struct FileRecordSource: Decodable { let src: String }
+}
