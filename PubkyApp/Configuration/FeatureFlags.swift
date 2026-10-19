@@ -46,4 +46,20 @@ enum FeatureFlags {
     #else
     static let postFileAttachments = false
     #endif
+
+    // Not shipped yet: on in Debug, off in Release until tested on a device.
+    #if DEBUG
+    /// Writing articles (architecture.md, Articles): the composer's Add article button. `false` hides it; articles stay
+    /// readable.
+    static let articleWriting = true
+    /// Editing a published post (architecture.md, Editing): `false` hides Edit post in a post's More menu.
+    static let postEditing = true
+    /// Drafts that survive the app being killed (architecture.md, Drafts): `false` stops the composer saving its draft
+    /// when the app leaves the foreground and reopening a saved one at launch.
+    static let composerDrafts = true
+    #else
+    static let articleWriting = false
+    static let postEditing = false
+    static let composerDrafts = false
+    #endif
 }

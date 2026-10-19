@@ -25,4 +25,11 @@ struct FeatureFlagsTests {
     @Test func onboardingIsOnInDebug() {
         #expect(FeatureFlags.onboarding)
     }
+
+    /// Release compiles these three off (`#else false`); a test host only ever runs the Debug values.
+    @Test func composerFeaturesAreOnInDebugBuilds() {
+        #expect(FeatureFlags.articleWriting)
+        #expect(FeatureFlags.postEditing)
+        #expect(FeatureFlags.composerDrafts)
+    }
 }
