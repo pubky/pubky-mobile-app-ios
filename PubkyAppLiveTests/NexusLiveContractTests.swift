@@ -103,6 +103,20 @@ struct NexusLiveContractTests {
         #expect(discovery.hotTags.count == NexusPolicy.hotTagsCount)
     }
 
+    /// The onboarding's follow suggestions (web `userStreamApi.starterPack`, pubky-nexus #1024): the production Nexus has
+    /// to serve `source=starter_pack`, or the step shows "Suggestions are unavailable". Asked without a viewer, so it
+    /// is about the route and not about whom the account follows.
+    @Test func starterPackIDsDecodeForPopularTags() async throws {
+        let withViewer = endpoints.starterPackUserIDs(tags: ["bitcoin", "pubky"], viewerID: Self.account, limit: OnboardingPolicy.suggestionsLimit)
+        var components = try #require(URLComponents(url: withViewer, resolvingAgainstBaseURL: false))
+        components.queryItems = components.queryItems?.filter { $0.name != "viewer_id" }
+        let url = try #require(components.url)
+        let (data, response) = try await URLSession.shared.data(from: url)
+        #expect((response as? HTTPURLResponse)?.statusCode == 200, "source=starter_pack is not served: \(url)")
+        let ids = try JSONDecoder().decode([String].self, from: data)
+        #expect(ids.count <= OnboardingPolicy.suggestionsLimit)
+    }
+
     // MARK: Search
 
     @Test func searchEndpointsAnswer() async throws {

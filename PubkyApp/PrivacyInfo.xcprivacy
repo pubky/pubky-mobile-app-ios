@@ -10,6 +10,8 @@
 
 	<!-- What leaves the device, and where it goes:
 	     - the user's public key: `viewer_id` on Nexus reads, and the identity every homeserver write is filed under;
+	       the topics a new account picks go with it on the follow-suggestions request, and the key alone on the request
+	       that asks Nexus to index the account;
 	     - what the user writes (posts, replies, reposts, tags, follows, mutes, settings.json, and profile.json with
 	       their name, bio and links): PUT to their homeserver;
 	     - the photos the user attaches to a post, reply or repost, and the picture they crop as their avatar: PUT to

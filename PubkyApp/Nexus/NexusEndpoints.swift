@@ -239,6 +239,18 @@ struct NexusEndpoints: Sendable {
 
     // MARK: Onboarding
 
+    /// `v0/stream/users/ids?source=starter_pack&tags=a,b&viewer_id=…&limit=…`: the ids of people to follow for these
+    /// interests, in the order the tags were picked (web `userStreamApi.starterPack`). Nexus leaves out `viewerID` and
+    /// everyone they follow.
+    func starterPackUserIDs(tags: [String], viewerID: String, limit: Int) -> URL {
+        nexus("v0/stream/users/ids", query: [
+            URLQueryItem(name: "source", value: "starter_pack"),
+            URLQueryItem(name: "tags", value: tags.joined(separator: ",")),
+            URLQueryItem(name: "viewer_id", value: viewerID),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ])
+    }
+
     /// `v0/ingest/{pubky}` (PUT), which asks Nexus to index a pubky it does not know (web `bootstrapApi.ingest`). The
     /// pubky is one encoded path segment.
     func ingest(_ pubky: String) -> URL {
