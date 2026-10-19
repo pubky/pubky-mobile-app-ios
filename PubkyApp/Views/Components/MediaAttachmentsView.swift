@@ -3,8 +3,8 @@ import SwiftUI
 
 /// Attachments split by media type like the web app's `PostAttachments`: images and videos in a
 /// grid (images via the CDN `feed` variant, videos via `main`), audio as a player row, anything
-/// else as a file row that opens the `main` URL. An image the viewer just published shows from its
-/// local file (`LocalPostsModel`) while the CDN may not have it yet.
+/// else as a file row that opens the `main` URL. An image, video or audio file the viewer just published shows or plays
+/// from its local file (`LocalPostsModel`) while the CDN may not have it yet.
 ///
 /// A card shows at most `maxVisibleMedia` images and videos, the last one badged with how many more there are; the
 /// post's detail shows them all (web `PostAttachmentsImagesAndVideos`: `MAX_VISIBLE_MEDIA` and its "+N" overlay in
@@ -15,6 +15,8 @@ struct MediaAttachmentsView: View {
     /// The post's detail: every image and video.
     var showsAll = false
 
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
+
     /// Web `MAX_VISIBLE_MEDIA`.
     nonisolated static let maxVisibleMedia = 4
 
@@ -22,6 +24,12 @@ struct MediaAttachmentsView: View {
     nonisolated static func visibleMedia(_ visual: [NexusFileDetails], showsAll: Bool) -> (shown: [NexusFileDetails], hidden: Int) {
         let shown = showsAll ? visual : Array(visual.prefix(maxVisibleMedia))
         return (shown, visual.count - shown.count)
+    }
+
+    /// Where a video or audio file plays from: the local file the viewer just uploaded while the post keeps it (a card
+    /// would otherwise wait for Nexus to index the file), else the CDN's `main`.
+    nonisolated static func playbackURL(_ file: NexusFileDetails, local: URL?, endpoints: NexusEndpoints) -> URL {
+        local ?? endpoints.fileURL(relativePath: file.urls.main)
     }
 
     var body: some View {
@@ -35,7 +43,10 @@ struct MediaAttachmentsView: View {
                 VisualGrid(files: shown, hiddenCount: hiddenCount, endpoints: endpoints)
             }
             ForEach(audios, id: \.uri) { file in
-                AudioAttachmentRow(url: endpoints.fileURL(relativePath: file.urls.main), name: file.name)
+                // Rebuilt when the local file goes (`LocalPostsModel` deletes it after its lifetime): the CDN's takes over.
+                let url = Self.playbackURL(file, local: localPosts?.localFileURL(for: file.uri), endpoints: endpoints)
+                AudioAttachmentRow(url: url, name: file.name)
+                    .id(url)
             }
             ForEach(others, id: \.uri) { file in
                 FileAttachmentRow(file: file, url: endpoints.fileURL(relativePath: file.urls.main))
@@ -50,6 +61,8 @@ private struct VisualGrid: View {
     let hiddenCount: Int
     let endpoints: NexusEndpoints
 
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
+
     var body: some View {
         let columns = files.count == 1 ? 1 : 2
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.s2), count: columns), spacing: Spacing.s2) {
@@ -58,7 +71,9 @@ private struct VisualGrid: View {
                     .aspectRatio(files.count == 1 ? 16 / 10 : 1, contentMode: .fit)
                     .overlay {
                         if file.isVideo {
-                            VideoAttachment(url: endpoints.fileURL(relativePath: file.urls.main), name: file.name)
+                            let url = MediaAttachmentsView.playbackURL(file, local: localPosts?.localFileURL(for: file.uri), endpoints: endpoints)
+                            VideoAttachment(url: url, name: file.name)
+                                .id(url)
                         } else {
                             RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain), points: files.count == 1 ? 320 : 180, fileURI: file.uri)
                                 .accessibilityLabel(file.name)
@@ -123,10 +138,12 @@ struct RemoteImage: View {
 /// A poster and a Play button; the player is made, and plays, only when the user asks. It is let go again when
 /// the card leaves the screen.
 private struct VideoAttachment: View {
+    let url: URL
     let name: String
     @State private var playback: MediaPlayback<AVPlayerEngine>
 
     init(url: URL, name: String) {
+        self.url = url
         self.name = name
         _playback = State(initialValue: MediaPlayback { AVPlayerEngine(url: url) })
     }
@@ -149,6 +166,10 @@ private struct VideoAttachment: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Play video \(name)")
+                #if DEBUG
+                // Tells the UI journey whether the card plays the file just uploaded or the CDN's.
+                .accessibilityIdentifier(url.isFileURL ? AccessibilityID.postVideoLocal : "post.video")
+                #endif
             }
         }
         .onDisappear { playback.release() }
@@ -159,10 +180,12 @@ private struct VideoAttachment: View {
 /// the start. The audio session is `.playback` while it plays (see `PlaybackCoordinator`), and a second audio
 /// row starting stops this one.
 private struct AudioAttachmentRow: View {
+    let url: URL
     let name: String
     @State private var playback: MediaPlayback<AVPlayerEngine>
 
     init(url: URL, name: String) {
+        self.url = url
         self.name = name
         _playback = State(initialValue: MediaPlayback { AVPlayerEngine(url: url) })
     }
@@ -178,6 +201,9 @@ private struct AudioAttachmentRow: View {
                     .foregroundStyle(Color.baseForeground)
             }
             .accessibilityLabel(playback.isPlaying ? "Pause \(name)" : "Play \(name)")
+            #if DEBUG
+            .accessibilityIdentifier(url.isFileURL ? AccessibilityID.postAudioLocal : "post.audio")
+            #endif
             Image(.iconMusic).resizable().frame(width: 16, height: 16).foregroundStyle(Color.baseMutedForeground)
             Text(name).font(PubkyFont.caption).foregroundStyle(Color.baseSecondaryForeground).lineLimit(1)
             Spacer()
