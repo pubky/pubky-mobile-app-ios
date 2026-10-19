@@ -19,6 +19,20 @@ struct ArticleContentTests {
         #expect(ArticleContent.attachmentReferences(in: "![a](attachment:2) ![b](attachment:10)") == [2, 10])
     }
 
+    @Test func aSlotZeroExampleInCodeKeepsTheCover() {
+        let fenced = "How to add an image:\n\n```\n![cover](attachment:0)\n```"
+        #expect(ArticleContent(title: "t", body: fenced).referencesSlotZero == false, "an example in a fence is not an image")
+        #expect(ArticleContent(title: "t", body: "Write `![cover](attachment:0)` to use it").referencesSlotZero == false, "nor one in a code span")
+        #expect(ArticleContent(title: "t", body: "![cover](attachment:0)\n\n```\ncode\n```").referencesSlotZero, "the real thing still counts")
+        #expect(ArticleContent.attachmentReferences(in: fenced).isEmpty)
+    }
+
+    @Test func anEntityEscapedSlotZeroReferenceCounts() {
+        #expect(ArticleContent(title: "t", body: "![x](attachment:&#48;)").referencesSlotZero, "`&#48;` is the 0 the reader renders")
+        #expect(ArticleContent(title: "t", body: "![x](attachment:&#49;)").referencesSlotZero == false, "and `&#49;` is slot 1")
+        #expect(ArticleContent.attachmentReferences(in: "AT&T has no images").isEmpty)
+    }
+
     @Test func excerptIsFirstParagraphWithoutImagesOrHeadings() {
         let body = "![cover](attachment:0)\n\n# Heading\n\nFirst paragraph\nspans lines.\n\nSecond paragraph."
         #expect(ArticleContent(title: "t", body: body).excerpt == "First paragraph spans lines.")
