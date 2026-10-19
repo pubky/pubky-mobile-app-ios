@@ -151,12 +151,12 @@ final class ComposerModel {
     /// title under a new one.
     var articleTitle = "" {
         didSet {
-            guard !isRefusingTitle, !articleTitle.utf16.elementsEqual(oldValue.utf16) else { return }
+            guard !skipsTitleCheck, !articleTitle.utf16.elementsEqual(oldValue.utf16) else { return }
             let growsPastTheLimit = ArticleRules.length(articleTitle) > ArticleRules.titleMaxLength && ArticleRules.length(articleTitle) >= ArticleRules.length(oldValue)
             if !isEditable || growsPastTheLimit {
-                isRefusingTitle = true
+                skipsTitleCheck = true
                 articleTitle = oldValue
-                isRefusingTitle = false
+                skipsTitleCheck = false
             } else {
                 contentDidChange()
             }
@@ -176,12 +176,14 @@ final class ComposerModel {
     @ObservationIgnored private let localPosts: LocalPostsModel
     @ObservationIgnored private let authorLoader: (@Sendable () async -> NexusUserDetails?)?
     @ObservationIgnored private let localProfile: LocalProfileModel?
+    /// Shows an accepted edit on every card until Nexus catches up.
+    @ObservationIgnored private let editedPosts: EditedPostsModel?
     /// Shows a plain repost's tags on the post they were written on.
     @ObservationIgnored private let tagWrites: TagModel?
     /// Checks and prepares a pick once its file is loaded.
     @ObservationIgnored private let intake: AttachmentIntake
-    /// `articleTitle` is being put back; its observer ignores that assignment.
-    @ObservationIgnored private var isRefusingTitle = false
+    /// `articleTitle` is being put back, or seeded with a title another client wrote: its observer ignores that assignment.
+    @ObservationIgnored private var skipsTitleCheck = false
     /// The object built for the current text and tags, kept so a retry re-sends it.
     @ObservationIgnored private var prepared: PreparedPost?
     /// The uploads `prepared` points at when it has photos: a retry re-sends the post without uploading them again.
@@ -208,6 +210,7 @@ final class ComposerModel {
         mentions: MentionSearchModel,
         localProfile: LocalProfileModel? = nil,
         tagWrites: TagModel? = nil,
+        editedPosts: EditedPostsModel? = nil,
         author: NexusUserDetails? = nil,
         loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil,
         intake: AttachmentIntake = AttachmentIntake()
@@ -220,9 +223,11 @@ final class ComposerModel {
         self.mentions = mentions
         self.localProfile = localProfile
         self.tagWrites = tagWrites
+        self.editedPosts = editedPosts
         self.author = author.map { localProfile?.details($0) ?? $0 }
         self.authorLoader = loadAuthor
         self.intake = intake
+        if case .edit(let post) = context { seedEdit(from: post) }
     }
 
     // MARK: Derived state
@@ -250,12 +255,18 @@ final class ComposerModel {
     var canPublish: Bool {
         guard isEditable, !isLoadingAttachments else { return false }
         if isArticle { return ArticleRules.canPublish(title: articleTitle, body: text) }
+        // An edit needs text or files the post keeps; it need not differ from the post (web `canSubmitPost`).
+        if let edited = context.editedPost { return (characterCount > 0 || !(edited.details.attachments ?? []).isEmpty) && !isOverLimit }
         return (characterCount > 0 || !attachments.isEmpty || isRepost) && !isOverLimit
     }
     /// There is something to lose: the sheet asks before discarding and swipe-to-dismiss is off.
     var hasContent: Bool {
-        characterCount > 0 || !explicitTags.isEmpty || !tagDraft.isEmpty || !attachments.isEmpty
-            || !articleTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let typed = characterCount > 0 || !explicitTags.isEmpty || !tagDraft.isEmpty || !attachments.isEmpty
+        let hasTitle = !articleTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        // The files an edited post keeps count as the web's `existingAttachments` do: clearing the caption of a photo post
+        // still has something to lose.
+        let keepsFiles = !(context.editedPost?.details.attachments ?? []).isEmpty
+        return typed || hasTitle || keepsFiles
     }
 
     /// A picked photo is still loading: Post waits for it.
@@ -265,7 +276,7 @@ final class ComposerModel {
     /// How many more photos fit. The picker's limit: 0 there would mean no limit, so the button is disabled instead.
     var remainingAttachmentSlots: Int { max(0, attachmentLimit - attachments.count) }
     /// The photo button works: not while publishing, and not when the post is full.
-    var canAddAttachments: Bool { isEditable && remainingAttachmentSlots > 0 }
+    var canAddAttachments: Bool { isEditable && !isEdit && remainingAttachmentSlots > 0 }
 
     /// The id of the object a retry would re-send; nil when the next publish prepares a new one.
     var preparedPostID: String? { prepared?.id }
@@ -275,7 +286,7 @@ final class ComposerModel {
     /// Static copy for the last failure, never the SDK's own message: the one table, `ComposeFailure`'s (the web's).
     var errorMessage: String? {
         guard case .failed(let failure) = phase else { return nil }
-        return failure.message(isReply: isReply, isRepost: isRepost)
+        return isEdit ? failure.editMessage : failure.message(isReply: isReply, isRepost: isRepost)
     }
 
     /// The composer's one inline line: the publish failure, else what stopped an article, else what was not added.
@@ -305,6 +316,7 @@ final class ComposerModel {
 
     /// The sheet's title.
     var screenTitle: String {
+        if isEdit { return isArticle ? "Edit Article" : "Edit Post" }
         if isArticle { return "New Article" }
         if isRepost { return "Repost" }
         return isReply ? "Reply" : "New post"
@@ -312,6 +324,7 @@ final class ComposerModel {
 
     /// The text view's placeholder: web `POST_INPUT_PLACEHOLDER`, but the reply's, which keeps iOS's own.
     var placeholder: String {
+        if isEdit { return "Edit post" }
         if isRepost { return "Optional comment" }
         return isReply ? "Post your reply" : "What's on your mind?"
     }
@@ -319,11 +332,13 @@ final class ComposerModel {
     /// The toolbar button that publishes.
     var publishLabel: String {
         if isArticle { return "Publish Article" }
+        if isEdit { return "Edit" }
         return isRepost ? "Repost" : "Post"
     }
 
     /// The title of the confirmation that closing with something typed asks.
     var discardTitle: String {
+        if isEdit { return "Discard changes?" }
         if isArticle { return "Discard article?" }
         if isRepost { return "Discard repost?" }
         return isReply ? "Discard reply?" : "Discard post?"
@@ -333,8 +348,8 @@ final class ComposerModel {
     /// when the limit is the reason.
     var postAccessibilityLabel: String {
         switch phase {
-        case .publishing: return isRepost ? "Reposting" : isArticle ? "Publishing" : "Posting"
-        case .published: return isRepost ? "Reposted" : isArticle ? "Published" : "Posted"
+        case .publishing: return isEdit ? "Saving" : isRepost ? "Reposting" : isArticle ? "Publishing" : "Posting"
+        case .published: return isEdit ? "Saved" : isRepost ? "Reposted" : isArticle ? "Published" : "Posted"
         case .editing, .failed:
             return isOverLimit ? "\(publishLabel), \(overLimitBy) characters over the limit" : publishLabel
         }
@@ -430,8 +445,9 @@ final class ComposerModel {
     /// "Add article" is offered to a new post only, and once (web `hideArticleButton`).
     var canStartArticle: Bool { context == .post && !isArticle && isEditable }
 
-    /// The photo button is hidden in an article: its one image is the cover, picked in the Header section.
-    var showsPhotoButton: Bool { !isArticle }
+    /// The photo button is hidden in an article, whose one image is the cover picked in the Header section, and in an edit,
+    /// which leaves the post's files as they are.
+    var showsPhotoButton: Bool { !isArticle && !isEdit }
 
     /// The warning under the article's body when it nears or passes its limit.
     var articleLengthWarning: ArticleRules.LengthWarning? { isArticle ? ArticleRules.lengthWarning(body: text) : nil }
@@ -461,7 +477,75 @@ final class ComposerModel {
     }
 
     /// How many of the post's own attachment slots an article body may keep referencing (an edit keeps its own).
-    private var keptAttachmentSlots: Int { 0 }
+    private var keptAttachmentSlots: Int { context.editedPost?.details.attachments?.count ?? 0 }
+
+    // MARK: Edit
+
+    /// The composer edits one of the viewer's own posts (web `DialogEditPost`).
+    var isEdit: Bool { context.isEdit }
+
+    /// An edit writes no tags (web: the tags input is disabled), so the tag row and button are not offered.
+    var isTaggable: Bool { !isEdit }
+
+    /// The files of the post being edited, shown read-only under its text: the local copy while `LocalPostsModel` keeps
+    /// one (a post edited before Nexus has its file records shows them, as its card does), else Nexus's. Empty for any
+    /// other composer.
+    var editFiles: [NexusFileDetails] {
+        guard let original = context.editedPost else { return [] }
+        return localPosts.shownAttachments(for: original)
+    }
+
+    /// Opens on the post's text, or on an article's title and body, with the caret at the end.
+    private func seedEdit(from post: TimelinePost) {
+        if post.details.kind == PostKind.long.rawValue, let article = ArticleContent.parse(post.details.content) {
+            isArticle = true
+            skipsTitleCheck = true
+            articleTitle = article.title
+            skipsTitleCheck = false
+            text = article.body
+        } else {
+            text = post.details.content
+        }
+        selection = NSRange(location: text.utf16.count, length: 0)
+        // `text` may equal its default (a photo post with no caption), and then its observer did not run.
+        contentDidChange()
+    }
+
+    /// The edit: prepare (unless a retry already has the object), PUT it under the post's own id, then show it
+    /// everywhere. Never recorded as a new post and never tagged. A failure keeps the object, so a retry re-sends it.
+    private func publishEdit(of original: TimelinePost) async {
+        let post: PreparedPost
+        if let prepared {
+            post = prepared
+        } else {
+            do {
+                if isArticle {
+                    post = try writes.prepareArticleEdit(of: original, title: articleTitle, body: text)
+                } else {
+                    post = try writes.prepareEdit(of: original, content: text)
+                }
+            } catch {
+                phase = .failed(.write(error))
+                return
+            }
+            prepared = post
+        }
+
+        guard !Task.isCancelled else {
+            phase = .failed(.cancelled)
+            return
+        }
+        do {
+            try await writes.publish(post)
+        } catch {
+            phase = .failed(.write(error))
+            return
+        }
+        let shown = await editedPosts?.record(post, editing: original) ?? original.replacingContent(post.content)
+        dropPrepared()
+        published = Published(post: shown, tags: TagWriteOutcome())
+        phase = .published
+    }
 
     // MARK: Attachments
 
@@ -634,7 +718,9 @@ final class ComposerModel {
         backgroundToken = backgroundActivity.begin(name: "app.pubky.ios.publish") { [weak self] in
             self?.backgroundTimeExpired()
         }
-        if attachments.isEmpty {
+        if case .edit(let original) = context {
+            await publishEdit(of: original)
+        } else if attachments.isEmpty {
             await publishText()
         } else {
             await publishWithPhotos()

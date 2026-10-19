@@ -58,7 +58,9 @@ private struct ComposerToolbar: View {
                     model.insertAt()
                 }
             }
-            ToolbarIconButton(icon: .iconTag, label: "Add tag", identifier: AccessibilityID.composerTagButton, action: focusTagField)
+            if model.isTaggable {
+                ToolbarIconButton(icon: .iconTag, label: "Add tag", identifier: AccessibilityID.composerTagButton, action: focusTagField)
+            }
             if FeatureFlags.postAttachments && model.showsPhotoButton {
                 if FeatureFlags.postFileAttachments {
                     Menu {

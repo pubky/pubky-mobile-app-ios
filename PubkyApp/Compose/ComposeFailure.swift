@@ -53,6 +53,12 @@ enum ComposeFailure: Error, Equatable, Sendable {
         return isReply ? "Could not post reply. Try again." : "Could not create post. Try again."
     }
 
+    /// The copy of a failed edit of a post (web `usePost.tsx`'s edit catch): a lost session (none, or a 401) is "Session
+    /// expired. Please sign in.", anything else "Could not update post. Try again.". There is no storage-limit case.
+    var editMessage: String {
+        isSessionExpired ? Self.sessionExpiredMessage : "Could not update post. Try again."
+    }
+
     /// The Edit profile form's copy (web `useProfileForm`'s catch): a size limit keeps its copy, a lost session (none,
     /// or a 401) is "Session expired. Please sign in.", a 403 "Could not save profile", and anything else "Could not
     /// update profile", a 507 included (the form has no storage copy), as a specs refusal or a cancelled save.

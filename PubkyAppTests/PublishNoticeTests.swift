@@ -111,4 +111,16 @@ struct PublishNoticeTests {
         #expect(center.notice?.message == "Profile updated")
         #expect(center.notice?.target == nil)
     }
+
+    @Test func anEditSaysPostUpdatedWithNothingToView() throws {
+        let edited = try timelinePost(id: "0035Q4D3H1SF1", author: viewer, content: "new text")
+        let notice = PublishNotice(published: ComposerModel.Published(post: edited, tags: TagWriteOutcome()), context: .edit(edited))
+        #expect(notice.message == "Post updated")
+        #expect(notice.target == nil, "the web's toast has no action")
+        #expect(!notice.isVisible(onTopOf: .post(author: viewer, id: "0035Q4D3H1SF1")))
+        #expect(notice.shown(onTopOf: .post(author: viewer, id: "0035Q4D3H1SF1"))?.message == "Post updated")
+        let overNothing = notice.shown(onTopOf: nil)
+        #expect(overNothing?.message == "Post updated")
+        #expect(overNothing?.target == nil)
+    }
 }
