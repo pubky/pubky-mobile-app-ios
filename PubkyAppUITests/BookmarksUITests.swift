@@ -50,6 +50,13 @@ final class BookmarksUITests: XCTestCase {
         XCTAssertEqual(result, .completed, "the Bookmarks row is \(selected ? "" : "not ")selected", file: file, line: line)
     }
 
+    /// Waits for `element`'s label to be `label`: the write is not instant.
+    private func waitForLabel(_ element: XCUIElement, _ label: String, file: StaticString = #filePath, line: UInt = #line) {
+        let predicate = NSPredicate(format: "label == %@", label)
+        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: 10)
+        XCTAssertEqual(result, .completed, "\(element) reads \(label)", file: file, line: line)
+    }
+
     private func closeSaveSheet(_ app: XCUIApplication) {
         app.buttons["save.close"].tap()
         XCTAssertTrue(app.buttons["save.close"].waitForNonExistence(timeout: 5), "the sheet closed")
@@ -133,5 +140,28 @@ final class BookmarksUITests: XCTestCase {
         waitForSelected(row, true)
         closeSaveSheet(app)
         XCTAssertEqual(card(app, containing: hello).buttons["post.save"].value as? String, "Saved")
+    }
+
+    // MARK: Following a collection
+
+    func testUnfollowingACollectionFromItsPage() {
+        let app = launch()
+        XCTAssertTrue(app.buttons["Collections"].waitForExistence(timeout: 15))
+        app.buttons["Collections"].tap()
+        let open = app.buttons["Collection Lightning Leaders, 2 posts"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10))
+        open.tap()
+        XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10))
+
+        let follow = app.buttons["collection.follow"]
+        XCTAssertTrue(follow.waitForExistence(timeout: 10))
+        XCTAssertEqual(follow.label, "Unfollow", "the fake Nexus lists it among the viewer's bookmarks")
+        follow.tap()
+        XCTAssertTrue(app.staticTexts["You've unfollowed this collection"].waitForExistence(timeout: 10), "the web's toast")
+        waitForLabel(follow, "Follow")
+
+        follow.tap()
+        XCTAssertTrue(app.staticTexts["You are now following this collection."].waitForExistence(timeout: 10))
+        waitForLabel(follow, "Unfollow")
     }
 }

@@ -24,6 +24,9 @@ struct PostDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Spacing.s3) {
                 postSection
+                if model.collection != nil, let post = model.post {
+                    CollectionHeroActions(post: post)
+                }
                 if let collection = model.collection {
                     itemsSection(collection)
                 } else {
