@@ -341,25 +341,26 @@ struct MediaWriteService: Sendable {
     private func rollback(_ attachments: [UploadedAttachment], writes: SocialWriteService) async {
         for attachment in attachments {
             if !attachment.blobExistedBefore {
-                guard await deleteIdempotent(attachment.blobURI, writes: writes) else { continue }
+                guard await Self.deleteIdempotent(attachment.blobURI, writes: writes, sleep: sleep) else { continue }
             }
-            _ = await deleteIdempotent(attachment.fileURI, writes: writes)
+            _ = await Self.deleteIdempotent(attachment.fileURI, writes: writes, sleep: sleep)
         }
     }
 
-    /// Web `deleteIdempotent`: up to 3 attempts, `500 ms × attempt` apart; a 404 is done. Whether it is gone.
-    private func deleteIdempotent(_ url: String, writes: SocialWriteService) async -> Bool {
-        for attempt in 1...Self.deleteAttempts {
+    /// Web `HomeserverService.deleteIdempotent`: up to 3 attempts, `500 ms × attempt` apart; a 404 is done. Whether it
+    /// is gone. The rollback's, and `FileDeletionService`'s.
+    static func deleteIdempotent(_ url: String, writes: SocialWriteService, sleep: DebounceSleep) async -> Bool {
+        for attempt in 1...deleteAttempts {
             guard !Task.isCancelled else { return false }
             do {
                 try await writes.delete(url: url)
                 return true
             } catch {
                 if error.httpStatus == 404 { return true }
-                Self.logger.error("Rollback DELETE failed: attempt \(attempt, privacy: .public), status \(error.httpStatus ?? 0, privacy: .public)")
-                guard attempt < Self.deleteAttempts else { return false }
+                logger.error("DELETE failed: attempt \(attempt, privacy: .public), status \(error.httpStatus ?? 0, privacy: .public)")
+                guard attempt < deleteAttempts else { return false }
                 do {
-                    try await sleep(Self.deleteBackoff * attempt)
+                    try await sleep(deleteBackoff * attempt)
                 } catch {
                     return false
                 }
