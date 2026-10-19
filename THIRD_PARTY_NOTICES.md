@@ -2,8 +2,8 @@
 
 This app vendors prebuilt artifacts (not source) from pubky-core-ffi via `scripts/bootstrap.sh`. The artifacts are not
 committed to this repository; see `Dependencies.lock` for the pinned revision and checksums. `bootstrap.sh` also builds
-PubkyAppSpecsKit from `rust/pubky-app-specs-ffi/` over the published `pubky-app-specs` crate. The app links one Swift
-package from source, TOCropViewController, pinned in `project.yml`.
+PubkyAppSpecsKit from `rust/pubky-app-specs-ffi/` over the published `pubky-app-specs` crate. The app links two Swift
+packages from source, TOCropViewController and PhoneNumberKit, both pinned in `project.yml`.
 
 ## pubky-core-ffi
 
@@ -85,6 +85,40 @@ Upstream LICENSE:
 The MIT License (MIT)
 
 Copyright (c) 2015-2025 Tim Oliver
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## PhoneNumberKit
+
+- Repository: https://github.com/PhoneNumberKit/PhoneNumberKit
+- Version: 5.0.12 (exact), revision df3bccc
+- Linked as a Swift package (source): the product `PhoneNumberKit`. Used for the phone step's number check. Its metadata is
+  derived from Google's libphonenumber (Apache License 2.0).
+
+Upstream LICENSE:
+
+```
+The MIT License (MIT)
+
+Copyright (c) 2018 Roy Marmelstein
+Copyright (c) 2026 Bruno Guidolim and contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
