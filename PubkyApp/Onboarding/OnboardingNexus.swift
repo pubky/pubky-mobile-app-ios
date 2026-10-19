@@ -35,6 +35,25 @@ extension NexusRepository {
         try await client.getLossy(NexusHotTag.self, from: endpoints.hotTags(limit: OnboardingPolicy.popularInterestsCount, timeframe: .thisMonth))
     }
 
+    /// The people to follow for `tags` (1–5, in the order picked): the starter-pack ids, then one `users/by_ids` with the
+    /// viewer for their counts, relationships and tags (`depth: 0`, as `fetchUserDetails`), in the ids' order. Ids
+    /// Nexus cannot hydrate are dropped. Not cached.
+    func starterPack(tags: [String], viewer: String) async throws(NexusError) -> [NexusUser] {
+        let ids = try await client.get([String].self, from: endpoints.starterPackUserIDs(tags: tags, viewerID: viewer, limit: OnboardingPolicy.suggestionsLimit))
+            .uniqued(by: \.self)
+        guard !ids.isEmpty else { return [] }
+        let users = try await client.postLossy(NexusUser.self, to: endpoints.usersByIDs, body: NexusUsersByIDsBody(userIDs: ids, viewerID: viewer, depth: 0))
+        let byID = Dictionary(users.map { ($0.details.id, $0) }, uniquingKeysWith: { first, _ in first })
+        return ids.compactMap { byID[$0] }
+    }
+
+    /// The most active users this month, for an account that picked no interests (web `influencers:this_month:all`):
+    /// `v0/stream/users?source=influencers&timeframe=this_month&viewer_id=…&limit=10`. Not cached.
+    func mostActiveThisMonth(viewer: String) async throws(NexusError) -> [NexusUser] {
+        let url = endpoints.userStream(source: .influencers, userID: nil, viewerID: viewer, limit: OnboardingPolicy.suggestionsLimit, timeframe: .thisMonth)
+        return try await client.getLossy(NexusUser.self, from: url).uniqued(by: \.details.id)
+    }
+
     /// Asks Nexus to index `pubky` (`client.ingest(at: endpoints.ingest(pubky))`).
     func ingest(_ pubky: String) async {
         await client.ingest(at: endpoints.ingest(pubky))
