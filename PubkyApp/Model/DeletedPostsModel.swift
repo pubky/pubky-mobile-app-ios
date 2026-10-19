@@ -10,8 +10,11 @@ import Observation
 /// the final state: the post disappears, or it stays with the content `[DELETED]` when replies, reposts or
 /// tags point at it (web `isPostLinked`). Until Nexus has done so the model predicts the same from the counts
 /// the viewer's cards show (their own replies, reposts and tags Nexus has not indexed yet included).
-/// Attachments are not deleted: the web only does so "unless shared" by another file, which iOS cannot check yet,
-/// and deleting a shared blob would break another post. Tags on the post stay too.
+/// Once the homeserver accepted the delete of a post predicted `removed`, its files go too, best effort
+/// (`FileDeletionService`, behind `FeatureFlags.deletePostFiles`); the web deletes them only when nothing points at
+/// the post. Tags on the post stay. A tag the viewer just removed, or a repost of theirs Nexus had counted and they
+/// deleted, still counts until Nexus catches up, so that post stays a tombstone with its files (the web takes it off
+/// its counts at once).
 ///
 /// Views ask, never write: `visible(_:)` filters a list, `isDeleted(_:)` says whether a card shows the
 /// placeholder, `replyCount(_:ofPost:)` adjusts a parent's count, and models call `reconcile(with:)` when their
@@ -55,13 +58,25 @@ final class DeletedPostsModel {
     @ObservationIgnored private let localPosts: LocalPostsModel?
     @ObservationIgnored private let tags: TagModel?
     @ObservationIgnored private let now: @Sendable () -> Date
+    @ObservationIgnored private let deletesFiles: Bool
+    @ObservationIgnored private let sleep: DebounceSleep
 
-    init(service: SocialWriteService, repository: NexusRepository, localPosts: LocalPostsModel? = nil, tags: TagModel? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+    init(
+        service: SocialWriteService,
+        repository: NexusRepository,
+        localPosts: LocalPostsModel? = nil,
+        tags: TagModel? = nil,
+        now: @escaping @Sendable () -> Date = Date.init,
+        deletesFiles: Bool = FeatureFlags.deletePostFiles,
+        sleep: @escaping DebounceSleep = systemSleep
+    ) {
         self.service = service
         self.repository = repository
         self.localPosts = localPosts
         self.tags = tags
         self.now = now
+        self.deletesFiles = deletesFiles
+        self.sleep = sleep
         self.pubky = service.pubky
     }
 
@@ -165,11 +180,20 @@ final class DeletedPostsModel {
         pending.insert(id)
         if outcome == .removed { localPosts?.markDeleted(id) }
         defer { pending.remove(id) }
+        // Read before the post DELETE: a sign-out while it is in flight empties the file table, while the session can
+        // still be read until the sign-out clears the Keychain.
+        let generation: Int?
+        if deletesFiles {
+            generation = await repository.cache.fileTableGeneration
+        } else {
+            generation = nil
+        }
 
         do {
             try await service.deletePost(id: post.details.id)
             confirmedCount += 1
             await invalidateCaches(for: post, parent: parent)
+            if outcome == .removed, let generation { await deleteFiles(of: post, generation: generation) }
         } catch {
             entries[id] = nil
             localPosts?.unmarkDeleted(id)
@@ -180,6 +204,19 @@ final class DeletedPostsModel {
     func dismissError() { lastError = nil }
 
     // MARK: Internals
+
+    /// Web `PostApplication.commitDelete`: once the homeserver accepted the DELETE of a post nothing pointed at, its
+    /// attachments go too, best effort (`FileDeletionService`). A failure is never shown and never undoes the delete.
+    /// The session is read once, now, for the whole cleanup (the Keychain item locks with the phone).
+    private func deleteFiles(of post: TimelinePost, generation: Int) async {
+        guard let uris = post.details.attachments, !uris.isEmpty, let pinned = await Self.pin(service) else { return }
+        await FileDeletionService(writes: pinned, files: repository.cache, sleep: sleep).deleteFiles(uris, known: post.attachments, generation: generation)
+    }
+
+    /// The one session read of the cleanup, off the main actor (a Keychain read), as `EditProfileModel.pin`.
+    private nonisolated static func pin(_ service: SocialWriteService) async -> SocialWriteService? {
+        try? service.pinned()
+    }
 
     private func entry(_ compositeID: String) -> Entry? {
         guard let entry = entries[compositeID], !isExpired(entry, at: now()) else { return nil }
