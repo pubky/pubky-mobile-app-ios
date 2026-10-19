@@ -68,9 +68,12 @@ Concurrent `block_on` calls on the FFI's multi-thread Tokio runtime are supporte
 restore, sign-out or late-session revocation, and a slow homeserver never delays a sign-in.
 
 A job cannot be cancelled once it is queued (nor once it runs), so loops that make many homeserver calls check
-`Task.isCancelled` between them: `CustomFeedsRepository.fetch` and `PreferencesModel.syncFromHomeserver`. Signing out
-removes `MainView`, which cancels the tasks it started; a loop stops before its next call, writes nothing to the
-cache, and reports nothing (cancellation is not a failure). The call already queued or running still completes.
+`Task.isCancelled` between them: `CustomFeedsRepository.fetch`, `PreferencesModel.syncFromHomeserver` and
+`FileDeletionService.deleteFiles`. Signing out removes `MainView`, which cancels the tasks it started; a loop stops
+before its next call, writes nothing to the cache, and reports nothing (cancellation is not a failure). The call already
+queued or running still completes. The file cleanup of a deleted post runs in the post menu's own task, which leaving
+the screen or signing out does not cancel: a sign-out stops it through the file table's generation instead (see
+Deleting).
 
 ## Sign-in: lazy await
 
@@ -150,7 +153,8 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
 - `NexusClient`: typed GET/POST over `HTTPClient` with `NexusError` (`network`, `notFound`, `badStatus`, `decoding`).
 - `NexusCache`: actor-backed TTL cache (memory + JSON files in Caches). `localFirst(key, ttl)` answers
   `fresh | stale | miss`; a fresh hit is never refreshed, a stale hit is shown while the refresh runs. TTLs mirror the
-  web runtime defaults (`NexusPolicy`: posts and streams 5 min, users 10 min).
+  web runtime defaults (`NexusPolicy`: posts and streams 5 min, users 10 min). It also holds the file table in memory
+  (see Deleting).
 - `NexusRepository`: local-first reads that hydrate posts with author details (cached per user, otherwise one
   `users/by_ids` call) and attachment metadata (one `files/by_ids` call). A cold following feed is filled from
   `v0/bootstrap/{pubky}`, which returns posts, authors and files in one round trip. Older pages use `end=<oldest indexed_at>`
@@ -289,8 +293,9 @@ is linked to, like the web's `PostApplication.commitDelete`: Nexus decides wheth
 content `[DELETED]` because replies, reposts or tags point at it (`isPostLinked`). `DeletedPostsModel` (one per session,
 in the environment) is the optimistic layer over that, in the shape of `FollowModel` and `LocalPostsModel`:
 
-- **Prediction.** From the counts the viewer saw: linked posts become a `tombstone` entry (cards show the placeholder),
-  the rest a `removed` entry (lists drop it). The overlay is in place before the request starts and is rolled back, with
+- **Prediction.** From the counts the viewer's cards show (the viewer's own replies, reposts and tags Nexus has not
+  indexed yet included, as the web's local counts): linked posts become a `tombstone` entry (cards show the
+  placeholder), the rest a `removed` entry (lists drop it). The overlay is in place before the request starts and is rolled back, with
   the write-error banner, when it fails. Views only ask: `visible(_:)` filters a list, `isDeleted(_:)` says whether a card
   is a tombstone, `replyCount(_:ofPost:)` takes a deleted reply off the parent's count (a tombstoned reply stays in the
   thread and the count). Models call `reconcile(with:)` from `onChange`, never from `body`.
@@ -310,8 +315,40 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
   `confirmationDialog`; iOS 26 shows it as a popover that leaves out cancel-role buttons, so Cancel is a plain button
   there. `MainView` pops the detail of a post that was just deleted, plays the success haptic and announces "Post
   deleted" to VoiceOver when the homeserver accepts.
-- **Left alone.** Attachment files (the web deletes them only "unless shared" by another file, which iOS cannot check
-  yet), tags on the post and collections (their cover file is deleted on the web).
+- **Files** (`FileDeletionService`, behind `FeatureFlags.deletePostFiles`: on in Debug, off in Release until it has
+  been tried on a device; off, only the post is deleted). Like the web's `PostApplication.commitDelete`, once the
+  homeserver accepted the DELETE of a post predicted `removed`, its attachments go too, best effort: per file, one at a
+  time, the blob unless another file record the app knows of outside the post's own points at the same blob (blob ids
+  are content hashes, so identical photos share one), then the record. Each DELETE is the rollback's idempotent one
+  (three tries, 500 ms × n apart, a 404 counting as done), and a blob that cannot be deleted keeps its record, so the
+  record still leads to the blob. The blob is the record's `src`: from the files the card was hydrated with (a
+  just-published post's local copy included), else the file table, else a public GET of the record; a record that is
+  gone or unreadable is left. A failure is logged, never shown, and never undoes the delete. The session is read once
+  (`pinned()`), right after the post DELETE is accepted, so a phone that locks meanwhile does not stop the cleanup.
+  Only the viewer's own `files/<id>` and `blobs/<id>` URIs, exactly as specs builds them, are ever sent: pubky-core-ffi
+  deletes the path after `/pub/` on the session's own homeserver whatever the URL's host, so a foreign or malformed URI
+  must never reach it (the web refuses such writes in `HomeserverService.request`). `Task.isCancelled` is checked before
+  each file.
+- **The file table** (web `FileDetailsModel`, as `FileApplication.commitDelete` reads it). `NexusCache` keeps, in
+  memory, which blob each of the viewer's file records points at. It is fed by every network read of posts (streams,
+  pages, post detail, replies, search, collections, reposted originals, the bootstrap), by cache hits (a fresh disk hit
+  is never read from Nexus again) and by every upload right after its record PUT, the avatar included, so a post whose
+  PUT outcome is unknown, or still in flight, protects its blob. A rolled-back or deleted record leaves it. It is
+  emptied at sign-out and on an account switch, which also stops a cleanup under way before its next file (the cleanup
+  reads the table's generation before the post DELETE, so a sign-out while that is in flight starts none), and kept on a
+  memory warning: a forgotten record could let a blob another post still shows be deleted.
+- **Left alone.** Tags on the post, and collections (their cover file is deleted on the web).
+
+Differences from the web that stay: the file table is in memory (the web's is IndexedDB until sign-out), so a record
+seen only in an earlier launch does not protect its blob (cache hits narrow that); the detail pops as soon as the delete
+starts, and the success haptic and the announcement come when the post DELETE is accepted, where the web's toast waits
+for the file cleanup, which can take seconds on the serial homeserver lane; an attachment that is not one of the
+viewer's own `files/<id>` URIs is skipped, where the web sends a `DELETE` for such a URI as "the record only"; and files
+are deleted one at a time, not in parallel, and a file listed twice once. Two limits also leave files behind, the safe
+direction: a phone that locks between the request and the moment the session is read after it is accepted skips the
+cleanup (the post delete stands), and a post whose last reply the viewer just deleted, whose tag the viewer just
+removed, or whose repost Nexus had counted and the viewer deleted stays a tombstone, with its files, until Nexus has
+counted that change, where the web takes it off its counts at once.
 
 ### Settings and mutes
 
@@ -435,7 +472,8 @@ back the others, as on the web's create path. Then the post PUT and its tags.
 - A **definite rejection** of the post (a 4xx but 408, a 507, or nothing sent) rolls the uploads back, best effort,
   like the web's `commitDeleteUploaded`: per attachment the blob, then its record, which is kept when the blob DELETE
   failed; three tries, 500 ms × n apart, a 404 counting as done. A blob the HEAD found there before is never
-  deleted: the web skips a blob that another of its cached file records uses, and iOS has no such file table.
+  deleted: the web skips a blob that another of its cached file records uses, and iOS's file table (see Deleting)
+  knows only the records it has seen since launch (uploaded, or read from Nexus or its cache).
 - Anything else (no status, a 408, another 5xx: a gateway 502 or 504 can follow a committed write) is **ambiguous**:
   nothing is rolled back, the composer keeps the post and its uploads, and the next tap re-sends that same post
   without uploading. A re-send never rolls back. This is a deliberate difference: the web rolls back after any failed
@@ -463,7 +501,8 @@ at launch (`AppDependencies.forCurrentProcess`) and at sign-out (`AppSessionMode
 Composing), and a saved avatar from its uploaded file for the session (`LocalProfileModel`). `ImageLoader` reads a
 `file:` URL only inside the scratch directory and never hands one to its URL session.
 
-**Not yet.** Video, audio and other files, and deleting the files of a deleted post.
+**Not yet.** Video, audio and other files. In Release builds, deleting the files of a deleted post (on in Debug,
+`deletePostFiles`).
 
 ## Later upgrade path
 
