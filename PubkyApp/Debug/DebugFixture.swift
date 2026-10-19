@@ -22,6 +22,19 @@ enum DebugFixture: String, CaseIterable {
     /// (a 503), then writes succeed, so a journey can refuse a bookmark or a saved feed and try again. One at a time
     /// with `-uiFailPostWrites`, which sets the same transient failure for posts.
     static let failWritesToArgument = "-uiFailWritesTo"
+    /// `-uiSmsInfo <geoblocked|unavailable>`: the fake Homegate's availability answer (default: available).
+    static let smsInfoArgument = "-uiSmsInfo"
+    /// `-uiFailSmsSend <blocked|rateLimited>`: the fake Homegate refuses every send_code that way.
+    static let failSmsSendArgument = "-uiFailSmsSend"
+    /// `-uiKeepInvite` with a fixture: the saved invite code survives this launch, so a journey can kill the app and see
+    /// Install come back. Without it every launch begins with none.
+    static let keepInviteArgument = "-uiKeepInvite"
+    /// The saved invite code of the fixtures lives in a suite of its own, apart from the app's real defaults.
+    static let inviteSuiteName = "app.pubky.ios.uiFixtureInvite"
+    /// `-uiRingWithoutPubky` with `authenticated`: the fake Ring holds no pubky, so it approves only a sign-up link and drops
+    /// any other with no callback, as Ring drops a sign-in link then ("No Pubkys exist").
+    static let ringWithoutPubkyArgument = "-uiRingWithoutPubky"
+
     /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own, a tombstone and a repost of it (see
     /// `NexusFixtures.deletionPosts`).
     static let deletionFixturesArgument = "-uiDeletionFixtures"
@@ -214,7 +227,9 @@ enum DebugFixture: String, CaseIterable {
 
         if case .authenticated = self {
             // Simulate Ring: approve, then open the x-success callback back into the app.
+            let withoutPubky = arguments.contains(Self.ringWithoutPubkyArgument)
             opener.onOpen = { url in
+                if withoutPubky, !url.absoluteString.hasPrefix(SignupLink.signupPrefix) { return }
                 guard let callback = FakeURLOpener.callbackURL(in: url, key: "x-success") else { return }
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(300))
@@ -284,6 +299,15 @@ enum DebugFixture: String, CaseIterable {
         let supportFailures = arguments.firstIndex(of: Self.failSupportRequestsArgument).flatMap { index in
             arguments.indices.contains(index + 1) ? Int(arguments[index + 1]) : nil
         } ?? 0
+        // Always the fake Homegate, also with `-uiLiveViewer`: a fixture run must never text a real phone.
+        let smsInfo = arguments.firstIndex(of: Self.smsInfoArgument).flatMap { index in
+            arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
+        }
+        let failSmsSend = arguments.firstIndex(of: Self.failSmsSendArgument).flatMap { index in
+            arguments.indices.contains(index + 1) ? arguments[index + 1] : nil
+        }
+        let pendingInvites = UserDefaultsPendingInviteStore(suiteName: Self.inviteSuiteName)
+        if !arguments.contains(Self.keepInviteArgument) { pendingInvites.remove() }
         return AppDependencies(
             model: model,
             nexus: nexus,
@@ -295,8 +319,10 @@ enum DebugFixture: String, CaseIterable {
             backgroundActivity: NoopBackgroundActivity(),
             blobTransport: blobTransport,
             support: SupportService(http: FakeHTTPClient(SupportFixtures.responder(failingFirst: supportFailures)), webURL: AppConfiguration.production.webURL),
+            homegate: HomegateService(http: FakeHTTPClient(HomegateFixtures.responder(info: smsInfo, failSend: failSmsSend)), baseURL: AppConfiguration.production.homegateURL),
             imageLoader: moderation ? ModerationFixtures.imageLoader() : .shared,
-            drafts: drafts
+            drafts: drafts,
+            pendingInvites: pendingInvites
         )
     }
 

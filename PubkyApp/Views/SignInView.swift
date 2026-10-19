@@ -7,7 +7,7 @@ import SwiftUI
 struct SignInView: View {
     let notice: SignInNotice?
     var isStarting = false
-    /// "New here?" opens the join screen (`FeatureFlags.onboarding`); nil leaves it out.
+    /// "New here?" opens Fair Access (`FeatureFlags.phoneSignup`); nil leaves it out.
     var join: (() -> Void)? = nil
     let signIn: () -> Void
 
@@ -96,7 +96,7 @@ struct SignInView: View {
         .accessibilityIdentifier(AccessibilityID.signInScreen)
     }
 
-    private struct NoticeView: View {
+    struct NoticeView: View {
         let notice: SignInNotice
 
         var body: some View {

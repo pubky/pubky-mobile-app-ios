@@ -10,9 +10,13 @@ struct RootView: View {
     let backgroundActivity: any BackgroundActivity
     let blobTransport: any BlobTransport
     let drafts: any ComposerDraftStore
+    let homegate: HomegateService
+    let pendingInvites: any PendingInviteStore
 
-    /// The join screen ("New here?") is showing instead of the sign-in screen.
-    @State private var joining = false
+    /// "New here?" (`FeatureFlags.phoneSignup`): Fair Access's phone step, then Install. Kept over a sign-up attempt that ends
+    /// without a session (Ring missing, an error, a cancel, the deadline), so Install shows again with the same invite code.
+    /// Dropped by Back from its first step and as soon as a session starts (the code is spent).
+    @State private var fairAccess: FairAccessModel?
     /// What the onboarding hands to the shell it ends in. Kept here, over the change of state, and dropped on sign-out.
     @State private var carryOver: SessionCarryOver?
 
@@ -22,20 +26,29 @@ struct RootView: View {
             case .launching, .restoring:
                 RestoringView()
             case .signedOut(let notice):
-                if joining {
-                    // "Continue with Pubky Ring" is the ordinary sign-in: a Ring that is missing gives the same notice.
-                    JoinView(back: { joining = false }, continueWithRing: {
-                        joining = false
-                        Task { await model.signIn() }
-                    })
+                if let fairAccess {
+                    // A cancel says nothing, as on the web's Scan page; the session model's copy ("No changes were made") would be
+                    // wrong once Ring has made the pubky.
+                    FairAccessScreen(
+                        model: fairAccess,
+                        notice: notice == .cancelled ? nil : notice,
+                        close: { self.fairAccess = nil; model.dismissNotice() },
+                        startOver: { fairAccess.startOver(); model.dismissNotice() }
+                    ) { invite in
+                        Task { await model.signUp(with: invite) }
+                    }
                 } else {
-                    SignInView(notice: notice, join: FeatureFlags.onboarding ? { joining = true } : nil) {
+                    SignInView(notice: notice, join: FeatureFlags.phoneSignup ? { openJoin() } : nil) {
                         Task { await model.signIn() }
                     }
                 }
             case .starting:
-                // "New here?" stays, disabled, so the screen does not change shape while Ring is being prepared.
-                SignInView(notice: nil, isStarting: true, join: FeatureFlags.onboarding ? {} : nil) {}
+                if let fairAccess, fairAccess.step == .install {
+                    FairAccessScreen(model: fairAccess, isStarting: true, close: {}, startOver: {}) { _ in }
+                } else {
+                    // "New here?" stays, disabled, so the screen does not change shape while Ring is being prepared.
+                    SignInView(notice: nil, isStarting: true, join: FeatureFlags.phoneSignup ? {} : nil) {}
+                }
             case .waitingForRing(_, let awaiting):
                 WaitingForRingView(isFinishing: awaiting) {
                     model.cancelSignIn()
@@ -65,14 +78,22 @@ struct RootView: View {
         }
         .animation(.default, value: stateKey)
         .onChange(of: stateKey) { _, key in
-            if key == "signedOut" {
-                joining = false
-                carryOver = nil
+            if key == "signedOut" { carryOver = nil }
+            if FairAccessModel.sessionStarted(stateKey: key) {
+                // The code is spent: a session started, by this sign-up or any sign-in.
+                fairAccess = nil
+                pendingInvites.remove()
             }
         }
         .background(Color.baseBackground.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .tint(Color.baseBrand)
+    }
+
+    private func openJoin() {
+        model.dismissNotice()
+        // Opens on Install when a code from an earlier run is still saved.
+        fairAccess = FairAccessModel(homegate: homegate, clock: SystemDeadlineClock(), invites: pendingInvites)
     }
 
     /// Coarse key so screen switches animate without re-animating every detail change.

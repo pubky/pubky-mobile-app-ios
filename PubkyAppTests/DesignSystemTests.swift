@@ -16,7 +16,7 @@ struct DesignSystemTests {
     }
 
     @Test(arguments: [
-        "BaseBackground", "BaseForeground", "BaseBrand", "BasePrimaryForeground",
+        "BaseBackground", "BaseForeground", "BaseBrand", "BasePrimary", "BasePrimaryForeground",
         "BaseMutedForeground", "BaseSecondary", "BaseSecondaryForeground", "BaseBorder", "AccentColor",
     ])
     func colorTokenExists(name: String) {

@@ -30,10 +30,9 @@ enum FeatureFlags {
     static let accountDeletion = false
     #endif
     #if DEBUG
-    /// Sign-up through Pubky Ring and the onboarding of a new account (architecture.md, "Sign-up and onboarding"): the
-    /// sign-in screen's "New here?" and its Join screen, the `profile.json` check after sign-in and restore, and the
-    /// profile, tags of interest and follow steps. `false` hides "New here?" and skips the check, so a pubky without a
-    /// profile lands on Home as before.
+    /// The onboarding of a new account (architecture.md, "Sign-up and onboarding"; its way in, "New here?", is
+    /// `phoneSignup`): the `profile.json` check after sign-in and restore, and the profile, tags of interest and follow
+    /// steps. `false` skips the check, so a pubky without a profile lands on Home as before.
     static let onboarding = true
     #else
     static let onboarding = false

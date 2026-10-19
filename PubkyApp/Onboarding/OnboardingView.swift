@@ -154,7 +154,7 @@ private struct OnboardingNoticeBanner: View {
 // MARK: - Pieces the steps share
 
 /// A step's title with its last words in the brand colour (web `Heading` with a brand span), and the subtitle.
-private struct StepHeader: View {
+struct StepHeader: View {
     let lead: String
     let highlight: String
     let subtitle: String
