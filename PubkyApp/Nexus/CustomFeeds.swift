@@ -1,37 +1,72 @@
 import Foundation
 
-/// A saved feed from `pubky://{owner}/pub/pubky.app/feeds/{id}` (`PubkyAppFeed` in pubky-app-specs):
-/// `{name, icon?, feed: {tags, domain_tags?, reach, sort, content, layout}, created_at}`.
-/// Read-only here; creating and editing feeds is a homeserver write.
-struct CustomFeed: Identifiable, Equatable, Sendable, Codable {
-    let id: String
-    let name: String
-    /// Lucide icon name in kebab-case (feeds older than specs 0.7 have none).
-    let icon: String?
-    let filter: FeedFilter
-    let createdAt: Int64
+/// A saved feed's filters exactly as the homeserver file stores them (`PubkyAppFeedConfig` in pubky-app-specs): the
+/// raw values, so an edit writes back what another client made, including what iOS cannot filter by.
+struct CustomFeedConfig: Equatable, Hashable, Sendable, Codable {
+    /// Nil when the file has none.
+    var tags: [String]?
+    var domainTags: [String]?
+    /// The spec value (`wot`, `followers`, or anything another client wrote).
+    var reach: String
+    /// The spec value (`columns`, `wide`, `visual`, `list`, `cards`); empty when the file has none.
+    var layout: String
+    var sort: String
+    /// A post kind (`short`, `image`, …), nil for all.
+    var content: String?
 
-    /// Parses the homeserver JSON. Unknown reach/sort/content values fall back to the web's defaults
-    /// (`all`, `recent`, any kind) rather than dropping the feed.
-    static func parse(id: String, json: String) -> CustomFeed? {
-        guard let data = json.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let name = object["name"] as? String,
-              let config = object["feed"] as? [String: Any]
-        else { return nil }
+    /// What the home tab lists. Unknown reach/sort/content values fall back to the web's defaults (`all`, `recent`, any
+    /// kind) rather than dropping the feed, and `followers` lists as Following. The layout and the profile tags are not
+    /// part of a filter.
+    var filter: FeedFilter {
         var filter = FeedFilter()
-        filter.tags = (config["tags"] as? [Any])?.compactMap { $0 as? String } ?? []
-        switch (config["reach"] as? String)?.lowercased() {
+        filter.tags = tags ?? []
+        switch reach.lowercased() {
         case "following", "followers": filter.reach = .following
         case "friends": filter.reach = .friends
         case "wot": filter.reach = .network
         case "me": filter.reach = .me
         default: filter.reach = .all
         }
-        filter.sort = (config["sort"] as? String)?.lowercased() == "popularity" ? .popularity : .recent
-        filter.kind = FeedKind.allCases.first { $0.kind == (config["content"] as? String)?.lowercased() } ?? .all
+        filter.sort = sort.lowercased() == "popularity" ? .popularity : .recent
+        filter.kind = FeedKind.allCases.first { $0.kind == content?.lowercased() } ?? .all
+        return filter
+    }
+}
+
+/// A saved feed from `pubky://{owner}/pub/pubky.app/feeds/{id}` (`PubkyAppFeed` in pubky-app-specs):
+/// `{name, icon?, feed: {tags, domain_tags?, reach, sort, content, layout}, created_at}`. Written by `FeedWriteService`.
+struct CustomFeed: Identifiable, Equatable, Sendable, Codable {
+    /// The file's name in `feeds/`: the hash of `config` for a feed any client wrote through specs.
+    let id: String
+    let name: String
+    /// Lucide icon name in kebab-case (feeds older than specs 0.7 have none).
+    let icon: String?
+    let config: CustomFeedConfig
+    let createdAt: Int64
+
+    /// What the home tab lists (`CustomFeedConfig.filter`).
+    var filter: FeedFilter { config.filter }
+
+    /// Parses the homeserver JSON, keeping the stored config as it is.
+    static func parse(id: String, json: String) -> CustomFeed? {
+        guard let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let name = object["name"] as? String,
+              let stored = object["feed"] as? [String: Any]
+        else { return nil }
+        func strings(_ key: String) -> [String]? {
+            (stored[key] as? [Any])?.compactMap { $0 as? String }
+        }
+        let config = CustomFeedConfig(
+            tags: strings("tags"),
+            domainTags: strings("domain_tags"),
+            reach: stored["reach"] as? String ?? "",
+            layout: stored["layout"] as? String ?? "",
+            sort: stored["sort"] as? String ?? "",
+            content: stored["content"] as? String
+        )
         let createdAt = (object["created_at"] as? NSNumber)?.int64Value ?? 0
-        return CustomFeed(id: id, name: name, icon: object["icon"] as? String, filter: filter, createdAt: createdAt)
+        return CustomFeed(id: id, name: name, icon: object["icon"] as? String, config: config, createdAt: createdAt)
     }
 
     /// The `Icon<PascalCase>` asset name for `icon`, e.g. `pickaxe` → `IconPickaxe`.

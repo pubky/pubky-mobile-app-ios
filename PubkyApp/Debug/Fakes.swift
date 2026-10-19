@@ -49,9 +49,10 @@ final class FakePubkySDKClient: PubkySDKClient {
         /// every URL).
         var readFailure: String?
         var readFailureFragment: String?
-        /// Successful PUTs to URLs containing this fragment are stored as public files, so a later `getPublic` reads
-        /// what was written, as from a homeserver; a successful DELETE of one removes it.
-        var storedWriteFragment: String?
+        /// Successful PUTs to URLs containing one of these fragments are stored as public files, listed in their
+        /// directory, and DELETEs of such URLs remove them, so a later `getPublic` or `listPublic` sees what was
+        /// written, as from a homeserver.
+        var storedWriteFragments: [String] = []
         /// Every `listPublic` / `getPublic` URL, in call order.
         var publicReadCalls: [String] = []
         /// While set, public reads after the first `readHoldAfter` calls wait in `heldReads` until
@@ -131,7 +132,14 @@ final class FakePubkySDKClient: PubkySDKClient {
         await waitWhileWritesHeld()
         if let failure = writeFailure(for: url) { return ["true", failure] }
         state.withLock { state in
-            if let fragment = state.storedWriteFragment, url.contains(fragment) { state.publicFiles[url] = content }
+            guard state.storedWriteFragments.contains(where: { url.contains($0) }) else { return }
+            state.publicFiles[url] = content
+            let directory = Self.directory(of: url)
+            var children = state.publicDirectories[directory] ?? []
+            if !children.contains(url) {
+                children.append(url)
+                state.publicDirectories[directory] = children.sorted()
+            }
         }
         return ["false", url]
     }
@@ -141,9 +149,18 @@ final class FakePubkySDKClient: PubkySDKClient {
         await waitWhileWritesHeld()
         if let failure = writeFailure(for: url) { return ["true", failure] }
         state.withLock { state in
-            if let fragment = state.storedWriteFragment, url.contains(fragment) { state.publicFiles[url] = nil }
+            guard state.storedWriteFragments.contains(where: { url.contains($0) }) else { return }
+            state.publicFiles[url] = nil
+            let directory = Self.directory(of: url)
+            state.publicDirectories[directory]?.removeAll { $0 == url }
         }
         return ["false", "Deleted successfully"]
+    }
+
+    /// The directory a file URL lives in, with its trailing slash: the key `listPublic` looks up.
+    private static func directory(of url: String) -> String {
+        guard let slash = url.lastIndex(of: "/") else { return url + "/" }
+        return String(url[...slash])
     }
 
     /// Makes every write fail with `message` (nil restores success). With `fragment`, only writes to URLs
@@ -173,9 +190,12 @@ final class FakePubkySDKClient: PubkySDKClient {
         }
     }
 
-    /// From now on, successful PUTs to URLs containing `fragment` replace the public file at that URL.
+    /// From now on, successful PUTs to URLs containing `fragment` replace the public file at that URL and list it in its
+    /// directory, and DELETEs of such URLs remove it. Adds to the fragments already stored.
     func storeWrites(toURLsContaining fragment: String) {
-        state.withLock { $0.storedWriteFragment = fragment }
+        state.withLock { state in
+            if !state.storedWriteFragments.contains(fragment) { state.storedWriteFragments.append(fragment) }
+        }
     }
 
     private func waitWhileWritesHeld() async {
