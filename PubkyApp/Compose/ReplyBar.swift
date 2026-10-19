@@ -9,10 +9,12 @@ struct ReplyBar: View {
     let viewer: UserProfile?
 
     @Environment(\.compose) private var compose
+    @Environment(EditedPostsModel.self) private var editedPosts: EditedPostsModel?
 
     var body: some View {
         Button {
-            compose(.reply(to: post))
+            // The reply's parent preview shows the text the thread shows, edited or not.
+            compose(.reply(to: editedPosts?.shown(post) ?? post))
         } label: {
             HStack(spacing: Spacing.s3) {
                 AvatarView(url: viewer?.avatarURL, name: viewer?.name, size: 40, pubky: viewer?.pubky)
