@@ -301,7 +301,7 @@ Writes need two things: the object to PUT (validated JSON, id, homeserver path) 
 `putWithSession` / `deleteWithSession`, exposed through `PubkySDKClient`. Blob bytes are the exception: the FFI PUTs
 text only, so they take `URLSessionBlobTransport` (see "Binary uploads"). The objects come from `pubky-app-specs`,
 wrapped by UniFFI in `Packages/PubkyAppSpecsKit` (`createFollow`, `createMute`, `createTag`, `createPost`, `createUser`,
-`createBlob`, `createFile`, the URI builders, `parseUri`, `validationLimitsJson`), so ids and sanitization are
+`createBlob`, `createFile`, `articleContent`, `editPost`, the URI builders, `parseUri`, `validationLimitsJson`), so ids and sanitization are
 byte-identical to the web app (verified against the npm package in `PubkyAppSpecsKitContractTests`). The one JSON
 object specs does not define is `settings.json`, the web's `SettingsNormalizer` document, which
 `PreferencesSyncService` encodes itself (see "Settings and mutes"); that service also writes the mutes, and
@@ -327,7 +327,8 @@ lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the pu
    (`ComposeRules.inferKind`: a video URL in the text is `video`, any other link `link`; then by the attachments' types,
    `video`, `image` or `file`; else `short`. With `postFileAttachments` off (Release) the composer attaches only
    images, so `image`), the parent URI for a reply, the embed for a repost and the file URIs of its attachments. Ids
-   are timestamps, so this happens once per attempt.
+   are timestamps, so this happens once per attempt. An article is `long`, set by the article composer, never inferred
+   (see "Articles"), and an edit keeps its post's id and kind (see "Editing").
 2. `publish` PUTs the JSON at its URL. A failure keeps the `PreparedPost` and tapping Post again re-sends the same
    object (same id, same JSON), so a PUT that landed but whose response was lost is overwritten, not duplicated.
    Any edit to the text, the tags or the attachments drops it and the next attempt prepares a new one. A post with
@@ -345,7 +346,8 @@ not `String.count`. Typing past the limit is allowed; Post is disabled.
 
 `ComposerModel` is one composer's state machine (`editing` → `publishing` → `failed` or `published`) and
 `ComposerView` renders it as the sheet `MainView` presents from the `\.compose` environment action (entry points
-hand it a `ComposeContext`: a new post, a reply to a `TimelinePost`, or a repost of one). Mentions follow the web's
+hand it a `ComposeContext`: a new post, a reply to a `TimelinePost`, a repost of one, or an edit of one of the viewer's
+own; a new post can become an article). Mentions follow the web's
 `useMentionAutocomplete`: `MentionRules` finds the `@name` or `pubky<id>` pattern ending at the UTF-16 caret,
 `MentionSearchModel` debounces 250 ms, searches `by_name` / `by_id`, hydrates through the users batch and drops stale
 responses, and a selection writes `pubky<id> ` into the text (the renderer turns it into `@name` afterwards).
@@ -455,6 +457,106 @@ cleanup (the post delete stands), and a post whose last reply the viewer just de
 removed, or whose repost Nexus had counted and the viewer deleted stays a tombstone, with its files, until Nexus has
 counted that change, where the web takes it off its counts at once.
 
+### Articles
+
+An article is a `long` post whose `content` is the JSON envelope `{"title":…,"body":…}` (web `buildArticleContent`). The
+envelope comes from the specs kit (`articleContent`, `SocialWriteService.articleJSON`): both strings trimmed as
+JavaScript trims (U+FEFF goes, U+0085 stays, the reverse of Rust's `trim`), the title first, escaped as `JSON.stringify`
+escapes, so the bytes are the web's. "Add article" in a new post's composer (`FeatureFlags.articleWriting`; a reply,
+repost or edit never offers it) turns it into the article editor, as `setIsArticle(true)`: what was typed becomes the
+body, attachments are dropped with the web's "Articles support one cover image", and there is no way back to a post.
+
+- **Parts.** Content (the markdown source), Title, Header (the cover, an image: the photo picker offers it no videos, as
+  the web's cover input takes images only) and Preview, one at a time behind a segmented control pinned under the
+  navigation bar, the web's phone tabs. The preview is the reader's own renderer
+  (`MarkdownBlocksView`) with the card's slot-0 rule for the cover, and its links do nothing.
+- **Limits** (`ArticleRules`). A title of 100 UTF-16 units, refused when it grows past that (the web refuses the
+  keystroke); a body of 49 878 (`postLongContentMaxLength` less the title's 100 and 22 for the JSON), counted in UTF-16 as
+  the web counts. Under 100 left a muted notice says the limit is near, at 0 it says it is reached. Publish Article needs a
+  title and a body that are not blank once JavaScript has trimmed them.
+- **Blockers.** Before anything is written, an image whose destination is an `attachment:` reference typed by hand, a
+  `blob:` URL or a blobs URI, or the author's own file URI that was not uploaded with this article, stops the publish with
+  the web's message in the composer's message line. They are read from the parsed markdown (Foundation's, the reader's
+  own, `ArticleContent.imageDestinations(in:)`), so an example in a code block or span is not an image. An edit may keep
+  `attachment:n` for the slots the post has.
+- **Tags.** The explicit tags, then the hashtags of the body's paragraph text (list items and quotes included; not
+  headings, code, emphasis, link labels, image alt text or the title), at most 5. They are written after the post like any
+  post's.
+- **Writing.** `PostWriteService.prepareArticle` builds the post (kind `long`, the envelope, the cover as its only
+  attachment); a cover goes through `MediaWriteService.publish(articleTitle:)`, so the blob, the file record and the post
+  go out in the order photos do, with the same retry rules.
+- **After publishing.** The local copy is a `long` post; its cover shows from the file that was uploaded while
+  `LocalPostsModel` keeps it (`ArticleCardView.coverURL`), also when Nexus lists the article before its file record. The
+  slot-0 rule (the first attachment is the cover unless the body uses it inline) reads the parsed body, as the web does.
+
+Differences from the web: markdown source only (the web's rich-text editor, emoji button and inline media buttons are not
+here, and no inline images, video, audio or PDFs yet); the parts are a segmented control with text labels where the web's
+tabs are icons with hidden labels, and the preview has no byline; the "approaching" notice uses the muted colour (the
+design library has no warning colour); past the body limit the keystrokes are kept and Publish Article is disabled, as
+the composer does for posts, where the web refuses them; blockers show in the message line, not a toast, cover image
+destinations only (a reference definition no image uses, and file URIs inside raw HTML, are not refused, and such a
+definition of `attachment:0` does not hide the cover, where the web's rule counts it, and a destination Foundation cannot
+turn into a URL is not seen at all, where the web blocks an `attachment:` prefix whatever follows); "Articles support one
+cover image" stays in that line until the next pick, removal or publish where the web's toast goes by, and a second cover
+is refused with "Articles support one cover image. Remove it first." (the web's adds an offer to insert it inline); only
+`canPublish` judges a title or body blank as JavaScript's `trim` does, so the discard question and the saved draft use
+Foundation's whitespace set (a title of only U+0085 is the edge); the derived tag chips re-read the body's markdown on
+every change, which has not been timed on a 50 kB article (it can be debounced, since `prepareArticle` reads the tags
+again at publish); hashtags come from Foundation's markdown runs where the web reads mdast paragraph text, so edge cases
+around run boundaries may differ; and "Discard article?" is the discard question where the web asks "Do you want to close
+it?" for everything.
+
+### Editing
+
+"Edit post" (`FeatureFlags.postEditing`) is in the More menu of the viewer's own posts, between the copy items and Delete
+post: short, link, image, video, file and article posts, replies, quotes and plain reposts. It is not offered for a
+collection (the web has its own editor), a lock post (an edit would drop its `lock` link; `NexusPostDetails.lock` is read
+for that, and `NexusCache.format` makes the first launch after the change wipe the cache once so no unlocked copy of a
+locked post lingers), a deleted post, or a repost whose original is not loaded (the web would silently drop the embed).
+
+The composer opens on the post's text, or an article's title and body ("Edit Post" / "Edit Article", the button "Edit" or
+"Publish Article", "Discard changes?", which also asks when nothing changed, as the web does). An edit is content-only,
+like the web's path without attachment changes: `SocialWriteService.editedPostObject` calls the kit's `editPost`, the
+counterpart of the WASM `editPost`, which rebuilds the post with the new content under its own id, sanitizes and
+validates it, and keeps the stored kind (a link in the new text does not change it), parent, attachments, lock and a
+repost's embed with its original's kind. It is PUT at the post's own URL and writes no tags, so the tag row and the photo
+and Add article buttons are not offered. The post's files show read-only under its text; an article's Preview shows its
+kept cover and `attachment:n` images. It needs text or files the post keeps, not a difference from the post.
+
+**Showing it** (`EditedPostsModel`, one per session, in the environment like `DeletedPostsModel`). Once the homeserver
+accepted the PUT, the new text shows on every card (`PostCardView` asks `shown(_:)`, the embedded original of a repost
+too) and in the reply bar's parent, and the cached copies that hold the old one are dropped. `shown` is pure, so a stale
+copy cannot undo an edit while its entry lives. The entry applies to a copy indexed at or before the moment the homeserver
+accepted the edit, and fifteen minutes at most: Nexus bumps `indexed_at` on an edit, so a copy indexed after it is Nexus's
+answer, this edit or another client's later one, and wins. Comparing with the copy the composer opened on would let a fresh
+post's first indexing (the old text) undo an edit made while the card still showed the local copy. A tombstone always wins:
+a deletion is read from the content alone, and swapping `[DELETED]` for the edit would show a deleted post with Edit post
+in its menu. The banner says "Post updated" with nothing to view; a failure says "Could not update post. Try again." (or
+to sign in again) and a retry re-sends the same object.
+
+Differences from the web: no adding, removing or replacing files, no cover change, no editing collections or lock posts;
+the tag row is hidden where the web shows it disabled; the edit shows once the homeserver accepted it (as iOS's posts do)
+where the web writes its local row first and rolls it back; an article title another client wrote past 100 units opens as
+written and may be cut down.
+
+### Drafts
+
+iOS keeps one composer draft per account, which the web does not (its composer state is lost on a reload).
+`ComposerDraft` holds the target (a new post, or a reply or repost with the `TimelinePost` it points at), the text, an
+article's flag and title, the tags and the half-typed tag. It never holds photos (the scratch directory is emptied at
+launch, and a kept original can carry GPS) and is never made from an edit. It is saved when the app leaves the foreground
+(`scenePhase` not active: the app switcher, the home gesture, the lock), not per keystroke, as the system ends apps in the
+background and an article is up to 50 kB; a crash in the foreground loses what was typed since. `UserDefaultsComposerDraftStore`
+keeps it as JSON under `AccountDefaults.composerDraftKey`, so the sign-out sweep removes it with the account's other
+defaults.
+
+At the next launch `MainView` reopens the composer that was open, by itself, with the draft (`FeatureFlags.composerDrafts`;
+with it off nothing is saved or reopened). It is forgotten when the homeserver accepts the post (right after the PUT of a text post, before its tags; for a post with
+photos when the publish returns), on Discard, when an empty
+composer is cancelled and when the sheet closes empty; a composer closed with something in it, as when the session ends
+under it, keeps what was saved. A composer with only photos saves nothing and removes an older draft, so no sheet reopens
+empty. A publish cut short by a kill reopens too: if the PUT had landed, Post makes a second post that the user can delete.
+
 ### Settings and mutes
 
 `PreferencesModel` keeps the toggles and the mute list on the device and mirrors them the way the web does.
@@ -466,9 +568,10 @@ with stale toggles look newer than the one that just changed them, and the next 
 The sync takes the `mutes/` listing as the truth except for the targets the viewer muted or unmuted since it started
 reading it, in flight or already written: the listing predates those, and their own write confirms or rolls them back.
 Signing out (and launching with no session, or one the homeserver rejected) removes every account's preferences, recent
-searches and notification marks from `UserDefaults` (`AccountDefaults` names the keys), next to the Nexus cache, and
-empties the scratch directory of photos (`MediaScratch`, emptied at every launch too): nothing recorded for an account
-stays on the device. The next sign-in reads the toggles and mutes from the homeserver again.
+searches, notification marks, profile marks and saved composer draft from `UserDefaults` (`AccountDefaults` names the
+keys), next to the Nexus cache, and empties the scratch directory of photos (`MediaScratch`, emptied at every launch
+too): nothing recorded for an account stays on the device. The next sign-in reads the toggles and mutes from the
+homeserver again.
 
 ### Profile editing
 
