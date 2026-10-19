@@ -13,6 +13,7 @@ Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + PubkySDKClien
          FeedWriteService, CollectionWriteService ──▶ SocialWriteService (saved feeds; collections, whose cover goes
                                                        through MediaWriteService)
 Support: SupportService ──▶ HTTPClient (URLSession) ──▶ pubky.app /api/report, /api/feedback (the web app files them in Chatwoot)
+Sign-up: HomegateService ──▶ HTTPClient (URLSession) ──▶ homegate.pubky.app /sms_verification/* (the web's Fair Access)
 ```
 
 - **Views** render `AppSessionState` and call model methods. No IO.
@@ -33,6 +34,9 @@ Support: SupportService ──▶ HTTPClient (URLSession) ──▶ pubky.app /a
   with **FeedWriteService** and **CollectionWriteService** over them.
 - **SupportService** posts a report or feedback to the web app's own routes; it is not a homeserver write and holds no
   credential (see "Reports, feedback and moderation").
+- **HomegateService** asks Homegate, the web's Fair Access service, whether the phone path is offered here, sends a code
+  to a phone number and checks it; it is plain HTTP like `SupportService` and holds no credential (see "Joining through
+  Ring").
 
 Everything is constructor-injected (`AppDependencies.live()`); tests and `-uiFixture` journeys swap in the fakes
 under `PubkyApp/Debug/` (compiled only in Debug).
@@ -56,6 +60,10 @@ pubky-core-ffi `74fea507`, `pubky` 0.10.0:
   `PubkyCoreKit` test target calls `parseDeepLink` to trigger it deliberately.
 - `PubkyCookieAuthFlow` is `#[deprecated]` upstream in favour of the grant flow. This app uses the cookie flow on
   purpose, like the web app; the grant migration is out of scope.
+- A sign-up link is the sign-in link with the host `signup` and `hs` (the homeserver, raw z-base32) and `st` (the invite
+  code) after its parameters (pubky 0.10 `append_signup_params`). Ring approves either kind on the same relay channel,
+  so the stored cookie flow's await gets the session. That flow has no homeserver, so `/session` resolves the new
+  pubky's `_pubky` record through PKARR.
 
 ## Execution lanes
 
@@ -73,8 +81,8 @@ twice the file at a time, and runs in the publish task, never on the main actor)
   front of a sign-in or a sign-out.
 - **Detached workers** (`DetachedBlockingWorker`): one throwaway thread per `awaitCookieAuthApproval`.
 
-The support routes and moderation make no FFI call: reports and feedback are one `URLSession` POST through `HTTPClient`,
-and moderation is computation over the tags Nexus already returns.
+The support routes, Homegate and moderation make no FFI call: reports, feedback and Homegate's three routes are
+`URLSession` requests through `HTTPClient`, and moderation is computation over the tags Nexus already returns.
 
 Concurrent `block_on` calls on the FFI's multi-thread Tokio runtime are supported, so a blocked await never delays
 restore, sign-out or late-session revocation, and a slow homeserver never delays a sign-in.
@@ -138,6 +146,10 @@ counts such abandoned workers; when `AuthPolicy.maxBlockedAwaits` (3) are outsta
 the model shows `finishingPrevious`, whose copy says that quitting and reopening the app is how to start a new
 sign-in. The state releases by itself if a worker returns (relay failure or late approval).
 
+Sign-up gives it more ways in: dismissing Ring's "Configuring Pubky" or error sheet sends no callback, and a manual return
+then starts an await that may never end. Plain sign-in has one too: a sign-in link reaches Ring only when it holds a pubky,
+and with none Ring drops it ("No Pubkys exist") and calls nothing back, which leaves the lazy await running.
+
 Never spawn extra workers to bypass the cap, and never claim `Task.cancel()` cancels Rust work.
 
 ## Session restore
@@ -156,26 +168,77 @@ Sign-out clears the Keychain and UI first and revokes remotely afterwards; the n
 
 ## Sign-up and onboarding
 
-Behind `FeatureFlags.onboarding` (on in Debug builds, off in Release). Off, "New here?" is not offered, nothing reads
-`profile.json` after a sign-in or a restore, and a pubky without a profile lands on Home as before.
+Two flags, both on in Debug builds and off in Release. `FeatureFlags.phoneSignup` is the way in: the sign-in screen's "New
+here?", the phone step behind it and Ring's sign-up link (below). It needs `onboarding`, which is the `profile.json`
+check after a sign-in or a restore and the steps for a pubky without one. With `phoneSignup` off, "New here?" is not
+offered; with `onboarding` off, nothing reads `profile.json` and a pubky without a profile lands on Home as before.
 
 ### Joining through Ring
 
-The sign-in screen's "New here?" opens the join screen (`JoinView`): the web's Install screen (`/onboarding/install`) in
-its mobile layout, "Install Pubky Ring.", the Ring logo, the App Store badge and "Continue with Pubky Ring", which is the
-ordinary sign-in (`signIn()`; a Ring that is not installed gives the usual "Pubky Ring isn't available" notice).
+"New here?" opens the web's Fair Access (`/onboarding/human`) on its SMS path, as state in `FairAccessModel`, not as
+routes. It ends with an invite code, and then Install (`JoinView`, the web's `/onboarding/install`) asks Ring for a
+pubky made with it.
 
-There is no sign-up link. The web's Scan page asks Ring for `pubkyauth://signup?hs=…&st=<invite code>`, and Ring makes
-the key, signs it up on the homeserver with the invite code and approves, all from that one link. The pinned FFI cannot
-make that link: `start_cookie_auth_flow` builds `AuthFlowKind::signin()` only, no export takes `AuthFlowKind::signup`,
-and the exports that do sign up take a secret key, which the app never creates or holds (by design, like having no
-recovery backup, no browser keys, no in-app Fair Access or Homegate and no Pubky Passport). So the account exists before
-the app signs in. The join screen says so: create your pubky in Pubky Ring first (Ring asks for an invite code and signs
-the pubky up on its homeserver), and without a code, sign up on pubky.app, whose Fair Access ends in Ring creating the
-pubky. A sign-in link reaches Ring only when it holds a pubky: with none, Ring drops the link ("No Pubkys exist") and
-calls nothing back, which leaves the lazy await running, the blocked-worker case under "The accepted limitation". The
-join screen's first line is the only mitigation, and the sign-in is not changed. The capabilities stay
-`/pub/pubky.app/:rw`, as for sign-in; the web's sign-up adds Locks and Shop scopes that iOS has no use for.
+- **Selection** ("Prove you're not a Robot.", `FairAccessScreen`). The SMS card is a skeleton while Homegate's
+  `GET /sms_verification/info` is out. A 2xx is available, a 403 is nginx refusing the device's country, anything else is
+  "Service temporarily unavailable". A refused card is blurred with an alert, and its Receive Code is disabled. The check
+  is retried as the web's query client retries it: three more tries, after 1 s, 2 s and 4 s. It is asked again each time
+  Selection appears after a failure, and an answer, a 403 included, is kept for the model. A cancelled check is no answer
+  and is never kept. The legal footer is text with links.
+- **Phone** (web `HumanPhoneInput`). One field, with no country picker. `PhoneNumberRules` is the web's rule
+  (`libs/phone/phone.ts`) over PhoneNumberKit: trim, drop ASCII spaces, then one `+` and ASCII digits only, a valid
+  mobile number, and Argentina's mobile `9` added when it is missing. The number sent is E.164. The check runs on Send
+  Code, and its error ("Enter a valid mobile number including country code.") goes when the field is edited.
+- **Code** (web `HumanPhoneCode`). Six boxes over one field (`.oneTimeCode`), Resend, locked for 60 s, and Verify Code.
+  Resend returns to the phone step with the number filled in and sends nothing, as the web's does; there is no Back,
+  as on the web.
+- **Install.** The existing join screen, now reached only through Fair Access. Back starts over with a new code. Continue
+  asks Ring for a pubky.
+
+`HomegateService` makes one request per call and never retries a send or a check: a second send may text the phone again,
+and every check uses up one of the session's five tries. Only the info check is retried. Homegate's error bodies are
+plain text and are never shown; the copy is the web's ("This phone number cannot be used for verification.", "Too many
+verification attempts", "Could not send verification code. Try again later.", "Phone verification failed. Try again.",
+"Verification Code Invalid. Try again.", "Could not verify code. Try again later."). A 429 never gives the seconds to wait:
+the web cannot read `Retry-After` across origins either. The request carries the number alone, with no Prelude `dispatchId`
+(optional on the server; the web sends none when its SDK fails).
+
+**The invite code's life.** A verified session cannot be validated a second time, so a code the app forgets is lost, and a
+number gets only so many verifications (Homegate's defaults are 2 a week and 4 a year; production's limits are not
+confirmed). `PendingInviteStore` keeps the code in `UserDefaults` (`signup.pendingInvite.v1`, outside the account keys,
+which a launch with no session clears) from the valid check until a session starts, for at most seven days and only for
+the configured homeserver. A sign-up attempt that ends without a
+session (Ring missing, an error, a cancel, the deadline) comes back to Install with the same code, as the web's Scan page
+keeps its code. So does an app the system ended while the user was getting Ring: "New here?" then opens Install directly.
+The code goes at the start of any session ("onboarding" or "authenticated"; `FairAccessModel.sessionStarted`, not
+"restoring", which a failed restore passes through again) and at Install's Back, the user's own way to a new code. It is
+never logged.
+
+**The link.** The pinned FFI only starts sign-in links. `SignupLink` rewrites one into a sign-up link: the host `signup`,
+then `&hs=<homeserver>&st=<invite code>` after `caps`, `relay` and `secret`, which are kept byte for byte, and the
+x-callbacks after those, in the SDK's order. It refuses any other shape (a different scheme or host, a missing, repeated
+or extra key, an empty value, a fragment): an unexpected link is never sent to Ring, and a later SDK that changes the
+link has to be looked at, not guessed. `hs` is the configured homeserver (`AppConfiguration.homeserver`, the web's
+runtime config and Ring's production homeserver), not Homegate's `homeserverPubky`, as on the web; a Debug build logs a
+mismatch. The invite and the homeserver are checked to be characters that need no encoding, so the link survives Ring
+decoding it up to three times. `PubkyCoreKitContractTests` runs the real parser over the rewritten link.
+
+**Why the await still works.** Ring answers a sign-up link on the same relay channel as a sign-in link, so the cookie
+flow the SDK stored still gets the approval; the lazy await, the deadline and persist-before-publish are unchanged. That
+flow has no homeserver, so the session exchange resolves the new pubky's `_pubky` record through PKARR. Ring publishes it
+before it asks the user to Authorize, and whether the app's lookup finds it in time is the one assumption a device has to
+confirm. If it fails, Continue again with the same code: Ring reuses the pubky it saved under that code and goes straight to
+Authorize. If that fails too, the fallback is the grant flow, which binds the session to `hs` with no PKARR lookup and
+sends the web's own `signup_grant` link: bump the pin to pubky-core-ffi `cecd67c` and start sign-ups with
+`startGrantAuthFlowWithConfig`. It needs a session of a new kind in the store, and it is not built.
+
+**What Ring sends back.** Ring's sign-up error codes (`SIGNUP_FAILED`, `SIGNUP_ERROR`, `OFFLINE`) land in
+`.ringDeclined(.unknown)`, "Ring ran into an error while authorizing. Try again from the start.", which Install shows in
+the sign-in screen's style, with "Pubky Ring isn't available" and its link when Ring is missing. A cancel says nothing on
+Install, as the web's cancels and timeouts are silent, and "No changes were made" would be wrong once Ring has made the
+pubky. The notice leaves with Install's Back and with Back out of Fair Access, so it reaches neither the sign-in screen nor
+the next code's Install. The capabilities stay `/pub/pubky.app/:rw`, as for sign-in; the web's sign-up adds Locks and Shop
+scopes that iOS has no use for. The app never creates or holds a secret key: Ring makes the pubky.
 
 ### A pubky without a profile
 
@@ -243,9 +306,38 @@ profile that was just saved: Nexus does not know the account for a few seconds, 
 
 ### Where it differs from the web
 
-- No sign-up link, no Scan step, no in-app Fair Access, Join chooser, Passport, browser keys or recovery backup; the join
-  screen drops "Create keys in browser" and ends with the Scan page's footer. No `/invite/<code>` links: the app does not
-  claim pubky.app's universal links, so they open the web, and Ring takes the code directly.
+- **Only the SMS path** of Fair Access: no Lightning card or "small payment", no typed invite code ("invite code." link
+  and its step), no Dev Mode. Selection's subtitle is cut down to "Verify quickly using your phone number.". No Passport,
+  browser keys or recovery backup. No `/invite/<code>` links: the app does not claim pubky.app's universal links, so they
+  open the web, and Ring takes the code directly.
+- **The sign-up link is the pinned SDK's sign-in link rewritten** (kind `signup`, a cookie flow); the web sends a
+  `signup_grant` link from a grant flow. So the app's link carries the x-callbacks (the web sends none and relies on the
+  relay), asks for `/pub/pubky.app/:rw` (not the web's app, Locks and Shop), and finds its session through the new
+  pubky's PKARR record, not straight on `hs`.
+- **The invite code is kept in `UserDefaults` for at most seven days**; the web keeps it in localStorage with no limit.
+  As on the web it survives a failed or cancelled attempt and an app kill, and goes at Install's Back and when a session
+  starts. Unlike the web, "New here?" with a saved code opens Install directly: the web's "Join" goes to Fair Access,
+  which resets on mount, and its user gets back to the code through the Install or Scan page still open in the browser,
+  which an app the system ended does not have.
+- **Toasts are a message under the field**, as Report post and Feedback show the web's toasts. The success toast
+  "Verification code valid" is not shown: the step moves on. A toast goes by itself, so the message goes as soon as the
+  number or the code is edited.
+- **A 429 reads "Too many verification attempts", never "Retry in Ns"**, which is what pubky.app shows too: it cannot
+  read `Retry-After`.
+- **The info check is the web's, with no 30-minute cache across visits.** It is kept only for the model, and "New here?"
+  makes a new model.
+- **Back waits while a send is out, and Resend while a check is out**; the web leaves both enabled, and a late answer then
+  lands on whatever step is showing.
+- **A Homegate code with characters a link cannot carry raw is refused** ("Could not verify code. Try again later."); the
+  web hands any string to its SDK, which encodes it. Homeserver codes never have such characters.
+- **`.oneTimeCode` on the code field**, so iOS offers a code from Messages; the web has no `autocomplete="one-time-code"`.
+  Nothing is filled in for the number: autofill would bring punctuation the web's rule refuses.
+- **Selection has a Back to the sign-in screen**, and the code step has no Back (Resend leads back to the number once its 60 s are up), as the web has none; Terms and
+  Privacy are links to the pages Settings opens, not dialogs, and "over 18 years old." is text.
+- **Install** drops "Create keys in browser" and ends with the Scan page's footer.
+- **No old join path.** With `phoneSignup` off there is no "New here?" at all, rather than a join screen whose Continue
+  sends a sign-in link, which Ring cannot make a pubky from. No Scan step: Install's Continue opens Ring directly. No
+  step titles or progress header, and text-only navigation buttons, as the onboarding has.
 - The check waits on the restoring screen, not the web's "Signing in." list, reads once, and leaves a late answer to
   Retry (above).
 - The steps run in the session that created the profile. A relaunch after the profile exists goes Home; the web can reach

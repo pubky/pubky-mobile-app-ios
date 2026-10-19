@@ -14,6 +14,12 @@ after 60 seconds, which several steps rely on.
 | 6 | Start sign-in, tap **Cancel** in the app before approving, then approve late in Ring. | Ring's return is ignored ("Sign-in expired" notice at most); no session; the next sign-in works immediately. |
 | 7 | Start sign-in, switch back to the app manually **without** approving, tap **Cancel**. Repeat three times. | The first two cancels return to the sign-in screen; after the third, tapping sign-in shows "A previous sign-in is still finishing". Quit and reopen the app: sign-in works again. |
 | 8 | Uninstall Ring (or block the `pubkyauth` scheme), tap sign-in. | "Pubky Ring isn't available" with the **Get Pubky Ring** link. |
+| 9 | Debug build, run from Xcode with the debugger attached. **New here?**, a number of your own, the code that arrives, **Verify Code**, **Continue with Pubky Ring**, tap Authorize in Ring. Each verified code uses one of the number's verifications (Homegate's defaults are 2 a week and 4 a year; production's limits are not confirmed). | Ring shows "Configuring Pubky", then "Signup Successful", then Authorize. Back in the app: "Finishing sign-in…", then the onboarding's profile step. Note the seconds from Authorize to the profile step, the Ring version, and whether Xcode's console shows "Homegate's homeserver … is not the configured …" (no line: Homegate minted the code for the configured homeserver). If it ends on "Could not determine the account profile. Try again.", tap Retry and note it. |
+| 10 | If step 9 ends on "Sign-in failed", read Xcode's console for `Sign-up session failed: …`, then tap Continue again (the same code is still there). | Ring skips the sign-up and goes straight to Authorize. If that also fails, the sign-in-link rewrite does not hold on this device: stop and plan the grant flow. |
+| 11 | On Ring's Authorize screen of a sign-up, tap Deny (or wait 60 s), then Continue again. | Back on Install with no notice. Ring goes straight to Authorize with the same pubky, then the profile step. |
+| 12 | Use a test pubky. Repeat step 11 up to the Deny, so Install holds the code and Ring holds the pubky it signed up with it. Delete that pubky in Ring, then tap Continue in the app. | Ring makes a new key, and its sign-up with the used code fails. Note what Ring shows and what Install shows; expected: "Pubky Ring couldn't complete the sign-in / Ring ran into an error while authorizing. Try again from the start." Continue again fails the same way; Back is the only way out. |
+| 13 | With Ring holding no pubky (a fresh Ring install), **New here?** through to Continue. | The sign-up works, with no "No Pubkys exist". Note what Ring shows on its very first launch, before its terms. |
+| 14 | Verify a code so Install shows. Tap the App Store badge, then force-quit the app from the app switcher. Reopen it and tap **New here?**. | Install directly, with no phone step; Continue works with that code. |
 
 ## Record
 
@@ -36,6 +42,12 @@ after 60 seconds, which several steps rely on.
 | 6 | pass | Cancel in-app, then late approval in Ring: no session created, next sign-in works. |
 | 7 | pass | Three manual-return-then-cancel cycles reach "A previous sign-in is still finishing"; quit and reopen recovers. |
 | 8 | pass | With Ring unavailable the sign-in screen shows the explanation and the Get Pubky Ring link. |
+| 9 | pending | Ring version: · Authorize to profile step: · Homegate homeserver line: |
+| 10 | pending | |
+| 11 | pending | |
+| 12 | pending | |
+| 13 | pending | |
+| 14 | pending | |
 
 First device install required trusting the developer certificate once (Settings > General > VPN & Device
 Management), as expected for a Personal Team build.
