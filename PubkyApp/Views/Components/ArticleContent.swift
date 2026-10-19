@@ -28,6 +28,30 @@ struct ArticleContent: Equatable, Sendable {
         return ArticleContent(title: title, body: body)
     }
 
+    /// The destination of every image in `body`, in order, as the markdown parser the reader renders with sees them:
+    /// an image in a code span or fence is not one, entities in a destination are decoded, and a reference-style
+    /// image arrives with its definition's URL.
+    static func imageDestinations(in body: String) -> [URL] {
+        // An image without alt text has no characters to carry its URL attribute, so give each an alt first.
+        guard let parsed = parsedMarkdown(body.replacingOccurrences(of: "![]", with: "![i]")) else { return [] }
+        return parsed.runs.compactMap { $0.imageURL }
+    }
+
+    /// `body` as full markdown, keeping what parsed if the syntax breaks off, or nil.
+    static func parsedMarkdown(_ body: String) -> AttributedString? {
+        let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
+        return try? AttributedString(markdown: body, options: options)
+    }
+
+    /// `n` of an `attachment:n` destination in its canonical form (no sign, no leading zero), else nil.
+    static func attachmentSlot(of destination: URL) -> Int? {
+        let text = destination.absoluteString
+        guard text.hasPrefix("attachment:") else { return nil }
+        let digits = text.dropFirst("attachment:".count)
+        guard !digits.isEmpty, digits.allSatisfy({ $0.isASCII && $0.isNumber }), digits == "0" || !digits.hasPrefix("0") else { return nil }
+        return Int(digits)
+    }
+
     /// Attachment slots referenced by image destinations or reference-style definitions.
     static func attachmentReferences(in body: String) -> Set<Int> {
         guard body.contains("attachment:") else { return [] }
