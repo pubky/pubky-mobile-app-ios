@@ -46,8 +46,9 @@ struct PostCardView: View {
     private var isBlurred: Bool { moderation?.isBlurred(post) ?? false }
 
     var body: some View {
-        if let collection {
-            if isBlurred && !isDeleted {
+        // A collection the viewer just deleted shows the placeholder, not its card.
+        if let collection, !isDeleted {
+            if isBlurred {
                 blurredCollection
             } else {
                 CollectionCardView(collection: collection, post: post, endpoints: endpoints, opensCollection: !isExpanded)
@@ -99,7 +100,7 @@ struct PostCardView: View {
             let files = localPosts?.shownAttachments(for: post) ?? post.attachments
 
             if isDeleted {
-                PostTombstoneView()
+                PostTombstoneView(message: PostTombstone.message(for: post))
             } else if isBlurred {
                 // The header and the actions stay; nothing of the content is built, so nothing of it is fetched.
                 ModeratedContentView(kind: .post) { moderation?.unblur(post.id) }

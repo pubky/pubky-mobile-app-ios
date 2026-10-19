@@ -51,6 +51,8 @@ final class DeletedPostsModel {
     private(set) var lastError: SocialWriteError?
     /// Deletes the homeserver has accepted: the trigger for the success haptic and the VoiceOver announcement.
     private(set) var confirmedCount = 0
+    /// The `kind` of the post the last of those deleted, so the announcement can say "collection".
+    private(set) var lastConfirmedKind: String?
 
     let pubky: String
     @ObservationIgnored private let service: SocialWriteService
@@ -82,10 +84,11 @@ final class DeletedPostsModel {
 
     // MARK: Reading
 
-    /// Whether the viewer may delete `post`: their own, not a collection (the web also deletes its cover file,
-    /// which iOS does not do yet) and not one that is already deleted.
-    func canDelete(_ post: TimelinePost) -> Bool {
-        post.details.author == pubky && post.details.kind != "collection" && !isDeleted(post)
+    /// Whether the viewer may delete `post`: their own and not one that is already deleted. A collection only with
+    /// `FeatureFlags.collectionWrites` (`collectionWrites`, a parameter so a test can read the flag off), and then its
+    /// cover file stays on the homeserver, where the web deletes it too.
+    func canDelete(_ post: TimelinePost, collectionWrites: Bool = FeatureFlags.collectionWrites) -> Bool {
+        post.details.author == pubky && (post.details.kind != "collection" || collectionWrites) && !isDeleted(post)
     }
 
     /// The post is deleted, as Nexus reports it or as the viewer just did: its card shows the placeholder.
@@ -166,10 +169,11 @@ final class DeletedPostsModel {
 
     /// Hides the post (or turns it into a tombstone) at once, sends the `DELETE` and rolls back with the
     /// error if the homeserver refuses. The overlay is in place before the first suspension, so views update
-    /// at once.
-    func delete(_ post: TimelinePost) async {
+    /// at once. True when the homeserver accepted the delete; false when it was refused, or when there was nothing to do.
+    @discardableResult
+    func delete(_ post: TimelinePost) async -> Bool {
         let id = post.id
-        guard canDelete(post), !pending.contains(id) else { return }
+        guard canDelete(post), !pending.contains(id) else { return false }
         lastError = nil
 
         let recordedAt = now()
@@ -191,13 +195,16 @@ final class DeletedPostsModel {
 
         do {
             try await service.deletePost(id: post.details.id)
+            lastConfirmedKind = post.details.kind
             confirmedCount += 1
             await invalidateCaches(for: post, parent: parent)
             if outcome == .removed, let generation { await deleteFiles(of: post, generation: generation) }
+            return true
         } catch {
             entries[id] = nil
             localPosts?.unmarkDeleted(id)
             lastError = error
+            return false
         }
     }
 

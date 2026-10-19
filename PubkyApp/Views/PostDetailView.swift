@@ -20,6 +20,13 @@ struct PostDetailView: View {
         return CollectionContent.parse(localCollections?.content(of: post) ?? post.details.content)
     }
 
+    /// A collection's posts as the page lists them: the loaded ones with the viewer's additions and removals laid over
+    /// (`LocalCollectionsModel.items(of:loaded:)`).
+    private var shownItems: [TimelinePost] {
+        guard let post = model.post else { return model.items }
+        return localCollections?.items(of: post, loaded: model.items) ?? model.items
+    }
+
     /// The loaded replies, then the viewer's own that Nexus has not returned yet (replies load ascending),
     /// without the ones the viewer just deleted.
     private var displayedReplies: [TimelinePost] {
@@ -32,7 +39,7 @@ struct PostDetailView: View {
             LazyVStack(alignment: .leading, spacing: Spacing.s3) {
                 postSection
                 if model.collection != nil, let post = model.post {
-                    CollectionHeroActions(post: post)
+                    CollectionHeroActions(post: post, items: shownItems)
                 }
                 if let collection = shownCollection {
                     itemsSection(collection)
@@ -105,8 +112,7 @@ struct PostDetailView: View {
                 .foregroundStyle(Color.baseMutedForeground)
         case .loaded:
             // Posts the viewer added or removed show at once, whatever Nexus has listed.
-            let listed = model.post.flatMap { localCollections?.items(of: $0, loaded: model.items) } ?? model.items
-            let items = deletedPosts?.visible(listed) ?? listed
+            let items = deletedPosts?.visible(shownItems) ?? shownItems
             if items.isEmpty {
                 Text(collection.items.isEmpty ? "This collection is empty." : "The posts in this collection aren't available.")
                     .font(PubkyFont.body)

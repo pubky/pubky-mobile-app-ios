@@ -206,6 +206,8 @@ enum AccessibilityID {
 
     // A collection's page.
     static let collectionFollow = "collection.follow"
+    static let collectionDelete = "collection.delete"
+    static let collectionDeleteConfirm = "collection.deleteConfirm"
 
     // Post menu and deleting.
     static let postMenu = "post.menu"
