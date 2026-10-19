@@ -26,6 +26,10 @@ actor NexusCache {
     /// What the in-memory layer may hold, in bytes of encoded JSON.
     static let defaultMemoryLimit = 16 * 1024 * 1024
 
+    /// The layout of what the files hold. 2: post details carry `lock`. Bump it when a cached type gains a field that
+    /// an edit writes back: `activate(pubky:)` then wipes the files an older build wrote, once.
+    static let format = 2
+
     private struct MemoryEntry {
         let data: Data
         let storedAt: Date
@@ -162,13 +166,15 @@ actor NexusCache {
         if let entry = memory.removeValue(forKey: key) { memoryBytes -= entry.data.count }
     }
 
-    /// Ties the cache to one account. Entries recorded for a different account, or for none that is known
-    /// (a cache from before owners were recorded), are wiped first, so a sign-in never reads the previous
-    /// account's data even when that account's sign-out was cut short. Local files only, no network.
+    /// Ties the cache to one account and one `format`. Entries recorded for a different account, in an older format,
+    /// or for none that is known (a cache from before owners were recorded), are wiped first, so a sign-in never reads
+    /// the previous account's data even when that account's sign-out was cut short, and a post cached before it
+    /// carried a field is never shown as if it lacked it. Local files only, no network.
     func activate(pubky: String) {
-        guard (try? String(contentsOf: ownerURL, encoding: .utf8)) != pubky else { return }
+        let owner = "\(pubky)\n\(Self.format)"
+        guard (try? String(contentsOf: ownerURL, encoding: .utf8)) != owner else { return }
         removeAll()
-        try? Data(pubky.utf8).write(to: ownerURL, options: .atomic)
+        try? Data(owner.utf8).write(to: ownerURL, options: .atomic)
     }
 
     /// Named so it cannot collide with a hashed entry file (`<sha256>.json`).

@@ -29,9 +29,12 @@ struct NexusPostDetails: Codable, Equatable, Sendable {
     let uri: String
     /// `pubky://` file URIs; `nil` or empty when the post has no attachments.
     let attachments: [String]?
+    /// The `pubky://` URL of the lock server that gates this post, when it is a lock post (web `lock` in
+    /// `nexus.types.ts`). Kept so an edit writes it back.
+    var lock: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, content, author, kind, uri, attachments
+        case id, content, author, kind, uri, attachments, lock
         case indexedAt = "indexed_at"
     }
 
