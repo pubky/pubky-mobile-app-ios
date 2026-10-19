@@ -18,7 +18,10 @@
 	       their homeserver, re-encoded without their metadata (no location, no camera details), except a GIF
 	       attached to a post, which is uploaded byte for byte, as on the web;
 	     - search terms: Nexus search routes, sent without the user's key;
-	     - the address of a link shown in a post: the pubky.app link-preview proxy, sent without the user's key.
+	     - the address of a link shown in a post: the pubky.app link-preview proxy, sent without the user's key;
+	     - a report of a post (the reporter's key and profile name, the post's pubky.app address, the issue picked and
+	       the reason written) and feedback (the key, the name and the text): POST to pubky.app's `/api/report` and
+	       `/api/feedback`, which file them in Pubky's support desk as from `<key>@pubky.app`.
 	     Nothing else is sent: no device identifiers, no location, no contacts, no diagnostics. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
@@ -87,6 +90,18 @@
 			<string>NSPrivacyCollectedDataTypeBrowsingHistory</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCustomerSupport</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
 			<false/>
 			<key>NSPrivacyCollectedDataTypePurposes</key>
