@@ -142,6 +142,28 @@ final class ComposerModel {
     /// Cleared on the next pick, a removal or a publish. Not a publish failure.
     private(set) var attachmentMessage: String?
     private(set) var characterCount = 0
+    /// The composer writes an article (web `isArticle`): `text` is its markdown body. Set once by `startArticle()`;
+    /// there is no way back to a post, as on the web.
+    private(set) var isArticle = false
+    /// The article's title, at most `ArticleRules.titleMaxLength` UTF-16 units: a longer value is refused, as the web
+    /// refuses the keystroke, unless it is shorter than the title it replaces (another client may have written a longer
+    /// one, which must be possible to cut down). Read-only while publishing, like `text`, so a retry never sends the old
+    /// title under a new one.
+    var articleTitle = "" {
+        didSet {
+            guard !isRefusingTitle, !articleTitle.utf16.elementsEqual(oldValue.utf16) else { return }
+            let growsPastTheLimit = ArticleRules.length(articleTitle) > ArticleRules.titleMaxLength && ArticleRules.length(articleTitle) >= ArticleRules.length(oldValue)
+            if !isEditable || growsPastTheLimit {
+                isRefusingTitle = true
+                articleTitle = oldValue
+                isRefusingTitle = false
+            } else {
+                contentDidChange()
+            }
+        }
+    }
+    /// Why the last Publish Article did nothing (an `ArticleRules.Blocker`'s message). Cleared by the next edit.
+    private(set) var articleMessage: String?
     private(set) var phase: Phase = .editing
     private(set) var published: Published?
     /// The viewer, for the avatar and for the local copy of what they publish. Nil until it loads (or when
@@ -158,6 +180,8 @@ final class ComposerModel {
     @ObservationIgnored private let tagWrites: TagModel?
     /// Checks and prepares a pick once its file is loaded.
     @ObservationIgnored private let intake: AttachmentIntake
+    /// `articleTitle` is being put back; its observer ignores that assignment.
+    @ObservationIgnored private var isRefusingTitle = false
     /// The object built for the current text and tags, kept so a retry re-sends it.
     @ObservationIgnored private var prepared: PreparedPost?
     /// The uploads `prepared` points at when it has photos: a retry re-sends the post without uploading them again.
@@ -210,22 +234,36 @@ final class ComposerModel {
 
     /// Characters left under the limit, negative once over it. Counted like specs: trimmed Unicode scalars.
     var remaining: Int { ComposeRules.postMaxLength - characterCount }
-    var isOverLimit: Bool { remaining < 0 }
-    var showsCounter: Bool { remaining <= Self.counterThreshold }
+    /// Past the limit of the post, or of the article's body (counted in UTF-16, as the web does).
+    var isOverLimit: Bool { isArticle ? ArticleRules.length(text) > ArticleRules.bodyMaxLength : remaining < 0 }
+    /// How far past the limit, for VoiceOver; only meaningful while `isOverLimit`.
+    private var overLimitBy: Int { isArticle ? ArticleRules.length(text) - ArticleRules.bodyMaxLength : -remaining }
+    /// An article shows a warning under its body instead of the counter.
+    var showsCounter: Bool { !isArticle && remaining <= Self.counterThreshold }
 
     var isPublishing: Bool { phase == .publishing }
     /// The text and tags can change: not while publishing, and not after it succeeded.
     var isEditable: Bool { phase != .publishing && phase != .published }
     /// Post is enabled: something to say or show (a repost needs neither: web `usePostInput`), within the limit, no
     /// photo still loading, and no publish under way.
-    var canPublish: Bool { isEditable && (characterCount > 0 || !attachments.isEmpty || isRepost) && !isOverLimit && !isLoadingAttachments }
+    /// An article needs a title and a body instead (web `canSubmitPost`).
+    var canPublish: Bool {
+        guard isEditable, !isLoadingAttachments else { return false }
+        if isArticle { return ArticleRules.canPublish(title: articleTitle, body: text) }
+        return (characterCount > 0 || !attachments.isEmpty || isRepost) && !isOverLimit
+    }
     /// There is something to lose: the sheet asks before discarding and swipe-to-dismiss is off.
-    var hasContent: Bool { characterCount > 0 || !explicitTags.isEmpty || !tagDraft.isEmpty || !attachments.isEmpty }
+    var hasContent: Bool {
+        characterCount > 0 || !explicitTags.isEmpty || !tagDraft.isEmpty || !attachments.isEmpty
+            || !articleTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
 
     /// A picked photo is still loading: Post waits for it.
     var isLoadingAttachments: Bool { attachments.contains(where: \.isLoading) }
+    /// How many photos the composer holds: ten, or one cover for an article.
+    var attachmentLimit: Int { isArticle ? 1 : ComposeRules.maxAttachments }
     /// How many more photos fit. The picker's limit: 0 there would mean no limit, so the button is disabled instead.
-    var remainingAttachmentSlots: Int { max(0, ComposeRules.maxAttachments - attachments.count) }
+    var remainingAttachmentSlots: Int { max(0, attachmentLimit - attachments.count) }
     /// The photo button works: not while publishing, and not when the post is full.
     var canAddAttachments: Bool { isEditable && remainingAttachmentSlots > 0 }
 
@@ -240,14 +278,14 @@ final class ComposerModel {
         return failure.message(isReply: isReply, isRepost: isRepost)
     }
 
-    /// The composer's one inline line: the publish failure, else what was not added.
-    var inlineMessage: String? { errorMessage ?? attachmentMessage }
+    /// The composer's one inline line: the publish failure, else what stopped an article, else what was not added.
+    var inlineMessage: String? { errorMessage ?? articleMessage ?? attachmentMessage }
 
     /// The lines of `attachmentMessage` (web `formatAttachmentRejection`); a failed load is iOS's own.
-    nonisolated static func rejectionLine(_ reason: AttachmentRejection, count: Int, acceptsFiles: Bool = FeatureFlags.postFileAttachments) -> String {
+    nonisolated static func rejectionLine(_ reason: AttachmentRejection, count: Int, limit: Int = ComposeRules.maxAttachments, acceptsFiles: Bool = FeatureFlags.postFileAttachments) -> String {
         switch reason {
         case .maxFiles:
-            return "Maximum \(ComposeRules.maxAttachments) files allowed. Some files were not added."
+            return "Maximum \(limit) files allowed. Some files were not added."
         case .unsupportedType:
             return count == 1 ? ComposeFailure.unsupportedTypeMessage(acceptsFiles: acceptsFiles) : "\(count) files have an unsupported type. Supported: \(AttachmentTypes.supportedList(acceptsFiles: acceptsFiles))."
         case .imageTooLarge:
@@ -263,15 +301,42 @@ final class ComposerModel {
         }
     }
 
-    /// What VoiceOver says for the Post button, which is disabled and dimmed when it cannot be used: why not,
+    // MARK: Labels
+
+    /// The sheet's title.
+    var screenTitle: String {
+        if isArticle { return "New Article" }
+        if isRepost { return "Repost" }
+        return isReply ? "Reply" : "New post"
+    }
+
+    /// The text view's placeholder: web `POST_INPUT_PLACEHOLDER`, but the reply's, which keeps iOS's own.
+    var placeholder: String {
+        if isRepost { return "Optional comment" }
+        return isReply ? "Post your reply" : "What's on your mind?"
+    }
+
+    /// The toolbar button that publishes.
+    var publishLabel: String {
+        if isArticle { return "Publish Article" }
+        return isRepost ? "Repost" : "Post"
+    }
+
+    /// The title of the confirmation that closing with something typed asks.
+    var discardTitle: String {
+        if isArticle { return "Discard article?" }
+        if isRepost { return "Discard repost?" }
+        return isReply ? "Discard reply?" : "Discard post?"
+    }
+
+    /// What VoiceOver says for the publish button, which is disabled and dimmed when it cannot be used: why not,
     /// when the limit is the reason.
     var postAccessibilityLabel: String {
         switch phase {
-        case .publishing: return isRepost ? "Reposting" : "Posting"
-        case .published: return isRepost ? "Reposted" : "Posted"
+        case .publishing: return isRepost ? "Reposting" : isArticle ? "Publishing" : "Posting"
+        case .published: return isRepost ? "Reposted" : isArticle ? "Published" : "Posted"
         case .editing, .failed:
-            let action = isRepost ? "Repost" : "Post"
-            return isOverLimit ? "\(action), \(-remaining) characters over the limit" : action
+            return isOverLimit ? "\(publishLabel), \(overLimitBy) characters over the limit" : publishLabel
         }
     }
 
@@ -331,7 +396,7 @@ final class ComposerModel {
     /// Forwards the text and caret to the mention search. The view calls it when `mentionInput` changes,
     /// once per transaction, so a keystroke's text and caret arrive as the pair they are.
     func syncMentions() {
-        guard isEditable else {
+        guard isEditable, !isArticle else {
             mentions.dismiss()
             return
         }
@@ -360,6 +425,44 @@ final class ComposerModel {
         isFocused = true
     }
 
+    // MARK: Article
+
+    /// "Add article" is offered to a new post only, and once (web `hideArticleButton`).
+    var canStartArticle: Bool { context == .post && !isArticle && isEditable }
+
+    /// The photo button is hidden in an article: its one image is the cover, picked in the Header section.
+    var showsPhotoButton: Bool { !isArticle }
+
+    /// The warning under the article's body when it nears or passes its limit.
+    var articleLengthWarning: ArticleRules.LengthWarning? { isArticle ? ArticleRules.lengthWarning(body: text) : nil }
+
+    /// The Photo Library offers videos with `postFileAttachments`, but not to an article: its one picture is the cover, an
+    /// image (web `ARTICLE_SUPPORTED_ATTACHMENT_MIME_TYPES`).
+    var photosAcceptVideos: Bool { FeatureFlags.postFileAttachments && !isArticle }
+
+    /// Turns the composer into an article editor (web `setIsArticle(true)`). What was typed stays, as the body. Photos
+    /// are dropped, with the web's notice: an article has one cover image.
+    func startArticle() {
+        guard canStartArticle else { return }
+        if !attachments.isEmpty {
+            for task in loadTasks.values { task.cancel() }
+            loadTasks = [:]
+            let files = attachments.compactMap(\.fileURL)
+            attachments = []
+            files.forEach(Self.deleteFile)
+            clearAttachmentMessage()
+            attachmentMessage = "Articles support one cover image"
+            attachmentsDidChange()
+        }
+        isArticle = true
+        mentions.dismiss()
+        isFocused = true
+        contentDidChange()
+    }
+
+    /// How many of the post's own attachment slots an article body may keep referencing (an edit keeps its own).
+    private var keptAttachmentSlots: Int { 0 }
+
     // MARK: Attachments
 
     /// Adds picked photos (web `handleFilesAdded`): each a photo load of `PickedFile`s. The old entry point of the tests
@@ -379,8 +482,9 @@ final class ComposerModel {
         clearAttachmentMessage()
         let free = remainingAttachmentSlots
         guard free > 0 else {
-            // Web: the whole pick is refused with this line.
-            attachmentMessage = "Maximum \(ComposeRules.maxAttachments) files allowed"
+            // Web: the whole pick is refused with this line. An article's is its own (the web's goes on to offer an inline
+            // image, which iOS cannot add yet).
+            attachmentMessage = isArticle ? "Articles support one cover image. Remove it first." : "Maximum \(ComposeRules.maxAttachments) files allowed"
             return
         }
         let intake = self.intake
@@ -478,7 +582,9 @@ final class ComposerModel {
         } else {
             rejections.append((reason: reason, count: 1))
         }
-        attachmentMessage = rejections.map { Self.rejectionLine($0.reason, count: $0.count, acceptsFiles: intake.acceptsFiles) }.joined(separator: "\n")
+        // An article's cover is an image, so its line lists the image types only (web `ARTICLE_SUPPORTED_FILE_TYPES`).
+        let acceptsFiles = intake.acceptsFiles && !isArticle
+        attachmentMessage = rejections.map { Self.rejectionLine($0.reason, count: $0.count, limit: attachmentLimit, acceptsFiles: acceptsFiles) }.joined(separator: "\n")
     }
 
     private func clearAttachmentMessage() {
@@ -498,6 +604,11 @@ final class ComposerModel {
     @discardableResult
     func startPublish() -> Task<Void, Never>? {
         guard canPublish else { return nil }
+        // The web toasts the blocker and writes nothing.
+        if isArticle, let blocker = ArticleRules.blocker(inBody: text, author: writes.service.pubky, keptSlots: keptAttachmentSlots) {
+            articleMessage = blocker.message
+            return nil
+        }
         phase = .publishing
         mentions.dismiss()
         clearAttachmentMessage()
@@ -540,7 +651,11 @@ final class ComposerModel {
             post = prepared
         } else {
             do {
-                post = try writes.prepare(content: text, replyingTo: parentReference, reposting: repostTarget, explicitTags: explicitTags)
+                if isArticle {
+                    post = try writes.prepareArticle(title: articleTitle, body: text, explicitTags: explicitTags)
+                } else {
+                    post = try writes.prepare(content: text, replyingTo: parentReference, reposting: repostTarget, explicitTags: explicitTags)
+                }
             } catch {
                 phase = .failed(.write(error))
                 return
@@ -572,7 +687,7 @@ final class ComposerModel {
             } else {
                 let ids = attachments.map(\.id)
                 let files = attachments.compactMap(\.file)
-                result = try await media.publish(content: text, replyingTo: parentReference, reposting: repostTarget, explicitTags: explicitTags, attachments: files) { index, image in
+                result = try await media.publish(content: text, replyingTo: parentReference, reposting: repostTarget, explicitTags: explicitTags, articleTitle: isArticle ? articleTitle : nil, attachments: files) { index, image in
                     await self.didPrepare(ids[index], image)
                 }
             }
@@ -632,8 +747,10 @@ final class ComposerModel {
         guard isEditable else { return }
         dropPrepared()
         if case .failed = phase { phase = .editing }
+        articleMessage = nil
         characterCount = ComposeRules.characterCount(text)
-        let merged = ComposeRules.mergeTagLabels(explicit: explicitTags, extracted: ComposeRules.hashtagLabels(in: text), max: ComposeRules.maxTags)
+        let extracted = isArticle ? ArticleRules.hashtagLabels(inBody: text) : ComposeRules.hashtagLabels(in: text)
+        let merged = ComposeRules.mergeTagLabels(explicit: explicitTags, extracted: extracted, max: ComposeRules.maxTags)
         let derived = Array(merged.dropFirst(explicitTags.count))
         if derived != derivedTags { derivedTags = derived }
     }
