@@ -24,7 +24,7 @@ Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + PubkySDKClien
 - **ProfileService** reads `GET {nexus}/v0/user/{pubky}/details` and builds `{cdn}/avatar/{pubky}?v={indexed_at}`
   only when `image` is non-null.
 - **SocialWriteService** builds the objects with `pubky-app-specs` and writes them through the FFI, all but
-  `settings.json` and the mutes, which **PreferencesSyncService** writes; **MediaWriteService** adds the photo
+  `settings.json` and the mutes, which **PreferencesSyncService** writes; **MediaWriteService** adds the attachment
   uploads, whose bytes take their own transport (see "Binary uploads").
 
 Everything is constructor-injected (`AppDependencies.live()`); tests and `-uiFixture` journeys swap in the fakes
@@ -54,7 +54,8 @@ pubky-core-ffi `74fea507`, `pubky` 0.10.0:
 
 Every pubky-core-ffi call runs on a `Thread`, never on the main actor or the cooperative pool. The
 `pubky-app-specs` builders (`PubkyAppSpecsKit`) do no IO and run inline wherever they are called; the costliest is
-`createBlob`, which hashes the whole sanitized file (at most 5 MiB today):
+`createBlob`, which hashes the whole file (up to 100 MiB for a video or a document; it copies the bytes into Rust, about
+twice the file at a time, and runs in the publish task, never on the main actor):
 
 - **General lane** (`SerialLane`): one thread, FIFO, for the auth calls: `startCookieAuthFlow`, `revalidateSession`,
   `signOut`. Nothing else runs here.
@@ -324,13 +325,13 @@ lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the pu
 
 1. `prepare` builds the object with specs `createPost`: the trimmed text, the kind inferred like the web
    (`ComposeRules.inferKind`: a video URL in the text is `video`, any other link `link`; then by the attachments' types,
-   `video`, `image` or `file`; else `short`. The composer attaches only images today, so `image`), the parent URI
-   for a reply, the embed for a repost and the file URIs of its photos. Ids are timestamps, so this happens once per
-   attempt.
+   `video`, `image` or `file`; else `short`. With `postFileAttachments` off (Release) the composer attaches only
+   images, so `image`), the parent URI for a reply, the embed for a repost and the file URIs of its attachments. Ids
+   are timestamps, so this happens once per attempt.
 2. `publish` PUTs the JSON at its URL. A failure keeps the `PreparedPost` and tapping Post again re-sends the same
    object (same id, same JSON), so a PUT that landed but whose response was lost is overwritten, not duplicated.
-   Any edit to the text, the tags or the photos drops it and the next attempt prepares a new one. A post with photos
-   goes through `MediaWriteService` instead, and its retry depends on how it failed: after a failed upload or a
+   Any edit to the text, the tags or the attachments drops it and the next attempt prepares a new one. A post with
+   attachments goes through `MediaWriteService` instead, and its retry depends on how it failed: after a failed upload or a
    definite rejection of the post (rolled back), the next tap uploads again with new ids, reusing the sanitized files;
    after a post PUT with an unknown outcome, it re-sends the same post without uploading (see "Binary uploads").
 3. Only once the post is accepted, one tag PUT per label: the explicit composer tags first, then the hashtags in the
@@ -361,9 +362,10 @@ local ones, never counting twice a post Nexus already indexed (the entry keeps t
 when it was recorded), less the ones just deleted (`DeletedPostsModel.ownPostCount` / `ownReplyCount`).
 Recording drops the affected cache entries. A post detail opened for a post that only exists locally is seeded with
 the local copy: a failed refetch keeps it and a failed replies fetch shows "No replies yet." The overlay also keeps
-the photos of what the viewer published: `localFiles` maps each file URI to the sanitized file that was uploaded, for
-the same 15 minutes and also once Nexus lists the post (its CDN copies can lag), and cards draw those files instead of
-the CDN's. While the overlay keeps any of a post's files, the card shows those rather than Nexus's file records
+the files of what the viewer published: `localFiles` maps each file URI to the file that was uploaded (a photo's
+sanitized copy, or a video, audio or other file as uploaded, a Photos video as its MP4), for the same 15 minutes and
+also once Nexus lists the post (its CDN copies can lag), and cards draw or play those files instead of the CDN's. While
+the overlay keeps any of a post's files, the card shows those rather than Nexus's file records
 (`shownAttachments(for:)`), as the web's local attachments win, so a fresh post that Nexus lists before all its file
 records shows every picture, not "N attachments" or only some. The files are deleted when their time is up, and the
 scratch directory goes at launch and sign-out.
@@ -594,14 +596,16 @@ applies to collection cards and to the repost preview (which opens the original)
 
 ## Binary uploads
 
-Photos on posts, replies and reposts, and the avatar, are blobs on the user's homeserver, written in the web's order:
+Photos (and, behind `postFileAttachments`, videos, audio and files) on posts, replies and reposts, and the avatar, are
+blobs on the user's homeserver, written in the web's order:
 the blob, then a file record pointing at it, then the post or `profile.json` pointing at the file. The file records,
 posts and `profile.json` are JSON and go through the FFI like every other write; only the blob bytes do not.
 
 **Why URLSession.** The pinned FFI's `putWithSession` PUTs UTF-8 text only (a bytes PUT is pubky-core-ffi #25), so blob
 bytes go out through `URLSessionBlobTransport` (`PubkyApp/Media/`), a small transport built around the one secret it
 carries, the session cookie. Its session is its own: ephemeral, no cookie storage, credential store or URL cache, the
-User-Agent its only shared header, 60 s idle and 600 s per task, TLS 1.2 or later, two connections per host. It is
+User-Agent its only shared header, 60 s idle and 3600 s per task (the largest file specs allows, 100 MiB, over a slow
+uplink; the idle timeout catches a stall), TLS 1.2 or later, two connections per host. It is
 never `.shared`, the Nexus session or a background session.
 
 **Where the bytes go.** `HomeserverStorageResolver` resolves once per publish or save, uncached: `getHomeserver` gives
@@ -621,8 +625,9 @@ allow `http://localhost:<port>`. Endpoints can only be made by the selector (the
 request builder (`StorageRequestBuilder`) is the only place a cookie goes on a request and checks scheme, host, port
 and the exact path, and the transport checks the host once more right before the request leaves.
 
-**The PUT.** One unconditional attempt per blob, as the web's `putBlob`. The sanitized file (at most 5 MiB) is read
-into memory and sent as the `httpBody` of a data task, so `Content-Length` is the file size and nothing is chunked.
+**The PUT.** One unconditional attempt per blob, as the web's `putBlob`. The file is mapped (`BlobFile`), not read, and
+sent as the `httpBody` of a data task, so `Content-Length` is the file size, nothing is chunked and a 100 MiB body is
+never copied into memory.
 Never an upload task: from a file URLSession makes a resumable upload (`Upload-Draft-Interop-Version`,
 `Upload-Complete`), which a server can hand to another URL with a `104` that URLSession follows with the cookie before
 any delegate can stop it. Redirects are refused (`willPerformHTTPRedirection` answers nil, and a 3xx is an error), and
@@ -652,12 +657,12 @@ are strict. The FFI's own text writes send the same cookie the same way; binding
 
 **Order and rollback** (`MediaWriteService`, web `PostController.commitCreate` → `FileApplication.commitCreate` →
 `PostApplication.commitCreate`). The session is read once (`SocialWriteService.pinned()`: the Keychain item is
-`WhenUnlockedThisDeviceOnly`, and a publish can outlast the lock). Before any network each photo is prepared and its
-blob and file record minted (a file id is a microsecond timestamp; a duplicate is minted again), and the post is
-built with the file URIs in order. The storage is resolved once. Uploads run two at a time (URLSession runs a task's
-timeouts while it waits for one of its two connections): an unauthenticated HEAD (anything but a 404 marks the blob as
-there before), the blob PUT, then the file record PUT through the FFI. A failed upload ends the publish without rolling
-back the others, as on the web's create path. Then the post PUT and its tags.
+`WhenUnlockedThisDeviceOnly`, and a publish can outlast the lock). Before any network each attachment's blob and file
+record are minted (a file id is a microsecond timestamp; a duplicate is minted again), a picked photo prepared first,
+and the post is built with the file URIs in order. The storage is resolved once. Uploads run two at a time (URLSession
+runs a task's timeouts while it waits for one of its two connections): an unauthenticated HEAD (anything but a 404
+marks the blob as there before), the blob PUT, then the file record PUT through the FFI. A failed upload ends the
+publish without rolling back the others, as on the web's create path. Then the post PUT and its tags.
 
 - A **definite rejection** of the post (a 4xx but 408, a 507, or nothing sent) rolls the uploads back, best effort,
   like the web's `commitDeleteUploaded`: per attachment the blob, then its record, which is kept when the blob DELETE
@@ -682,17 +687,68 @@ JPEG (ImageIO cannot write WebP). The longest edge steps 2048 → 1536 → 1280 
 qualities 0.82 → 0.52 at each edge, and the first result of at most 5 MiB wins. The photo picker hands HEIC and
 ProRAW over as JPEG (`.compatible`).
 
+**Video, audio and files** (`postFileAttachments`: on in Debug, off in Release until tested on a device). With the flag
+off the composer attaches photos only: Add image is a plain photo button, the photo picker shows photos, and anything
+else is refused. With it on, Add image is a menu with Photo Library (photos and videos) and Choose File
+(`fileImporter`), the two items iPhone Safari offers for the web's file input. There is no Take Photo or Video: the
+app has no camera.
+
+The types are the specs list (`AttachmentTypes`), each matched by exact `UTType` and sent under the MIME name browsers
+use. Never by conformance (`.md`, `.swift` and `.csv` conform to plain text, and the web refuses them) and never by
+`preferredMIMEType` (iOS says `audio/vnd.wave` for a WAV and `text/javascript` for JavaScript, neither of which specs
+takes). Left out are `application/octet-stream`, `application/x-www-form-urlencoded` and `multipart/form-data` (no iOS
+file type maps to them; the octet-stream type is `public.data`, which would admit everything), `application/xml` (XML
+goes as `text/xml`, what browsers send) and `image/svg+xml` (iOS has no SVG sanitizer, and the web sanitizes before it
+uploads). QuickTime, M4V, M4A, HEIC and Markdown are not specs types, so they are refused, as on the web. The
+"Supported:" line lists the types the composer takes, in specs order and the web's format.
+
+The add-time checks are the web's, in its order: a slot (`ComposerModel.addPicks`: a refused file takes none, and the
+rest of a pick is not examined once ten are in), the type, then the size (`AttachmentIntake`), images at most 20 MB and
+any other file at most 100 MB (specs `maxFileSizeBytes`), with the web's copy ("File exceeds the 100MB limit."). A
+file from Files is checked by its name and size before it is copied (`AttachmentPick.document`), as the web checks
+`File.type` and `File.size` when it is picked, and again after the copy by its bytes. `fileImporter` selects by
+conformance (Markdown is plain text, so Files lets it be chosen), and the exact-type check on the name then refuses
+what the table does not name. An image under any allowed name is sanitized like a photo (the web sniffs magic bytes too,
+and HEIC is sanitized where the web uploads it as named), so it becomes an `image` post, where the web takes the kind
+from the name's type first. An SVG or an animated WebP under any name is refused: the web sanitizes and posts them, iOS
+can sanitize neither, and uploading them raw would send what the web strips. Everything else is uploaded byte for byte
+under the file's own name (the file record's `name`) and its table MIME type. A pick refused only after it
+loads (a failed copy, an image's bytes over 20 MiB, an SVG or an animated WebP under another name) held its slot
+meanwhile, since iOS knows only the name and the size when it is picked, and its line comes after the pick-time ones in
+the message. A file that cannot be loaded or converted has iOS's own line, "A file could not be loaded."
+
+A video from Photos is a QuickTime movie, which specs has no type for, so `VideoRemuxer` exports it as an MP4 with the
+passthrough preset: the same tracks in another container, nothing re-encoded. The export carries
+`AVMetadataItemFilter.forSharing()`: without it the movie's location survives into the MP4, with it the output has no
+metadata items. Every Photos video is remuxed, an MP4 too, so every one loses its location and device; a file from
+Files is uploaded as it is, as on the web, and a `.mov` from Files is refused. The size is checked before the remux,
+the one costly step, and the MP4's after it. On iOS 17 the export cannot be cancelled (`AVAssetExportSession` is not
+`Sendable`), which that check bounds.
+
+The bytes are mapped for the hash and the PUT body (`BlobFile`), so neither holds a copy of a file of up to 100 MiB.
+What still copies is `createBlob(author:data:)`: UniFFI lowers the `Data` into a `[UInt8]` and Rust lifts it into a
+`Vec<u8>`, so about twice the file is in memory at once, for one file at a time (minting is sequential), in the publish
+task. That is accepted until measured on a device; the contingency is a streaming `create_blob_from_file` in the
+Rust crate. A publish that outlasts the ~30 s of background time is cancelled and shows the generic copy, with the draft
+kept; a browser tab keeps uploading.
+
+A video or audio file just posted plays from its uploaded file (`MediaAttachmentsView.playbackURL` asks
+`LocalPostsModel.localFileURL`), as the web plays its object URLs, and the player is rebuilt when the overlay lets the
+file go. A document is still opened from the CDN, since `openURL` refuses `file:` URLs where the web opens a `blob:`
+URL. The composer shows a video as a play glyph on black and audio and other files as an icon and their name, not
+as players or cards. iOS lists every file that is not an image, video or audio as a row, where the web shows only PDFs.
+
 **Scratch directory.** `MediaScratch` (`tmp/PubkyMedia/`) holds the picks (copied out of the picker), their sanitized
 copies and the avatar crops. A picked original is deleted once it is prepared (it can carry GPS); a sanitized file is
 kept for retries until the publish succeeds, the photo is removed or the draft is discarded. The directory is emptied
 at launch (`AppDependencies.forCurrentProcess`) and at sign-out (`AppSessionModel`), and iOS may clear `tmp` as well.
 
-**Local display.** After a publish the post's photos show from the uploaded files (see "Local overlay" under
-Composing), and a saved avatar from its uploaded file for the session (`LocalProfileModel`). `ImageLoader` reads a
+**Local display.** After a publish the post's photos show, and its video and audio play, from the uploaded files (see
+"Local overlay" under Composing), and a saved avatar from its uploaded file for the session (`LocalProfileModel`). `ImageLoader` reads a
 `file:` URL only inside the scratch directory and never hands one to its URL session.
 
-**Not yet.** Video, audio and other files. In Release builds, deleting the files of a deleted post (on in Debug,
-`deletePostFiles`).
+**Not yet.** In Release builds, video, audio and other files (on in Debug, `postFileAttachments`), and deleting the
+files of a deleted post (on in Debug, `deletePostFiles`).
 
 ## Later upgrade path
 
