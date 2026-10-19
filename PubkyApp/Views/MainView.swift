@@ -168,7 +168,7 @@ struct MainView: View {
         case .search:
             SearchView(model: search, endpoints: nexus.endpoints)
         case .settings(let section):
-            SettingsScreen(initial: section ?? .account, preferences: preferences, nexus: nexus, signOut: { Task { await session.signOut() } }, editProfile: editProfile)
+            SettingsScreen(initial: section ?? .account, preferences: preferences, nexus: nexus, signOut: { Task { await session.signOut() } }, editProfile: editProfile, deleteAccount: deleteAccount)
         case .editProfile:
             if FeatureFlags.profileEditing {
                 EditProfileScreen(viewer: pubky, nexus: nexus, writes: writes, media: mediaWrites, backgroundActivity: backgroundActivity, localProfile: localProfile) { [notices, router] outcome in
@@ -189,6 +189,20 @@ struct MainView: View {
     private var editProfile: (() -> Void)? {
         guard FeatureFlags.profileEditing else { return nil }
         return { [router] in router.push(.editProfile) }
+    }
+
+    /// Settings ▸ Account's Delete Account. Nil, while `FeatureFlags.accountDeletion` is off, keeps it disabled ("coming soon").
+    private var deleteAccount: DeleteAccountFactory? {
+        guard FeatureFlags.accountDeletion else { return nil }
+        return DeleteAccountFactory(
+            viewer: pubky,
+            writes: writes,
+            transport: mediaWrites.transport,
+            localProfile: localProfile,
+            localData: nexus.cache,
+            backgroundActivity: backgroundActivity,
+            onDeleted: { [session] in await session.signOut() }
+        )
     }
 }
 
@@ -478,18 +492,20 @@ private struct SettingsScreen: View {
     let nexus: NexusRepository
     let signOut: () -> Void
     let editProfile: (() -> Void)?
+    let deleteAccount: DeleteAccountFactory?
     @State private var section: SettingsSection
 
-    init(initial: SettingsSection, preferences: PreferencesModel, nexus: NexusRepository, signOut: @escaping () -> Void, editProfile: (() -> Void)?) {
+    init(initial: SettingsSection, preferences: PreferencesModel, nexus: NexusRepository, signOut: @escaping () -> Void, editProfile: (() -> Void)?, deleteAccount: DeleteAccountFactory?) {
         self.preferences = preferences
         self.nexus = nexus
         self.signOut = signOut
         self.editProfile = editProfile
+        self.deleteAccount = deleteAccount
         _section = State(initialValue: initial)
     }
 
     var body: some View {
-        SettingsView(section: $section, preferences: preferences, repository: nexus, signOut: signOut, editProfile: editProfile)
+        SettingsView(section: $section, preferences: preferences, repository: nexus, signOut: signOut, editProfile: editProfile, deleteAccount: deleteAccount)
     }
 }
 

@@ -44,6 +44,10 @@ struct SettingsView: View {
     let signOut: () -> Void
     /// Account's "Edit profile"; nil keeps it disabled ("coming soon").
     var editProfile: (() -> Void)?
+    /// Account's "Delete Account", which asks first; nil keeps it disabled ("coming soon").
+    var deleteAccount: DeleteAccountFactory?
+
+    @State private var deletingAccount = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -63,13 +67,16 @@ struct SettingsView: View {
         .toolbarBackground(Color.baseBackground, for: .navigationBar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.settingsScreen)
+        .sheet(isPresented: $deletingAccount) {
+            if let deleteAccount { DeleteAccountScreen(factory: deleteAccount) }
+        }
     }
 
     @ViewBuilder
     private var content: some View {
         switch section {
         case .account:
-            AccountSettingsCard(pubky: preferences.pubky, signOut: signOut, editProfile: editProfile)
+            AccountSettingsCard(pubky: preferences.pubky, signOut: signOut, editProfile: editProfile, deleteAccount: deleteAccount == nil ? nil : { deletingAccount = true })
         case .notifications:
             NotificationSettingsCard(preferences: preferences)
         case .privacy:
@@ -293,6 +300,7 @@ struct AccountSettingsCard: View {
     let pubky: String
     let signOut: () -> Void
     var editProfile: (() -> Void)?
+    var deleteAccount: (() -> Void)?
 
     var body: some View {
         SettingsCard(section: .account, description: "Your keys live in Pubky Ring; this app only holds a session.") {
@@ -334,7 +342,9 @@ struct AccountSettingsCard: View {
                 description: "Deleting your account will remove all of your posts, tags, profile information, contacts, custom streams, and settings or preferences.",
                 buttonTitle: "Delete Account",
                 icon: .iconTrash2,
-                destructive: true
+                destructive: true,
+                action: deleteAccount,
+                accessibilityID: deleteAccount == nil ? nil : AccessibilityID.settingsDeleteAccount
             )
         }
     }
