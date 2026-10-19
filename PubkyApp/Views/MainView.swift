@@ -63,6 +63,8 @@ struct MainView: View {
     /// Edit profile: the `profile.json` PUT.
     private let writes: SocialWriteService
     private let backgroundActivity: any BackgroundActivity
+    /// The welcome after the onboarding (web `DialogWelcome`): shown once, over Home.
+    @State private var showsWelcome: Bool
 
     init(
         session: AppSessionModel,
@@ -74,14 +76,15 @@ struct MainView: View {
         writes: SocialWriteService,
         preferencesSync: PreferencesSyncService,
         backgroundActivity: any BackgroundActivity,
-        blobTransport: any BlobTransport
+        blobTransport: any BlobTransport,
+        carryOver: SessionCarryOver? = nil
     ) {
         self.session = session
         self.pubky = pubky
         self.profile = profile
         self.nexus = nexus
         _router = State(initialValue: Router(viewer: pubky))
-        _home = State(initialValue: HomeTimelineModel(repository: nexus, viewer: pubky))
+        _home = State(initialValue: HomeTimelineModel(repository: nexus, viewer: pubky, filter: carryOver?.homeFilter ?? .default))
         _discovery = State(initialValue: DiscoveryModel(repository: nexus, viewer: pubky))
         _preferences = State(initialValue: PreferencesModel(store: preferencesStore, pubky: pubky, sync: preferencesSync))
         _hot = State(initialValue: HotModel(repository: nexus, viewer: pubky))
@@ -89,14 +92,15 @@ struct MainView: View {
         _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
         _feeds = State(initialValue: CustomFeedsModel(repository: feeds, pubky: pubky))
         _collections = State(initialValue: CollectionsModel(repository: nexus, viewer: pubky))
-        _follows = State(initialValue: FollowModel(service: writes, repository: nexus))
+        _follows = State(initialValue: carryOver?.follows ?? FollowModel(service: writes, repository: nexus))
         let tagWrites = TagModel(service: writes, repository: nexus)
         _tagWrites = State(initialValue: tagWrites)
         let localPosts = LocalPostsModel(viewer: pubky, repository: nexus)
         _localPosts = State(initialValue: localPosts)
         _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts, tags: tagWrites))
-        let localProfile = LocalProfileModel(viewer: pubky, repository: nexus)
+        let localProfile = carryOver?.localProfile ?? LocalProfileModel(viewer: pubky, repository: nexus)
         _localProfile = State(initialValue: localProfile)
+        _showsWelcome = State(initialValue: carryOver?.showsWelcome ?? false)
         let notices = PublishNoticeCenter()
         _notices = State(initialValue: notices)
         // A failed status save uses the profile-error banner; a success shows nothing, as on the web.
@@ -138,6 +142,10 @@ struct MainView: View {
         .environment(drawers)
         .environment(keyboard)
         .environment(\.compose, ComposeAction(presenter: composer))
+        .sheet(isPresented: $showsWelcome) {
+            WelcomeView(pubky: pubky) { showsWelcome = false }
+                .environment(localProfile)
+        }
         .overlay(alignment: .top) {
             WriteBanners(follows: follows, tagWrites: tagWrites, deletedPosts: deletedPosts, preferences: preferences, notices: notices, router: router)
         }

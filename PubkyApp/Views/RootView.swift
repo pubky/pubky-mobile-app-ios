@@ -10,6 +10,9 @@ struct RootView: View {
     let backgroundActivity: any BackgroundActivity
     let blobTransport: any BlobTransport
 
+    /// What the onboarding hands to the shell it ends in. Kept here, over the change of state, and dropped on sign-out.
+    @State private var carryOver: SessionCarryOver?
+
     var body: some View {
         Group {
             switch model.state {
@@ -37,12 +40,21 @@ struct RootView: View {
                 UnsupportedSessionView {
                     Task { await model.signOut() }
                 }
+            case .onboarding(let pubky):
+                OnboardingScreen(pubky: pubky, nexus: nexus, writes: writes(pubky), backgroundActivity: backgroundActivity, blobTransport: blobTransport) { carry in
+                    carryOver = carry
+                    model.finishOnboarding(pubky: pubky)
+                }
+                .id(pubky)
             case .authenticated(let pubky, let profile):
-                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds, writes: writes(pubky), preferencesSync: preferencesSync(pubky), backgroundActivity: backgroundActivity, blobTransport: blobTransport)
+                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds, writes: writes(pubky), preferencesSync: preferencesSync(pubky), backgroundActivity: backgroundActivity, blobTransport: blobTransport, carryOver: carryOver?.pubky == pubky ? carryOver : nil)
                     .id(pubky)
             }
         }
         .animation(.default, value: stateKey)
+        .onChange(of: stateKey) { _, key in
+            if key == "signedOut" { carryOver = nil }
+        }
         .background(Color.baseBackground.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .tint(Color.baseBrand)
@@ -57,6 +69,7 @@ struct RootView: View {
         case .finishingPrevious: return "finishingPrevious"
         case .restoreFailed: return "restoreFailed"
         case .unsupportedSession: return "unsupportedSession"
+        case .onboarding: return "onboarding"
         case .authenticated: return "authenticated"
         }
     }

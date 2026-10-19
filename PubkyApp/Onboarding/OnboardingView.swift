@@ -10,8 +10,9 @@ extension AccessibilityID {
     static func onboardingInterest(_ label: String) -> String { "onboarding.interest.\(label)" }
     static let onboardingFollowAll = "onboarding.followAll"
     static let onboardingSuggestionsEmpty = "onboarding.suggestionsEmpty"
-    /// The card of a suggested person.
+    /// The card of a suggested person, and one of the display-only tag chips on it.
     static func onboardingSuggestion(_ pubky: String) -> String { "onboarding.suggestion.\(pubky)" }
+    static func onboardingSuggestionTag(pubky: String, label: String) -> String { "onboarding.suggestionTag.\(pubky).\(label)" }
     static let onboardingNotice = "onboarding.notice"
     static let welcomeScreen = "screen.welcome"
     static let welcomeName = "welcome.name"
@@ -499,6 +500,7 @@ private struct SuggestedUserCard: View {
                         TagChipView(label: label, count: 0)
                             // Display-only (no tap): VoiceOver reads the tag as text, not as a dimmed button.
                             .accessibilityRepresentation { Text(label) }
+                            .accessibilityIdentifier(AccessibilityID.onboardingSuggestionTag(pubky: details.id, label: label))
                     }
                 }
                 Spacer(minLength: 0)
@@ -587,7 +589,7 @@ struct WelcomeView: View {
         }
         .scrollBounceBehavior(.basedOnSize)
         .background(Color.baseBackground)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .presentationBackground(Color.baseBackground)
         .preferredColorScheme(.dark)
         .tint(Color.baseBrand)

@@ -325,4 +325,55 @@ struct PubkyAuthServiceTests {
         await h.service.signOutStoredSession()
         #expect(h.sdk.signOutCalls.isEmpty)
     }
+
+    // MARK: Profile presence
+
+    private static let profileURI = SocialWriteService.profileURI(SDKFixtures.pubky)
+
+    @Test func profilePresenceIsExistsForAFile() async {
+        let h = Harness()
+        h.sdk.setPublicFile(SDKFixtures.profileJSON, at: Self.profileURI)
+        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .exists)
+        #expect(h.sdk.publicReadCalls == [Self.profileURI], "one public read of the pubky's profile.json")
+    }
+
+    @Test func profilePresenceIsMissingForA404() async {
+        let h = Harness()
+        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .missing, "the fake answers a missing file as pubky-core-ffi does")
+        h.sdk.setReadFailure("Request failed: Server responded with an error: 404 Not Found - gone")
+        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .missing)
+    }
+
+    @Test(arguments: [
+        "Request failed: Request failed: Server responded with an error: 503 Service Unavailable - x",
+        "Request failed: Request failed: Server responded with an error: 500 Internal Server Error - x",
+        "Request failed: error sending request",
+        "Failed to resolve homeserver: No homeserver found for this public key",
+    ])
+    func profilePresenceIsUnknownForAnyOtherFailure(message: String) async {
+        let h = Harness()
+        h.sdk.setReadFailure(message)
+        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .unknown)
+    }
+
+    @Test func profilePresenceIsUnknownForAMalformedResponse() async {
+        let service = PubkyAuthService(sdk: MalformedReadSDK(), store: InMemorySessionStore(), clock: ManualDeadlineClock(), policy: .production)
+        #expect(await service.profilePresence(pubky: SDKFixtures.pubky) == .unknown)
+    }
+}
+
+/// A fake SDK whose public reads answer with something that is not `[flag, payload]`.
+private struct MalformedReadSDK: PubkySDKClient {
+    let inner = FakePubkySDKClient()
+
+    func startCookieAuthFlow(capabilities: String) async -> [String] { await inner.startCookieAuthFlow(capabilities: capabilities) }
+    func awaitCookieAuthApproval() async -> [String] { await inner.awaitCookieAuthApproval() }
+    func revalidateSession(sessionSecret: String) async -> [String] { await inner.revalidateSession(sessionSecret: sessionSecret) }
+    func signOut(sessionSecret: String) async -> [String] { await inner.signOut(sessionSecret: sessionSecret) }
+    func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] { await inner.putWithSession(url: url, content: content, sessionSecret: sessionSecret) }
+    func deleteWithSession(url: String, sessionSecret: String) async -> [String] { await inner.deleteWithSession(url: url, sessionSecret: sessionSecret) }
+    func listPublic(url: String) async -> [String] { await inner.listPublic(url: url) }
+    func getPublic(url: String) async -> [String] { ["oops"] }
+    func getHomeserver(pubky: String) async -> [String] { await inner.getHomeserver(pubky: pubky) }
+    func resolveHttps(publicKey: String) async -> [String] { await inner.resolveHttps(publicKey: publicKey) }
 }

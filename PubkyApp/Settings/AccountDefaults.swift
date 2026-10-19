@@ -7,11 +7,14 @@ enum AccountDefaults {
     static func recentSearchesKey(_ pubky: String) -> String { "recentSearches.\(pubky)" }
     static func notificationsLastSeenKey(_ pubky: String) -> String { "notifications.lastSeen.\(pubky)" }
     static func preferencesKey(_ pubky: String) -> String { "preferences.v1.\(pubky)" }
+    /// The homeserver has this account's `profile.json` (web `hasProfile`, persisted per account): it is not checked
+    /// again.
+    static func profileExistsKey(_ pubky: String) -> String { "profile.exists.\(pubky)" }
 
     /// What precedes the pubky in each key above.
-    private static let prefixes = ["recentSearches.", "notifications.lastSeen.", "preferences.v1."]
+    private static let prefixes = ["recentSearches.", "notifications.lastSeen.", "preferences.v1.", "profile.exists."]
 
-    /// Removes every account's recent searches, notification "last seen" marks and preferences. The session ended,
+    /// Removes every account's recent searches, notification "last seen" marks, preferences and profile marks. The session ended,
     /// so nothing recorded for an account may stay on the device (what the web's logout resets too); the next
     /// sign-in reads the preferences and mutes from the homeserver again.
     static func removeAll(from defaults: UserDefaults) {

@@ -19,6 +19,11 @@ struct ProfileService: Sendable {
         endpoints.avatarURL(pubky: pubky, indexedAt: indexedAt)
     }
 
+    /// Asks Nexus to index `pubky`, best-effort (web `NexusBootstrapService.ingest`).
+    func ingest(pubky: String) async {
+        await client.ingest(at: endpoints.ingest(pubky))
+    }
+
     func fetchProfile(pubky: String) async -> ProfileFetchOutcome {
         let details: NexusUserDetails
         do {
