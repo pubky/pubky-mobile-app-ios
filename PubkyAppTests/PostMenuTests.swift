@@ -53,6 +53,19 @@ struct PostMenuActionsTests {
         #expect(actions(mine, isDeleted: true).text == nil)
         #expect(!actions(mine, isDeleted: true).canDelete)
     }
+
+    @Test func onlySomebodyElsesLivePostCanBeReported() {
+        let theirs = fixturePost("0035Q4D3H1SF2", content: "Their words")
+        #expect(actions(theirs).canReport)
+        #expect(!actions(fixturePost("0035Q4D3H1SF1", author: viewer, content: "My words")).canReport, "your own post is never reported")
+        #expect(!actions(theirs, viewer: nil).canReport, "no viewer, no report")
+        #expect(!actions(theirs, isDeleted: true).canReport, "a deleted post has nothing to report")
+
+        // The rule ignores the kind, as the web's hook does; where the item appears is the UI tests'. No collection card
+        // draws the menu.
+        #expect(actions(fixturePost("0035Q0ART1CLE", content: NexusFixtures.articleContent, kind: "long")).canReport)
+        #expect(actions(fixturePost("0035Q0C0LLECT", content: NexusFixtures.collectionContent, kind: "collection")).canReport)
+    }
 }
 
 /// What a card's tags, reply and repost act on (web `getDisplayedPostId`, `PostMain`).
