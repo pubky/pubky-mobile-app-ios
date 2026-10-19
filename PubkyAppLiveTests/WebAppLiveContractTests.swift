@@ -2,10 +2,10 @@ import Foundation
 import Testing
 @testable import PubkyApp
 
-/// Read-only checks against the real web app (`pubky.app`) for what the app compiles in or posts to: the moderation account
-/// and labels, Homegate's URL and the sign-up homeserver the web serves in its runtime config, and the two support routes.
-/// Never a POST: it would file a real ticket in Pubky's support desk. Never a POST to Homegate either: `send_code` texts a
-/// real phone. Run by hand (scheme `PubkyAppLive`).
+/// Read-only checks against the real web app (`pubky.app`) and Homegate for what the app compiles in or calls: the
+/// moderation account and labels, Homegate's URL and the sign-up homeserver the web serves in its runtime config, the two
+/// support routes, and Homegate's info route. Never a POST: it would file a real ticket in Pubky's support desk. Never a
+/// POST to Homegate either: `send_code` texts a real phone. Run by hand (scheme `PubkyAppLive`).
 @Suite(.serialized)
 struct WebAppLiveContractTests {
     let http = URLSessionHTTPClient()
@@ -33,6 +33,13 @@ struct WebAppLiveContractTests {
         let html = String(decoding: data, as: UTF8.self)
         #expect(html.contains("\"homegateUrl\":\"\(configuration.homegateURL.absoluteString)\""), "Homegate moved: the app needs an update")
         #expect(html.contains("\"homeserver\":\"\(configuration.homeserver)\""), "the sign-up homeserver changed: the app needs an update")
+    }
+
+    /// The one Homegate route a read-only check may call: `send_code` texts a real phone, `validate_code` uses up a try.
+    @Test func homegatesSmsInfoAnswers() async throws {
+        let service = HomegateService(http: http, baseURL: configuration.homegateURL)
+        let (_, response) = try await http.data(for: HomegateService.request("GET", to: service.infoURL, body: nil))
+        #expect(response.statusCode == 200, "a 403 is nginx geoblocking this machine's country")
     }
 
     @Test(arguments: ["report", "feedback"])
