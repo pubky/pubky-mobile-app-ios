@@ -280,6 +280,89 @@ struct AppSessionModelTests {
         #expect(h.model.state == .signedOut(notice: .sdkFailed))
     }
 
+    // MARK: Sign-up (Install's Continue, after Fair Access)
+
+    private func makeInvite() throws -> SignupInvite {
+        try #require(SignupInvite(homeserver: AppConfiguration.production.homeserver, code: "TEST-0000-0000"))
+    }
+
+    @Test func signUpOpensRingWithTheSignUpLink() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        let invite = try makeInvite()
+        await h.model.signUp(with: invite)
+
+        let attempt = try #require(h.liveAttempt)
+        #expect(h.model.state == .waitingForRing(attempt, awaiting: false))
+        let opened = try #require(h.opener.openedURLs.first)
+        #expect(opened == attempt.authorizationURL)
+        #expect(opened.absoluteString.hasPrefix("pubkyauth://signup?"))
+        #expect(opened.absoluteString.contains("&hs=\(invite.homeserver)&st=\(invite.code)&x-source="))
+        #expect(attempt.isSignUp)
+        #expect(h.sdk.awaitCalls == 0)
+    }
+
+    @Test func aSignUpWithoutAProfileGoesToTheOnboarding() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        await h.launchSignedOut()
+        await h.model.signUp(with: try makeInvite())
+        let attempt = try #require(h.liveAttempt)
+        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await handling.value
+
+        #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
+        #expect(h.sdk.publicReadCalls == [Self.profileURI], "one public read of profile.json")
+        #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret), "the session is kept")
+    }
+
+    @Test func aSignUpRingCannotOpenIsRingUnavailable() async throws {
+        let h = Harness()
+        h.opener.result = false
+        await h.launchSignedOut()
+        await h.model.signUp(with: try makeInvite())
+        #expect(h.model.state == .signedOut(notice: .ringUnavailable))
+        #expect(h.service.liveAttempt == nil)
+    }
+
+    @Test func aSignUpRingRefusesIsRingDeclined() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signUp(with: try makeInvite())
+        let attempt = try #require(h.liveAttempt)
+        await h.model.handle(url: h.callback(.error, attempt: attempt.id, extraQuery: "&errorCode=SIGNUP_FAILED"))
+        #expect(h.model.state == .signedOut(notice: .ringDeclined(.unknown("SIGNUP_FAILED"))))
+        #expect(h.sdk.awaitCalls == 0)
+    }
+
+    @Test func aSignUpOnAnUnexpectedLinkIsSDKFailedAndOpensNothing() async throws {
+        let h = Harness(sdk: FakePubkySDKClient(startResponse: SDKFixtures.authorizationURLResponse("pubkyauth://signin_grant?caps=a&relay=b&secret=c")))
+        await h.launchSignedOut()
+        await h.model.signUp(with: try makeInvite())
+        #expect(h.model.state == .signedOut(notice: .sdkFailed))
+        #expect(h.opener.openedURLs.isEmpty)
+        #expect(h.service.liveAttempt == nil)
+    }
+
+    @Test func dismissNoticeClearsOnlyASignedOutNotice() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signIn()
+        h.model.cancelSignIn()
+        #expect(h.model.state == .signedOut(notice: .cancelled))
+
+        h.model.dismissNotice()
+        #expect(h.model.state == .signedOut(notice: nil))
+
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        h.model.dismissNotice()
+        #expect(h.model.state == .waitingForRing(attempt, awaiting: false))
+    }
+
     // MARK: Late results and the blocked-worker cap
 
     @Test func cancelWhileAwaitingDiscardsLateSessionAndRevokesIt() async throws {
