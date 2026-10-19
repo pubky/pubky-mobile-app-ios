@@ -12,6 +12,13 @@ struct PostDetailView: View {
 
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
+    @Environment(LocalCollectionsModel.self) private var localCollections: LocalCollectionsModel?
+
+    /// The collection as the viewer last wrote it, else as Nexus has it; nil when the post is not a collection.
+    private var shownCollection: CollectionContent? {
+        guard model.collection != nil, let post = model.post else { return nil }
+        return CollectionContent.parse(localCollections?.content(of: post) ?? post.details.content)
+    }
 
     /// The loaded replies, then the viewer's own that Nexus has not returned yet (replies load ascending),
     /// without the ones the viewer just deleted.
@@ -27,7 +34,7 @@ struct PostDetailView: View {
                 if model.collection != nil, let post = model.post {
                     CollectionHeroActions(post: post)
                 }
-                if let collection = model.collection {
+                if let collection = shownCollection {
                     itemsSection(collection)
                 } else {
                     repliesSection
@@ -94,7 +101,9 @@ struct PostDetailView: View {
                 .font(PubkyFont.caption)
                 .foregroundStyle(Color.baseMutedForeground)
         case .loaded:
-            let items = deletedPosts?.visible(model.items) ?? model.items
+            // Posts the viewer added or removed show at once, whatever Nexus has listed.
+            let listed = model.post.flatMap { localCollections?.items(of: $0, loaded: model.items) } ?? model.items
+            let items = deletedPosts?.visible(listed) ?? listed
             if items.isEmpty {
                 Text(collection.items.isEmpty ? "This collection is empty." : "The posts in this collection aren't available.")
                     .font(PubkyFont.body)
