@@ -44,6 +44,8 @@ struct MainView: View {
     @State private var collections: CollectionsModel
     @State private var follows: FollowModel
     @State private var tagWrites: TagModel
+    /// The viewer's bookmarks, laid over what Nexus reports (`FeatureFlags.bookmarks`).
+    @State private var bookmarks: BookmarkModel
     /// What the viewer published this session, shown until Nexus indexes it.
     @State private var localPosts: LocalPostsModel
     /// What the viewer deleted this session, hidden or shown as a tombstone until Nexus catches up.
@@ -106,6 +108,7 @@ struct MainView: View {
         _follows = State(initialValue: carryOver?.follows ?? FollowModel(service: writes, repository: nexus))
         let tagWrites = TagModel(service: writes, repository: nexus)
         _tagWrites = State(initialValue: tagWrites)
+        _bookmarks = State(initialValue: BookmarkModel(service: writes, repository: nexus))
         let localPosts = LocalPostsModel(viewer: pubky, repository: nexus)
         _localPosts = State(initialValue: localPosts)
         _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts, tags: tagWrites))
@@ -150,6 +153,8 @@ struct MainView: View {
         .environment(moderation)
         .environment(follows)
         .environment(tagWrites)
+        .environment(bookmarks)
+        .environment(notices)
         .environment(localPosts)
         .environment(deletedPosts)
         .environment(editedPosts)
@@ -384,24 +389,36 @@ private struct ExternalLinkGate: ViewModifier {
     }
 }
 
-/// A failed Edit profile save's message (web: the save's error toast). Its own each time, so the same message twice
-/// restarts the dismiss timer.
+/// A failure message to show in the top banner (web: the save's error toast): a failed Edit profile save, or what a
+/// screen reports through `PublishNoticeCenter.fail(_:)`. Its own each time, so the same message twice restarts the
+/// dismiss timer.
 struct ProfileSaveError: Identifiable, Equatable {
     let id = UUID()
     let message: String
 }
 
-/// The confirmation of the last publish or profile save, on its way out after a few seconds, and the last profile save
-/// that failed.
+/// The confirmation of the last publish, profile save or other write, on its way out after a few seconds, and the last
+/// failure message (a profile save, or `fail(_:)`).
 @MainActor
 @Observable
 final class PublishNoticeCenter {
     private(set) var notice: PublishNotice?
+    /// The message-only error slot `WriteBanners` renders; named for the profile save that first used it.
     private(set) var profileError: ProfileSaveError?
 
     /// After a publish: remember it for the banner, as `PublishNotice.shown(onTopOf:)` decides.
     func published(_ published: ComposerModel.Published, from context: ComposeContext, over route: AppRoute?) {
         notice = PublishNotice(published: published, context: context).shown(onTopOf: route)
+    }
+
+    /// A plain confirmation from a pushed screen (the web's success toast), with nothing to view.
+    func confirm(_ message: String) {
+        notice = .text(message)
+    }
+
+    /// A plain failure message in the error banner (the web's error toast).
+    func fail(_ message: String) {
+        profileError = ProfileSaveError(message: message)
     }
 
     func dismiss() { notice = nil }
