@@ -123,4 +123,23 @@ struct PublishNoticeTests {
         #expect(overNothing?.message == "Post updated")
         #expect(overNothing?.target == nil)
     }
+
+    // MARK: Plain messages
+
+    @MainActor
+    @Test func aTextNoticeSaysItsMessageAndHasNothingToView() {
+        let notice = PublishNotice.text("Post saved to bookmarks")
+        #expect(notice.message == "Post saved to bookmarks")
+        #expect(notice.target == nil, "no View: the message is all there is")
+        #expect(!notice.isVisible(onTopOf: .profile))
+        #expect(notice != PublishNotice.text("Post saved to bookmarks"), "a new id restarts the dismiss timer")
+
+        let center = PublishNoticeCenter()
+        center.confirm("Feed created")
+        #expect(center.notice?.message == "Feed created")
+        #expect(center.notice?.target == nil)
+        center.fail("Could not create feed. Try again.")
+        #expect(center.profileError?.message == "Could not create feed. Try again.", "a failure goes to the message-only error banner")
+        #expect(center.notice?.message == "Feed created", "and leaves the confirmation as it was")
+    }
 }

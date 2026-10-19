@@ -2,10 +2,10 @@ import SwiftUI
 
 /// The short confirmation after a post, reply or repost was published, with the way to look at it: "Post published" /
 /// "Reply published" / "Reposted" (the web's toast), or, when some tags did not land, the post's tag failure (the post
-/// itself is out). After an edit of a post, "Post updated", and after an Edit profile save, "Profile updated", each with
-/// nothing to view.
+/// itself is out). After an edit of a post, "Post updated", after an Edit profile save, "Profile updated", and any other
+/// plain confirmation (`text`), each with nothing to view.
 struct PublishNotice: Identifiable, Equatable {
-    enum Kind: Equatable { case post, reply, repost, profile, edited }
+    enum Kind: Equatable { case post, reply, repost, profile, edited, text(String) }
 
     /// Distinguishes one notice from the next so the auto-dismiss timer restarts for each.
     let id = UUID()
@@ -24,12 +24,18 @@ struct PublishNotice: Identifiable, Equatable {
         case .repost: return "Reposted"
         case .profile: return "Profile updated"
         case .edited: return "Post updated"
+        case .text(let message): return message
         }
     }
 
     /// The web's toast after a profile save, which then opens the profile: text only.
     static func profileUpdated() -> PublishNotice {
         PublishNotice(kind: .profile, someTagsFailed: false, target: nil)
+    }
+
+    /// A confirmation that is only text, such as "Post saved to bookmarks": nothing to view.
+    static func text(_ message: String) -> PublishNotice {
+        PublishNotice(kind: .text(message), someTagsFailed: false, target: nil)
     }
 
     private init(kind: Kind, someTagsFailed: Bool, target: AppRoute?) {
