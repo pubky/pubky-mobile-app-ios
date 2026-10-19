@@ -65,13 +65,17 @@ struct PostCardView: View {
 
             header
 
+            // While the files recorded when the viewer published it are kept, they are shown instead of Nexus's
+            // (web `PostAttachments`), also for an article's cover.
+            let files = localPosts?.shownAttachments(for: post) ?? post.attachments
+
             if isDeleted {
                 PostTombstoneView()
             } else if let article {
                 if isExpanded {
-                    ArticleDetailView(article: article, attachments: post.attachments, endpoints: endpoints)
+                    ArticleDetailView(article: article, attachments: files, endpoints: endpoints)
                 } else {
-                    ArticleCardView(article: article, attachments: post.attachments, endpoints: endpoints)
+                    ArticleCardView(article: article, attachments: files, endpoints: endpoints)
                 }
             } else {
                 if !post.details.content.isEmpty {
@@ -82,9 +86,6 @@ struct PostCardView: View {
                     RepostPreviewCard(original: post.original, endpoints: endpoints)
                 }
 
-                // While the files recorded when the viewer published it are kept, they are shown instead of Nexus's
-                // (web `PostAttachments`).
-                let files = localPosts?.shownAttachments(for: post) ?? post.attachments
                 if !files.isEmpty {
                     MediaAttachmentsView(files: files, endpoints: endpoints, showsAll: isExpanded)
                 } else if let attachments = post.details.attachments, !attachments.isEmpty {

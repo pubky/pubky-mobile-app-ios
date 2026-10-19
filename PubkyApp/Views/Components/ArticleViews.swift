@@ -8,6 +8,8 @@ struct ArticleCardView: View {
     let attachments: [NexusFileDetails]
     let endpoints: NexusEndpoints
 
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
+
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
             HStack(alignment: .top, spacing: Spacing.s2) {
@@ -47,8 +49,15 @@ struct ArticleCardView: View {
     }
 
     private var coverURL: URL? {
+        Self.coverURL(attachments: attachments, article: article, path: { $0.feedOrMain }, endpoints: endpoints, localFile: { localPosts?.localFileURL(for: $0) })
+    }
+
+    /// The cover: the first attachment when it is an image and the body does not use slot 0 inline, at the CDN
+    /// rendition `path` picks. A file the viewer just uploaded is read from the local copy `localFile` keeps while it
+    /// keeps it (as `RemoteImage` does for photos), because the CDN may not have it yet.
+    static func coverURL(attachments: [NexusFileDetails], article: ArticleContent, path: (NexusFileURLs) -> String, endpoints: NexusEndpoints, localFile: (String) -> URL?) -> URL? {
         guard let first = attachments.first, first.isImage, !article.referencesSlotZero else { return nil }
-        return endpoints.fileURL(relativePath: first.urls.feedOrMain)
+        return localFile(first.uri) ?? endpoints.fileURL(relativePath: path(first.urls))
     }
 }
 
@@ -57,6 +66,8 @@ struct ArticleDetailView: View {
     let article: ArticleContent
     let attachments: [NexusFileDetails]
     let endpoints: NexusEndpoints
+
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
@@ -88,7 +99,6 @@ struct ArticleDetailView: View {
     }
 
     private var coverURL: URL? {
-        guard let first = attachments.first, first.isImage, !article.referencesSlotZero else { return nil }
-        return endpoints.fileURL(relativePath: first.urls.main)
+        ArticleCardView.coverURL(attachments: attachments, article: article, path: { $0.main }, endpoints: endpoints, localFile: { localPosts?.localFileURL(for: $0) })
     }
 }

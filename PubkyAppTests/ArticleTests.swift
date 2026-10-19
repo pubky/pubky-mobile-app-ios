@@ -167,3 +167,92 @@ struct RepostHydrationTests {
         #expect(http.requests.filter { $0.url?.path.hasSuffix("/posts/by_ids") == true }.count == 1, "one by_ids call per page")
     }
 }
+
+@MainActor
+struct ArticleCoverTests {
+    private let endpoints = NexusEndpoints(configuration: .production)
+    private let viewer = SDKFixtures.pubky
+    private let coverID = "0035Q4D3H1SG1"
+
+    private func file(id: String, owner: String, contentType: String? = nil) throws -> NexusFileDetails {
+        var object = NexusFixtures.fileJSON(uri: "pubky://\(owner)/pub/pubky.app/files/\(id)", owner: owner, id: id)
+        if let contentType { object["content_type"] = contentType }
+        return try JSONDecoder().decode(NexusFileDetails.self, from: NexusFixtures.data(object))
+    }
+
+    /// The article the viewer published with `coverID`, as `PostCardView` would parse it.
+    private func article(_ body: String = "Body") -> ArticleContent {
+        ArticleContent(title: "Title", body: body)
+    }
+
+    @Test func aFreshArticlesCoverShowsFromItsUploadedFile() throws {
+        let cover = try file(id: coverID, owner: viewer)
+        let local = URL(fileURLWithPath: "/tmp/uploaded-cover.jpg")
+        let localFile: (String) -> URL? = { $0 == cover.uri ? local : nil }
+
+        #expect(ArticleCardView.coverURL(attachments: [cover], article: article(), path: { $0.feedOrMain }, endpoints: endpoints, localFile: localFile) == local, "the card")
+        #expect(ArticleCardView.coverURL(attachments: [cover], article: article(), path: { $0.main }, endpoints: endpoints, localFile: localFile) == local, "and the detail")
+        #expect(ArticleCardView.coverURL(attachments: [cover], article: article(), path: { $0.feedOrMain }, endpoints: endpoints, localFile: { _ in nil }) == endpoints.fileURL(relativePath: cover.urls.feedOrMain), "without a local copy, the CDN's")
+        #expect(ArticleCardView.coverURL(attachments: [cover], article: article("![x](attachment:0)"), path: { $0.feedOrMain }, endpoints: endpoints, localFile: localFile) == nil, "the slot-0 rule still hides it")
+    }
+
+    @Test func aFreshArticlesCoverSurvivesNexusListingItBeforeItsFile() async throws {
+        let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: endpoints, cache: .inMemoryOnly())
+        let model = LocalPostsModel(viewer: viewer, repository: repository)
+
+        let directory = FileManager.default.temporaryDirectory.appending(path: "ArticleCoverTests-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let url = directory.appending(path: "cover.jpg")
+        try Data(repeating: 1, count: 100).write(to: url)
+        let fileURI = "pubky://\(viewer)/pub/pubky.app/files/\(coverID)"
+        let upload = UploadedAttachment(
+            image: PreparedImage(fileURL: url, fileName: "cover.jpg", contentType: "image/jpeg", byteCount: 100),
+            blobURI: "pubky://\(viewer)/pub/pubky.app/blobs/BLOB1",
+            fileURI: fileURI,
+            blobExistedBefore: false
+        )
+        let envelope = SocialWriteService.articleJSON(title: "Title", body: "Body")
+        let postID = "0035Q4D3H1SF1"
+        let post = PreparedPost(
+            id: postID,
+            path: "/pub/pubky.app/posts/\(postID)",
+            url: "pubky://\(viewer)/pub/pubky.app/posts/\(postID)",
+            json: "{}",
+            content: envelope,
+            kind: .long,
+            parentURI: nil,
+            parentCompositeID: nil,
+            tagLabels: [],
+            authorPubky: viewer,
+            attachments: [fileURI]
+        )
+        await model.record(post, writtenTags: [], author: nil, attachments: [upload])
+
+        // Nexus lists the article, pointing at its cover, before it has indexed the file record.
+        let object = NexusFixtures.postJSON(id: postID, author: viewer, content: envelope, indexedAt: 1_800_000_000_500, kind: "long", attachments: [fileURI])
+        let listed = TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
+        model.reconcile(with: [listed])
+        let parsed = try #require(ArticleContent.parse(listed.details.content))
+
+        let shown = ArticleCardView.coverURL(attachments: model.shownAttachments(for: listed), article: parsed, path: { $0.feedOrMain }, endpoints: endpoints, localFile: model.localFileURL(for:))
+        #expect(shown == url, "the local file is the cover")
+        let before = ArticleCardView.coverURL(attachments: listed.attachments, article: parsed, path: { $0.feedOrMain }, endpoints: endpoints, localFile: model.localFileURL(for:))
+        #expect(before == nil, "Nexus's own attachments are empty: no cover to resolve")
+    }
+
+    @Test func theCoverRuleIsUnchangedForNexusPosts() throws {
+        let cover = try file(id: coverID, owner: SDKFixtures.pubky)
+        let other = try file(id: "0035Q4D3H1SG2", owner: SDKFixtures.pubky)
+        let video = try file(id: "0035Q4D3H1SG3", owner: SDKFixtures.pubky, contentType: "video/mp4")
+        func coverURL(of attachments: [NexusFileDetails], body: String = "Body") -> URL? {
+            ArticleCardView.coverURL(attachments: attachments, article: article(body), path: { $0.feedOrMain }, endpoints: endpoints, localFile: { _ in nil })
+        }
+
+        #expect(coverURL(of: [cover]) == endpoints.fileURL(relativePath: cover.urls.feedOrMain))
+        #expect(coverURL(of: [cover, other]) == endpoints.fileURL(relativePath: cover.urls.feedOrMain), "the first attachment")
+        #expect(coverURL(of: []) == nil)
+        #expect(coverURL(of: [video, cover]) == nil, "the first attachment must be an image")
+        #expect(coverURL(of: [cover], body: "![inline](attachment:0)") == nil, "slot 0 used inline")
+        #expect(coverURL(of: [cover], body: "![inline](attachment:1)") != nil, "any other slot leaves the cover")
+    }
+}
