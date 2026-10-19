@@ -29,6 +29,12 @@ extension NexusClient {
 }
 
 extension NexusRepository {
+    /// The popular interests: `v0/tags/hot?limit=21&timeframe=this_month` (web `useHotTags({ limit: 21 })`, whose
+    /// timeframe defaults to this month). Not cached: the step reads it once.
+    func interestTags() async throws(NexusError) -> [NexusHotTag] {
+        try await client.getLossy(NexusHotTag.self, from: endpoints.hotTags(limit: OnboardingPolicy.popularInterestsCount, timeframe: .thisMonth))
+    }
+
     /// Asks Nexus to index `pubky` (`client.ingest(at: endpoints.ingest(pubky))`).
     func ingest(_ pubky: String) async {
         await client.ingest(at: endpoints.ingest(pubky))
