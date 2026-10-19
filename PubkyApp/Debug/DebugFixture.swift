@@ -243,5 +243,32 @@ enum DebugFixture: String, CaseIterable {
             blobTransport: blobTransport
         )
     }
+
+    /// `-uiAttachSampleFiles` with a fixture: every composer opens with a video as if from Photos, a WAV and a PDF as if
+    /// from Files, all drawn at launch (UI tests cannot drive the system pickers).
+    static let sampleFilesArgument = "-uiAttachSampleFiles"
+
+    /// Whether this run attaches `sampleFilePicks()` to every new composer.
+    static var attachesSampleFiles: Bool {
+        let arguments = ProcessInfo.processInfo.arguments
+        return fromLaunchArguments(arguments) != nil && arguments.contains(sampleFilesArgument)
+    }
+
+    /// The three picks of `-uiAttachSampleFiles`, as the pickers would hand them over: a QuickTime movie as from
+    /// Photos, the others as from Files.
+    static func sampleFilePicks() -> [AttachmentPick] {
+        let directory = MediaScratch.app.directory
+        return [
+            AttachmentPick(expected: .video) {
+                (try? await MediaFixtures.quickTimeMovie(in: directory)).map { PickedFile(url: $0, name: "Sample video.mov", origin: .photos) }
+            },
+            AttachmentPick(expected: nil) {
+                (try? MediaFixtures.wav(in: directory)).map { PickedFile(url: $0, name: "Sample audio.wav", origin: .files) }
+            },
+            AttachmentPick(expected: nil) {
+                (try? MediaFixtures.pdf(in: directory)).map { PickedFile(url: $0, name: "Sample document.pdf", origin: .files) }
+            },
+        ]
+    }
 }
 #endif

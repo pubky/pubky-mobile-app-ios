@@ -46,8 +46,13 @@ struct ComposerScreen: View {
         #if DEBUG
             .task {
                 // `-uiAttachSampleImage`: a photo, as if picked, for the UI journey.
-                guard DebugFixture.attachesSampleImage, model.attachments.isEmpty else { return }
-                model.addAttachments([{ DebugFixture.sampleImage() }])
+                if DebugFixture.attachesSampleImage, model.attachments.isEmpty {
+                    model.addAttachments([{ DebugFixture.sampleImage() }])
+                }
+                // `-uiAttachSampleFiles`: a video as if from Photos, a WAV and a PDF as if from Files.
+                if DebugFixture.attachesSampleFiles, model.attachments.isEmpty {
+                    model.addPicks(DebugFixture.sampleFilePicks())
+                }
             }
         #endif
     }
@@ -64,6 +69,7 @@ struct ComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var showsDiscard = false
     @State private var showsPhotoPicker = false
+    @State private var showsFileImporter = false
     /// What the picker hands over; emptied once passed to the model, so the next pick starts from nothing.
     @State private var pickedPhotos: [PhotosPickerItem] = []
     @FocusState private var isTagFieldFocused: Bool
@@ -122,7 +128,7 @@ struct ComposerView: View {
             .scrollDismissesKeyboard(.interactively)
             .background(Color.baseBackground)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                ComposerAccessoryBar(model: model, endpoints: endpoints, focusTagField: focusTagField) { showsPhotoPicker = true }
+                ComposerAccessoryBar(model: model, endpoints: endpoints, focusTagField: focusTagField, pickFiles: { showsFileImporter = true }, pickPhotos: { showsPhotoPicker = true })
             }
             .navigationTitle(model.isRepost ? "Repost" : model.isReply ? "Reply" : "New post")
             .navigationBarTitleDisplayMode(.inline)
@@ -150,20 +156,26 @@ struct ComposerView: View {
         .onChange(of: model.inlineMessage) { _, message in
             if let message { AccessibilityNotification.Announcement(message).post() }
         }
-        // The system picker: images only, HEIC and ProRAW handed over as JPEG (specs has no HEIC or DNG type).
+        // The system picker: images, and with `postFileAttachments` videos; HEIC and ProRAW handed over as JPEG (specs has
+        // no HEIC or DNG type), and an HEVC video as H.264.
         .photosPicker(
             isPresented: $showsPhotoPicker,
             selection: $pickedPhotos,
             maxSelectionCount: model.remainingAttachmentSlots,
-            matching: .images,
+            matching: pickerFilter,
             preferredItemEncoding: .compatible
         )
         .onChange(of: pickedPhotos) { _, items in
             guard !items.isEmpty else { return }
             pickedPhotos = []
-            model.addAttachments(items.map { item -> ComposerModel.AttachmentLoad in
-                { try? await item.loadTransferable(type: PickedImageFile.self)?.url }
-            })
+            model.addPicks(items.map { AttachmentPick.photosItem($0, acceptsVideos: FeatureFlags.postFileAttachments) })
+        }
+        // Files offers the types in the table (`AttachmentTypes`) and what conforms to them (Markdown is plain text); the
+        // exact-type check on the picked file's name refuses what the table does not name.
+        .fileImporter(isPresented: $showsFileImporter, allowedContentTypes: AttachmentTypes.importableTypes(), allowsMultipleSelection: true) { result in
+            // A cancel or an error picks nothing, as closing the web's file chooser does.
+            guard case .success(let urls) = result, !urls.isEmpty else { return }
+            model.addPicks(urls.map { AttachmentPick.document($0) })
         }
         .task { await model.loadAuthor() }
         // Closed (or the session ended): no new publish step starts, and a draft's photos are deleted.
@@ -204,6 +216,11 @@ struct ComposerView: View {
         } else {
             dismiss()
         }
+    }
+
+    /// What the Photo Library shows: photos, and with `postFileAttachments` videos too.
+    private var pickerFilter: PHPickerFilter {
+        FeatureFlags.postFileAttachments ? .any(of: [.images, .videos]) : .images
     }
 
     /// The text view gives up the keyboard to the tag field; both would otherwise ask for it.
