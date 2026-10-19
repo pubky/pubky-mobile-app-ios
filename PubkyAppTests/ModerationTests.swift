@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PubkyApp
 
@@ -26,9 +27,9 @@ struct ModerationTests {
         post(id, content: content, kind: kind, tags: tags("nudity", by: [Self.moderator]))
     }
 
-    private func makeModel(isEnabled: Bool = true, store: InMemoryPreferencesStore = InMemoryPreferencesStore()) -> (ModerationModel, PreferencesModel) {
+    private func makeModel(isEnabled: Bool = true, users: ModeratedUsers? = nil, store: InMemoryPreferencesStore = InMemoryPreferencesStore()) -> (ModerationModel, PreferencesModel) {
         let preferences = PreferencesModel(store: store, pubky: Self.viewer)
-        let model = ModerationModel(preferences: preferences, rules: ModerationRules(configuration: .production), isEnabled: isEnabled)
+        let model = ModerationModel(preferences: preferences, rules: ModerationRules(configuration: .production), users: users, isEnabled: isEnabled)
         return (model, preferences)
     }
 
@@ -102,5 +103,52 @@ struct ModerationTests {
 
         let deleted = flagged(content: "[DELETED]")
         #expect(ComposerParentContent.spokenLabel("Replying to", for: deleted, moderated: true) == ComposerParentContent.deletedMessage, "deleted wins")
+    }
+
+    // MARK: Profile pictures
+
+    @Test func aFlaggedProfilePictureIsBlurredUntilShown() {
+        let users = ModeratedUsers()
+        let (model, _) = makeModel(users: users)
+        #expect(!model.isAvatarBlurred("flagged-user"), "nobody is flagged yet")
+        users.record(["flagged-user": true, "other-user": false])
+        #expect(model.isAvatarBlurred("flagged-user"))
+        #expect(!model.isAvatarBlurred("other-user"))
+        model.unblur("flagged-user")
+        #expect(!model.isAvatarBlurred("flagged-user"), "shown for the session")
+    }
+
+    @Test func theSettingOffShowsProfilePictures() {
+        let users = ModeratedUsers()
+        users.record(["flagged-user": true])
+        let (model, preferences) = makeModel(users: users)
+        #expect(model.isAvatarBlurred("flagged-user"))
+        preferences.update { $0.privacy.blurCensored = false }
+        #expect(!model.isAvatarBlurred("flagged-user"))
+        #expect(!makeModel(isEnabled: false, users: users).0.isAvatarBlurred("flagged-user"), "the feature off blurs nothing")
+    }
+
+    @Test func theAvatarOwnerComesFromTheCDNURL() {
+        let endpoints = NexusEndpoints(configuration: .production)
+        let cdn = endpoints.avatarURL(pubky: "some-user", indexedAt: 1)
+        #expect(AvatarView.owner(url: cdn, pubky: nil) == "some-user")
+        #expect(AvatarView.owner(url: cdn, pubky: "known-user") == "known-user", "the call site's pubky wins")
+        #expect(AvatarView.owner(url: URL(fileURLWithPath: "/tmp/avatar/some-user"), pubky: nil) == nil, "a file is not a CDN picture")
+        #expect(AvatarView.owner(url: URL(string: "https://example.com/files/some-user"), pubky: nil) == nil)
+        #expect(AvatarView.owner(url: nil, pubky: nil) == nil)
+    }
+
+    @Test func aFlagThatArrivesReachesAnAvatarAlreadyDrawn() {
+        let users = ModeratedUsers()
+        let (model, _) = makeModel(users: users)
+        let fired = OSAllocatedUnfairLock(initialState: 0)
+        withObservationTracking {
+            _ = model.isAvatarBlurred("flagged-user")
+        } onChange: {
+            fired.withLock { $0 += 1 }
+        }
+        users.record(["flagged-user": true])
+        #expect(fired.withLock { $0 } == 1, "the avatar on screen is told")
+        #expect(model.isAvatarBlurred("flagged-user"))
     }
 }

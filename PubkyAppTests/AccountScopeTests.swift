@@ -72,6 +72,7 @@ struct AccountDataLifecycleTests {
         await recordDefaults(in: suite, for: viewer)
         await recordDefaults(in: suite, for: otherViewer)
         defaults?.set("kept", forKey: "somethingElse")
+        defaults?.set(["someone"], forKey: AccountDefaults.moderatedUsersKey)
         let keys = { Set(defaults?.dictionaryRepresentation().keys.filter { $0.contains(viewer) || $0.contains(otherViewer) } ?? []) }
         #expect(keys().count == 6, "a search list, a last-seen mark and preferences for each of the two accounts")
 
@@ -82,6 +83,7 @@ struct AccountDataLifecycleTests {
 
         #expect(keys().isEmpty, "nothing recorded for any account stays on the device")
         #expect(defaults?.string(forKey: "somethingElse") == "kept")
+        #expect(defaults?.stringArray(forKey: AccountDefaults.moderatedUsersKey) == nil, "the flagged users go with the session, as the web's logout empties its moderation table")
         #expect(UserDefaultsPreferencesStore(suiteName: suite).read(pubky: viewer) == nil)
         #expect(SearchModel(repository: NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly()), viewer: viewer, defaults: defaults).recent.isEmpty)
     }

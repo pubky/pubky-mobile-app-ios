@@ -223,7 +223,9 @@ enum DebugFixture: String, CaseIterable {
         let nexus = NexusRepository(
             client: NexusClient(http: http),
             endpoints: NexusEndpoints(configuration: .production),
-            cache: cache
+            cache: cache,
+            // Memory only: a UI run leaves no saved set behind.
+            moderatedUsers: ModeratedUsers()
         )
         sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
         // A profile save reads `profile.json` first and merges into it: the viewer's, which then holds what the last save

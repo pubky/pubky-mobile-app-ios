@@ -113,4 +113,19 @@ final class ModerationBlurUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts[Self.flaggedText].firstMatch.waitForExistence(timeout: 10), "shown without a tap")
         XCTAssertEqual(placeholders(app).count, 0)
     }
+
+    /// The flagged author's picture (the fixture image loader serves it offline) is blurred, and the first tap on it shows
+    /// it instead of opening the profile; the picture is part of the author button again after that.
+    func testAFlaggedProfilePictureIsShownByATapThatDoesNotOpenTheProfile() {
+        let app = launch()
+        let author = app.buttons["Open profile of Flagged Author"].firstMatch
+        XCTAssertTrue(author.waitForExistence(timeout: 15))
+        let avatar = author.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 20, dy: 0))
+
+        avatar.tap()
+        XCTAssertFalse(element(app, "screen.userProfile").waitForExistence(timeout: 2), "the tap showed the picture, it did not open the profile")
+
+        avatar.tap()
+        XCTAssertTrue(element(app, "screen.userProfile").waitForExistence(timeout: 10), "shown now, the picture opens the profile like any other")
+    }
 }
