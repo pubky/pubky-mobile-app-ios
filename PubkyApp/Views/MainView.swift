@@ -46,6 +46,8 @@ struct MainView: View {
     @State private var localPosts: LocalPostsModel
     /// What the viewer deleted this session, hidden or shown as a tombstone until Nexus catches up.
     @State private var deletedPosts: DeletedPostsModel
+    /// What the viewer edited this session, shown until Nexus indexes the edit.
+    @State private var editedPosts: EditedPostsModel
     /// The profile the viewer saved this session, shown everywhere at once.
     @State private var localProfile: LocalProfileModel
     /// The status the viewer set this session, shown until Nexus catches up.
@@ -98,6 +100,7 @@ struct MainView: View {
         let localPosts = LocalPostsModel(viewer: pubky, repository: nexus)
         _localPosts = State(initialValue: localPosts)
         _deletedPosts = State(initialValue: DeletedPostsModel(service: writes, repository: nexus, localPosts: localPosts, tags: tagWrites))
+        _editedPosts = State(initialValue: EditedPostsModel(viewer: pubky, repository: nexus))
         let localProfile = carryOver?.localProfile ?? LocalProfileModel(viewer: pubky, repository: nexus)
         _localProfile = State(initialValue: localProfile)
         _showsWelcome = State(initialValue: carryOver?.showsWelcome ?? false)
@@ -137,6 +140,7 @@ struct MainView: View {
         .environment(tagWrites)
         .environment(localPosts)
         .environment(deletedPosts)
+        .environment(editedPosts)
         .environment(localProfile)
         .environment(profileStatus)
         .environment(drawers)

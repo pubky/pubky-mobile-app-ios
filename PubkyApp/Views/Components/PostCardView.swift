@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Figma "Pubky / Post": `base/card` surface, radius 8, 24pt padding, 16pt gaps.
 struct PostCardView: View {
-    let post: TimelinePost
+    /// The post as the list loaded it; `post` is what the card shows.
+    private let loaded: TimelinePost
     let endpoints: NexusEndpoints
     /// Detail mode: full content, absolute timestamp.
     var isExpanded = false
@@ -11,7 +12,17 @@ struct PostCardView: View {
     @Environment(\.compose) private var compose
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
+    @Environment(EditedPostsModel.self) private var editedPosts: EditedPostsModel?
     @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
+
+    init(post: TimelinePost, endpoints: NexusEndpoints, isExpanded: Bool = false) {
+        loaded = post
+        self.endpoints = endpoints
+        self.isExpanded = isExpanded
+    }
+
+    /// `loaded`, with the text of an edit the homeserver accepted while Nexus has not indexed it yet.
+    private var post: TimelinePost { editedPosts?.shown(loaded) ?? loaded }
 
     /// Parsed `{title, body}` for `kind: long` posts; nil renders the content as a regular post.
     private var article: ArticleContent? {
