@@ -90,6 +90,19 @@ struct InterestsModelTests {
         #expect(model.draft.isEmpty, "the field clears at the limit, as the web's does")
     }
 
+    @Test func aChipThatFillsTheSelectionEmptiesTheField() async throws {
+        let (model, _) = rig()
+        await model.loadPopular()
+        for label in ["zebra", "apple", "music"] { model.toggle(label) }
+        model.draft = "mus"
+        model.toggle("pubky")
+        #expect(model.draft == "mus", "below the limit a chip leaves the field alone")
+
+        model.toggle("bitcoin")
+        #expect(model.isAtLimit)
+        #expect(model.draft == "", "web clearOnLimitReached: the field shows \"5 tags max\", not the text typed so far")
+    }
+
     @Test func aRepeatOnlyClearsTheField() async throws {
         let (model, _) = rig()
         model.toggle("bitcoin")

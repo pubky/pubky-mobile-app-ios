@@ -99,6 +99,8 @@ final class InterestsModel {
     private func add(_ raw: String) -> Bool {
         guard let label = Self.interest(raw), !selected.contains(label), !isAtLimit else { return false }
         selected.append(label)
+        // Web `clearOnLimitReached`: the field empties when the selection fills up, by a chip too, so it shows "5 tags max".
+        if isAtLimit { draft = "" }
         return true
     }
 
