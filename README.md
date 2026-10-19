@@ -155,18 +155,26 @@ signed-in account with a small feed, a profile, notifications, two custom feeds 
 `-uiFailPostWrites <n>` makes the first n post, reply or repost writes fail (deletes included) with a 503 before
 writes succeed again, for retry journeys, and `-uiFailProfileWrites <n>` does the same for `profile.json` (an Edit
 profile save, a status, or the last DELETE of an account deletion). `-uiDeletionFixtures` adds the posts the deleting
-journeys need to the feed: two of the account's own, a tombstone with a reply under it, and a repost of that tombstone.
-`-uiAttachSampleImage` opens every composer with one photo attached (a JPEG drawn at launch), `-uiAttachSampleFiles`
-with a video (as if from Photos), a WAV and a PDF (as if from Files), and `-uiAvatarSampleImage` makes Edit profile's
-avatar pick take that picture cropped to its centre, since UI tests can drive neither the system pickers nor the crop
-screen; `-uiArticleSampleCover` makes an article's Add image attach that picture as it is instead of opening the photo
-picker. `-uiEditFixtures` adds a short post and an article of the account's own to the top of the feed, for the editing
-journeys. `-uiKeepDrafts` keeps the composer's saved draft across a launch (any other fixture launch starts with
-none), so a journey can kill the app and see the draft come back. `-uiNewAccount` with `authenticated` or `restored`
-makes the account one that Pubky Ring has just signed up: no `profile.json` on the homeserver and unknown to Nexus, so
-signing in starts the onboarding. `-uiFailSupportRequests <n>` makes the fake web app refuse the first n reports or
-feedback messages, and `-uiModerationFixtures` adds a post and a profile the moderation account flagged, and a repost
-of that post, to the feed (`-uiModerationCollection` adds a flagged collection as well).
+journeys need to the feed: two of the account's own, a tombstone with a reply under it, and a repost of that
+tombstone. `-uiAttachSampleImage` opens every composer with one photo attached (a JPEG drawn at launch),
+`-uiAttachSampleFiles` with a video (as if from Photos), a WAV and a PDF (as if from Files), and
+`-uiAvatarSampleImage` makes Edit profile's avatar pick take that picture cropped to its centre, since UI tests can
+drive neither the system pickers nor the crop screen; `-uiArticleSampleCover` makes an article's Add image attach that
+picture as it is instead of opening the photo picker. `-uiEditFixtures` adds a short post and an article of the
+account's own to the top of the feed, for the editing journeys. `-uiKeepDrafts` keeps the composer's saved draft
+across a launch (any other fixture launch starts with none), so a journey can kill the app and see the draft come
+back. `-uiNewAccount` with `authenticated` or `restored` makes the account one that Pubky Ring has just signed up: no
+`profile.json` on the homeserver and unknown to Nexus, so signing in starts the onboarding.
+`-uiFailSupportRequests <n>` makes the fake web app refuse the first n reports or feedback messages, and
+`-uiModerationFixtures` adds a post and a profile the moderation account flagged, and a repost of that post, to the
+feed (`-uiModerationCollection` adds a flagged collection as well). `-uiFailWritesTo <fragment> <n>` fails the first n
+writes to URLs containing the fragment (`/bookmarks/`, `/feeds/`), and `-uiCollectionFixtures` adds the account's own
+collection "Reading list", holding the feed's first post, to the fake Nexus and the fake homeserver. The fake
+homeserver lists what is PUT and forgets what is DELETEd for saved feeds, posts and `profile.json`.
+
+Bookmarks, saved feed writes and collection writes are built behind `FeatureFlags.bookmarks`, `customFeedWrites` and
+`collectionWrites`: on in Debug builds, off in Release until they are tested on a device. Until then the lists above
+describe Release.
 
 To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
 `-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
@@ -196,6 +204,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
                             image preparation, the scratch directory, the attachment publish and its rollback
   Compose/                  Composer sheet and model (posts, articles, edits, the saved draft), mentions, post write
                             flow, overlays of just-published and just-edited posts
+  Collections/              Collection rules, writes, the viewer's collections overlay, the New Collection flow
   Settings/                 LocalPreferences (web SettingsState shape), homeserver sync of settings.json and mutes
   Support/                  Report post and feedback: the web app's support routes, their sheets and models
   Profile/                  Edit profile (form, rules, avatar crop, the profile saved this session), ProfileService

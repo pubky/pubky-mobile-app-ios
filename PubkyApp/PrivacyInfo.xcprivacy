@@ -12,11 +12,13 @@
 	     - the user's public key: `viewer_id` on Nexus reads, and the identity every homeserver write is filed under;
 	       the topics a new account picks go with it on the follow-suggestions request, and the key alone on the request
 	       that asks Nexus to index the account;
-	     - what the user writes (posts, replies, reposts, tags, follows, mutes, settings.json, and profile.json with
-	       their name, bio and links): PUT to their homeserver;
-	     - the photos the user attaches to a post, reply or repost, and the picture they crop as their avatar: PUT to
-	       their homeserver, re-encoded without their metadata (no location, no camera details), except a GIF
-	       attached to a post, which is uploaded byte for byte, as on the web;
+	     - what the user writes (posts, replies, reposts, tags, follows, mutes, bookmarks, saved feeds, collections with
+	       their names, descriptions and the posts they hold, settings.json, and profile.json with their name, bio and
+	       links): PUT to their homeserver;
+	     - the photos the user attaches to a post, reply or repost, the picture they crop as their avatar and the
+	       background they pick for a collection: PUT to their homeserver, re-encoded without their metadata (no
+	       location, no camera details), except a GIF attached to a post or picked as a collection background, which is
+	       uploaded byte for byte, as on the web;
 	     - search terms: Nexus search routes, sent without the user's key;
 	     - the address of a link shown in a post: the pubky.app link-preview proxy, sent without the user's key;
 	     - a report of a post (the reporter's key and profile name, the post's pubky.app address, the issue picked and
