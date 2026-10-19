@@ -1,0 +1,36 @@
+import Foundation
+import Testing
+@testable import PubkyApp
+
+/// Read-only checks against the real web app (`pubky.app`) for what the app compiles in or posts to: the moderation account
+/// and labels the web serves in its runtime config, and the two support routes. Never a POST: it would file a real ticket in
+/// Pubky's support desk. Run by hand (scheme `PubkyAppLive`).
+@Suite(.serialized)
+struct WebAppLiveContractTests {
+    let http = URLSessionHTTPClient()
+    let configuration = AppConfiguration.production
+
+    @Test func theWebAppsModerationConfigIsTheAppsOwn() async throws {
+        var request = URLRequest(url: configuration.webURL)
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, response) = try await http.data(for: request)
+        #expect(response.statusCode == 200)
+
+        // The page carries its runtime config as JSON in `window.__PUBKY_CONFIG__`.
+        let html = String(decoding: data, as: UTF8.self)
+        #expect(html.contains("\"moderationId\":\"\(configuration.moderationID)\""), "the moderation account changed: the app needs an update")
+        let tags = configuration.moderatedTags.sorted().map { "\"\($0)\"" }.joined(separator: ",")
+        #expect(html.contains("\"moderatedTags\":[\(tags)]"), "the moderated labels changed: the app needs an update")
+    }
+
+    @Test(arguments: ["report", "feedback"])
+    func theSupportRoutesAreWhereTheAppPostsThem(route: String) async throws {
+        let service = SupportService(http: http, webURL: configuration.webURL)
+        var request = URLRequest(url: route == "report" ? service.reportURL : service.feedbackURL)
+        request.httpMethod = "GET"
+        let (data, response) = try await http.data(for: request)
+        #expect(response.statusCode == 405, "the route exists and takes only POST")
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(body["error"] as? String == "Method not allowed. Use POST instead.")
+    }
+}
