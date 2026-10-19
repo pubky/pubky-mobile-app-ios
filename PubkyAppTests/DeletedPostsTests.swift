@@ -179,7 +179,7 @@ struct DeletedPostsModelTests {
         #expect(rig.model.confirmedCount == 0)
 
         rig.sdk.releaseWrites()
-        await task.value
+        _ = await task.value
         #expect(!rig.model.hides(post) && !rig.model.isDeleted(post), "restored")
         #expect(rig.model.entries.isEmpty)
         #expect(rig.model.lastError == .homeserver("Request failed: 503"))
@@ -211,13 +211,65 @@ struct DeletedPostsModelTests {
         let collection = fixturePost("0035Q0C0LLECT", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
         let tombstone = fixturePost("0035Q4D3H1SF2", author: viewer, content: PostTombstone.content)
         #expect(!rig.model.canDelete(theirs))
-        #expect(!rig.model.canDelete(collection))
+        #expect(rig.model.canDelete(collection) == FeatureFlags.collectionWrites, "the viewer's own collection, behind its flag")
         #expect(!rig.model.canDelete(tombstone))
         #expect(rig.model.canDelete(fixturePost("0035Q0ART1CLE", author: viewer, content: NexusFixtures.articleContent, kind: "long")), "an article is a post")
 
-        for post in [theirs, collection, tombstone] { await rig.model.delete(post) }
+        for post in [theirs, tombstone] { await rig.model.delete(post) }
         #expect(rig.sdk.writeCalls.isEmpty, "nothing was sent")
         #expect(rig.model.entries.isEmpty)
+    }
+
+    @Test func aCollectionCanBeDeletedWithCollectionWrites() async throws {
+        #expect(FeatureFlags.collectionWrites, "Debug builds have the flag on; what Release does is for a Release build to show")
+        let rig = Rig()
+        let collection = fixturePost("0035QCOLL0001", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
+        let theirs = fixturePost("0035QCOLL0002", author: other, content: NexusFixtures.collectionContent, kind: "collection")
+        #expect(rig.model.canDelete(collection))
+        #expect(rig.model.canDelete(collection, collectionWrites: true))
+        #expect(!rig.model.canDelete(collection, collectionWrites: false), "with the flag off a collection is not deletable")
+        #expect(rig.model.canDelete(own("0035Q4D3H1SF1"), collectionWrites: false), "a post is, flag or not")
+        #expect(!rig.model.canDelete(theirs), "somebody else's collection is not the viewer's to delete")
+
+        let accepted = await rig.model.delete(collection)
+
+        #expect(accepted)
+        let call = try #require(rig.sdk.writeCalls.last)
+        #expect(call.method == "DELETE" && call.url == "pubky://\(viewer)/pub/pubky.app/posts/0035QCOLL0001", "the same DELETE as a post")
+        #expect(rig.model.hides(collection), "gone from lists at once: nothing points at it")
+        #expect(rig.model.isDeleted(collection))
+        #expect(!rig.model.canDelete(collection), "and it cannot be deleted twice")
+        #expect(await rig.model.delete(theirs) == false)
+        #expect(rig.sdk.writeCalls.count == 1)
+    }
+
+    @Test func aDeletedCollectionIsAnnouncedAsACollection() async {
+        let rig = Rig()
+        #expect(rig.model.lastConfirmedKind == nil)
+        #expect(await rig.model.delete(own("0035Q4D3H1SF1")))
+        #expect(rig.model.lastConfirmedKind == "short", "a post is announced as a post")
+
+        let collection = fixturePost("0035QCOLL0001", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
+        rig.sdk.setWriteFailure("Request failed: 503")
+        #expect(await rig.model.delete(collection) == false, "a refused delete says so")
+        #expect(rig.model.lastConfirmedKind == "short", "and announces nothing")
+        #expect(rig.model.confirmedCount == 1)
+
+        rig.sdk.setWriteFailure(nil)
+        #expect(await rig.model.delete(collection))
+        #expect(rig.model.lastConfirmedKind == "collection", "MainView says \"Your collection has been deleted\"")
+        #expect(rig.model.confirmedCount == 2)
+    }
+
+    @Test func aDeletedCollectionShowsTheCollectionPlaceholder() {
+        let rig = Rig()
+        #expect(PostTombstone.collectionMessage == "This collection has been deleted by its author.")
+        let collection = fixturePost("0035QCOLL0001", author: viewer, content: PostTombstone.content, kind: "collection")
+        let post = fixturePost("0035Q4D3H1SF1", author: viewer, content: PostTombstone.content)
+        #expect(rig.model.isDeleted(collection), "a collection Nexus keeps with [DELETED] is a tombstone")
+        #expect(PostTombstone.message(for: collection) == PostTombstone.collectionMessage)
+        #expect(PostTombstone.message(for: post) == PostTombstone.message, "a post keeps its own")
+        #expect(PostTombstone.message == "This post has been deleted by its author.")
     }
 
     @Test func aTombstoneFromNexusIsDeletedWithoutAnEntry() {

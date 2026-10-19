@@ -177,4 +177,26 @@ final class CollectionWritesUITests: XCTestCase {
         XCTAssertTrue(card(app, containing: Self.hello).waitForNonExistence(timeout: 10), "the card leaves the collection's page once the sheet closes")
         XCTAssertTrue(app.staticTexts["This collection is empty."].waitForExistence(timeout: 10))
     }
+
+    // MARK: Deleting
+
+    func testDeletingYourCollectionLeavesItsPage() {
+        let app = launch(["-uiCollectionFixtures"])
+        openReadingList(app, posts: 1)
+        XCTAssertFalse(app.buttons["collection.follow"].exists, "it is the viewer's own: no Follow")
+        let delete = app.buttons["collection.delete"]
+        XCTAssertTrue(delete.waitForExistence(timeout: 10), "Delete is on the page of the viewer's own collection")
+        delete.tap()
+
+        XCTAssertTrue(app.staticTexts["Delete collection?"].waitForExistence(timeout: 5), "asks first")
+        // Matched by label: a subscript key longer than 128 characters throws.
+        let question = "Are you sure you want to delete 'Reading list'? People following this collection will no longer have access to it. Posts inside the collection will not be deleted."
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label == %@", question)).firstMatch.exists)
+        app.buttons["collection.deleteConfirm"].firstMatch.tap()
+
+        XCTAssertTrue(element(app, "screen.postDetail").waitForNonExistence(timeout: 10), "the deleted collection's page is left")
+        XCTAssertTrue(element(app, "screen.collections").waitForExistence(timeout: 10), "for where the viewer came from")
+        XCTAssertFalse(app.buttons["Collection Reading list, 1 post"].exists, "the collection is gone from My Collections")
+    }
 }
+

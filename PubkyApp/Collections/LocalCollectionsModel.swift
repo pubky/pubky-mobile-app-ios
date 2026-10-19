@@ -54,6 +54,10 @@ final class LocalCollectionsModel {
     private(set) var created: [TimelinePost] = []
     /// Posts a Save post sheet is open on, by how many sheets: a collection's page keeps their card until it closes.
     private(set) var retained: [String: Int] = [:]
+    /// The collections the viewer deleted this session (recorded when the DELETE succeeds), left out of `ownCollections`
+    /// for the rest of it: `DeletedPostsModel.reconcile` drops its entry as soon as another list (Home, say) returns the
+    /// tombstone, while `ownList` may still hold the live copy.
+    private(set) var deletedCollections: Set<String> = []
     /// `CollectionsModel.mine` itself (the viewer's own `kind: collection` posts), so My Collections and Save post page
     /// and refresh one list (web: the picker and New Collection both read `useAuthoredCollections`). It is loaded at
     /// session start (`MainView`), not only when one of them opens; `onAppear` is a no-op once loaded.
@@ -100,11 +104,11 @@ final class LocalCollectionsModel {
 
     /// The viewer's collections, the one source for My Collections, Save post, `isInOwnCollection` and New Collection's
     /// intro: the ones created this session that `ownList` lacks, then `ownList`'s. Only the viewer's own (Nexus returns
-    /// only those; the fake ignores `author_id`), through `deletedPosts.visible`.
+    /// only those; the fake ignores `author_id`), through `deletedPosts.visible`, and not the ones they deleted.
     var ownCollections: [TimelinePost] {
         let listed = Set(ownList.posts.map(\.id))
         let all = created.filter { !listed.contains($0.id) } + ownList.posts
-        return deletedPosts.visible(all.filter { $0.details.author == viewer })
+        return deletedPosts.visible(all.filter { $0.details.author == viewer && !deletedCollections.contains($0.id) })
     }
 
     /// Whether one of the viewer's collections holds `item` (deleted ones left out): the Save post pill's "saved" state.
@@ -242,6 +246,27 @@ final class LocalCollectionsModel {
             } catch {
                 return (.failed(error.createMessage), nil)
             }
+        }
+    }
+
+    /// Deletes one of the viewer's collections (web `useDeletePost`, `commitDelete`) under the write lock, so it waits for a
+    /// membership write in flight (a late PUT would bring the collection back). `items` are the page's snapshots of its
+    /// members. The delete itself is `DeletedPostsModel`'s, optimistic and rolled back with its banner when refused; once
+    /// the homeserver accepted it the collection is left out of `ownCollections` for the session, its cached page and
+    /// its edit are dropped, and each member the page has a snapshot of loses a collection (the rest are Nexus's to
+    /// count). A refusal changes nothing here. The cover file stays on the homeserver, where the web deletes it.
+    func delete(_ collection: TimelinePost, items: [TimelinePost]) async {
+        await withWriteLock { () async -> Void in
+            // The envelope as it stands after the writes that ran before this one.
+            let shown = CollectionRules.parse(content(of: collection))
+            guard await deletedPosts.delete(collection) else { return }
+            edits[collection.id] = nil
+            created.removeAll { $0.id == collection.id }
+            deletedCollections.insert(collection.id)
+            let members = Set(NexusRepository.compositeIDs(fromPostURIs: shown?.items ?? []))
+            for item in items where members.contains(item.id) { changeCount(of: item, by: -1) }
+            await repository.cache.remove(key: NexusRepository.Key.collectionItems(collection.id, viewer: viewer))
+            for item in items where members.contains(item.id) { await repository.cache.remove(key: NexusRepository.Key.post(item.id, viewer: viewer)) }
         }
     }
 

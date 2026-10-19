@@ -352,7 +352,7 @@ private struct DeletedPostEffects: ViewModifier {
         content
             .sensoryFeedback(.success, trigger: deletedPosts.confirmedCount)
             .onChange(of: deletedPosts.confirmedCount) { _, _ in
-                AccessibilityNotification.Announcement("Post deleted").post()
+                AccessibilityNotification.Announcement(deletedPosts.lastConfirmedKind == "collection" ? "Your collection has been deleted" : "Post deleted").post()
             }
             // The detail of a post the viewer just deleted has nothing left to show: back to where they came from.
             .onChange(of: deletedPosts.entries) { old, new in

@@ -600,7 +600,7 @@ struct DeletedPostsFilesTests {
         await rig.sdk.waitUntilWritesHeld(1)
         await rig.repository.cache.removeAll()
         rig.sdk.releaseWrites()
-        await task.value
+        _ = await task.value
 
         #expect(rig.deletes == [Self.postURL(post)], "the table was emptied while the post DELETE was in flight")
     }
@@ -618,7 +618,7 @@ struct DeletedPostsFilesTests {
         // The post DELETE is accepted and the cleanup has begun (its blob DELETE is held): the Keychain locks.
         try rig.store.delete()
         rig.sdk.releaseWrites()
-        await task.value
+        _ = await task.value
 
         #expect(rig.deletes == [Self.postURL(post), blobURI(blobA), a.uri], "the record DELETE still went out with the session read at the start")
     }

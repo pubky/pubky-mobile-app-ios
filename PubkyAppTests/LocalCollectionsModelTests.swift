@@ -591,4 +591,109 @@ struct LocalCollectionsModelTests {
         let loaded = [post(itemA)]
         #expect(rig.model.items(of: broken, loaded: loaded) == loaded)
     }
+
+    // MARK: Deleting
+
+    @Test func deletingTheOnlyCollectionHoldingAPostUnsavesIt() async throws {
+        let holding = collection(content: content(items: [uri(itemA)]))
+        let rig = Rig(listed: [holding])
+        await rig.load()
+        rig.serve(content(items: [uri(itemA)]))
+        let item = post(itemA, collections: 1)
+        let listed = try #require(rig.model.ownCollections.first)
+        #expect(rig.model.isInOwnCollection(item))
+
+        await rig.model.delete(listed, items: [item])
+
+        let call = try #require(rig.sdk.writeCalls.last)
+        #expect(call.method == "DELETE" && call.url == postURL(collectionID))
+        #expect(!rig.model.isInOwnCollection(item), "no collection of the viewer's holds it any more")
+        #expect(rig.model.ownCollections.isEmpty)
+        #expect(rig.model.deletedCollections == [listed.id])
+        #expect(rig.model.displayedCollectionsCount(for: item) == 0, "the snapshot's 1 − 1")
+    }
+
+    @Test func aDeletedCollectionTakesOneOffTheMembersItsPageKnows() async throws {
+        let holding = collection(content: content(items: [uri(itemA), uri(itemB), uri(itemC)]))
+        let rig = Rig(listed: [holding])
+        await rig.load()
+        rig.serve(content(items: [uri(itemA), uri(itemB), uri(itemC)]))
+        let a = post(itemA, collections: 2)
+        let b = post(itemB, collections: 1)
+        let unrelated = post("0035Q0ART1CLE", collections: 5)
+
+        await rig.model.delete(try #require(rig.model.ownCollections.first), items: [a, b, unrelated])
+
+        #expect(rig.model.displayedCollectionsCount(for: a) == 1)
+        #expect(rig.model.displayedCollectionsCount(for: b) == 0)
+        #expect(rig.model.displayedCollectionsCount(for: unrelated) == 5, "not a member")
+        #expect(rig.model.displayedCollectionsCount(for: post(itemC, collections: 4)) == 4, "a member the page has no snapshot of is Nexus's to count")
+    }
+
+    @Test func aDeletedCollectionStaysGoneWhenAnotherListCatchesUpFirst() async throws {
+        let holding = collection(content: content(items: [uri(itemA)]))
+        let rig = Rig(listed: [holding])
+        await rig.load()
+        rig.serve(content(items: [uri(itemA)]))
+        let item = post(itemA)
+        let listed = try #require(rig.model.ownCollections.first)
+        await rig.model.delete(listed, items: [item])
+        #expect(!rig.deletedPosts.entries.isEmpty)
+
+        // Home returns the tombstone before the collections list reloads: `DeletedPostsModel` forgets its entry.
+        let tombstone = post(collectionID, by: viewer, kind: "collection", content: PostTombstone.content)
+        rig.deletedPosts.reconcile(with: [tombstone])
+        #expect(rig.deletedPosts.entries.isEmpty)
+        #expect(rig.ownList.posts.map(\.id) == [listed.id], "while the collections list still holds the live copy")
+
+        #expect(rig.model.ownCollections.isEmpty, "the collection stays out of the viewer's list")
+        let rows = PostSaveRows.make(post: item, collections: rig.model.ownCollections, isDeleted: { rig.deletedPosts.isDeleted($0) }, content: { rig.model.content(of: $0) })
+        #expect(rows.isEmpty, "and out of Save post")
+        #expect(!rig.model.isInOwnCollection(item), "so its member reads unsaved")
+    }
+
+    @Test func aRefusedDeletionChangesNothing() async throws {
+        let holding = collection(content: content(items: [uri(itemA)]))
+        let rig = Rig(listed: [holding])
+        await rig.load()
+        rig.serve(content(items: [uri(itemA)]))
+        let a = post(itemA, collections: 1)
+        let listed = try #require(rig.model.ownCollections.first)
+        _ = await rig.model.toggle(post(itemB), in: listed)
+        let created = try #require(await rig.model.create(name: "New one", description: "", layout: .grid, cover: nil, with: []).post)
+        let before = (rig.model.edits, rig.model.created, rig.model.ownCollections, rig.model.displayedCollectionsCount(for: a))
+
+        rig.sdk.setWriteFailure("Failed to delete: Request failed: Server responded with an error: 503 Service Unavailable - x")
+        await rig.model.delete(listed, items: [a])
+        await rig.model.delete(created, items: [])
+
+        #expect(rig.model.edits == before.0 && rig.model.created == before.1 && rig.model.ownCollections == before.2)
+        #expect(rig.model.displayedCollectionsCount(for: a) == before.3)
+        #expect(rig.model.deletedCollections.isEmpty)
+        #expect(rig.deletedPosts.lastError != nil, "the existing write-error banner reports it")
+        #expect(rig.deletedPosts.entries.isEmpty, "the optimistic delete was rolled back")
+    }
+
+    @Test func aDeleteWaitsForAMembershipWriteInFlight() async {
+        let rig = Rig(listed: [collection()])
+        await rig.load()
+        rig.serve(content())
+        let listed = rig.model.ownCollections[0]
+        rig.sdk.holdReads()
+
+        let toggling = Task { await rig.model.toggle(post(itemA), in: listed) }
+        await rig.sdk.waitUntilReadsHeld(1)
+        let deleting = Task { await rig.model.delete(listed, items: []) }
+        // The delete must not run while the toggle's write is in flight: it waits for the lock. This gives it every chance to
+        // (a bounded number of turns, so a correct model never depends on it).
+        for _ in 0..<200 { await Task.yield() }
+        #expect(rig.sdk.writeCalls.isEmpty, "the toggle is still reading and the delete waits for it: nothing has been sent")
+        rig.sdk.releaseReads()
+        _ = await toggling.value
+        await deleting.value
+
+        #expect(rig.sdk.writeCalls.map(\.method) == ["PUT", "DELETE"], "the DELETE came after the PUT, so a late PUT cannot bring the collection back")
+        #expect(rig.sdk.writeCalls.allSatisfy { $0.url == postURL(collectionID) })
+        #expect(await rig.model.toggle(post(itemB), in: listed) == .failed("Collection not found"), "a membership write queued behind the delete reads a 404")
+    }
 }

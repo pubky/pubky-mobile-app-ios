@@ -7,6 +7,13 @@ enum PostTombstone {
     static let content = "[DELETED]"
     /// The web's `PostUnavailable` copy for a deleted post.
     static let message = "This post has been deleted by its author."
+    /// The web's `CollectionDeleted` copy, for a deleted collection.
+    static let collectionMessage = "This collection has been deleted by its author."
+
+    /// What a deleted `post` says in place of its body: a collection says so.
+    static func message(for post: TimelinePost) -> String {
+        post.details.kind == "collection" ? collectionMessage : message
+    }
 
     /// The one-line stand-in for a post that has nothing else to show, or nil when it is a regular post: for
     /// summaries that render a post's own text, like the composer's preview of the post being replied to.
