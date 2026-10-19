@@ -10,6 +10,7 @@ SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
 
 Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + PubkySDKClient (JSON PUT/DELETE) ──▶ homeserver
          MediaWriteService ──▶ ImagePreparer, HomeserverStorageResolver, URLSessionBlobTransport (blobs) ──▶ homeserver
+Support: SupportService ──▶ HTTPClient (URLSession) ──▶ pubky.app /api/report, /api/feedback (the web app files them in Chatwoot)
 ```
 
 - **Views** render `AppSessionState` and call model methods. No IO.
@@ -26,6 +27,8 @@ Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + PubkySDKClien
 - **SocialWriteService** builds the objects with `pubky-app-specs` and writes them through the FFI, all but
   `settings.json` and the mutes, which **PreferencesSyncService** writes; **MediaWriteService** adds the attachment
   uploads, whose bytes take their own transport (see "Binary uploads").
+- **SupportService** posts a report or feedback to the web app's own routes; it is not a homeserver write and holds no
+  credential (see "Reports, feedback and moderation").
 
 Everything is constructor-injected (`AppDependencies.live()`); tests and `-uiFixture` journeys swap in the fakes
 under `PubkyApp/Debug/` (compiled only in Debug).
@@ -65,6 +68,9 @@ twice the file at a time, and runs in the publish task, never on the main actor)
   can queue many (the custom feeds are one `list` and N `get`s, settings sync a few more), so they must not sit in
   front of a sign-in or a sign-out.
 - **Detached workers** (`DetachedBlockingWorker`): one throwaway thread per `awaitCookieAuthApproval`.
+
+The support routes and moderation make no FFI call: reports and feedback are one `URLSession` POST through `HTTPClient`,
+and moderation is computation over the tags Nexus already returns.
 
 Concurrent `block_on` calls on the FFI's multi-thread Tokio runtime are supported, so a blocked await never delays
 restore, sign-out or late-session revocation, and a slow homeserver never delays a sign-in.
@@ -568,10 +574,10 @@ with stale toggles look newer than the one that just changed them, and the next 
 The sync takes the `mutes/` listing as the truth except for the targets the viewer muted or unmuted since it started
 reading it, in flight or already written: the listing predates those, and their own write confirms or rolls them back.
 Signing out (and launching with no session, or one the homeserver rejected) removes every account's preferences, recent
-searches, notification marks, profile marks and saved composer draft from `UserDefaults` (`AccountDefaults` names the
-keys), next to the Nexus cache, and empties the scratch directory of photos (`MediaScratch`, emptied at every launch
-too): nothing recorded for an account stays on the device. The next sign-in reads the toggles and mutes from the
-homeserver again.
+searches, notification marks, profile marks and saved composer draft, and the saved flagged users, from `UserDefaults`
+(`AccountDefaults` names the keys), next to the Nexus cache, and empties the scratch directory of photos (`MediaScratch`,
+emptied at every launch too): nothing recorded for an account stays on the device. The next sign-in reads the toggles
+and mutes from the homeserver again.
 
 ### Profile editing
 
@@ -687,6 +693,85 @@ neither the homeserver account nor the key, and then signs out.
   before an Edit profile save takes the lock) can land after their file was listed or deleted, as on the web; the sheet
   covers Settings, so none can start once the deletion runs. Others' replies and tags on your posts still make Nexus
   keep those posts as `[DELETED]`.
+
+### Reports, feedback and moderation
+
+Three web features sit behind a `FeatureFlags` constant each, on in Debug builds only until they are tried on a device:
+`reportPost`, `sendFeedback` and `moderationBlur`. With one off, its entry points are not drawn (or, for the drawer's
+Feedback card, stay the picture they were) and nothing blurs, whatever the Privacy setting says.
+
+- **Report a post** (web `DialogReportPost`, `useReportPost`). "Report post" in the More menu of somebody else's post
+  (`PostMenuActions.canReport`: not your own, not a deleted one, whatever the kind, as `usePostMenuActions`; collection
+  cards draw no menu on either app) opens a sheet. Entry points call `\.support` and `MainView` presents it from
+  `SupportPresenter`, the composer's pattern. Steps: one of nine issues (`ReportIssue`: the web's ids, labels and order),
+  a reason (the field stops at 1000 UTF-16 units; the counter counts code points, like `getCharacterCount`), then "Report
+  Sent". The report is one POST of `{pubky, postUrl, issueType, reason, name}`: the viewer's key and profile name,
+  `PostMenuActions.link`, the issue and the trimmed reason. A refusal shows the route's message under the field and keeps
+  the text; a second tap while sending does nothing. Copyright Infringement sends nothing: the sheet closes and the web's
+  `/copyright` opens through `openURL`, so "Leave Pubky?" asks while that setting is on.
+- **Feedback** (web `DialogFeedback`, `useFeedback`). Settings ▸ FAQ has the web's Feedback section between the FAQ and the
+  User Guide, and the discovery drawer's Feedback card opens the same sheet. The text field, a counter once something is
+  typed, a Send button that appears with the first non-blank text, and "Feedback Received". Closing with unsent text asks
+  "Do you want to close it?". One POST of `{pubky, comment, name}`.
+- **SupportService.** `POST <web>/api/report` and `/api/feedback` through the app's `HTTPClient`, the origin of the
+  og-metadata proxy. The routes file the message in Pubky's support desk (Chatwoot) with a server-side token, so the app
+  holds no support credential. One POST with `Content-Type: application/json` and nothing else: no cookie, session or
+  auth, no retry, no queue. A 2xx is sent. Otherwise the message is the route's `error` string, else "Request failed with
+  status <n>", and a request that gets no response shows the form's own fallback ("Could not submit report. Try again.",
+  "Could not submit feedback. Try again."). With no profile name known the sheet asks Nexus once (`ViewerNameLookup`), then
+  says "Could not load profile" and sends nothing. What leaves the device is declared in `PrivacyInfo.xcprivacy`
+  (`NSPrivacyCollectedDataTypeCustomerSupport`). Fixture runs always get a fake web app, also with `-uiLiveViewer`, so a
+  simulator run never files a real report (`-uiFailSupportRequests <n>` refuses the first n).
+- **Moderation** (web `detectModerationFromTags`, `ModerationController`). A post, collection or profile the moderation
+  account tagged with a moderated label is blurred while "Blur censored posts or profile pictures" is on, until the viewer
+  taps it. `ModerationRules` is the web's detection: a tag whose label is in `moderatedTags` (exactly) and whose taggers
+  include `moderationId`. Both are production's values, compiled into `AppConfiguration` and checked against the web
+  app's runtime config by `WebAppLiveContractTests`. `ModerationModel` (one per session, in the environment) answers
+  `isBlurred` for posts and `isAvatarBlurred` for profile pictures and remembers what the viewer showed, for the session
+  and wherever the same post or profile is drawn. A blurred post shows `ModeratedContentView` ("Post content moderated."
+  or "Collection content moderated.") in place of its text, media, link preview, article or collection card, builds
+  none of it (so fetches none of it), and keeps the header and actions; a quote and the preview of its original blur on
+  their own. VoiceOver reads only the placeholder, and the composer's preview of a moderated reply parent or repost
+  original says the same.
+- **Profile pictures.** Avatars are drawn from details, which carry no tags, and cached pages return no user read, so
+  `ModeratedUsers` keeps the flagged profiles apart, like the web's `moderation` table. `NexusRepository` tells it which
+  users it decodes are flagged (through `remember`), avatars observe it (a flag that lands later reaches the avatars
+  already on screen), and every change is written to `UserDefaults` at once, so a relaunch that shows cached pages still
+  blurs. A user the moderator no longer flags is dropped. A blurred picture gets the blur, an eye-off icon and a tap
+  that shows it without opening the profile; only a blurred one takes the tap. Sign-out removes the saved set with the
+  account's other defaults (`AccountDefaults`), as the web's logout empties its table; the set in memory stays until the
+  app quits, since it belongs to the app's one repository, and is saved again by the next record.
+  With the flag off the live repository is given no registry, so nothing about flagged users is kept.
+
+Deliberate differences from the web:
+
+1. There is no "Report user": the web has none.
+2. Copyright Infringement opens `https://pubky.app/copyright` through `openURL` instead of routing inside the app, as iOS
+   has no copyright form.
+3. Errors show under the field in the sheet and are announced, instead of a toast. A request with no response shows the
+   form's fallback where the web shows the browser's fetch error.
+4. When no name is known for the viewer yet, Nexus is asked once before "Could not load profile" (the web reads its local
+   database only).
+5. The viewer's own plain repost keeps its menu on the repost (the existing iOS rule), so it offers no Report; on the web
+   its menu acts on the original. Open the original to report it.
+6. The forms are sheets with the web's steps and copy; the web's button variants map to `PubkyButtonStyle` (`default` to
+   `.action`, `outline` and `dark-outline` to `.outline`, `secondary` to `.secondary`).
+7. The drawer's Feedback card keeps its inbox icon (Figma) where the web shows the viewer's avatar.
+8. Showing a blurred item lasts for the app session, in memory, for posts and profiles; the web keeps it in IndexedDB until
+   its next sync of that item blurs it again.
+9. Moderation is read from the tags Nexus returns now: a post or profile the moderator untags stops blurring when Nexus
+   says so; the web keeps its record forever.
+10. The moderation account and labels are compiled in (production's values); the web reads them at runtime. The live test
+    catches a change, which then needs an app update.
+11. A blurred profile picture has no VoiceOver control (the web's overlay is a focusable button): avatars are hidden from
+    VoiceOver in this app and say nothing, so a blurred one hides nothing from it, and the author button keeps its one
+    action, opening the profile.
+12. The blurred collection is a plain placeholder card, without the web's skeleton bars.
+13. A sign-out removes the saved set of flagged users, but the set in memory stays until the app quits, and the next record
+    saves it again, so a relaunch after signing back in still blurs a flagged user's cached avatar. It holds only the
+    moderation account's public flags, the same for every account.
+14. The onboarding's follow suggestions show a flagged profile picture unblurred, where the web blurs it: the onboarding
+    is drawn before `MainView`, so no `ModerationModel` reaches its avatars, and its reads skip `remember`.
 
 ### Cards as buttons
 

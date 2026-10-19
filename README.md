@@ -21,6 +21,8 @@ the app's own URLSession upload (the FFI sends text only).
 - Hot (tags, active users, trending posts with reach and timeframe filters), Search (full text, or multi-tag with
   chips), Collections (bookmarks, yours, followed, discover), tag feeds.
 - Settings to the web's layout: account, notification and privacy toggles, muted users, FAQ, legal.
+- Posts, collections and profile pictures the Pubky moderation account tagged `nudity` are blurred while Settings ▸
+  Privacy's blur setting is on; a tap shows them for the session (Debug builds only until tried on a device).
 
 **Writing (homeserver: JSON through `pubky-core-ffi`, photo bytes through the app's own URLSession upload)**
 
@@ -64,6 +66,9 @@ the app's own URLSession upload (the FFI sends text only).
   JSON) and, on your own posts, delete (and edit, in Debug builds for now: see below). Deleting asks first and is optimistic: the post is gone at once (or turns
   into a "deleted by its author" placeholder when replies, reposts or tags still point at it, as Nexus keeps it),
   the parent's reply count drops, and a refused delete is undone with a notice.
+- Report somebody else's post from its More menu, with the web's nine reasons and a reason of up to 1000 characters;
+  Copyright Infringement opens the web's form. Send feedback from Settings ▸ FAQ or the drawer's Feedback card. Both go
+  to pubky.app's support routes (Debug builds only until tried on a device).
 - Follow / unfollow, tag / untag posts and profiles, mute / unmute.
 - Settings sync: `settings.json` and `mutes/` mirror the web's format and conflict rule, so preferences and mutes
   follow the account across devices.
@@ -130,7 +135,8 @@ xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp \
 xcodebuild -project PubkyApp.xcodeproj -scheme PubkyCoreKitContract \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 
-# Live contract checks: read-only calls to the real Nexus and homeserver for a public account.
+# Live contract checks: read-only calls to the real Nexus and homeserver for a public account, and
+# to pubky.app (its moderation config and support routes, never a POST).
 # Not part of the PubkyApp scheme; run by hand before a device build. They check what the fakes
 # cannot: response shapes decode without drops, server limits match NexusPolicy, paging cursors
 # behave, notification types are all known. Override the account with PUBKY_LIVE_ACCOUNT.
@@ -158,7 +164,9 @@ picker. `-uiEditFixtures` adds a short post and an article of the account's own 
 journeys. `-uiKeepDrafts` keeps the composer's saved draft across a launch (any other fixture launch starts with
 none), so a journey can kill the app and see the draft come back. `-uiNewAccount` with `authenticated` or `restored`
 makes the account one that Pubky Ring has just signed up: no `profile.json` on the homeserver and unknown to Nexus, so
-signing in starts the onboarding.
+signing in starts the onboarding. `-uiFailSupportRequests <n>` makes the fake web app refuse the first n reports or
+feedback messages, and `-uiModerationFixtures` adds a post and a profile the moderation account flagged, and a repost
+of that post, to the feed (`-uiModerationCollection` adds a flagged collection as well).
 
 To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
 `-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
@@ -189,17 +197,18 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Compose/                  Composer sheet and model (posts, articles, edits, the saved draft), mentions, post write
                             flow, overlays of just-published and just-edited posts
   Settings/                 LocalPreferences (web SettingsState shape), homeserver sync of settings.json and mutes
+  Support/                  Report post and feedback: the web app's support routes, their sheets and models
   Profile/                  Edit profile (form, rules, avatar crop, the profile saved this session), ProfileService
   Onboarding/               A new account's onboarding: profile, tags of interest and follow steps, the welcome
   Model/                    Observable models: session state machine, feeds, profile tabs, hot, search,
-                            notifications, follows, tags, custom feeds, deleted posts
+                            notifications, follows, tags, custom feeds, deleted posts, moderation
   DesignSystem/             Figma tokens: fonts, spacing, button styles, tag colours (web hash)
   Views/                    SwiftUI screens; Components/ holds cards, chips, editors, drawers
   Resources/                Asset catalogue (base/* colours, Lucide icons, logo), Inter Tight fonts, ISRG roots
   Debug/                    #if DEBUG fakes (SDK, HTTP, Nexus fixtures) and -uiFixture journeys
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys over the fixtures
-PubkyAppLiveTests/          Live contract checks against Nexus and the homeserver (PubkyAppLive scheme)
+PubkyAppLiveTests/          Live contract checks against Nexus, the homeserver and pubky.app (PubkyAppLive scheme)
 docs/                       Architecture notes and the device acceptance record
 ```
 
