@@ -14,6 +14,7 @@ struct PostCardView: View {
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
     @Environment(EditedPostsModel.self) private var editedPosts: EditedPostsModel?
     @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
+    @Environment(ModerationModel.self) private var moderation: ModerationModel?
 
     init(post: TimelinePost, endpoints: NexusEndpoints, isExpanded: Bool = false) {
         loaded = post
@@ -40,12 +41,28 @@ struct PostCardView: View {
     /// the card loses its tags and actions.
     private var isDeleted: Bool { deletedPosts?.isDeleted(post) ?? post.isTombstone }
 
+    /// Flagged by the moderation account and not shown yet: the content becomes a placeholder (web `PostContentBlurred`).
+    private var isBlurred: Bool { moderation?.isBlurred(post) ?? false }
+
     var body: some View {
         if let collection {
-            CollectionCardView(collection: collection, post: post, endpoints: endpoints, opensCollection: !isExpanded)
+            if isBlurred && !isDeleted {
+                blurredCollection
+            } else {
+                CollectionCardView(collection: collection, post: post, endpoints: endpoints, opensCollection: !isExpanded)
+            }
         } else {
             regularCard
         }
+    }
+
+    /// The web's "Collection content moderated." card, in place of the collection card.
+    private var blurredCollection: some View {
+        ModeratedContentView(kind: .collection) { moderation?.unblur(post.id) }
+            .padding(Spacing.s6)
+            .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(AccessibilityID.postCard)
     }
 
     private var regularCard: some View {
@@ -82,6 +99,12 @@ struct PostCardView: View {
 
             if isDeleted {
                 PostTombstoneView()
+            } else if isBlurred {
+                // The header and the actions stay; nothing of the content is built, so nothing of it is fetched.
+                ModeratedContentView(kind: .post) { moderation?.unblur(post.id) }
+                if post.post.relationships.reposted != nil {
+                    RepostPreviewCard(original: post.original, endpoints: endpoints)
+                }
             } else if let article {
                 if isExpanded {
                     ArticleDetailView(article: article, attachments: files, endpoints: endpoints)
@@ -352,6 +375,7 @@ struct RepostPreviewCard: View {
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
+    @Environment(ModerationModel.self) private var moderation: ModerationModel?
 
     /// At the accessibility sizes the author lines wrap and stack instead of truncating to "Sat…".
     private var reflows: Bool { dynamicTypeSize.isAccessibilitySize }
@@ -391,7 +415,9 @@ struct RepostPreviewCard: View {
                         Spacer(minLength: 0)
                     }
 
-                    if post.details.kind == "collection", let collection = PostRenderCache.shared.collection(post.details.content) {
+                    if moderation?.isBlurred(post) == true {
+                        ModeratedContentView(kind: ModeratedContentView.Kind(postKind: post.details.kind)) { moderation?.unblur(post.id) }
+                    } else if post.details.kind == "collection", let collection = PostRenderCache.shared.collection(post.details.content) {
                         CollectionCardView(collection: collection, post: post, endpoints: endpoints)
                     } else if post.details.kind == "long", let article = PostRenderCache.shared.article(post.details.content) {
                         ArticleCardView(article: article, attachments: post.attachments, endpoints: endpoints)

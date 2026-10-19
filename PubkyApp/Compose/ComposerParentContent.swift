@@ -104,17 +104,19 @@ struct ComposerParentContent: Equatable {
 
     /// What VoiceOver reads for the post a composer shows, read-only, as one element: what the composer does with it
     /// ("Replying to", "Reposting"), its author and `spokenSummary`; a deleted post is only the deleted message. A
-    /// nameless author is `unnamed`, what the preview shows for them.
-    static func spokenLabel(_ action: String, for post: TimelinePost, unnamed: String = "Unnamed") -> String {
+    /// nameless author is `unnamed`, what the preview shows for them. A `moderated` post (flagged by the moderation
+    /// account and not shown yet) says only that, as the picture does; deleted wins.
+    static func spokenLabel(_ action: String, for post: TimelinePost, unnamed: String = "Unnamed", moderated: Bool = false) -> String {
         let content = ComposerParentContent(post)
         guard !content.isDeleted else { return content.spokenSummary }
         let name = post.author?.name.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return "\(action) \(name.isEmpty ? unnamed : name): \(content.spokenSummary)"
+        let said = moderated ? ModeratedContentView.Kind(postKind: post.details.kind).label : content.spokenSummary
+        return "\(action) \(name.isEmpty ? unnamed : name): \(said)"
     }
 
     /// `spokenLabel` for the repost's preview, `RepostPreviewCard`, which shows a nameless author's short pubky.
-    static func spokenRepostLabel(for original: TimelinePost) -> String {
-        spokenLabel("Reposting", for: original, unnamed: original.details.author.shortPubky)
+    static func spokenRepostLabel(for original: TimelinePost, moderated: Bool = false) -> String {
+        spokenLabel("Reposting", for: original, unnamed: original.details.author.shortPubky, moderated: moderated)
     }
 
     static func attachmentCountLabel(_ count: Int) -> String {

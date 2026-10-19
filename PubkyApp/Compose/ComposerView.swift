@@ -75,6 +75,7 @@ struct ComposerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
+    @Environment(ModerationModel.self) private var moderation: ModerationModel?
     @State private var showsDiscard = false
     @State private var showsPhotoPicker = false
     @State private var showsFileImporter = false
@@ -133,7 +134,7 @@ struct ComposerView: View {
                         RepostPreviewCard(original: EmbeddedPost(original), endpoints: endpoints)
                             .allowsHitTesting(false)
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel(ComposerParentContent.spokenRepostLabel(for: original))
+                            .accessibilityLabel(ComposerParentContent.spokenRepostLabel(for: original, moderated: moderation?.isBlurred(original) == true))
                             .accessibilityIdentifier(AccessibilityID.composerRepostPreview)
                             .padding(.top, Spacing.s4)
                             .padding(.leading, avatarSize + Spacing.s3)
