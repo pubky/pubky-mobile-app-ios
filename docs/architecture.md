@@ -14,7 +14,8 @@ Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + PubkySDKClien
 
 - **Views** render `AppSessionState` and call model methods. No IO.
 - **AppSessionModel** owns the state machine `launching | signedOut | starting | waitingForRing | finishingPrevious |
-  restoring | restoreFailed | unsupportedSession | authenticated`. Every transition happens on the main actor.
+  restoring | restoreFailed | unsupportedSession | onboarding | authenticated`. Every transition happens on the main
+  actor.
 - **PubkyAuthService** owns attempts, the lazy await, restore, persist-before-publish and sign-out.
 - **PubkySDKClient** is the only place that touches the generated bindings. It returns the SDK's raw
   `[flag, payload]` arrays; **SDKResponseDecoder** turns them into `Session`, `URL` or `SDKFailure`.
@@ -141,6 +142,108 @@ homeserver round trip) → compare returned `pubky` with the stored one.
 - Unsupported `schema`/`strategy` → `unsupportedSession` with Sign Out only; never overwritten.
 
 Sign-out clears the Keychain and UI first and revokes remotely afterwards; the network never blocks local sign-out.
+
+## Sign-up and onboarding
+
+Behind `FeatureFlags.onboarding` (on in Debug builds, off in Release). Off, "New here?" is not offered, nothing reads
+`profile.json` after a sign-in or a restore, and a pubky without a profile lands on Home as before.
+
+### Joining through Ring
+
+The sign-in screen's "New here?" opens the join screen (`JoinView`): the web's Install screen (`/onboarding/install`) in
+its mobile layout, "Install Pubky Ring.", the Ring logo, the App Store badge and "Continue with Pubky Ring", which is the
+ordinary sign-in (`signIn()`; a Ring that is not installed gives the usual "Pubky Ring isn't available" notice).
+
+There is no sign-up link. The web's Scan page asks Ring for `pubkyauth://signup?hs=…&st=<invite code>`, and Ring makes
+the key, signs it up on the homeserver with the invite code and approves, all from that one link. The pinned FFI cannot
+make that link: `start_cookie_auth_flow` builds `AuthFlowKind::signin()` only, no export takes `AuthFlowKind::signup`,
+and the exports that do sign up take a secret key, which the app never creates or holds (by design, like having no
+recovery backup, no browser keys, no in-app Fair Access or Homegate and no Pubky Passport). So the account exists before
+the app signs in. The join screen says so: create your pubky in Pubky Ring first (Ring asks for an invite code and signs
+the pubky up on its homeserver), and without a code, sign up on pubky.app, whose Fair Access ends in Ring creating the
+pubky. A sign-in link reaches Ring only when it holds a pubky: with none, Ring drops the link ("No Pubkys exist") and
+calls nothing back, which leaves the lazy await running, the blocked-worker case under "The accepted limitation". The
+join screen's first line is the only mitigation, and the sign-in is not changed. The capabilities stay
+`/pub/pubky.app/:rw`, as for sign-in; the web's sign-up adds Locks and Shop scopes that iOS has no use for.
+
+### A pubky without a profile
+
+After a sign-in or a restore, `AppSessionModel` asks whether the pubky has a profile (web `userIsSignedUp`):
+`PubkyAuthService.profilePresence` reads `pubky://<pubky>/pub/pubky.app/profile.json` on the homeserver lane. A file is
+`exists`, a 404 (`FFIHTTPStatus`) is `missing`, and anything else, a malformed answer included, is `unknown`.
+
+- `exists` is remembered per account (`profile.exists.<pubky>`, `AccountDefaults`, as the web persists `hasProfile`), so
+  it is not read again. The mark goes with the rest on sign-out and at a launch with no session.
+- `missing` is the state `onboarding(pubky:)` (web `NEEDS_PROFILE_CREATION`). It has no sign-out, as the web's has none,
+  and every launch starts it again until the first profile is saved (after that the pubky has a `profile.json`).
+- `unknown` is `restoreFailed("Could not determine the account profile. Try again.")` with Retry, which revalidates the
+  session and checks again, and Sign Out. The web retries a restore's read three times; the app reads once.
+
+The wait is "Restoring your session…", for at most 12 seconds (web `bounded`), and then
+`restoreFailed("Your session is saved, but account data is still loading. Try again.")`. The read is one task shared by
+every Retry until its answer is used: a job queued on the homeserver lane cannot be cancelled, so a Retry waits for the
+read already out instead of queueing a second. An answer that arrives after the deadline, or after the session ended, is
+dropped (a generation counter, bumped by every wait, by the deadline and when the session ends: a sign-out, or a restore
+that finds no session or a rejected one) and writes no mark; the next sign-in reads again. The web moves on by
+itself when a late answer arrives; here the next Retry reads the finished answer with no second request, unless that
+read failed, which Retry does again.
+
+Nexus learns of a new account from `PUT {nexus}/v0/ingest/{pubky}` (web `NexusBootstrapService.ingest`, best-effort: a
+Nexus that is down holds up nothing). It is sent when the profile is created, and again whenever a session starts and
+Nexus has no details for the account (the web's bootstrap does the same), so a first ingest that failed is repaired. With
+the flag on, a signed-in account has a `profile.json`, so a 404 from Nexus means it has not indexed the account yet.
+
+### The three steps
+
+`OnboardingModel` runs the profile, tags of interest and follow steps as state, not routes, so Back and Continue keep each
+step as it was left; it creates one `LocalProfileModel` and one `FollowModel` and hands them to the shell at Finish.
+
+- **Profile** (web `/onboarding/profile`). `EditProfileModel` in `.create` mode: a random Adjective-Noun-Noun name (the
+  web's word lists, two different nouns), the WEBSITE and X (TWITTER) rows, no avatar, no Nexus read. The first Continue
+  uploads a picked avatar, then, holding the profile lock, PUTs the whole `profile.json` once with no read first (there
+  is nothing to merge into, and no status), records it in `LocalProfileModel`, and asks Nexus to index the account. A
+  failure says "Could not refresh profile" (the web's create message; a lost session and a 403 keep their copy) and the
+  button "Try again!". After the create the form is the revisit: an edit of what was sent, still saying "Continue". It is
+  seeded again from every save it sends, as the web mounts the revisit from the saved user each time, so a Continue with
+  nothing changed since the last save sends nothing and moves on, a change is saved merged into the file as under
+  "Profile editing" with a "Profile updated" notice, and going back to an earlier value is a change.
+- **Tags of interest** (`/onboarding/tags`, `InterestsModel`). The popular interests are the month's 21 hot tags
+  (`v0/tags/hot?limit=21&timeframe=this_month`) without the labels Nexus reserves for the starter pack (`hatespeech`,
+  `harassement`, `terrorism`, `violence`, `illegal_activities`, `il_adult_nu_sex_act`); the field takes the viewer's own,
+  cleaned as it is typed like the web's tag input (lower case, no spaces, commas or colons, at most 20 characters), and
+  Return drops a reserved label and empties the field. At most five, canonical (trimmed, lower-cased), valid by specs'
+  rules (the label `SocialWriteService.sanitizedLabel` returns for it), without repeats, in the order picked: the order
+  is part of the request below. Nothing is written. A failed fetch of the popular interests is made again when the step
+  is shown again.
+- **Follow your best matches** (`/onboarding/follow`, `SuggestionsModel`). With interests,
+  `v0/stream/users/ids?source=starter_pack&tags=a,b&viewer_id=…&limit=10` (Nexus leaves out the viewer and everyone they
+  follow), then one `users/by_ids` with the viewer, in the ids' order; with none, the most active users this month
+  (`v0/stream/users?source=influencers&timeframe=this_month`). A card shows the person's counts and up to two of their
+  tags that are among the interests. The list is filtered once, when it loads, so a person followed during the visit
+  stays. Follows, "Follow all" included, go one at a time through `FollowModel`, so the optimistic state, its rollback
+  and the cache invalidation are the app's; "Follow all" ends with one summary notice instead of a banner per follow.
+  Back and Finish wait while the list loads, "Follow all" runs, any follow is in flight and Finish is under way.
+
+Finish hands a `SessionCarryOver` (the local profile, the follow model, the landing feed, the welcome) to `RootView`,
+which keeps it across the change of state and gives it to `MainView`; `AppSessionModel.finishOnboarding` records the
+mark and signs the account in. Home opens on All unless a follow was made here (an empty My network is a dead end; the
+web counts its own follow writes too), and the shell shows the welcome (web `DialogWelcome`) once, over Home, from the
+profile that was just saved: Nexus does not know the account for a few seconds, and `LocalProfileModel` stands in.
+
+### Where it differs from the web
+
+- No sign-up link, no Scan step, no in-app Fair Access, Join chooser, Passport, browser keys or recovery backup; the join
+  screen drops "Create keys in browser" and ends with the Scan page's footer. No `/invite/<code>` links: the app does not
+  claim pubky.app's universal links, so they open the web, and Ring takes the code directly.
+- The check waits on the restoring screen, not the web's "Signing in." list, reads once, and leaves a late answer to
+  Retry (above).
+- The steps run in the session that created the profile. A relaunch after the profile exists goes Home; the web can reach
+  the tags and follow steps by URL until Finish.
+- No five-second wait after the create (the web waits for its Nexus bootstrap); the ingest is sent, and sent again.
+- No step titles or progress bar (the app skips the web's first two steps, so "2 of 4" would be wrong), text-only
+  navigation buttons, and no API suggestions or emoji button in the interest field.
+- The web creates an "Interests" custom feed from the tags at Finish; the app does not yet (creating feeds is not built).
+- No moderation auto-follow, which the app does not have.
 
 ## Nexus read side
 
@@ -369,7 +472,8 @@ stays on the device. The next sign-in reads the toggles and mutes from the homes
 
 Edit profile (web `/settings/edit`, `useProfileForm` in edit mode) opens from the own profile's Edit profile pill and
 Add Link, and from Settings ▸ Account. Each push gets its own `EditProfileModel`; `ProfileFormRules` holds the web's
-rules (lengths in code points, the X handle rewrite, the URL scheme check, the Add link dialog).
+rules (lengths in code points, the X handle rewrite, the URL scheme check, the Add link dialog). The refusal to recreate
+a deleted profile below is for edits: the onboarding's create mode writes the first file (see "Sign-up and onboarding").
 
 - **Seed.** The form is filled once, for display and to tell an edit from an untouched field: from a fresh cached user,
   else one fetch (falling back to a stale cached copy only when it fails), with the profile saved this session laid

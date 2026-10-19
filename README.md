@@ -67,7 +67,10 @@ buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags,
 menu on them stay separate controls.
 
 **Not yet**: editing posts, deleting collections and the files of a deleted post, video, audio and file uploads,
-articles, drafts that survive an app kill, bookmarks, creating feeds and collections, push notifications.
+articles, drafts that survive an app kill, bookmarks, creating feeds and collections, push notifications. Sign-up and
+onboarding is built but on in Debug builds only (`FeatureFlags.onboarding`): the sign-in screen's "New here?" and its
+Pubky Ring install screen, the check for a `profile.json` after sign-in, and, for a pubky with none, the profile, tags
+of interest and follow steps, then Home with the welcome. The account itself is made in Pubky Ring.
 
 ## Requirements
 
@@ -135,7 +138,8 @@ profile save, a status, or the last DELETE of an account deletion). `-uiDeletion
 journeys need to the feed: two of the account's own, a tombstone with a reply under it, and a repost of that tombstone.
 `-uiAttachSampleImage` opens every composer with one photo attached (a JPEG drawn at launch), and `-uiAvatarSampleImage`
 makes Edit profile's avatar pick take that picture cropped to its centre, since UI tests can drive neither the photo
-picker nor the crop screen.
+picker nor the crop screen. `-uiNewAccount` with `authenticated` or `restored` makes the account one that Pubky Ring
+has just signed up: no `profile.json` on the homeserver and unknown to Nexus, so signing in starts the onboarding.
 
 To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
 `-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
@@ -166,6 +170,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Compose/                  Composer sheet and model, mentions, post write flow, overlay of just-published posts
   Settings/                 LocalPreferences (web SettingsState shape), homeserver sync of settings.json and mutes
   Profile/                  Edit profile (form, rules, avatar crop, the profile saved this session), ProfileService
+  Onboarding/               A new account's onboarding: profile, tags of interest and follow steps, the welcome
   Model/                    Observable models: session state machine, feeds, profile tabs, hot, search,
                             notifications, follows, tags, custom feeds, deleted posts
   DesignSystem/             Figma tokens: fonts, spacing, button styles, tag colours (web hash)
