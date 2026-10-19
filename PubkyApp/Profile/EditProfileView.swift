@@ -466,7 +466,7 @@ private struct FormSectionTitle: View {
 
 /// Web `Label` over a dashed `InputField` (red when it has an error), and the error under it. The label is drawn
 /// only: each field says it to VoiceOver itself. 48pt as the web's form inputs; the dialog's are 56.
-private struct FormField<Field: View>: View {
+struct FormField<Field: View>: View {
     let label: String
     let error: String?
     var height: CGFloat = 48
@@ -497,7 +497,7 @@ private struct FormField<Field: View>: View {
 }
 
 /// An inline error, in red under what it is about.
-private struct FormError: View {
+struct FormError: View {
     let text: String
 
     var body: some View {

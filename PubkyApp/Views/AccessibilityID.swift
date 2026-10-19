@@ -169,6 +169,22 @@ enum AccessibilityID {
     static let saveClose = "save.close"
     static let saveBookmarksRow = "save.bookmarks"
 
+    // Saved feeds: the tab bar's entry points and the Create Feed / Edit Feed sheet.
+    static let homeFeedCreate = "home.feed.create"
+    static let homeFeedEdit = "home.feed.edit"
+    static let feedSheet = "feed.sheet"
+    static let feedClose = "feed.close"
+    static let feedName = "feed.name"
+    static let feedReach = "feed.reach"
+    static let feedSort = "feed.sort"
+    static let feedLayout = "feed.layout"
+    static let feedContent = "feed.content"
+    static let feedTagField = "feed.tagField"
+    static func feedTag(_ label: String) -> String { "feed.tag.\(label)" }
+    static let feedError = "feed.error"
+    static let feedSave = "feed.save"
+    static let feedDelete = "feed.delete"
+
     // A collection's page.
     static let collectionFollow = "collection.follow"
 
