@@ -18,6 +18,10 @@ enum DebugFixture: String, CaseIterable {
     /// `-uiFailSupportRequests <n>`: the first n reports or feedback the fake web app receives are refused (a 500 with
     /// the route's message), then they are accepted.
     static let failSupportRequestsArgument = "-uiFailSupportRequests"
+    /// `-uiFailWritesTo <fragment> <n>`: the first n writes to URLs containing the fragment (`/bookmarks/`, `/feeds/`) fail
+    /// (a 503), then writes succeed, so a journey can refuse a bookmark or a saved feed and try again. One at a time
+    /// with `-uiFailPostWrites`, which sets the same transient failure for posts.
+    static let failWritesToArgument = "-uiFailWritesTo"
     /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own, a tombstone and a repost of it (see
     /// `NexusFixtures.deletionPosts`).
     static let deletionFixturesArgument = "-uiDeletionFixtures"
@@ -257,6 +261,9 @@ enum DebugFixture: String, CaseIterable {
         }
         if let index = arguments.firstIndex(of: Self.failProfileWritesArgument), arguments.indices.contains(index + 1), let count = Int(arguments[index + 1]) {
             sdk.failNextWrites(count, forURLsContaining: "/profile.json")
+        }
+        if let index = arguments.firstIndex(of: Self.failWritesToArgument), arguments.indices.contains(index + 2), let count = Int(arguments[index + 2]) {
+            sdk.failNextWrites(count, forURLsContaining: arguments[index + 1])
         }
         let drafts = UserDefaultsComposerDraftStore(suiteName: Self.draftsSuiteName)
         if !arguments.contains(Self.keepDraftsArgument) {

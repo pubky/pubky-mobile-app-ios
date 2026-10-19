@@ -209,7 +209,12 @@ struct PostCardView: View {
             PostActionPill(icon: .iconRepeat, count: reposts, accessibilityLabel: "\(reposts) reposts", hint: "Repost this post", identifier: AccessibilityID.repostPill) {
                 compose(.repost(of: target))
             }
-            PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
+            // Acts on the card's own post, not `target`: the web saves `postId`, not the displayed original.
+            if FeatureFlags.bookmarks {
+                PostSavePill(post: post)
+            } else {
+                PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")
+            }
         }
         // The menu stays on the card's own post: deleting a repost is how iOS undoes one (the web has Undo).
         PostMenuButton(post: post, endpoints: endpoints)

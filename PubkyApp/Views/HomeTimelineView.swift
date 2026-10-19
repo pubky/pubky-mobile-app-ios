@@ -209,18 +209,27 @@ struct PostListView: View {
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
+    @Environment(BookmarkModel.self) private var bookmarks: BookmarkModel?
+
+    /// The viewer's bookmark choices, for a list of their bookmarks only (`FeatureFlags.bookmarks`).
+    private var bookmarkOverlay: BookmarkModel? {
+        FeatureFlags.bookmarks && model.filter.bookmarks ? bookmarks : nil
+    }
 
     /// Posts by muted authors are hidden on this device (web `muted`), and so are the viewer's own posts they
-    /// just deleted that Nexus may still return.
+    /// just deleted that Nexus may still return, and in a bookmarks list the ones they just unbookmarked.
     private var visiblePosts: [TimelinePost] {
         var posts = model.posts
         if let muted = preferences?.mutedSet, !muted.isEmpty { posts = posts.filter { !muted.contains($0.details.author) } }
+        if let bookmarkOverlay { posts = bookmarkOverlay.visible(posts, in: model.filter) }
         return deletedPosts?.visible(posts) ?? posts
     }
 
-    /// What the viewer published this session that this list would show but Nexus has not returned yet.
+    /// What the viewer published this session that this list would show but Nexus has not returned yet, or, in a
+    /// bookmarks list, what they just bookmarked.
     private var localPostsOnTop: [TimelinePost] {
-        localPosts?.rootPosts(for: model.filter, excluding: model.posts) ?? []
+        if let bookmarkOverlay { return bookmarkOverlay.addedOnTop(for: model.filter, excluding: model.posts) }
+        return localPosts?.rootPosts(for: model.filter, excluding: model.posts) ?? []
     }
 
     var body: some View {
@@ -251,7 +260,7 @@ struct PostListView: View {
     }
 
     private func isHidden(_ post: TimelinePost) -> Bool {
-        isMuted(post) || deletedPosts?.hides(post) == true
+        isMuted(post) || deletedPosts?.hides(post) == true || bookmarkOverlay?.hides(post, in: model.filter) == true
     }
 
     @ViewBuilder

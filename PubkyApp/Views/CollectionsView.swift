@@ -58,13 +58,14 @@ struct CollectionsView: View {
     let endpoints: NexusEndpoints
     let openBookmarks: () -> Void
 
+    @Environment(BookmarkModel.self) private var bookmarks: BookmarkModel?
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.s6) {
                 VStack(alignment: .leading, spacing: Spacing.s3) {
                     SectionTitle(text: "My Collections")
-                    BookmarksCard(count: model.bookmarkCount, open: openBookmarks)
+                    BookmarksCard(count: bookmarkCount, open: openBookmarks)
                     section(model.mine, empty: "Collections you create will show up here.")
                     newCollectionCTA
                 }
@@ -90,6 +91,19 @@ struct CollectionsView: View {
         .accessibilityIdentifier(AccessibilityID.collectionsScreen)
     }
 
+    /// The Bookmarks card's count, with the viewer's recent bookmarks counted at once (`FeatureFlags.bookmarks`).
+    private var bookmarkCount: Int? {
+        guard FeatureFlags.bookmarks, let bookmarks else { return model.bookmarkCount }
+        return model.bookmarkCount.map { bookmarks.displayedBookmarkCount(reported: $0) }
+    }
+
+    /// What a section lists: the section's posts, and in the Followed section the collections the viewer just followed
+    /// first and the ones they just unfollowed gone (`FeatureFlags.bookmarks`).
+    private func shown(_ feed: HomeTimelineModel) -> [TimelinePost] {
+        guard FeatureFlags.bookmarks, feed.filter.bookmarks, let bookmarks else { return feed.posts }
+        return bookmarks.addedOnTop(for: feed.filter, excluding: feed.posts) + bookmarks.visible(feed.posts, in: feed.filter)
+    }
+
     @ViewBuilder
     private func section(_ feed: HomeTimelineModel, empty: String) -> some View {
         switch feed.phase {
@@ -100,13 +114,14 @@ struct CollectionsView: View {
                 .font(PubkyFont.caption)
                 .foregroundStyle(Color.baseMutedForeground)
         case .loaded:
-            if feed.posts.isEmpty {
+            let posts = shown(feed)
+            if posts.isEmpty {
                 Text(empty)
                     .font(PubkyFont.body)
                     .foregroundStyle(Color.baseMutedForeground)
             } else {
                 LazyVStack(spacing: Spacing.s3) {
-                    ForEach(feed.posts) { post in
+                    ForEach(posts) { post in
                         PostCardView(post: post, endpoints: endpoints)
                     }
                 }

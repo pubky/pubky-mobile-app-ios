@@ -43,7 +43,7 @@ final class CardSemanticsUITests: XCTestCase {
     func testEveryControlOnTheCardIsSeparatelyReachable() {
         let app = launch()
         let card = firstCard(app)
-        for label in ["Open profile of Fixture Author", "Tag pubky, 3", "Tag bitcoin, 21", "Add tag", "2 replies", "0 reposts", "More"] {
+        for label in ["Open profile of Fixture Author", "Tag pubky, 3", "Tag bitcoin, 21", "Add tag", "2 replies", "0 reposts", "Save post", "More"] {
             XCTAssertTrue(card.buttons[label].exists, "\(label) is its own control")
         }
         XCTAssertTrue(card.buttons["2 tags"].exists)

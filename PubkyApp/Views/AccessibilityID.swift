@@ -163,6 +163,12 @@ enum AccessibilityID {
     static let editProfileSave = "editProfile.save"
     static let editProfileCancel = "editProfile.cancel"
 
+    // Saving posts (the pill and its sheet).
+    static let savePill = "post.save"
+    static let saveSheet = "save.sheet"
+    static let saveClose = "save.close"
+    static let saveBookmarksRow = "save.bookmarks"
+
     // Post menu and deleting.
     static let postMenu = "post.menu"
     static let postTombstone = "post.tombstone"
