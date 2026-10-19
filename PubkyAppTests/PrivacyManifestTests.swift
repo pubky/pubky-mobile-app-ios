@@ -43,6 +43,7 @@ struct PrivacyManifestTests {
             "NSPrivacyCollectedDataTypePhotosorVideos",
             "NSPrivacyCollectedDataTypeSearchHistory",
             "NSPrivacyCollectedDataTypeBrowsingHistory",
+            "NSPrivacyCollectedDataTypeCustomerSupport",
         ])
         for entry in collected {
             #expect(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool == false)
@@ -62,5 +63,12 @@ struct PrivacyManifestTests {
         let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
         let name = try #require(collected.first { $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypeName" })
         #expect(name["NSPrivacyCollectedDataTypeLinked"] as? Bool == true)
+    }
+
+    @Test func supportRequestsAreLinkedToTheUser() throws {
+        // A report or feedback carries the user's key and name, and the support desk files it under them.
+        let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        let support = try #require(collected.first { $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypeCustomerSupport" })
+        #expect(support["NSPrivacyCollectedDataTypeLinked"] as? Bool == true)
     }
 }
