@@ -15,6 +15,9 @@ enum DebugFixture: String, CaseIterable {
     /// last DELETE of an account deletion). The fake homeserver fails one kind of write at a time: not together with
     /// `-uiFailPostWrites`.
     static let failProfileWritesArgument = "-uiFailProfileWrites"
+    /// `-uiFailSupportRequests <n>`: the first n reports or feedback the fake web app receives are refused (a 500 with
+    /// the route's message), then they are accepted.
+    static let failSupportRequestsArgument = "-uiFailSupportRequests"
     /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own, a tombstone and a repost of it (see
     /// `NexusFixtures.deletionPosts`).
     static let deletionFixturesArgument = "-uiDeletionFixtures"
@@ -255,6 +258,10 @@ enum DebugFixture: String, CaseIterable {
         if !arguments.contains(Self.keepDraftsArgument) {
             for viewer in Set([SDKFixtures.pubky, liveViewer ?? SDKFixtures.pubky]) { drafts.remove(pubky: viewer) }
         }
+        // Always the fake web app, also with `-uiLiveViewer`: a simulator run must never file a real report.
+        let supportFailures = arguments.firstIndex(of: Self.failSupportRequestsArgument).flatMap { index in
+            arguments.indices.contains(index + 1) ? Int(arguments[index + 1]) : nil
+        } ?? 0
         return AppDependencies(
             model: model,
             nexus: nexus,
@@ -265,6 +272,7 @@ enum DebugFixture: String, CaseIterable {
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) },
             backgroundActivity: NoopBackgroundActivity(),
             blobTransport: blobTransport,
+            support: SupportService(http: FakeHTTPClient(SupportFixtures.responder(failingFirst: supportFailures)), webURL: AppConfiguration.production.webURL),
             drafts: drafts
         )
     }
