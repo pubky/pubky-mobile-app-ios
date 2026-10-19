@@ -40,6 +40,37 @@ enum ProfileFormRules {
     /// The rows a profile with no saved links starts with (web `DEFAULT_LINKS`).
     static let defaultLinks = [Link(label: "WEBSITE", url: ""), Link(label: "X (TWITTER)", url: "")]
 
+    // MARK: Random name
+
+    /// Web `USERNAME_ADJECTIVES` (`utils.ts`), verbatim, in order.
+    static let usernameAdjectives: [String] = [
+        "Blue", "Red", "Green", "Golden", "Silver", "Purple", "Orange", "Pink", "Cosmic", "Bright",
+        "Swift", "Noble", "Brave", "Calm", "Bold", "Wild", "Wise", "Lucky", "Happy", "Sunny",
+        "Misty", "Rusty", "Dusty", "Frosty", "Mighty", "Gentle", "Clever", "Silent", "Ancient", "Mystic",
+    ]
+    /// Web `USERNAME_NOUNS` (`utils.ts`), verbatim, in order.
+    static let usernameNouns: [String] = [
+        "Rabbit", "Fox", "Wolf", "Bear", "Eagle", "Hawk", "Owl", "Tiger", "Lion", "Panda",
+        "Koala", "Dolphin", "Falcon", "Phoenix", "Dragon", "Raven", "Sparrow", "Otter", "Badger", "Lynx",
+        "Hat", "Star", "Moon", "Sun", "Cloud", "Storm", "Wave", "Stone", "Crystal", "Flame",
+        "Frost", "Wind", "Thunder", "Shadow", "Light", "Blade", "Shield", "Crown", "Tower", "Garden",
+    ]
+
+    /// Web `generateRandomUsername`: "Adjective-Noun-Noun", the two nouns different. The second noun is drawn from the
+    /// other nouns directly rather than redrawn until it differs, so the draw ends whatever the generator returns.
+    static func randomUsername<G: RandomNumberGenerator>(using generator: inout G) -> String {
+        let adjective = usernameAdjectives[Int.random(in: 0..<usernameAdjectives.count, using: &generator)]
+        let first = Int.random(in: 0..<usernameNouns.count, using: &generator)
+        var second = Int.random(in: 0..<(usernameNouns.count - 1), using: &generator)
+        if second >= first { second += 1 }
+        return "\(adjective)-\(usernameNouns[first])-\(usernameNouns[second])"
+    }
+
+    static func randomUsername() -> String {
+        var generator = SystemRandomNumberGenerator()
+        return randomUsername(using: &generator)
+    }
+
     // MARK: Fields
 
     /// Web `nameSchema`: trimmed, 3–50 code points, not `[DELETED]`.

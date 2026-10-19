@@ -10,9 +10,13 @@ enum ProfileSaveOutcome: Equatable, Sendable {
     case failed(message: String)
 }
 
-/// The Edit profile form's state (web `useProfileForm`, edit mode): the viewer's name, bio, links and avatar, seeded
-/// once from what Nexus has for them, with the web's inline validation. No views in here, so the form can be tested
-/// by calling methods.
+/// The Edit profile form's state (web `useProfileForm`): the viewer's name, bio, links and avatar, seeded once from
+/// what Nexus has for them, with the web's inline validation. No views in here, so the form can be tested by calling
+/// methods.
+///
+/// In `.create` mode (the onboarding's profile step) there is no profile to read: the form starts with a random name
+/// and the default link rows, and a save writes the first `profile.json` without reading it. The form then becomes the
+/// onboarding's revisit: an edit of what was sent, whose submit button still says "Continue".
 ///
 /// The avatar: a pick is downsampled (the picked original deleted) and waits in `pendingCrop` for the crop screen;
 /// its Done cuts a square file, which becomes `.picked`. Leaving the screen deletes nothing: a picked file is a
@@ -30,10 +34,20 @@ final class EditProfileModel {
     /// The submit button's text (web `PROFILE_SUBMIT_TEXT`).
     enum SubmitText: String, Equatable, Sendable {
         case saveProfile = "Save Profile"
+        /// The onboarding's idle text (web `PROFILE_SUBMIT_TEXT.continue`).
+        case `continue` = "Continue"
         case saving = "Saving..."
         case uploadingAvatar = "Uploading avatar..."
         case savingProfile = "Saving profile..."
         case tryAgain = "Try again!"
+    }
+
+    /// Web `ProfileFormMode`.
+    enum Mode: Equatable, Sendable {
+        /// The viewer's profile, seeded from Nexus.
+        case edit
+        /// The first profile of a new account: nothing to read, the first save writes the file.
+        case create
     }
 
     /// The form's avatar.
@@ -80,7 +94,34 @@ final class EditProfileModel {
         case set(String?)
     }
 
+    /// What a save does.
+    private enum SaveKind: Sendable {
+        /// Merge `Changes` into the published file.
+        case update(Changes)
+        /// Write the whole file.
+        case create(Draft)
+    }
+
+    /// What the avatar adds to a save.
+    private struct AvatarWrite {
+        let image: ImageChange
+        let local: LocalProfileModel.Avatar
+        /// The sanitized copy that was uploaded, for the local display (and to delete if the save fails).
+        let uploadedFile: URL?
+
+        /// The `image` a new profile is written with: the uploaded file's URI, else none.
+        var imageURI: String? {
+            switch image {
+            case .keep: nil
+            case .set(let uri): uri
+            }
+        }
+    }
+
     let viewer: String
+
+    /// `.create` until the first save, then `.edit` (the onboarding's revisit).
+    private(set) var mode: Mode
 
     /// `.idle` until `load()` runs, `.loading` while it reads the cache or fetches, `.loaded` once seeded, `.failed` when
     /// the fetch failed with nothing cached.
@@ -111,8 +152,10 @@ final class EditProfileModel {
     /// Which pick is the latest: an older one that finishes late is dropped.
     @ObservationIgnored private var pickGeneration = 0
 
-    private(set) var submitText: SubmitText = .saveProfile
+    private(set) var submitText: SubmitText
     private(set) var isSaving = false
+    /// What the button says when idle: "Continue" in the onboarding, also on its revisit; else "Save Profile".
+    @ObservationIgnored private let idleSubmitText: SubmitText
 
     /// What the form was seeded with: a save sends only the fields that differ from it.
     @ObservationIgnored private(set) var seedDetails: NexusUserDetails?
@@ -127,6 +170,8 @@ final class EditProfileModel {
     @ObservationIgnored private let onFinish: @MainActor (ProfileSaveOutcome) -> Void
     /// The save under way.
     @ObservationIgnored private var saveTask: Task<Void, Never>?
+    /// The request asking Nexus to index the new account, started after the first save. Readable so a test can wait for it.
+    @ObservationIgnored private(set) var ingestTask: Task<Void, Never>?
     /// The seed, shared by every `load()` call.
     @ObservationIgnored private var seedTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundToken: BackgroundActivityToken?
@@ -139,6 +184,7 @@ final class EditProfileModel {
         backgroundActivity: any BackgroundActivity,
         localProfile: LocalProfileModel,
         scratch: MediaScratch = .app,
+        mode: Mode = .edit,
         onFinish: @escaping @MainActor (ProfileSaveOutcome) -> Void
     ) {
         self.viewer = viewer
@@ -149,6 +195,10 @@ final class EditProfileModel {
         self.localProfile = localProfile
         self.scratch = scratch
         self.onFinish = onFinish
+        let idle: SubmitText = mode == .create ? .continue : .saveProfile
+        self.mode = mode
+        idleSubmitText = idle
+        submitText = idle
     }
 
     // MARK: Derived state
@@ -174,6 +224,18 @@ final class EditProfileModel {
     /// "Add link" is offered below the limit (web: the dialog is not rendered at 5).
     var canAddLink: Bool { links.count < ProfileFormRules.maxLinks }
 
+    /// Web `isEditProfileDirty`: an edit whose name, bio or links differ from what the form was seeded with, or whose
+    /// avatar was picked or deleted. The onboarding's revisit tells a Continue that saves from one that only moves on
+    /// by it.
+    var isDirty: Bool {
+        guard mode == .edit, let seed = seedDetails else { return false }
+        if name != seed.name || bio != seed.bio || links != ProfileFormRules.formLinks(from: seed) { return true }
+        switch avatar {
+        case .picked, .deleted: return true
+        case .unchanged: return false
+        }
+    }
+
     /// There is a picture to show: "Delete" is offered, otherwise "Choose file".
     var hasAvatarPreview: Bool {
         switch avatar {
@@ -193,10 +255,25 @@ final class EditProfileModel {
     /// never seeds over edits; `retry()` loads again.
     func load() async {
         if case .idle = phase {
+            if mode == .create {
+                seedForCreate()
+                return
+            }
             phase = .loading
             seedTask = Task { await seedFromNexus() }
         }
         await seedTask?.value
+    }
+
+    /// A new account's form (web `useProfileForm`, create mode): a random name, no bio, the default link rows and no
+    /// avatar. Nothing is read: Nexus does not know the account, and there is no `profile.json` yet.
+    private func seedForCreate() {
+        name = ProfileFormRules.randomUsername()
+        bio = ""
+        links = ProfileFormRules.defaultLinks
+        avatar = .unchanged(nil)
+        seedDetails = nil
+        phase = .loaded
     }
 
     private func seedFromNexus() async {
@@ -333,72 +410,130 @@ final class EditProfileModel {
 
     // MARK: Submit
 
-    /// Save Profile (web `handleSubmit`): "Saving...", the full validation (inline errors and back to "Save Profile"
-    /// when it fails), then the save of what changed in a task the model keeps, which it returns. Nothing happens (nil)
-    /// when Save is disabled or a save is under way.
+    /// Save Profile (web `handleSubmit`): "Saving...", the full validation (inline errors and back to the idle text
+    /// when it fails), then the save in a task the model keeps, which it returns: of what changed in an edit, of the
+    /// whole profile in `.create`. Nothing happens (nil) when Save is disabled or a save is under way.
     @discardableResult
     func save() -> Task<Void, Never>? {
-        guard isSeeded, canSubmit, saveTask == nil, let seed = seedDetails else { return nil }
+        guard isSeeded, canSubmit, saveTask == nil else { return nil }
+        // An edit sends what changed against the seed: a form that never seeded has nothing to compare with.
+        let seed = seedDetails
+        if mode == .edit, seed == nil { return nil }
         isSaving = true
         submitText = .saving
         guard let draft = validatedDraft() else {
-            submitText = .saveProfile
+            submitText = idleSubmitText
             isSaving = false
             return nil
         }
-        let changes = Self.changes(draft, rows: links, seed: seed)
-        let task = Task { await run(changes) }
+        let kind: SaveKind
+        if mode == .edit, let seed {
+            kind = .update(Self.changes(draft, rows: links, seed: seed))
+        } else {
+            kind = .create(draft)
+        }
+        let task = Task { await run(kind) }
         saveTask = task
         return task
     }
 
     /// One save inside a background activity: if its time runs out, the save is cancelled, then the activity ends.
     /// Success records the written profile and reports `.saved`; the form stays busy, as the web's does until it has
-    /// navigated away. A failure shows "Try again!" and reports the web's message.
-    private func run(_ changes: Changes) async {
+    /// navigated away, unless the button says "Continue": the onboarding's form is then an edit of what was sent
+    /// (`reseed`), ready for its next visit. A failure shows "Try again!" and reports the web's message.
+    private func run(_ kind: SaveKind) async {
         backgroundToken = backgroundActivity.begin(name: "app.pubky.ios.profile-save") { [weak self] in
             self?.backgroundTimeExpired()
         }
-        let outcome = await write(changes)
+        let outcome: Result<String, ComposeFailure>
+        switch kind {
+        case .update(let changes): outcome = await write(changes)
+        case .create(let draft): outcome = await create(draft)
+        }
         endBackgroundActivity()
         saveTask = nil
         switch outcome {
-        case .success:
+        case .success(let json):
+            mode = .edit
+            if idleSubmitText == .continue { reseed(sent: json) }
             onFinish(.saved)
         case .failure(let failure):
             submitText = .tryAgain
             isSaving = false
-            onFinish(.failed(message: failure.profileMessage))
+            onFinish(.failed(message: mode == .create ? failure.profileCreateMessage : failure.profileMessage))
         }
     }
 
     /// The avatar's upload when there is a new one, then, holding the session's profile lock, one read and one PUT of
-    /// `profile.json` and the local entry of what was sent.
-    private func write(_ changes: Changes) async -> Result<Void, ComposeFailure> {
+    /// `profile.json` and the local entry of what was sent. Returns the JSON that was sent.
+    private func write(_ changes: Changes) async -> Result<String, ComposeFailure> {
         let pinned: SocialWriteService
         do {
             pinned = try await Self.pin(writes)
         } catch {
             return .failure(.write(error))
         }
+        let avatarWrite: AvatarWrite
+        switch await uploadAvatar(with: pinned) {
+        case .success(let uploaded): avatarWrite = uploaded
+        case .failure(let failure): return .failure(failure)
+        }
 
-        let image: ImageChange
-        let localAvatar: LocalProfileModel.Avatar
-        var uploadedFile: URL?
+        submitText = .savingProfile
+        let result = await localProfile.withWriteLock { () async -> Result<String, ComposeFailure> in
+            let sent = await putProfile(changes, image: avatarWrite.image, with: pinned)
+            if case .success(let json) = sent { await localProfile.record(json: json, avatar: avatarWrite.local) }
+            return sent
+        }
+        return settle(result, uploadedFile: avatarWrite.uploadedFile)
+    }
+
+    /// The first save of a new account (web `ProfileController.commitCreate`): the avatar's upload when there is one,
+    /// then, holding the session's profile lock, one PUT of the whole `profile.json` with no read first (there is
+    /// nothing to merge into) and the local entry of what was sent. Once written, Nexus is asked to index the account,
+    /// best-effort. Returns the JSON that was sent.
+    private func create(_ draft: Draft) async -> Result<String, ComposeFailure> {
+        let pinned: SocialWriteService
+        do {
+            pinned = try await Self.pin(writes)
+        } catch {
+            return .failure(.write(error))
+        }
+        let avatarWrite: AvatarWrite
+        switch await uploadAvatar(with: pinned) {
+        case .success(let uploaded): avatarWrite = uploaded
+        case .failure(let failure): return .failure(failure)
+        }
+
+        submitText = .savingProfile
+        let result = await localProfile.withWriteLock { () async -> Result<String, ComposeFailure> in
+            let sent = await putNewProfile(draft, image: avatarWrite.imageURI, with: pinned)
+            if case .success(let json) = sent { await localProfile.record(json: json, avatar: avatarWrite.local) }
+            return sent
+        }
+        if case .success = result {
+            ingestTask = Task { [nexus, viewer] in await nexus.ingest(viewer) }
+        }
+        return settle(result, uploadedFile: avatarWrite.uploadedFile)
+    }
+
+    /// The avatar's part of a save: what to write as `image`, and for the local display. A picked crop is uploaded
+    /// ("Uploading avatar...").
+    private func uploadAvatar(with pinned: SocialWriteService) async -> Result<AvatarWrite, ComposeFailure> {
         switch avatar {
         case .unchanged:
-            image = .keep
-            localAvatar = .unchanged
+            return .success(AvatarWrite(image: .keep, local: .unchanged, uploadedFile: nil))
         case .deleted:
-            image = .set(nil)
-            localAvatar = .deleted
+            return .success(AvatarWrite(image: .set(nil), local: .deleted, uploadedFile: nil))
         case .picked(let file):
             submitText = .uploadingAvatar
             do {
                 let uploaded = try await media.uploadImage(file, with: pinned)
-                image = .set(uploaded.fileURI)
-                localAvatar = .replaced(uploaded.image.fileURL)
-                uploadedFile = uploaded.image.fileURL
+                return .success(AvatarWrite(
+                    image: .set(uploaded.fileURI),
+                    local: .replaced(uploaded.image.fileURL),
+                    uploadedFile: uploaded.image.fileURL
+                ))
             } catch {
                 switch error {
                 case .failed(let failure), .postOutcomeUnknown(let failure, _, _): return .failure(failure)
@@ -406,27 +541,47 @@ final class EditProfileModel {
                 }
             }
         }
+    }
 
-        submitText = .savingProfile
-        let result = await localProfile.withWriteLock { () async -> Result<String, ComposeFailure> in
-            let sent = await putProfile(changes, image: image, with: pinned)
-            if case .success(let json) = sent { await localProfile.record(json: json, avatar: localAvatar) }
-            return sent
-        }
+    /// After the PUT. A success: the form shows the saved picture, the sanitized copy that local display owns
+    /// (`LocalProfileModel`), and the crop is no longer needed. A failure: the upload stays on the server, its local
+    /// copy is not needed (a retry uploads again).
+    private func settle(_ result: Result<String, ComposeFailure>, uploadedFile: URL?) -> Result<String, ComposeFailure> {
         switch result {
         case .success:
-            // The crop was uploaded and is no longer needed: the form now shows the saved picture, the sanitized copy
-            // that local display owns (`LocalProfileModel`).
             if case .picked(let crop) = avatar {
                 Self.deleteFile(crop)
                 avatar = .unchanged(uploadedFile)
             }
-            return .success(())
-        case .failure(let failure):
-            // The upload stays on the server; its local copy is not needed (a retry uploads again).
+        case .failure:
             if let uploadedFile { try? FileManager.default.removeItem(at: uploadedFile) }
-            return .failure(failure)
         }
+        return result
+    }
+
+    /// The form as an edit of `json`, the profile the save sent (web: the revisit mounts from the saved user every
+    /// time, `CreateProfileForm.tsx`), so `isDirty` and the next save compare with the last save. Without it, create A,
+    /// revisit and save B, revisit and type A would read as unchanged and leave B published.
+    private func reseed(sent json: String) {
+        isSaving = false
+        submitText = idleSubmitText
+        guard let published = try? JSONDecoder().decode(PublishedProfile.self, from: Data(json.utf8)) else { return }
+        let details = NexusUserDetails(
+            id: viewer,
+            name: published.name,
+            bio: published.bio ?? "",
+            image: published.image,
+            links: published.links,
+            status: nil,
+            indexedAt: 0
+        )
+        seedDetails = details
+        name = details.name
+        bio = details.bio
+        links = ProfileFormRules.formLinks(from: details)
+        linkErrors = [:]
+        // A deleted picture is the profile without one now; a picked one was settled by the save.
+        if case .deleted = avatar { avatar = .unchanged(nil) }
     }
 
     /// Reads `profile.json`, applies `changes` and `image` to it (web `UserNormalizer.merge`), and PUTs the result once
@@ -458,6 +613,31 @@ final class EditProfileModel {
                 image: writtenImage,
                 links: links,
                 status: published.status
+            )
+        } catch {
+            return .failure(.write(error))
+        }
+        guard !Task.isCancelled else { return .failure(.cancelled) }
+        do {
+            try await pinned.put(url: SocialWriteService.profileURI(viewer), json: object.json)
+        } catch {
+            return .failure(.write(error))
+        }
+        return .success(object.json)
+    }
+
+    /// PUTs the whole first `profile.json` once, built from the form alone (web `UserNormalizer.createUser` over
+    /// `commitCreate`): `bio` always, the links as an array, no status. Nothing is read, so a file already there is
+    /// replaced. Returns the JSON that was sent.
+    private func putNewProfile(_ draft: Draft, image: String?, with pinned: SocialWriteService) async -> Result<String, ComposeFailure> {
+        let object: SpecsObject
+        do {
+            object = try pinned.profileObject(
+                name: draft.name,
+                bio: draft.bio,
+                image: image,
+                links: draft.links.map { SpecsUserLink(title: $0.label, url: $0.url) },
+                status: nil
             )
         } catch {
             return .failure(.write(error))

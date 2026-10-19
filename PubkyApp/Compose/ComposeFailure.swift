@@ -54,7 +54,13 @@ enum ComposeFailure: Error, Equatable, Sendable {
     /// The Edit profile form's copy (web `useProfileForm`'s catch): a size limit keeps its copy, a lost session (none,
     /// or a 401) is "Session expired. Please sign in.", a 403 "Could not save profile", and anything else "Could not
     /// update profile", a 507 included (the form has no storage copy), as a specs refusal or a cancelled save.
-    var profileMessage: String {
+    var profileMessage: String { profileFormMessage(fallback: "Could not update profile") }
+
+    /// The same for the form that creates the first profile (the onboarding's): the web's catch says "Could not
+    /// refresh profile" there.
+    var profileCreateMessage: String { profileFormMessage(fallback: "Could not refresh profile") }
+
+    private func profileFormMessage(fallback: String) -> String {
         if case .media(.preparation(let error)) = self {
             switch error {
             case .tooLarge: return Self.rawSizeLimitMessage
@@ -65,7 +71,7 @@ enum ComposeFailure: Error, Equatable, Sendable {
         }
         if isSessionExpired { return Self.sessionExpiredMessage }
         if httpStatus == 403 { return "Could not save profile" }
-        return "Could not update profile"
+        return fallback
     }
 
     /// The HTTP status the homeserver answered, for the blob PUT or for an FFI write.

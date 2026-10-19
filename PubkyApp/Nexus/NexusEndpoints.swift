@@ -237,6 +237,14 @@ struct NexusEndpoints: Sendable {
         nexus("v0/bootstrap/\(pubky)")
     }
 
+    // MARK: Onboarding
+
+    /// `v0/ingest/{pubky}` (PUT), which asks Nexus to index a pubky it does not know (web `bootstrapApi.ingest`). The
+    /// pubky is one encoded path segment.
+    func ingest(_ pubky: String) -> URL {
+        nexus("v0/ingest", segment: pubky)
+    }
+
     // MARK: CDN
 
     /// `{cdn}/avatar/{pubky}?v={indexed_at}`.
