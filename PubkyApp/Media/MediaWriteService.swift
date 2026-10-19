@@ -236,7 +236,7 @@ struct MediaWriteService: Sendable {
     private func mint(_ image: PreparedImage, with writes: SocialWriteService, after earlier: [MintedFile]) throws(MediaPublishError) -> MintedFile {
         let data: Data
         do {
-            data = try Data(contentsOf: image.fileURL)
+            data = try BlobFile.contents(of: image.fileURL)
         } catch {
             throw .failed(.media(.preparation(.unreadable)))
         }

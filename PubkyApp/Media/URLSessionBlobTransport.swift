@@ -16,8 +16,8 @@ extension URLSessionConfiguration {
         configuration.httpAdditionalHeaders = ["User-Agent": UserAgent.value]
         // Idle timeout: bandwidth throttling slows a request down, it never stalls it for a minute.
         configuration.timeoutIntervalForRequest = 60
-        // Whole task: v1 images are at most 5 MiB.
-        configuration.timeoutIntervalForResource = 600
+        // Whole task: the largest file specs allows (100 MiB) over a slow uplink; the 60 s idle timeout catches a stall.
+        configuration.timeoutIntervalForResource = 3600
         // Fail fast; the user retries.
         configuration.waitsForConnectivity = false
         configuration.tlsMinimumSupportedProtocolVersion = .TLSv12
@@ -217,9 +217,10 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
 /// delegate, never through the async `upload(for:…)`/`data(for:)`, which buffer the whole response body and skip the
 /// delegate's data callbacks.
 ///
-/// The PUT body is read into memory and sent as a data task, not as an upload task from the file: an upload task is a
+/// The PUT body is the file, mapped, and sent as a data task, not as an upload task from the file: an upload task is a
 /// resumable upload (`Upload-Draft-Interop-Version`, `Upload-Complete`), which a server can hand to another URL with a
-/// `104` that URLSession follows with the cookie before any delegate can stop it. v1 images are at most 5 MiB.
+/// `104` that URLSession follows with the cookie before any delegate can stop it. The file is mapped from disk, so a
+/// 100 MiB body is never copied into memory.
 final class URLSessionBlobTransport: BlobTransport {
     private let session: URLSession
     private let builder: StorageRequestBuilder
@@ -279,7 +280,7 @@ final class URLSessionBlobTransport: BlobTransport {
         guard request.url?.host(percentEncoded: false)?.lowercased() == storage.endpoint.host else { throw .invalidRequest(.hostMismatch) }
         guard !Task.isCancelled else { throw .cancelled }
         do {
-            request.httpBody = try Data(contentsOf: upload.fileURL)
+            request.httpBody = try BlobFile.contents(of: upload.fileURL)
         } catch {
             throw .transport(.cannotOpenFile)
         }

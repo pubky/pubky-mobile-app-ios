@@ -76,6 +76,25 @@ struct URLSessionWireFormatTests {
         """)
     }
 
+    /// A file of many MiB is one mapped `httpBody`: it goes out whole with its length, never chunked or as a resumable
+    /// upload.
+    @Test func aLargeBodyGoesOutWholeAndUnchunked() async throws {
+        let listener = try RawHTTPListener { _ in created }
+        let port = try await listener.start()
+        defer { listener.stop() }
+        let block = Data((0..<4096).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        var bytes = Data()
+        for _ in 0..<(12 << 20) / block.count { bytes.append(block) }
+
+        #expect(try await put(port: port, route: .pathAddressed, bytes: bytes) == .success(.created))
+        let capture = try #require(listener.captures.first)
+        let headers = headerLines(of: capture.head)
+        func values(_ name: String) -> [String] { headers.filter { $0.name.lowercased() == name }.map(\.value) }
+        #expect(values("content-length") == ["\(bytes.count)"])
+        #expect(values("transfer-encoding").isEmpty, "never chunked")
+        #expect(fingerprint(capture.body) == fingerprint(bytes))
+    }
+
     /// An upload task would be a resumable upload: a `104 Upload Resumption Supported` with a `Location`, then a dropped
     /// connection, would make URLSession send a HEAD to that Location with the hand-set Cookie, before any delegate could
     /// stop it. The PUT is a data task, which URLSession never resumes elsewhere; the 1xx still ends it, reported as a
