@@ -169,6 +169,9 @@ enum AccessibilityID {
     static let saveClose = "save.close"
     static let saveBookmarksRow = "save.bookmarks"
 
+    // A collection's page.
+    static let collectionFollow = "collection.follow"
+
     // Post menu and deleting.
     static let postMenu = "post.menu"
     static let postTombstone = "post.tombstone"
