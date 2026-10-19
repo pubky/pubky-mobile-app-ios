@@ -14,8 +14,6 @@ final class ReportPostModel {
     /// `PostMenuActions.link`, the web's `postUrl`.
     let postURL: String
     let viewer: SupportViewer
-    /// The viewer's profile name: `viewer.knownName`, else what Nexus said when it was asked.
-    private(set) var viewerName: String?
     private(set) var step: Step = .issue
     var selectedIssue: ReportIssue?
     private(set) var reason = ""
@@ -26,15 +24,17 @@ final class ReportPostModel {
     private(set) var redirect: URL?
 
     @ObservationIgnored private let service: SupportService
-    /// The one Nexus read for a name, while it runs: a submit during the sheet's own lookup waits for it.
-    @ObservationIgnored private var nameLookup: Task<String?, Never>?
+    private let names: ViewerNameLookup
 
     init(postURL: String, viewer: SupportViewer, service: SupportService) {
         self.postURL = postURL
         self.viewer = viewer
         self.service = service
-        viewerName = viewer.knownName
+        names = ViewerNameLookup(viewer: viewer)
     }
+
+    /// The viewer's profile name: the one known, else what Nexus said when it was asked. Nil when there is none.
+    var viewerName: String? { names.name }
 
     var canContinue: Bool { selectedIssue != nil }
 
@@ -63,7 +63,7 @@ final class ReportPostModel {
 
     /// Asks Nexus for the name when none is known yet, so the sheet shows it and a submit does not have to.
     func loadViewerName() async {
-        _ = await resolveName()
+        _ = await names.resolve()
     }
 
     /// Web `submit`: nothing unless there is a reason and an issue and no send is under way; no name, no send.
@@ -73,7 +73,7 @@ final class ReportPostModel {
         errorMessage = nil
         isSubmitting = true
         defer { isSubmitting = false }
-        guard let name = await resolveName() else {
+        guard let name = await names.resolve() else {
             errorMessage = SupportRules.profileMissing
             return
         }
@@ -84,22 +84,5 @@ final class ReportPostModel {
         case .failed(let message):
             errorMessage = message
         }
-    }
-
-    /// The name to send: the one known, else one Nexus read (shared by callers that overlap). Nil when still blank.
-    private func resolveName() async -> String? {
-        if let name = Self.usable(viewerName) { return name }
-        let viewer = viewer
-        let lookup = nameLookup ?? Task<String?, Never> { await viewer.loadName() }
-        nameLookup = lookup
-        let found = await lookup.value
-        nameLookup = nil
-        if let name = Self.usable(found) { viewerName = name }
-        return Self.usable(viewerName)
-    }
-
-    private static func usable(_ name: String?) -> String? {
-        guard let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        return name
     }
 }

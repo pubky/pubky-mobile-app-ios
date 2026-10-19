@@ -70,4 +70,12 @@ enum FeatureFlags {
     #else
     static let reportPost = false
     #endif
+    /// Feedback (web `DialogFeedback`): Settings ▸ FAQ's Feedback section and a tappable Feedback card in the discovery
+    /// drawer. `false` hides the section and leaves the card the static picture it was. On in Debug only until it is
+    /// tried on a device.
+    #if DEBUG
+    static let sendFeedback = true
+    #else
+    static let sendFeedback = false
+    #endif
 }
