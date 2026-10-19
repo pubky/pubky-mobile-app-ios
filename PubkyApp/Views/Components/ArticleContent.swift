@@ -52,17 +52,13 @@ struct ArticleContent: Equatable, Sendable {
         return Int(digits)
     }
 
-    /// Attachment slots referenced by image destinations or reference-style definitions.
+    /// Attachment slots the images of `body` use (web `collectAttachmentRefIndexes`, "source of truth for the slot-0
+    /// cover rule"), read from the parsed body: an example in a code block or span is not an image, and an entity in a
+    /// destination is decoded. A definition no image uses does not count.
     static func attachmentReferences(in body: String) -> Set<Int> {
-        guard body.contains("attachment:") else { return [] }
-        var indexes = Set<Int>()
-        let range = NSRange(body.startIndex..., in: body)
-        for pattern in [inlineImagePattern, referenceDefinitionPattern] {
-            for match in pattern.matches(in: body, range: range) {
-                if let r = Range(match.range(at: 1), in: body), let index = Int(body[r]) { indexes.insert(index) }
-            }
-        }
-        return indexes
+        // The web's pre-check: `&` may be an entity spelling the scheme.
+        guard body.contains("attachment:") || body.contains("&") else { return [] }
+        return Set(imageDestinations(in: body).compactMap(attachmentSlot(of:)))
     }
 
     private static func firstParagraph(of body: String) -> String {
@@ -77,7 +73,5 @@ struct ArticleContent: Equatable, Sendable {
         return ""
     }
 
-    private static let inlineImagePattern = try! NSRegularExpression(pattern: "\\]\\(\\s*attachment:(0|[1-9][0-9]*)\\s*\\)", options: [])
-    private static let referenceDefinitionPattern = try! NSRegularExpression(pattern: "^\\s*\\[[^\\]]+\\]:\\s*attachment:(0|[1-9][0-9]*)\\b", options: [.anchorsMatchLines])
     private static let imagePattern = try! NSRegularExpression(pattern: "!\\[[^\\]]*\\]\\([^)]*\\)", options: [])
 }
