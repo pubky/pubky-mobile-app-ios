@@ -605,12 +605,12 @@ enum NexusFixtures {
         ]
     }
 
-    static func userJSON(id: String, name: String, image: String? = nil) -> [String: Any] {
+    static func userJSON(id: String, name: String, image: String? = nil, following: Bool = true) -> [String: Any] {
         [
             "details": ["name": name, "bio": "", "id": id, "links": [["title": "bitcoin.org", "url": "https://bitcoin.org"]], "status": "🌴 Vacationing", "image": (image as Any?) ?? NSNull(), "indexed_at": 1_757_000_000_000],
             "counts": ["tagged": 1, "tags": 0, "unique_tags": 1, "posts": 1, "replies": 0, "collections": 0, "following": 1, "followers": 1, "friends": 1, "bookmarks": 0],
             "tags": [["label": "seems-human", "taggers": [author], "taggers_count": 1, "relationship": false]],
-            "relationship": ["following": true, "followed_by": false],
+            "relationship": ["following": following, "followed_by": false],
         ]
     }
 
@@ -732,10 +732,24 @@ enum NexusFixtures {
 
     /// Responds to the Nexus routes the read side uses; anything else is a 404.
     /// `replyParent` (see `replyParent(named:)`) adds a post at the top of the feed; `deletionFixtures` adds the
-    /// deleting journeys' posts (`deletionPosts`, `deletionReplies`).
-    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil, deletionFixtures: Bool = false) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
+    /// deleting journeys' posts (`deletionPosts`, `deletionReplies`). `newAccount` is a viewer Nexus does not know yet
+    /// (`-uiNewAccount`): no profile details and no user view for them, nobody followed, and the two people the
+    /// onboarding suggests, each with a `bitcoin` tag.
+    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil, deletionFixtures: Bool = false, newAccount: Bool = false) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
         { request in
             guard let url = request.url else { return .http(status: 404, body: Data()) }
+            // Nexus users as the viewer sees them: a new account follows nobody.
+            func userJSON(id: String, name: String) -> [String: Any] {
+                Self.userJSON(id: id, name: name, following: !newAccount)
+            }
+            // The people the onboarding suggests (the starter pack and the most active users).
+            func suggestedUsers() -> [[String: Any]] {
+                [(author, "Fixture Author"), ("zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", "Metamick")].map { id, name in
+                    var object = userJSON(id: id, name: name)
+                    object["tags"] = [["label": "bitcoin", "taggers": [author], "taggers_count": 1, "relationship": false] as [String: Any]]
+                    return object
+                }
+            }
             let timelinePosts = (replyParent.flatMap { Self.replyParent(named: $0) }.map { [$0] } ?? []) + (deletionFixtures ? deletionPosts + Self.timelinePosts : Self.timelinePosts)
             let replyPosts = deletionFixtures ? Self.replyPosts + deletionReplies : Self.replyPosts
             let path = url.path
@@ -746,8 +760,12 @@ enum NexusFixtures {
             if path == "/api/og-metadata" {
                 return .http(status: 200, body: data(ogMetadata(for: param("url") ?? "")))
             }
+            // Asking Nexus to index a pubky it does not know; answered, with nothing to read.
+            if request.httpMethod == "PUT", path.contains("/v0/ingest/") {
+                return .http(status: 204, body: Data())
+            }
             if path.hasSuffix("/details") {
-                return .http(status: 200, body: profileDetails)
+                return newAccount ? .http(status: 404, body: Data()) : .http(status: 200, body: profileDetails)
             }
             if path.hasSuffix("/v0/bootstrap/\(SDKFixtures.pubky)") {
                 return .http(status: 404, body: Data())
@@ -776,10 +794,15 @@ enum NexusFixtures {
                 case "friends": return .http(status: 200, body: data([]))
                 default: break
                 }
+                if newAccount { return .http(status: 200, body: data(suggestedUsers())) }
                 return .http(status: 200, body: data([
                     userJSON(id: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", name: "Metamick"),
                     userJSON(id: author, name: "Fixture Author"),
                 ]))
+            }
+            // The starter pack: the people to follow for the interests picked.
+            if path.hasSuffix("/v0/stream/users/ids") {
+                return .http(status: 200, body: data([author, "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy"]))
             }
             if path.hasSuffix("/notifications") {
                 if param("end") != nil { return .http(status: 200, body: data([])) }
@@ -813,6 +836,9 @@ enum NexusFixtures {
                     ["label": "pubky", "taggers_id": [author], "tagged_count": 149, "taggers_count": 30],
                 ]))
             }
+            if newAccount, path.hasSuffix("/v0/user/\(SDKFixtures.pubky)") {
+                return .http(status: 404, body: Data())
+            }
             if path.contains("/v0/user/"), !path.hasSuffix("/details") {
                 let pubky = path.split(separator: "/").last.map(String.init) ?? ""
                 return .http(status: 200, body: data(userJSON(id: pubky, name: pubky == author ? "Fixture Author" : "Satoshi")))
@@ -827,6 +853,7 @@ enum NexusFixtures {
                 return .http(status: 200, body: data(posts))
             }
             if path.hasSuffix("/v0/stream/users/by_ids") {
+                if newAccount { return .http(status: 200, body: data(suggestedUsers())) }
                 return .http(status: 200, body: data([
                     userJSON(id: author, name: "Fixture Author"),
                     userJSON(id: SDKFixtures.pubky, name: "Satoshi"),

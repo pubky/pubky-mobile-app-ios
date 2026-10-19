@@ -37,6 +37,15 @@ enum RestoreOutcome: Equatable, Sendable {
     case unsupportedRecord(schema: Int?, strategy: String?)
 }
 
+/// Whether a pubky has published a `profile.json` (web `AuthApplication.userIsSignedUp`).
+enum ProfilePresence: Equatable, Sendable {
+    case exists
+    /// The homeserver answered 404: no profile yet, a new account.
+    case missing
+    /// Neither: it could not be read, or the answer was not understood.
+    case unknown
+}
+
 /// Orchestrates Ring sign-in against the pinned pubky-core-ffi cookie flow.
 ///
 /// Lazy await: `beginAttempt` starts the flow and returns the URL but does **not** call
@@ -201,6 +210,16 @@ final class PubkyAuthService {
 
         case .failure(.malformedResponse), .failure(.malformedPayload):
             return .failed(message: "The saved session couldn't be checked. Try again.")
+        }
+    }
+
+    /// A public read of `profile.json` on the homeserver lane. A 404 (`FFIHTTPStatus`) is `.missing`; any other failure,
+    /// a malformed response included, is `.unknown`. The body is not decoded: a file that is there is a profile.
+    func profilePresence(pubky: String) async -> ProfilePresence {
+        switch SDKResponseDecoder.payload(from: await sdk.getPublic(url: SocialWriteService.profileURI(pubky))) {
+        case .success: return .exists
+        case .failure(.sdk(let message)) where FFIHTTPStatus.parse(message) == 404: return .missing
+        case .failure: return .unknown
         }
     }
 

@@ -37,6 +37,10 @@ enum DebugFixture: String, CaseIterable {
     /// (UI tests cannot drive the system photo picker).
     static let sampleImageArgument = "-uiAttachSampleImage"
 
+    /// `-uiNewAccount` with `authenticated` or `restored`: the viewer has no `profile.json` and Nexus does not know them, as
+    /// for a pubky Ring just signed up, so signing in starts the onboarding. Without it the fixture viewer has one.
+    static let newAccountArgument = "-uiNewAccount"
+
     /// `-uiAvatarSampleImage` with a fixture: choosing an avatar in Edit profile skips the photo picker and the crop
     /// screen and takes `sampleImage()`, cropped to its centred square (UI tests can drive neither the system picker
     /// nor TOCrop's icon buttons).
@@ -125,8 +129,9 @@ enum DebugFixture: String, CaseIterable {
         let arguments = ProcessInfo.processInfo.arguments
         let replyParent = arguments.firstIndex(of: Self.replyParentArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let liveViewer = arguments.firstIndex(of: Self.liveViewerArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        let newAccount = arguments.contains(Self.newAccountArgument)
         let http: any HTTPClient = liveViewer == nil
-            ? FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument)))
+            ? FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), newAccount: newAccount))
             : URLSessionHTTPClient()
 
         switch self {
@@ -196,9 +201,19 @@ enum DebugFixture: String, CaseIterable {
             cache: cache
         )
         sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
-        // A profile save reads `profile.json` first and merges into it: the fixture viewer's, which then holds what the
-        // last save sent.
-        sdk.setPublicFile(SDKFixtures.profileJSON, at: SocialWriteService.profileURI(SDKFixtures.pubky))
+        // A profile save reads `profile.json` first and merges into it: the viewer's, which then holds what the last save
+        // sent. Every viewer has one (a live viewer too, or the check after sign-in would start the onboarding for them),
+        // except in a new account's journeys, where the first save writes it. A run that restores a session must not find
+        // the mark an earlier run left that it had one. A live viewer is a real account: it is marked as having a profile,
+        // so no check read waits behind `-uiLiveMutes`' held reads.
+        if newAccount {
+            UserDefaults.standard.removeObject(forKey: AccountDefaults.profileExistsKey(liveViewer ?? SDKFixtures.pubky))
+        } else {
+            for viewer in Set([SDKFixtures.pubky, liveViewer ?? SDKFixtures.pubky]) {
+                sdk.setPublicFile(SDKFixtures.profileJSON, at: SocialWriteService.profileURI(viewer))
+            }
+            if let liveViewer { UserDefaults.standard.set(true, forKey: AccountDefaults.profileExistsKey(liveViewer)) }
+        }
         sdk.storeWrites(toURLsContaining: "/profile.json")
         if let viewer = liveViewer, let index = arguments.firstIndex(of: Self.liveMutesArgument), arguments.indices.contains(index + 2), let delay = Double(arguments[index + 2]) {
             let directory = "pubky://\(viewer)/pub/pubky.app/mutes/"

@@ -17,6 +17,13 @@ extension NexusCache: AccountScopedStore {}
 @MainActor
 @Observable
 final class AppSessionModel {
+    /// Web `AuthController.bootstrapProfile`'s copy: the `profile.json` read failed, or did not answer in time (the web's
+    /// `bounded`). The session is kept in both; Retry runs the restore again.
+    static let profileCheckFailedMessage = "Could not determine the account profile. Try again."
+    static let profileCheckTimedOutMessage = "Your session is saved, but account data is still loading. Try again."
+    /// How long the restoring screen waits for the `profile.json` read (web `bounded`: 12 s).
+    static let profileCheckTimeout: Duration = .seconds(12)
+
     private(set) var state: AppSessionState = .launching
 
     private let auth: PubkyAuthService
@@ -30,8 +37,20 @@ final class AppSessionModel {
     private let accountDefaults: UserDefaults?
     /// The composer's photos and the local copies of what was published: emptied on sign-out. Nil in tests.
     private let mediaScratch: MediaScratch?
+    /// Whether a signed-in pubky is checked for a `profile.json` (`FeatureFlags.onboarding`): the check, the onboarding for
+    /// a pubky without one, and the re-sent Nexus ingest. Off, every signed-in pubky lands on Home.
+    private let checksProfile: Bool
 
     private var deadlineTask: Task<Void, Never>?
+    /// The `profile.json` read in flight, shared by every Retry until its answer is used: a Retry waits for it rather than
+    /// queueing a second read on the homeserver lane, where a queued job cannot be cancelled.
+    @ObservationIgnored private var profileCheck: (pubky: String, task: Task<ProfilePresence, Never>)?
+    /// The 12 s deadline of the wait on the restoring screen. Readable so a test can wait for it after moving the clock.
+    @ObservationIgnored private(set) var profileCheckDeadline: Task<Void, Never>?
+    /// Bumped by every wait, by its deadline and when the session ends: an answer for an older wait is dropped.
+    @ObservationIgnored private var profileCheckGeneration = 0
+    /// The request asking Nexus to index the account, started when it does not know it. Readable so a test can wait for it.
+    @ObservationIgnored private(set) var ingestTask: Task<Void, Never>?
     /// The profile load in flight. Readable so a test can wait for one that signing out cancelled (it cannot be
     /// stopped inside the network call) and only then check it changed nothing.
     @ObservationIgnored private(set) var profileTask: Task<Void, Never>?
@@ -49,7 +68,8 @@ final class AppSessionModel {
         clock: any DeadlineClock,
         accountData: (any AccountScopedStore)? = nil,
         accountDefaults: UserDefaults? = .standard,
-        mediaScratch: MediaScratch? = nil
+        mediaScratch: MediaScratch? = nil,
+        checksProfile: Bool = FeatureFlags.onboarding
     ) {
         self.auth = auth
         self.profile = profile
@@ -59,6 +79,7 @@ final class AppSessionModel {
         self.accountData = accountData
         self.accountDefaults = accountDefaults
         self.mediaScratch = mediaScratch
+        self.checksProfile = checksProfile
     }
 
     var policy: AuthPolicy { auth.policy }
@@ -84,11 +105,13 @@ final class AppSessionModel {
         switch await auth.restore() {
         case .noSession:
             // Nobody is signed in, so nothing recorded for an account may remain (e.g. a sign-out cut short).
+            endProfileCheck()
             await removeAccountData()
             state = .signedOut(notice: staleNotice)
         case .restored(let session):
             await becomeAuthenticated(pubky: session.pubky)
         case .invalidated:
+            endProfileCheck()
             await removeAccountData()
             state = .signedOut(notice: staleNotice)
         case .failed(let message):
@@ -235,6 +258,61 @@ final class AppSessionModel {
     private func becomeAuthenticated(pubky: String) async {
         // Before the screens exist: they read the cache the moment they appear.
         await accountData?.activate(pubky: pubky)
+        if checksProfile, accountDefaults?.bool(forKey: AccountDefaults.profileExistsKey(pubky)) != true {
+            // Nil: the deadline fired, or the session moved on (sign-out, a Retry), while the read ran.
+            guard let presence = await checkProfile(pubky: pubky) else { return }
+            switch presence {
+            case .exists:
+                accountDefaults?.set(true, forKey: AccountDefaults.profileExistsKey(pubky))
+            case .missing:
+                state = .onboarding(pubky: pubky)
+                return
+            case .unknown:
+                // The session is saved: Retry runs the restore, which checks again.
+                state = .restoreFailed(message: Self.profileCheckFailedMessage)
+                return
+            }
+        }
+        state = .authenticated(pubky: pubky, profile: .loading)
+        loadProfile(pubky: pubky)
+    }
+
+    /// Web "Verifying account": waits on the restoring screen for the shared `profile.json` read, at most
+    /// `profileCheckTimeout`; then `.restoreFailed(profileCheckTimedOutMessage)` (Retry, Sign Out), and the read goes on
+    /// for the next Retry. Nil when the answer is not for this wait any more.
+    private func checkProfile(pubky: String) async -> ProfilePresence? {
+        state = .restoring
+        profileCheckGeneration += 1
+        let generation = profileCheckGeneration
+        let task: Task<ProfilePresence, Never>
+        if let shared = profileCheck, shared.pubky == pubky {
+            task = shared.task
+        } else {
+            task = Task { [auth] in await auth.profilePresence(pubky: pubky) }
+            profileCheck = (pubky, task)
+        }
+        // The instant is fixed here, not inside the task: a task that starts late must not move the deadline.
+        let deadline = clock.now.advanced(by: Self.profileCheckTimeout)
+        profileCheckDeadline?.cancel()
+        profileCheckDeadline = Task { [weak self, clock] in
+            try? await clock.sleep(until: deadline)
+            guard !Task.isCancelled, let self, self.profileCheckGeneration == generation, case .restoring = self.state else { return }
+            self.profileCheckGeneration += 1
+            self.state = .restoreFailed(message: Self.profileCheckTimedOutMessage)
+        }
+        let presence = await task.value
+        // A read that failed is not kept for a later Retry, whoever was waiting for it: that Retry reads again.
+        if presence == .unknown, profileCheck?.task == task { profileCheck = nil }
+        guard profileCheckGeneration == generation, case .restoring = state else { return nil }
+        profileCheckDeadline?.cancel()
+        profileCheck = nil
+        return presence
+    }
+
+    /// The onboarding's Finish: the profile exists now. Only from `.onboarding` for the same pubky.
+    func finishOnboarding(pubky: String) {
+        guard case .onboarding(let current) = state, current == pubky else { return }
+        accountDefaults?.set(true, forKey: AccountDefaults.profileExistsKey(pubky))
         state = .authenticated(pubky: pubky, profile: .loading)
         loadProfile(pubky: pubky)
     }
@@ -253,7 +331,11 @@ final class AppSessionModel {
             guard case .authenticated(let current, _) = self.state, current == pubky else { return }
             switch outcome {
             case .found(let userProfile): self.state = .authenticated(pubky: pubky, profile: .loaded(userProfile))
-            case .notFound: self.state = .authenticated(pubky: pubky, profile: .notFound)
+            case .notFound:
+                self.state = .authenticated(pubky: pubky, profile: .notFound)
+                // Nexus does not know the account yet: ask it to index the profile, as the web does at every session
+                // start. With the check on, the account has a `profile.json`, so a failed first ingest is repaired here.
+                if self.checksProfile { self.ingestTask = Task { [profile] in await profile.ingest(pubky: pubky) } }
             case .failure: self.state = .authenticated(pubky: pubky, profile: .failed)
             }
         }
@@ -269,10 +351,19 @@ final class AppSessionModel {
         }
         profileTask?.cancel()
         profileTask = nil
+        endProfileCheck()
         state = .signedOut(notice: nil)
         // Local first: the screen is already signed out; drop the account's cached data, then revoke remotely.
         await removeAccountData()
         await auth.signOutStoredSession()
+    }
+
+    /// The session ended (a sign-out, or a restore with no session or a rejected one): a late answer for the profile check
+    /// then changes nothing and writes no mark, and the next sign-in reads `profile.json` again.
+    private func endProfileCheck() {
+        profileCheckGeneration += 1
+        profileCheck = nil
+        profileCheckDeadline?.cancel()
     }
 
     /// The defaults and the media files go first and at once (no suspension before them), then the cache.

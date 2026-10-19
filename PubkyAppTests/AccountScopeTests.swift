@@ -75,9 +75,9 @@ struct AccountDataLifecycleTests {
         let keys = { Set(defaults?.dictionaryRepresentation().keys.filter { $0.contains(viewer) || $0.contains(otherViewer) } ?? []) }
         #expect(keys().count == 6, "a search list, a last-seen mark and preferences for each of the two accounts")
 
-        let h = AppSessionModelTests.Harness(store: signedIn(), accountDefaults: defaults)
+        let h = AppSessionModelTests.Harness(store: signedIn(), accountDefaults: defaults, checksProfile: true)
         await h.model.start()
-        #expect(keys().count == 6, "signing in removes nothing")
+        #expect(keys().count == 7, "signing in removes nothing, and records that the account has a profile")
         await h.model.signOut()
 
         #expect(keys().isEmpty, "nothing recorded for any account stays on the device")

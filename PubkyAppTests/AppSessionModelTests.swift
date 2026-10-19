@@ -21,11 +21,15 @@ struct AppSessionModelTests {
             http: FakeHTTPClient = FakeHTTPClient(status: 200, body: FakeHTTPClient.userDetailsJSON()),
             accountData: (any AccountScopedStore)? = nil,
             accountDefaults: UserDefaults? = nil,
-            mediaScratch: MediaScratch? = nil
+            mediaScratch: MediaScratch? = nil,
+            checksProfile: Bool = FeatureFlags.onboarding,
+            profileJSON: String? = SDKFixtures.profileJSON
         ) {
             self.sdk = sdk
             self.store = store
             self.http = http
+            // The fixture pubky has published a profile, unless a test says otherwise: the check after sign-in finds it.
+            sdk.setPublicFile(profileJSON, at: SocialWriteService.profileURI(SDKFixtures.pubky))
             clock = ManualDeadlineClock()
             opener = FakeURLOpener()
             service = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
@@ -37,7 +41,8 @@ struct AppSessionModelTests {
                 clock: clock,
                 accountData: accountData,
                 accountDefaults: accountDefaults,
-                mediaScratch: mediaScratch
+                mediaScratch: mediaScratch,
+                checksProfile: checksProfile
             )
         }
 
@@ -388,6 +393,333 @@ struct AppSessionModelTests {
         gate.open()
         await inFlight?.value
         #expect(h.model.state == .signedOut(notice: nil))
+    }
+
+    // MARK: New accounts (the profile.json check)
+
+    private static let profileURI = SocialWriteService.profileURI(SDKFixtures.pubky)
+    private static let markKey = AccountDefaults.profileExistsKey(SDKFixtures.pubky)
+
+    private func storedSession() -> InMemorySessionStore {
+        InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
+    }
+
+    /// A suite of its own for the account marks. The test removes it when it is done: `defer { defaults.removePersistentDomain(forName: suite) }`.
+    private func makeDefaults() -> (defaults: UserDefaults, suite: String) {
+        let suite = "AppSessionModelTests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defaults.removePersistentDomain(forName: suite)
+        return (defaults, suite)
+    }
+
+    @Test func aSignInWithoutAProfileGoesToTheOnboarding() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        await h.launchSignedOut()
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await handling.value
+
+        #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
+        #expect(h.sdk.publicReadCalls == [Self.profileURI], "one public read of profile.json")
+        #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret), "the session is kept")
+        #expect(defaults.object(forKey: Self.markKey) == nil, "no profile, no mark")
+    }
+
+    @Test func aSignInWithAProfileGoesHomeAndRemembersIt() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(accountDefaults: defaults, checksProfile: true)
+        await h.launchSignedOut()
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await handling.value
+
+        if case .authenticated(let pubky, _) = h.model.state { #expect(pubky == SDKFixtures.pubky) } else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(defaults.bool(forKey: Self.markKey), "the web persists hasProfile")
+    }
+
+    @Test func aRestoreWithoutAProfileGoesToTheOnboarding() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        await h.model.start()
+        #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
+
+        // Until its Finish, every launch starts it again.
+        let again = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        await again.model.start()
+        #expect(again.model.state == .onboarding(pubky: SDKFixtures.pubky))
+    }
+
+    @Test func aProfileCheckThatFailsIsRestoreFailedWithTheWebsMessage() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        h.sdk.setReadFailure("Request failed: Request failed: Server responded with an error: 503 Service Unavailable - x")
+        await h.model.start()
+
+        #expect(h.model.state == .restoreFailed(message: "Could not determine the account profile. Try again."))
+        #expect(h.store.hasRecord, "the session is kept")
+        #expect(defaults.object(forKey: Self.markKey) == nil)
+    }
+
+    @Test func retryAfterAFailedCheckChecksAgain() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        h.sdk.setReadFailure("Request failed: error sending request")
+        await h.model.start()
+        #expect(h.model.state == .restoreFailed(message: AppSessionModel.profileCheckFailedMessage))
+
+        h.sdk.setReadFailure(nil)
+        await h.model.retryRestore()
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated after the retry, got \(h.model.state)") }
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.profileURI], "a failed read is not remembered: the retry reads again")
+        #expect(defaults.bool(forKey: Self.markKey))
+    }
+
+    @Test func aKnownProfileIsNotCheckedAgain() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Self.markKey)
+        // With no profile.json on the homeserver a check would start the onboarding: the mark is what keeps this launch home.
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        await h.model.start()
+
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.sdk.publicReadCalls.isEmpty, "no read of profile.json")
+    }
+
+    @Test func finishingTheOnboardingRemembersTheProfileAndAuthenticates() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        await h.model.start()
+        #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
+
+        h.model.finishOnboarding(pubky: SDKFixtures.pubky)
+        if case .authenticated(let pubky, _) = h.model.state { #expect(pubky == SDKFixtures.pubky) } else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(defaults.bool(forKey: Self.markKey))
+        #expect(await h.waitForProfile() != nil, "Home loads the profile Nexus has")
+    }
+
+    @Test func finishingTheOnboardingOfAnotherPubkyDoesNothing() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        await h.model.start()
+        h.model.finishOnboarding(pubky: "someone-else")
+        #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
+        #expect(defaults.object(forKey: AccountDefaults.profileExistsKey("someone-else")) == nil)
+        #expect(defaults.object(forKey: Self.markKey) == nil)
+
+        // And outside the onboarding it is not a way into the app.
+        let signedOut = Harness(accountDefaults: defaults, checksProfile: true)
+        await signedOut.launchSignedOut()
+        signedOut.model.finishOnboarding(pubky: SDKFixtures.pubky)
+        #expect(signedOut.model.state == .signedOut(notice: nil))
+    }
+
+    @Test func withTheFlagOffAMissingProfileStillLandsOnHome() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), http: FakeHTTPClient(status: 404, body: Data()), accountDefaults: defaults, checksProfile: false, profileJSON: nil)
+        await h.model.start()
+
+        #expect(await h.waitForProfile() == .notFound)
+        #expect(h.sdk.publicReadCalls.isEmpty, "no check")
+        #expect(defaults.object(forKey: Self.markKey) == nil)
+        await h.model.ingestTask?.value
+        #expect(!h.http.requests.contains { $0.httpMethod == "PUT" }, "and no ingest")
+    }
+
+    @Test func signOutForgetsTheKnownProfile() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        await h.model.start()
+        #expect(defaults.bool(forKey: Self.markKey))
+
+        await h.model.signOut()
+        #expect(defaults.object(forKey: Self.markKey) == nil, "nothing recorded for the account may stay")
+    }
+
+    // MARK: The profile check's deadline
+
+    /// A restore whose `profile.json` read is held, until the 12 s deadline has passed.
+    private func timedOut(_ h: Harness) async -> Task<Void, Never> {
+        h.sdk.holdReads()
+        let starting = Task { await h.model.start() }
+        await h.sdk.waitUntilReadsHeld(1)
+        #expect(h.model.state == .restoring, "\"Restoring your session…\" while the read runs")
+        h.clock.advance(by: .seconds(12))
+        await h.model.profileCheckDeadline?.value
+        return starting
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aHeldProfileCheckTimesOutWithTheWebsMessage() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        let starting = await timedOut(h)
+        #expect(h.model.state == .restoreFailed(message: "Your session is saved, but account data is still loading. Try again."))
+        #expect(h.store.hasRecord)
+
+        h.sdk.releaseReads()
+        await starting.value
+        #expect(h.model.state == .restoreFailed(message: AppSessionModel.profileCheckTimedOutMessage), "a late answer does not move on by itself")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func retryAfterATimeoutWaitsForTheSameRead() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        let starting = await timedOut(h)
+
+        let retrying = Task { await h.model.retryRestore() }
+        while case .restoreFailed = h.model.state { await Task.yield() }
+        h.sdk.releaseReads()
+        await starting.value
+        await retrying.value
+
+        #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
+        #expect(h.sdk.publicReadCalls == [Self.profileURI], "the Retry waited for the read already out instead of queueing another")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLateAnswerAfterTheTimeoutWaitsForRetry() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        let starting = await timedOut(h)
+        h.sdk.releaseReads()
+        await starting.value
+        #expect(h.model.state == .restoreFailed(message: AppSessionModel.profileCheckTimedOutMessage), "the answer is in, and not applied")
+        #expect(defaults.object(forKey: Self.markKey) == nil)
+
+        await h.model.retryRestore()
+        #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky), "Retry reads the finished answer")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI], "with no second read")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLateFailedAnswerAfterTheTimeoutIsReadAgainByRetry() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        let starting = await timedOut(h)
+        h.sdk.setReadFailure("Request failed: error sending request")
+        h.sdk.releaseReads()
+        await starting.value
+        #expect(h.model.state == .restoreFailed(message: AppSessionModel.profileCheckTimedOutMessage))
+
+        // The read that came back failed is not what Retry answers with: it reads again.
+        h.sdk.setReadFailure(nil)
+        await h.model.retryRestore()
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.profileURI])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSignInAfterSignOutReadsTheProfileAgain() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        let starting = await timedOut(h)
+        await h.model.signOut()
+        h.sdk.releaseReads()
+        await starting.value
+        #expect(h.model.state == .signedOut(notice: nil))
+
+        // The same pubky again: the read of the session that ended is not the answer for this one.
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await handling.value
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.profileURI], "a new session reads again")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSignInAfterARetryEndedTheSessionReadsTheProfileAgain() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        let starting = await timedOut(h)
+        h.sdk.releaseReads()
+        await starting.value
+        #expect(h.model.state == .restoreFailed(message: AppSessionModel.profileCheckTimedOutMessage), "the late answer, no profile, waits for Retry")
+
+        // The Retry finds the session rejected by the homeserver: signed out, as by Sign Out.
+        h.sdk.setRevalidateBehavior(.respond(SDKFixtures.errorResponse(RevalidationFailure.invalidatedMessage)))
+        await h.model.retryRestore()
+        #expect(h.model.state == .signedOut(notice: nil))
+
+        // The same pubky again, with a profile made on the web meanwhile: the answer for the session that ended is not this one's.
+        h.sdk.setPublicFile(SDKFixtures.profileJSON, at: Self.profileURI)
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await handling.value
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, not a new profile over the web's, got \(h.model.state)") }
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.profileURI], "a new session reads again")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aLateAnswerAfterSignOutChangesNothing() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        let starting = await timedOut(h)
+        await h.model.signOut()
+        #expect(h.model.state == .signedOut(notice: nil))
+
+        h.sdk.releaseReads()
+        await starting.value
+        #expect(h.model.state == .signedOut(notice: nil), "the answer is for a session that is gone")
+        #expect(defaults.object(forKey: Self.markKey) == nil, "and writes no mark")
+    }
+
+    // MARK: Asking Nexus to index the account
+
+    private func isIngest(_ request: URLRequest) -> Bool {
+        request.httpMethod == "PUT" && request.url?.path.hasSuffix("/v0/ingest/\(SDKFixtures.pubky)") == true
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aProfileNexusDoesNotKnowIsIngestedAgain() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Self.markKey)
+        // Nexus has no details for the account, as after a first ingest that failed.
+        let http = FakeHTTPClient { request in
+            request.httpMethod == "PUT" ? .http(status: 204, body: Data()) : .http(status: 404, body: Data())
+        }
+        http.hold(matching: { $0.httpMethod == "PUT" })
+        let h = Harness(store: storedSession(), http: http, accountDefaults: defaults, checksProfile: true)
+        await h.model.start()
+        #expect(await h.waitForProfile() == .notFound)
+
+        await http.waitUntilHeld(1)
+        #expect(http.requests.filter(isIngest).count == 1, "PUT /v0/ingest/<pubky>")
+        http.releaseHeld()
+    }
+
+    @Test func aProfileNexusKnowsIsNotIngested() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Self.markKey)
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        await h.model.start()
+        if case .loaded? = await h.waitForProfile() {} else { Issue.record("expected a loaded profile") }
+        await h.model.ingestTask?.value
+        #expect(!h.http.requests.contains(where: isIngest))
     }
 }
 

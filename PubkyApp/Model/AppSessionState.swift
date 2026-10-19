@@ -40,4 +40,7 @@ enum AppSessionState: Equatable, Sendable {
     /// A stored record this build cannot read. Offers Sign Out only.
     case unsupportedSession
     case authenticated(pubky: String, profile: ProfileState)
+    /// Signed in, but the homeserver has no `profile.json` for this pubky (web `NEEDS_PROFILE_CREATION`): the onboarding
+    /// runs, and starts again at every launch until the first profile is saved.
+    case onboarding(pubky: String)
 }
