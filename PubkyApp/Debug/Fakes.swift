@@ -867,6 +867,14 @@ final class FakeBlobTransport: BlobTransport {
         let host: String
     }
 
+    /// One `listPage` call.
+    struct ListCall: Equatable, Sendable {
+        let owner: String
+        let cursor: String?
+        let limit: Int
+        let route: StorageRoute
+    }
+
     private struct State {
         var features: Set<String> = [StorageFeature.pathAddressedStorage]
         /// When set, `/info` answers this instead of a 200 with `features`.
@@ -876,6 +884,11 @@ final class FakeBlobTransport: BlobTransport {
         var featureCalls: [HomeserverEndpoint] = []
         var presenceCalls: [(upload: BlobUpload, route: StorageRoute)] = []
         var putCalls: [PutCall] = []
+        /// The directory's files (`pubky://` URLs), served sorted, `limit` at a time after the cursor.
+        var listing: [String] = []
+        /// The next `listPage` calls fail with these, in order, ahead of the listing.
+        var listFailures: [BlobTransportError] = []
+        var listCalls: [ListCall] = []
         var holdPuts = false
         var heldPuts: [CheckedContinuation<Void, Never>] = []
         var heldPutWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
@@ -950,6 +963,19 @@ final class FakeBlobTransport: BlobTransport {
         return try result.get()
     }
 
+    /// A page of `listing` in a homeserver's order: the URLs after `cursor`, ascending, at most `limit`. An empty listing
+    /// is a missing directory, which the homeserver answers with a 404.
+    func listPage(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) async throws(BlobTransportError) -> [String] {
+        let result = state.withLock { state -> Result<[String], BlobTransportError> in
+            state.listCalls.append(ListCall(owner: owner, cursor: cursor, limit: limit, route: storage.route))
+            if !state.listFailures.isEmpty { return .failure(state.listFailures.removeFirst()) }
+            if state.listing.isEmpty { return .failure(.http(status: 404, contentType: "text/plain", bodyPrefix: "Directory Not Found")) }
+            let after = state.listing.sorted().filter { cursor == nil || $0 > cursor! }
+            return .success(Array(after.prefix(limit)))
+        }
+        return try result.get()
+    }
+
     // MARK: Test controls
 
     func setFeatures(_ features: Set<String>) { state.withLock { $0.features = features } }
@@ -967,6 +993,12 @@ final class FakeBlobTransport: BlobTransport {
     var featureCalls: [HomeserverEndpoint] { state.withLock { $0.featureCalls } }
     var presenceCalls: [(upload: BlobUpload, route: StorageRoute)] { state.withLock { $0.presenceCalls } }
     var putCalls: [PutCall] { state.withLock { $0.putCalls } }
+
+    /// The files `listPage` serves (UI fixtures and tests).
+    func setListing(_ listing: [String]) { state.withLock { $0.listing = listing } }
+    /// The next `listPage` calls fail with these, in order.
+    func scriptListingFailures(_ failures: [BlobTransportError]) { state.withLock { $0.listFailures = failures } }
+    var listCalls: [ListCall] { state.withLock { $0.listCalls } }
     var heldPutCount: Int { state.withLock { $0.heldPuts.count } }
 
     /// PUTs from now on wait until `release()`.
