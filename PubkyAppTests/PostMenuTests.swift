@@ -119,3 +119,82 @@ struct PostActionTargetTests {
         #expect(PostCardView.link(opening: orphan, actionTarget: orphan.actionTarget(viewer: viewer)) == .post(author: viewer, id: orphan.details.id), "no original to open: the repost opens")
     }
 }
+
+/// Who can edit what (web `usePostMenuActions`: Edit post for every own post, collections to their own editor).
+@MainActor
+struct PostMenuEditTests {
+    private func locked(_ post: TimelinePost) -> TimelinePost {
+        let d = post.details
+        let details = NexusPostDetails(id: d.id, content: d.content, indexedAt: d.indexedAt, author: d.author, kind: d.kind, uri: d.uri, attachments: d.attachments, lock: "pubky://\(other)/pub/locks/abc")
+        return TimelinePost(post: NexusPost(details: details, counts: post.post.counts, tags: post.post.tags, relationships: post.post.relationships, bookmark: post.post.bookmark), author: post.author, attachments: post.attachments, original: post.original)
+    }
+
+    @Test func onlyTheViewersOwnPostsOfAKnownKindCanBeEdited() {
+        let kinds = ["short", "link", "video", "image", "file", "long"]
+        for kind in kinds {
+            #expect(actions(fixturePost("0035Q4D3H1SF1", author: viewer, content: "Mine", kind: kind)).canEdit, "an own \(kind) post")
+        }
+        let reply = fixturePost("0035Q4D3H1SF2", author: viewer, content: "My reply", replied: postURI("0035Q4D3H1SF0"))
+        #expect(actions(reply).canEdit, "a reply")
+
+        #expect(!actions(fixturePost("0035Q4D3H1SF3", content: "Theirs")).canEdit, "somebody else's post")
+        #expect(!actions(fixturePost("0035Q4D3H1SF1", author: viewer, content: "Mine"), viewer: nil).canEdit, "no viewer, no edit")
+        #expect(!actions(fixturePost("0035Q4D3H1SF1", author: viewer, content: "Mine"), viewer: other).canEdit, "another viewer")
+    }
+
+    @Test func collectionsLockedPostsAndTombstonesCannotBeEdited() async {
+        let collection = fixturePost("0035Q0C0LLECT", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
+        #expect(!actions(collection).canEdit, "a collection has its own editor on the web")
+
+        let lockPost = locked(fixturePost("0035Q4D3H1SF1", author: viewer, content: "Locked"))
+        #expect(!actions(lockPost).canEdit, "an edit would drop its lock link")
+
+        let mine = fixturePost("0035Q4D3H1SF1", author: viewer, content: "[DELETED]")
+        #expect(!actions(mine, isDeleted: true).canEdit, "a deleted post")
+        #expect(!actions(mine, isDeleted: mine.isTombstone).canEdit, "a tombstone Nexus reports")
+
+        // A tombstone that an edit recorded earlier would otherwise cover: the overlay never replaces it.
+        let rig = EditedRig()
+        let live = fixturePost("0035Q4D3H1SF1", author: viewer, content: "Live", indexedAt: 1_000)
+        await rig.edits.record(rig.edit("0035Q4D3H1SF1", content: "Edited"), editing: live)
+        let deleted = fixturePost("0035Q4D3H1SF1", author: viewer, content: PostTombstone.content, indexedAt: 1_000)
+        let shown = rig.edits.shown(deleted)
+        #expect(shown.isTombstone, "the tombstone wins over the edit")
+        #expect(!actions(shown, isDeleted: shown.isTombstone).canEdit)
+    }
+
+    @Test func aRepostCanBeEditedOnlyWithItsOriginal() {
+        let original = fixturePost("0035Q2WK2N3QG", content: "The original")
+        var quote = fixturePost("0035Q4D3H1SF1", author: viewer, content: "My quote", reposted: postURI("0035Q2WK2N3QG"))
+        #expect(!actions(quote).canEdit, "the web would silently drop the embed")
+        quote.original = EmbeddedPost(original)
+        #expect(actions(quote).canEdit)
+
+        var plain = fixturePost("0035Q4D3H1SF2", author: viewer, content: "", reposted: postURI("0035Q2WK2N3QG"))
+        #expect(!actions(plain).canEdit)
+        plain.original = EmbeddedPost(original)
+        #expect(actions(plain).canEdit, "a plain repost becomes a quote by editing")
+    }
+
+    @Test func editingOffHidesEdit() {
+        let mine = fixturePost("0035Q4D3H1SF1", author: viewer, content: "Mine")
+        #expect(PostMenuActions(post: mine, viewer: viewer, editingEnabled: true, webURL: webURL).canEdit)
+        let off = PostMenuActions(post: mine, viewer: viewer, editingEnabled: false, webURL: webURL)
+        #expect(!off.canEdit)
+        #expect(off.canDelete, "deleting does not depend on the flag")
+    }
+}
+
+@MainActor
+private struct EditedRig {
+    let edits: EditedPostsModel
+
+    init() {
+        let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        edits = EditedPostsModel(viewer: viewer, repository: repository, now: { Date(timeIntervalSince1970: 2) })
+    }
+
+    func edit(_ id: String, content: String) -> PreparedPost {
+        PreparedPost(id: id, path: "/pub/pubky.app/posts/\(id)", url: "pubky://\(viewer)/pub/pubky.app/posts/\(id)", json: "{}", content: content, kind: .short, parentURI: nil, parentCompositeID: nil, tagLabels: [], authorPubky: viewer)
+    }
+}

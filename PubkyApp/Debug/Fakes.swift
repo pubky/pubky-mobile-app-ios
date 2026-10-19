@@ -710,6 +710,20 @@ enum NexusFixtures {
         [postJSON(id: "0035QDEL00004", content: "A reply under the deleted post", indexedAt: 1_789_598_500_000, replied: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)")]
     }
 
+    /// Posts for the editing journeys (`-uiEditFixtures`), the viewer's own and newest in the feed: a short post and an
+    /// article. The ids are valid timestamps (2026-09-18), as `pubky-app-specs` checks the id of an edit; the deletion ids
+    /// above contain an `L`, which Crockford base32 has no digit for.
+    static let editablePostID = "0035QEDT00002"
+    static let editableArticleID = "0035QEDT00004"
+
+    static var editPosts: [[String: Any]] {
+        let article = String(decoding: try! JSONSerialization.data(withJSONObject: ["title": "An article I will edit", "body": "The first paragraph."]), as: UTF8.self)
+        return [
+            postJSON(id: editablePostID, author: SDKFixtures.pubky, content: "A post I will edit", indexedAt: 1_789_700_000_000),
+            postJSON(id: editableArticleID, author: SDKFixtures.pubky, content: article, indexedAt: 1_789_699_000_000, kind: "long"),
+        ]
+    }
+
     /// Two saved feeds on the fixture user's homeserver.
     static var customFeedFiles: [String: String] {
         let dir = CustomFeedsRepository.directory(for: SDKFixtures.pubky)
@@ -732,10 +746,10 @@ enum NexusFixtures {
 
     /// Responds to the Nexus routes the read side uses; anything else is a 404.
     /// `replyParent` (see `replyParent(named:)`) adds a post at the top of the feed; `deletionFixtures` adds the
-    /// deleting journeys' posts (`deletionPosts`, `deletionReplies`). `newAccount` is a viewer Nexus does not know yet
-    /// (`-uiNewAccount`): no profile details and no user view for them, nobody followed, and the two people the
-    /// onboarding suggests, each with a `bitcoin` tag.
-    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil, deletionFixtures: Bool = false, newAccount: Bool = false) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
+    /// deleting journeys' posts (`deletionPosts`, `deletionReplies`); `editFixtures` the editing journeys' (`editPosts`).
+    /// `newAccount` is a viewer Nexus does not know yet (`-uiNewAccount`): no profile details and no user view for them,
+    /// nobody followed, and the two people the onboarding suggests, each with a `bitcoin` tag.
+    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil, deletionFixtures: Bool = false, editFixtures: Bool = false, newAccount: Bool = false) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
         { request in
             guard let url = request.url else { return .http(status: 404, body: Data()) }
             // Nexus users as the viewer sees them: a new account follows nobody.
@@ -750,7 +764,10 @@ enum NexusFixtures {
                     return object
                 }
             }
-            let timelinePosts = (replyParent.flatMap { Self.replyParent(named: $0) }.map { [$0] } ?? []) + (deletionFixtures ? deletionPosts + Self.timelinePosts : Self.timelinePosts)
+            let parent: [[String: Any]] = replyParent.flatMap { Self.replyParent(named: $0) }.map { [$0] } ?? []
+            let edits: [[String: Any]] = editFixtures ? editPosts : []
+            let feed: [[String: Any]] = deletionFixtures ? deletionPosts + Self.timelinePosts : Self.timelinePosts
+            let timelinePosts = parent + edits + feed
             let replyPosts = deletionFixtures ? Self.replyPosts + deletionReplies : Self.replyPosts
             let path = url.path
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []

@@ -18,6 +18,9 @@ enum DebugFixture: String, CaseIterable {
     /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own, a tombstone and a repost of it (see
     /// `NexusFixtures.deletionPosts`).
     static let deletionFixturesArgument = "-uiDeletionFixtures"
+    /// Adds the editing journeys' posts to the fake Nexus feed: two of the viewer's own, a short post and an article, on
+    /// top (see `NexusFixtures.editPosts`).
+    static let editFixturesArgument = "-uiEditFixtures"
 
     /// `-uiReplyParent <image|link>`: a post with only that kind of media is the first card of the feed, for
     /// journeys that reply to it (`NexusFixtures.replyParent(named:)`).
@@ -141,7 +144,7 @@ enum DebugFixture: String, CaseIterable {
         let liveViewer = arguments.firstIndex(of: Self.liveViewerArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let newAccount = arguments.contains(Self.newAccountArgument)
         let http: any HTTPClient = liveViewer == nil
-            ? FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), newAccount: newAccount))
+            ? FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), editFixtures: arguments.contains(Self.editFixturesArgument), newAccount: newAccount))
             : URLSessionHTTPClient()
 
         switch self {
