@@ -168,6 +168,10 @@ enum AccessibilityID {
     static let saveSheet = "save.sheet"
     static let saveClose = "save.close"
     static let saveBookmarksRow = "save.bookmarks"
+    static func saveCollection(_ id: String) -> String { "save.collection.\(id)" }
+    static let saveLoadMore = "save.loadMore"
+    static let saveNewCollectionName = "save.newCollectionName"
+    static let saveNewCollectionCreate = "save.newCollectionCreate"
 
     // Saved feeds: the tab bar's entry points and the Create Feed / Edit Feed sheet.
     static let homeFeedCreate = "home.feed.create"

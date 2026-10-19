@@ -152,6 +152,9 @@ struct MainView: View {
             BottomBarHost(profile: profile, endpoints: nexus.endpoints, router: router, notifications: notifications, keyboard: keyboard, drawers: drawers)
         }
         .task { await notifications.onAppear() }
+        // The viewer's collections load now, not when Save post or Collections opens: a card of a post that is already
+        // in one of them shows the pill as saved at once (web `usePostSaveTargets` loads them with the picker closed).
+        .task { if FeatureFlags.collectionWrites { await localCollections.ownList.onAppear() } }
         .task { await preferences.syncFromHomeserver() }
         .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, drafts: drafts, viewer: pubky, profile: profile, router: router, notices: notices))
         .modifier(SupportPresentation(presenter: support, viewer: pubky, profile: profile, localProfile: localProfile, nexus: nexus))

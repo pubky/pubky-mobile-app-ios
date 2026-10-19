@@ -30,6 +30,49 @@ final class CollectionWritesUITests: XCTestCase {
         XCTAssertEqual(result, .completed, "\(element) is enabled", file: file, line: line)
     }
 
+    /// The card whose text contains `fragment`.
+    private func card(_ app: XCUIApplication, containing fragment: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "post.card")
+            .containing(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+    }
+
+    /// Opens the Save post sheet of the card that contains `fragment`.
+    private func openSaveSheet(_ app: XCUIApplication, cardContaining fragment: String, file: StaticString = #filePath, line: UInt = #line) {
+        let pill = card(app, containing: fragment).buttons["post.save"]
+        app.scroll(to: pill, file: file, line: line)
+        pill.tap()
+        XCTAssertTrue(element(app, "save.sheet").waitForExistence(timeout: 10), "the Save post sheet opens", file: file, line: line)
+    }
+
+    private func closeSaveSheet(_ app: XCUIApplication) {
+        app.buttons["save.close"].tap()
+        XCTAssertTrue(app.buttons["save.close"].waitForNonExistence(timeout: 5), "the sheet closed")
+    }
+
+    private func waitForSelected(_ row: XCUIElement, _ selected: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let predicate = NSPredicate(format: "isSelected == %@", NSNumber(value: selected))
+        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: row)], timeout: 10)
+        XCTAssertEqual(result, .completed, "the row is \(selected ? "" : "not ")selected", file: file, line: line)
+    }
+
+    private func waitForValue(_ element: XCUIElement, _ value: String, file: StaticString = #filePath, line: UInt = #line) {
+        let predicate = NSPredicate(format: "value == %@", value)
+        let result = XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: 15)
+        XCTAssertEqual(result, .completed, "\(element) reads \(value)", file: file, line: line)
+    }
+
+    /// Opens the Reading list's page from the Collections screen.
+    private func openReadingList(_ app: XCUIApplication, posts: Int) {
+        openCollections(app)
+        let open = app.buttons["Collection Reading list, \(posts) post\(posts == 1 ? "" : "s")"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 10), "the collection is under My Collections")
+        open.tap()
+        XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10))
+    }
+
+    private static let hello = "Hello from the fixture feed"
+    private static let picture = "A picture is worth a thousand words"
+
     // MARK: Creating
 
     func testCreatingACollectionOpensIt() {
@@ -59,6 +102,79 @@ final class CollectionWritesUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Collection created"].waitForExistence(timeout: 10), "the web's toast")
         XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10), "and the new collection's page")
         XCTAssertTrue(app.staticTexts["Reading list"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["This collection is empty."].waitForExistence(timeout: 10))
+    }
+
+    func testCreatingACollectionWithAPostFromSavePost() {
+        let app = launch()
+        openSaveSheet(app, cardContaining: Self.hello)
+        XCTAssertFalse(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "save.collection.")).firstMatch.exists, "no collections of the viewer's yet")
+
+        let field = app.textFields["save.newCollectionName"]
+        XCTAssertTrue(field.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["save.newCollectionCreate"].isEnabled, "a name first")
+        field.tap()
+        field.typeText("Favourites\n")
+
+        XCTAssertTrue(app.staticTexts["Collection created and post saved."].waitForExistence(timeout: 10), "the web's toast, in the sheet")
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "save.collection.", "Favourites")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the new collection is a row")
+        waitForSelected(row, true)
+        XCTAssertEqual(field.value as? String, "Collection name", "the field is empty again (its placeholder shows)")
+        closeSaveSheet(app)
+        waitForValue(card(app, containing: Self.hello).buttons["post.save"], "Saved")
+    }
+
+    // MARK: In a collection
+
+    func testAPostAlreadyInACollectionShowsSavedOnHomeAtLaunch() {
+        let app = launch(["-uiCollectionFixtures"])
+        let hello = card(app, containing: Self.hello).buttons["post.save"]
+        XCTAssertTrue(hello.waitForExistence(timeout: 15))
+        // Without opening Collections or Save post: the viewer's collections load with the session.
+        waitForValue(hello, "Saved")
+
+        let other = card(app, containing: "Second author checking in.").buttons["post.save"]
+        app.scroll(to: other)
+        XCTAssertEqual(other.value as? String ?? "", "", "a post in none of them is not saved")
+    }
+
+    func testAddingAPostToACollection() {
+        let app = launch(["-uiCollectionFixtures"])
+        openSaveSheet(app, cardContaining: Self.picture)
+        let row = app.buttons["save.collection.0035QCOLL0001"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the viewer's collection is a row")
+        XCTAssertTrue(row.label.contains("Reading list"))
+        XCTAssertFalse(row.isSelected)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Post added to collection."].waitForExistence(timeout: 10), "the web's toast")
+        waitForSelected(row, true)
+        closeSaveSheet(app)
+        XCTAssertEqual(card(app, containing: Self.picture).buttons["post.save"].label, "Save post (1)", "the pill counts the collection at once")
+
+        openReadingList(app, posts: 2)
+        let added = card(app, containing: Self.picture)
+        let first = card(app, containing: Self.hello)
+        XCTAssertTrue(added.waitForExistence(timeout: 10), "the page lists the post just added")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertLessThan(added.frame.minY, first.frame.minY, "the newest first")
+    }
+
+    func testRemovingAPostFromACollection() {
+        let app = launch(["-uiCollectionFixtures"])
+        openReadingList(app, posts: 1)
+        XCTAssertTrue(card(app, containing: Self.hello).waitForExistence(timeout: 10))
+
+        openSaveSheet(app, cardContaining: Self.hello)
+        let row = app.buttons["save.collection.0035QCOLL0001"]
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        waitForSelected(row, true)
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Post removed from collection."].waitForExistence(timeout: 10))
+        waitForSelected(row, false)
+        XCTAssertTrue(app.buttons["save.close"].exists, "the sheet stays open")
+        closeSaveSheet(app)
+        XCTAssertTrue(card(app, containing: Self.hello).waitForNonExistence(timeout: 10), "the card leaves the collection's page once the sheet closes")
         XCTAssertTrue(app.staticTexts["This collection is empty."].waitForExistence(timeout: 10))
     }
 }
