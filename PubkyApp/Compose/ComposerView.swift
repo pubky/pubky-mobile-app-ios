@@ -19,6 +19,7 @@ struct ComposerScreen: View {
         localPosts: LocalPostsModel,
         localProfile: LocalProfileModel,
         tagWrites: TagModel,
+        editedPosts: EditedPostsModel,
         viewer: String,
         profile: ProfileState,
         onPublished: @escaping (ComposerModel.Published) -> Void
@@ -36,6 +37,7 @@ struct ComposerScreen: View {
             mentions: MentionSearchModel(repository: nexus, viewer: viewer),
             localProfile: localProfile,
             tagWrites: tagWrites,
+            editedPosts: editedPosts,
             author: known,
             loadAuthor: { try? await nexus.fetchUserDetails([viewer], viewer: viewer)[viewer] }
         ))
@@ -67,6 +69,7 @@ struct ComposerView: View {
     var onPublished: (ComposerModel.Published) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
     @State private var showsDiscard = false
     @State private var showsPhotoPicker = false
     @State private var showsFileImporter = false
@@ -107,6 +110,17 @@ struct ComposerView: View {
                                 .padding(.top, Spacing.s4)
                                 .padding(.leading, avatarSize + Spacing.s3)
                         }
+                        // An edit leaves the post's files as they are: shown, not changeable. One element, so neither a
+                        // tap nor VoiceOver plays or opens them.
+                        if model.isEdit, !model.editFiles.isEmpty {
+                            MediaAttachmentsView(files: model.editFiles, endpoints: endpoints, showsAll: true)
+                                .allowsHitTesting(false)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("Attached: \(model.editFiles.map(\.name).formatted(.list(type: .and)))")
+                                .accessibilityIdentifier(AccessibilityID.composerEditAttachments)
+                                .padding(.top, Spacing.s4)
+                                .padding(.leading, avatarSize + Spacing.s3)
+                        }
                     }
                     // Web `PostInput` shows the post being reposted under the text. Read-only, like the reply's parent:
                     // one element, so neither a tap nor VoiceOver opens the card or its links behind the sheet.
@@ -119,10 +133,12 @@ struct ComposerView: View {
                             .padding(.top, Spacing.s4)
                             .padding(.leading, avatarSize + Spacing.s3)
                     }
-                    // An article has no avatar beside its editor: its tags line up with the editor (web `PostInput`).
-                    ComposerTagsRow(model: model, isFieldFocused: $isTagFieldFocused)
-                        .padding(.top, Spacing.s4)
-                        .padding(.leading, model.isArticle ? 0 : avatarSize + Spacing.s3)
+                    if model.isTaggable {
+                        // An article has no avatar beside its editor: its tags line up with the editor (web `PostInput`).
+                        ComposerTagsRow(model: model, isFieldFocused: $isTagFieldFocused)
+                            .padding(.top, Spacing.s4)
+                            .padding(.leading, model.isArticle ? 0 : avatarSize + Spacing.s3)
+                    }
                 }
                 .padding(.horizontal, Spacing.s4)
                 .padding(.top, Spacing.s4)
@@ -259,18 +275,23 @@ struct ComposerView: View {
         case .header:
             ArticleCoverSlot(model: model) { showsPhotoPicker = true }
         case .preview:
-            ArticleComposerPreview(title: model.articleTitle, text: model.text, coverURL: previewCoverURL, attachments: [], endpoints: endpoints)
+            ArticleComposerPreview(title: model.articleTitle, text: model.text, coverURL: previewCoverURL, attachments: model.editFiles, endpoints: endpoints)
         }
     }
 
-    /// Header is the cover's place: without photos there is none.
+    /// Header is the cover's place: without photos there is none, and an edit does not change the cover.
     private var articleSections: [ArticleSection] {
-        FeatureFlags.postAttachments ? ArticleSection.allCases : ArticleSection.allCases.filter { $0 != .header }
+        FeatureFlags.postAttachments && !model.isEdit ? ArticleSection.allCases : ArticleSection.allCases.filter { $0 != .header }
     }
 
     /// The cover the published article will show: its picture, unless the body uses that slot inline (the card's rule).
+    /// An edit keeps the post's own cover, the first of its files.
     private var previewCoverURL: URL? {
-        guard let url = model.attachments.first?.fileURL, !ArticleContent(title: model.articleTitle, body: model.text).referencesSlotZero else { return nil }
+        let article = ArticleContent(title: model.articleTitle, body: model.text)
+        if model.isEdit {
+            return ArticleCardView.coverURL(attachments: model.editFiles, article: article, path: { $0.main }, endpoints: endpoints, localFile: { localPosts?.localFileURL(for: $0) })
+        }
+        guard let url = model.attachments.first?.fileURL, !article.referencesSlotZero else { return nil }
         return url
     }
 

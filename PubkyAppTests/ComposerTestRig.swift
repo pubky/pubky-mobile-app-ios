@@ -40,6 +40,7 @@ struct ComposerTestRig {
     let transport = FakeBlobTransport()
     let files = ComposerTestFiles()
     let localPosts: LocalPostsModel
+    let editedPosts: EditedPostsModel
     let tagWrites: TagModel
     let mentions: MentionSearchModel
     let model: ComposerModel
@@ -57,9 +58,11 @@ struct ComposerTestRig {
         sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: Self.viewer)
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         localPosts = LocalPostsModel(viewer: Self.viewer, repository: repository)
+        // A fixed clock, later than the fixtures' posts, so an edit is judged the same on any day.
+        editedPosts = EditedPostsModel(viewer: Self.viewer, repository: repository, now: { Date(timeIntervalSince1970: 1_800_000_000) })
         tagWrites = TagModel(service: social, repository: repository)
         mentions = MentionSearchModel(repository: repository, viewer: Self.viewer, debounce: .zero)
-        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: NoopBackgroundActivity(), localPosts: localPosts, mentions: mentions, tagWrites: tagWrites)
+        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: NoopBackgroundActivity(), localPosts: localPosts, mentions: mentions, tagWrites: tagWrites, editedPosts: editedPosts)
     }
 
     /// Adds one picked JPEG and waits until it is loaded.
@@ -100,6 +103,12 @@ struct ComposerTestRig {
     /// A post by another author, as the feed loaded it.
     static func feedPost(id: String = "0035Q4D3H1SF0", content: String = "Hello from the fixture feed", replies: Int = 2) throws -> TimelinePost {
         let object = NexusFixtures.postJSON(id: id, author: NexusFixtures.author, content: content, indexedAt: 1_789_530_927_344, replies: replies)
+        return TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
+    }
+
+    /// One of the viewer's own posts, as a loaded list returns it.
+    static func ownPost(id: String = "0035Q4D3H1SF0", content: String = "Original text", kind: String = "short", attachments: [String] = []) throws -> TimelinePost {
+        let object = NexusFixtures.postJSON(id: id, author: viewer, content: content, indexedAt: 1_789_530_927_344, kind: kind, attachments: attachments)
         return TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
     }
 

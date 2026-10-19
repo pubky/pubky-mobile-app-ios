@@ -134,7 +134,7 @@ struct MainView: View {
         }
         .task { await notifications.onAppear() }
         .task { await preferences.syncFromHomeserver() }
-        .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, viewer: pubky, profile: profile, router: router, notices: notices))
+        .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, viewer: pubky, profile: profile, router: router, notices: notices))
         .environment(preferences)
         .environment(follows)
         .environment(tagWrites)
@@ -282,6 +282,7 @@ private struct ComposerPresentation: ViewModifier {
     let localPosts: LocalPostsModel
     let localProfile: LocalProfileModel
     let tagWrites: TagModel
+    let editedPosts: EditedPostsModel
     let viewer: String
     let profile: ProfileState
     let router: Router
@@ -289,7 +290,7 @@ private struct ComposerPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content.sheet(item: $composer.context) { context in
-            ComposerScreen(context: context, nexus: nexus, writes: writes, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, viewer: viewer, profile: profile) { published in
+            ComposerScreen(context: context, nexus: nexus, writes: writes, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, viewer: viewer, profile: profile) { published in
                 notices.published(published, from: context, over: router.path.last)
             }
         }
