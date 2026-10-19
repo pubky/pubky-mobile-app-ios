@@ -22,8 +22,14 @@ struct HomeTimelineView: View {
                 .padding(.top, Spacing.s6)
                 .padding(.bottom, Spacing.s6)
 
-            FeedTabsBar(drawerFilter: model.drawerFilter, feeds: feeds.feeds, selected: model.filter) { filter in
-                Task { await model.apply(filter: filter) }
+            FeedTabsBar(drawerFilter: model.drawerFilter, feeds: feeds.feeds, selectedFeedID: model.selectedFeedID) { feed in
+                Task {
+                    if let feed {
+                        await model.apply(filter: feed.filter, feedID: feed.id)
+                    } else {
+                        await model.apply(filter: model.drawerFilter)
+                    }
+                }
             }
             .padding(.horizontal, Spacing.s4)
 
@@ -112,24 +118,26 @@ struct GhostIconButton: View {
 struct FeedTabsBar: View {
     let drawerFilter: FeedFilter
     let feeds: [CustomFeed]
-    let selected: FeedFilter
-    let select: (FeedFilter) -> Void
+    /// The saved feed whose tab is selected; nil is the drawer's.
+    let selectedFeedID: String?
+    /// A tab was tapped: the saved feed's, or nil for the drawer's own.
+    let select: (CustomFeed?) -> Void
 
     /// The tab glyph, in step with its label's text size.
     @ScaledMetric(relativeTo: .subheadline) private var iconSide: CGFloat = 20
 
-    private var selectedTab: FeedTabSelection { FeedTabSelection(drawerFilter: drawerFilter, feeds: feeds, selected: selected) }
+    private var selectedTab: FeedTabSelection { FeedTabSelection(feeds: feeds, selectedFeedID: selectedFeedID) }
 
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
                     tab(id: "default", title: drawerFilter.tags.first.map { "#\($0)" } ?? drawerFilter.reach.title, image: Image(icon(for: drawerFilter.reach)), isSelected: selectedTab == .drawer) {
-                        select(drawerFilter)
+                        select(nil)
                     }
                     ForEach(feeds) { feed in
                         tab(id: feed.id, title: feed.name, image: feedIcon(feed), isSelected: selectedTab == .feed(id: feed.id)) {
-                            select(feed.filter)
+                            select(feed)
                         }
                     }
                     HStack(spacing: Spacing.s2) {
@@ -148,8 +156,8 @@ struct FeedTabsBar: View {
                 }
                 .atLeastScrollViewWidth()
             }
-            .onChange(of: selected) { _, newValue in
-                if let feed = feeds.first(where: { $0.filter == newValue }) { withAnimation { proxy.scrollTo(feed.id, anchor: .center) } }
+            .onChange(of: selectedFeedID) { _, newValue in
+                if let newValue, feeds.contains(where: { $0.id == newValue }) { withAnimation { proxy.scrollTo(newValue, anchor: .center) } }
             }
         }
         // No fixed height: a tab (icon, label, 14pt of padding above and below, the underline drawn over its

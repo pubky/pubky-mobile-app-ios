@@ -21,6 +21,10 @@ final class HomeTimelineModel {
     /// its tab is tapped. They are kept apart so that choosing a saved feed never rewrites the drawer's
     /// choice, and the drawer tab still returns to it (only the Home screen uses this).
     var drawerFilter: FeedFilter
+    /// The saved feed whose tab is selected (web: the route `/feed/<id>`); nil is the drawer's tab. Kept apart from
+    /// `filter` because two tabs can list the same one (layout and profile tags are not in a filter), and the web
+    /// selects by id.
+    private(set) var selectedFeedID: String?
     private(set) var posts: [TimelinePost] = []
     private(set) var phase: LoadPhase = .idle
     /// A background refresh (stale cache or pull) is in flight while posts are already visible.
@@ -56,7 +60,10 @@ final class HomeTimelineModel {
         await load(force: false)
     }
 
-    func apply(filter newFilter: FeedFilter) async {
+    /// Shows `newFilter`. `feedID` names the saved feed it belongs to, nil for the drawer's own: it is set before the
+    /// list is compared, so tapping a feed whose filter is already shown moves only the selection and reloads nothing.
+    func apply(filter newFilter: FeedFilter, feedID: String? = nil) async {
+        selectedFeedID = feedID
         guard newFilter != filter else { return }
         filter = newFilter
         replaceList(with: [])
@@ -64,6 +71,17 @@ final class HomeTimelineModel {
         lastError = nil
         phase = .idle
         await load(force: false)
+    }
+
+    /// A saved feed was edited or deleted: when its tab is the selected one, the selection follows it, to the feed as
+    /// written (under a new id when its config changed) or, for nil (deleted), to the drawer's tab.
+    func followFeedEdit(oldID: String, to feed: CustomFeed?) async {
+        guard selectedFeedID == oldID else { return }
+        if let feed {
+            await apply(filter: feed.filter, feedID: feed.id)
+        } else {
+            await apply(filter: drawerFilter)
+        }
     }
 
     func refresh() async {
