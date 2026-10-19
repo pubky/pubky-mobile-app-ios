@@ -45,6 +45,41 @@ struct PubkyAuthServiceTests {
         #expect(h.service.liveAttempt == nil)
     }
 
+    // MARK: Sign-up
+
+    private func invite() throws -> SignupInvite {
+        try #require(SignupInvite(homeserver: AppConfiguration.production.homeserver, code: "TEST-0000-0000"))
+    }
+
+    @Test func aSignUpAttemptOpensTheRewrittenLinkWithCallbacks() async throws {
+        let h = Harness()
+        let attempt = try await h.service.beginAttempt(signup: try invite())
+
+        let url = attempt.authorizationURL.absoluteString
+        #expect(url.hasPrefix("pubkyauth://signup?"))
+        #expect(url.contains("&hs=\(AppConfiguration.production.homeserver)&st=TEST-0000-0000&x-source=Pubky%20App&x-success="))
+        #expect(attempt.isSignUp)
+        #expect(h.sdk.startCalls == ["/pub/pubky.app/:rw"])
+        #expect(h.sdk.awaitCalls == 0, "a sign-up is awaited lazily too")
+        #expect(h.service.liveAttempt == attempt)
+    }
+
+    @Test func aSignUpOnAnUnexpectedLinkStartsNoAttempt() async throws {
+        let h = Harness(sdk: FakePubkySDKClient(startResponse: SDKFixtures.authorizationURLResponse("pubkyauth://signin_grant?caps=a&relay=b&secret=c")))
+        let signup = try invite()
+        await #expect(throws: AuthServiceError.sdk(.malformedPayload("signup link"))) { try await h.service.beginAttempt(signup: signup) }
+        #expect(h.service.liveAttempt == nil)
+        #expect(h.service.canStartAttempt)
+    }
+
+    @Test func aSignInAttemptIsNotASignUp() async throws {
+        let h = Harness()
+        let attempt = try await h.service.beginAttempt()
+        #expect(attempt.authorizationURL.absoluteString.hasPrefix("pubkyauth://signin?"))
+        #expect(!attempt.authorizationURL.absoluteString.contains("&hs="))
+        #expect(!attempt.isSignUp)
+    }
+
     // MARK: Callbacks
 
     @Test func dispositionDistinguishesLiveStaleAndInvalid() async throws {

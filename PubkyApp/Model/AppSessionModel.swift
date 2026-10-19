@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import os
 
 /// Local data recorded for the signed-in account that must not outlive it (the Nexus cache). Both calls
 /// touch only local storage, so they never hold up restore or sign-out behind the network.
@@ -23,6 +24,10 @@ final class AppSessionModel {
     static let profileCheckTimedOutMessage = "Your session is saved, but account data is still loading. Try again."
     /// How long the restoring screen waits for the `profile.json` read (web `bounded`: 12 s).
     static let profileCheckTimeout: Duration = .seconds(12)
+
+    #if DEBUG
+    private static let logger = Logger(subsystem: "app.pubky.ios", category: "auth")
+    #endif
 
     private(set) var state: AppSessionState = .launching
 
@@ -128,7 +133,22 @@ final class AppSessionModel {
 
     // MARK: Sign-in
 
-    func signIn() async {
+    func signIn() async { await startAttempt(signup: nil) }
+
+    /// Install's "Continue with Pubky Ring" after Fair Access (web Scan's sign-up link): the same attempt as `signIn()`, with
+    /// Ring asked to create and sign up a pubky with `invite` first. Every outcome is the sign-in's: Ring missing is
+    /// `.ringUnavailable`, Ring's `SIGNUP_FAILED` / `SIGNUP_ERROR` / `OFFLINE` are `.ringDeclined(.unknown(code))`.
+    func signUp(with invite: SignupInvite) async { await startAttempt(signup: invite) }
+
+    /// Fair Access is a flow of its own. The sign-in screen's last notice is not Fair Access's, and one sign-up attempt's notice
+    /// is not the sign-in screen's or the next code's. So "New here?", Back out of Fair Access and Install's Back clear it
+    /// (`RootView`). Signed out only.
+    func dismissNotice() {
+        guard case .signedOut(let notice) = state, notice != nil else { return }
+        state = .signedOut(notice: nil)
+    }
+
+    private func startAttempt(signup invite: SignupInvite?) async {
         guard case .signedOut = state else { return }
         guard auth.canStartAttempt else {
             state = .finishingPrevious
@@ -138,7 +158,7 @@ final class AppSessionModel {
         state = .starting
         let attempt: AuthAttempt
         do {
-            attempt = try await auth.beginAttempt()
+            attempt = try await auth.beginAttempt(signup: invite)
         } catch {
             switch error {
             case .tooManyBlockedAwaits, .attemptInProgress:
@@ -235,8 +255,9 @@ final class AppSessionModel {
             // The attempt was cancelled, expired or superseded while the SDK was blocked.
             return
 
-        case .failure:
+        case .failure(let failure):
             guard isLive(attempt) || isAwaitingState(attempt) else { return }
+            noteSignUpFailure(failure, of: attempt)
             endAttemptBookkeeping()
             state = .signedOut(notice: .sdkFailed)
 
@@ -251,6 +272,14 @@ final class AppSessionModel {
             endAttemptBookkeeping()
             await becomeAuthenticated(pubky: session.pubky)
         }
+    }
+
+    /// The evidence a device check needs to tell a PKARR miss from anything else. The SDK's message stays `.private`: nobody has
+    /// checked that it never carries a URL or key material, so it is readable only in Xcode's console with the debugger attached.
+    private func noteSignUpFailure(_ failure: SDKFailure, of attempt: AuthAttempt) {
+        #if DEBUG
+        if attempt.isSignUp { Self.logger.error("Sign-up session failed: \(String(describing: failure), privacy: .private)") }
+        #endif
     }
 
     // MARK: Authenticated

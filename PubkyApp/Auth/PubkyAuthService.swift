@@ -85,8 +85,10 @@ final class PubkyAuthService {
 
     func isAwaiting(_ attempt: AuthAttempt) -> Bool { awaitingAttemptIDs.contains(attempt.id) }
 
-    /// Starts the SDK flow and returns the Ring URL. Does not await approval.
-    func beginAttempt() async throws(AuthServiceError) -> AuthAttempt {
+    /// Starts the SDK flow and returns the Ring URL. Does not await approval. With `invite`, the URL asks Ring to create and
+    /// sign up a pubky first (`SignupLink`); the flow the SDK stored is the same sign-in flow, which Ring answers on the same
+    /// relay channel.
+    func beginAttempt(signup invite: SignupInvite? = nil) async throws(AuthServiceError) -> AuthAttempt {
         guard liveAttempt == nil else { throw .attemptInProgress }
         guard !isLockedOut else { throw .tooManyBlockedAwaits }
 
@@ -100,12 +102,24 @@ final class PubkyAuthService {
         case .failure(let failure): throw .sdk(failure)
         }
 
+        var linkURL = baseURL
+        if let invite {
+            // Fail closed: an unexpected link is never sent to Ring.
+            guard let signup = SignupLink.rewriting(baseURL, for: invite) else { throw .sdk(.malformedPayload("signup link")) }
+            linkURL = signup
+        }
+
         let id = UUID()
         let url = XCallbackURLBuilder.appendingCallbacks(
             XCallbackURLBuilder.callbacks(policy: policy, attempt: id),
-            to: baseURL
+            to: linkURL
         )
-        let attempt = AuthAttempt(id: id, authorizationURL: url, deadline: clock.now.advanced(by: policy.attemptTimeout))
+        let attempt = AuthAttempt(
+            id: id,
+            authorizationURL: url,
+            deadline: clock.now.advanced(by: policy.attemptTimeout),
+            isSignUp: invite != nil
+        )
         liveAttempt = attempt
         return attempt
     }
