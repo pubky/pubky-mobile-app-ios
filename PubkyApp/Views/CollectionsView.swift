@@ -59,6 +59,8 @@ struct CollectionsView: View {
     let openBookmarks: () -> Void
 
     @Environment(BookmarkModel.self) private var bookmarks: BookmarkModel?
+    @Environment(LocalCollectionsModel.self) private var localCollections: LocalCollectionsModel?
+    @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
 
     var body: some View {
         ScrollView {
@@ -97,11 +99,18 @@ struct CollectionsView: View {
         return model.bookmarkCount.map { bookmarks.displayedBookmarkCount(reported: $0) }
     }
 
-    /// What a section lists: the section's posts, and in the Followed section the collections the viewer just followed
-    /// first and the ones they just unfollowed gone (`FeatureFlags.bookmarks`).
+    /// What a section lists. The Followed section gets the collections the viewer just followed first and not the ones they
+    /// just unfollowed (`FeatureFlags.bookmarks`). With `FeatureFlags.collectionWrites` My Collections is the viewer's
+    /// collections as `LocalCollectionsModel` has them, the ones they created this session included, and the others leave
+    /// out the ones they deleted.
     private func shown(_ feed: HomeTimelineModel) -> [TimelinePost] {
-        guard FeatureFlags.bookmarks, feed.filter.bookmarks, let bookmarks else { return feed.posts }
-        return bookmarks.addedOnTop(for: feed.filter, excluding: feed.posts) + bookmarks.visible(feed.posts, in: feed.filter)
+        var posts = feed.posts
+        if FeatureFlags.bookmarks, feed.filter.bookmarks, let bookmarks {
+            posts = bookmarks.addedOnTop(for: feed.filter, excluding: feed.posts) + bookmarks.visible(feed.posts, in: feed.filter)
+        }
+        guard FeatureFlags.collectionWrites else { return posts }
+        if feed === model.mine, let localCollections { return localCollections.ownCollections }
+        return deletedPosts?.visible(posts) ?? posts
     }
 
     @ViewBuilder

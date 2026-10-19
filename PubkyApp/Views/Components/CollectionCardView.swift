@@ -11,6 +11,7 @@ struct CollectionCardView: View {
     var opensCollection = false
 
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
@@ -91,10 +92,11 @@ struct CollectionCardView: View {
         linkHandler.open(.post(author: post.details.author, id: post.details.id))
     }
 
-    /// Card fill, with the cover image under a left-to-right `card 90% → 50%` wash when present.
+    /// Card fill, with the cover image under a left-to-right `card 90% → 50%` wash when present. A cover the viewer just
+    /// uploaded shows from the file they picked while the CDN catches up (web: the local cover of a new collection).
     @ViewBuilder
     private var cover: some View {
-        if let url = collection.coverURL(endpoints: endpoints) {
+        if let url = localPosts?.localFileURL(for: collection.coverImage ?? "") ?? collection.coverURL(endpoints: endpoints) {
             ZStack {
                 Color.baseCard
                 CachedAsyncImage(url: url) { phase in

@@ -15,6 +15,7 @@ struct PostCardView: View {
     @Environment(EditedPostsModel.self) private var editedPosts: EditedPostsModel?
     @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
     @Environment(ModerationModel.self) private var moderation: ModerationModel?
+    @Environment(LocalCollectionsModel.self) private var localCollections: LocalCollectionsModel?
 
     init(post: TimelinePost, endpoints: NexusEndpoints, isExpanded: Bool = false) {
         loaded = post
@@ -31,10 +32,10 @@ struct PostCardView: View {
         return PostRenderCache.shared.article(post.details.content)
     }
 
-    /// Parsed collection envelope for `kind: collection` posts.
+    /// Parsed collection envelope for `kind: collection` posts: the one the viewer last wrote, else the snapshot's.
     private var collection: CollectionContent? {
         guard post.details.kind == "collection" else { return nil }
-        return PostRenderCache.shared.collection(post.details.content)
+        return PostRenderCache.shared.collection(localCollections?.content(of: post) ?? post.details.content)
     }
 
     /// Deleted by its author, as Nexus reports it or as the viewer just did: the body becomes a placeholder and
