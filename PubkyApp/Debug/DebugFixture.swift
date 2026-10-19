@@ -22,6 +22,13 @@ enum DebugFixture: String, CaseIterable {
     /// top (see `NexusFixtures.editPosts`).
     static let editFixturesArgument = "-uiEditFixtures"
 
+    /// `-uiKeepDrafts` with a fixture: the composer's saved draft survives this launch, so a journey can kill the app and
+    /// start it again to see the draft come back. Without it every launch begins with no draft (an earlier run's would
+    /// reopen a composer over the next journey).
+    static let keepDraftsArgument = "-uiKeepDrafts"
+    /// The drafts of the fixtures live in a suite of their own, apart from the app's real defaults.
+    static let draftsSuiteName = "app.pubky.ios.uiFixtureDrafts"
+
     /// `-uiReplyParent <image|link>`: a post with only that kind of media is the first card of the feed, for
     /// journeys that reply to it (`NexusFixtures.replyParent(named:)`).
     static let replyParentArgument = "-uiReplyParent"
@@ -244,6 +251,10 @@ enum DebugFixture: String, CaseIterable {
         if let index = arguments.firstIndex(of: Self.failProfileWritesArgument), arguments.indices.contains(index + 1), let count = Int(arguments[index + 1]) {
             sdk.failNextWrites(count, forURLsContaining: "/profile.json")
         }
+        let drafts = UserDefaultsComposerDraftStore(suiteName: Self.draftsSuiteName)
+        if !arguments.contains(Self.keepDraftsArgument) {
+            for viewer in Set([SDKFixtures.pubky, liveViewer ?? SDKFixtures.pubky]) { drafts.remove(pubky: viewer) }
+        }
         return AppDependencies(
             model: model,
             nexus: nexus,
@@ -253,7 +264,8 @@ enum DebugFixture: String, CaseIterable {
             writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) },
             backgroundActivity: NoopBackgroundActivity(),
-            blobTransport: blobTransport
+            blobTransport: blobTransport,
+            drafts: drafts
         )
     }
 

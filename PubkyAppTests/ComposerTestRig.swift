@@ -29,6 +29,13 @@ struct ComposerTestFiles {
     }
 }
 
+/// A `UserDefaults` suite of its own for a test's saved draft; `remove()` ends it.
+struct ComposerDraftSuite {
+    let name = "ComposerDraftTests.\(UUID().uuidString)"
+    var store: UserDefaultsComposerDraftStore { UserDefaultsComposerDraftStore(suiteName: name) }
+    func remove() { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+}
+
 /// A composer over the fake SDK, a fake blob transport and the Nexus fixtures, the way `MainView` wires one: the
 /// session secret is one `SessionCookie` accepts and the viewer's homeserver resolves, so photo posts upload. For the
 /// tests of the article, edit and draft features (`ComposerModelTests` keeps its own, which is not shared).
@@ -45,7 +52,7 @@ struct ComposerTestRig {
     let mentions: MentionSearchModel
     let model: ComposerModel
 
-    init(context: ComposeContext = .post) {
+    init(context: ComposeContext = .post, drafts: (any ComposerDraftStore)? = nil, draft: ComposerDraft? = nil) {
         let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
         let store = InMemorySessionStore(initial: StoredSession(pubky: Self.viewer, sessionSecret: SDKFixtures.wellFormedSessionSecret))
         let social = SocialWriteService(sdk: sdk, store: store, pubky: Self.viewer)
@@ -62,7 +69,7 @@ struct ComposerTestRig {
         editedPosts = EditedPostsModel(viewer: Self.viewer, repository: repository, now: { Date(timeIntervalSince1970: 1_800_000_000) })
         tagWrites = TagModel(service: social, repository: repository)
         mentions = MentionSearchModel(repository: repository, viewer: Self.viewer, debounce: .zero)
-        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: NoopBackgroundActivity(), localPosts: localPosts, mentions: mentions, tagWrites: tagWrites, editedPosts: editedPosts)
+        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: NoopBackgroundActivity(), localPosts: localPosts, mentions: mentions, tagWrites: tagWrites, editedPosts: editedPosts, drafts: drafts, draft: draft)
     }
 
     /// Adds one picked JPEG and waits until it is loaded.
