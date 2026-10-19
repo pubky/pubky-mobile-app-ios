@@ -67,12 +67,20 @@ private func collection(_ id: String = collectionID, content: String = content()
     post(id, by: viewer, kind: "collection", content: content)
 }
 
-/// A fake Nexus whose posts stream lists `listed` (the viewer's collections, and whatever else a test puts there).
-private func responder(listing listed: [TimelinePost]) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
+/// A fake Nexus whose posts stream lists `listed` (the viewer's collections, and whatever else a test puts there), once
+/// its first `failures` requests have failed.
+private func responder(listing listed: [TimelinePost], failing failures: Int = 0) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
     let streamed = NexusFixtures.data(listed.map { try! JSONSerialization.jsonObject(with: JSONEncoder().encode($0.post)) })
     let fixtures = NexusFixtures.responder()
+    let failed = OSAllocatedUnfairLock(initialState: 0)
     return { request in
-        if request.url?.path.hasSuffix("/v0/stream/posts") == true { return .http(status: 200, body: streamed) }
+        if request.url?.path.hasSuffix("/v0/stream/posts") == true {
+            let fails = failed.withLock { count in
+                defer { count += 1 }
+                return count < failures
+            }
+            return fails ? .failure : .http(status: 200, body: streamed)
+        }
         return fixtures(request)
     }
 }
@@ -81,6 +89,7 @@ private func responder(listing listed: [TimelinePost]) -> @Sendable (URLRequest)
 private struct Rig {
     let sdk = FakePubkySDKClient()
     let transport = FakeBlobTransport()
+    let http: FakeHTTPClient
     let repository: NexusRepository
     let clock: TestClock
     let localPosts: LocalPostsModel
@@ -89,10 +98,11 @@ private struct Rig {
     let model: LocalCollectionsModel
     let directory = FileManager.default.temporaryDirectory.appending(path: "LocalCollectionsModelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
 
-    /// `listed` are the posts of the viewer's collections feed once it is loaded (`load()`).
-    init(listed: [TimelinePost] = []) {
+    /// `listed` are the posts of the viewer's collections feed once it is loaded (`load()`), after `failingLoads` failed loads.
+    init(listed: [TimelinePost] = [], failingLoads: Int = 0) {
         let clock = TestClock()
-        let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(responder(listing: listed))), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+        let http = FakeHTTPClient(responder(listing: listed, failing: failingLoads))
+        let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
         let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.wellFormedSessionSecret))
         let writes = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
         let localPosts = LocalPostsModel(viewer: viewer, repository: repository, now: { clock.now })
@@ -105,6 +115,7 @@ private struct Rig {
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         sdk.storeWrites(toURLsContaining: "/pub/pubky.app/posts/")
         let media = MediaWriteService(writes: writes, transport: transport, preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)), sleep: { _ in })
+        self.http = http
         self.repository = repository
         self.clock = clock
         self.localPosts = localPosts
@@ -114,6 +125,9 @@ private struct Rig {
     }
 
     func load() async { await ownList.onAppear() }
+
+    /// How many times the viewer's collections feed was asked for.
+    var streamRequests: Int { http.requests.filter { $0.url?.path.hasSuffix("/v0/stream/posts") == true }.count }
 
     /// What the viewer's homeserver has for a collection.
     func serve(_ content: String, id: String = collectionID, lock: String? = nil) {
@@ -483,6 +497,43 @@ struct LocalCollectionsModelTests {
         #expect(result.outcome == .failed("Session expired. Please sign in."))
         #expect(rig.sdk.writeCalls.isEmpty)
         #expect(await signedOut.toggle(post(itemA), in: collection()) == .failed("Failed to update collection."))
+    }
+
+    // MARK: Loading
+
+    @Test func saveRetriesTheViewersCollectionsWhenTheirLoadFailed() async {
+        let rig = Rig(listed: [collection()], failingLoads: 2)
+        await rig.load()
+        #expect(rig.ownList.phase == .failed(.network), "the session's load failed")
+
+        #expect(await rig.model.loadOwnList() == false, "the sheet tries again, and says so when that fails too")
+        #expect(await rig.model.loadOwnList(), "the next sheet tries again")
+        #expect(rig.ownList.phase == .loaded)
+        #expect(rig.model.ownCollections.map(\.id) == [collection().id])
+        let requests = rig.streamRequests
+        #expect(await rig.model.loadOwnList())
+        #expect(rig.streamRequests == requests, "a loaded list is not loaded again")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func saveWaitsOnALoadOfItsOwnWhileTheSessionsLoadRuns() async {
+        let rig = Rig(listed: [collection()], failingLoads: 1)
+        // Only the session's request is held: the sheet's own goes through.
+        let first = OSAllocatedUnfairLock(initialState: true)
+        rig.http.hold { request in
+            request.url?.path.hasSuffix("/v0/stream/posts") == true && first.withLock { isFirst in
+                defer { isFirst = false }
+                return isFirst
+            }
+        }
+        let session = Task { await rig.load() }
+        await rig.http.waitUntilHeld(1)
+        #expect(rig.ownList.phase == .loading, "the session's load is still running")
+
+        #expect(await rig.model.loadOwnList() == false, "the sheet loads them itself, and says so when that fails")
+        rig.http.releaseHeld()
+        await session.value
+        #expect(rig.ownList.phase == .failed(.network), "the session's request was cancelled, not answered: the failure is the sheet's")
+        #expect(await rig.model.loadOwnList(), "the next sheet tries again")
     }
 
     // MARK: A collection's page

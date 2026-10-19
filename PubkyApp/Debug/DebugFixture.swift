@@ -36,6 +36,10 @@ enum DebugFixture: String, CaseIterable {
     /// The drafts of the fixtures live in a suite of their own, apart from the app's real defaults.
     static let draftsSuiteName = "app.pubky.ios.uiFixtureDrafts"
 
+    /// Adds the viewer's own collection "Reading list" (holding the feed's first post) to the fake Nexus feeds, and its post
+    /// to the fake homeserver, for the collection journeys (see `NexusFixtures.collectionPosts`).
+    static let collectionFixturesArgument = "-uiCollectionFixtures"
+
     /// `-uiReplyParent <image|link>`: a post with only that kind of media is the first card of the feed, for
     /// journeys that reply to it (`NexusFixtures.replyParent(named:)`).
     static let replyParentArgument = "-uiReplyParent"
@@ -158,7 +162,7 @@ enum DebugFixture: String, CaseIterable {
         let liveViewer = arguments.firstIndex(of: Self.liveViewerArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let newAccount = arguments.contains(Self.newAccountArgument)
         let moderation = arguments.contains(ModerationFixtures.argument)
-        let nexusResponder = NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), editFixtures: arguments.contains(Self.editFixturesArgument), newAccount: newAccount)
+        let nexusResponder = NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), editFixtures: arguments.contains(Self.editFixturesArgument), collectionFixtures: arguments.contains(Self.collectionFixturesArgument), newAccount: newAccount)
         let http: any HTTPClient = liveViewer == nil
             ? FakeHTTPClient(moderation ? ModerationFixtures.responder(wrapping: nexusResponder, includingCollection: arguments.contains(ModerationFixtures.collectionArgument)) : nexusResponder)
             : URLSessionHTTPClient()
@@ -250,6 +254,9 @@ enum DebugFixture: String, CaseIterable {
         // in `feeds/`, read back by the edit that follows.
         sdk.storeWrites(toURLsContaining: "/feeds/")
         sdk.storeWrites(toURLsContaining: "/pub/pubky.app/posts/")
+        if arguments.contains(Self.collectionFixturesArgument) {
+            sdk.setPublicFile(NexusFixtures.readingListStoredJSON, at: SocialWriteService.postURI(author: SDKFixtures.pubky, id: NexusFixtures.readingListID))
+        }
         if let viewer = liveViewer, let index = arguments.firstIndex(of: Self.liveMutesArgument), arguments.indices.contains(index + 2), let delay = Double(arguments[index + 2]) {
             let directory = "pubky://\(viewer)/pub/pubky.app/mutes/"
             let files = arguments[index + 1].split(separator: ",").map { ("\(directory)\($0)", "{\"created_at\":0}") }

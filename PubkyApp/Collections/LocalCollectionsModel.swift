@@ -141,6 +141,22 @@ final class LocalCollectionsModel {
         return shown
     }
 
+    // MARK: Loading
+
+    /// Loads `ownList` for a Save post sheet that opens (the web's picker loads the viewer's collections each time it
+    /// opens): nothing to do once it is loaded, and a retry when the session's load failed or is still running, so the
+    /// sheet waits on a load of its own (`retry()` cancels the running one, which then leaves the phase alone). False
+    /// when it failed, for the sheet's "Failed to load collections.".
+    func loadOwnList() async -> Bool {
+        switch ownList.phase {
+        case .failed, .loading: await ownList.retry()
+        case .idle: await ownList.onAppear()
+        case .loaded: break
+        }
+        if case .failed = ownList.phase { return false }
+        return true
+    }
+
     // MARK: Holding
 
     func retain(_ id: String) {

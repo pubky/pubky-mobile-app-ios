@@ -211,7 +211,7 @@ struct PostCardView: View {
                 compose(.repost(of: target))
             }
             // Acts on the card's own post, not `target`: the web saves `postId`, not the displayed original.
-            if FeatureFlags.bookmarks {
+            if FeatureFlags.bookmarks || FeatureFlags.collectionWrites {
                 PostSavePill(post: post)
             } else {
                 PostActionPill(icon: .iconLibrary, accessibilityLabel: "Collect")

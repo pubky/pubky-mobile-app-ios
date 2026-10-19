@@ -711,6 +711,28 @@ enum NexusFixtures {
         ]
     }
 
+    /// The viewer's own collection for the collection journeys (`-uiCollectionFixtures`): "Reading list", holding the
+    /// feed's first post.
+    static let readingListID = "0035QCOLL0001"
+    static let readingListContent: String = String(decoding: try! JSONSerialization.data(withJSONObject: [
+        "name": "Reading list",
+        "description": "",
+        "items": ["pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"],
+        "layout": "grid",
+    ] as [String: Any]), as: UTF8.self)
+
+    /// The collection as Nexus lists it, after the regular feed.
+    static var collectionPosts: [[String: Any]] {
+        [postJSON(id: readingListID, author: SDKFixtures.pubky, content: readingListContent, indexedAt: 1_789_700_000_000, kind: "collection")]
+    }
+
+    /// The same post as the viewer's homeserver stores it, which a membership write reads back.
+    static var readingListStoredJSON: String {
+        String(decoding: try! JSONSerialization.data(withJSONObject: [
+            "content": readingListContent, "kind": "collection", "parent": NSNull(), "embed": NSNull(), "attachments": NSNull(),
+        ] as [String: Any]), as: UTF8.self)
+    }
+
     /// Posts for the deleting and tombstone journeys (`-uiDeletionFixtures`), listed before the regular feed: one of
     /// the viewer's own that nothing points at (deleted for good), one of the viewer's own with a tag (Nexus keeps it
     /// as a tombstone), somebody else's tombstone with a reply under it, and a repost of that tombstone.
@@ -768,10 +790,11 @@ enum NexusFixtures {
 
     /// Responds to the Nexus routes the read side uses; anything else is a 404.
     /// `replyParent` (see `replyParent(named:)`) adds a post at the top of the feed; `deletionFixtures` adds the
-    /// deleting journeys' posts (`deletionPosts`, `deletionReplies`); `editFixtures` the editing journeys' (`editPosts`).
-    /// `newAccount` is a viewer Nexus does not know yet (`-uiNewAccount`): no profile details and no user view for them,
-    /// nobody followed, and the two people the onboarding suggests, each with a `bitcoin` tag.
-    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil, deletionFixtures: Bool = false, editFixtures: Bool = false, newAccount: Bool = false) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
+    /// deleting journeys' posts (`deletionPosts`, `deletionReplies`); `editFixtures` the editing journeys' (`editPosts`);
+    /// `collectionFixtures` adds the viewer's own collection at the end of it (`collectionPosts`). `newAccount` is a
+    /// viewer Nexus does not know yet (`-uiNewAccount`): no profile details and no user view for them, nobody followed,
+    /// and the two people the onboarding suggests, each with a `bitcoin` tag.
+    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil, deletionFixtures: Bool = false, editFixtures: Bool = false, collectionFixtures: Bool = false, newAccount: Bool = false) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
         { request in
             guard let url = request.url else { return .http(status: 404, body: Data()) }
             // Nexus users as the viewer sees them: a new account follows nobody.
@@ -789,7 +812,8 @@ enum NexusFixtures {
             let parent: [[String: Any]] = replyParent.flatMap { Self.replyParent(named: $0) }.map { [$0] } ?? []
             let edits: [[String: Any]] = editFixtures ? editPosts : []
             let feed: [[String: Any]] = deletionFixtures ? deletionPosts + Self.timelinePosts : Self.timelinePosts
-            let timelinePosts = parent + edits + feed
+            let collections: [[String: Any]] = collectionFixtures ? collectionPosts : []
+            let timelinePosts = parent + edits + feed + collections
             let replyPosts = deletionFixtures ? Self.replyPosts + deletionReplies : Self.replyPosts
             let path = url.path
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
@@ -816,8 +840,10 @@ enum NexusFixtures {
                     return .http(status: 200, body: data(param("post_id") == nil || param("post_id") == "0035Q4D3H1SF0" ? Self.replyPosts : []))
                 }
                 if param("source") == "bookmarks" {
-                    let saved = timelinePosts.filter { ($0["details"] as? [String: Any])?["id"] as? String == "0035Q2WK2N3QG" || ($0["details"] as? [String: Any])?["kind"] as? String == "collection" }
-                    return .http(status: 200, body: data(param("kind") == nil ? saved : saved.filter { ($0["details"] as? [String: Any])?["kind"] as? String == param("kind") }))
+                    // The viewer's bookmarks: the picture post and the collections of other people (not the viewer's own "Reading list").
+                    func detail(_ post: [String: Any], _ key: String) -> String? { (post["details"] as? [String: Any])?[key] as? String }
+                    let saved = timelinePosts.filter { detail($0, "id") == "0035Q2WK2N3QG" || (detail($0, "kind") == "collection" && detail($0, "id") != readingListID) }
+                    return .http(status: 200, body: data(param("kind") == nil ? saved : saved.filter { detail($0, "kind") == param("kind") }))
                 }
                 if param("start") != nil || param("skip") != nil { return .http(status: 200, body: data([])) }
                 if let kind = param("kind") {

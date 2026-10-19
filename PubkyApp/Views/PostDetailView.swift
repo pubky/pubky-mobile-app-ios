@@ -7,7 +7,7 @@ struct PostDetailView: View {
     var viewer: UserProfile?
     /// Room the reply bar leaves below itself for the floating bottom bar `MainView` overlays, whose own inset does
     /// not reach this screen: the reply bar would sit under it. The thread scrolls above the reply bar, so it clears
-    /// the floating bar too.
+    /// the floating bar too; without a reply bar the page keeps that room itself.
     var bottomInset: CGFloat = 0
 
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
@@ -51,6 +51,9 @@ struct PostDetailView: View {
                 ReplyBar(post: post, viewer: viewer)
                     .padding(.bottom, bottomInset)
                     .background(Color.baseBackground)
+            } else {
+                // No reply bar (a collection, a deleted post): the end of the page still clears the floating bar.
+                Color.clear.frame(height: bottomInset)
             }
         }
         // Forget the local replies Nexus now returns (here, not in `body`: it changes observable state).
