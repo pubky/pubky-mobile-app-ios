@@ -1,17 +1,17 @@
 import XCTest
 
-/// The onboarding of a new account. `authenticated -uiNewAccount` signs in through the fake Ring as a pubky that has no
-/// `profile.json` and that Nexus does not know, which starts the profile, tags and follow steps. `-uiFailProfileWrites 1`
-/// fails the first `profile.json` write.
+/// The join screen and the onboarding of a new account. `authenticated -uiNewAccount` signs in through the fake Ring as a
+/// pubky that has no `profile.json` and that Nexus does not know, which starts the profile, tags and follow steps.
+/// `-uiFailProfileWrites 1` fails the first `profile.json` write.
 @MainActor
 final class OnboardingUITests: XCTestCase {
     /// The Fixture Author the fake Nexus suggests (`NexusFixtures.author`).
     private let author = "ihgjy51fdnaingcp8rum1omfzd6p8bhm7usune41grd97dho5cwy"
 
-    private func launch(_ extra: [String] = []) -> XCUIApplication {
+    private func launch(fixture: String = "authenticated", newAccount: Bool = true, _ extra: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-uiFixture", "authenticated", "-uiNewAccount"] + extra
+        app.launchArguments = ["-uiFixture", fixture] + (newAccount ? ["-uiNewAccount"] : []) + extra
         app.launch()
         return app
     }
@@ -60,6 +60,44 @@ final class OnboardingUITests: XCTestCase {
         reveal(next, in: app)
         next.tap()
         XCTAssertTrue(app.staticTexts["Follow your best matches."].waitForExistence(timeout: 15))
+    }
+
+    func testNewHereOpensInstallPubkyRingAndBackReturns() {
+        let app = launch(fixture: "signedOut", newAccount: false)
+        let join = app.buttons["signIn.join"]
+        XCTAssertTrue(join.waitForExistence(timeout: 10), "\"New here?\" under the sign-in button")
+        join.tap()
+
+        XCTAssertTrue(element(app, "screen.join").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Pubky Ring is a keychain for your identity keys in the Pubky ecosystem."].exists)
+        XCTAssertTrue(app.staticTexts["Create your pubky in Pubky Ring first. Ring asks for an invite code."].exists, "what iOS needs and the web does not")
+        XCTAssertTrue(element(app, "join.appStore").exists)
+        XCTAssertTrue(element(app, "join.getInvite").exists, "the way to an invite code")
+        let back = app.buttons["join.back"]
+        reveal(back, in: app)
+        back.tap()
+        XCTAssertTrue(element(app, "screen.signIn").waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "screen.join").exists)
+    }
+
+    func testContinueWithPubkyRingSignsInAndStartsTheOnboarding() {
+        let app = launch()
+        let join = app.buttons["signIn.join"]
+        XCTAssertTrue(join.waitForExistence(timeout: 10))
+        join.tap()
+        let next = app.buttons["join.continueWithRing"]
+        XCTAssertTrue(next.waitForExistence(timeout: 5))
+        reveal(next, in: app)
+        next.tap()
+
+        // The fake Ring approves; the pubky has no profile.json: the profile step, not Home.
+        XCTAssertTrue(element(app, "screen.editProfile").waitForExistence(timeout: 20))
+        XCTAssertTrue(app.staticTexts["Create your profile."].waitForExistence(timeout: 10))
+        let name = app.textFields["editProfile.name"]
+        XCTAssertTrue(name.waitForExistence(timeout: 10))
+        XCTAssertFalse((name.value as? String ?? "").isEmpty, "a name to start from")
+        reveal(app.buttons["onboarding.back"], in: app)
+        XCTAssertFalse(app.buttons["onboarding.back"].isEnabled, "the first visit has no Back")
     }
 
     func testNewAccountRunsProfileTagsAndFollowThenWelcome() {
