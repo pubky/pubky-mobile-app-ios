@@ -402,6 +402,83 @@ rules (lengths in code points, the X handle rewrite, the URL scheme check, the A
   entries so the next read goes to Nexus. Unlike the web's local user row (IndexedDB, reconciled with Nexus) it is not
   persisted and has no expiry: an accepted difference, since iOS has no local user database.
 
+### Profile status
+
+Setting a status (web `StatusPickerWrapper`, `useProfileActions.onStatusChange`) is on the own profile: the header ends
+with a button showing the status's emoji, its text and a chevron, which opens a "Select Status" sheet with the eight
+predefined statuses (a check on the current one) and a custom field ("Add status", cut to the specs' 50 UTF-16 units
+like the web's `maxLength`). Choosing one closes the sheet and saves; Done on the keyboard saves the custom text,
+trimmed. Behind `FeatureFlags.profileStatus` (Debug builds until it has been tried on a device); with it off, the
+profile shows the status line below.
+
+- **Reading** (`ProfileStatus`, web `parseStatus`, shown on every profile whatever the flag). A predefined key reads as
+  its emoji and label (`away` is "🕓 Away", `loading` is read but not offered); in anything else the first emoji
+  (`EMOJI_REGEX`: a flag, or a pictograph with skin tones, variation selectors and joined pictographs) is the status's
+  emoji and the text is the rest, trimmed, or "No Status" when nothing is left; text without an emoji is a text-only
+  custom status. No status, or `noStatus`, shows no line. Only a predefined key selects its option in the sheet.
+- **Save** (`ProfileStatusModel`, web `commitUpdateStatus`). It takes the session's profile lock (the one Edit profile
+  saves and the account deletion take), reads `profile.json` fresh on the homeserver lane, changes only `status` and
+  PUTs the result, so the name, bio, links and image stay as the homeserver has them; the PUT is not recorded in
+  `LocalProfileModel`. A failed or unreadable read sends nothing; a 404 (a deleted profile) is refused rather than
+  recreated. The messages are the web's: "Could not update status. Try again." (anything but the next two), "Cannot
+  update the status of a deleted profile" (404) and "Could not load profile. Try again." (no session), shown in the
+  profile-error banner; a success shows nothing. Overlapping choices wait for the lock and are written in order, and a
+  failure does not stop the next.
+- **What shows.** The status being written shows at once. Once saved it shows until Nexus serves a profile indexed
+  after the one it was chosen over (`ProfileStatusModel.saved`, compared by Nexus's own `indexedAt`, never the device
+  clock), so a status set on another client since then wins. The saved status lives in `ProfileStatusModel` and not in
+  `LocalProfileModel`, whose "Local profile" entry lasts the session with no reconcile: a status stored there would hide
+  a status set elsewhere for the rest of the session, and an Edit profile save would do the same.
+- **Differences from the web.** No emoji-picker button: the iOS keyboard has its own emoji key, an emoji typed anywhere
+  in the field is the status's emoji (as `parseStatus` reads it), and the 50-unit cap counts the emoji, so a save never
+  exceeds specs' 50 characters (the web caps the text alone and can fail). A failed save rolls the shown status back,
+  where the web's picker keeps its `localStatus` until the next reload; and where the web keeps its local row until
+  Nexus confirms the same fields or for 5 minutes, a saved status here gives way to the first newer Nexus profile, so two
+  choices made before Nexus indexes the first can show the first for a moment. "No session" is a Keychain miss, mapped to
+  the web's "Could not load profile. Try again.". The line under another profile's pills stays (an existing iOS layout),
+  now read by `parseStatus`; the web shows the emoji beside the name with a tooltip, and in post headers, which iOS does
+  not.
+
+### Deleting the account
+
+Settings ▸ Account ▸ Delete Account (web `DialogDeleteAccount`, `useDeleteAccount`, `ProfileApplication.commitDelete`)
+opens a bottom sheet: "Delete Account", "Are you sure? Your account information cannot be recovered.", the destructive
+confirm and Cancel. Behind `FeatureFlags.accountDeletion` (Debug builds until it has been tried on a device); with it off
+the row stays the disabled "coming soon" button. It deletes the app's data on the homeserver; like the web it deletes
+neither the homeserver account nor the key, and then signs out.
+
+- **Lock and cache.** `DeleteAccountModel` runs the deletion in a task it keeps, inside a background activity, holding
+  the session's profile lock from start to end: a status write or profile save already in flight finishes first, and one
+  made during the deletion waits, then reads a 404 and is refused (nothing recreates `profile.json`). Inside the lock the
+  Nexus cache is wiped first (the web's `LocalProfileService.deleteAll()`), then the files go. One session read.
+- **Listing** (`AccountDeletionService.listAll`, web `HomeserverService.listAll`). Every file under
+  `pubky://<owner>/pub/pubky.app/`, 500 at a time, deep and oldest first, each page starting after the last URL of the
+  one before, over the upload session (`BlobTransport.listPage`, see "Binary uploads"). The pinned FFI's `list` sends no
+  `limit` or `cursor`, so it sees the homeserver's default page of 100 and cannot ask for the next. A 404 is an empty
+  directory. A URL outside the owner's app directory, or a non-empty page with nothing new in it, stops the deletion
+  before the first DELETE.
+- **Order** (`deletionOrder`). Drop `profile.json`, sort the rest by UTF-16 code units (JavaScript's `sort()`, not Swift's
+  scalar order) and reverse it. At the top level that is tags, `settings.json`, posts (newest id first), mutes,
+  `last_read`, follows, files, feeds, bookmarks and blobs, then `profile.json`. Tags go before posts and newer posts
+  (replies) before older ones (their parents), because Nexus keeps a deleted post that something still points at as a
+  `[DELETED]` tombstone.
+- **Deleting.** One DELETE per file through the FFI, up to 3 attempts 500 ms × attempt apart, a 404 counting as done; the
+  last error stops the deletion. Progress is the web's `Math.round(done / total * 100)` with `profile.json` in the
+  total, and the confirm reads "Deleting... N%" with both buttons off and the sheet undismissable while it runs.
+- **Ending.** Success calls `AppSessionModel.signOut()`, so the app shows the sign-in screen, and the dialog stays busy
+  until then. A failure shows "Failed to delete account. Please try again." at the top of the sheet and the button is
+  ready again; nothing is rolled back, and a retry lists what is left. If the background time runs out the deletion
+  stops before its next DELETE and reports the same failure.
+- **Differences from the web.** The listing is over the upload session, not the SDK (the FFI cannot page), and ends at
+  an empty page where the web ends at a short one: one more request, and a homeserver that caps pages below 500 cannot
+  cut the deletion short. The listing is checked, where the web trusts the homeserver: a URL outside the app directory,
+  or a page with nothing new in it, stops the deletion before the first DELETE. The failure shows in the sheet, because
+  the app's banners are underneath it. After a deletion the app shows the sign-in screen, as Sign out does; there is no
+  "See you soon!" page. Writes made outside the profile lock (a settings sync or a mute in flight, an avatar uploaded
+  before an Edit profile save takes the lock) can land after their file was listed or deleted, as on the web; the sheet
+  covers Settings, so none can start once the deletion runs. Others' replies and tags on your posts still make Nexus
+  keep those posts as `[DELETED]`.
+
 ### Cards as buttons
 
 A post card is a `Button` (`CardOpenButton`) laid behind its content, so VoiceOver, Switch Control and Full Keyboard
@@ -448,6 +525,15 @@ any delegate can stop it. Redirects are refused (`willPerformHTTPRedirection` an
 so is every 1xx but 100: the delegate cancels the task and the status is reported as a refused hand-off. Response
 bodies are capped: a PUT keeps 256 bytes and is cancelled past 64 KiB, `/info` keeps 16 KiB, a HEAD nothing. A 201 is
 created, another 2xx accepted, anything else an HTTP error whose body is never shown.
+
+**Listing.** Like `GET /info` and the blob HEAD, the app directory's listing goes over URLSession, not the FFI
+(`BlobTransport.listPage`, used by the account deletion): an unauthenticated `GET` of the directory on the same session,
+trust and redirect refusal as the uploads, with no cookie, `limit=500` and the last URL of the previous page
+form-encoded as `cursor`, deep and oldest first as pubky 0.10's `ListBuilder` asks. The path follows `/info` like the
+blob's (`/storage/<owner>/pub/pubky.app/` or the legacy `/pub/pubky.app/` with `pubky-host`). The cursor must be a URL
+inside the owner's app directory. A 200's body is `pubky://` lines (trimmed, empty ones skipped); the body is capped at
+1 MiB and a page cut there is an error, never a short listing; anything else is an HTTP error, a missing directory being
+a 404.
 
 **Trust.** `HomeserverTrust` evaluates `homeserver.pubky.app` against the ISRG roots only (X1, X2, YE and YR, bundled
 in `Resources/ISRG` with their SHA-256 pinned by a test, through `SecTrustSetAnchorCertificatesOnly`), so a
@@ -508,3 +594,7 @@ Composing), and a saved avatar from its uploaded file for the session (`LocalPro
 
 When pubky-core-ffi gains `try_poll_cookie_auth_once` / `cancel_cookie_auth_flow`, only `LivePubkySDKClient`
 changes (a poll loop with real cancellation). `PubkyAuthService`, the state machine and the views stay as they are.
+
+When pubky-core-ffi gains a paged `list` (with `limit`, `cursor`, `reverse` and `shallow`), it replaces
+`BlobTransport.listPage`, and only `AccountDeletionService` and the other listings (custom feeds, mutes, which see at
+most the first 100 entries today) change with it.

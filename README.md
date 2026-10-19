@@ -42,6 +42,12 @@ the app's own URLSession upload (the FFI sends text only).
   the avatar, which is picked, cropped to a square and uploaded like a photo. A save sends only what you changed,
   merged into the `profile.json` your homeserver has, so a status or anything else set on another client stays. The
   saved profile shows everywhere at once.
+- A status from your profile (Debug builds until tested on a device): the web's eight statuses or a custom one, with
+  the keyboard's own emoji. Only `status` changes in your `profile.json`, merged into the copy your homeserver has.
+  Every profile shows a status the way the web reads it ("🕓 Away" for `away`).
+- Delete Account, from Settings ▸ Account (Debug builds until tested on a device): asks first, then deletes every
+  file of the app on your homeserver in the web's order with `profile.json` last (tags before posts, replies before
+  their parents), shows the web's progress, and signs out. The homeserver account and your key stay, as on the web.
 - Your new post, reply or repost appears at once in the feed, on your profile and in its thread while Nexus catches
   up, with a "Post published" (or "Reply published", "Reposted") banner that opens it, or a plain repost's original.
 - The "More" menu of a post: copy its link, copy its text (not for articles and collections, whose content is
@@ -60,9 +66,8 @@ Deleted posts that Nexus keeps show the placeholder on cards, in the detail and 
 buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
 menu on them stay separate controls.
 
-**Not yet**: setting a status, deleting the account, editing posts, deleting collections and the files of a deleted
-post, video, audio and file uploads, articles, drafts that survive an app kill, bookmarks, creating feeds and
-collections, push notifications.
+**Not yet**: editing posts, deleting collections and the files of a deleted post, video, audio and file uploads,
+articles, drafts that survive an app kill, bookmarks, creating feeds and collections, push notifications.
 
 ## Requirements
 
@@ -126,10 +131,11 @@ contain no fixture path. The XCUITests in `PubkyAppUITests` use these fixtures. 
 signed-in account with a small feed, a profile, notifications, two custom feeds and working (fake) writes.
 `-uiFailPostWrites <n>` makes the first n post, reply or repost writes fail (deletes included) with a 503 before
 writes succeed again, for retry journeys, and `-uiFailProfileWrites <n>` does the same for `profile.json` (an Edit
-profile save). `-uiDeletionFixtures` adds the posts the deleting journeys need to the feed: two of the account's own,
-a tombstone with a reply under it, and a repost of that tombstone. `-uiAttachSampleImage` opens every composer with
-one photo attached (a JPEG drawn at launch), and `-uiAvatarSampleImage` makes Edit profile's avatar pick take that
-picture cropped to its centre, since UI tests can drive neither the photo picker nor the crop screen.
+profile save, a status, or the last DELETE of an account deletion). `-uiDeletionFixtures` adds the posts the deleting
+journeys need to the feed: two of the account's own, a tombstone with a reply under it, and a repost of that tombstone.
+`-uiAttachSampleImage` opens every composer with one photo attached (a JPEG drawn at launch), and `-uiAvatarSampleImage`
+makes Edit profile's avatar pick take that picture cropped to its centre, since UI tests can drive neither the photo
+picker nor the crop screen.
 
 To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
 `-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
