@@ -102,4 +102,40 @@ struct PubkyAppSpecsKitContractTests {
         let deepLink = parseDeepLink(url: "pubkyauth://signin?caps=/pub/pubky.app/:rw&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8&relay=https://httprelay.pubky.app/inbox")
         #expect(deepLink[0] == "false")
     }
+
+    // MARK: Articles and edits
+
+    @Test func editPostKeepsTheIDAndOnlyTheContentChanges() throws {
+        let created = try createPost(author: author, content: "old", kind: "short", parent: nil, embed: nil, attachments: nil)
+        let edited = try editPost(author: author, postId: created.id, content: "  new  ", kind: "short", parent: nil, embed: nil, attachments: nil, lock: nil)
+        #expect(edited.id == created.id)
+        #expect(edited.path == created.path)
+        #expect(edited.url == created.url)
+        #expect(edited.json.contains("\"content\":\"new\""))
+        #expect(!edited.json.contains("lock"), "an unlocked post is written without a lock field")
+
+        let original = postUri(author: author, postId: "0034A0X7NJ52G")
+        let file = fileUri(author: author, fileId: "0035Q4D3H1SF0")
+        let lock = "pubky://\(author)/pub/locks/abc"
+        let kept = try editPost(
+            author: author, postId: created.id, content: "new", kind: "image", parent: original,
+            embed: SpecsPostEmbed(uri: original, kind: "short"), attachments: [file], lock: lock
+        )
+        let json = try JSONSerialization.jsonObject(with: Data(kept.json.utf8)) as? [String: Any]
+        #expect(json?["kind"] as? String == "image")
+        #expect(json?["parent"] as? String == original)
+        #expect((json?["embed"] as? [String: Any])?["uri"] as? String == original)
+        #expect(json?["attachments"] as? [String] == [file])
+        #expect(json?["lock"] as? String == lock)
+
+        #expect(throws: SpecsError.self) { try editPost(author: author, postId: created.id, content: "", kind: "short", parent: nil, embed: nil, attachments: nil, lock: nil) }
+        #expect(throws: SpecsError.self) { try editPost(author: author, postId: "0000000000000", content: "new", kind: "short", parent: nil, embed: nil, attachments: nil, lock: nil) }
+    }
+
+    @Test func articleContentIsWhatJSONStringifyWrites() {
+        // JSON.stringify({ title: title.trim(), body: body.trim() }) in the web's order, trimmed as JavaScript trims.
+        #expect(articleContent(title: " A \"T\" ", body: "\n x\\y\n") == #"{"title":"A \"T\"","body":"x\\y"}"#)
+        #expect(articleContent(title: "t", body: "a\u{1}b") == #"{"title":"t","body":"a\u0001b"}"#)
+        #expect(articleContent(title: "\u{FEFF}T\u{3000}", body: "\u{85}b") == "{\"title\":\"T\",\"body\":\"\u{85}b\"}", "U+FEFF is trimmed, U+0085 is kept")
+    }
 }
