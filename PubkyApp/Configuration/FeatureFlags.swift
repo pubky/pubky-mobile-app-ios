@@ -78,4 +78,12 @@ enum FeatureFlags {
     #else
     static let sendFeedback = false
     #endif
+    /// Blurring what the moderation account flagged (web `ModerationBlurOverlay`), as the Privacy setting "Blur censored
+    /// posts or profile pictures" promises: post content, collections and profile pictures. `false` blurs nothing,
+    /// whatever the setting says. On in Debug only until it is tried on a device.
+    #if DEBUG
+    static let moderationBlur = true
+    #else
+    static let moderationBlur = false
+    #endif
 }

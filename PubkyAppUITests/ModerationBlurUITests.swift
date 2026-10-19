@@ -1,0 +1,116 @@
+import XCTest
+
+/// What the moderation account flagged, over the `restored` fixture with `-uiModerationFixtures`: a post of the flagged
+/// author at the top of the feed, and a plain repost of it under it. The feed is the fake Nexus; nothing here leaves the
+/// device.
+@MainActor
+final class ModerationBlurUITests: XCTestCase {
+    private static let flaggedText = "A post the moderator flagged"
+
+    private func launch(_ extra: [String] = []) -> XCUIApplication {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiFixture", "restored", "-uiModerationFixtures"] + extra
+        app.launch()
+        return app
+    }
+
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id]
+    }
+
+    private func placeholders(_ app: XCUIApplication) -> XCUIElementQuery {
+        app.buttons.matching(identifier: "post.moderated")
+    }
+
+    func testAModeratedPostIsBlurredUntilTapped() {
+        let app = launch()
+        let placeholder = placeholders(app).firstMatch
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 15), "the flagged post is a placeholder")
+        XCTAssertEqual(placeholder.label, "Post content moderated.")
+        XCTAssertFalse(app.staticTexts[Self.flaggedText].exists, "its text is not drawn")
+
+        placeholder.tap()
+        XCTAssertTrue(app.staticTexts[Self.flaggedText].firstMatch.waitForExistence(timeout: 5), "tapping shows it")
+        XCTAssertFalse(element(app, "screen.postDetail").exists, "the tap showed the post, it did not open it")
+    }
+
+    func testTheRepostPreviewOfAModeratedPostIsBlurredAndShowingItShowsBoth() {
+        let app = launch()
+        let all = placeholders(app)
+        XCTAssertTrue(all.firstMatch.waitForExistence(timeout: 15))
+        XCTAssertEqual(all.count, 2, "the post itself and the preview of it in the repost")
+
+        all.element(boundBy: 1).tap()
+        XCTAssertTrue(app.staticTexts[Self.flaggedText].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertEqual(all.count, 0, "one post, shown once: both places show it")
+        XCTAssertFalse(element(app, "screen.postDetail").exists, "and the repost behind the preview did not open")
+    }
+
+    func testAPostShownOnTheCardIsShownInItsDetail() {
+        let app = launch()
+        let placeholder = placeholders(app).firstMatch
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 15))
+        placeholder.tap()
+        let text = app.staticTexts[Self.flaggedText].firstMatch
+        XCTAssertTrue(text.waitForExistence(timeout: 5))
+
+        text.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.25)).tap()
+        XCTAssertTrue(element(app, "screen.postDetail").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[Self.flaggedText].firstMatch.waitForExistence(timeout: 5), "the detail shows the text")
+        XCTAssertEqual(placeholders(app).count, 0, "and no placeholder")
+    }
+
+    func testAModeratedCollectionIsBlurredUntilTapped() {
+        let app = launch(["-uiModerationCollection"])
+        let placeholder = placeholders(app).firstMatch
+        XCTAssertTrue(placeholder.waitForExistence(timeout: 15), "the flagged collection is the first card")
+        XCTAssertEqual(placeholder.label, "Collection content moderated.")
+        XCTAssertFalse(app.buttons["Collection Lightning Leaders, 2 posts"].exists, "the collection card is not drawn")
+
+        placeholder.tap()
+        XCTAssertTrue(app.buttons["Collection Lightning Leaders, 2 posts"].waitForExistence(timeout: 5), "tapping shows the collection")
+        XCTAssertFalse(element(app, "screen.postDetail").exists, "the tap showed the collection, it did not open it")
+    }
+
+    /// The composer says what the card says, not what it hides.
+    func testTheReplyComposerDoesNotSayWhatTheModeratedParentHides() {
+        let app = launch()
+        let card = app.descendants(matching: .any).matching(identifier: "post.card").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        card.buttons["post.reply"].tap()
+
+        let parent = element(app, "composer.parent")
+        XCTAssertTrue(parent.waitForExistence(timeout: 10), "the post being answered")
+        XCTAssertEqual(parent.label, "Replying to Flagged Author: Post content moderated.")
+        XCTAssertFalse(app.staticTexts[Self.flaggedText].exists, "its text is not drawn either")
+    }
+
+    func testTheRepostComposerDoesNotSayWhatTheModeratedOriginalHides() {
+        let app = launch()
+        let card = app.descendants(matching: .any).matching(identifier: "post.card").firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 15))
+        card.buttons["post.repost"].tap()
+
+        let preview = element(app, "composer.repostPreview")
+        XCTAssertTrue(preview.waitForExistence(timeout: 10), "the post being reposted")
+        XCTAssertEqual(preview.label, "Reposting Flagged Author: Post content moderated.")
+    }
+
+    func testTurningTheSettingOffShowsModeratedPosts() {
+        let app = launch()
+        XCTAssertTrue(placeholders(app).firstMatch.waitForExistence(timeout: 15), "blurred to begin with")
+
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(element(app, "screen.settings").waitForExistence(timeout: 10))
+        element(app, "settings.tab.privacy").tap()
+        let toggle = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Blur censored posts or profile pictures")).firstMatch
+        XCTAssertTrue(toggle.waitForExistence(timeout: 5))
+        toggle.tap()
+
+        app.buttons["Home"].tap()
+        XCTAssertTrue(app.staticTexts[Self.flaggedText].firstMatch.waitForExistence(timeout: 10), "shown without a tap")
+        XCTAssertEqual(placeholders(app).count, 0)
+    }
+}

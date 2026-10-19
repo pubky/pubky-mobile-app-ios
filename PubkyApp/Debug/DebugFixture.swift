@@ -153,8 +153,10 @@ enum DebugFixture: String, CaseIterable {
         let replyParent = arguments.firstIndex(of: Self.replyParentArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let liveViewer = arguments.firstIndex(of: Self.liveViewerArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let newAccount = arguments.contains(Self.newAccountArgument)
+        let moderation = arguments.contains(ModerationFixtures.argument)
+        let nexusResponder = NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), editFixtures: arguments.contains(Self.editFixturesArgument), newAccount: newAccount)
         let http: any HTTPClient = liveViewer == nil
-            ? FakeHTTPClient(NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), editFixtures: arguments.contains(Self.editFixturesArgument), newAccount: newAccount))
+            ? FakeHTTPClient(moderation ? ModerationFixtures.responder(wrapping: nexusResponder, includingCollection: arguments.contains(ModerationFixtures.collectionArgument)) : nexusResponder)
             : URLSessionHTTPClient()
 
         switch self {
@@ -273,6 +275,7 @@ enum DebugFixture: String, CaseIterable {
             backgroundActivity: NoopBackgroundActivity(),
             blobTransport: blobTransport,
             support: SupportService(http: FakeHTTPClient(SupportFixtures.responder(failingFirst: supportFailures)), webURL: AppConfiguration.production.webURL),
+            imageLoader: moderation ? ModerationFixtures.imageLoader() : .shared,
             drafts: drafts
         )
     }

@@ -9,6 +9,8 @@ struct ComposerParentPreview: View, Equatable {
     let post: TimelinePost
     let endpoints: NexusEndpoints
 
+    @Environment(ModerationModel.self) private var moderation: ModerationModel?
+
     /// Lines of the parent's text before it is cut off.
     static let lineLimit = 3
 
@@ -20,6 +22,8 @@ struct ComposerParentPreview: View, Equatable {
 
     var body: some View {
         let content = ComposerParentContent(post)
+        // Flagged by the moderation account and not shown yet: the card behind the sheet is where it is shown.
+        let moderated = moderation?.isBlurred(post) == true
         HStack(alignment: .top, spacing: Spacing.s3) {
             VStack(spacing: Spacing.s1) {
                 AvatarView(url: avatarURL, name: post.author?.name, size: 40, pubky: post.details.author)
@@ -35,7 +39,11 @@ struct ComposerParentPreview: View, Equatable {
                         .frame(minHeight: 40, alignment: .leading)
                 } else {
                     header
-                    parts(of: content)
+                    if moderated {
+                        moderatedNote
+                    } else {
+                        parts(of: content)
+                    }
                 }
             }
             .padding(.bottom, Spacing.s4)
@@ -44,7 +52,7 @@ struct ComposerParentPreview: View, Equatable {
         // Read-only: links in the text must not navigate behind the sheet.
         .allowsHitTesting(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(ComposerParentContent.spokenLabel("Replying to", for: post))
+        .accessibilityLabel(ComposerParentContent.spokenLabel("Replying to", for: post, moderated: moderated))
         .accessibilityIdentifier(AccessibilityID.composerParentPreview)
     }
 
@@ -61,6 +69,16 @@ struct ComposerParentPreview: View, Equatable {
                 .lineLimit(1)
         }
         .frame(minHeight: 40, alignment: .leading)
+    }
+
+    /// What stands for the content of a moderated parent (web `ModerationBlurOverlay`).
+    private var moderatedNote: some View {
+        HStack(spacing: Spacing.s2) {
+            Image(.iconEyeOff).resizable().frame(width: 16, height: 16)
+            Text(ModeratedContentView.Kind(postKind: post.details.kind).label)
+        }
+        .font(PubkyFont.caption)
+        .foregroundStyle(Color.baseMutedForeground)
     }
 
     /// The text, then the media: thumbnails, files, the attachments Nexus has not described yet, and the

@@ -35,6 +35,8 @@ struct MainView: View {
     @State private var home: HomeTimelineModel
     @State private var discovery: DiscoveryModel
     @State private var preferences: PreferencesModel
+    /// What the moderation account flagged and the viewer has not chosen to see.
+    @State private var moderation: ModerationModel
     @State private var hot: HotModel
     @State private var search: SearchModel
     @State private var notifications: NotificationsModel
@@ -93,7 +95,9 @@ struct MainView: View {
         _router = State(initialValue: Router(viewer: pubky))
         _home = State(initialValue: HomeTimelineModel(repository: nexus, viewer: pubky, filter: carryOver?.homeFilter ?? .default))
         _discovery = State(initialValue: DiscoveryModel(repository: nexus, viewer: pubky))
-        _preferences = State(initialValue: PreferencesModel(store: preferencesStore, pubky: pubky, sync: preferencesSync))
+        let preferences = PreferencesModel(store: preferencesStore, pubky: pubky, sync: preferencesSync)
+        _preferences = State(initialValue: preferences)
+        _moderation = State(initialValue: ModerationModel(preferences: preferences, rules: ModerationRules(configuration: nexus.endpoints.configuration)))
         _hot = State(initialValue: HotModel(repository: nexus, viewer: pubky))
         _search = State(initialValue: SearchModel(repository: nexus, viewer: pubky))
         _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
@@ -143,6 +147,7 @@ struct MainView: View {
         .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, drafts: drafts, viewer: pubky, profile: profile, router: router, notices: notices))
         .modifier(SupportPresentation(presenter: support, viewer: pubky, profile: profile, localProfile: localProfile, nexus: nexus))
         .environment(preferences)
+        .environment(moderation)
         .environment(follows)
         .environment(tagWrites)
         .environment(localPosts)
