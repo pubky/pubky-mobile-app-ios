@@ -98,7 +98,13 @@ private struct Rig {
     let localProfile: LocalProfileModel
     let model: EditProfileModel
 
-    init(signedIn: Bool = true, http: FakeHTTPClient = FakeHTTPClient(NexusFixtures.responder())) {
+    /// `mode: .create` is a form for an account with no `profile.json` yet: pass `profileJSON: nil` with it.
+    init(
+        signedIn: Bool = true,
+        http: FakeHTTPClient = FakeHTTPClient(NexusFixtures.responder()),
+        mode: EditProfileModel.Mode = .edit,
+        profileJSON: String? = SDKFixtures.profileJSON
+    ) {
         self.http = http
         let clock = TestClock()
         self.clock = clock
@@ -110,13 +116,13 @@ private struct Rig {
         self.localProfile = localProfile
         sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
-        sdk.setPublicFile(SDKFixtures.profileJSON, at: Self.profileURI)
-        model = Self.form(sdk: sdk, store: store, transport: transport, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory)
+        sdk.setPublicFile(profileJSON, at: Self.profileURI)
+        model = Self.form(sdk: sdk, store: store, transport: transport, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory, mode: mode)
     }
 
     /// Another form over the same session, Nexus and local profile (a second visit to the screen).
     func makeModel() -> EditProfileModel {
-        Self.form(sdk: sdk, store: store, transport: transport, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory)
+        Self.form(sdk: sdk, store: store, transport: transport, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory, mode: .edit)
     }
 
     private static func form(
@@ -127,7 +133,8 @@ private struct Rig {
         outcomes: Outcomes,
         repository: NexusRepository,
         localProfile: LocalProfileModel,
-        directory: URL
+        directory: URL,
+        mode: EditProfileModel.Mode
     ) -> EditProfileModel {
         let writes = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
         let media = MediaWriteService(
@@ -144,6 +151,7 @@ private struct Rig {
             backgroundActivity: activity,
             localProfile: localProfile,
             scratch: MediaScratch(directory: directory.appending(path: "scratch", directoryHint: .isDirectory)),
+            mode: mode,
             onFinish: { outcomes.list.append($0) }
         )
     }
@@ -214,6 +222,11 @@ private struct Rig {
     }
 
     var userRequests: Int { http.requests.filter { $0.url?.path.contains("/v0/user/") == true }.count }
+
+    /// The `PUT …/v0/ingest/<viewer>` requests Nexus saw.
+    var ingestRequests: [URLRequest] {
+        http.requests.filter { $0.httpMethod == "PUT" && $0.url?.path.hasSuffix("/v0/ingest/\(viewer)") == true }
+    }
 }
 
 // MARK: - Seed
@@ -1079,5 +1092,254 @@ struct EditProfileModelTests {
         #expect(rig.outcomes.list == [.saved])
         let links = try #require(try rig.lastProfileJSON()["links"] as? [[String: String]])
         #expect(links.count == 1, "the save sent what it validated")
+    }
+
+    // MARK: Create (onboarding)
+
+    /// A created account: one `profile.json` written by a first save, as `name` says. The homeserver stores writes, so
+    /// a revisit reads what was sent.
+    private func created(_ rig: Rig, name: String = "Alpha Name") async throws {
+        rig.sdk.storeWrites(toURLsContaining: "/profile.json")
+        await rig.model.load()
+        rig.model.name = name
+        await rig.model.save()?.value
+        try #require(rig.outcomes.list == [.saved], "the create worked")
+    }
+
+    @Test func aCreateFormSeedsARandomNameAndTheDefaultRowsWithoutNexus() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        await rig.model.load()
+
+        #expect(rig.model.phase == .loaded && rig.model.mode == .create)
+        let parts = rig.model.name.split(separator: "-").map(String.init)
+        #expect(parts.count == 3 && ProfileFormRules.usernameAdjectives.contains(parts[0]), "Adjective-Noun-Noun: \(rig.model.name)")
+        #expect(rig.model.nameError == nil && rig.model.canSubmit, "the random name is valid")
+        #expect(rig.model.bio == "" && rig.model.links == ProfileFormRules.defaultLinks)
+        #expect(rig.model.avatar == .unchanged(nil) && !rig.model.hasAvatarPreview)
+        #expect(rig.model.submitText == .continue, "the onboarding's idle text")
+        #expect(rig.http.requests.isEmpty, "Nexus does not know the account: nothing is fetched")
+        #expect(rig.sdk.publicReadCalls.isEmpty && rig.model.seedDetails == nil)
+    }
+
+    @Test func aCreateSavePUTsTheWholeProfileWithoutReadingIt() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        await rig.model.load()
+        rig.model.name = "  Satoshi  "
+        rig.model.setLinkURL("https://bitcoin.org", at: 0)
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.saved])
+        #expect(rig.sdk.publicReadCalls.isEmpty, "no read of profile.json before the PUT: there is none to merge into")
+        #expect(rig.profilePuts.count == 1 && rig.sdk.writeCalls.count == 1, "one PUT, nothing else")
+        let json = try rig.lastProfileJSON()
+        #expect(json["name"] as? String == "Satoshi")
+        #expect(json["bio"] as? String == "", "bio is always written")
+        #expect(json["links"] as? [[String: String]] == [["title": "WEBSITE", "url": "https://bitcoin.org/"]], "the empty X row is dropped, the title upper-case")
+        #expect(json["image"] == nil, "no avatar, none written")
+        #expect(json["status"] == nil, "a new profile has no status")
+        #expect(rig.localProfile.entry?.name == "Satoshi")
+    }
+
+    @Test func aCreateWithAnAvatarUploadsItThenWritesItsFileURI() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        guard case .picked(let crop) = rig.model.avatar else {
+            Issue.record("expected a picked avatar")
+            return
+        }
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.saved])
+        #expect(rig.transport.putCalls.count == 1, "one blob")
+        let record = try #require(rig.fileRecordPuts.first)
+        #expect(try rig.lastProfileJSON()["image"] as? String == record.url, "the new file URI")
+        #expect(rig.sdk.writeCalls.map(\.url).last == Rig.profileURI, "the record, then the profile")
+        #expect(rig.sdk.publicReadCalls.isEmpty, "still no read")
+        #expect(!Self.exists(crop), "the crop is not needed once uploaded")
+        guard case .replaced(let local)? = rig.localProfile.entry?.avatar else {
+            Issue.record("expected the uploaded file as the local avatar")
+            return
+        }
+        #expect(rig.model.avatar == .unchanged(local), "the form shows the saved picture")
+        #expect(rig.store.readCount == 1, "one session read for the upload and the PUT")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theCreateSubmitTextIsContinueThenTheWebsSteps() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        await rig.model.load()
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        #expect(rig.model.submitText == .continue)
+        rig.transport.hold()
+        rig.sdk.holdWrites()
+        let saving = try #require(rig.model.save())
+        #expect(rig.model.submitText == .saving && rig.model.isSaving && !rig.model.canSubmit)
+
+        await rig.transport.waitUntilPutsHeld(1)
+        #expect(rig.model.submitText == .uploadingAvatar)
+        rig.transport.release()
+        await rig.sdk.waitUntilWritesHeld(1)
+        #expect(rig.model.submitText == .uploadingAvatar, "the file record is part of the upload")
+        rig.sdk.releaseNextWrite()
+        await rig.sdk.waitUntilWritesHeld(1)
+        #expect(rig.model.submitText == .savingProfile)
+        rig.sdk.releaseWrites()
+        await saving.value
+        #expect(rig.outcomes.list == [.saved])
+        #expect(rig.model.submitText == .continue && !rig.model.isSaving, "ready for its revisit")
+    }
+
+    @Test(arguments: [
+        ("503 Service Unavailable", "Could not refresh profile"),
+        ("403 Forbidden", "Could not save profile"),
+        ("401 Unauthorized", "Session expired. Please sign in."),
+    ])
+    func aFailedCreateSaysCouldNotRefreshProfileAndTryAgain(status: String, message: String) async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        await rig.model.load()
+        rig.sdk.setWriteFailure(ffiError(status))
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.failed(message: message)])
+        #expect(rig.model.submitText == .tryAgain && !rig.model.isSaving && rig.model.canSubmit)
+        #expect(rig.model.mode == .create && rig.localProfile.entry == nil)
+        await rig.model.ingestTask?.value
+        #expect(rig.ingestRequests.isEmpty, "Nexus is asked once the profile is written")
+
+        rig.sdk.setWriteFailure(nil)
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list.last == .saved, "Try again! writes it")
+        #expect(rig.model.mode == .edit)
+    }
+
+    @Test func aCreateWithoutASessionSaysSessionExpired() async throws {
+        let rig = Rig(signedIn: false, mode: .create, profileJSON: nil)
+        await rig.model.load()
+        await rig.model.save()?.value
+        #expect(rig.outcomes.list == [.failed(message: "Session expired. Please sign in.")])
+        #expect(rig.sdk.writeCalls.isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCreateRecordsTheLocalProfileAndAsksNexusToIngest() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        rig.http.hold(matching: { $0.httpMethod == "PUT" && $0.url?.path.hasSuffix("/v0/ingest/\(viewer)") == true })
+        await rig.model.load()
+        rig.model.name = "Satoshi"
+        await rig.model.save()?.value
+        await rig.http.waitUntilHeld(1)
+
+        #expect(rig.ingestRequests.count == 1, "PUT /v0/ingest/<viewer>, held")
+        #expect(rig.ingestRequests.first?.httpBody == nil)
+        #expect(rig.localProfile.entry?.name == "Satoshi", "what was sent, shown at once")
+        #expect(rig.outcomes.list == [.saved], "the save does not wait for Nexus")
+        rig.http.releaseHeld()
+    }
+
+    @Test func afterACreateTheFormIsAnEditOfWhatWasSent() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        try await created(rig, name: "Satoshi")
+
+        #expect(rig.model.mode == .edit)
+        #expect(!rig.model.isDirty, "nothing changed since the save")
+        #expect(!rig.model.isSaving && rig.model.submitText == .continue)
+        #expect(rig.model.seedDetails?.name == "Satoshi" && rig.model.name == "Satoshi")
+        #expect(rig.model.links == ProfileFormRules.defaultLinks, "no links were sent: the default rows")
+    }
+
+    @Test func aRevisitWithChangesMergesIntoTheCreatedProfile() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        try await created(rig, name: "Satoshi")
+        #expect(rig.sdk.publicReadCalls.isEmpty)
+
+        rig.model.bio = "Edited"
+        #expect(rig.model.isDirty)
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.saved, .saved])
+        #expect(rig.sdk.publicReadCalls == [Rig.profileURI], "a revisit is an edit: it reads, then PUTs once")
+        #expect(rig.profilePuts.count == 2)
+        let json = try rig.lastProfileJSON()
+        #expect(json["name"] as? String == "Satoshi" && json["bio"] as? String == "Edited")
+    }
+
+    @Test func anOnboardingEditSaveLeavesTheFormUsable() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        try await created(rig, name: "Satoshi")
+        rig.model.bio = "Edited"
+        await rig.model.save()?.value
+
+        #expect(!rig.model.isSaving && rig.model.submitText == .continue && rig.model.canSubmit, "not left busy, as /settings/edit is")
+        #expect(rig.model.bio == "Edited" && !rig.model.isDirty)
+    }
+
+    @Test func afterARevisitSaveTheFormIsAnEditOfThatSave() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        try await created(rig, name: "Alpha Name")
+        rig.model.name = "Beta Name"
+        await rig.model.save()?.value
+        #expect(!rig.model.isDirty && rig.model.seedDetails?.name == "Beta Name")
+
+        await rig.pickAndCrop(try rig.pickedJPEG())
+        #expect(rig.model.isDirty, "a picked avatar is a change")
+        await rig.model.save()?.value
+        guard case .unchanged(let saved?) = rig.model.avatar else {
+            Issue.record("expected the saved picture, got \(rig.model.avatar)")
+            return
+        }
+        #expect(!rig.model.isDirty && rig.model.hasAvatarPreview)
+        #expect(rig.localProfile.entry?.avatar == .replaced(saved))
+
+        rig.model.deleteAvatar()
+        #expect(rig.model.isDirty)
+        await rig.model.save()?.value
+        #expect(rig.model.avatar == .unchanged(nil) && !rig.model.isDirty, "a deleted picture is none now, not a pending change")
+        #expect(try rig.lastProfileJSON()["image"] == nil)
+    }
+
+    @Test func aRevisitBackToTheFirstNameIsDirtyAndSavesIt() async throws {
+        let rig = Rig(mode: .create, profileJSON: nil)
+        try await created(rig, name: "Alpha Name")
+        rig.model.name = "Beta Name"
+        await rig.model.save()?.value
+        rig.model.name = "Alpha Name"
+        #expect(rig.model.isDirty, "compared with the last save (Beta), not the first")
+        await rig.model.save()?.value
+
+        #expect(rig.profilePuts.count == 3)
+        #expect(try rig.lastProfileJSON()["name"] as? String == "Alpha Name", "Alpha, not left as Beta")
+    }
+
+    @Test func anEditIsDirtyOnlyWhenSomethingDiffersFromTheSeed() async throws {
+        let rig = Rig()
+        #expect(!rig.model.isDirty, "nothing seeded")
+        await rig.model.load()
+        #expect(!rig.model.isDirty)
+        rig.model.name = "Other"
+        #expect(rig.model.isDirty)
+        rig.model.name = "Satoshi"
+        #expect(!rig.model.isDirty)
+        rig.model.bio = "Hello"
+        #expect(rig.model.isDirty)
+        rig.model.bio = ""
+        rig.model.setLinkURL("https://example.com", at: 0)
+        #expect(rig.model.isDirty)
+        rig.model.setLinkURL("https://bitcoin.org", at: 0)
+        #expect(!rig.model.isDirty)
+        rig.model.deleteAvatar()
+        #expect(rig.model.isDirty)
+
+        let creating = Rig(mode: .create, profileJSON: nil)
+        await creating.model.load()
+        creating.model.name = "Changed"
+        #expect(!creating.model.isDirty, "a create has no seed to differ from")
+    }
+
+    @Test func profileCreateMessageFallsBackToCouldNotRefreshProfile() {
+        #expect(ComposeFailure.cancelled.profileCreateMessage == "Could not refresh profile")
+        #expect(ComposeFailure.write(.homeserver(ffiError("503 Service Unavailable"))).profileCreateMessage == "Could not refresh profile")
+        #expect(ComposeFailure.write(.homeserver(ffiError("403 Forbidden"))).profileCreateMessage == "Could not save profile")
+        #expect(ComposeFailure.write(.notSignedIn).profileCreateMessage == "Session expired. Please sign in.")
+        #expect(ComposeFailure.media(.preparation(.tooLarge)).profileCreateMessage == ComposeFailure.rawSizeLimitMessage)
+        #expect(ComposeFailure.cancelled.profileMessage == "Could not update profile", "an edit keeps its own fallback")
     }
 }

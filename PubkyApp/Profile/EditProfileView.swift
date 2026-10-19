@@ -3,12 +3,25 @@ import PhotosUI
 import SwiftUI
 import TOCropViewController
 
+/// The onboarding's profile step around the form (web `/onboarding/profile`, `CreateProfileForm`): "Create your
+/// profile." instead of "Edit your profile.", Back instead of Cancel, and the submit button calls `submit` (the
+/// onboarding decides between a save and moving on).
+struct OnboardingProfileNavigation {
+    /// Nil shows Back disabled: the first visit (web `backButtonDisabled={!isRevisit}`).
+    let back: (() -> Void)?
+    let submit: () -> Void
+}
+
 /// Web `/settings/edit` (`EditProfileHeader` and `EditProfileForm`) in its narrow layout: one column with the header,
 /// a card with "Profile", "Links" and "Avatar", then Cancel and the submit button. Renders `EditProfileModel`; every
 /// decision is the model's. A save goes on when the screen goes and reports through the model's `onFinish`, so nothing
 /// happens on disappear.
+///
+/// With `onboarding` it is the onboarding's profile step: the same form with the create header, Back, and the
+/// onboarding's submit. That step has no navigation bar and no floating bottom bar.
 struct EditProfileView: View {
     @Bindable var model: EditProfileModel
+    var onboarding: OnboardingProfileNavigation? = nil
 
     @Environment(\.dismiss) private var dismiss
     @State private var showsAddLink = false
@@ -31,7 +44,11 @@ struct EditProfileView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.s6) {
-                EditProfileHeader(viewer: model.viewer)
+                if onboarding == nil {
+                    EditProfileHeader(viewer: model.viewer)
+                } else {
+                    EditProfileHeader(viewer: model.viewer, lead: "Create your ", subtitle: "Add your name, bio, links, and avatar.")
+                }
                 switch model.phase {
                 case .loaded:
                     form
@@ -45,11 +62,11 @@ struct EditProfileView: View {
             .padding(.horizontal, Spacing.s4)
             .padding(.vertical, Spacing.s6)
             // Cancel and Save end the form: keep them clear of the floating bottom bar when scrolled to the end.
-            .clearsBottomBar()
+            .clearsBottomBar(unless: onboarding != nil)
         }
         .scrollDismissesKeyboard(.interactively)
         .background(Color.baseBackground)
-        .navigationTitle("Edit profile")
+        .navigationTitle(onboarding == nil ? "Edit profile" : "")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.baseBackground, for: .navigationBar)
         // Seeds once; a `.task` that runs again (after the crop's cover) does not seed over the edits.
@@ -103,13 +120,24 @@ struct EditProfileView: View {
             .background(Color.baseCard, in: RoundedRectangle(cornerRadius: 8))
 
             HStack(spacing: Spacing.s4) {
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(.pubky(.outline, size: .large, fullWidth: false))
-                    .disabled(model.isSaving)
-                    .accessibilityIdentifier(AccessibilityID.editProfileCancel)
+                if let onboarding {
+                    Button("Back") { onboarding.back?() }
+                        .buttonStyle(.pubky(.outline, size: .large, fullWidth: false))
+                        .disabled(model.isSaving || onboarding.back == nil)
+                        .accessibilityIdentifier(AccessibilityID.onboardingBack)
+                } else {
+                    Button("Cancel") { dismiss() }
+                        .buttonStyle(.pubky(.outline, size: .large, fullWidth: false))
+                        .disabled(model.isSaving)
+                        .accessibilityIdentifier(AccessibilityID.editProfileCancel)
+                }
                 Spacer(minLength: 0)
                 Button {
-                    _ = model.save()
+                    if let onboarding {
+                        onboarding.submit()
+                    } else {
+                        _ = model.save()
+                    }
                 } label: {
                     HStack(spacing: Spacing.s2) {
                         if model.isSaving { ProgressView().tint(Color.basePrimaryForeground) }
@@ -280,19 +308,22 @@ private struct PendingCrop: Identifiable {
 }
 
 /// Web `EditProfileHeader`: "Edit your profile." with "profile." in the brand colour, the subtitle, and the viewer's
-/// pubky as the profile header's copy pill (the web's public-key info popover is left out).
+/// pubky as the profile header's copy pill (the web's public-key info popover is left out). The onboarding's
+/// `CreateProfileHeader` is this view with "Create your profile." and its own subtitle.
 private struct EditProfileHeader: View {
     let viewer: String
+    var lead = "Edit your "
+    var subtitle = "Update your name, bio, links, and avatar."
 
     @State private var copiedPubky = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
-            Text("\(Text("Edit your ").foregroundStyle(Color.baseForeground))\(Text("profile.").foregroundStyle(Color.baseBrand))")
+            Text("\(Text(lead).foregroundStyle(Color.baseForeground))\(Text("profile.").foregroundStyle(Color.baseBrand))")
                 .font(.custom(PubkyFont.Family.bold, size: 48, relativeTo: .largeTitle))
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityAddTraits(.isHeader)
-            Text("Update your name, bio, links, and avatar.")
+            Text(subtitle)
                 .font(PubkyFont.lead)
                 .foregroundStyle(Color.baseMutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
@@ -305,6 +336,23 @@ private struct EditProfileHeader: View {
             .accessibilityLabel("Copy pubky")
         }
     }
+}
+
+private extension View {
+    /// `clearsBottomBar()`, except in the onboarding, which has no bottom bar.
+    @ViewBuilder
+    func clearsBottomBar(unless onboarding: Bool) -> some View {
+        if onboarding {
+            self
+        } else {
+            clearsBottomBar()
+        }
+    }
+}
+
+extension AccessibilityID {
+    /// "Back" on the onboarding's steps.
+    static let onboardingBack = "onboarding.back"
 }
 
 // MARK: - "Add link"

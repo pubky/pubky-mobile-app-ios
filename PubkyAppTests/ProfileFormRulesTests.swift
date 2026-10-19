@@ -6,9 +6,66 @@ private func details(links: [NexusUserDetails.Link]?) -> NexusUserDetails {
     NexusUserDetails(id: SDKFixtures.pubky, name: "Satoshi", bio: "", image: nil, links: links, status: nil, indexedAt: 0)
 }
 
+/// SplitMix64: the same words on every run, for a draw that must be reproducible.
+private struct SeededGenerator: RandomNumberGenerator {
+    var state: UInt64
+
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
+    }
+}
+
+/// A generator stuck on the largest word, which draws the last item of every range: the nouns collide unless the
+/// second draw leaves the first noun out. (Stuck on a small word, the standard library's own rejection loop never ends.)
+private struct MaxGenerator: RandomNumberGenerator {
+    mutating func next() -> UInt64 { .max }
+}
+
 /// The Edit profile form's rules, as the web's (`useProfileForm.tsx`, `user.validator.ts`, `profileLinks.ts`,
 /// `safeExternalUrl.ts`, `DialogAddLink.tsx`).
 struct ProfileFormRulesTests {
+    // MARK: Random name
+
+    @Test func aRandomUsernameIsAnAdjectiveAndTwoDifferentNouns() {
+        for seed in 0..<500 {
+            var generator = SeededGenerator(state: UInt64(seed))
+            let parts = ProfileFormRules.randomUsername(using: &generator).split(separator: "-").map(String.init)
+            #expect(parts.count == 3, "Adjective-Noun-Noun")
+            guard parts.count == 3 else { continue }
+            #expect(ProfileFormRules.usernameAdjectives.contains(parts[0]))
+            #expect(ProfileFormRules.usernameNouns.contains(parts[1]))
+            #expect(ProfileFormRules.usernameNouns.contains(parts[2]))
+            #expect(parts[1] != parts[2], "seed \(seed)")
+        }
+    }
+
+    @Test func theNounsDifferEvenWhenTheGeneratorRepeatsItself() {
+        var generator = MaxGenerator()
+        let parts = ProfileFormRules.randomUsername(using: &generator).split(separator: "-")
+        #expect(parts.count == 3)
+        #expect(parts.count == 3 && parts[1] != parts[2], "the first noun is the last one: the second is another")
+    }
+
+    @Test func aRandomUsernameIsAValidName() {
+        for _ in 0..<50 {
+            #expect(ProfileFormRules.nameError(ProfileFormRules.randomUsername()) == nil)
+        }
+    }
+
+    @Test func theUsernameListsAreTheWebs() {
+        #expect(ProfileFormRules.usernameAdjectives.count == 30)
+        #expect(ProfileFormRules.usernameAdjectives.first == "Blue")
+        #expect(ProfileFormRules.usernameAdjectives.last == "Mystic")
+        #expect(ProfileFormRules.usernameNouns.count == 40)
+        #expect(ProfileFormRules.usernameNouns.first == "Rabbit")
+        #expect(ProfileFormRules.usernameNouns.last == "Garden")
+        #expect(Set(ProfileFormRules.usernameNouns).count == 40, "no repeated noun")
+    }
+
     // MARK: Name and bio
 
     @Test func aNameIsThreeToFiftyCodePointsAfterTrimming() {
