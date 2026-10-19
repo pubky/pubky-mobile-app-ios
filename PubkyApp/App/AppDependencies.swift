@@ -18,12 +18,16 @@ struct AppDependencies {
     let blobTransport: any BlobTransport
     /// Reports and feedback, posted to the web app's support routes.
     let support: SupportService
+    /// Homegate's SMS verification (the phone step behind "New here?").
+    let homegate: HomegateService
     /// Avatars, media and link-preview images: decoded images in memory over a sized `URLCache`.
     var imageLoader: ImageLoader = .shared
     /// Keeps the read cache's memory layer emptying on a memory warning for as long as the app lives.
     var memoryWarnings: NotificationObservers?
     /// The composer's draft, one per account (behind `FeatureFlags.composerDrafts`).
     var drafts: any ComposerDraftStore = UserDefaultsComposerDraftStore()
+    /// The invite code waiting for Ring.
+    var pendingInvites: any PendingInviteStore = UserDefaultsPendingInviteStore()
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
@@ -61,6 +65,7 @@ struct AppDependencies {
             backgroundActivity: backgroundActivity,
             blobTransport: URLSessionBlobTransport(session: .homeserverUploads(policy: .production), builder: StorageRequestBuilder(policy: .production)),
             support: SupportService(http: http, webURL: AppConfiguration.production.webURL),
+            homegate: HomegateService(http: http, baseURL: AppConfiguration.production.homegateURL),
             imageLoader: .shared,
             memoryWarnings: cache.observeMemoryWarnings()
         )

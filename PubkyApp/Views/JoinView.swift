@@ -3,18 +3,19 @@ import SwiftUI
 extension AccessibilityID {
     static let joinScreen = "screen.join"
     static let joinAppStore = "join.appStore"
-    /// The line that sends someone without an invite code to the web's sign-up.
-    static let joinGetInvite = "join.getInvite"
     static let joinBack = "join.back"
     static let joinContinueWithRing = "join.continueWithRing"
     static let signInJoin = "signIn.join"
 }
 
-/// The join screen, behind the sign-in screen's "New here?": the web's Install screen (`/onboarding/install`) in its mobile
-/// layout, "Install Pubky Ring." with a card for the app and the App Store, and "Continue with Pubky Ring", which starts
-/// the ordinary sign-in. The web's page after it has Ring make the key and sign it up; iOS cannot ask for that (its
-/// sign-in link is sign-in only), so the card also says what has to happen in Ring first.
+/// The web's Install screen (`/onboarding/install`) in its mobile layout, "Install Pubky Ring." with a card for the app and
+/// the App Store, and "Continue with Pubky Ring". It is the last step of Fair Access (`FairAccessScreen`): Continue asks Ring
+/// to create and sign up the pubky with the invite code the phone step handed out, so nothing has to happen in Ring first.
 struct JoinView: View {
+    /// The sign-up attempt's notice (Ring missing, an error), as the web's Scan page keeps its toast; nil shows none.
+    var notice: SignInNotice? = nil
+    /// The link is being prepared: Continue says "Preparing…" (`SignInView`'s copy) and both buttons wait.
+    var isStarting = false
     let back: () -> Void
     let continueWithRing: () -> Void
 
@@ -29,6 +30,9 @@ struct JoinView: View {
                     .frame(width: 109, height: 36)
                     .accessibilityLabel("Pubky")
                 header
+                if let notice {
+                    SignInView.NoticeView(notice: notice)
+                }
                 card
                 footer
                 navigation
@@ -56,8 +60,7 @@ struct JoinView: View {
     }
 
     /// Web `InstallCard` (without the keyring picture, which its mobile layout hides): the Ring logo, the line, the App
-    /// Store badge. Then what iOS needs and the web does not: the pubky is made in Ring first, which asks for an invite
-    /// code, and without a code the web's sign-up is the way to one.
+    /// Store badge.
     private var card: some View {
         VStack(alignment: .leading, spacing: Spacing.s6) {
             VStack(alignment: .leading, spacing: Spacing.s3) {
@@ -79,17 +82,6 @@ struct JoinView: View {
             }
             .accessibilityLabel("App Store")
             .accessibilityIdentifier(AccessibilityID.joinAppStore)
-            VStack(alignment: .leading, spacing: Spacing.s3) {
-                Text("Create your pubky in Pubky Ring first. Ring asks for an invite code.")
-                    .font(PubkyFont.caption)
-                    .foregroundStyle(Color.baseMutedForeground)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("No invite code? [Sign up on pubky.app](https://pubky.app/onboarding/human) with Pubky Ring, then come back.")
-                    .font(PubkyFont.caption)
-                    .foregroundStyle(Color.baseMutedForeground)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityIdentifier(AccessibilityID.joinGetInvite)
-            }
         }
         .padding(Spacing.s6)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -121,13 +113,24 @@ struct JoinView: View {
     private func backButton(fullWidth: Bool) -> some View {
         Button("Back", action: back)
             .buttonStyle(.pubky(.outline, size: .large, fullWidth: fullWidth))
+            .disabled(isStarting)
             .accessibilityIdentifier(AccessibilityID.joinBack)
     }
 
     private var continueButton: some View {
-        Button("Continue with Pubky Ring", action: continueWithRing)
-            .buttonStyle(.pubky(.action, size: .large))
-            .accessibilityIdentifier(AccessibilityID.joinContinueWithRing)
+        Button(action: continueWithRing) {
+            if isStarting {
+                HStack(spacing: Spacing.s2) {
+                    ProgressView().tint(Color.basePrimaryForeground)
+                    Text("Preparing…")
+                }
+            } else {
+                Text("Continue with Pubky Ring")
+            }
+        }
+        .buttonStyle(.pubky(.action, size: .large))
+        .disabled(isStarting)
+        .accessibilityIdentifier(AccessibilityID.joinContinueWithRing)
     }
 }
 
