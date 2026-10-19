@@ -37,8 +37,8 @@ private func file(_ id: String, src: String, owner: String = viewer, uri: String
 }
 
 /// A post of the viewer's listing `files`, hydrated as a Nexus list returns it.
-private func ownPost(_ id: String, files: [NexusFileDetails], replies: Int = 0, tags: [(String, Int)] = []) -> TimelinePost {
-    let object = NexusFixtures.postJSON(id: id, author: viewer, content: "Photo", indexedAt: 1_789_600_000_000, kind: "image", attachments: files.map(\.uri), replies: replies, tags: tags)
+private func ownPost(_ id: String, files: [NexusFileDetails], replies: Int = 0, tags: [(String, Int)] = [], replied: String? = nil) -> TimelinePost {
+    let object = NexusFixtures.postJSON(id: id, author: viewer, content: "Photo", indexedAt: 1_789_600_000_000, kind: files.isEmpty ? "short" : "image", attachments: files.map(\.uri), replies: replies, tags: tags, replied: replied)
     let post = try! JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object))
     return TimelinePost(post: post, author: nil, attachments: files)
 }
@@ -399,5 +399,227 @@ struct FileDeletionServiceTests {
         #expect(!FileDeletionService.isOwn(blobURI(blobA), .file, of: viewer), "and a blob is not a record")
         #expect(!FileDeletionService.isOwn(fileURI(fileA, owner: other), .file, of: viewer), "another account's is not the viewer's")
         #expect(!FileDeletionService.isOwn("not a uri", .file, of: viewer))
+    }
+}
+
+/// A post the viewer just published, as `LocalPostsModel` takes it.
+private func prepared(_ id: String, replyingTo parentComposite: String? = nil, repostOf repostedURI: String? = nil, attachments: [String] = [], kind: PostKind = .short) -> PreparedPost {
+    PreparedPost(
+        id: id,
+        path: "/pub/pubky.app/posts/\(id)",
+        url: "pubky://\(viewer)/pub/pubky.app/posts/\(id)",
+        json: "{}",
+        content: "Just published",
+        kind: kind,
+        parentURI: parentComposite.map { composite in
+            let parts = composite.split(separator: ":").map(String.init)
+            return SocialWriteService.postURI(author: parts[0], id: parts[1])
+        },
+        parentCompositeID: parentComposite,
+        tagLabels: [],
+        authorPubky: viewer,
+        attachments: attachments,
+        repostedURI: repostedURI
+    )
+}
+
+/// A wait that ends at once, so a retry that would sleep gives up instead of hanging.
+private let giveUpAtOnce: DebounceSleep = { _ in throw CancellationError() }
+
+/// Deleting a post nothing points at deletes its files after the post (web `PostApplication.commitDelete`).
+@MainActor
+struct DeletedPostsFilesTests {
+    /// A reply, a repost or a tag the viewer wrote, which Nexus has not counted yet.
+    enum Connection: Sendable, CaseIterable {
+        case reply, repost, tag
+    }
+
+    @MainActor
+    private struct Rig {
+        let sdk = FakePubkySDKClient()
+        let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.sessionSecret))
+        let repository: NexusRepository
+        let localPosts: LocalPostsModel
+        let tags: TagModel
+        let sleeper = ManualSleeper()
+
+        init() {
+            let sdk = self.sdk
+            let store = self.store
+            let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
+            self.repository = repository
+            localPosts = LocalPostsModel(viewer: viewer, repository: repository)
+            tags = TagModel(service: SocialWriteService(sdk: sdk, store: store, pubky: viewer), repository: repository)
+        }
+
+        func model(deletesFiles: Bool = true, sleep: DebounceSleep? = nil) -> DeletedPostsModel {
+            DeletedPostsModel(
+                service: SocialWriteService(sdk: sdk, store: store, pubky: viewer),
+                repository: repository,
+                localPosts: localPosts,
+                tags: tags,
+                deletesFiles: deletesFiles,
+                sleep: sleep ?? sleeper.sleep
+            )
+        }
+
+        /// The DELETEs sent, in order.
+        var deletes: [String] { sdk.writeCalls.filter { $0.method == "DELETE" }.map(\.url) }
+
+        /// What the viewer wrote on `post` that Nexus has not counted yet.
+        func connect(_ connection: Connection, to post: TimelinePost) async {
+            switch connection {
+            case .reply:
+                await localPosts.record(prepared("0035QREPLY001", replyingTo: post.id), writtenTags: [], author: nil, parentReplyCount: 0)
+            case .repost:
+                await localPosts.record(prepared("0035QREPOST01", repostOf: SocialWriteService.postURI(author: viewer, id: post.details.id)), writtenTags: [], author: nil, original: EmbeddedPost(post))
+            case .tag:
+                tags.showWritten(["keeper"], on: SocialWriteService.postURI(author: viewer, id: post.details.id))
+            }
+        }
+    }
+
+    private static func postURL(_ post: TimelinePost) -> String {
+        SocialWriteService.postURI(author: viewer, id: post.details.id)
+    }
+
+    private let a = file(fileA, src: blobURI(blobA))
+    private let b = file(fileB, src: blobURI(blobB))
+
+    @Test func deletingAPostNothingPointsAtDeletesItsFilesAfterThePost() async {
+        let rig = Rig()
+        let post = ownPost("0035QDEL00010", files: [a, b])
+        let model = rig.model()
+
+        await model.delete(post)
+        #expect(rig.deletes == [Self.postURL(post), blobURI(blobA), a.uri, blobURI(blobB), b.uri], "the post first, then each file's blob and record")
+        #expect(model.confirmedCount == 1)
+        #expect(model.lastError == nil)
+        #expect(model.hides(post))
+    }
+
+    @Test func aPostSomethingPointsAtKeepsItsFiles() async {
+        let rig = Rig()
+        let replied = ownPost("0035QDEL00010", files: [a], replies: 1)
+        let tagged = ownPost("0035QDEL00011", files: [b], tags: [("keeper", 1)])
+        let model = rig.model()
+
+        await model.delete(replied)
+        await model.delete(tagged)
+        #expect(rig.deletes == [Self.postURL(replied), Self.postURL(tagged)], "it stays as a tombstone and keeps what it shows")
+        #expect(model.entries[replied.id]?.outcome == .tombstone)
+        #expect(model.entries[tagged.id]?.outcome == .tombstone)
+    }
+
+    @Test(arguments: Connection.allCases)
+    func aConnectionNexusHasNotIndexedYetKeepsTheFiles(connection: Connection) async {
+        let rig = Rig()
+        let post = ownPost("0035QDEL00010", files: [a])
+        await rig.connect(connection, to: post)
+
+        await rig.model().delete(post)
+        #expect(rig.deletes == [Self.postURL(post)], "\(connection)")
+    }
+
+    @Test func anIndexedReplyTheViewerDeletedDoesNotLetTheFilesGoWhileSomeoneElsesRemains() async {
+        let rig = Rig()
+        let model = rig.model()
+        let reply = ownPost("0035QDEL00012", files: [], replied: postURI("0035QDEL00010", author: viewer))
+        await model.delete(reply)
+
+        // Nexus has processed that delete, and counts one reply left: another person's.
+        let post = ownPost("0035QDEL00010", files: [a], replies: 1)
+        await model.delete(post)
+        #expect(rig.deletes == [Self.postURL(reply), Self.postURL(post)])
+    }
+
+    @Test func aReplyPublishedAfterOneWasDeletedKeepsTheFiles() async {
+        let rig = Rig()
+        let model = rig.model()
+        let post = ownPost("0035QDEL00010", files: [a])
+        let reply = ownPost("0035QDEL00012", files: [], replied: postURI("0035QDEL00010", author: viewer))
+        await model.delete(reply)
+
+        // Nexus has processed that delete (no replies left); the viewer replies again before its entry expires.
+        await rig.localPosts.record(prepared("0035QDEL00013", replyingTo: post.id), writtenTags: [], author: nil, parentReplyCount: 0)
+        await model.delete(post)
+        #expect(rig.deletes == [Self.postURL(reply), Self.postURL(post)])
+    }
+
+    @Test func aRefusedDeleteTouchesNoFile() async {
+        let rig = Rig()
+        let post = ownPost("0035QDEL00010", files: [a])
+        rig.sdk.setWriteFailure(ffiError("delete", "403 Forbidden"), forURLsContaining: "/posts/")
+        let model = rig.model()
+
+        await model.delete(post)
+        #expect(rig.deletes == [Self.postURL(post)], "one DELETE, and no file")
+        #expect(model.lastError != nil)
+        #expect(model.entries.isEmpty, "rolled back")
+        #expect(model.confirmedCount == 0)
+    }
+
+    @Test func aFailedCleanupKeepsTheDeleteAndSaysNothing() async {
+        let rig = Rig()
+        let post = ownPost("0035QDEL00010", files: [a])
+        rig.sdk.setWriteFailure(ffiError("delete", "500 Internal Server Error"), forURLsContaining: "/blobs/")
+        let model = rig.model(sleep: giveUpAtOnce)
+
+        await model.delete(post)
+        #expect(rig.deletes == [Self.postURL(post), blobURI(blobA)], "the blob failed, so its record is kept")
+        #expect(model.lastError == nil, "nothing is shown")
+        #expect(model.confirmedCount == 1)
+        #expect(model.hides(post), "and the delete stands")
+    }
+
+    @Test func withTheFlagOffOnlyThePostIsDeleted() async {
+        let rig = Rig()
+        let post = ownPost("0035QDEL00010", files: [a, b])
+
+        await rig.model(deletesFiles: false).delete(post)
+        #expect(rig.deletes == [Self.postURL(post)])
+    }
+
+    @Test func aJustPublishedPhotoPostGoesWithItsUploadedFiles() async {
+        let rig = Rig()
+        let image = PreparedImage(fileURL: FileManager.default.temporaryDirectory.appending(path: "\(fileA).jpg"), fileName: "\(fileA).jpg", contentType: "image/jpeg", byteCount: 10)
+        let uploaded = UploadedAttachment(image: image, blobURI: blobURI(blobA), fileURI: fileURI(fileA), blobExistedBefore: false)
+        let local = await rig.localPosts.record(prepared("0035QDEL00014", attachments: [fileURI(fileA)], kind: .image), writtenTags: [], author: nil, attachments: [uploaded])
+
+        await rig.model().delete(local)
+        #expect(rig.deletes == [Self.postURL(local), blobURI(blobA), fileURI(fileA)], "the local copy knows its blob")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSignOutDuringThePostDeleteStartsNoCleanup() async {
+        let rig = Rig()
+        let post = ownPost("0035QDEL00010", files: [a])
+        let model = rig.model()
+        rig.sdk.holdWrites()
+
+        let task = Task { await model.delete(post) }
+        await rig.sdk.waitUntilWritesHeld(1)
+        await rig.repository.cache.removeAll()
+        rig.sdk.releaseWrites()
+        await task.value
+
+        #expect(rig.deletes == [Self.postURL(post)], "the table was emptied while the post DELETE was in flight")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func theCleanupKeepsTheSessionItReadWhenItStarted() async throws {
+        let rig = Rig()
+        let post = ownPost("0035QDEL00010", files: [a])
+        let model = rig.model(sleep: giveUpAtOnce)
+        rig.sdk.holdWrites()
+
+        let task = Task { await model.delete(post) }
+        await rig.sdk.waitUntilWritesHeld(1)
+        rig.sdk.releaseNextWrite()
+        await rig.sdk.waitUntilWritesHeld(1)
+        // The post DELETE is accepted and the cleanup has begun (its blob DELETE is held): the Keychain locks.
+        try rig.store.delete()
+        rig.sdk.releaseWrites()
+        await task.value
+
+        #expect(rig.deletes == [Self.postURL(post), blobURI(blobA), a.uri], "the record DELETE still went out with the session read at the start")
     }
 }

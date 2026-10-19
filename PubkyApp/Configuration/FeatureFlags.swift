@@ -1,4 +1,5 @@
-/// Compile-time kill switches for shipped features, the same in Debug and Release. No runtime toggles.
+/// Compile-time switches, no runtime toggles. A shipped feature's switch is the same in Debug and Release (a kill
+/// switch); one not yet tried on a device is on in Debug and off in Release.
 enum FeatureFlags {
     /// Photo attachments on posts, replies and reposts (architecture.md, Binary uploads). `false` hides the
     /// composer's Add image button.
@@ -7,4 +8,11 @@ enum FeatureFlags {
     /// `false` hides Add Link and leaves the own profile's Edit profile pill and the Settings ▸ Account row as
     /// disabled "coming soon" buttons.
     static let profileEditing = true
+    /// Deleting a post nothing points at also deletes its files, blob then file record, unless another known file uses
+    /// the blob (architecture.md, Deleting). `false` deletes the post only and leaves its files on the homeserver.
+    #if DEBUG
+    static let deletePostFiles = true
+    #else
+    static let deletePostFiles = false
+    #endif
 }

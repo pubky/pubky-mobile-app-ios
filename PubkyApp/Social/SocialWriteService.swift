@@ -164,7 +164,8 @@ struct SocialWriteService: Sendable {
 
     /// `DELETE /pub/pubky.app/posts/{id}` of one of the signed-in user's own posts (web `commitDelete`). Always
     /// sent: Nexus decides whether the post disappears or stays as a `[DELETED]` tombstone because replies,
-    /// reposts or tags still point at it. The post's files and tags are left alone (see `DeletedPostsModel`).
+    /// reposts or tags still point at it. This request leaves the post's tags and files alone: `DeletedPostsModel`
+    /// deletes the files afterwards when nothing points at the post (`FeatureFlags.deletePostFiles`).
     func deletePost(id: String) async throws(SocialWriteError) {
         let secret = try sessionSecret()
         try Self.check(await sdk.deleteWithSession(url: Self.postURI(author: pubky, id: id), sessionSecret: secret))

@@ -211,4 +211,36 @@ final class PostDeletionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["1 replies"].firstMatch.exists, "so does the post")
         XCTAssertTrue(element(app, "screen.postDetail").exists, "the thread stays: only the reply went")
     }
+
+    /// A post with a photo, published and deleted in one session: its blob and file record are deleted after the post
+    /// (`FileDeletionService`). The journey cannot see the homeserver's DELETEs (the unit tests do); it is a smoke
+    /// test: with the cleanup on, the post still goes and no notice shows.
+    func testDeletingAPhotoPostYouJustPublishedRemovesIt() {
+        let app = launch(["-uiAttachSampleImage"], deletionFixtures: false)
+
+        let compose = app.buttons["home.compose"]
+        XCTAssertTrue(compose.waitForExistence(timeout: 15), "the Home compose button")
+        compose.tap()
+        let field = app.textViews["composer.text"]
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "the composer")
+        let attachment = element(app, "composer.attachment.0")
+        XCTAssertTrue(attachment.waitForExistence(timeout: 10), "the sample photo is in the draft")
+        expectation(for: NSPredicate(format: "label == %@", "Image 1 of 1"), evaluatedWith: attachment)
+        waitForExpectations(timeout: 10)
+
+        field.typeText("A photo I will delete")
+        let post = app.buttons["composer.post"]
+        XCTAssertTrue(post.isEnabled)
+        post.tap()
+        XCTAssertTrue(element(app, "screen.composer").waitForNonExistence(timeout: 15), "the sheet closed")
+        let published = app.staticTexts["Post published"]
+        XCTAssertTrue(published.waitForExistence(timeout: 5), "the confirmation banner")
+        XCTAssertTrue(published.waitForNonExistence(timeout: 15), "and it is gone before the menu is used")
+
+        delete(app, cardContaining: "A photo I will delete")
+        confirmDelete(app)
+
+        XCTAssertTrue(app.staticTexts["A photo I will delete"].waitForNonExistence(timeout: 10), "gone at once")
+        XCTAssertFalse(element(app, "write.error").exists, "the file cleanup shows nothing")
+    }
 }
