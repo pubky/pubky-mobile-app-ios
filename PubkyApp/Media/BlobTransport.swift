@@ -10,8 +10,16 @@ struct BlobUpload: Equatable, Sendable {
     let contentHash: String
     let fileURL: URL
     let byteCount: Int64
-    /// `image/jpeg`, `image/png` or `image/gif`. The homeserver sniffs the bytes; the file record carries the type.
+    /// The file record's MIME type. The homeserver sniffs the bytes; the file record carries the type.
     let contentType: String
+}
+
+/// A blob's bytes, mapped from its file rather than read: neither the hash nor the PUT body holds a copy of a file of up
+/// to 100 MiB (specs `maxBlobSizeBytes`).
+enum BlobFile {
+    static func contents(of url: URL) throws -> Data {
+        try Data(contentsOf: url, options: .alwaysMapped)
+    }
 }
 
 /// Bytes sent so far and the total, from `didSendBodyData`.

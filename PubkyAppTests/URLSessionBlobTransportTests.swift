@@ -62,6 +62,31 @@ struct URLSessionBlobTransportTests {
         if let length = request.headers["Content-Length"] { #expect(length == "\(bytes.count)") }
     }
 
+    /// A file of up to 100 MiB is mapped, never read: a mapping of a file's holes has no pages in memory, a read wrote
+    /// every page. It looks at the pages of `data`'s own buffer only, so the suites Swift Testing runs in parallel
+    /// cannot move it (a process-wide footprint could, either way).
+    @Test(.timeLimit(.minutes(1)))
+    func aBlobFileIsMappedNotCopied() throws {
+        let size = 64 << 20
+        let page = Int(getpagesize())
+        let url = try MediaFixtures.sparse(in: FileManager.default.temporaryDirectory, pathExtension: "bin", bytes: size)
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let data = try BlobFile.contents(of: url)
+        #expect(data.count == size)
+        let pages = try data.withUnsafeBytes { buffer -> (resident: Int, total: Int) in
+            // The whole pages inside the buffer: `mincore` needs a page-aligned start and fails on pages that are not mapped.
+            let base = Int(bitPattern: buffer.baseAddress)
+            let start = (base + page - 1) / page * page
+            let end = (base + buffer.count) / page * page
+            var vector = [CChar](repeating: 0, count: (end - start) / page)
+            try #require(mincore(UnsafeMutableRawPointer(bitPattern: start), end - start, &vector) == 0)
+            return (vector.filter { Int32($0) & MINCORE_INCORE != 0 }.count, vector.count)
+        }
+        #expect(pages.total >= size / page - 1)
+        #expect(pages.resident * 16 < pages.total, "\(pages.resident) of \(pages.total) pages are in memory")
+    }
+
     @Test func aSetCookieNeverComesBack() async throws {
         let rig = try Rig { recorded in
             recorded.method == "PUT" ? .response(status: 201, headers: ["Set-Cookie": "planted=1; Path=/"]) : .response(status: 404)
@@ -285,7 +310,7 @@ struct URLSessionBlobTransportTests {
         #expect(configuration.httpAdditionalHeaders?["User-Agent"] as? String == UserAgent.value)
         #expect(configuration.httpAdditionalHeaders?["Cookie"] == nil)
         #expect(configuration.timeoutIntervalForRequest == 60)
-        #expect(configuration.timeoutIntervalForResource == 600)
+        #expect(configuration.timeoutIntervalForResource == 3600)
         #expect(configuration.waitsForConnectivity == false)
         #expect(configuration.tlsMinimumSupportedProtocolVersion == .TLSv12)
         #expect(configuration.httpMaximumConnectionsPerHost == 2)
