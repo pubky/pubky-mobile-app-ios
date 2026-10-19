@@ -1461,3 +1461,34 @@ struct ComposerFileAttachmentTests {
         #expect(PickedFiles.exists(original), "the user's file is not")
     }
 }
+
+// MARK: - Attachment tile labels
+
+struct ComposerAttachmentLabelTests {
+    @Test func aLoadedImageKeepsItsLabel() {
+        #expect(ComposerAttachmentsRow.label(kind: .image, name: nil, index: 0, count: 1, isLoading: false) == "Image 1 of 1")
+        #expect(ComposerAttachmentsRow.label(kind: .image, name: "6f1e.jpg", index: 1, count: 3, isLoading: false) == "Image 2 of 3", "a photo's name is random: not spoken")
+    }
+
+    @Test func aLoadingTileSaysWhatIsLoading() {
+        #expect(ComposerAttachmentsRow.label(kind: .image, name: nil, index: 0, count: 3, isLoading: true) == "Loading image 1 of 3")
+        #expect(ComposerAttachmentsRow.label(kind: .video, name: nil, index: 0, count: 3, isLoading: true) == "Loading video 1 of 3")
+        #expect(ComposerAttachmentsRow.label(kind: nil, name: nil, index: 1, count: 3, isLoading: true) == "Loading file 2 of 3", "a file from Files is unknown until it loads")
+        #expect(ComposerAttachmentsRow.label(kind: .audio, name: nil, index: 2, count: 3, isLoading: true) == "Loading file 3 of 3")
+    }
+
+    @Test func aVideoAnAudioAndAFileAreToldApartByTheirNames() {
+        #expect(ComposerAttachmentsRow.label(kind: .video, name: "Sample video.mp4", index: 0, count: 3, isLoading: false) == "Video 1 of 3, Sample video.mp4")
+        #expect(ComposerAttachmentsRow.label(kind: .audio, name: "Sample audio.wav", index: 1, count: 3, isLoading: false) == "Audio 2 of 3, Sample audio.wav")
+        #expect(ComposerAttachmentsRow.label(kind: .file, name: "Sample document.pdf", index: 2, count: 3, isLoading: false) == "File 3 of 3, Sample document.pdf")
+    }
+
+    @Test func theKindFollowsTheFileRecordsType() {
+        #expect(AttachmentKind(contentType: "image/png") == .image)
+        #expect(AttachmentKind(contentType: "video/mp4") == .video)
+        #expect(AttachmentKind(contentType: "video/mpeg") == .video)
+        #expect(AttachmentKind(contentType: "audio/wav") == .audio)
+        #expect(AttachmentKind(contentType: "application/pdf") == .file)
+        #expect(AttachmentKind(contentType: "text/plain") == .file)
+    }
+}

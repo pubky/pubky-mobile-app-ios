@@ -111,6 +111,9 @@ enum AccessibilityID {
     static let composerTagButton = "composer.tagButton"
     static let composerMentionButton = "composer.mentionButton"
     static let composerPhotoButton = "composer.photoButton"
+    /// The Add image menu's items (with `postFileAttachments`): Photo Library and Choose File.
+    static let composerPickPhotos = "composer.pickPhotos"
+    static let composerPickFiles = "composer.pickFiles"
     /// The draft's photo at `index` (0-based, in the order added).
     static func composerAttachment(_ index: Int) -> String { "composer.attachment.\(index)" }
     static func composerRemoveAttachment(_ index: Int) -> String { "composer.removeAttachment.\(index)" }
