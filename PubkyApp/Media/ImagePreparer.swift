@@ -3,13 +3,16 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-/// An image as it will be uploaded: a new file with no metadata and a random name.
+/// A file as it will be uploaded: an image `ImagePreparer` wrote (no metadata, a random name), or a video, audio or other
+/// file as picked (its own name; a Photos video remuxed to MP4).
 struct PreparedImage: Equatable, Sendable {
-    /// The sanitized file, in the preparer's output directory. The caller owns it (deletes it when done).
+    /// The file to upload: the sanitized image in the preparer's output directory, or the picked file's copy in the
+    /// scratch directory. The caller owns it (deletes it when done).
     let fileURL: URL
-    /// `<uuid without dashes, lower-case>.<jpg|png|gif>`: the file record's `name` (web `generateObfuscatedImageFileName`).
+    /// An image's `<uuid without dashes, lower-case>.<jpg|png|gif>` (web `generateObfuscatedImageFileName`); any other
+    /// file's own name: the file record's `name`.
     let fileName: String
-    /// `image/jpeg`, `image/png` or `image/gif`: the file record's `content_type`.
+    /// The file record's `content_type`, a specs MIME type.
     let contentType: String
     let byteCount: Int
 }
