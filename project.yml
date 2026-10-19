@@ -28,6 +28,10 @@ packages:
   TOCropViewController:
     url: https://github.com/TimOliver/TOCropViewController
     exactVersion: 3.2.0
+  # The phone step's number check (web libphonenumber-js): pinned exactly, see THIRD_PARTY_NOTICES.md.
+  PhoneNumberKit:
+    url: https://github.com/PhoneNumberKit/PhoneNumberKit
+    exactVersion: 5.0.12
 
 targets:
   PubkyApp:
@@ -45,6 +49,8 @@ targets:
         product: PubkyAppSpecsKit
       - package: TOCropViewController
         product: CropViewController
+      - package: PhoneNumberKit
+        product: PhoneNumberKit
     info:
       path: PubkyApp/Info.plist
       properties:
