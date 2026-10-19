@@ -87,9 +87,11 @@ composer draft that survives an app kill (saved when the app leaves the foregrou
 
 **Not yet**: deleting collections and the files of a deleted post, video, audio and file uploads in Release builds,
 bookmarks, creating feeds and collections, push notifications. Sign-up and onboarding is built but on in Debug builds
-only (`FeatureFlags.onboarding`): the sign-in screen's "New here?" and its Pubky Ring install screen, the check for a
-`profile.json` after sign-in, and, for a pubky with none, the profile, tags of interest and follow steps, then Home with
-the welcome. The account itself is made in Pubky Ring.
+only (`FeatureFlags.onboarding`): the check for a `profile.json` after sign-in, and, for a pubky with none, the profile,
+tags of interest and follow steps, then Home with the welcome. The way in is `FeatureFlags.phoneSignup`, also Debug only:
+the sign-in screen's "New here?" opens the web's Fair Access phone step (a number, then the code texted to it through
+Homegate, which ends with an invite code), then the Pubky Ring install screen, whose Continue sends Ring a sign-up link
+with that code. The account itself is made by Pubky Ring from the app's link.
 
 ## Requirements
 
@@ -165,6 +167,12 @@ account's own to the top of the feed, for the editing journeys. `-uiKeepDrafts` 
 across a launch (any other fixture launch starts with none), so a journey can kill the app and see the draft come
 back. `-uiNewAccount` with `authenticated` or `restored` makes the account one that Pubky Ring has just signed up: no
 `profile.json` on the homeserver and unknown to Nexus, so signing in starts the onboarding.
+`-uiSmsInfo <geoblocked|unavailable>` and `-uiFailSmsSend <blocked|rateLimited>` make the fake Homegate (the phone step of
+"New here?") refuse; it is always the fake in a fixture run, so no fixture run sends an SMS, and it takes the code
+`123456`. `-uiKeepInvite` keeps the invite code the phone step handed out across a launch (any other fixture launch starts
+with none), so a journey can kill the app and see Install come back. `-uiRingWithoutPubky` with `authenticated` makes the
+fake Ring one that holds no pubky: it approves only a sign-up link and drops a sign-in link with no callback, as Ring
+does, so a sign-up that sends the wrong link stays on the waiting screen.
 `-uiFailSupportRequests <n>` makes the fake web app refuse the first n reports or feedback messages, and
 `-uiModerationFixtures` adds a post and a profile the moderation account flagged, and a repost of that post, to the
 feed (`-uiModerationCollection` adds a flagged collection as well). `-uiFailWritesTo <fragment> <n>` fails the first n
@@ -194,9 +202,9 @@ Packages/PubkyCoreKit/      Swift 5-mode package wrapping the vendored pubky-cor
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)
   App/                      @main, AppDependencies (live wiring; fixtures in Debug)
-  Configuration/            AppConfiguration (Nexus, CDN and web app URLs), FeatureFlags
+  Configuration/            AppConfiguration (Nexus, CDN, web app and Homegate URLs, the sign-up homeserver), FeatureFlags
   SDK/                      PubkySDKClient over pubky-core-ffi: auth, session, homeserver PUT/DELETE, public reads
-  Auth/                     PubkyAuthService, x-callback URL builder, callback validation, deadline clock
+  Auth/                     PubkyAuthService, x-callback URL builder, callback validation, deadline clock, SignupLink
   Session/                  SessionStore, KeychainSessionStore, InMemorySessionStore
   Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds
   Social/                   SocialWriteService: specs object -> PUT/DELETE with the Keychain session
@@ -207,6 +215,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Collections/              Collection rules, writes, the viewer's collections overlay, the New Collection flow
   Settings/                 LocalPreferences (web SettingsState shape), homeserver sync of settings.json and mutes
   Support/                  Report post and feedback: the web app's support routes, their sheets and models
+  Signup/                   Fair Access's phone step: Homegate, the number rule, the saved invite code, the steps
   Profile/                  Edit profile (form, rules, avatar crop, the profile saved this session), ProfileService
   Onboarding/               A new account's onboarding: profile, tags of interest and follow steps, the welcome
   Model/                    Observable models: session state machine, feeds, profile tabs, hot, search,
@@ -217,7 +226,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Debug/                    #if DEBUG fakes (SDK, HTTP, Nexus fixtures) and -uiFixture journeys
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys over the fixtures
-PubkyAppLiveTests/          Live contract checks against Nexus, the homeserver and pubky.app (PubkyAppLive scheme)
+PubkyAppLiveTests/          Live contract checks against Nexus, the homeserver, pubky.app and Homegate (PubkyAppLive scheme)
 docs/                       Architecture notes and the device acceptance record
 ```
 
@@ -244,8 +253,10 @@ libraries coexist in one process, and the limitations inherited from the pinned 
    device.
 4. Re-verify the revalidation error strings in `RevalidationFailure` against the new `src/lib.rs`
    (`revalidate_session`), the `get_homeserver` / `resolve_https` strings in `HomeserverStorageResolver`, the
-   `"Server responded with an error: "` marker in `FFIHTTPStatus`, and the response shape
-   `[error.to_string(), payload]` in `src/utils.rs`.
+   `"Server responded with an error: "` marker in `FFIHTTPStatus`, the response shape
+   `[error.to_string(), payload]` in `src/utils.rs`, and that `start_cookie_auth_flow` still returns
+   `pubkyauth://signin?caps=…&relay=…&secret=…` (`SignupLink` rewrites it into a sign-up link and refuses any other
+   shape); run `PubkyCoreKitContractTests`, which parse the rewritten link with the real parser.
 5. If the UniFFI version changed, match it in `rust/pubky-app-specs-ffi/Cargo.toml` and rebuild the specs kit.
 6. Update `THIRD_PARTY_NOTICES.md` if the upstream license changed, then commit `Dependencies.lock`.
 
