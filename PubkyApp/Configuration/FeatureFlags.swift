@@ -38,6 +38,15 @@ enum FeatureFlags {
     #else
     static let onboarding = false
     #endif
+    #if DEBUG
+    /// Getting an invite code with a phone number (web Fair Access, `/onboarding/human`, its SMS path) and Ring's sign-up link
+    /// (architecture.md, "Sign-up and onboarding"): the sign-in screen's "New here?", which opens the phone step, then the
+    /// Install screen, whose "Continue with Pubky Ring" asks Ring to create and sign up the pubky. Needs `onboarding` (the
+    /// `profile.json` check that starts the new account's onboarding). `false` hides "New here?".
+    static let phoneSignup = onboarding
+    #else
+    static let phoneSignup = false
+    #endif
     /// Video, audio and other files on posts, replies and reposts, next to photos (architecture.md, Binary uploads).
     /// `false` keeps the photo picker to photos and the Add image button a plain photo button (no Choose File), and the
     /// composer refuses anything but images. On in Debug, off in Release until tested on a device.

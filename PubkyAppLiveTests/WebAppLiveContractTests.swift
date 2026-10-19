@@ -3,8 +3,9 @@ import Testing
 @testable import PubkyApp
 
 /// Read-only checks against the real web app (`pubky.app`) for what the app compiles in or posts to: the moderation account
-/// and labels the web serves in its runtime config, and the two support routes. Never a POST: it would file a real ticket in
-/// Pubky's support desk. Run by hand (scheme `PubkyAppLive`).
+/// and labels, Homegate's URL and the sign-up homeserver the web serves in its runtime config, and the two support routes.
+/// Never a POST: it would file a real ticket in Pubky's support desk. Never a POST to Homegate either: `send_code` texts a
+/// real phone. Run by hand (scheme `PubkyAppLive`).
 @Suite(.serialized)
 struct WebAppLiveContractTests {
     let http = URLSessionHTTPClient()
@@ -21,6 +22,17 @@ struct WebAppLiveContractTests {
         #expect(html.contains("\"moderationId\":\"\(configuration.moderationID)\""), "the moderation account changed: the app needs an update")
         let tags = configuration.moderatedTags.sorted().map { "\"\($0)\"" }.joined(separator: ",")
         #expect(html.contains("\"moderatedTags\":[\(tags)]"), "the moderated labels changed: the app needs an update")
+    }
+
+    @Test func theWebAppsSignupConfigIsTheAppsOwn() async throws {
+        var request = URLRequest(url: configuration.webURL)
+        request.setValue("text/html", forHTTPHeaderField: "Accept")
+        let (data, response) = try await http.data(for: request)
+        #expect(response.statusCode == 200)
+
+        let html = String(decoding: data, as: UTF8.self)
+        #expect(html.contains("\"homegateUrl\":\"\(configuration.homegateURL.absoluteString)\""), "Homegate moved: the app needs an update")
+        #expect(html.contains("\"homeserver\":\"\(configuration.homeserver)\""), "the sign-up homeserver changed: the app needs an update")
     }
 
     @Test(arguments: ["report", "feedback"])
