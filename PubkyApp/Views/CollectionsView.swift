@@ -3,7 +3,8 @@ import SwiftUI
 /// Web `/collections` (`CollectionsSections`): My Collections (pinned Bookmarks card + your own
 /// `kind: collection` posts), Followed Collections (collections you bookmarked) and Discover
 /// Collections (engagement-sorted global collections), each with a "Show more" (web
-/// `COLLECTIONS_SECTION_PAGE_SIZE` paging). Creating a collection is a homeserver write, disabled.
+/// `COLLECTIONS_SECTION_PAGE_SIZE` paging). New Collection opens the creation sheet with
+/// `FeatureFlags.collectionWrites`, and is a disabled "coming soon" card without it.
 @MainActor
 @Observable
 final class CollectionsModel {
@@ -61,6 +62,17 @@ struct CollectionsView: View {
     @Environment(BookmarkModel.self) private var bookmarks: BookmarkModel?
     @Environment(LocalCollectionsModel.self) private var localCollections: LocalCollectionsModel?
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
+    @Environment(PublishNoticeCenter.self) private var notices: PublishNoticeCenter?
+    @Environment(\.postLinkHandler) private var linkHandler
+
+    /// The New Collection sheet, with whether it starts on the intro.
+    @State private var newCollection: NewCollectionRequest?
+
+    private struct NewCollectionRequest: Identifiable {
+        let id = UUID()
+        /// Somebody with no collections of their own sees the intro first (web `needsIntro`).
+        let needsIntro: Bool
+    }
 
     var body: some View {
         ScrollView {
@@ -89,6 +101,15 @@ struct CollectionsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.baseBackground, for: .navigationBar)
         .task { await model.onAppear() }
+        .sheet(item: $newCollection) { request in
+            if let localCollections {
+                NewCollectionSheet(needsIntro: request.needsIntro, collections: localCollections) { collection in
+                    newCollection = nil
+                    notices?.confirm("Collection created")
+                    linkHandler.open(.post(author: collection.details.author, id: collection.details.id))
+                }
+            }
+        }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.collectionsScreen)
     }
@@ -147,9 +168,13 @@ struct CollectionsView: View {
         }
     }
 
-    /// Figma "Pubky / Collection / Add": dashed card of at least 156pt with a "New Collection" button.
+    /// Figma "Pubky / Collection / Add": dashed card of at least 156pt with a "New Collection" button. With
+    /// `FeatureFlags.collectionWrites` it opens the New Collection sheet once the viewer's collections have loaded or
+    /// failed to (the web opens nothing before its own read of them ends, which a failed Nexus load does not hold up);
+    /// without it, a disabled "coming soon" card.
+    @ViewBuilder
     private var newCollectionCTA: some View {
-        HStack(spacing: Spacing.s2) {
+        let card = HStack(spacing: Spacing.s2) {
             Image(.iconPlus).resizable().frame(width: 16, height: 16)
             Text("New Collection").font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
         }
@@ -157,8 +182,23 @@ struct CollectionsView: View {
         .frame(maxWidth: .infinity)
         .frame(minHeight: 156)
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseMutedForeground.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4])))
-        .opacity(0.5)
-        .accessibilityLabel("New Collection (coming soon)")
+        if FeatureFlags.collectionWrites, let localCollections {
+            let isLoading = model.mine.phase == .idle || model.mine.phase == .loading
+            Button {
+                newCollection = NewCollectionRequest(needsIntro: localCollections.ownCollections.isEmpty)
+            } label: {
+                card.contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(isLoading)
+            .opacity(isLoading ? 0.5 : 1)
+            .accessibilityLabel("New Collection")
+            .accessibilityIdentifier(AccessibilityID.collectionsNew)
+        } else {
+            card
+                .opacity(0.5)
+                .accessibilityLabel("New Collection (coming soon)")
+        }
     }
 }
 
