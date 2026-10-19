@@ -22,4 +22,11 @@ enum FeatureFlags {
     #else
     static let profileStatus = false
     #endif
+    /// Deleting the account from Settings ▸ Account (architecture.md, Deleting the account). `false` leaves the Delete
+    /// Account button disabled ("coming soon"), as before.
+    #if DEBUG
+    static let accountDeletion = true
+    #else
+    static let accountDeletion = false
+    #endif
 }

@@ -16,5 +16,6 @@ struct FeatureFlagsTests {
 
     @Test func untestedFeaturesAreOnInDebugBuilds() {
         #expect(FeatureFlags.profileStatus)
+        #expect(FeatureFlags.accountDeletion)
     }
 }
