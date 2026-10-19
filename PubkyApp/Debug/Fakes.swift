@@ -437,6 +437,21 @@ enum SDKFixtures {
     /// The fixture viewer's `profile.json` on the fake homeserver, as Nexus has them (`NexusFixtures.userJSON`): one
     /// `bitcoin.org` link, no avatar, status "🌴 Vacationing".
     static let profileJSON = #"{"name":"Satoshi","bio":"","links":[{"title":"bitcoin.org","url":"https://bitcoin.org"}],"status":"🌴 Vacationing"}"#
+
+    /// What `pubky`'s app directory holds on the fake homeserver, for the fake blob transport's listing (an account
+    /// deletion lists it): one file of each kind a journey might write, as `pubky://` URLs.
+    static func accountListing(for pubky: String = pubky) -> [String] {
+        [
+            "blobs/F9YN1FRPBR0WHXM88VKZAQ49ER",
+            "files/0035Q4D3H1SF0",
+            "follows/\(NexusFixtures.author)",
+            "posts/0034A0X7NJ52G",
+            "posts/0034A0X7NJ52H",
+            "profile.json",
+            "settings.json",
+            "tags/3DQ0VGE9B2SY8KJ4N7PXM5HT6W",
+        ].map { "pubky://\(pubky)/pub/pubky.app/\($0)" }
+    }
 }
 
 /// Scriptable `HTTPClient`.

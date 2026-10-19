@@ -53,6 +53,10 @@ enum AccessibilityID {
     static let unmuteAllButton = "settings.unmuteAll"
     static func settingsSection(_ section: SettingsSection) -> String { "screen.settings.\(section.rawValue)" }
     static func unmuteButton(_ pubky: String) -> String { "settings.unmute.\(pubky)" }
+    static let settingsDeleteAccount = "settings.deleteAccount"
+    static let deleteAccountScreen = "screen.deleteAccount"
+    static let deleteAccountConfirm = "deleteAccount.confirm"
+    static let deleteAccountCancel = "deleteAccount.cancel"
     static let profileMuteButton = "profile.mute"
     static func followButton(_ pubky: String) -> String { "follow.\(pubky)" }
     static let writeErrorBanner = "write.error"

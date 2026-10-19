@@ -11,8 +11,9 @@ enum DebugFixture: String, CaseIterable {
     /// `-uiFailPostWrites <n>`: the first n post, reply or repost writes to the fake homeserver fail (a 503), then
     /// writes succeed, so a journey can fail a publish and retry it.
     static let failPostWritesArgument = "-uiFailPostWrites"
-    /// `-uiFailProfileWrites <n>`: the same for the first n `profile.json` writes (an Edit profile save). The fake
-    /// homeserver fails one kind of write at a time: not together with `-uiFailPostWrites`.
+    /// `-uiFailProfileWrites <n>`: the same for the first n `profile.json` writes (an Edit profile save, a status, or the
+    /// last DELETE of an account deletion). The fake homeserver fails one kind of write at a time: not together with
+    /// `-uiFailPostWrites`.
     static let failProfileWritesArgument = "-uiFailProfileWrites"
     /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own, a tombstone and a repost of it (see
     /// `NexusFixtures.deletionPosts`).
@@ -184,6 +185,10 @@ enum DebugFixture: String, CaseIterable {
             }
         }
 
+        // An account deletion lists the viewer's app directory over the blob transport.
+        let blobTransport = FakeBlobTransport()
+        blobTransport.setListing(SDKFixtures.accountListing(for: liveViewer ?? SDKFixtures.pubky))
+
         let cache = NexusCache.inMemoryOnly()
         let nexus = NexusRepository(
             client: NexusClient(http: http),
@@ -220,7 +225,7 @@ enum DebugFixture: String, CaseIterable {
             writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) },
             backgroundActivity: NoopBackgroundActivity(),
-            blobTransport: FakeBlobTransport()
+            blobTransport: blobTransport
         )
     }
 }
