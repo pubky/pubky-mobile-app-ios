@@ -618,15 +618,18 @@ private struct FAQRow: View {
     }
 }
 
-/// Web `SettingsInfo`: terms and privacy policy, opened on pubky.app.
+/// Web `SettingsInfo`: its buttons open the web's dialogs, here the app's copies of their texts (`LegalDocumentView`).
 struct LegalCard: View {
-    @Environment(\.openURL) private var openURL
+    @State private var document: LegalDocument?
 
     var body: some View {
         SettingsCard(section: .legal, description: "Please read our terms carefully.") {
             SettingsDivider()
-            SettingsButton(title: "Terms of service", icon: .iconFileText) { openURL(URL(string: "https://pubky.app/terms")!) }
-            SettingsButton(title: "Privacy policy", icon: .iconLockKeyhole) { openURL(URL(string: "https://pubky.app/privacy")!) }
+            SettingsButton(title: "Terms of service", icon: .iconFileText) { document = .terms }
+                .accessibilityIdentifier(AccessibilityID.settingsTerms)
+            SettingsButton(title: "Privacy policy", icon: .iconLockKeyhole) { document = .privacy }
+                .accessibilityIdentifier(AccessibilityID.settingsPrivacy)
         }
+        .legalDocumentSheet($document)
     }
 }
