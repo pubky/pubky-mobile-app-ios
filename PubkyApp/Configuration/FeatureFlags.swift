@@ -13,18 +13,10 @@ enum FeatureFlags {
     static let deletePostFiles = true
     /// Setting a status from the own profile (architecture.md, Profile status): the status button under the profile's
     /// pills and its "Select Status" sheet. `false` hides both; the status still shows as a line, read the web's way.
-    #if DEBUG
     static let profileStatus = true
-    #else
-    static let profileStatus = false
-    #endif
     /// Deleting the account from Settings ▸ Account (architecture.md, Deleting the account). `false` leaves the Delete
     /// Account button disabled ("coming soon"), as before.
-    #if DEBUG
     static let accountDeletion = true
-    #else
-    static let accountDeletion = false
-    #endif
     #if DEBUG
     /// The onboarding of a new account (architecture.md, "Sign-up and onboarding"; its way in, "New here?", is
     /// `phoneSignup`): the `profile.json` check after sign-in and restore, and the profile, tags of interest and follow

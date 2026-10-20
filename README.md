@@ -54,12 +54,12 @@ the app's own URLSession upload (the FFI sends text only).
   the avatar, which is picked, cropped to a square and uploaded like a photo. A save sends only what you changed,
   merged into the `profile.json` your homeserver has, so a status or anything else set on another client stays. The
   saved profile shows everywhere at once.
-- A status from your profile (Debug builds until tested on a device): the web's eight statuses or a custom one, with
-  the keyboard's own emoji. Only `status` changes in your `profile.json`, merged into the copy your homeserver has.
-  Every profile shows a status the way the web reads it ("🕓 Away" for `away`).
-- Delete Account, from Settings ▸ Account (Debug builds until tested on a device): asks first, then deletes every
-  file of the app on your homeserver in the web's order with `profile.json` last (tags before posts, replies before
-  their parents), shows the web's progress, and signs out. The homeserver account and your key stay, as on the web.
+- A status from your profile: the web's eight statuses or a custom one, with the keyboard's own emoji. Only `status`
+  changes in your `profile.json`, merged into the copy your homeserver has. Every profile shows a status the way the
+  web reads it ("🕓 Away" for `away`).
+- Delete Account, from Settings ▸ Account: asks first, then deletes every file of the app on your homeserver in the
+  web's order with `profile.json` last (tags before posts, replies before their parents), shows the web's progress, and
+  signs out. The homeserver account and your key stay, as on the web.
 - Your new post, reply or repost appears at once in the feed, on your profile and in its thread while Nexus catches
   up, with a "Post published" (or "Reply published", "Reposted") banner that opens it, or a plain repost's original.
 - The "More" menu of a post: copy its link, copy its text (not for articles and collections, whose content is

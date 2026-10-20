@@ -8,11 +8,11 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.postAttachments)
         #expect(FeatureFlags.profileEditing)
         #expect(FeatureFlags.deletePostFiles)
+        #expect(FeatureFlags.profileStatus)
+        #expect(FeatureFlags.accountDeletion)
     }
 
     @Test func untestedFeaturesAreOnInDebugBuilds() {
-        #expect(FeatureFlags.profileStatus)
-        #expect(FeatureFlags.accountDeletion)
         #expect(FeatureFlags.postFileAttachments)
     }
 
