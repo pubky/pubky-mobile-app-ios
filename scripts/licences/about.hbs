@@ -1,0 +1,22 @@
+{{!--
+  cargo-about template for scripts/generate-licence-notices.sh: one section per licence used by a crate graph.
+  A section starts with a line "%%licence%% <SPDX id>" and its body is plain text: the licence's name, then every
+  distinct text of it (they differ by copyright lines) with the crates it comes from. The script turns each section
+  into one LicensePlist manual entry, a page in iOS Settings > Pubky > Acknowledgements and in THIRD_PARTY_NOTICES.md.
+  The first line, "%%crates%% <count>", is the number of crates in the graph, for the script's summary.
+--}}
+%%crates%% {{len crates}}
+{{#each overview}}
+%%licence%% {{{id}}}
+{{{name}}} ({{{id}}})
+{{#each indices}}
+{{#with (lookup @root.licenses this)}}
+
+----------------------------------------
+
+Used by: {{#each used_by}}{{{crate.name}}} {{{crate.version}}}{{#unless @last}}, {{/unless}}{{/each}}
+
+{{{text}}}
+{{/with}}
+{{/each}}
+{{/each}}
