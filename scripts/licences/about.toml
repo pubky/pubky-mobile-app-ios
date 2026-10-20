@@ -1,0 +1,56 @@
+# cargo-about configuration for scripts/generate-licence-notices.sh, shared by both Rust crate graphs the app links:
+# rust/pubky-app-specs-ffi (PubkyAppSpecsKit) and pubky-core-ffi at the revision in Dependencies.lock (PubkyCoreKit).
+
+# The licences the crates actually use, in order of preference: for a choice such as "MIT OR Apache-2.0" the first one
+# listed here is the one shown. A crate under any other licence fails the run, so a new licence is a deliberate edit.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "ISC",
+    "BSD-3-Clause",
+    "BSD-2-Clause",
+    "Unicode-3.0",
+    "MPL-2.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+]
+
+# Only what is linked into the iOS binaries: device and simulator slices, no build or dev dependencies.
+targets = ["aarch64-apple-ios", "aarch64-apple-ios-sim"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+
+# Our own unpublished crate (pubky_app_specs_ffi) is the app's code, not a third party.
+private = { ignore = true }
+
+# pubky-core-ffi's own crate has no `license` field; its repository LICENSE is MIT (Copyright (c) 2024 Pubky).
+[pubkycore.clarify]
+license = "MIT"
+
+[[pubkycore.clarify.files]]
+path = "LICENSE"
+license = "MIT"
+checksum = "bafe319ae913fdecb8f1f3a2bda7170727f4ce30e064680c99685cc09e74f9c9"
+
+# aws-lc-sys ships one LICENSE that combines every notice (Amazon, BoringSSL, OpenSSL, SSLeay, fiat, s2n-bignum,
+# jitterentropy) with the licence texts; cargo-about cannot classify it and would fall back to bare SPDX texts without
+# those copyright lines. The whole file is kept, under ISC (its first licence); the expression's other licences get
+# their SPDX texts.
+[aws-lc-sys.clarify]
+license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause AND (Apache-2.0 OR ISC OR MIT) AND (Apache-2.0 OR ISC OR MIT-0)"
+
+[[aws-lc-sys.clarify.files]]
+path = "LICENSE"
+license = "ISC"
+checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
+
+# aws-lc-rs's LICENSE is the Apache 2.0 text followed by the ISC licence with Amazon's copyright; ISC is the one that
+# applies ("ISC AND (Apache-2.0 OR ISC)"), so its section is kept instead of the bare SPDX text.
+[aws-lc-rs.clarify]
+license = "ISC AND (Apache-2.0 OR ISC)"
+
+[[aws-lc-rs.clarify.files]]
+path = "LICENSE"
+license = "ISC"
+start = "ISC license"
+checksum = "545bfe039977ebc637009eb455e17a65d5be6c2a5bfa342fd5ea3032024a48e1"
