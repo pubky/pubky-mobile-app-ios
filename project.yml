@@ -42,6 +42,11 @@ targets:
       - path: PubkyApp
         excludes:
           - "Info.plist"
+          - "Resources/Settings.bundle"
+      # iOS Settings > Pubky > Acknowledgements: the third-party licence notices, generated with
+      # scripts/generate-licence-notices.sh (see THIRD_PARTY_NOTICES.md).
+      - path: PubkyApp/Resources/Settings.bundle
+        buildPhase: resources
     dependencies:
       - package: PubkyCoreKit
         product: PubkyCoreKit
