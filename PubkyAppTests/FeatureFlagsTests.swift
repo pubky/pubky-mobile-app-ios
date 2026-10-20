@@ -12,9 +12,6 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.accountDeletion)
         #expect(FeatureFlags.onboarding)
         #expect(FeatureFlags.phoneSignup)
-    }
-
-    @Test func untestedFeaturesAreOnInDebugBuilds() {
         #expect(FeatureFlags.postFileAttachments)
     }
 

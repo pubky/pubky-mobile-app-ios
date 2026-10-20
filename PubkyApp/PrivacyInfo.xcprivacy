@@ -19,6 +19,9 @@
 	       background they pick for a collection: PUT to their homeserver, re-encoded without their metadata (no
 	       location, no camera details), except a GIF attached to a post or picked as a collection background, which is
 	       uploaded byte for byte, as on the web;
+	     - the videos, audio and other files the user attaches to a post, reply or repost: PUT to their homeserver, a
+	       video from Photos as an MP4 without its metadata (no location, no device), an image from Files re-encoded
+	       like a photo, and any other file from Files byte for byte under its own name, as on the web;
 	     - search terms: Nexus search routes, sent without the user's key;
 	     - the address of a link shown in a post: the pubky.app link-preview proxy, sent without the user's key;
 	     - a report of a post (the reporter's key and profile name, the post's pubky.app address, the issue picked and
