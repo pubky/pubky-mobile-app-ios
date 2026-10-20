@@ -16,6 +16,9 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.articleWriting)
         #expect(FeatureFlags.postEditing)
         #expect(FeatureFlags.composerDrafts)
+        #expect(FeatureFlags.reportPost)
+        #expect(FeatureFlags.sendFeedback)
+        #expect(FeatureFlags.moderationBlur)
     }
 
     @Test func unreleasedFeaturesAreOnInDebugBuilds() {
