@@ -221,7 +221,7 @@ struct DeletedPostsModelTests {
     }
 
     @Test func aCollectionCanBeDeletedWithCollectionWrites() async throws {
-        #expect(FeatureFlags.collectionWrites, "Debug builds have the flag on; what Release does is for a Release build to show")
+        #expect(FeatureFlags.collectionWrites, "the flag is on, in Debug and Release alike")
         let rig = Rig()
         let collection = fixturePost("0035QCOLL0001", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
         let theirs = fixturePost("0035QCOLL0002", author: other, content: NexusFixtures.collectionContent, kind: "collection")
