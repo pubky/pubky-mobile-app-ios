@@ -184,7 +184,8 @@ pubky made with it.
   "Service temporarily unavailable". A refused card is blurred with an alert, and its Receive Code is disabled. The check
   is retried as the web's query client retries it: three more tries, after 1 s, 2 s and 4 s. It is asked again each time
   Selection appears after a failure, and an answer, a 403 included, is kept for the model. A cancelled check is no answer
-  and is never kept. The legal footer is text with links.
+  and is never kept. The legal footer is text with links: Terms of Service and Privacy Policy open the app's copies of the
+  web's dialogs (see "Terms of Service and Privacy Policy").
 - **Phone** (web `HumanPhoneInput`). One field, with no country picker. `PhoneNumberRules` is the web's rule
   (`libs/phone/phone.ts`) over PhoneNumberKit: trim, drop ASCII spaces, then one `+` and ASCII digits only, a valid
   mobile number, and Argentina's mobile `9` added when it is missing. The number sent is E.164. The check runs on Send
@@ -333,7 +334,7 @@ profile that was just saved: Nexus does not know the account for a few seconds, 
 - **`.oneTimeCode` on the code field**, so iOS offers a code from Messages; the web has no `autocomplete="one-time-code"`.
   Nothing is filled in for the number: autofill would bring punctuation the web's rule refuses.
 - **Selection has a Back to the sign-in screen**, and the code step has no Back (Resend leads back to the number once its 60 s are up), as the web has none; Terms and
-  Privacy are links to the pages Settings opens, not dialogs, and "over 18 years old." is text.
+  Privacy open the app's copies of the web's dialogs as sheets, and "over 18 years old." is text.
 - **Install** drops "Create keys in browser" and ends with the Scan page's footer.
 - **No old join path.** With `phoneSignup` off there is no "New here?" at all, rather than a join screen whose Continue
   sends a sign-in link, which Ring cannot make a pubky from. No Scan step: Install's Continue opens Ring directly. No
@@ -395,6 +396,31 @@ fetches the linked page and its author learns nothing about the reader. Results 
 failures one minute); any failure shows the compact host link, never a direct fetch. The card is a SwiftUI `Button` over
 the environment `openURL`. The page image loads directly from its host, as the web's `<img src>` does; audio and video
 links are not fetched (the web plays them inline) and YouTube/Vimeo get the same card instead of the web's inline player.
+
+## Terms of Service and Privacy Policy
+
+The web has no `/terms` or `/privacy` page: it shows both texts in dialogs, `DialogTerms` and `DialogPrivacy`. The app
+bundles them as Markdown, `PubkyApp/Resources/Legal/terms-of-service.md` and `privacy-policy.md`, which
+`scripts/import-legal-texts.py` writes from the dialogs' JSX: `python3 -I scripts/import-legal-texts.py <pubky-app checkout>`.
+Each file's first line names the web file and the revision it was read at. They are the web's words, typos included, so
+they are never edited by hand: when the web changes either dialog (or `LEGAL_ENTITY_NAME`, which both name), re-run the
+script and commit what it writes. The script follows JSX's whitespace rules and then HTML's, makes a paragraph that opens
+in capitals a section heading, turns the web's paths (`/copyright`, `/settings/privacy-safety`) into pubky.app links, and
+stops at any element or constant it does not know rather than drop text.
+
+`LegalDocumentView` shows one in a sheet: the dialog's title with Close, over the text in the dialog's type, every line
+`text-base` in the muted colour, headings included (they carry the header trait), list items at the web's indent, and
+italics slanted from the regular face as the browser draws them (Inter Tight has no italic face in the app or on the web).
+The blocks are `MarkdownBlockParser`'s, with nothing enriched: these are the app's own texts. Settings ▸ Terms of Service &
+Privacy (web `SettingsInfo`) opens them from its buttons, and Fair Access's footer (web `HumanFooter`) from its links,
+`pubky-legal://terms` and `pubky-legal://privacy`, which `legalLinks()` catches; no URL type claims the scheme. An email
+address opens Mail. A web link closes the sheet and then goes to the app's `openURL`, so "Leave Pubky?" asks while that
+setting is on, as for Report post's Copyright Infringement (signed out nothing asks, as for the footer's other link).
+
+The web also opens the dialogs from its landing page, its Passport sign-up step and the typed invite code step, which the
+app does not have, and, on a phone, from a copy of the Settings section at the end of Help, which the app's FAQ tab does
+not repeat: the legal section is a Settings tab of its own. The Terms' two Privacy Policy links go where the web's go, its
+Privacy and Safety settings page, not the policy.
 
 ## Write side: pubky-app-specs as a second package
 
