@@ -245,6 +245,7 @@
 		A0B81AC030063C0872154253 /* URLOpener.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E7B03203F9432E10879133F /* URLOpener.swift */; };
 		A12229737EAE94D1D1D6698B /* DeleteAccountModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 654828BDF2ED44BA4F79A885 /* DeleteAccountModel.swift */; };
 		A35EC7032917A224C0107E69 /* KeyboardState.swift in Sources */ = {isa = PBXBuildFile; fileRef = C53C6103D3D959A921E13EFF /* KeyboardState.swift */; };
+		A406CBBEC132E12C1C7AD4CB /* Settings.bundle in Resources */ = {isa = PBXBuildFile; fileRef = BAA330896241C1ADB3FEB94B /* Settings.bundle */; };
 		A420E84C7C5B0F28CA66D113 /* ArticleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 63E1764A198BCDF55D44AA0D /* ArticleTests.swift */; };
 		A742C5B1CA4779A50608B3ED /* PostMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9939D551FE1571A60DEA0280 /* PostMenu.swift */; };
 		A8B6C60C92303A3117503890 /* EditedPostsModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AEA9DD9FD52AF283B82B3757 /* EditedPostsModelTests.swift */; };
@@ -666,6 +667,7 @@
 		B9021016D6E874BC92BB391A /* LinkPreviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LinkPreviewTests.swift; sourceTree = "<group>"; };
 		B9C5C9D09DDED0D94BA12B21 /* isrgrootx1.der */ = {isa = PBXFileReference; path = isrgrootx1.der; sourceTree = "<group>"; };
 		BA71B7298D5E457978237A7C /* AttachmentIntakeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AttachmentIntakeTests.swift; sourceTree = "<group>"; };
+		BAA330896241C1ADB3FEB94B /* Settings.bundle */ = {isa = PBXFileReference; lastKnownFileType = wrapper.cfbundle; path = Settings.bundle; sourceTree = "<group>"; };
 		BB1B38FD977F7A9BB42D089C /* CustomFeedFormModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomFeedFormModel.swift; sourceTree = "<group>"; };
 		BB3C10D49025D8CA0513BE18 /* ComposerTextView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerTextView.swift; sourceTree = "<group>"; };
 		BC1D8989DF0D6FACE4C062ED /* FairAccessModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FairAccessModel.swift; sourceTree = "<group>"; };
@@ -1201,6 +1203,7 @@
 				27FCDB75D7BC4B33556DB022 /* Legal */,
 				F37E365E52042C0E6D3955FE /* Assets.xcassets */,
 				84F4EE49BBDDF0E62118C828 /* collections-onboarding.webp */,
+				BAA330896241C1ADB3FEB94B /* Settings.bundle */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -1594,6 +1597,7 @@
 				83F9551997D3FF818F6F632A /* InterTight-Regular.ttf in Resources */,
 				2F09B0784259797D8BEDE8EC /* OFL.txt in Resources */,
 				7C73B7188B6B9AF0373C1E9E /* PrivacyInfo.xcprivacy in Resources */,
+				A406CBBEC132E12C1C7AD4CB /* Settings.bundle in Resources */,
 				7F82CD89A05765D7CC15ED4B /* collections-onboarding.webp in Resources */,
 				53C70E50BC2E7AA8D2E8A427 /* isrg-root-x2.der in Resources */,
 				4FA070DF42242D219240CCF2 /* isrgrootx1.der in Resources */,
