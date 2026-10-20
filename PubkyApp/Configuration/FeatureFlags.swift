@@ -10,11 +10,7 @@ enum FeatureFlags {
     static let profileEditing = true
     /// Deleting a post nothing points at also deletes its files, blob then file record, unless another known file uses
     /// the blob (architecture.md, Deleting). `false` deletes the post only and leaves its files on the homeserver.
-    #if DEBUG
     static let deletePostFiles = true
-    #else
-    static let deletePostFiles = false
-    #endif
     /// Setting a status from the own profile (architecture.md, Profile status): the status button under the profile's
     /// pills and its "Select Status" sheet. `false` hides both; the status still shows as a line, read the web's way.
     #if DEBUG

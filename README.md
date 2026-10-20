@@ -65,7 +65,8 @@ the app's own URLSession upload (the FFI sends text only).
 - The "More" menu of a post: copy its link, copy its text (not for articles and collections, whose content is
   JSON) and, on your own posts, delete (and edit, in Debug builds for now: see below). Deleting asks first and is optimistic: the post is gone at once (or turns
   into a "deleted by its author" placeholder when replies, reposts or tags still point at it, as Nexus keeps it),
-  the parent's reply count drops, and a refused delete is undone with a notice.
+  the parent's reply count drops, and a refused delete is undone with a notice. A post that is gone takes its files
+  with it, as on the web (a placeholder keeps them).
 - Report somebody else's post from its More menu, with the web's nine reasons and a reason of up to 1000 characters;
   Copyright Infringement opens the web's form. Send feedback from Settings ▸ FAQ or the drawer's Feedback card. Both go
   to pubky.app's support routes (Debug builds only until tried on a device).
@@ -85,10 +86,10 @@ Built and off in Release builds until tested on a device (`FeatureFlags`): writi
 cover and a preview; no inline images yet), editing posts (text only, from the More menu of your own posts), and a
 composer draft that survives an app kill (saved when the app leaves the foreground, reopened at the next launch).
 
-**Not yet**: deleting collections and the files of a deleted post, video, audio and file uploads in Release builds,
-bookmarks, creating feeds and collections, push notifications. Sign-up and onboarding is built but on in Debug builds
-only (`FeatureFlags.onboarding`): the check for a `profile.json` after sign-in, and, for a pubky with none, the profile,
-tags of interest and follow steps, then Home with the welcome. The way in is `FeatureFlags.phoneSignup`, also Debug only:
+**Not yet**: deleting collections, video, audio and file uploads in Release builds, bookmarks, creating feeds and
+collections, push notifications. Sign-up and onboarding is built but on in Debug builds only (`FeatureFlags.onboarding`):
+the check for a `profile.json` after sign-in, and, for a pubky with none, the profile, tags of interest and follow
+steps, then Home with the welcome. The way in is `FeatureFlags.phoneSignup`, also Debug only:
 the sign-in screen's "New here?" opens the web's Fair Access phone step (a number, then the code texted to it through
 Homegate, which ends with an invite code), then the Pubky Ring install screen, whose Continue sends Ring a sign-up link
 with that code. The account itself is made by Pubky Ring from the app's link.
