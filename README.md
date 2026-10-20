@@ -4,8 +4,8 @@ Native SwiftUI iPhone app for [Pubky](https://pubky.app), built to reach feature
 ([`pubky/franky`](https://github.com/pubky/franky)) while reusing its data model and design system. It signs in
 with [Pubky Ring](https://pubkyring.app/), reads the social graph from Nexus, and writes to the user's homeserver:
 objects built by [`pubky-app-specs`](https://github.com/pubky/pubky-app-specs) (and the web's own `settings.json`)
-through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky-core-ffi), and photo bytes through
-the app's own URLSession upload (the FFI sends text only).
+through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky-core-ffi), and file bytes (photos,
+videos, audio and other files) through the app's own URLSession upload (the FFI sends text only).
 
 ## What works today
 
@@ -32,7 +32,7 @@ the app's own URLSession upload (the FFI sends text only).
 - Posts, collections and profile pictures the Pubky moderation account tagged `nudity` are blurred while Settings ▸
   Privacy's blur setting is on; a tap shows them for the session (Debug builds only until tried on a device).
 
-**Writing (homeserver: JSON through `pubky-core-ffi`, photo bytes through the app's own URLSession upload)**
+**Writing (homeserver: JSON through `pubky-core-ffi`, file bytes through the app's own URLSession upload)**
 
 - Compose posts and replies: the Home "+" button, the reply pill on any post and the reply bar on a post's detail
   open one composer sheet. Text up to 2000 characters (typing past it is allowed, Post is not), `@` mention
@@ -44,11 +44,11 @@ the app's own URLSession upload (the FFI sends text only).
   to at most 2048 px on its longest edge and 5 MiB (smaller edges and lower JPEG qualities are tried until it fits).
   Originals over 20 MiB are refused, and GIFs are uploaded unchanged (at most 5 MiB), as on the web. The post shows
   its pictures at once, from the files that were uploaded, while Nexus catches up.
-- Video, audio and files on posts, replies and reposts, in Debug builds until tested on a device: the composer's Add
-  image button becomes a menu, Photo Library (photos and videos) and Choose File, as the web's file input is in
-  iPhone Safari, without its Take Photo or Video (the app has no camera). The types are the web's list without SVG and
-  the generic binary and form types (MP4 and MPEG video, MP3 and WAV audio, PDF, ZIP, JSON, JavaScript, CSS, HTML, plain
-  text, XML, and images); a `.mov`, M4A or Markdown file is refused as on the web. At most 20 MB for an
+- Video, audio and files on posts, replies and reposts: the composer's Add image button becomes a menu, Photo Library
+  (photos and videos) and Choose File, as the web's file input is in iPhone Safari, without its Take Photo or Video
+  (the app has no camera). The types are the web's list without SVG and the generic binary and form types (MP4 and
+  MPEG video, MP3 and WAV audio, PDF, ZIP, JSON, JavaScript, CSS, HTML, plain text, XML, and images); a `.mov`, M4A or
+  Markdown file is refused as on the web. At most 20 MB for an
   image and 100 MB for anything else, the web's copy for each refusal, and a file the web would refuse is refused when
   it is picked if its type or size already rules it out. A video from Photos is converted to an MP4 without
   re-encoding it and without its location; an image from Files is re-encoded like a photo, and other files from Files
@@ -94,8 +94,7 @@ Built and off in Release builds until tested on a device (`FeatureFlags`): writi
 cover and a preview; no inline images yet), editing posts (text only, from the More menu of your own posts), and a
 composer draft that survives an app kill (saved when the app leaves the foreground, reopened at the next launch).
 
-**Not yet**: deleting collections, video, audio and file uploads in Release builds, bookmarks, creating feeds and
-collections, push notifications.
+**Not yet**: deleting collections, bookmarks, creating feeds and collections, push notifications.
 
 ## Requirements
 

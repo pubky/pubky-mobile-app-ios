@@ -453,8 +453,8 @@ lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the pu
 
 1. `prepare` builds the object with specs `createPost`: the trimmed text, the kind inferred like the web
    (`ComposeRules.inferKind`: a video URL in the text is `video`, any other link `link`; then by the attachments' types,
-   `video`, `image` or `file`; else `short`. With `postFileAttachments` off (Release) the composer attaches only
-   images, so `image`), the parent URI for a reply, the embed for a repost and the file URIs of its attachments. Ids
+   `video`, `image` or `file`; else `short`. With `postFileAttachments` off the composer attaches only images, so
+   `image`), the parent URI for a reply, the embed for a repost and the file URIs of its attachments. Ids
    are timestamps, so this happens once per attempt. An article is `long`, set by the article composer, never inferred
    (see "Articles"), and an edit keeps its post's id and kind (see "Editing").
 2. `publish` PUTs the JSON at its URL. A failure keeps the `PreparedPost` and tapping Post again re-sends the same
@@ -1110,11 +1110,10 @@ JPEG (ImageIO cannot write WebP). The longest edge steps 2048 → 1536 → 1280 
 qualities 0.82 → 0.52 at each edge, and the first result of at most 5 MiB wins. The photo picker hands HEIC and
 ProRAW over as JPEG (`.compatible`).
 
-**Video, audio and files** (`postFileAttachments`: on in Debug, off in Release until tested on a device). With the flag
-off the composer attaches photos only: Add image is a plain photo button, the photo picker shows photos, and anything
-else is refused. With it on, Add image is a menu with Photo Library (photos and videos) and Choose File
-(`fileImporter`), the two items iPhone Safari offers for the web's file input. There is no Take Photo or Video: the
-app has no camera.
+**Video, audio and files** (`postFileAttachments`). With the flag off the composer attaches photos only: Add image is
+a plain photo button, the photo picker shows photos, and anything else is refused. With it on, Add image is a menu with
+Photo Library (photos and videos) and Choose File (`fileImporter`), the two items iPhone Safari offers for the web's
+file input. There is no Take Photo or Video: the app has no camera.
 
 The types are the specs list (`AttachmentTypes`), each matched by exact `UTType` and sent under the MIME name browsers
 use. Never by conformance (`.md`, `.swift` and `.csv` conform to plain text, and the web refuses them) and never by
@@ -1169,8 +1168,6 @@ at launch (`AppDependencies.forCurrentProcess`) and at sign-out (`AppSessionMode
 **Local display.** After a publish the post's photos show, and its video and audio play, from the uploaded files (see
 "Local overlay" under Composing), and a saved avatar from its uploaded file for the session (`LocalProfileModel`). `ImageLoader` reads a
 `file:` URL only inside the scratch directory and never hands one to its URL session.
-
-**Not yet.** In Release builds, video, audio and other files (on in Debug, `postFileAttachments`).
 
 ## Later upgrade path
 
