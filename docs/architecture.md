@@ -551,20 +551,19 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
   `confirmationDialog`; iOS 26 shows it as a popover that leaves out cancel-role buttons, so Cancel is a plain button
   there. `MainView` pops the detail of a post that was just deleted, plays the success haptic and announces "Post
   deleted" to VoiceOver when the homeserver accepts.
-- **Files** (`FileDeletionService`, behind `FeatureFlags.deletePostFiles`: on in Debug, off in Release until it has
-  been tried on a device; off, only the post is deleted). Like the web's `PostApplication.commitDelete`, once the
-  homeserver accepted the DELETE of a post predicted `removed`, its attachments go too, best effort: per file, one at a
-  time, the blob unless another file record the app knows of outside the post's own points at the same blob (blob ids
-  are content hashes, so identical photos share one), then the record. Each DELETE is the rollback's idempotent one
-  (three tries, 500 ms × n apart, a 404 counting as done), and a blob that cannot be deleted keeps its record, so the
-  record still leads to the blob. The blob is the record's `src`: from the files the card was hydrated with (a
-  just-published post's local copy included), else the file table, else a public GET of the record; a record that is
-  gone or unreadable is left. A failure is logged, never shown, and never undoes the delete. The session is read once
-  (`pinned()`), right after the post DELETE is accepted, so a phone that locks meanwhile does not stop the cleanup.
-  Only the viewer's own `files/<id>` and `blobs/<id>` URIs, exactly as specs builds them, are ever sent: pubky-core-ffi
-  deletes the path after `/pub/` on the session's own homeserver whatever the URL's host, so a foreign or malformed URI
-  must never reach it (the web refuses such writes in `HomeserverService.request`). `Task.isCancelled` is checked before
-  each file.
+- **Files** (`FileDeletionService`, behind `FeatureFlags.deletePostFiles`; off, only the post is deleted). Like the
+  web's `PostApplication.commitDelete`, once the homeserver accepted the DELETE of a post predicted `removed`, its
+  attachments go too, best effort: per file, one at a time, the blob unless another file record the app knows of outside
+  the post's own points at the same blob (blob ids are content hashes, so identical photos share one), then the record.
+  Each DELETE is the rollback's idempotent one (three tries, 500 ms × n apart, a 404 counting as done), and a blob that
+  cannot be deleted keeps its record, so the record still leads to the blob. The blob is the record's `src`: from the
+  files the card was hydrated with (a just-published post's local copy included), else the file table, else a public GET
+  of the record; a record that is gone or unreadable is left. A failure is logged, never shown, and never undoes the
+  delete. The session is read once (`pinned()`), right after the post DELETE is accepted, so a phone that locks
+  meanwhile does not stop the cleanup. Only the viewer's own `files/<id>` and `blobs/<id>` URIs, exactly as specs builds
+  them, are ever sent: pubky-core-ffi deletes the path after `/pub/` on the session's own homeserver whatever the URL's
+  host, so a foreign or malformed URI must never reach it (the web refuses such writes in `HomeserverService.request`).
+  `Task.isCancelled` is checked before each file.
 - **The file table** (web `FileDetailsModel`, as `FileApplication.commitDelete` reads it). `NexusCache` keeps, in
   memory, which blob each of the viewer's file records points at. It is fed by every network read of posts (streams,
   pages, post detail, replies, search, collections, reposted originals, the bootstrap), by cache hits (a fresh disk hit
@@ -1172,8 +1171,7 @@ at launch (`AppDependencies.forCurrentProcess`) and at sign-out (`AppSessionMode
 "Local overlay" under Composing), and a saved avatar from its uploaded file for the session (`LocalProfileModel`). `ImageLoader` reads a
 `file:` URL only inside the scratch directory and never hands one to its URL session.
 
-**Not yet.** In Release builds, video, audio and other files (on in Debug, `postFileAttachments`), and deleting the
-files of a deleted post (on in Debug, `deletePostFiles`).
+**Not yet.** In Release builds, video, audio and other files (on in Debug, `postFileAttachments`).
 
 ## Later upgrade path
 

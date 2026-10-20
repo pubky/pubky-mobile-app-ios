@@ -7,10 +7,6 @@ struct FeatureFlagsTests {
     @Test func shippedFeaturesAreOn() {
         #expect(FeatureFlags.postAttachments)
         #expect(FeatureFlags.profileEditing)
-    }
-
-    /// Release compiles `deletePostFiles` off, so this reads the Debug value only.
-    @Test func deletingAPostsFilesIsOnInDebugBuilds() {
         #expect(FeatureFlags.deletePostFiles)
     }
 
