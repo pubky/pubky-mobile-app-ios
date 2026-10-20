@@ -346,7 +346,7 @@ profile that was just saved: Nexus does not know the account for a few seconds, 
 - No five-second wait after the create (the web waits for its Nexus bootstrap); the ingest is sent, and sent again.
 - No step titles or progress bar (the app skips the web's first two steps, so "2 of 4" would be wrong), text-only
   navigation buttons, and no API suggestions or emoji button in the interest field.
-- The web creates an "Interests" custom feed from the tags at Finish; the app does not yet (creating feeds is not built).
+- The web creates an "Interests" custom feed from the tags at Finish; the app does not yet (saved feed writes exist since PR #20; a follow-up).
 - No moderation auto-follow, which the app does not have.
 
 ## Nexus read side
@@ -894,16 +894,15 @@ Deliberate differences from the web:
 14. The onboarding's follow suggestions show a flagged profile picture unblurred, where the web blurs it: the onboarding
     is drawn before `MainView`, so no `ModerationModel` reaches its avatars, and its reads skip `remember`.
 
-### Feature flags that are not shipped
+### Feature flags for bookmarks, feeds and collections
 
-`FeatureFlags.bookmarks`, `customFeedWrites` and `collectionWrites` are `true` in Debug and `false` in Release until
-they have been tested on a device; the two shipped flags stay plain constants. With a flag off what the user can do is
-what they could before: the card's save pill is inert, Create Feed and New Collection are the disabled "coming soon"
-elements, collections cannot be deleted. Five changes are not behind a flag: a saved feed's tab is selected by its id
-(see "Saved feeds"), a cached `CustomFeed` now holds its config (an older entry reads as a miss), `counts.collections`
-is decoded when Nexus sends it, a deleted collection's card says it is a collection, and a post page without a reply bar
-(a collection, a deleted post) keeps the floating bar's room under its last post. A Debug test cannot read a Release
-value, so the flags test only checks the Debug ones; the Release build is what shows the rest.
+Bookmarks, saved feed writes and collection writes sit behind `FeatureFlags.bookmarks`, `customFeedWrites` and
+`collectionWrites`. With a flag off what the user can do is what they could before: the card's save pill is inert,
+Create Feed and New Collection are the disabled "coming soon" elements, collections cannot be deleted. Five changes are
+not behind a flag: a saved feed's tab is selected by its id (see "Saved feeds"), a cached `CustomFeed` now holds its
+config (an older entry reads as a miss), `counts.collections` is decoded when Nexus sends it, a deleted collection's
+card says it is a collection, and a post page without a reply bar (a collection, a deleted post) keeps the floating
+bar's room under its last post.
 
 ### Bookmarks
 

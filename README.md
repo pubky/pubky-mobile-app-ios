@@ -20,7 +20,7 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
 **Reading (Nexus, local-first with a TTL cache)**
 
 - Home feed with the web's filters (reach, sort, content kind), infinite scroll, pull to refresh, and the user's
-  saved custom feeds as tabs (read from the homeserver `feeds/` directory; read-only).
+  saved custom feeds as tabs (read from the homeserver `feeds/` directory).
 - Posts: rich text with links, hashtags and mentions routed in-app; link previews; images, video, audio and file
   attachments; articles (`kind: long`) with a markdown body; collections with their member posts; reposts with the
   embedded original; replies.
@@ -81,6 +81,13 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
 - Report somebody else's post from its More menu, with the web's nine reasons and a reason of up to 1000 characters;
   Copyright Infringement opens the web's form. Send feedback from Settings ▸ FAQ or the drawer's Feedback card. Both go
   to pubky.app's support routes.
+- Bookmarks: a post's save pill opens the web's "Save post" sheet, whose first row is Bookmarks; following a
+  collection, from its page, is bookmarking it.
+- Saved feeds: Create Feed on Home's tab bar and the pencil on the selected feed open the web's feed form (a name, up
+  to five tags, reach, sort, layout and content); Edit Feed also deletes the feed.
+- Collections: New Collection on the Collections screen (a name, a description, a layout and a background image); in
+  the Save post sheet, adding the post to one of your collections or removing it, or making a new one holding it; and
+  Delete on your own collection's page.
 - Follow / unfollow, tag / untag posts and profiles, mute / unmute.
 - Settings sync: `settings.json` and `mutes/` mirror the web's format and conflict rule, so preferences and mutes
   follow the account across devices.
@@ -93,7 +100,7 @@ Deleted posts that Nexus keeps show the placeholder on cards, in the detail and 
 buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
 menu on them stay separate controls.
 
-**Not yet**: deleting collections, bookmarks, creating feeds and collections, push notifications.
+**Not yet**: push notifications.
 
 ## Requirements
 
@@ -183,10 +190,6 @@ feed (`-uiModerationCollection` adds a flagged collection as well). `-uiFailWrit
 writes to URLs containing the fragment (`/bookmarks/`, `/feeds/`), and `-uiCollectionFixtures` adds the account's own
 collection "Reading list", holding the feed's first post, to the fake Nexus and the fake homeserver. The fake
 homeserver lists what is PUT and forgets what is DELETEd for saved feeds, posts and `profile.json`.
-
-Bookmarks, saved feed writes and collection writes are built behind `FeatureFlags.bookmarks`, `customFeedWrites` and
-`collectionWrites`: on in Debug builds, off in Release until they are tested on a device. Until then the lists above
-describe Release.
 
 To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
 `-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
