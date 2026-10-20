@@ -58,6 +58,9 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
   comment, like the web's repost dialog. Without text it is a plain repost (tags then go on the original), with text
   a quote. On your own plain repost the card opens the original and the tags, reply and repost act on it, as on the
   web, and the original's repost count goes up at once.
+- Articles, from the Add article button of a new post's composer: a title, a markdown body, a cover and a preview; no
+  inline images yet.
+- A composer draft that survives an app kill: saved when the app leaves the foreground, reopened at the next launch.
 - Edit profile, from your profile (Edit profile, Add Link) and Settings ▸ Account: name, bio, up to five links and
   the avatar, which is picked, cropped to a square and uploaded like a photo. A save sends only what you changed,
   merged into the `profile.json` your homeserver has, so a status or anything else set on another client stays. The
@@ -71,10 +74,10 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
 - Your new post, reply or repost appears at once in the feed, on your profile and in its thread while Nexus catches
   up, with a "Post published" (or "Reply published", "Reposted") banner that opens it, or a plain repost's original.
 - The "More" menu of a post: copy its link, copy its text (not for articles and collections, whose content is
-  JSON) and, on your own posts, delete (and edit, in Debug builds for now: see below). Deleting asks first and is optimistic: the post is gone at once (or turns
-  into a "deleted by its author" placeholder when replies, reposts or tags still point at it, as Nexus keeps it),
-  the parent's reply count drops, and a refused delete is undone with a notice. A post that is gone takes its files
-  with it, as on the web (a placeholder keeps them).
+  JSON) and, on your own posts, edit (the text, or an article's title and body) and delete. Deleting asks first and
+  is optimistic: the post is gone at once (or turns into a "deleted by its author" placeholder when replies, reposts
+  or tags still point at it, as Nexus keeps it), the parent's reply count drops, and a refused delete is undone with
+  a notice. A post that is gone takes its files with it, as on the web (a placeholder keeps them).
 - Report somebody else's post from its More menu, with the web's nine reasons and a reason of up to 1000 characters;
   Copyright Infringement opens the web's form. Send feedback from Settings ▸ FAQ or the drawer's Feedback card. Both go
   to pubky.app's support routes (Debug builds only until tried on a device).
@@ -89,10 +92,6 @@ because Nexus indexes the homeserver with a lag.
 Deleted posts that Nexus keeps show the placeholder on cards, in the detail and in repost previews. Post cards are
 buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
 menu on them stay separate controls.
-
-Built and off in Release builds until tested on a device (`FeatureFlags`): writing articles (a title, a markdown body, a
-cover and a preview; no inline images yet), editing posts (text only, from the More menu of your own posts), and a
-composer draft that survives an app kill (saved when the app leaves the foreground, reopened at the next launch).
 
 **Not yet**: deleting collections, bookmarks, creating feeds and collections, push notifications.
 
