@@ -13,10 +13,6 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.onboarding)
         #expect(FeatureFlags.phoneSignup)
         #expect(FeatureFlags.postFileAttachments)
-    }
-
-    /// Release compiles these three off (`#else false`); a test host only ever runs the Debug values.
-    @Test func composerFeaturesAreOnInDebugBuilds() {
         #expect(FeatureFlags.articleWriting)
         #expect(FeatureFlags.postEditing)
         #expect(FeatureFlags.composerDrafts)

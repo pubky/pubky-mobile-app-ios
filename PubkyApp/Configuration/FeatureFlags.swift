@@ -31,8 +31,6 @@ enum FeatureFlags {
     /// composer refuses anything but images.
     static let postFileAttachments = true
 
-    // Not shipped yet: on in Debug, off in Release until tested on a device.
-    #if DEBUG
     /// Writing articles (architecture.md, Articles): the composer's Add article button. `false` hides it; articles stay
     /// readable.
     static let articleWriting = true
@@ -41,11 +39,6 @@ enum FeatureFlags {
     /// Drafts that survive the app being killed (architecture.md, Drafts): `false` stops the composer saving its draft
     /// when the app leaves the foreground and reopening a saved one at launch.
     static let composerDrafts = true
-    #else
-    static let articleWriting = false
-    static let postEditing = false
-    static let composerDrafts = false
-    #endif
 
     /// Report post (web `DialogReportPost`): the "Report post" item in the More menu of somebody else's post, and its
     /// sheet. `false` hides the item. On in Debug only until it is tried on a device.
