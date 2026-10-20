@@ -204,6 +204,7 @@ project.yml                 XcodeGen spec; regenerate PubkyApp.xcodeproj with `x
 Config/                     Shared.xcconfig (committed) includes Local.xcconfig (ignored, team id)
 scripts/bootstrap.sh        SDK fetch + verification (Dependencies.lock = revision + SHA-256 per artifact), then specs build
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
+scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
 scripts/import-legal-texts.py    Writes Resources/Legal/ from the web's Terms and Privacy dialogs; re-run when they change
 rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs; build_ios.sh produces PubkyAppSpecsKit's framework
 Packages/PubkyCoreKit/      Swift 5-mode package wrapping the vendored pubky-core-ffi xcframework and bindings
@@ -268,9 +269,11 @@ libraries coexist in one process, and the limitations inherited from the pinned 
    `pubkyauth://signin?caps=…&relay=…&secret=…` (`SignupLink` rewrites it into a sign-up link and refuses any other
    shape); run `PubkyCoreKitContractTests`, which parse the rewritten link with the real parser.
 5. If the UniFFI version changed, match it in `rust/pubky-app-specs-ffi/Cargo.toml` and rebuild the specs kit.
-6. Update `THIRD_PARTY_NOTICES.md` if the upstream license changed, then commit `Dependencies.lock`.
+6. Run `scripts/generate-licence-notices.sh` for the new crate graph's notices, then commit them with `Dependencies.lock`.
 
 ## License
 
-Application code: see the repository license. Vendored SDK artifacts, PubkyAppSpecsKit and the TOCropViewController and
-PhoneNumberKit Swift packages: see `THIRD_PARTY_NOTICES.md`.
+Application code: see the repository license. Third-party code and assets (the Rust crates of both kits, the Swift
+packages, Lucide, Inter Tight): see `THIRD_PARTY_NOTICES.md`, shown in the app under iOS Settings > Pubky >
+Acknowledgements. After changing a pin, regenerate both with `scripts/generate-licence-notices.sh`
+(needs `cargo install --locked cargo-about --features cli` and `brew install licenseplist`).
