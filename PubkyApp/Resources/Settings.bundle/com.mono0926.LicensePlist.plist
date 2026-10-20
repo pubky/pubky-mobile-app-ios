@@ -1,0 +1,175 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PreferenceSpecifiers</key>
+	<array>
+		<dict>
+			<key>Title</key>
+			<string>Licenses</string>
+			<key>Type</key>
+			<string>PSGroupSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Inter Tight</string>
+			<key>Title</key>
+			<string>Inter Tight</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Lucide</string>
+			<key>Title</key>
+			<string>Lucide</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/PhoneNumberKit</string>
+			<key>Title</key>
+			<string>PhoneNumberKit (5.0.12)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-app-specs-ffi (Apache-2.0)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-app-specs-ffi (Apache-2.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-app-specs-ffi (BSD-3-Clause)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-app-specs-ffi (BSD-3-Clause)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-app-specs-ffi (CDLA-Permissive-2.0)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-app-specs-ffi (CDLA-Permissive-2.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-app-specs-ffi (ISC)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-app-specs-ffi (ISC)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-app-specs-ffi (MIT)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-app-specs-ffi (MIT)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-app-specs-ffi (MPL-2.0)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-app-specs-ffi (MPL-2.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-app-specs-ffi (Unicode-3.0)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-app-specs-ffi (Unicode-3.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-core-ffi (Apache-2.0)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-core-ffi (Apache-2.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-core-ffi (BSD-2-Clause)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-core-ffi (BSD-2-Clause)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-core-ffi (BSD-3-Clause)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-core-ffi (BSD-3-Clause)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-core-ffi (CC0-1.0)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-core-ffi (CC0-1.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-core-ffi (CDLA-Permissive-2.0)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-core-ffi (CDLA-Permissive-2.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-core-ffi (ISC)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-core-ffi (ISC)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-core-ffi (MIT)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-core-ffi (MIT)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-core-ffi (MPL-2.0)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-core-ffi (MPL-2.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/Rust crates in pubky-core-ffi (Unicode-3.0)</string>
+			<key>Title</key>
+			<string>Rust crates in pubky-core-ffi (Unicode-3.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+		<dict>
+			<key>File</key>
+			<string>com.mono0926.LicensePlist/TOCropViewController</string>
+			<key>Title</key>
+			<string>TOCropViewController (3.2.0)</string>
+			<key>Type</key>
+			<string>PSChildPaneSpecifier</string>
+		</dict>
+	</array>
+</dict>
+</plist>
