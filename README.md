@@ -9,6 +9,14 @@ the app's own URLSession upload (the FFI sends text only).
 
 ## What works today
 
+**Signing up (an invite code from Homegate, the account from Pubky Ring)**
+
+- The sign-in screen's "New here?" opens the web's Fair Access phone step (a number, then the code texted to it
+  through Homegate, which ends with an invite code), then the Pubky Ring install screen, whose Continue sends Ring a
+  sign-up link with that code. The account itself is made by Pubky Ring from the app's link.
+- The onboarding: after sign-in the app checks for a `profile.json`, and a pubky with none goes through the profile,
+  tags of interest and follow steps, then Home with the welcome.
+
 **Reading (Nexus, local-first with a TTL cache)**
 
 - Home feed with the web's filters (reach, sort, content kind), infinite scroll, pull to refresh, and the user's
@@ -87,12 +95,7 @@ cover and a preview; no inline images yet), editing posts (text only, from the M
 composer draft that survives an app kill (saved when the app leaves the foreground, reopened at the next launch).
 
 **Not yet**: deleting collections, video, audio and file uploads in Release builds, bookmarks, creating feeds and
-collections, push notifications. Sign-up and onboarding is built but on in Debug builds only (`FeatureFlags.onboarding`):
-the check for a `profile.json` after sign-in, and, for a pubky with none, the profile, tags of interest and follow
-steps, then Home with the welcome. The way in is `FeatureFlags.phoneSignup`, also Debug only:
-the sign-in screen's "New here?" opens the web's Fair Access phone step (a number, then the code texted to it through
-Homegate, which ends with an invite code), then the Pubky Ring install screen, whose Continue sends Ring a sign-up link
-with that code. The account itself is made by Pubky Ring from the app's link.
+collections, push notifications.
 
 ## Requirements
 
