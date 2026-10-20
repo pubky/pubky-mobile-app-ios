@@ -817,9 +817,9 @@ then signs out.
 
 ### Reports, feedback and moderation
 
-Three web features sit behind a `FeatureFlags` constant each, on in Debug builds only until they are tried on a device:
-`reportPost`, `sendFeedback` and `moderationBlur`. With one off, its entry points are not drawn (or, for the drawer's
-Feedback card, stay the picture they were) and nothing blurs, whatever the Privacy setting says.
+Three web features sit behind a `FeatureFlags` constant each: `reportPost`, `sendFeedback` and `moderationBlur`. With
+one off, its entry points are not drawn (or, for the drawer's Feedback card, stay the picture they were) and nothing
+blurs, whatever the Privacy setting says.
 
 - **Report a post** (web `DialogReportPost`, `useReportPost`). "Report post" in the More menu of somebody else's post
   (`PostMenuActions.canReport`: not your own, not a deleted one, whatever the kind, as `usePostMenuActions`; collection

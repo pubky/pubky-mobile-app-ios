@@ -41,28 +41,15 @@ enum FeatureFlags {
     static let composerDrafts = true
 
     /// Report post (web `DialogReportPost`): the "Report post" item in the More menu of somebody else's post, and its
-    /// sheet. `false` hides the item. On in Debug only until it is tried on a device.
-    #if DEBUG
+    /// sheet. `false` hides the item.
     static let reportPost = true
-    #else
-    static let reportPost = false
-    #endif
     /// Feedback (web `DialogFeedback`): Settings ▸ FAQ's Feedback section and a tappable Feedback card in the discovery
-    /// drawer. `false` hides the section and leaves the card the static picture it was. On in Debug only until it is
-    /// tried on a device.
-    #if DEBUG
+    /// drawer. `false` hides the section and leaves the card the static picture it was.
     static let sendFeedback = true
-    #else
-    static let sendFeedback = false
-    #endif
     /// Blurring what the moderation account flagged (web `ModerationBlurOverlay`), as the Privacy setting "Blur censored
     /// posts or profile pictures" promises: post content, collections and profile pictures. `false` blurs nothing,
-    /// whatever the setting says. On in Debug only until it is tried on a device.
-    #if DEBUG
+    /// whatever the setting says.
     static let moderationBlur = true
-    #else
-    static let moderationBlur = false
-    #endif
 
     #if DEBUG
     /// Bookmarking posts and following collections (architecture.md, Bookmarks). `false` keeps the card's save pill

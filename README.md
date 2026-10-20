@@ -30,7 +30,7 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
   chips), Collections (bookmarks, yours, followed, discover), tag feeds.
 - Settings to the web's layout: account, notification and privacy toggles, muted users, FAQ, legal.
 - Posts, collections and profile pictures the Pubky moderation account tagged `nudity` are blurred while Settings ▸
-  Privacy's blur setting is on; a tap shows them for the session (Debug builds only until tried on a device).
+  Privacy's blur setting is on; a tap shows them for the session.
 
 **Writing (homeserver: JSON through `pubky-core-ffi`, file bytes through the app's own URLSession upload)**
 
@@ -80,7 +80,7 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
   a notice. A post that is gone takes its files with it, as on the web (a placeholder keeps them).
 - Report somebody else's post from its More menu, with the web's nine reasons and a reason of up to 1000 characters;
   Copyright Infringement opens the web's form. Send feedback from Settings ▸ FAQ or the drawer's Feedback card. Both go
-  to pubky.app's support routes (Debug builds only until tried on a device).
+  to pubky.app's support routes.
 - Follow / unfollow, tag / untag posts and profiles, mute / unmute.
 - Settings sync: `settings.json` and `mutes/` mirror the web's format and conflict rule, so preferences and mutes
   follow the account across devices.
