@@ -168,10 +168,10 @@ Sign-out clears the Keychain and UI first and revokes remotely afterwards; the n
 
 ## Sign-up and onboarding
 
-Two flags, both on in Debug builds and off in Release. `FeatureFlags.phoneSignup` is the way in: the sign-in screen's "New
-here?", the phone step behind it and Ring's sign-up link (below). It needs `onboarding`, which is the `profile.json`
-check after a sign-in or a restore and the steps for a pubky without one. With `phoneSignup` off, "New here?" is not
-offered; with `onboarding` off, nothing reads `profile.json` and a pubky without a profile lands on Home as before.
+Behind two flags. `FeatureFlags.phoneSignup` is the way in: the sign-in screen's "New here?", the phone step behind it
+and Ring's sign-up link (below). It needs `onboarding`, which is the `profile.json` check after a sign-in or a restore
+and the steps for a pubky without one. With `phoneSignup` off, "New here?" is not offered; with `onboarding` off,
+nothing reads `profile.json` and a pubky without a profile lands on Home as before.
 
 ### Joining through Ring
 

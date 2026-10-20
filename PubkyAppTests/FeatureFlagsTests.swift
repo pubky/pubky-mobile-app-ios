@@ -10,23 +10,12 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.deletePostFiles)
         #expect(FeatureFlags.profileStatus)
         #expect(FeatureFlags.accountDeletion)
+        #expect(FeatureFlags.onboarding)
+        #expect(FeatureFlags.phoneSignup)
     }
 
     @Test func untestedFeaturesAreOnInDebugBuilds() {
         #expect(FeatureFlags.postFileAttachments)
-    }
-
-    /// Release compiles `onboarding` off, a branch the tests cannot see as they run in Debug only: the Release build is
-    /// what proves it compiles off.
-    @Test func onboardingIsOnInDebug() {
-        #expect(FeatureFlags.onboarding)
-    }
-
-    /// Release compiles `phoneSignup` off, which the tests cannot see either: the Release build proves it. It needs
-    /// `onboarding`, whose `profile.json` check starts the new account's onboarding.
-    @Test func phoneSignupIsOnInDebugWithOnboarding() {
-        #expect(FeatureFlags.phoneSignup)
-        #expect(FeatureFlags.onboarding)
     }
 
     /// Release compiles these three off (`#else false`); a test host only ever runs the Debug values.
