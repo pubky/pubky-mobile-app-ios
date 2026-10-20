@@ -267,15 +267,17 @@ private struct SelectionStep: View {
         }
     }
 
-    /// Web `HumanFooter`. "over 18 years old." is text here: the web's is a dialog.
+    /// Web `HumanFooter`. Terms of Service and Privacy Policy open the app's copies of the web's dialogs; "over 18 years
+    /// old." is text here: the web's is a dialog.
     private var footer: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
-            Text("By creating a Pubky account, you agree to the [Terms of Service](https://pubky.app/terms), [Privacy Policy](https://pubky.app/privacy), and confirm you are over 18 years old.")
+            Text("By creating a Pubky account, you agree to the [Terms of Service](pubky-legal://terms), [Privacy Policy](pubky-legal://privacy), and confirm you are over 18 years old.")
             Text("Pubky is powered by [Pubky Core](https://pubky.org) and was built by Synonym Software, S.A. de C.V. ©2026. All rights reserved.")
         }
         .font(PubkyFont.caption)
         .foregroundStyle(Color.baseMutedForeground)
         .fixedSize(horizontal: false, vertical: true)
+        .legalLinks()
     }
 }
 

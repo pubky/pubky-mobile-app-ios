@@ -55,10 +55,16 @@ enum MarkdownBlockParser {
     /// Parses `markdown` into blocks. Inline text is enriched by `PostContentParser` (links,
     /// hashtags, mentions, in-app routing); markdown links are honoured because articles allow them.
     static func blocks(from markdown: String, resolver: InAppLinkResolver = .production) -> [MarkdownBlock] {
+        blocks(from: markdown) { PostContentParser.enrich($0, resolver: resolver, allowMarkdownLinks: true) }
+            ?? [.paragraph(PostContentParser.attributedString(for: markdown, resolver: resolver))]
+    }
+
+    /// Parses `markdown` into blocks, each block's text passed through `inline`: an article enriches its own (its links
+    /// are the author's), the app's bundled legal texts keep Foundation's runs as they are. Nil when Foundation cannot
+    /// parse it.
+    static func blocks(from markdown: String, inline: (AttributedString) -> AttributedString) -> [MarkdownBlock]? {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible)
-        guard let parsed = try? AttributedString(markdown: markdown, options: options) else {
-            return [.paragraph(PostContentParser.attributedString(for: markdown, resolver: resolver))]
-        }
+        guard let parsed = try? AttributedString(markdown: markdown, options: options) else { return nil }
 
         var blocks: [MarkdownBlock] = []
         var currentKey: Int?
@@ -68,7 +74,7 @@ enum MarkdownBlockParser {
         func flush() {
             defer { buffer = AttributedString(); currentKey = nil; currentIntent = nil }
             guard let intent = currentIntent else { return }
-            let text = PostContentParser.enrich(buffer, resolver: resolver, allowMarkdownLinks: true)
+            let text = inline(buffer)
             let isBlank = text.characters.allSatisfy(\.isWhitespace)
             for component in intent.components {
                 switch component.kind {
