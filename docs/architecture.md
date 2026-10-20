@@ -745,8 +745,7 @@ Setting a status (web `StatusPickerWrapper`, `useProfileActions.onStatusChange`)
 with a button showing the status's emoji, its text and a chevron, which opens a "Select Status" sheet with the eight
 predefined statuses (a check on the current one) and a custom field ("Add status", cut to the specs' 50 UTF-16 units
 like the web's `maxLength`). Choosing one closes the sheet and saves; Done on the keyboard saves the custom text,
-trimmed. Behind `FeatureFlags.profileStatus` (Debug builds until it has been tried on a device); with it off, the
-profile shows the status line below.
+trimmed. Behind `FeatureFlags.profileStatus`; with it off, the profile shows the status line below.
 
 - **Reading** (`ProfileStatus`, web `parseStatus`, shown on every profile whatever the flag). A predefined key reads as
   its emoji and label (`away` is "🕓 Away", `loading` is read but not offered); in anything else the first emoji
@@ -780,9 +779,9 @@ profile shows the status line below.
 
 Settings ▸ Account ▸ Delete Account (web `DialogDeleteAccount`, `useDeleteAccount`, `ProfileApplication.commitDelete`)
 opens a bottom sheet: "Delete Account", "Are you sure? Your account information cannot be recovered.", the destructive
-confirm and Cancel. Behind `FeatureFlags.accountDeletion` (Debug builds until it has been tried on a device); with it off
-the row stays the disabled "coming soon" button. It deletes the app's data on the homeserver; like the web it deletes
-neither the homeserver account nor the key, and then signs out.
+confirm and Cancel. Behind `FeatureFlags.accountDeletion`; with it off the row stays the disabled "coming soon" button.
+It deletes the app's data on the homeserver; like the web it deletes neither the homeserver account nor the key, and
+then signs out.
 
 - **Lock and cache.** `DeleteAccountModel` runs the deletion in a task it keeps, inside a background activity, holding
   the session's profile lock from start to end: a status write or profile save already in flight finishes first, and one
