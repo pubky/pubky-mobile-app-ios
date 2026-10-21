@@ -116,27 +116,21 @@ final class FairAccessUITests: XCTestCase {
         XCTAssertFalse(element(app, "screen.fairAccess").exists)
     }
 
-    func testTheFootersLinksOpenTheInAppTexts() {
+    func testTheFootersLinksOpenThePagesInTheInAppBrowser() {
         let app = launch()
         openFairAccess(app)
 
         let terms = app.links["Terms of Service"]
         XCTAssertTrue(terms.waitForExistence(timeout: 10), "the legal footer's link")
-        reveal(terms, in: app)
-        terms.tap()
-        let sheet = element(app, "screen.legal.terms")
-        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "the app's own text, not pubky.app/terms")
-        XCTAssertTrue(app.staticTexts["TERMS AND CONDITIONS"].exists)
-        app.buttons["legal.close"].tap()
-        XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
-
-        let privacy = app.links["Privacy Policy"]
-        reveal(privacy, in: app)
-        privacy.tap()
-        XCTAssertTrue(element(app, "screen.legal.privacy").waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["SCOPE"].exists)
-        app.buttons["legal.close"].tap()
-        XCTAssertTrue(element(app, "screen.legal.privacy").waitForNonExistence(timeout: 5))
+        for (label, page) in [("Terms of Service", "terms"), ("Privacy Policy", "privacy")] {
+            let link = app.links[label]
+            reveal(link, in: app)
+            link.tap()
+            let sheet = element(app, "screen.legal.\(page)")
+            XCTAssertTrue(sheet.waitForExistence(timeout: 10), "the \(page) page's sheet")
+            InAppBrowser.close(sheet)
+            XCTAssertTrue(sheet.waitForNonExistence(timeout: 5))
+        }
         XCTAssertTrue(element(app, "screen.fairAccess").exists, "still on Selection")
     }
 

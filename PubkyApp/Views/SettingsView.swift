@@ -618,7 +618,7 @@ private struct FAQRow: View {
     }
 }
 
-/// Web `SettingsInfo`: its buttons open the web's dialogs, here the app's copies of their texts (`LegalDocumentView`).
+/// Web `SettingsInfo`: its buttons open pubky.app's Terms of Service and Privacy Policy pages in the in-app browser.
 struct LegalCard: View {
     @State private var document: LegalDocument?
 

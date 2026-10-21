@@ -267,8 +267,8 @@ private struct SelectionStep: View {
         }
     }
 
-    /// Web `HumanFooter`. Terms of Service and Privacy Policy open the app's copies of the web's dialogs; "over 18 years
-    /// old." is text here: the web's is a dialog.
+    /// Web `HumanFooter`. Terms of Service and Privacy Policy open pubky.app's pages in the in-app browser; "over 18
+    /// years old." is text here: the web's is a dialog.
     private var footer: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
             Text("By creating a Pubky account, you agree to the [Terms of Service](pubky-legal://terms), [Privacy Policy](pubky-legal://privacy), and confirm you are over 18 years old.")
