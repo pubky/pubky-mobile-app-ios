@@ -112,8 +112,6 @@ menu on them stay separate controls.
 - Rust via [rustup](https://rustup.rs) to build `PubkyAppSpecsKit` (`bootstrap.sh` adds the iOS targets).
 - Node only if you add Lucide icons (`scripts/import-lucide-icons.mjs` reads them from a `lucide-react` install,
   e.g. the web app's `node_modules`).
-- Python 3 only to re-import the Terms of Service and Privacy Policy (`scripts/import-legal-texts.py` reads them from
-  a pubky-app checkout).
 
 ## Clean checkout, in this order
 
@@ -205,7 +203,6 @@ Config/                     Shared.xcconfig (committed) includes Local.xcconfig 
 scripts/bootstrap.sh        SDK fetch + verification (Dependencies.lock = revision + SHA-256 per artifact), then specs build
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
 scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
-scripts/import-legal-texts.py    Writes Resources/Legal/ from the web's Terms and Privacy dialogs; re-run when they change
 rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs; build_ios.sh produces PubkyAppSpecsKit's framework
 Packages/PubkyCoreKit/      Swift 5-mode package wrapping the vendored pubky-core-ffi xcframework and bindings
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
@@ -227,13 +224,12 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Signup/                   Fair Access's phone step: Homegate, the number rule, the saved invite code, the steps
   Profile/                  Edit profile (form, rules, avatar crop, the profile saved this session), ProfileService
   Onboarding/               A new account's onboarding: profile, tags of interest and follow steps, the welcome
-  Legal/                    The Terms of Service and Privacy Policy: the bundled texts, their sheet and in-app links
+  Legal/                    The Terms of Service and Privacy Policy: their pubky.app pages, the in-app browser sheet
   Model/                    Observable models: session state machine, feeds, profile tabs, hot, search,
                             notifications, follows, tags, custom feeds, deleted posts, moderation
   DesignSystem/             Figma tokens: fonts, spacing, button styles, tag colours (web hash)
   Views/                    SwiftUI screens; Components/ holds cards, chips, editors, drawers
-  Resources/                Asset catalogue (base/* colours, Lucide icons, logo), Inter Tight fonts, ISRG roots, the
-                            legal texts (Legal/, imported from the web)
+  Resources/                Asset catalogue (base/* colours, Lucide icons, logo), Inter Tight fonts, ISRG roots
   Debug/                    #if DEBUG fakes (SDK, HTTP, Nexus fixtures) and -uiFixture journeys
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys over the fixtures
