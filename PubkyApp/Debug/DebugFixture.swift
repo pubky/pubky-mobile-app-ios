@@ -30,7 +30,7 @@ enum DebugFixture: String, CaseIterable {
     /// Install come back. Without it every launch begins with none.
     static let keepInviteArgument = "-uiKeepInvite"
     /// The saved invite code of the fixtures lives in a suite of its own, apart from the app's real defaults.
-    static let inviteSuiteName = "app.pubky.ios.uiFixtureInvite"
+    static let inviteSuiteName = "app.pubky.mobile.uiFixtureInvite"
     /// `-uiRingWithoutPubky` with `authenticated`: the fake Ring holds no pubky, so it approves only a sign-up link and drops
     /// any other with no callback, as Ring drops a sign-in link then ("No Pubkys exist").
     static let ringWithoutPubkyArgument = "-uiRingWithoutPubky"
@@ -47,7 +47,7 @@ enum DebugFixture: String, CaseIterable {
     /// reopen a composer over the next journey).
     static let keepDraftsArgument = "-uiKeepDrafts"
     /// The drafts of the fixtures live in a suite of their own, apart from the app's real defaults.
-    static let draftsSuiteName = "app.pubky.ios.uiFixtureDrafts"
+    static let draftsSuiteName = "app.pubky.mobile.uiFixtureDrafts"
 
     /// Adds the viewer's own collection "Reading list" (holding the feed's first post) to the fake Nexus feeds, and its post
     /// to the fake homeserver, for the collection journeys (see `NexusFixtures.collectionPosts`).

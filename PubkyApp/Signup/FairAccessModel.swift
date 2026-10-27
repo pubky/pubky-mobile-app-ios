@@ -30,7 +30,7 @@ final class FairAccessModel {
     static let verifyFailedMessage = "Could not verify code. Try again later."
 
     #if DEBUG
-    private static let logger = Logger(subsystem: "app.pubky.ios", category: "signup")
+    private static let logger = Logger(subsystem: "app.pubky.mobile", category: "signup")
     #endif
 
     private(set) var step: Step = .selection

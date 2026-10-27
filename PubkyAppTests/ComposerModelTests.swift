@@ -1017,7 +1017,7 @@ struct ComposerPhotoPublishTests {
         try await photo.attachPhoto()
         await photo.model.publish()
         for activity in [rig.activity, photo.activity] {
-            #expect(activity.begun == ["app.pubky.ios.publish"])
+            #expect(activity.begun == ["app.pubky.mobile.publish"])
             #expect(activity.ended.count == 1, "ended once the publish is over")
         }
     }

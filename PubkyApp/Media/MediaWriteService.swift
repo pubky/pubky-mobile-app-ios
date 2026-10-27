@@ -69,7 +69,7 @@ struct MediaWriteService: Sendable {
     /// Web `DELETE_IDEMPOTENT_RETRY_DELAY_MS`: the wait after attempt n is n × this.
     static let deleteBackoff: Duration = .milliseconds(500)
 
-    private static let logger = Logger(subsystem: "app.pubky.ios", category: "media")
+    private static let logger = Logger(subsystem: "app.pubky.mobile", category: "media")
 
     let writes: SocialWriteService
     let transport: any BlobTransport

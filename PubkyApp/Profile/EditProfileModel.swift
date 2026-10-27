@@ -442,7 +442,7 @@ final class EditProfileModel {
     /// navigated away, unless the button says "Continue": the onboarding's form is then an edit of what was sent
     /// (`reseed`), ready for its next visit. A failure shows "Try again!" and reports the web's message.
     private func run(_ kind: SaveKind) async {
-        backgroundToken = backgroundActivity.begin(name: "app.pubky.ios.profile-save") { [weak self] in
+        backgroundToken = backgroundActivity.begin(name: "app.pubky.mobile.profile-save") { [weak self] in
             self?.backgroundTimeExpired()
         }
         let outcome: Result<String, ComposeFailure>

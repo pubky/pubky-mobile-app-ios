@@ -151,7 +151,7 @@ struct DeleteAccountModelTests {
         #expect(rig.events.deleted == 1)
         #expect(rig.events.progressAtDeletion == [100], "signed out after the last file")
         #expect(rig.model.isDeleting && rig.model.failure == nil, "busy until the screen goes with the sign-out")
-        #expect(rig.activity.begun == ["app.pubky.ios.account-deletion"] && rig.activity.ended.count == 1)
+        #expect(rig.activity.begun == ["app.pubky.mobile.account-deletion"] && rig.activity.ended.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1))) func theButtonReadsTheWebsProgress() async {

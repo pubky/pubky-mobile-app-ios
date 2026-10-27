@@ -48,7 +48,7 @@ EOF
 <plist version="1.0"><dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
   <key>CFBundleExecutable</key><string>$NAME</string>
-  <key>CFBundleIdentifier</key><string>app.pubky.ios.specs</string>
+  <key>CFBundleIdentifier</key><string>app.pubky.mobile.specs</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleName</key><string>$NAME</string>
   <key>CFBundlePackageType</key><string>FMWK</string>

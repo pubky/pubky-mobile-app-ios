@@ -33,7 +33,7 @@ struct AccountDeletionService: Sendable {
     /// Web `DELETE_FILE_RETRY_DELAY_MS`: the wait after attempt n is n × this.
     static let deleteBackoff: Duration = .milliseconds(500)
 
-    private static let logger = Logger(subsystem: "app.pubky.ios", category: "account")
+    private static let logger = Logger(subsystem: "app.pubky.mobile", category: "account")
 
     /// Pinned to the account's session.
     let writes: SocialWriteService
