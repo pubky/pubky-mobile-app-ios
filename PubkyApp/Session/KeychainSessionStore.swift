@@ -10,7 +10,7 @@ struct KeychainSessionStore: SessionStore {
     let service: String
     let account: String
 
-    init(service: String = "app.pubky.ios.session", account: String = "current") {
+    init(service: String = "app.pubky.mobile.session", account: String = "current") {
         self.service = service
         self.account = account
     }

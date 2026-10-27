@@ -981,7 +981,7 @@ struct EditProfileModelTests {
         await saving.value
         #expect(rig.profilePuts.isEmpty && rig.fileRecordPuts.isEmpty, "nothing more was sent")
         #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
-        #expect(rig.activity.begun == ["app.pubky.ios.profile-save"] && rig.activity.ended.count == 1, "ended once")
+        #expect(rig.activity.begun == ["app.pubky.mobile.profile-save"] && rig.activity.ended.count == 1, "ended once")
     }
 
     @Test func aNewFormSeedsFromTheSavedProfileNotTheStaleCache() async throws {

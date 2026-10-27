@@ -22,8 +22,8 @@ final class LivePubkySDKClient: PubkySDKClient {
 
     /// The lanes are injectable so a test can park one and watch the other keep working.
     init(
-        generalLane: SerialLane = SerialLane(name: "app.pubky.ios.sdk.general"),
-        homeserverLane: SerialLane = SerialLane(name: "app.pubky.ios.sdk.homeserver")
+        generalLane: SerialLane = SerialLane(name: "app.pubky.mobile.sdk.general"),
+        homeserverLane: SerialLane = SerialLane(name: "app.pubky.mobile.sdk.homeserver")
     ) {
         self.generalLane = generalLane
         self.homeserverLane = homeserverLane
@@ -34,7 +34,7 @@ final class LivePubkySDKClient: PubkySDKClient {
     }
 
     func awaitCookieAuthApproval() async -> [String] {
-        await DetachedBlockingWorker.run(name: "app.pubky.ios.sdk.await") {
+        await DetachedBlockingWorker.run(name: "app.pubky.mobile.sdk.await") {
             PubkyCoreKit.awaitCookieAuthApproval()
         }
     }

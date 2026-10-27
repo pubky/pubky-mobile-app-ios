@@ -6,7 +6,7 @@ import Testing
 @Suite(.serialized)
 struct KeychainSessionStoreTests {
     private func makeStore() -> KeychainSessionStore {
-        KeychainSessionStore(service: "app.pubky.ios.session.tests", account: UUID().uuidString)
+        KeychainSessionStore(service: "app.pubky.mobile.session.tests", account: UUID().uuidString)
     }
 
     @Test func writeReadUpdateDelete() throws {

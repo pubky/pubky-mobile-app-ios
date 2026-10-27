@@ -773,7 +773,7 @@ final class ComposerModel {
     /// One publish, inside a background activity. If the background time runs out, the publish is cancelled, then
     /// the activity ends, and the generic copy is shown.
     private func run() async {
-        backgroundToken = backgroundActivity.begin(name: "app.pubky.ios.publish") { [weak self] in
+        backgroundToken = backgroundActivity.begin(name: "app.pubky.mobile.publish") { [weak self] in
             self?.backgroundTimeExpired()
         }
         if case .edit(let original) = context {

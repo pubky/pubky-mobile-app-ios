@@ -20,7 +20,7 @@ import PubkyAppSpecsKit
 struct FileDeletionService: Sendable {
     enum Kind: Sendable { case file, blob }
 
-    private static let logger = Logger(subsystem: "app.pubky.ios", category: "media")
+    private static let logger = Logger(subsystem: "app.pubky.mobile", category: "media")
 
     /// A `pinned()` service: one session read for the whole cleanup.
     let writes: SocialWriteService

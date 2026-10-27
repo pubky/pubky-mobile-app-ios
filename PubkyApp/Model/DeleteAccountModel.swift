@@ -17,7 +17,7 @@ final class DeleteAccountModel {
     /// Web "Failed to delete account. Please try again.".
     static let failureMessage = "Failed to delete account. Please try again."
 
-    private static let logger = Logger(subsystem: "app.pubky.ios", category: "account")
+    private static let logger = Logger(subsystem: "app.pubky.mobile", category: "account")
 
     private(set) var isDeleting = false
     /// 0–100, the web's percentage.
@@ -83,7 +83,7 @@ final class DeleteAccountModel {
 
     /// One deletion inside a background activity: if its time runs out, the deletion is cancelled, then the activity ends.
     private func run() async {
-        backgroundToken = backgroundActivity.begin(name: "app.pubky.ios.account-deletion") { [weak self] in
+        backgroundToken = backgroundActivity.begin(name: "app.pubky.mobile.account-deletion") { [weak self] in
             self?.backgroundTimeExpired()
         }
         let error = await localProfile.withWriteLock { () async -> AccountDeletionError? in

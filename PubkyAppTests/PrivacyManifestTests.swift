@@ -5,7 +5,7 @@ import Testing
 /// uses `UserDefaults` without a declared reason, and the labels there come from the same answers.
 struct PrivacyManifestTests {
     private func manifest() throws -> [String: Any] {
-        let app = try #require(Bundle(identifier: "app.pubky.ios"), "the tests run hosted in the app")
+        let app = try #require(Bundle(identifier: "app.pubky.mobile"), "the tests run hosted in the app")
         let url = try #require(app.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"), "the manifest is a bundle resource")
         let data = try Data(contentsOf: url)
         return try #require(try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])

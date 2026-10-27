@@ -175,7 +175,7 @@ final class RawHTTPListener: @unchecked Sendable {
     private let listener: NWListener
     private let respond: @Sendable (Capture) -> String
     private let resetsAfterResponse: Bool
-    private let queue = DispatchQueue(label: "app.pubky.ios.tests.listener")
+    private let queue = DispatchQueue(label: "app.pubky.mobile.tests.listener")
     private let state = OSAllocatedUnfairLock(uncheckedState: State())
 
     /// `tls` nil: plain HTTP.

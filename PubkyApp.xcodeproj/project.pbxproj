@@ -2053,7 +2053,7 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -ObjC";
-				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.mobile;
 				PRODUCT_MODULE_NAME = PubkyApp;
 				PRODUCT_NAME = Pubky;
 				SDKROOT = iphoneos;
@@ -2073,7 +2073,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios.livetests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.mobile.livetests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pubky.app/Pubky";
@@ -2090,7 +2090,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.mobile.uitests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = PubkyApp;
@@ -2107,7 +2107,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.mobile.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pubky.app/Pubky";
@@ -2189,7 +2189,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios.tests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.mobile.tests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pubky.app/Pubky";
@@ -2206,7 +2206,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios.uitests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.mobile.uitests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_TARGET_NAME = PubkyApp;
@@ -2223,7 +2223,7 @@
 					"@executable_path/Frameworks",
 					"@loader_path/Frameworks",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios.livetests;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.mobile.livetests;
 				SDKROOT = iphoneos;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Pubky.app/Pubky";
@@ -2242,7 +2242,7 @@
 					"@executable_path/Frameworks",
 				);
 				OTHER_LDFLAGS = "$(inherited) -ObjC";
-				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.ios;
+				PRODUCT_BUNDLE_IDENTIFIER = app.pubky.mobile;
 				PRODUCT_MODULE_NAME = PubkyApp;
 				PRODUCT_NAME = Pubky;
 				SDKROOT = iphoneos;

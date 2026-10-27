@@ -26,7 +26,7 @@ final class AppSessionModel {
     static let profileCheckTimeout: Duration = .seconds(12)
 
     #if DEBUG
-    private static let logger = Logger(subsystem: "app.pubky.ios", category: "auth")
+    private static let logger = Logger(subsystem: "app.pubky.mobile", category: "auth")
     #endif
 
     private(set) var state: AppSessionState = .launching
@@ -437,7 +437,7 @@ final class AppSessionModel {
 
     private func beginBackgroundActivity() {
         endBackgroundActivity()
-        backgroundToken = backgroundActivity.begin(name: "app.pubky.ios.ring-handoff") { [weak self] in
+        backgroundToken = backgroundActivity.begin(name: "app.pubky.mobile.ring-handoff") { [weak self] in
             self?.endBackgroundActivity()
         }
     }
