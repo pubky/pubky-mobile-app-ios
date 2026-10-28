@@ -2,3 +2,8 @@
 // Simulator builds work without it; physical-device builds need a team for automatic signing.
 
 DEVELOPMENT_TEAM = ABCDE12345
+
+// Optional: Sentry crash reporting. Leave unset to build without it. xcconfig reads `//` as a comment, so write the
+// scheme's slashes as `/$()/`. Debug builds report under the `debug` environment; to report from Release only, use
+// `SENTRY_DSN[config=Release] = ...` instead.
+// SENTRY_DSN = https:/$()/publickey@o0.ingest.sentry.io/0
