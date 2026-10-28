@@ -126,6 +126,7 @@ Crash reporting is on in Release builds (the Sentry DSN is committed in `Config/
 builds unless `Config/Local.xcconfig` sets `SENTRY_DSN`. Unit test runs and the debug fixtures UI tests launch never
 report. On the Mac that archives for TestFlight, set up the dSYM upload once so crash reports are readable:
 `brew install getsentry/tools/sentry-cli && sentry-cli login` (see `scripts/upload-dsyms-to-sentry.sh`).
+Pubky Pulse analytics likewise needs `PULSE_CLIENT_KEY`, and then only runs once the user accepts its consent prompt.
 
 `scripts/bootstrap.sh` downloads `bindings/ios` from `pubky/pubky-core-ffi` at the revision in `Dependencies.lock`,
 places it under the git-ignored `Packages/PubkyCoreKit/Vendor/`, and refuses to continue if any SHA-256 differs.

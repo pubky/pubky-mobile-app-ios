@@ -1173,6 +1173,27 @@ its stack traces arrive symbolicated. It needs `sentry-cli` and an auth token on
 in the script's header); without them it skips with a build warning and never fails the build. Script sandboxing is
 off for the app target's Release builds so it can read the dSYM folder and `~/.sentryclirc`.
 
+## Usage analytics (Pubky Pulse)
+
+Pubky Pulse (`pubky-pulse-swift`, pinned in `project.yml`) is opt-in, as on the web (`pulse-consent.ts`). It needs a
+client key in the build (`PULSE_CLIENT_KEY`, and optionally `PULSE_ENDPOINT`, in `Config/Local.xcconfig`, written into
+Info.plist). Without one, or while the process runs tests, `PulseSettings.forCurrentProcess()` is nil and the SDK, the
+consent prompt and the Settings switch are all absent.
+
+`PulseConsentModel` keeps the choice under the web's key, `pubky-pulse-consent-v1`, in `UserDefaults`. Until it is
+answered, `PulseConsentPrompt` sits over the bottom of every screen with Decline and Accept and no way to close it.
+Settings ▸ Privacy and Safety has a switch for changing the choice later. The SDK is configured only when consent
+stands: at launch for an earlier Accept, or when Accept is tapped.
+
+The Swift SDK differs from the web one in two ways that shape this:
+- **No `beforeSend` hook.** It is configured to collect nothing on its own beyond its session event:
+  `networkTrackingEnabled` off (request URLs carry homeserver hosts and pubkys), `attributionEnabled` off (no Apple
+  Search Ads token), console echo off. The app sets no Pulse user. Any event the app sends later must check the consent
+  and pass its text through `TelemetryScrubber` itself.
+- **No way to stop or purge.** Withdrawing calls `Pulse.clearUser(newAnonymousId: true)`, which replaces the
+  Keychain anonymous ID, then `Pulse.shutdown()`, which stops the flush timer and the lifecycle observer. Shutdown
+  sends what is already buffered, all of it recorded before the withdrawal; the web deletes those events instead.
+
 ## Later upgrade path
 
 When pubky-core-ffi gains `try_poll_cookie_auth_once` / `cancel_cookie_auth_flow`, only `LivePubkySDKClient`
