@@ -32,6 +32,10 @@ packages:
   PhoneNumberKit:
     url: https://github.com/PhoneNumberKit/PhoneNumberKit
     exactVersion: 5.0.12
+  # Crash and error reporting (CrashReporting.swift). Off unless the build sets SENTRY_DSN.
+  Sentry:
+    url: https://github.com/getsentry/sentry-cocoa
+    exactVersion: 9.31.0
 
 targets:
   PubkyApp:
@@ -56,6 +60,8 @@ targets:
         product: CropViewController
       - package: PhoneNumberKit
         product: PhoneNumberKit
+      - package: Sentry
+        product: Sentry
     info:
       path: PubkyApp/Info.plist
       properties:
@@ -83,6 +89,8 @@ targets:
         LSApplicationQueriesSchemes:
           - pubkyauth
           - pubkyring
+        # Empty unless set in Config/Local.xcconfig; empty turns crash reporting off.
+        SentryDSN: $(SENTRY_DSN)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.pubky.mobile
