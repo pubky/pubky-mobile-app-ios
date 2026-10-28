@@ -3,7 +3,13 @@ import SwiftUI
 @main
 struct PubkyApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var dependencies = AppDependencies.forCurrentProcess()
+    @State private var dependencies: AppDependencies
+
+    init() {
+        // First, so a crash while the dependencies are built is reported.
+        CrashReporting.start()
+        _dependencies = State(initialValue: AppDependencies.forCurrentProcess())
+    }
 
     var body: some Scene {
         WindowGroup {
