@@ -7,3 +7,9 @@ DEVELOPMENT_TEAM = ABCDE12345
 // app's DSN (Shared.xcconfig) and Debug builds none; a DSN set here replaces it in both. xcconfig reads `//` as a
 // comment, so write the scheme's slashes as `/$()/`.
 // SENTRY_DSN = https:/$()/publickey@o0.ingest.sentry.io/0
+
+// Optional: Pubky Pulse analytics, opt-in through a consent prompt. Leave the key unset to build without Pulse. The
+// endpoint defaults to Pubky's hosted ingest; set it (with the same `/$()/` escaping) for another host. The Pulse
+// project must have this app's bundle ID, app.pubky.mobile, registered, or the ingest refuses its events.
+// PULSE_CLIENT_KEY = pulse_client_...
+// PULSE_ENDPOINT = https:/$()/ingest.pubkypulse.com

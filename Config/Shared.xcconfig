@@ -8,6 +8,10 @@
 // defined before the include so Local.xcconfig's values win.
 SENTRY_DSN =
 SENTRY_DSN[config=Release] = https:/$()/af1cae174c1c4363a506757640d46700@o4510935258234880.ingest.de.sentry.io/4512341318107216
+// Pubky Pulse client key and ingest host (PulseAnalytics.swift), empty here. An empty endpoint uses the SDK's default,
+// https://ingest.pubkypulse.com.
+PULSE_CLIENT_KEY =
+PULSE_ENDPOINT =
 
 #include? "Local.xcconfig"
 
