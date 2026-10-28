@@ -2,7 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The app has no analytics, advertising or attribution SDK and nothing here is used to track. -->
+	<!-- The app has no analytics, advertising or attribution SDK and nothing here is used to track. Sentry (crash
+	     reporting) ships its own manifest, which Xcode merges into the app's privacy report. -->
 	<key>NSPrivacyTracking</key>
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
@@ -31,7 +32,11 @@
 	       Access): POST to Homegate (`homegate.pubky.app`), which passes them, with the request's IP address and user
 	       agent, to its SMS provider (Prelude), stores only a hash of the number, and stores it with the invite code it
 	       issues;
-	     Nothing else is sent: no device identifiers, no location, no contacts, no diagnostics. -->
+	     - crash reports, in builds made with a Sentry DSN: the stack trace, the device model and OS, the app version and
+	       the last screens and taps, sent to Sentry with no user ID (only the random install ID Sentry creates to count
+	       crash-free sessions, never tied to the user's key); pubky keys, homeserver addresses, emails and phone
+	       numbers are redacted from their text first, and no request URLs, screenshots or view hierarchy are attached.
+	     Nothing else is sent: no other device identifiers, no location, no contacts. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
 		<dict>
@@ -123,6 +128,30 @@
 			<string>NSPrivacyCollectedDataTypePhoneNumber</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCrashData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeOtherDiagnosticData</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<false/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>
 			<false/>
 			<key>NSPrivacyCollectedDataTypePurposes</key>
