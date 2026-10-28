@@ -36,6 +36,10 @@ packages:
   Sentry:
     url: https://github.com/getsentry/sentry-cocoa
     exactVersion: 9.31.0
+  # Opt-in usage analytics (PulseConsentModel.swift). Off unless the build sets PULSE_CLIENT_KEY and the user accepts.
+  PubkyPulse:
+    url: https://github.com/Jasonvdb/pubky-pulse-swift
+    exactVersion: 0.1.0
 
 targets:
   PubkyApp:
@@ -62,6 +66,8 @@ targets:
         product: PhoneNumberKit
       - package: Sentry
         product: Sentry
+      - package: PubkyPulse
+        product: PubkyPulse
     info:
       path: PubkyApp/Info.plist
       properties:
@@ -91,6 +97,9 @@ targets:
           - pubkyring
         # Release builds only (Config/Shared.xcconfig); empty turns crash reporting off.
         SentryDSN: $(SENTRY_DSN)
+        # Empty unless set in Config/Local.xcconfig; an empty key removes Pulse and its consent prompt.
+        PulseClientKey: $(PULSE_CLIENT_KEY)
+        PulseEndpoint: $(PULSE_ENDPOINT)
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.pubky.mobile
