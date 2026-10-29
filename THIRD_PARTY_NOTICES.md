@@ -15,6 +15,7 @@ inputs by `scripts/generate-licence-notices.sh`, with cargo-about 0.9.2 and Lice
   under "Rust crates in pubky-app-specs-ffi".
 - **Swift packages**, linked from source and pinned exactly in `project.yml` (`Package.resolved`):
   - PhoneNumberKit 5.0.12, https://github.com/PhoneNumberKit/PhoneNumberKit
+  - sentry-cocoa 9.31.0, https://github.com/getsentry/sentry-cocoa
   - TOCropViewController 3.2.0, https://github.com/TimOliver/TOCropViewController
 
   PhoneNumberKit's metadata is derived from Google's libphonenumber (Apache License 2.0).
@@ -12605,6 +12606,32 @@ SPDX-License-Identifier: Unicode-3.0
 
 Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
+~~~
+
+## Sentry (9.31.0)
+
+~~~text
+The MIT License (MIT)
+
+Copyright (c) 2015 Sentry
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ~~~
 
 ## TOCropViewController (3.2.0)
