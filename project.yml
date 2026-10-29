@@ -89,7 +89,7 @@ targets:
         LSApplicationQueriesSchemes:
           - pubkyauth
           - pubkyring
-        # Empty unless set in Config/Local.xcconfig; empty turns crash reporting off.
+        # Release builds only (Config/Shared.xcconfig); empty turns crash reporting off.
         SentryDSN: $(SENTRY_DSN)
     settings:
       base:

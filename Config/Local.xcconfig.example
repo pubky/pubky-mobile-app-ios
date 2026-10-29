@@ -3,7 +3,7 @@
 
 DEVELOPMENT_TEAM = ABCDE12345
 
-// Optional: Sentry crash reporting. Leave unset to build without it. xcconfig reads `//` as a comment, so write the
-// scheme's slashes as `/$()/`. Debug builds report under the `debug` environment; to report from Release only, use
-// `SENTRY_DSN[config=Release] = ...` instead.
+// Optional: Sentry crash reporting from a Debug build, under the `debug` environment. Release builds already carry the
+// app's DSN (Shared.xcconfig) and Debug builds none; a DSN set here replaces it in both. xcconfig reads `//` as a
+// comment, so write the scheme's slashes as `/$()/`.
 // SENTRY_DSN = https:/$()/publickey@o0.ingest.sentry.io/0

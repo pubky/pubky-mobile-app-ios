@@ -122,8 +122,9 @@ cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set DEVELOPMENT_
 open PubkyApp.xcodeproj
 ```
 
-Crash reporting is off unless `Config/Local.xcconfig` sets `SENTRY_DSN` (see the example file for the xcconfig
-escaping). Builds without it send nothing to Sentry, and neither do unit test runs or the debug fixtures UI tests launch.
+Crash reporting is on in Release builds (the Sentry DSN is committed in `Config/Shared.xcconfig`) and off in Debug
+builds unless `Config/Local.xcconfig` sets `SENTRY_DSN`. Unit test runs and the debug fixtures UI tests launch never
+report.
 
 `scripts/bootstrap.sh` downloads `bindings/ios` from `pubky/pubky-core-ffi` at the revision in `Dependencies.lock`,
 places it under the git-ignored `Packages/PubkyCoreKit/Vendor/`, and refuses to continue if any SHA-256 differs.
@@ -202,7 +203,7 @@ use either; they stay offline.
 
 ```
 project.yml                 XcodeGen spec; regenerate PubkyApp.xcodeproj with `xcodegen generate`
-Config/                     Shared.xcconfig (committed) includes Local.xcconfig (ignored, team id, Sentry DSN)
+Config/                     Shared.xcconfig (committed) includes Local.xcconfig (ignored, team id)
 scripts/bootstrap.sh        SDK fetch + verification (Dependencies.lock = revision + SHA-256 per artifact), then specs build
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
 scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
