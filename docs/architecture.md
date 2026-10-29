@@ -1155,9 +1155,10 @@ at launch (`AppDependencies.forCurrentProcess`) and at sign-out (`AppSessionMode
 ## Crash reporting
 
 Sentry (`sentry-cocoa`, pinned in `project.yml`) is the error sink, as on the web. `CrashReporting.start()` runs first
-in `PubkyApp.init`, before the dependencies are built, and does nothing unless the build carries a DSN: `SENTRY_DSN` in
-the git-ignored `Config/Local.xcconfig`, written into Info.plist as `SentryDSN`. It also stays off while the process
-hosts unit tests or runs a debug fixture, which covers every UI test.
+in `PubkyApp.init`, before the dependencies are built, and does nothing unless the build carries a DSN: `SENTRY_DSN`,
+written into Info.plist as `SentryDSN`. A DSN can only send events, so `Config/Shared.xcconfig` commits it for Release
+builds; Debug builds have none unless `Config/Local.xcconfig` sets one. It also stays off while the process hosts unit
+tests or runs a debug fixture, which covers every UI test.
 
 The options keep events to what diagnosing a crash needs: `sendDefaultPii` off, no tracing, no network breadcrumbs and
 no failed-request events (their URLs carry homeserver hosts and pubkys), no screenshots or view hierarchy. The app sets
@@ -1166,7 +1167,7 @@ no Sentry user; release-health sessions carry only the random install ID the SDK
 numbers become placeholders, and values under identifying keys (`name`, `pubky`, `author`, ...) are dropped whole.
 The callbacks are static nonisolated functions because the SDK calls them off the main thread.
 
-Debug builds report under the `debug` environment, Release under `production`. dSYMs are not uploaded yet, so Release
+Release builds report under the `production` environment, and a Debug build given a DSN under `debug`. dSYMs are not uploaded yet, so Release
 stack traces arrive unsymbolicated until a `sentry-cli debug-files upload` build phase is added.
 
 ## Later upgrade path

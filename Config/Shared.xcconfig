@@ -2,9 +2,12 @@
 // Machine-specific values (signing team) live in the git-ignored Local.xcconfig;
 // copy Local.xcconfig.example to Local.xcconfig and fill it in.
 
-// Sentry DSN for crash reporting (CrashReporting.swift). Empty here, so a build without Local.xcconfig reports nothing;
-// set it in Local.xcconfig. Defined before the include so Local.xcconfig's value wins.
+// Sentry DSN for crash reporting (CrashReporting.swift), committed: a DSN only lets a client send events, and Sentry
+// designs it to ship inside apps. Release builds only, so the team's own Debug runs stay out of the issues; to report
+// from a Debug build, set SENTRY_DSN in Local.xcconfig. xcconfig reads `//` as a comment, hence `/$()/`. These are
+// defined before the include so Local.xcconfig's values win.
 SENTRY_DSN =
+SENTRY_DSN[config=Release] = https:/$()/af1cae174c1c4363a506757640d46700@o4510935258234880.ingest.de.sentry.io/4512341318107216
 
 #include? "Local.xcconfig"
 

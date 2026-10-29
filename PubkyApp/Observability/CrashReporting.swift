@@ -2,7 +2,7 @@ import Foundation
 import Sentry
 
 /// Crash and error reporting through Sentry, the web app's error sink. On only when the build carries a DSN
-/// (`SENTRY_DSN`, see Config/Local.xcconfig.example) and the process is not running tests: neither hosting unit tests
+/// (`SENTRY_DSN`, see Config/Shared.xcconfig) and the process is not running tests: neither hosting unit tests
 /// nor launched on a debug fixture, as every UI test is.
 ///
 /// What it sends is limited to diagnosing crashes: no default PII, no tracing, no network breadcrumbs or failed-request
