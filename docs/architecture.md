@@ -1167,8 +1167,11 @@ no Sentry user; release-health sessions carry only the random install ID the SDK
 numbers become placeholders, and values under identifying keys (`name`, `pubky`, `author`, ...) are dropped whole.
 The callbacks are static nonisolated functions because the SDK calls them off the main thread.
 
-Release builds report under the `production` environment, and a Debug build given a DSN under `debug`. dSYMs are not uploaded yet, so Release
-stack traces arrive unsymbolicated until a `sentry-cli debug-files upload` build phase is added.
+Release builds report under the `production` environment, and a Debug build given a DSN under `debug`. The app
+target's last build phase, `scripts/upload-dsyms-to-sentry.sh`, uploads a Release build's dSYMs with `sentry-cli` so
+its stack traces arrive symbolicated. It needs `sentry-cli` and an auth token on the Mac that archives (one-time setup
+in the script's header); without them it skips with a build warning and never fails the build. Script sandboxing is
+off for the app target's Release builds so it can read the dSYM folder and `~/.sentryclirc`.
 
 ## Later upgrade path
 
