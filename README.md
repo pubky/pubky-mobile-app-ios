@@ -124,7 +124,8 @@ open PubkyApp.xcodeproj
 
 Crash reporting is on in Release builds (the Sentry DSN is committed in `Config/Shared.xcconfig`) and off in Debug
 builds unless `Config/Local.xcconfig` sets `SENTRY_DSN`. Unit test runs and the debug fixtures UI tests launch never
-report.
+report. On the Mac that archives for TestFlight, set up the dSYM upload once so crash reports are readable:
+`brew install getsentry/tools/sentry-cli && sentry-cli login` (see `scripts/upload-dsyms-to-sentry.sh`).
 
 `scripts/bootstrap.sh` downloads `bindings/ios` from `pubky/pubky-core-ffi` at the revision in `Dependencies.lock`,
 places it under the git-ignored `Packages/PubkyCoreKit/Vendor/`, and refuses to continue if any SHA-256 differs.
@@ -207,6 +208,7 @@ Config/                     Shared.xcconfig (committed) includes Local.xcconfig 
 scripts/bootstrap.sh        SDK fetch + verification (Dependencies.lock = revision + SHA-256 per artifact), then specs build
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
 scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
+scripts/upload-dsyms-to-sentry.sh  Release build phase: uploads dSYMs to Sentry (skips with a warning without a token)
 rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs; build_ios.sh produces PubkyAppSpecsKit's framework
 Packages/PubkyCoreKit/      Swift 5-mode package wrapping the vendored pubky-core-ffi xcframework and bindings
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
