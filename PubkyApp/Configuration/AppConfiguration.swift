@@ -34,3 +34,30 @@ struct AppConfiguration: Sendable {
         homeserver: "8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty"
     )
 }
+
+#if DEBUG
+extension AppConfiguration {
+    /// `-stagingNexus`, without `-uiFixture`: a Debug build's live wiring reads staging Nexus, for end-to-end runs with a
+    /// pubky on the staging homeserver. Only Nexus and its CDN move (`stagingNexus`).
+    static let stagingNexusArgument = "-stagingNexus"
+
+    /// Production with staging Nexus and its CDN. The web app, Homegate, the sign-up homeserver and moderation stay
+    /// production, so in this mode use only the sign-in, not "New here?".
+    static let stagingNexus = AppConfiguration(
+        nexusURL: URL(string: "https://nexus.staging.pubky.app")!,
+        cdnURL: URL(string: "https://nexus.staging.pubky.app/static")!,
+        webURL: production.webURL,
+        appHosts: production.appHosts,
+        moderationID: production.moderationID,
+        moderatedTags: production.moderatedTags,
+        homegateURL: production.homegateURL,
+        homeserver: production.homeserver
+    )
+
+    /// Whether the live wiring uses `stagingNexus`. Never with `-uiFixture`, whose fixtures fake Nexus, even when its
+    /// name is one no fixture has.
+    static func usesStagingNexus(launchArguments arguments: [String]) -> Bool {
+        arguments.contains(stagingNexusArgument) && !arguments.contains(DebugFixture.launchArgument)
+    }
+}
+#endif

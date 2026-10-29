@@ -270,3 +270,28 @@ struct HomeTimelineModelTests {
         #expect(popularityRequest?.queryItems?.first { $0.name == "sorting" }?.value == "total_engagement")
     }
 }
+
+#if DEBUG
+struct StagingNexusConfigurationTests {
+    @Test func onlyTheLaunchArgumentWithoutAFixtureSelectsStagingNexus() {
+        #expect(AppConfiguration.usesStagingNexus(launchArguments: ["PubkyApp", "-stagingNexus"]))
+        #expect(!AppConfiguration.usesStagingNexus(launchArguments: ["PubkyApp"]))
+        #expect(!AppConfiguration.usesStagingNexus(launchArguments: ["PubkyApp", "-stagingNexus", "-uiFixture", "signedOut"]))
+        #expect(!AppConfiguration.usesStagingNexus(launchArguments: ["PubkyApp", "-uiFixture", "unknown", "-stagingNexus"]), "a fixture name no fixture has")
+    }
+
+    @Test func stagingMovesOnlyNexusAndItsCDN() {
+        let staging = AppConfiguration.stagingNexus, production = AppConfiguration.production
+        let endpoints = NexusEndpoints(configuration: staging)
+        #expect(endpoints.userDetails("u").absoluteString == "https://nexus.staging.pubky.app/v0/user/u/details")
+        #expect(endpoints.ingest("u").absoluteString == "https://nexus.staging.pubky.app/v0/ingest/u")
+        #expect(endpoints.avatarURL(pubky: "u", indexedAt: 7).absoluteString == "https://nexus.staging.pubky.app/static/avatar/u?v=7")
+        #expect(staging.webURL == production.webURL)
+        #expect(staging.appHosts == production.appHosts)
+        #expect(staging.moderationID == production.moderationID)
+        #expect(staging.moderatedTags == production.moderatedTags)
+        #expect(staging.homegateURL == production.homegateURL)
+        #expect(staging.homeserver == production.homeserver)
+    }
+}
+#endif

@@ -37,14 +37,16 @@ struct AppDependencies {
     var showsRingDeepLinkSignIn: Bool { FeatureFlags.ringDeepLinkSignIn }
     #endif
 
-    static func live() -> AppDependencies {
+    /// - Parameter configuration: the Nexus and CDN of the profile lookups (the session's and the Ring rows') and of the
+    ///   Nexus repository. Everything else (the web app, Homegate, the sign-up homeserver) is always production.
+    static func live(configuration: AppConfiguration = .production) -> AppDependencies {
         let clock = SystemDeadlineClock()
         let sdk = LivePubkySDKClient()
         let store = KeychainSessionStore()
         let sharedKeys = SharedPubkyKeychain()
         let auth = PubkyAuthService(sdk: sdk, store: store, sharedKeys: sharedKeys, clock: clock, policy: .production)
         let http = URLSessionHTTPClient()
-        let profile = ProfileService(configuration: .production, http: http)
+        let profile = ProfileService(configuration: configuration, http: http)
         let cache = NexusCache()
         let backgroundActivity = UIApplicationBackgroundActivity()
         let urlOpener = UIApplicationURLOpener()
@@ -59,7 +61,7 @@ struct AppDependencies {
         )
         let nexus = NexusRepository(
             client: NexusClient(http: http),
-            endpoints: NexusEndpoints(configuration: .production),
+            endpoints: NexusEndpoints(configuration: configuration),
             cache: cache,
             // Without the feature there is nothing to blur, so nothing about flagged users is kept.
             moderatedUsers: FeatureFlags.moderationBlur ? ModeratedUsers(defaults: .standard) : nil
@@ -82,13 +84,17 @@ struct AppDependencies {
         )
     }
 
-    /// Production builds always use the live wiring. Debug builds honour `-uiFixture <name>`. Photos left from the last
-    /// run (a draft, local copies of a post) are deleted first.
+    /// Production builds always use the live wiring. Debug builds honour `-uiFixture <name>`, and `-stagingNexus` (see
+    /// `AppConfiguration.stagingNexus`). Photos left from the last run (a draft, local copies of a post) are deleted first.
     static func forCurrentProcess() -> AppDependencies {
         MediaScratch.app.purge()
         #if DEBUG
-        if let fixture = DebugFixture.fromLaunchArguments(ProcessInfo.processInfo.arguments) {
+        let arguments = ProcessInfo.processInfo.arguments
+        if let fixture = DebugFixture.fromLaunchArguments(arguments) {
             return fixture.makeDependencies()
+        }
+        if AppConfiguration.usesStagingNexus(launchArguments: arguments) {
+            return live(configuration: .stagingNexus)
         }
         #endif
         return live()
