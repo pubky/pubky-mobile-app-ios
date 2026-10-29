@@ -216,9 +216,12 @@ private struct InlineText: View {
 
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(\.openURL) private var openURL
+    @Environment(\.mentionNames) private var mentionNames
+    @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
 
     var body: some View {
-        Text(text)
+        let mentioned = PostContentParser.mentionedPubkys(in: text)
+        Text(MentionNames.display(text, mentioned: mentioned, store: mentionNames, localProfile: localProfile))
             .font(font)
             .foregroundStyle(color)
             .tint(Color.baseBrand)
@@ -232,5 +235,6 @@ private struct InlineText: View {
                 }
                 return .handled
             })
+            .task(id: mentioned) { mentionNames?.request(mentioned) }
     }
 }
