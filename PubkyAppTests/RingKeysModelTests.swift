@@ -152,6 +152,24 @@ struct RingKeysModelTests {
         #expect(rig.http.requests.count == 5)
     }
 
+    @Test func aPubkyThatLeavesTheListIsLookedUpAgainWhenItReturns() async {
+        let rig = Rig(pubkys: [satoshi])
+        await rig.refresh()
+        let found = RingKeysModel.Listing.keys([RingKey(pubky: satoshi, name: "Satoshi", avatarURL: rig.avatar(satoshi))])
+        #expect(rig.model.listing == found)
+        #expect(rig.http.requests.count == 1)
+
+        // The keychain locks: the rows go, and a return to the app once it unlocks looks the pubky up again.
+        rig.keys.outage = .locked
+        await rig.model.refresh(in: .signedOut(notice: nil))
+        #expect(rig.model.listing == .empty(ringInstalled: true))
+
+        rig.keys.outage = nil
+        await rig.model.refresh(in: .signedOut(notice: nil))
+        #expect(rig.model.listing == found)
+        #expect(rig.http.requests.count == 2)
+    }
+
     @Test func aFailedLookupKeepsTheProfileTheRowShows() async {
         let rig = Rig(pubkys: [satoshi])
         await rig.refresh()

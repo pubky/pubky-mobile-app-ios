@@ -47,7 +47,8 @@ final class RingKeysModel {
     private let sdk: any PubkySDKClient
     /// Bumped by every refresh: what an older one finds afterwards is dropped.
     @ObservationIgnored private var generation = 0
-    /// The pubkys whose lookup answered: a refresh that does not reload profiles skips them.
+    /// The listed pubkys whose lookup answered: a refresh that does not reload profiles skips them. A pubky that leaves
+    /// the list leaves this set too, so it is looked up again when it comes back.
     @ObservationIgnored private var lookedUp: Set<String> = []
 
     /// `sdk` reads the `profile.json` fallback on its homeserver lane.
@@ -78,9 +79,11 @@ final class RingKeysModel {
         case .pubkys(let list) where !list.isEmpty:
             pubkys = list
         case .pubkys, .locked, .unavailable:
+            lookedUp.removeAll()
             listing = .empty(ringInstalled: urlOpener.canOpen(PubkyRing.appURL))
             return
         }
+        lookedUp.formIntersection(pubkys)
 
         let shownKeys: [RingKey] = if case .keys(let keys) = listing { keys } else { [] }
         let shown = Dictionary(uniqueKeysWithValues: shownKeys.map { ($0.pubky, $0) })
