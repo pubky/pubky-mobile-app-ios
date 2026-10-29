@@ -22,4 +22,8 @@ struct FeatureFlagsTests {
         #expect(FeatureFlags.customFeedWrites)
         #expect(FeatureFlags.collectionWrites)
     }
+
+    @Test func hiddenFeaturesAreOff() {
+        #expect(!FeatureFlags.ringDeepLinkSignIn)
+    }
 }

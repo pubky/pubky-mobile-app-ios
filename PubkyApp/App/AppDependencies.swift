@@ -4,6 +4,8 @@ import Foundation
 @MainActor
 struct AppDependencies {
     let model: AppSessionModel
+    /// The pubkys Pubky Ring shares, for the sign-in screen.
+    let ringKeys: RingKeysModel
     let nexus: NexusRepository
     /// Link preview metadata through the web app's proxy.
     let linkPreviews: LinkPreviewService
@@ -28,20 +30,28 @@ struct AppDependencies {
     var drafts: any ComposerDraftStore = UserDefaultsComposerDraftStore()
     /// The invite code waiting for Ring.
     var pendingInvites: any PendingInviteStore = UserDefaultsPendingInviteStore()
+    #if DEBUG
+    /// Whether the sign-in screen shows the deep-link button. A fixture seam: Release builds always use the flag.
+    var showsRingDeepLinkSignIn = FeatureFlags.ringDeepLinkSignIn
+    #else
+    var showsRingDeepLinkSignIn: Bool { FeatureFlags.ringDeepLinkSignIn }
+    #endif
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
         let sdk = LivePubkySDKClient()
         let store = KeychainSessionStore()
-        let auth = PubkyAuthService(sdk: sdk, store: store, sharedKeys: SharedPubkyKeychain(), clock: clock, policy: .production)
+        let sharedKeys = SharedPubkyKeychain()
+        let auth = PubkyAuthService(sdk: sdk, store: store, sharedKeys: sharedKeys, clock: clock, policy: .production)
         let http = URLSessionHTTPClient()
         let profile = ProfileService(configuration: .production, http: http)
         let cache = NexusCache()
         let backgroundActivity = UIApplicationBackgroundActivity()
+        let urlOpener = UIApplicationURLOpener()
         let model = AppSessionModel(
             auth: auth,
             profile: profile,
-            urlOpener: UIApplicationURLOpener(),
+            urlOpener: urlOpener,
             backgroundActivity: backgroundActivity,
             clock: clock,
             accountData: cache,
@@ -56,6 +66,7 @@ struct AppDependencies {
         )
         return AppDependencies(
             model: model,
+            ringKeys: RingKeysModel(sharedKeys: sharedKeys, profiles: profile, urlOpener: urlOpener, sdk: sdk),
             nexus: nexus,
             linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
             preferences: UserDefaultsPreferencesStore(),

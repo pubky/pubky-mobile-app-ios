@@ -6,6 +6,13 @@ enum AccessibilityID {
     static let signInButton = "signIn.button"
     static let signInNotice = "signIn.notice"
     static let ringStoreLink = "signIn.ringStoreLink"
+    /// The pubkys Pubky Ring shares, and one of them by its bare pubky.
+    static let signInRingList = "signIn.ringList"
+    static func signInRingKey(_ pubky: String) -> String { "signIn.ring.\(pubky)" }
+    static let signInRingCancel = "signIn.ringCancel"
+    /// The card shown when Ring shares no pubky (or none can be read), and its Get / Open Pubky Ring button.
+    static let signInRingEmpty = "signIn.ringEmpty"
+    static let signInRingOpen = "signIn.ringOpen"
 
     static let waitingScreen = "screen.waiting"
     static let waitingCancelButton = "waiting.cancel"

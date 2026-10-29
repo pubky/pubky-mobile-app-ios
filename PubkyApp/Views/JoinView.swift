@@ -19,8 +19,6 @@ struct JoinView: View {
     let back: () -> Void
     let continueWithRing: () -> Void
 
-    private static let appStoreURL = URL(string: "https://apps.apple.com/app/pubky-ring/id6739356756")!
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.s6) {
@@ -74,7 +72,7 @@ struct JoinView: View {
                     .foregroundStyle(Color.baseSecondaryForeground.opacity(0.8))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Link(destination: Self.appStoreURL) {
+            Link(destination: PubkyRing.appStoreURL) {
                 Image(.appStoreBadge)
                     .resizable()
                     .scaledToFit()

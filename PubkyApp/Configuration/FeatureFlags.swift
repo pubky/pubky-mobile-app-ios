@@ -60,4 +60,10 @@ enum FeatureFlags {
     /// `false` keeps New Collection as the disabled "coming soon" card, Save post with Bookmarks only, and
     /// collections not deletable.
     static let collectionWrites = true
+
+    /// The old "Sign in with Pubky Ring" button, which hands Ring a `pubkyauth://` link and waits for its callback
+    /// (`PubkyAuthService.beginAttempt`, the x-callbacks, `WaitingForRingView`). Kept, but hidden in favour of signing in
+    /// with a pubky Ring shares through the keychain (architecture.md, "Signing in with a key Ring shares"). `true` shows
+    /// it under the list of Ring's pubkys. Ring's sign-up link ("New here?") does not depend on it.
+    static let ringDeepLinkSignIn = false
 }

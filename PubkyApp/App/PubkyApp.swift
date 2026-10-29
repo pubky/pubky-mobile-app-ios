@@ -7,7 +7,7 @@ struct PubkyApp: App {
 
     var body: some Scene {
         WindowGroup {
-            RootView(model: dependencies.model, nexus: dependencies.nexus, preferences: dependencies.preferences, feeds: dependencies.feeds, writes: dependencies.writes, preferencesSync: dependencies.preferencesSync, backgroundActivity: dependencies.backgroundActivity, blobTransport: dependencies.blobTransport, drafts: dependencies.drafts, homegate: dependencies.homegate, pendingInvites: dependencies.pendingInvites)
+            RootView(model: dependencies.model, ringKeys: dependencies.ringKeys, showsRingDeepLinkSignIn: dependencies.showsRingDeepLinkSignIn, nexus: dependencies.nexus, preferences: dependencies.preferences, feeds: dependencies.feeds, writes: dependencies.writes, preferencesSync: dependencies.preferencesSync, backgroundActivity: dependencies.backgroundActivity, blobTransport: dependencies.blobTransport, drafts: dependencies.drafts, homegate: dependencies.homegate, pendingInvites: dependencies.pendingInvites)
                 .environment(\.linkPreviews, dependencies.linkPreviews)
                 .environment(\.supportService, dependencies.support)
                 .environment(\.imageLoader, dependencies.imageLoader)

@@ -214,7 +214,9 @@ enum DebugFixture: String, CaseIterable {
         }
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
 
-        let auth = PubkyAuthService(sdk: sdk, store: store, sharedKeys: FakeSharedPubkyKeys(), clock: clock, policy: policy)
+        // Ring shares no pubky: the sign-in screen shows its empty card.
+        let sharedKeys = FakeSharedPubkyKeys()
+        let auth = PubkyAuthService(sdk: sdk, store: store, sharedKeys: sharedKeys, clock: clock, policy: policy)
         let profile = ProfileService(configuration: .production, http: http)
         let model = AppSessionModel(
             auth: auth,
@@ -310,6 +312,7 @@ enum DebugFixture: String, CaseIterable {
         if !arguments.contains(Self.keepInviteArgument) { pendingInvites.remove() }
         return AppDependencies(
             model: model,
+            ringKeys: RingKeysModel(sharedKeys: sharedKeys, profiles: profile, urlOpener: opener, sdk: sdk),
             nexus: nexus,
             linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
             preferences: InMemoryPreferencesStore(),
