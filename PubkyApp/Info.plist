@@ -40,6 +40,8 @@
 		<string>pubkyauth</string>
 		<string>pubkyring</string>
 	</array>
+	<key>SentryDSN</key>
+	<string>$(SENTRY_DSN)</string>
 	<key>UIAppFonts</key>
 	<array>
 		<string>InterTight-Light.ttf</string>

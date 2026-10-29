@@ -1,5 +1,5 @@
 {
-  "originHash" : "f83fb7301d31fff643436f0a8b9a288585592546b98bc1a37ef99c2726e0f3a4",
+  "originHash" : "9eb9e98fcb8b5514f5ecddf5d07fa910a15cf3cc90585dc49719662c2e0ab2bd",
   "pins" : [
     {
       "identity" : "phonenumberkit",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "df3bcccd1d88ba96fb89cccf51b84b7b6f7f53fe",
         "version" : "5.0.12"
+      }
+    },
+    {
+      "identity" : "sentry-cocoa",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/getsentry/sentry-cocoa",
+      "state" : {
+        "revision" : "2f64c77f77514acd01780d1aac86ae75b7fccd04",
+        "version" : "9.31.0"
       }
     },
     {
