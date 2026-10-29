@@ -11,6 +11,9 @@ final class FakePubkySDKClient: PubkySDKClient {
         case immediate([String])
         /// Never return: models a worker blocked in Rust forever.
         case hang
+        /// Return a session (with an uploadable secret) for the pubky whose key `approveAuthorization` last approved,
+        /// as the relay would deliver it. Before any approval, never return, like the SDK's wait for one.
+        case sessionForApprovedKey
     }
 
     enum RevalidateBehavior: Sendable {
@@ -23,11 +26,18 @@ final class FakePubkySDKClient: PubkySDKClient {
         var awaitBehavior: AwaitBehavior
         var revalidateBehavior: RevalidateBehavior
         var signOutResponse: [String]
+        var approveResponse: [String] = ["false", "Authorization success"]
+        /// `publicKey(secretKey:)` answers per secret; unscripted secrets answer with the SDK's decode error.
+        var publicKeys: [String: String] = [:]
+        /// The pubky of the secret the last successful approval signed with, when `publicKeys` knows it.
+        var approvedPubky: String?
         var pendingAwaits: [CheckedContinuation<[String], Never>] = []
         var startCalls: [String] = []
         var awaitCalls = 0
         var revalidateCalls: [String] = []
         var signOutCalls: [String] = []
+        var approveCalls: [(url: String, secretKey: String)] = []
+        var publicKeyCalls: [String] = []
         var writeCalls: [(method: String, url: String, content: String)] = []
         /// Public homeserver reads: directory URL → child URLs, file URL → content.
         var publicDirectories: [String: [String]] = [:]
@@ -93,13 +103,16 @@ final class FakePubkySDKClient: PubkySDKClient {
     }
 
     func awaitCookieAuthApproval() async -> [String] {
-        let behavior = state.withLock { state in
+        let (behavior, approvedPubky) = state.withLock { state in
             state.awaitCalls += 1
-            return state.awaitBehavior
+            return (state.awaitBehavior, state.approvedPubky)
         }
         switch behavior {
         case .immediate(let response):
             return response
+        case .sessionForApprovedKey:
+            guard let approvedPubky else { return await withCheckedContinuation { _ in } }
+            return SDKFixtures.sessionResponse(pubky: approvedPubky, sessionSecret: SDKFixtures.wellFormedSecret(for: approvedPubky))
         case .hang:
             return await withCheckedContinuation { _ in }
         case .manual:
@@ -107,6 +120,29 @@ final class FakePubkySDKClient: PubkySDKClient {
                 state.withLock { $0.pendingAwaits.append(continuation) }
             }
         }
+    }
+
+    func approveAuthorization(url: String, secretKey: String) async -> [String] {
+        state.withLock { state in
+            state.approveCalls.append((url, secretKey))
+            if state.approveResponse.first == "false", let pubky = state.publicKeys[secretKey] {
+                state.approvedPubky = pubky
+            }
+            return state.approveResponse
+        }
+    }
+
+    func publicKey(secretKey: String) async -> [String] {
+        state.withLock { state in
+            state.publicKeyCalls.append(secretKey)
+            guard let pubky = state.publicKeys[secretKey] else { return ["true", "Failed to decode secret key"] }
+            return SDKFixtures.publicKeyResponse(pubky)
+        }
+    }
+
+    /// Scripts `publicKey(secretKey:)`: `secretKey` derives `pubky`.
+    func setPublicKey(_ pubky: String, forSecretKey secretKey: String) {
+        state.withLock { $0.publicKeys[secretKey] = pubky }
     }
 
     func revalidateSession(sessionSecret: String) async -> [String] {
@@ -312,6 +348,8 @@ final class FakePubkySDKClient: PubkySDKClient {
     var awaitCalls: Int { state.withLock { $0.awaitCalls } }
     var revalidateCalls: [String] { state.withLock { $0.revalidateCalls } }
     var signOutCalls: [String] { state.withLock { $0.signOutCalls } }
+    var approveCalls: [(url: String, secretKey: String)] { state.withLock { $0.approveCalls } }
+    var publicKeyCalls: [String] { state.withLock { $0.publicKeyCalls } }
     var writeCalls: [(method: String, url: String, content: String)] { state.withLock { $0.writeCalls } }
     var publicReadCalls: [String] { state.withLock { $0.publicReadCalls } }
     var pendingAwaitCount: Int { state.withLock { $0.pendingAwaits.count } }
@@ -319,6 +357,7 @@ final class FakePubkySDKClient: PubkySDKClient {
     func setStartResponse(_ response: [String]) { state.withLock { $0.startResponse = response } }
     func setAwaitBehavior(_ behavior: AwaitBehavior) { state.withLock { $0.awaitBehavior = behavior } }
     func setRevalidateBehavior(_ behavior: RevalidateBehavior) { state.withLock { $0.revalidateBehavior = behavior } }
+    func setApproveResponse(_ response: [String]) { state.withLock { $0.approveResponse = response } }
 
     /// Resolves the oldest blocked `awaitCookieAuthApproval`. Returns false when none is pending.
     @discardableResult
@@ -432,6 +471,11 @@ enum SDKFixtures {
 
     static func sessionResponse(pubky: String = pubky, sessionSecret: String = sessionSecret) -> [String] {
         ["false", "{\"pubky\":\"\(pubky)\",\"capabilities\":[\"/pub/pubky.app/:rw\"],\"session_secret\":\"\(sessionSecret)\"}"]
+    }
+
+    /// What `getPublicKeyFromSecretKey` answers for a secret of `pubky`: its key bare, as pubky-core-ffi 74fea50 renders it.
+    static func publicKeyResponse(_ pubky: String = pubky) -> [String] {
+        ["false", "{\"public_key\":\"\(pubky)\",\"uri\":\"pubky://\(pubky)\"}"]
     }
 
     static func errorResponse(_ message: String) -> [String] {

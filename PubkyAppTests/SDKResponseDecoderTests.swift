@@ -126,3 +126,85 @@ struct SDKResolutionDecoderTests {
         #expect(sdk.httpsCalls == [SDKFixtures.productionHomeserver])
     }
 }
+
+/// `getPublicKeyFromSecretKey` and `auth` (pubky-core-ffi 74fea50 `get_public_key_from_secret_key`, `auth`).
+struct SDKKeyDecoderTests {
+    /// Stand-in secrets: well-formed hex, never a real key.
+    static let secret = String(repeating: "ab", count: 32)
+    static let otherSecret = String(repeating: "cd", count: 32)
+
+    @Test func publicKeyIsTheBareZ32KeyOfThePayload() {
+        #expect(SDKResponseDecoder.publicKey(from: SDKFixtures.publicKeyResponse()) == .success(SDKFixtures.pubky))
+        let extraKeys = #"{"uri":"pubky://\#(SDKFixtures.pubky)","public_key":"\#(SDKFixtures.pubky)","more":1}"#
+        #expect(SDKResponseDecoder.publicKey(from: ["false", extraKeys]) == .success(SDKFixtures.pubky))
+    }
+
+    @Test func publicKeyDropsAPubkyPrefixOnlyFromAPrefixedKey() {
+        #expect(SDKResponseDecoder.publicKey(from: SDKFixtures.publicKeyResponse("pubky" + SDKFixtures.pubky)) == .success(SDKFixtures.pubky))
+        // `p`, `u`, `b`, `k` and `y` are z-base32 letters: a bare key may start with them and keeps them.
+        let startsWithPubky = "pubky" + String(SDKFixtures.pubky.dropFirst(5))
+        #expect(Z32PublicKey.isValid(startsWithPubky))
+        #expect(SDKResponseDecoder.publicKey(from: SDKFixtures.publicKeyResponse(startsWithPubky)) == .success(startsWithPubky))
+    }
+
+    @Test func publicKeyRejectsAnythingButOneValidKey() {
+        let malformed = SDKFailure.malformedPayload("public key JSON")
+        for json in [
+            "not json",
+            #"{"uri":"pubky://\#(SDKFixtures.pubky)"}"#,
+            #"{"publicKey":"\#(SDKFixtures.pubky)"}"#,
+            #"{"public_key":7}"#,
+            #"{"public_key":""}"#,
+            #"{"public_key":"pubky"}"#,
+            #"{"public_key":"pubkypubky\#(SDKFixtures.pubky)"}"#,
+            #"{"public_key":"\#(SDKFixtures.pubky.uppercased())"}"#,
+            #"{"public_key":"\#(SDKFixtures.pubky.dropLast())"}"#,
+            #"{"public_key":"pubky://\#(SDKFixtures.pubky)"}"#,
+        ] {
+            #expect(SDKResponseDecoder.publicKey(from: ["false", json]) == .failure(malformed), "\(json)")
+        }
+        #expect(SDKResponseDecoder.publicKey(from: ["false"]) == .failure(.malformedResponse))
+    }
+
+    @Test func publicKeyPassesTheSDKErrorsThrough() {
+        for message in ["Failed to decode secret key", "Failed to convert secret key to 32-byte array"] {
+            #expect(SDKResponseDecoder.publicKey(from: ["true", message]) == .failure(.sdk(message: message)))
+        }
+    }
+
+    @Test func theFakeDerivesOnlyScriptedSecrets() async {
+        let sdk = FakePubkySDKClient()
+        #expect(await sdk.publicKey(secretKey: Self.secret) == ["true", "Failed to decode secret key"])
+        sdk.setPublicKey(SDKFixtures.pubky, forSecretKey: Self.secret)
+        #expect(SDKResponseDecoder.publicKey(from: await sdk.publicKey(secretKey: Self.secret)) == .success(SDKFixtures.pubky))
+        #expect(sdk.publicKeyCalls == [Self.secret, Self.secret])
+    }
+
+    @Test func theFakeRecordsApprovalsAndAnswersAsScripted() async {
+        let sdk = FakePubkySDKClient()
+        #expect(await sdk.approveAuthorization(url: SDKFixtures.authorizationURL, secretKey: Self.secret) == ["false", "Authorization success"])
+        let failure = SDKFixtures.errorResponse("Authorization failure: relay down")
+        sdk.setApproveResponse(failure)
+        #expect(await sdk.approveAuthorization(url: "pubkyauth://signin?other", secretKey: Self.otherSecret) == failure)
+        #expect(sdk.approveCalls.map(\.url) == [SDKFixtures.authorizationURL, "pubkyauth://signin?other"])
+        #expect(sdk.approveCalls.map(\.secretKey) == [Self.secret, Self.otherSecret])
+    }
+
+    @Test func theFakeDeliversASessionForTheLastApprovedKey() async throws {
+        let sdk = FakePubkySDKClient(awaitBehavior: .sessionForApprovedKey)
+        let other = NexusFixtures.author
+        sdk.setPublicKey(SDKFixtures.pubky, forSecretKey: Self.secret)
+        sdk.setPublicKey(other, forSecretKey: Self.otherSecret)
+
+        _ = await sdk.approveAuthorization(url: SDKFixtures.authorizationURL, secretKey: Self.secret)
+        _ = await sdk.approveAuthorization(url: SDKFixtures.authorizationURL, secretKey: Self.otherSecret)
+        let session = try SDKResponseDecoder.session(from: await sdk.awaitCookieAuthApproval()).get()
+        #expect(session.pubky == other)
+        #expect(session.sessionSecret == SDKFixtures.wellFormedSecret(for: other))
+
+        // A failed approval delivers nothing, so the last successful one still answers.
+        sdk.setApproveResponse(SDKFixtures.errorResponse("Authorization failure: relay down"))
+        _ = await sdk.approveAuthorization(url: SDKFixtures.authorizationURL, secretKey: Self.secret)
+        #expect(try SDKResponseDecoder.session(from: await sdk.awaitCookieAuthApproval()).get().pubky == other)
+    }
+}

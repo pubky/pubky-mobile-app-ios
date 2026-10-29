@@ -4,8 +4,8 @@ import PubkyCoreKit
 /// Production `PubkySDKClient` backed by the vendored pubky-core-ffi bindings.
 ///
 /// Three kinds of execution lane:
-/// - the general lane, one serial thread for the auth calls (start, revalidate, sign out), which return
-///   promptly and must never queue behind data traffic;
+/// - the general lane, one serial thread for the auth calls (start, approve, revalidate, sign out) and the key
+///   derivation, which return promptly and must never queue behind data traffic;
 /// - the homeserver lane, one serial thread for the data calls (put, delete, list, get) and the PKARR resolution
 ///   calls (homeserver of a user, HTTPS records of a key). Each of those is
 ///   PKARR resolution plus a homeserver round trip with no app-side timeout, and a screen can queue a dozen
@@ -37,6 +37,14 @@ final class LivePubkySDKClient: PubkySDKClient {
         await DetachedBlockingWorker.run(name: "app.pubky.mobile.sdk.await") {
             PubkyCoreKit.awaitCookieAuthApproval()
         }
+    }
+
+    func approveAuthorization(url: String, secretKey: String) async -> [String] {
+        await generalLane.run { PubkyCoreKit.auth(url: url, secretKey: secretKey) }
+    }
+
+    func publicKey(secretKey: String) async -> [String] {
+        await generalLane.run { PubkyCoreKit.getPublicKeyFromSecretKey(secretKey: secretKey) }
     }
 
     func revalidateSession(sessionSecret: String) async -> [String] {

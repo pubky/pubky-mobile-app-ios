@@ -403,6 +403,8 @@ private struct MalformedReadSDK: PubkySDKClient {
 
     func startCookieAuthFlow(capabilities: String) async -> [String] { await inner.startCookieAuthFlow(capabilities: capabilities) }
     func awaitCookieAuthApproval() async -> [String] { await inner.awaitCookieAuthApproval() }
+    func approveAuthorization(url: String, secretKey: String) async -> [String] { await inner.approveAuthorization(url: url, secretKey: secretKey) }
+    func publicKey(secretKey: String) async -> [String] { await inner.publicKey(secretKey: secretKey) }
     func revalidateSession(sessionSecret: String) async -> [String] { await inner.revalidateSession(sessionSecret: sessionSecret) }
     func signOut(sessionSecret: String) async -> [String] { await inner.signOut(sessionSecret: sessionSecret) }
     func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] { await inner.putWithSession(url: url, content: content, sessionSecret: sessionSecret) }

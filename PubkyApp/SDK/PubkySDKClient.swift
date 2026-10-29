@@ -15,6 +15,18 @@ protocol PubkySDKClient: Sendable {
     /// three consecutive transport failures. There is no timeout and no cancellation.
     func awaitCookieAuthApproval() async -> [String]
 
+    /// Signs the auth token the `pubkyauth://signin` URL asks for with `secretKey`, granting exactly the URL's
+    /// capabilities, and posts it, encrypted, to the URL's relay. The payload is only an acknowledgement.
+    ///
+    /// `url` may only ever be the URL this process just got from `startCookieAuthFlow`, re-checked to ask for this
+    /// app's capabilities: this call approves whatever capabilities and relay the URL names, so a URL from anywhere
+    /// else (an opened link, a pasteboard) would hand a session to whoever wrote it. Never log or keep `secretKey`.
+    func approveAuthorization(url: String, secretKey: String) async -> [String]
+
+    /// Derives the public key of a hex secret key; payload is JSON (`{"public_key": <bare z-base32>, "uri"}`). No
+    /// network. Never log or keep `secretKey`.
+    func publicKey(secretKey: String) async -> [String]
+
     /// Restores a session from its secret and asks the homeserver whether it is still valid.
     func revalidateSession(sessionSecret: String) async -> [String]
 

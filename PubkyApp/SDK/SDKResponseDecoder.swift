@@ -67,6 +67,22 @@ enum SDKResponseDecoder {
         }
     }
 
+    /// The bare z-base32 key in the JSON returned by `getPublicKeyFromSecretKey`. This app's FFI renders the key bare;
+    /// some builds of it (Bitkit's) prefix it with `pubky`, which is dropped. Only a 57-character key loses it: `p`,
+    /// `u`, `b`, `k` and `y` are z-base32 letters, so a bare key can start with `pubky` too.
+    static func publicKey(from raw: [String]) -> Result<String, SDKFailure> {
+        payload(from: raw).flatMap { json in
+            guard let data = json.data(using: .utf8),
+                  let decoded = try? JSONDecoder().decode(PublicKeyPayload.self, from: data)
+            else {
+                return .failure(.malformedPayload("public key JSON"))
+            }
+            var key = decoded.publicKey
+            if key.count == 57, key.hasPrefix("pubky") { key.removeFirst(5) }
+            return Z32PublicKey.isValid(key) ? .success(key) : .failure(.malformedPayload("public key JSON"))
+        }
+    }
+
     /// The HTTPS records of the JSON returned by `resolveHttps`, in the order the packet lists them.
     static func httpsRecords(from raw: [String]) -> Result<[HTTPSRecord], SDKFailure> {
         payload(from: raw).flatMap { json in
@@ -84,6 +100,14 @@ enum SDKResponseDecoder {
 
         enum CodingKeys: String, CodingKey {
             case httpsRecords = "https_records"
+        }
+    }
+
+    private struct PublicKeyPayload: Decodable {
+        let publicKey: String
+
+        enum CodingKeys: String, CodingKey {
+            case publicKey = "public_key"
         }
     }
 

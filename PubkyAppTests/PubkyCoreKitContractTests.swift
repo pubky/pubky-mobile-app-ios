@@ -23,9 +23,58 @@ struct PubkyCoreKitContractTests {
         let response = parseDeepLink(url: link)
         try #require(response.count == 2)
         try #require(response[0] == "false", "the parser refused the link: \(response[1])")
-        let data = try #require(response[1].data(using: .utf8))
+        return try jsonObject(response[1])
+    }
+
+    private func jsonObject(_ payload: String) throws -> [String: Any] {
+        let data = try #require(payload.data(using: .utf8))
         let object = try JSONSerialization.jsonObject(with: data)
         return try #require(object as? [String: Any])
+    }
+
+    /// A fresh throwaway keypair from the SDK, as its JSON object (`secret_key`, `public_key`, `uri`). No network.
+    /// Tests never put the secret in an expectation's expression or message, where a failure would print it.
+    private func throwawayKeypair() throws -> (secret: String, payload: [String: Any]) {
+        let generated = generateSecretKey()
+        try #require(generated.count == 2 && generated[0] == "false")
+        let payload = try jsonObject(generated[1])
+        return (try #require(payload["secret_key"] as? String), payload)
+    }
+
+    @Test func aSecretKeyDerivesTheBareKeyItWasGeneratedWith() throws {
+        let keypair = try throwawayKeypair()
+        let isLowercaseHex = keypair.secret.count == 64 && keypair.secret.allSatisfy { "0123456789abcdef".contains($0) }
+        #expect(isLowercaseHex, "64 lowercase hex characters")
+
+        let derived = getPublicKeyFromSecretKey(secretKey: keypair.secret)
+        try #require(derived.count == 2)
+        #expect(derived[0] == "false")
+        let publicKey = try #require(try jsonObject(derived[1])["public_key"] as? String, "the key is `public_key`")
+        #expect(Z32PublicKey.isValid(publicKey), "bare: 52 z-base32 characters, no `pubky` prefix")
+        #expect(publicKey == keypair.payload["public_key"] as? String)
+        #expect(SDKResponseDecoder.publicKey(from: derived) == .success(publicKey))
+    }
+
+    @Test func aSecretKeyThatIsNotHexDerivesNothing() {
+        #expect(getPublicKeyFromSecretKey(secretKey: "not hex") == ["true", "Failed to decode secret key"])
+    }
+
+    /// `auth` parses the URL before it signs or sends anything, so a link that is not `pubkyauth://` fails offline.
+    @Test func approvingAMalformedLinkFailsWithoutSending() throws {
+        let secret = try throwawayKeypair().secret
+        let response = auth(url: "https://example.invalid/not-a-pubkyauth-link", secretKey: secret)
+        #expect(response.count == 2)
+        #expect(response.first == "true")
+        #expect(response.last?.hasPrefix("Authorization failure: ") == true)
+        let echoesSecret = response.contains { $0.contains(secret) }
+        #expect(!echoesSecret)
+    }
+
+    /// `auth` decodes the secret first. The link's relay is on `.invalid`, which never resolves, so even an SDK that
+    /// checked in another order could not reach a live relay.
+    @Test func approvingWithASecretThatIsNotHexFailsWithoutSending() {
+        let link = "pubkyauth://signin?caps=/pub/pubky.app/:rw&secret=\(Self.secret)&relay=https://relay.example.invalid/inbox"
+        #expect(auth(url: link, secretKey: "not hex") == ["true", "Failed to decode secret key"])
     }
 
     /// `value` as JSON with sorted keys, so two parsed values compare by content.
