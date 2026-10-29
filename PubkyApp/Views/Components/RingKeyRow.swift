@@ -115,18 +115,25 @@ private struct RingKeyCard: ViewModifier {
     var isPressed = false
 
     func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         content
             .padding(.leading, Spacing.s3)
             .padding(.trailing, Spacing.s4)
             .padding(.vertical, Spacing.s3)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                shape.fill(Color.baseBackground)
-                shape.fill(Color.baseForeground.opacity(isPressed ? 0.1 : 0.05))
-            }
-            .overlay(shape.strokeBorder(isActive ? Color.baseBrand.opacity(0.6) : Color.baseBorder, lineWidth: 1))
-            .contentShape(shape)
+            .ringKeyCardBackground(isActive: isActive, isPressed: isPressed)
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
+extension View {
+    /// The sign-in screen's card look, shared by the Ring key rows and the card shown when there is none.
+    func ringKeyCardBackground(isActive: Bool = false, isPressed: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        return background {
+            shape.fill(Color.baseBackground)
+            shape.fill(Color.baseForeground.opacity(isPressed ? 0.1 : 0.05))
+        }
+        .overlay(shape.strokeBorder(isActive ? Color.baseBrand.opacity(0.6) : Color.baseBorder, lineWidth: 1))
     }
 }
 

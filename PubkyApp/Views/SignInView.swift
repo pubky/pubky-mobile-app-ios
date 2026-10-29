@@ -22,8 +22,6 @@ struct SignInView: View {
     let cancelSignIn: () -> Void
     let getOrOpenRing: () -> Void
 
-    private static let ringStoreURL = URL(string: "https://pubkyring.app/")!
-
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             Color.baseBackground
@@ -125,7 +123,7 @@ struct SignInView: View {
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier(AccessibilityID.signInRingList)
             }
-        case .empty(let ringInstalled), .unavailable(let ringInstalled):
+        case .empty(let ringInstalled):
             RingEmptyCard(ringInstalled: ringInstalled, isDisabled: isBusy, action: getOrOpenRing)
         }
     }
@@ -202,12 +200,7 @@ struct SignInView: View {
             }
             .padding(Spacing.s6)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-                shape.fill(Color.baseBackground)
-                shape.fill(Color.baseForeground.opacity(0.05))
-                shape.strokeBorder(Color.baseBorder, lineWidth: 1)
-            }
+            .ringKeyCardBackground()
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier(AccessibilityID.signInRingEmpty)
         }
@@ -226,7 +219,7 @@ struct SignInView: View {
                     .foregroundStyle(Color.baseMutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
                 if case .ringUnavailable = notice {
-                    Link("Get Pubky Ring", destination: SignInView.ringStoreURL)
+                    Link("Get Pubky Ring", destination: PubkyRing.websiteURL)
                         .font(PubkyFont.caption)
                         .foregroundStyle(Color.baseBrand)
                         .accessibilityIdentifier(AccessibilityID.ringStoreLink)

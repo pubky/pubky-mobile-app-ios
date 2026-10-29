@@ -30,12 +30,9 @@ struct AppDependencies {
     var drafts: any ComposerDraftStore = UserDefaultsComposerDraftStore()
     /// The invite code waiting for Ring.
     var pendingInvites: any PendingInviteStore = UserDefaultsPendingInviteStore()
-    #if DEBUG
-    /// Whether the sign-in screen shows the deep-link button. A fixture seam: Release builds always use the flag.
+    /// Whether the sign-in screen shows the deep-link button (`FeatureFlags.ringDeepLinkSignIn`; a Debug fixture may
+    /// turn it on).
     var showsRingDeepLinkSignIn = FeatureFlags.ringDeepLinkSignIn
-    #else
-    var showsRingDeepLinkSignIn: Bool { FeatureFlags.ringDeepLinkSignIn }
-    #endif
 
     /// - Parameter configuration: the Nexus and CDN of the profile lookups (the session's and the Ring rows') and of the
     ///   Nexus repository. Everything else (the web app, Homegate, the sign-up homeserver) is always production.

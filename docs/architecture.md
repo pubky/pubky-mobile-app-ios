@@ -226,7 +226,7 @@ the tap.
    report. The call is on the homeserver lane, so it can queue behind the list's `profile.json` reads.
 2. `startCookieAuthFlow`. The link must be `pubkyauth://signin` with exactly one `caps`, equal to
    `AuthPolicy.capabilities`, or the sign-in fails closed: `auth` signs whatever the link names. The attempt keeps the
-   bare SDK link, with no x-callbacks, and `isLocalApproval`.
+   bare SDK link, with no x-callbacks.
 3. Read the secret and check that it derives the pubky.
 4. `approveAuthorization` with that link only, never one from `onOpenURL` or anywhere else.
 5. `awaitApproval`, the deep-link sign-in's await. The poller that `startCookieAuthFlow` spawned delivers the token into
@@ -248,8 +248,9 @@ homeserver (`getPublic`), of which only `name` is read. These are unauthenticate
 an account (`NexusRepository`'s cache is not used). They tell Nexus and the homeservers which pubkys sit on this device,
 which they can correlate by IP: an accepted trade-off, the same as Bitkit's picker. A generation counter drops a
 refresh that a newer one overtook, and a card keeps the profile it shows until a lookup answers. The list is read when
-the app reaches the signed-out screen (at launch, after a sign-out) and whenever the scene becomes active while signed
-out, so a pubky Ring adds or deletes shows on the next return to the app.
+the app reaches the signed-out screen (at launch, after a sign-out), which also looks every profile up again, and
+whenever the scene becomes active while signed out, so a pubky Ring adds or deletes shows on the next return to the
+app. A return to the app looks up only pubkys whose lookup has not answered yet.
 
 ### The entitlement
 

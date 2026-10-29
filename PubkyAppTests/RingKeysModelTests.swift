@@ -62,7 +62,7 @@ private struct Rig {
     }
 
     func refresh() async {
-        await model.refresh(in: .signedOut(notice: nil))
+        await model.refresh(in: .signedOut(notice: nil), reloadingProfiles: true)
     }
 
     func avatar(_ pubky: String) -> URL? {
@@ -126,8 +126,30 @@ struct RingKeysModelTests {
 
         await rig.refresh()
 
-        #expect(rig.model.listing == .unavailable(ringInstalled: false))
+        #expect(rig.model.listing == .empty(ringInstalled: false))
         #expect(rig.http.requests.isEmpty)
+    }
+
+    @Test func aRefreshThatDoesNotReloadLooksUpOnlyNewAndUnansweredPubkys() async {
+        let rig = Rig(pubkys: [satoshi])
+        rig.nexus.offline = true
+        await rig.refresh()
+        #expect(rig.http.requests.count == 1)
+
+        // The failed lookup is tried again; once it answers, a return to the app asks nothing.
+        rig.nexus.offline = false
+        await rig.model.refresh(in: .signedOut(notice: nil))
+        #expect(rig.http.requests.count == 2)
+        await rig.model.refresh(in: .signedOut(notice: nil))
+        #expect(rig.http.requests.count == 2)
+        #expect(rig.model.listing == .keys([RingKey(pubky: satoshi, name: "Satoshi", avatarURL: rig.avatar(satoshi))]))
+
+        // A pubky Ring adds meanwhile is looked up; reloading looks every one up again.
+        rig.keys.secrets[hal] = secret
+        await rig.model.refresh(in: .signedOut(notice: nil))
+        #expect(rig.http.requests.count == 3)
+        await rig.refresh()
+        #expect(rig.http.requests.count == 5)
     }
 
     @Test func aFailedLookupKeepsTheProfileTheRowShows() async {

@@ -9,6 +9,4 @@ struct AuthAttempt: Identifiable, Equatable, Sendable {
     let deadline: ContinuousClock.Instant
     /// Ring was asked to create and sign up a pubky (a sign-up link), not to sign one in.
     let isSignUp: Bool
-    /// The app approved the URL itself with a key Ring shares through the keychain; nothing was sent to Ring.
-    let isLocalApproval: Bool
 }

@@ -207,33 +207,28 @@ final class AppSessionModel {
         }
         defer { releaseLockoutIfPossible() }
 
+        let notice: SignInNotice
         switch outcome {
         case .discarded:
             // Cancelled or expired meanwhile: that already moved the state on.
             return
-        case .keyUnreadable:
-            endAttemptBookkeeping()
-            state = .signedOut(notice: .ringKeyUnreadable)
-        case .notSignedUp:
-            endAttemptBookkeeping()
-            state = .signedOut(notice: .ringKeyNotSignedUp)
-        case .failure:
-            endAttemptBookkeeping()
-            state = .signedOut(notice: .sdkFailed)
         case .session(let session):
             await finishSignIn(with: session)
+            return
+        case .keyUnreadable: notice = .ringKeyUnreadable
+        case .notSignedUp: notice = .ringKeyNotSignedUp
+        case .failure: notice = .sdkFailed
         }
-    }
-
-    func cancelRingSignIn() {
-        guard case .signingInWithRing = state else { return }
-        auth.invalidateLiveAttempt()
         endAttemptBookkeeping()
-        state = .signedOut(notice: .cancelled)
+        state = .signedOut(notice: notice)
     }
 
+    /// Cancels whichever sign-in is in progress: the Ring hand-off or a Ring-key sign-in.
     func cancelSignIn() {
-        guard case .waitingForRing = state else { return }
+        switch state {
+        case .waitingForRing, .signingInWithRing: break
+        default: return
+        }
         auth.invalidateLiveAttempt()
         endAttemptBookkeeping()
         state = .signedOut(notice: .cancelled)
@@ -247,6 +242,7 @@ final class AppSessionModel {
             await approve(attempt)
 
         case .live(.cancel):
+            guard case .waitingForRing = state else { return }
             cancelSignIn()
 
         case .live(.error(_, let code)):

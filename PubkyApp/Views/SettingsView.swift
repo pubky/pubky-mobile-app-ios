@@ -327,7 +327,7 @@ struct AccountSettingsCard: View {
                 description: "Your recovery phrase and keys are managed by Pubky Ring. Back them up from there.",
                 buttonTitle: "Open Pubky Ring",
                 icon: .iconLockKeyhole,
-                action: { UIApplication.shared.open(URL(string: "pubkyring://")!) }
+                action: { UIApplication.shared.open(PubkyRing.appURL) }
             )
             SettingsDivider()
             SettingsOption(

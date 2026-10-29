@@ -49,17 +49,8 @@ struct RootView: View {
                 if let fairAccess, fairAccess.step == .install {
                     FairAccessScreen(model: fairAccess, isStarting: true, close: {}, startOver: {}) { _ in }
                 } else {
-                    // "New here?" stays, disabled, so the screen does not change shape while Ring is being prepared.
-                    SignInView(
-                        notice: nil,
-                        ringKeys: ringKeys.listing,
-                        isStarting: true,
-                        join: FeatureFlags.phoneSignup ? {} : nil,
-                        deepLinkSignIn: showsRingDeepLinkSignIn ? {} : nil,
-                        signIn: { _ in },
-                        cancelSignIn: {},
-                        getOrOpenRing: {}
-                    )
+                    // The same screen, every action disabled, so it does not change shape while Ring is being prepared.
+                    signInScreen
                 }
             case .waitingForRing(_, let awaiting):
                 WaitingForRingView(isFinishing: awaiting) {
@@ -92,7 +83,7 @@ struct RootView: View {
         .onChange(of: stateKey) { _, key in
             if key == "signedOut" {
                 carryOver = nil
-                refreshRingKeys()
+                refreshRingKeys(reloadingProfiles: true)
             }
             if FairAccessModel.sessionStarted(stateKey: key) {
                 // The code is spent: a session started, by this sign-up or any sign-in.
@@ -116,17 +107,18 @@ struct RootView: View {
             notice: notice,
             ringKeys: ringKeys.listing,
             signingIn: signingIn,
+            isStarting: model.state == .starting,
             join: FeatureFlags.phoneSignup ? { openJoin() } : nil,
             deepLinkSignIn: showsRingDeepLinkSignIn ? { Task { await model.signIn() } } : nil,
             signIn: { pubky in Task { await model.signIn(ringPubky: pubky) } },
-            cancelSignIn: { model.cancelRingSignIn() },
+            cancelSignIn: { model.cancelSignIn() },
             getOrOpenRing: { Task { await ringKeys.getOrOpenRing() } }
         )
     }
 
     /// Lists Ring's pubkys again; the model does nothing unless the session is signed out.
-    private func refreshRingKeys() {
-        Task { await ringKeys.refresh(in: model.state) }
+    private func refreshRingKeys(reloadingProfiles: Bool = false) {
+        Task { await ringKeys.refresh(in: model.state, reloadingProfiles: reloadingProfiles) }
     }
 
     private func openJoin() {

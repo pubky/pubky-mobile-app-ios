@@ -554,7 +554,7 @@ struct AppSessionModelTests {
         await h.launchSignedOut()
         let signing = await startRingSignIn(h)
 
-        h.model.cancelRingSignIn()
+        h.model.cancelSignIn()
         #expect(h.model.state == .signedOut(notice: .cancelled))
 
         h.sdk.resolveNextAwait(with: sessionResponse)
@@ -596,14 +596,12 @@ struct AppSessionModelTests {
         await h.launchSignedOut()
         let signing = await startRingSignIn(h)
         let attempt = try #require(h.service.liveAttempt)
-        #expect(attempt.isLocalApproval)
 
         await h.model.sceneDidBecomeActive()
         await h.model.handle(url: h.callback(.success, attempt: attempt.id))
+        await h.model.handle(url: h.callback(.cancel, attempt: attempt.id))
         #expect(h.sdk.awaitCalls == 1)
-        #expect(h.model.state == .signingInWithRing(pubky: SDKFixtures.pubky))
-        h.model.cancelSignIn()
-        #expect(h.model.state == .signingInWithRing(pubky: SDKFixtures.pubky), "the Ring hand-off's cancel is not this one's")
+        #expect(h.model.state == .signingInWithRing(pubky: SDKFixtures.pubky), "a Ring callback never acts on a Ring-key sign-in")
 
         h.sdk.resolveNextAwait(with: sessionResponse)
         await signing.value

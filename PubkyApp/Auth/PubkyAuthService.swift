@@ -138,8 +138,7 @@ final class PubkyAuthService {
             id: id,
             authorizationURL: url,
             deadline: clock.now.advanced(by: policy.attemptTimeout),
-            isSignUp: invite != nil,
-            isLocalApproval: false
+            isSignUp: invite != nil
         )
         liveAttempt = attempt
         return attempt
@@ -231,8 +230,7 @@ final class PubkyAuthService {
             id: id,
             authorizationURL: url,
             deadline: clock.now.advanced(by: policy.attemptTimeout),
-            isSignUp: false,
-            isLocalApproval: true
+            isSignUp: false
         )
         liveAttempt = attempt
 
