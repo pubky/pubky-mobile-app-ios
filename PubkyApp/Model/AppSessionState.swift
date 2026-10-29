@@ -14,6 +14,10 @@ enum SignInNotice: Equatable, Sendable {
     case persistenceFailed
     /// A well-formed callback arrived for an attempt that is no longer live.
     case staleCallback
+    /// The key Pubky Ring shares for the pubky could not be read or used (missing, malformed, locked, or not the pubky's).
+    case ringKeyUnreadable
+    /// The pubky Ring shares has no homeserver yet.
+    case ringKeyNotSignedUp
 }
 
 enum ProfileState: Equatable, Sendable {
@@ -31,6 +35,8 @@ enum AppSessionState: Equatable, Sendable {
     case starting
     /// Ring has the URL. `awaiting` is true once `awaitCookieAuthApproval` has been called.
     case waitingForRing(AuthAttempt, awaiting: Bool)
+    /// Signing in with the key Pubky Ring shares for `pubky` through the keychain; Ring is not opened.
+    case signingInWithRing(pubky: String)
     /// The blocked-worker cap is reached; sign-in is disabled until a worker returns or the app
     /// is relaunched.
     case finishingPrevious

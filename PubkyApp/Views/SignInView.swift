@@ -131,6 +131,8 @@ struct SignInView: View {
             case .ringUnavailable: return "Pubky Ring isn't available"
             case .sdkFailed: return "Sign-in failed"
             case .persistenceFailed: return "Couldn't save your session"
+            case .ringKeyUnreadable: return "Couldn't use that pubky"
+            case .ringKeyNotSignedUp: return "This pubky isn't set up yet"
             }
         }
 
@@ -150,6 +152,10 @@ struct SignInView: View {
                 return "The sign-in couldn't be completed. Check your connection and try again."
             case .persistenceFailed:
                 return "Your approval was received but the session couldn't be stored securely, so it was revoked. Try again."
+            case .ringKeyUnreadable:
+                return "Pubky Ring's copy of this key couldn't be read. Open Pubky Ring, then try again."
+            case .ringKeyNotSignedUp:
+                return "It has no homeserver yet. Finish setting it up in Pubky Ring."
             }
         }
     }

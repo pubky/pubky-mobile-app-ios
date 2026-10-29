@@ -183,6 +183,55 @@ final class AppSessionModel {
         }
     }
 
+    /// Signs in with the key Pubky Ring shares for `pubky` through the keychain, without leaving the app. Signed out only;
+    /// with the blocked-worker cap reached it is `.finishingPrevious`, as `signIn()` is. The deadline covers it too.
+    func signIn(ringPubky pubky: String) async {
+        guard case .signedOut = state else { return }
+        guard auth.canStartAttempt else {
+            state = .finishingPrevious
+            return
+        }
+
+        state = .signingInWithRing(pubky: pubky)
+        scheduleRingKeyDeadline(for: pubky)
+        let outcome: RingKeySignInOutcome
+        do {
+            outcome = try await auth.signIn(withRingKeyOf: pubky)
+        } catch {
+            endAttemptBookkeeping()
+            switch error {
+            case .tooManyBlockedAwaits, .attemptInProgress: state = .finishingPrevious
+            case .sdk: state = .signedOut(notice: .sdkFailed)
+            }
+            return
+        }
+        defer { releaseLockoutIfPossible() }
+
+        switch outcome {
+        case .discarded:
+            // Cancelled or expired meanwhile: that already moved the state on.
+            return
+        case .keyUnreadable:
+            endAttemptBookkeeping()
+            state = .signedOut(notice: .ringKeyUnreadable)
+        case .notSignedUp:
+            endAttemptBookkeeping()
+            state = .signedOut(notice: .ringKeyNotSignedUp)
+        case .failure:
+            endAttemptBookkeeping()
+            state = .signedOut(notice: .sdkFailed)
+        case .session(let session):
+            await finishSignIn(with: session)
+        }
+    }
+
+    func cancelRingSignIn() {
+        guard case .signingInWithRing = state else { return }
+        auth.invalidateLiveAttempt()
+        endAttemptBookkeeping()
+        state = .signedOut(notice: .cancelled)
+    }
+
     func cancelSignIn() {
         guard case .waitingForRing = state else { return }
         auth.invalidateLiveAttempt()
@@ -262,16 +311,21 @@ final class AppSessionModel {
             state = .signedOut(notice: .sdkFailed)
 
         case .session(let session):
-            do {
-                try await auth.persist(session)
-            } catch {
-                endAttemptBookkeeping()
-                state = .signedOut(notice: .persistenceFailed)
-                return
-            }
-            endAttemptBookkeeping()
-            await becomeAuthenticated(pubky: session.pubky)
+            await finishSignIn(with: session)
         }
+    }
+
+    /// Persist before publish: a session that cannot be stored was revoked by `persist` and never signs the user in.
+    private func finishSignIn(with session: Session) async {
+        do {
+            try await auth.persist(session)
+        } catch {
+            endAttemptBookkeeping()
+            state = .signedOut(notice: .persistenceFailed)
+            return
+        }
+        endAttemptBookkeeping()
+        await becomeAuthenticated(pubky: session.pubky)
     }
 
     /// The evidence a device check needs to tell a PKARR miss from anything else. The SDK's message stays `.private`: nobody has
@@ -425,6 +479,19 @@ final class AppSessionModel {
             try? await clock.sleep(until: attempt.deadline)
             guard !Task.isCancelled, let self else { return }
             self.expire(attempt)
+        }
+    }
+
+    /// The attempt deadline for a Ring-key sign-in, from the moment it starts: its attempt does not exist yet.
+    private func scheduleRingKeyDeadline(for pubky: String) {
+        let deadline = clock.now.advanced(by: policy.attemptTimeout)
+        deadlineTask?.cancel()
+        deadlineTask = Task { [weak self, clock] in
+            try? await clock.sleep(until: deadline)
+            guard !Task.isCancelled, let self, case .signingInWithRing(let current) = self.state, current == pubky else { return }
+            self.auth.invalidateLiveAttempt()
+            self.endAttemptBookkeeping()
+            self.state = .signedOut(notice: .expired)
         }
     }
 

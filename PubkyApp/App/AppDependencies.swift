@@ -33,7 +33,7 @@ struct AppDependencies {
         let clock = SystemDeadlineClock()
         let sdk = LivePubkySDKClient()
         let store = KeychainSessionStore()
-        let auth = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: .production)
+        let auth = PubkyAuthService(sdk: sdk, store: store, sharedKeys: SharedPubkyKeychain(), clock: clock, policy: .production)
         let http = URLSessionHTTPClient()
         let profile = ProfileService(configuration: .production, http: http)
         let cache = NexusCache()

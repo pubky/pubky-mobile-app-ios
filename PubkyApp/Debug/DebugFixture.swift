@@ -214,7 +214,7 @@ enum DebugFixture: String, CaseIterable {
         }
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
 
-        let auth = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
+        let auth = PubkyAuthService(sdk: sdk, store: store, sharedKeys: FakeSharedPubkyKeys(), clock: clock, policy: policy)
         let profile = ProfileService(configuration: .production, http: http)
         let model = AppSessionModel(
             auth: auth,

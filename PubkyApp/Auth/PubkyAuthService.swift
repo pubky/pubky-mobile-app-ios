@@ -16,6 +16,18 @@ enum ApprovalOutcome: Equatable, Sendable {
     case discarded
 }
 
+/// What a sign-in with a key Pubky Ring shares through the keychain came to. Nothing in it carries the key.
+enum RingKeySignInOutcome: Equatable, Sendable {
+    case session(Session)
+    /// Ring's record could not be used: missing, malformed, locked away, or its secret derives another pubky.
+    case keyUnreadable
+    /// The pubky's `_pubky` record names no homeserver: Ring made the key but never signed it up.
+    case notSignedUp
+    case failure(SDKFailure)
+    /// The attempt was invalidated (cancelled, expired) before the sign-in finished; any session it produced was revoked.
+    case discarded
+}
+
 /// How a callback URL relates to the current attempt.
 enum CallbackDisposition: Equatable, Sendable {
     case live(AuthCallback)
@@ -54,20 +66,28 @@ enum ProfilePresence: Equatable, Sendable {
 /// leave nothing blocked: the next `startCookieAuthFlow` replaces the SDK's stored flow and its
 /// poller is dropped. Workers that were blocked when their attempt was invalidated are counted;
 /// once `maxBlockedAwaits` are outstanding, `canStartAttempt` is false until one returns.
+///
+/// `signIn(withRingKeyOf:)` is the other way in: the app approves its own flow with a key Ring shares through the
+/// keychain, so nothing is handed to Ring and the await follows the approval at once.
 @MainActor
 final class PubkyAuthService {
     private let sdk: any PubkySDKClient
     private let store: any SessionStore
+    private let sharedKeys: any SharedPubkyKeys
     private let clock: any DeadlineClock
     let policy: AuthPolicy
 
     private(set) var liveAttempt: AuthAttempt?
+    /// A Ring-key sign-in that has not stored its attempt yet (it is resolving the homeserver or starting the flow). It
+    /// counts as the live attempt, and invalidating ends it too.
+    private var startingRingKeySignIn: UUID?
     /// Attempt ids with an outstanding `awaitCookieAuthApproval` call.
     private var awaitingAttemptIDs: Set<UUID> = []
 
-    init(sdk: any PubkySDKClient, store: any SessionStore, clock: any DeadlineClock, policy: AuthPolicy) {
+    init(sdk: any PubkySDKClient, store: any SessionStore, sharedKeys: any SharedPubkyKeys, clock: any DeadlineClock, policy: AuthPolicy) {
         self.sdk = sdk
         self.store = store
+        self.sharedKeys = sharedKeys
         self.clock = clock
         self.policy = policy
     }
@@ -81,7 +101,7 @@ final class PubkyAuthService {
 
     var isLockedOut: Bool { blockedAbandonedAwaits >= policy.maxBlockedAwaits }
 
-    var canStartAttempt: Bool { liveAttempt == nil && !isLockedOut }
+    var canStartAttempt: Bool { liveAttempt == nil && startingRingKeySignIn == nil && !isLockedOut }
 
     func isAwaiting(_ attempt: AuthAttempt) -> Bool { awaitingAttemptIDs.contains(attempt.id) }
 
@@ -118,7 +138,8 @@ final class PubkyAuthService {
             id: id,
             authorizationURL: url,
             deadline: clock.now.advanced(by: policy.attemptTimeout),
-            isSignUp: invite != nil
+            isSignUp: invite != nil,
+            isLocalApproval: false
         )
         liveAttempt = attempt
         return attempt
@@ -134,6 +155,7 @@ final class PubkyAuthService {
     /// becomes an abandoned one and its eventual result is discarded.
     func invalidateLiveAttempt() {
         liveAttempt = nil
+        startingRingKeySignIn = nil
     }
 
     /// Invalidates the live attempt when its deadline has passed. Returns whether it did.
@@ -168,6 +190,95 @@ final class PubkyAuthService {
         case .success(let session): return .session(session)
         case .failure(let failure): return .failure(failure)
         }
+    }
+
+    /// Signs in `pubky` with the secret key Pubky Ring shares for it through the keychain, without opening Ring: start the
+    /// flow, approve its URL locally, then await, which returns at once because the relay inbox already holds the token
+    /// (the poller `startCookieAuthFlow` spawned delivers it into a one-slot channel, so start, approve, await cannot race).
+    ///
+    /// Throws only when an attempt is live or the blocked-worker cap is reached, as `beginAttempt` does. The secret is read
+    /// just in time, checked to derive `pubky`, and handed to the SDK once; it is a local of this function only, never
+    /// stored, logged, captured by a closure, or put in an outcome or error. Nothing from this path is logged.
+    func signIn(withRingKeyOf pubky: String) async throws(AuthServiceError) -> RingKeySignInOutcome {
+        guard liveAttempt == nil, startingRingKeySignIn == nil else { throw .attemptInProgress }
+        guard !isLockedOut else { throw .tooManyBlockedAwaits }
+        guard Z32PublicKey.isValid(pubky) else { return .keyUnreadable }
+
+        let id = UUID()
+        startingRingKeySignIn = id
+
+        // A key with no homeserver has no account to sign in to: say so before any secret is read. Any other failure (an
+        // unreachable DHT, say) is left to the homeserver exchange to report.
+        let homeserver = SDKResponseDecoder.homeserver(from: await sdk.getHomeserver(pubky: pubky))
+        guard startingRingKeySignIn == id else { return .discarded }
+        if case .failure(let failure) = homeserver, HomeserverStorageResolver.homeserverFailure(failure) == .homeserverNotFound {
+            startingRingKeySignIn = nil
+            return .notSignedUp
+        }
+
+        let raw = await sdk.startCookieAuthFlow(capabilities: policy.capabilities)
+        guard startingRingKeySignIn == id else { return .discarded }
+        startingRingKeySignIn = nil
+        let url: URL
+        switch SDKResponseDecoder.authorizationURL(from: raw) {
+        case .success(let value): url = value
+        case .failure(let failure): return .failure(failure)
+        }
+        // Fail closed: this signs whatever capabilities and relay the URL names, so only this app's own sign-in link.
+        guard Self.isOwnSignInLink(url, capabilities: policy.capabilities) else { return .failure(.malformedPayload("authorization URL")) }
+
+        let attempt = AuthAttempt(
+            id: id,
+            authorizationURL: url,
+            deadline: clock.now.advanced(by: policy.attemptTimeout),
+            isSignUp: false,
+            isLocalApproval: true
+        )
+        liveAttempt = attempt
+
+        do {
+            guard case .found(let secret) = sharedKeys.secretKey(for: pubky) else {
+                invalidateLiveAttempt()
+                return .keyUnreadable
+            }
+            // Every app on Ring's team can write the shared group: the key must be the pubky's own.
+            let derived = SDKResponseDecoder.publicKey(from: await sdk.publicKey(secretKey: secret.hex))
+            guard liveAttempt?.id == id else { return .discarded }
+            guard case .success(let derivedPubky) = derived, derivedPubky == pubky else {
+                invalidateLiveAttempt()
+                return .keyUnreadable
+            }
+            let approval = SDKResponseDecoder.acknowledgement(
+                from: await sdk.approveAuthorization(url: attempt.authorizationURL.absoluteString, secretKey: secret.hex)
+            )
+            guard liveAttempt?.id == id else { return .discarded }
+            // Never await after a failed approval: the await has no timeout and no cancel, and nothing would answer it.
+            if case .failure(let failure) = approval {
+                invalidateLiveAttempt()
+                return .failure(failure)
+            }
+        }
+
+        switch await awaitApproval(for: attempt) {
+        case .discarded:
+            return .discarded
+        case .failure(let failure):
+            return .failure(failure)
+        case .session(let session):
+            guard session.pubky == pubky else {
+                _ = await sdk.signOut(sessionSecret: session.sessionSecret)
+                return .failure(.malformedPayload("session pubky"))
+            }
+            return .session(session)
+        }
+    }
+
+    /// `pubkyauth://signin` with exactly one `caps`, equal to `capabilities`.
+    private static func isOwnSignInLink(_ url: URL, capabilities: String) -> Bool {
+        guard url.scheme == "pubkyauth", url.host == "signin",
+              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return false }
+        let caps = items.filter { $0.name == "caps" }
+        return caps.count == 1 && caps[0].value == capabilities
     }
 
     /// Persist-before-publish. On failure the fresh session is revoked best-effort and the error

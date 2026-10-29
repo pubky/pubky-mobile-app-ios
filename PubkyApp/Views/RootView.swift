@@ -49,6 +49,8 @@ struct RootView: View {
                     // "New here?" stays, disabled, so the screen does not change shape while Ring is being prepared.
                     SignInView(notice: nil, isStarting: true, join: FeatureFlags.phoneSignup ? {} : nil) {}
                 }
+            case .signingInWithRing:
+                SignInView(notice: nil, isStarting: true, join: FeatureFlags.phoneSignup ? {} : nil) {}
             case .waitingForRing(_, let awaiting):
                 WaitingForRingView(isFinishing: awaiting) {
                     model.cancelSignIn()
@@ -100,7 +102,7 @@ struct RootView: View {
     private var stateKey: String {
         switch model.state {
         case .launching, .restoring: return "restoring"
-        case .signedOut, .starting: return "signedOut"
+        case .signedOut, .starting, .signingInWithRing: return "signedOut"
         case .waitingForRing: return "waiting"
         case .finishingPrevious: return "finishingPrevious"
         case .restoreFailed: return "restoreFailed"

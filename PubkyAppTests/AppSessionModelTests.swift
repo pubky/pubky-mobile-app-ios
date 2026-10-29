@@ -11,6 +11,7 @@ struct AppSessionModelTests {
         let clock: ManualDeadlineClock
         let opener: FakeURLOpener
         let http: FakeHTTPClient
+        let keys: FakeSharedPubkyKeys
         let service: PubkyAuthService
         let model: AppSessionModel
 
@@ -19,6 +20,7 @@ struct AppSessionModelTests {
             sdk: FakePubkySDKClient = FakePubkySDKClient(),
             store: InMemorySessionStore = InMemorySessionStore(),
             http: FakeHTTPClient = FakeHTTPClient(status: 200, body: FakeHTTPClient.userDetailsJSON()),
+            keys: FakeSharedPubkyKeys = FakeSharedPubkyKeys(),
             accountData: (any AccountScopedStore)? = nil,
             accountDefaults: UserDefaults? = nil,
             mediaScratch: MediaScratch? = nil,
@@ -28,11 +30,12 @@ struct AppSessionModelTests {
             self.sdk = sdk
             self.store = store
             self.http = http
+            self.keys = keys
             // The fixture pubky has published a profile, unless a test says otherwise: the check after sign-in finds it.
             sdk.setPublicFile(profileJSON, at: SocialWriteService.profileURI(SDKFixtures.pubky))
             clock = ManualDeadlineClock()
             opener = FakeURLOpener()
-            service = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
+            service = PubkyAuthService(sdk: sdk, store: store, sharedKeys: keys, clock: clock, policy: policy)
             model = AppSessionModel(
                 auth: service,
                 profile: ProfileService(configuration: .production, http: http),
@@ -437,6 +440,214 @@ struct AppSessionModelTests {
         await handling.value
         #expect(h.model.state == .signedOut(notice: .persistenceFailed))
         #expect(h.sdk.signOutCalls == [SDKFixtures.sessionSecret])
+    }
+
+    // MARK: Signing in with a key Ring shares
+
+    private static let ringSecret = String(repeating: "ab", count: 32)
+
+    /// Ring shares the fixture pubky with `ringSecret`, which derives it, and the pubky has a homeserver.
+    private func ringHarness(
+        policy: AuthPolicy = .production,
+        store: InMemorySessionStore = InMemorySessionStore(),
+        accountDefaults: UserDefaults? = nil,
+        checksProfile: Bool = FeatureFlags.onboarding,
+        profileJSON: String? = SDKFixtures.profileJSON
+    ) -> Harness {
+        let h = Harness(
+            policy: policy,
+            store: store,
+            keys: FakeSharedPubkyKeys(secrets: [SDKFixtures.pubky: Self.ringSecret]),
+            accountDefaults: accountDefaults,
+            checksProfile: checksProfile,
+            profileJSON: profileJSON
+        )
+        h.sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: SDKFixtures.pubky)
+        h.sdk.setPublicKey(SDKFixtures.pubky, forSecretKey: Self.ringSecret)
+        return h
+    }
+
+    /// Taps the fixture pubky and waits until its sign-in awaits the relay.
+    private func startRingSignIn(_ h: Harness) async -> Task<Void, Never> {
+        let signing = Task { await h.model.signIn(ringPubky: SDKFixtures.pubky) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        #expect(h.model.state == .signingInWithRing(pubky: SDKFixtures.pubky))
+        return signing
+    }
+
+    @Test func aRingKeySignInPersistsThenAuthenticatesWithoutOpeningRing() async {
+        let h = ringHarness()
+        await h.launchSignedOut()
+        let signing = await startRingSignIn(h)
+        #expect(!h.store.hasRecord, "nothing is stored before the session exists")
+
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await signing.value
+
+        if case .authenticated(let pubky, _) = h.model.state { #expect(pubky == SDKFixtures.pubky) } else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret), "persisted before publish")
+        #expect(h.opener.openedURLs.isEmpty, "Ring is never opened")
+        #expect(h.sdk.approveCalls.count == 1)
+        #expect(await h.waitForProfile() != nil)
+    }
+
+    @Test func aRingKeyWithoutAProfileGoesToTheOnboarding() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = ringHarness(accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        await h.launchSignedOut()
+        let signing = await startRingSignIn(h)
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await signing.value
+
+        #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
+        #expect(h.store.hasRecord)
+    }
+
+    @Test func anUnreadableRingKeyShowsItsNotice() async {
+        let h = ringHarness()
+        h.keys.secrets = [SDKFixtures.pubky: "not-a-key"]
+        await h.launchSignedOut()
+        await h.model.signIn(ringPubky: SDKFixtures.pubky)
+
+        #expect(h.model.state == .signedOut(notice: .ringKeyUnreadable))
+        #expect(h.sdk.approveCalls.isEmpty)
+        #expect(h.sdk.awaitCalls == 0)
+    }
+
+    @Test func aRingKeyWithoutAHomeserverShowsItsNotice() async {
+        let h = ringHarness()
+        h.sdk.setHomeserverResponse(SDKFixtures.errorResponse(HomeserverStorageResolver.noHomeserverMessage), for: SDKFixtures.pubky)
+        await h.launchSignedOut()
+        await h.model.signIn(ringPubky: SDKFixtures.pubky)
+
+        #expect(h.model.state == .signedOut(notice: .ringKeyNotSignedUp))
+        #expect(h.keys.secretReads.isEmpty)
+    }
+
+    @Test func aRefusedRingKeyApprovalIsSDKFailed() async {
+        let h = ringHarness()
+        h.sdk.setApproveResponse(SDKFixtures.errorResponse("Authorization failure: relay"))
+        await h.launchSignedOut()
+        await h.model.signIn(ringPubky: SDKFixtures.pubky)
+
+        #expect(h.model.state == .signedOut(notice: .sdkFailed))
+        #expect(h.sdk.awaitCalls == 0)
+        #expect(h.service.canStartAttempt)
+    }
+
+    @Test func aRingKeySessionThatCannotBeStoredIsRevoked() async {
+        let h = ringHarness()
+        await h.launchSignedOut()
+        h.store.failNextWrite(with: .unavailable(status: -1))
+        let signing = await startRingSignIn(h)
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await signing.value
+
+        #expect(h.model.state == .signedOut(notice: .persistenceFailed))
+        #expect(h.sdk.signOutCalls == [SDKFixtures.sessionSecret])
+        #expect(!h.store.hasRecord)
+    }
+
+    @Test func cancellingARingKeySignInDiscardsAndRevokesItsSession() async throws {
+        let h = ringHarness()
+        await h.launchSignedOut()
+        let signing = await startRingSignIn(h)
+
+        h.model.cancelRingSignIn()
+        #expect(h.model.state == .signedOut(notice: .cancelled))
+
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await signing.value
+        #expect(h.model.state == .signedOut(notice: .cancelled), "a late session never signs the user in")
+        #expect(!h.store.hasRecord)
+
+        var revoked = false
+        for _ in 0..<200 where !revoked {
+            revoked = h.sdk.signOutCalls == [SDKFixtures.sessionSecret]
+            if !revoked { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        #expect(revoked)
+    }
+
+    @Test func aRingKeySignInExpiresAtTheDeadline() async throws {
+        var policy = AuthPolicy.production
+        policy.attemptTimeout = .milliseconds(50)
+        let h = ringHarness(policy: policy)
+        await h.launchSignedOut()
+        let signing = await startRingSignIn(h)
+
+        h.clock.advance(by: .milliseconds(60))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(2))
+        while h.model.state != .signedOut(notice: .expired), ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(h.model.state == .signedOut(notice: .expired))
+        #expect(h.service.liveAttempt == nil)
+
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await signing.value
+        #expect(h.model.state == .signedOut(notice: .expired))
+        #expect(!h.store.hasRecord)
+    }
+
+    @Test func sceneActivationAndCallbacksDuringARingKeySignInStartNoSecondAwait() async throws {
+        let h = ringHarness()
+        await h.launchSignedOut()
+        let signing = await startRingSignIn(h)
+        let attempt = try #require(h.service.liveAttempt)
+        #expect(attempt.isLocalApproval)
+
+        await h.model.sceneDidBecomeActive()
+        await h.model.handle(url: h.callback(.success, attempt: attempt.id))
+        #expect(h.sdk.awaitCalls == 1)
+        #expect(h.model.state == .signingInWithRing(pubky: SDKFixtures.pubky))
+        h.model.cancelSignIn()
+        #expect(h.model.state == .signingInWithRing(pubky: SDKFixtures.pubky), "the Ring hand-off's cancel is not this one's")
+
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await signing.value
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+    }
+
+    @Test func aRingKeySignInAtTheCapIsFinishingPrevious() async {
+        var policy = AuthPolicy.production
+        policy.maxBlockedAwaits = 0
+        let h = ringHarness(policy: policy)
+        await h.launchSignedOut()
+        await h.model.signIn(ringPubky: SDKFixtures.pubky)
+
+        #expect(h.model.state == .finishingPrevious)
+        #expect(h.sdk.homeserverCalls.isEmpty)
+        #expect(h.keys.secretReads.isEmpty)
+    }
+
+    @Test func aRingKeySignInOnlyStartsSignedOut() async {
+        let h = ringHarness(store: storedSession())
+        await h.model.start()
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+
+        await h.model.signIn(ringPubky: SDKFixtures.pubky)
+        #expect(h.sdk.homeserverCalls.isEmpty)
+        #expect(h.keys.secretReads.isEmpty)
+    }
+
+    @Test func theRingSecretNeverShowsInTheModelState() async {
+        let h = ringHarness()
+        await h.launchSignedOut()
+        let signing = await startRingSignIn(h)
+        var states = [String(reflecting: h.model.state)]
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await signing.value
+        states.append(String(reflecting: h.model.state))
+
+        let refused = ringHarness()
+        refused.sdk.setPublicKey(SDKFixtures.productionHomeserver, forSecretKey: Self.ringSecret)
+        await refused.launchSignedOut()
+        await refused.model.signIn(ringPubky: SDKFixtures.pubky)
+        states.append(String(reflecting: refused.model.state))
+
+        for state in states { #expect(!state.contains(Self.ringSecret)) }
     }
 
     // MARK: Profile and sign-out

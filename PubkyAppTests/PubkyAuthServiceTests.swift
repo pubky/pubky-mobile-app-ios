@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PubkyApp
 
@@ -8,14 +9,21 @@ struct PubkyAuthServiceTests {
     struct Harness {
         let sdk: FakePubkySDKClient
         let store: InMemorySessionStore
+        let keys: FakeSharedPubkyKeys
         let clock: ManualDeadlineClock
         let service: PubkyAuthService
 
-        init(policy: AuthPolicy = .production, sdk: FakePubkySDKClient = FakePubkySDKClient(), store: InMemorySessionStore = InMemorySessionStore()) {
+        init(
+            policy: AuthPolicy = .production,
+            sdk: FakePubkySDKClient = FakePubkySDKClient(),
+            store: InMemorySessionStore = InMemorySessionStore(),
+            keys: FakeSharedPubkyKeys = FakeSharedPubkyKeys()
+        ) {
             self.sdk = sdk
             self.store = store
+            self.keys = keys
             clock = ManualDeadlineClock()
-            service = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
+            service = PubkyAuthService(sdk: sdk, store: store, sharedKeys: keys, clock: clock, policy: policy)
         }
     }
 
@@ -391,10 +399,374 @@ struct PubkyAuthServiceTests {
         #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .unknown)
     }
 
+    // MARK: Signing in with a key Ring shares
+
+    private static let ringSecret = String(repeating: "ab", count: 32)
+    /// A valid pubky that is not the fixture's, for records whose secret derives someone else.
+    private static let otherPubky = SDKFixtures.productionHomeserver
+
+    /// A harness where Ring shares `SDKFixtures.pubky` with `ringSecret`, which derives it, and the pubky has a homeserver.
+    private func ringHarness(policy: AuthPolicy = .production, sdk: FakePubkySDKClient = FakePubkySDKClient()) -> Harness {
+        let h = Harness(policy: policy, sdk: sdk, keys: FakeSharedPubkyKeys(secrets: [SDKFixtures.pubky: Self.ringSecret]))
+        h.sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: SDKFixtures.pubky)
+        h.sdk.setPublicKey(SDKFixtures.pubky, forSecretKey: Self.ringSecret)
+        return h
+    }
+
+    /// Runs the Ring-key sign-in until it awaits, then answers the await with `response`.
+    private func signInWithRingKey(_ h: Harness, answer response: [String] = SDKFixtures.sessionResponse()) async throws -> RingKeySignInOutcome {
+        let task = Task { try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        h.sdk.resolveNextAwait(with: response)
+        return try await task.value
+    }
+
+    private static let fixtureSession = Session(pubky: SDKFixtures.pubky, capabilities: ["/pub/pubky.app/:rw"], sessionSecret: SDKFixtures.sessionSecret)
+
+    @Test func ringKeySignInResolvesStartsReadsDerivesApprovesThenAwaits() async throws {
+        let log = CallLog()
+        let h = ringHarness()
+        let service = PubkyAuthService(
+            sdk: RecordingSDK(inner: h.sdk, log: log),
+            store: h.store,
+            sharedKeys: RecordingKeys(inner: h.keys, log: log),
+            clock: h.clock,
+            policy: .production
+        )
+        let task = Task { try await service.signIn(withRingKeyOf: SDKFixtures.pubky) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        h.sdk.resolveNextAwait(with: SDKFixtures.sessionResponse())
+
+        #expect(try await task.value == .session(Self.fixtureSession))
+        #expect(log.calls == ["getHomeserver", "start", "read", "derive", "approve", "await"])
+        #expect(h.sdk.startCalls == ["/pub/pubky.app/:rw"])
+        #expect(h.keys.secretReads == [SDKFixtures.pubky], "only the tapped pubky's record is read")
+        #expect(service.liveAttempt == nil)
+        #expect(service.canStartAttempt)
+        #expect(!h.store.hasRecord, "persisting is the caller's: persist before publish")
+    }
+
+    @Test func ringKeySignInApprovesTheBareSDKURL() async throws {
+        let h = ringHarness()
+        _ = try await signInWithRingKey(h)
+
+        let approve = try #require(h.sdk.approveCalls.first)
+        #expect(h.sdk.approveCalls.count == 1)
+        #expect(approve.url == SDKFixtures.authorizationURL, "the URL the SDK just returned, byte for byte")
+        #expect(!approve.url.contains("x-success"))
+        #expect(!approve.url.contains("x-source"))
+        #expect(approve.secretKey == Self.ringSecret)
+        #expect(h.sdk.publicKeyCalls == [Self.ringSecret])
+    }
+
+    @Test func aFailedApprovalIsNeverAwaited() async throws {
+        let h = ringHarness()
+        h.sdk.setApproveResponse(SDKFixtures.errorResponse("Authorization failure: relay"))
+        let outcome = try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky)
+
+        #expect(outcome == .failure(.sdk(message: "Authorization failure: relay")))
+        #expect(h.sdk.awaitCalls == 0, "the await has no timeout and nothing would answer it")
+        #expect(h.service.liveAttempt == nil)
+        #expect(h.service.canStartAttempt)
+        #expect(h.service.blockedAbandonedAwaits == 0)
+    }
+
+    enum UnusableRecord: CaseIterable {
+        case missing, uppercase, derivesAnotherPubky
+    }
+
+    @Test(arguments: UnusableRecord.allCases)
+    func anUnusableRecordIsKeyUnreadableAndApprovesNothing(_ record: UnusableRecord) async throws {
+        let h = ringHarness()
+        switch record {
+        case .missing:
+            h.keys.secrets = [:]
+        case .uppercase:
+            h.keys.secrets = [SDKFixtures.pubky: Self.ringSecret.uppercased()]
+        case .derivesAnotherPubky:
+            h.sdk.setPublicKey(Self.otherPubky, forSecretKey: Self.ringSecret)
+        }
+
+        #expect(try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) == .keyUnreadable)
+        #expect(h.sdk.approveCalls.isEmpty)
+        #expect(h.sdk.awaitCalls == 0)
+        #expect(h.service.liveAttempt == nil)
+        #expect(h.service.canStartAttempt)
+    }
+
+    @Test func aLockedOrUnavailableKeychainIsKeyUnreadable() async throws {
+        for outage in [FakeSharedPubkyKeys.Outage.locked, .unavailable(status: -34018)] {
+            let h = ringHarness()
+            h.keys.outage = outage
+            #expect(try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) == .keyUnreadable)
+            #expect(h.sdk.publicKeyCalls.isEmpty)
+            #expect(h.sdk.approveCalls.isEmpty)
+        }
+    }
+
+    @Test func aSecretTheSDKCannotDecodeIsKeyUnreadable() async throws {
+        let h = ringHarness()
+        let undecodable = String(repeating: "ef", count: 32)
+        h.keys.secrets = [SDKFixtures.pubky: undecodable]
+
+        #expect(try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) == .keyUnreadable)
+        #expect(h.sdk.publicKeyCalls == [undecodable])
+        #expect(h.sdk.approveCalls.isEmpty)
+    }
+
+    @Test func aDerivedKeyWithThePubkyPrefixIsNormalised() async throws {
+        let h = ringHarness()
+        h.sdk.setPublicKey("pubky" + SDKFixtures.pubky, forSecretKey: Self.ringSecret)
+
+        #expect(try await signInWithRingKey(h) == .session(Self.fixtureSession))
+        #expect(h.sdk.approveCalls.count == 1)
+    }
+
+    @Test func aPubkyWithoutAHomeserverIsNotSignedUpBeforeAnySecretIsRead() async throws {
+        let h = ringHarness()
+        h.sdk.setHomeserverResponse(SDKFixtures.errorResponse(HomeserverStorageResolver.noHomeserverMessage), for: SDKFixtures.pubky)
+
+        #expect(try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) == .notSignedUp)
+        #expect(h.keys.secretReads.isEmpty, "no secret is read for a pubky that cannot sign in")
+        #expect(h.sdk.startCalls.isEmpty)
+        #expect(h.sdk.approveCalls.isEmpty)
+        #expect(h.service.canStartAttempt)
+    }
+
+    @Test func aHomeserverLookupThatFailsOtherwiseCarriesOn() async throws {
+        let h = ringHarness()
+        h.sdk.setHomeserverResponse(SDKFixtures.errorResponse(HomeserverStorageResolver.homeserverLookupPrefix + "DHT timeout"), for: SDKFixtures.pubky)
+
+        #expect(try await signInWithRingKey(h) == .session(Self.fixtureSession))
+    }
+
+    @Test func aSessionForAnotherPubkyIsRevoked() async throws {
+        let h = ringHarness()
+        let outcome = try await signInWithRingKey(h, answer: SDKFixtures.sessionResponse(pubky: Self.otherPubky, sessionSecret: "foreign-secret"))
+
+        #expect(outcome == .failure(.malformedPayload("session pubky")))
+        #expect(h.sdk.signOutCalls == ["foreign-secret"])
+        #expect(!h.store.hasRecord)
+        #expect(h.service.canStartAttempt)
+    }
+
+    @Test(arguments: [
+        "pubkyauth://signin?caps=/:rw&relay=https://httprelay.pubky.app/inbox&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8",
+        "pubkyauth://signin?caps=/pub/pubky.app/:rw&caps=/:rw&relay=https://httprelay.pubky.app/inbox&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8",
+        "pubkyauth://signup?caps=/pub/pubky.app/:rw&relay=https://httprelay.pubky.app/inbox&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8",
+        "https://signin?caps=/pub/pubky.app/:rw&relay=https://httprelay.pubky.app/inbox&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8",
+    ])
+    func anUnexpectedSDKLinkIsNeverApproved(link: String) async throws {
+        let h = ringHarness(sdk: FakePubkySDKClient(startResponse: SDKFixtures.authorizationURLResponse(link)))
+
+        #expect(try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) == .failure(.malformedPayload("authorization URL")))
+        #expect(h.keys.secretReads.isEmpty)
+        #expect(h.sdk.approveCalls.isEmpty)
+        #expect(h.service.canStartAttempt)
+    }
+
+    @Test func anEncodedCapabilitiesParameterIsAccepted() async throws {
+        // The SDK builds its link with `url`'s form encoding.
+        let encoded = "pubkyauth://signin?caps=%2Fpub%2Fpubky.app%2F%3Arw&relay=https%3A%2F%2Fhttprelay.pubky.app%2Finbox&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8"
+        let h = ringHarness(sdk: FakePubkySDKClient(startResponse: SDKFixtures.authorizationURLResponse(encoded)))
+
+        #expect(try await signInWithRingKey(h) == .session(Self.fixtureSession))
+        #expect(h.sdk.approveCalls.first?.url == encoded)
+    }
+
+    @Test func aStartFailureIsAFailure() async throws {
+        let h = ringHarness(sdk: FakePubkySDKClient(startResponse: SDKFixtures.errorResponse("Failed to start auth flow: x")))
+        #expect(try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) == .failure(.sdk(message: "Failed to start auth flow: x")))
+        #expect(h.keys.secretReads.isEmpty)
+        #expect(h.service.canStartAttempt)
+    }
+
+    @Test func aRingKeySignInIsRefusedWhileAnAttemptIsLive() async throws {
+        let h = ringHarness()
+        _ = try await h.service.beginAttempt()
+        await #expect(throws: AuthServiceError.attemptInProgress) { try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) }
+        #expect(h.sdk.homeserverCalls.isEmpty)
+        #expect(h.keys.secretReads.isEmpty)
+    }
+
+    @Test func aSecondStartIsRefusedWhileARingKeySignInRuns() async throws {
+        let h = ringHarness()
+        let first = Task { try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+
+        await #expect(throws: AuthServiceError.attemptInProgress) { try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) }
+        await #expect(throws: AuthServiceError.attemptInProgress) { try await h.service.beginAttempt() }
+        #expect(h.sdk.startCalls.count == 1)
+        #expect(h.keys.secretReads.count == 1)
+
+        h.sdk.resolveNextAwait(with: SDKFixtures.sessionResponse())
+        _ = try await first.value
+    }
+
+    @Test func aRingKeySignInIsRefusedAtTheBlockedWorkerCap() async throws {
+        var policy = AuthPolicy.production
+        policy.maxBlockedAwaits = 0
+        let h = ringHarness(policy: policy)
+        await #expect(throws: AuthServiceError.tooManyBlockedAwaits) { try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) }
+        #expect(h.sdk.homeserverCalls.isEmpty)
+        #expect(h.keys.secretReads.isEmpty)
+    }
+
+    @Test func cancelWhileAwaitingDiscardsAndRevokesTheLateSession() async throws {
+        let h = ringHarness()
+        let task = Task { try await h.service.signIn(withRingKeyOf: SDKFixtures.pubky) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+
+        h.service.invalidateLiveAttempt()
+        h.sdk.resolveNextAwait(with: SDKFixtures.sessionResponse(sessionSecret: "late-secret"))
+        #expect(try await task.value == .discarded)
+        #expect(!h.store.hasRecord)
+
+        var revoked = false
+        for _ in 0..<200 where !revoked {
+            revoked = h.sdk.signOutCalls == ["late-secret"]
+            if !revoked { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        #expect(revoked)
+    }
+
+    @Test func cancelBeforeTheAttemptExistsReadsNoSecret() async throws {
+        let h = ringHarness()
+        let gated = RecordingSDK(inner: h.sdk, holdsHomeserver: true)
+        let service = PubkyAuthService(sdk: gated, store: h.store, sharedKeys: h.keys, clock: h.clock, policy: .production)
+        let task = Task { try await service.signIn(withRingKeyOf: SDKFixtures.pubky) }
+        await gated.waitUntilAsked()
+        #expect(!service.canStartAttempt, "a Ring-key sign-in resolving its homeserver is the live attempt")
+
+        service.invalidateLiveAttempt()
+        gated.answer()
+        #expect(try await task.value == .discarded)
+        #expect(h.sdk.startCalls.isEmpty)
+        #expect(h.keys.secretReads.isEmpty)
+        #expect(service.canStartAttempt)
+    }
+
+    @Test func theSecretNeverShowsInAnOutcome() async throws {
+        var outcomes: [RingKeySignInOutcome] = []
+        outcomes.append(try await signInWithRingKey(ringHarness()))
+
+        let mismatched = ringHarness()
+        mismatched.sdk.setPublicKey(Self.otherPubky, forSecretKey: Self.ringSecret)
+        outcomes.append(try await mismatched.service.signIn(withRingKeyOf: SDKFixtures.pubky))
+
+        let refused = ringHarness()
+        refused.sdk.setApproveResponse(SDKFixtures.errorResponse("Authorization failure: x"))
+        outcomes.append(try await refused.service.signIn(withRingKeyOf: SDKFixtures.pubky))
+
+        for outcome in outcomes {
+            #expect(!String(describing: outcome).contains(Self.ringSecret))
+            #expect(!String(reflecting: outcome).contains(Self.ringSecret))
+        }
+    }
+
     @Test func profilePresenceIsUnknownForAMalformedResponse() async {
-        let service = PubkyAuthService(sdk: MalformedReadSDK(), store: InMemorySessionStore(), clock: ManualDeadlineClock(), policy: .production)
+        let service = PubkyAuthService(sdk: MalformedReadSDK(), store: InMemorySessionStore(), sharedKeys: FakeSharedPubkyKeys(), clock: ManualDeadlineClock(), policy: .production)
         #expect(await service.profilePresence(pubky: SDKFixtures.pubky) == .unknown)
     }
+}
+
+/// Every SDK and keychain call of a Ring-key sign-in, in order, across both fakes.
+private final class CallLog: Sendable {
+    private let state = OSAllocatedUnfairLock<[String]>(initialState: [])
+    func append(_ call: String) { state.withLock { $0.append(call) } }
+    var calls: [String] { state.withLock { $0 } }
+}
+
+private struct RecordingKeys: SharedPubkyKeys {
+    let inner: FakeSharedPubkyKeys
+    let log: CallLog
+
+    func listRingPubkys() -> SharedPubkyListing { inner.listRingPubkys() }
+    func secretKey(for pubky: String) -> SharedSecretKeyRead {
+        log.append("read")
+        return inner.secretKey(for: pubky)
+    }
+}
+
+/// `FakePubkySDKClient` that logs the calls a Ring-key sign-in makes and, with `holdsHomeserver`, holds `getHomeserver`
+/// until `answer()`, so a test can act before the attempt exists.
+private final class RecordingSDK: PubkySDKClient {
+    private struct Gate {
+        var isAsked = false
+        var askedWaiter: CheckedContinuation<Void, Never>?
+        var held: CheckedContinuation<Void, Never>?
+    }
+
+    let inner: FakePubkySDKClient
+    let log: CallLog
+    private let holdsHomeserver: Bool
+    private let gate = OSAllocatedUnfairLock(initialState: Gate())
+
+    init(inner: FakePubkySDKClient, log: CallLog = CallLog(), holdsHomeserver: Bool = false) {
+        self.inner = inner
+        self.log = log
+        self.holdsHomeserver = holdsHomeserver
+    }
+
+    func getHomeserver(pubky: String) async -> [String] {
+        log.append("getHomeserver")
+        if holdsHomeserver {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                let waiter = gate.withLock { gate -> CheckedContinuation<Void, Never>? in
+                    gate.isAsked = true
+                    gate.held = continuation
+                    defer { gate.askedWaiter = nil }
+                    return gate.askedWaiter
+                }
+                waiter?.resume()
+            }
+        }
+        return await inner.getHomeserver(pubky: pubky)
+    }
+
+    /// Suspends until `getHomeserver` is held.
+    func waitUntilAsked() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let asked = gate.withLock { gate -> Bool in
+                if !gate.isAsked { gate.askedWaiter = continuation }
+                return gate.isAsked
+            }
+            if asked { continuation.resume() }
+        }
+    }
+
+    /// Lets the held `getHomeserver` answer.
+    func answer() {
+        let held = gate.withLock { gate -> CheckedContinuation<Void, Never>? in
+            defer { gate.held = nil }
+            return gate.held
+        }
+        held?.resume()
+    }
+
+    func startCookieAuthFlow(capabilities: String) async -> [String] {
+        log.append("start")
+        return await inner.startCookieAuthFlow(capabilities: capabilities)
+    }
+    func awaitCookieAuthApproval() async -> [String] {
+        log.append("await")
+        return await inner.awaitCookieAuthApproval()
+    }
+    func approveAuthorization(url: String, secretKey: String) async -> [String] {
+        log.append("approve")
+        return await inner.approveAuthorization(url: url, secretKey: secretKey)
+    }
+    func publicKey(secretKey: String) async -> [String] {
+        log.append("derive")
+        return await inner.publicKey(secretKey: secretKey)
+    }
+    func revalidateSession(sessionSecret: String) async -> [String] { await inner.revalidateSession(sessionSecret: sessionSecret) }
+    func signOut(sessionSecret: String) async -> [String] { await inner.signOut(sessionSecret: sessionSecret) }
+    func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] { await inner.putWithSession(url: url, content: content, sessionSecret: sessionSecret) }
+    func deleteWithSession(url: String, sessionSecret: String) async -> [String] { await inner.deleteWithSession(url: url, sessionSecret: sessionSecret) }
+    func listPublic(url: String) async -> [String] { await inner.listPublic(url: url) }
+    func getPublic(url: String) async -> [String] { await inner.getPublic(url: url) }
+    func resolveHttps(publicKey: String) async -> [String] { await inner.resolveHttps(publicKey: publicKey) }
 }
 
 /// A fake SDK whose public reads answer with something that is not `[flag, payload]`.
