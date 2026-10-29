@@ -45,10 +45,21 @@ struct PrivacyManifestTests {
             "NSPrivacyCollectedDataTypeBrowsingHistory",
             "NSPrivacyCollectedDataTypeCustomerSupport",
             "NSPrivacyCollectedDataTypePhoneNumber",
+            "NSPrivacyCollectedDataTypeCrashData",
+            "NSPrivacyCollectedDataTypeOtherDiagnosticData",
         ])
         for entry in collected {
             #expect(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool == false)
             #expect(entry["NSPrivacyCollectedDataTypePurposes"] as? [String] == ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+        }
+    }
+
+    @Test func crashReportsAreNotLinkedToTheUser() throws {
+        // Sentry gets no user ID, only its own random install ID (CrashReporting.swift).
+        let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        for type in ["NSPrivacyCollectedDataTypeCrashData", "NSPrivacyCollectedDataTypeOtherDiagnosticData"] {
+            let entry = try #require(collected.first { $0["NSPrivacyCollectedDataType"] as? String == type })
+            #expect(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool == false)
         }
     }
 
