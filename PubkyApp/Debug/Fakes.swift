@@ -987,6 +987,8 @@ enum NexusFixtures {
 @MainActor
 final class FakeURLOpener: URLOpener {
     var result = true
+    /// What `canOpen(_:)` answers, for every URL.
+    var canOpenResult = true
     private(set) var openedURLs: [URL] = []
     /// Invoked after each open with the opened URL; fixtures use it to drive x-callbacks.
     var onOpen: ((URL) -> Void)?
@@ -1001,6 +1003,10 @@ final class FakeURLOpener: URLOpener {
         return result
     }
 
+    func canOpen(_ url: URL) -> Bool {
+        canOpenResult
+    }
+
     /// Extracts the `x-success` (or other) callback Ring would open for this authorization URL.
     static func callbackURL(in authorizationURL: URL, key: String) -> URL? {
         guard let components = URLComponents(url: authorizationURL, resolvingAgainstBaseURL: false),
@@ -1008,6 +1014,67 @@ final class FakeURLOpener: URLOpener {
         else { return nil }
         return URL(string: value)
     }
+}
+
+/// `SharedPubkyKeys` over an in-memory pubky → secret map, validated like the live keychain records, and recording
+/// every secret read.
+final class FakeSharedPubkyKeys: SharedPubkyKeys {
+    /// A keychain failure that both calls answer with, ahead of the records.
+    enum Outage: Sendable {
+        case locked
+        case unavailable(status: Int32)
+    }
+
+    private struct State {
+        var secrets: [String: String]
+        var outage: Outage?
+        var secretReads: [String] = []
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
+
+    /// `secrets` maps a bare pubky to its record's data; a value that is not 64 lowercase hex reads as `.malformed`.
+    init(secrets: [String: String] = [:]) {
+        state = OSAllocatedUnfairLock(initialState: State(secrets: secrets))
+    }
+
+    func listRingPubkys() -> SharedPubkyListing {
+        state.withLock { state in
+            switch state.outage {
+            case .locked: .locked
+            case .unavailable(let status): .unavailable(status: status)
+            case nil: .pubkys(state.secrets.keys.sorted())
+            }
+        }
+    }
+
+    func secretKey(for pubky: String) -> SharedSecretKeyRead {
+        state.withLock { state in
+            state.secretReads.append(pubky)
+            switch state.outage {
+            case .locked: return .locked
+            case .unavailable(let status): return .unavailable(status: status)
+            case nil:
+                guard let record = state.secrets[pubky] else { return .missing }
+                return SharedSecretKey(validating: record).map { .found($0) } ?? .malformed
+            }
+        }
+    }
+
+    // MARK: Test controls
+
+    var secrets: [String: String] {
+        get { state.withLock { $0.secrets } }
+        set { state.withLock { $0.secrets = newValue } }
+    }
+
+    var outage: Outage? {
+        get { state.withLock { $0.outage } }
+        set { state.withLock { $0.outage = newValue } }
+    }
+
+    /// Every pubky whose secret was asked for, in call order.
+    var secretReads: [String] { state.withLock { $0.secretReads } }
 }
 
 /// Scriptable `BlobTransport`: answers from queues (then defaults), records every call, and can hold PUTs so a test

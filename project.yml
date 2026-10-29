@@ -83,6 +83,15 @@ targets:
         LSApplicationQueriesSchemes:
           - pubkyauth
           - pubkyring
+    # The first group is the default for new items, so the session record (KeychainSessionStore sets no group) stays
+    # in the app's own group. The second is the group Pubky Ring shares its pubkys through (SharedPubkyKeychain);
+    # only a build signed by Ring's team, KYH47R284B, can read it.
+    entitlements:
+      path: PubkyApp/PubkyApp.entitlements
+      properties:
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)app.pubky.mobile
+          - $(AppIdentifierPrefix)pubky.shared
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.pubky.mobile

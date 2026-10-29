@@ -42,6 +42,28 @@ struct KeychainSessionStoreTests {
         #expect(try store.read() == .unsupported(schema: 7, strategy: "grant"))
     }
 
+    /// The store sets no access group, so its record lands in the entitlements' first group. That must be the app's own
+    /// group, never `pubky.shared`, which Pubky Ring and Bitkit can read.
+    @Test func sessionRecordStaysOutOfTheSharedGroup() throws {
+        let store = makeStore()
+        defer { try? store.delete() }
+        try store.write(StoredSession(pubky: "p", sessionSecret: "s"))
+
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: store.service,
+            kSecAttrAccount as String: store.account,
+            kSecReturnAttributes as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: CFTypeRef?
+        #expect(SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess)
+        let attributes = try #require(result as? [String: Any])
+        let group = try #require(attributes[kSecAttrAccessGroup as String] as? String)
+        #expect(!group.hasSuffix("pubky.shared"), "the session record is in \(group)")
+        #expect(group.hasSuffix("app.pubky.mobile"), "the session record is in \(group)")
+    }
+
     @Test func statusMapping() {
         #expect(KeychainSessionStore.map(errSecInteractionNotAllowed) == .interactionNotAllowed)
         #expect(KeychainSessionStore.map(errSecAuthFailed) == .unavailable(status: errSecAuthFailed))
