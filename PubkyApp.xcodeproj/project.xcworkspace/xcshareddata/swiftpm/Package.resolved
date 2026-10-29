@@ -1,5 +1,5 @@
 {
-  "originHash" : "9eb9e98fcb8b5514f5ecddf5d07fa910a15cf3cc90585dc49719662c2e0ab2bd",
+  "originHash" : "92ea0cb68e1e49398d32ae33f9a51b7da58a37124ac4e5d6d8a39c2eb881c2d5",
   "pins" : [
     {
       "identity" : "phonenumberkit",
@@ -8,6 +8,15 @@
       "state" : {
         "revision" : "df3bcccd1d88ba96fb89cccf51b84b7b6f7f53fe",
         "version" : "5.0.12"
+      }
+    },
+    {
+      "identity" : "pubky-pulse-swift",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/Jasonvdb/pubky-pulse-swift",
+      "state" : {
+        "revision" : "f6bd4ad3ab84f3f20397465442824f0aec6e063f",
+        "version" : "0.1.0"
       }
     },
     {
