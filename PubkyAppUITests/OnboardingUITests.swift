@@ -1,17 +1,19 @@
 import XCTest
 
-/// The onboarding of a new account. `authenticated -uiNewAccount` signs in through the fake Ring as a
-/// pubky that has no `profile.json` and that Nexus does not know, which starts the profile, tags and follow steps.
-/// `-uiFailProfileWrites 1` fails the first `profile.json` write.
+/// The onboarding of a new account. `authenticated -uiNewAccount -uiRingKeys default` signs in with the pubky the fake
+/// Ring shares through the keychain, one that has no `profile.json` and that Nexus does not know, which starts the
+/// profile, tags and follow steps. `-uiFailProfileWrites 1` fails the first `profile.json` write.
 @MainActor
 final class OnboardingUITests: XCTestCase {
     /// The Fixture Author the fake Nexus suggests (`NexusFixtures.author`).
     private let author = "ihgjy51fdnaingcp8rum1omfzd6p8bhm7usune41grd97dho5cwy"
+    /// The fixture viewer (`SDKFixtures.pubky`).
+    private let viewer = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
 
     private func launch(fixture: String = "authenticated", newAccount: Bool = true, _ extra: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication()
-        app.launchArguments = ["-uiFixture", fixture] + (newAccount ? ["-uiNewAccount"] : []) + extra
+        app.launchArguments = ["-uiFixture", fixture, "-uiRingKeys", "default"] + (newAccount ? ["-uiNewAccount"] : []) + extra
         app.launch()
         return app
     }
@@ -37,9 +39,9 @@ final class OnboardingUITests: XCTestCase {
         waitForExpectations(timeout: timeout)
     }
 
-    /// Signs in through the fake Ring: the profile step, with the form seeded.
+    /// Signs in with the viewer's pubky from the sign-in screen's list: the profile step, with the form seeded.
     private func signIn(_ app: XCUIApplication) {
-        let signIn = app.buttons["signIn.button"]
+        let signIn = app.buttons["signIn.ring.\(viewer)"]
         XCTAssertTrue(signIn.waitForExistence(timeout: 10))
         signIn.tap()
         XCTAssertTrue(element(app, "screen.editProfile").waitForExistence(timeout: 20), "a pubky without a profile starts the onboarding")

@@ -275,7 +275,7 @@ final class FairAccessUITests: XCTestCase {
     }
 
     func testRingMissingKeepsInstallItsCodeAndOnlyItsOwnNotice() {
-        let app = launch(fixture: "error")
+        let app = launch(fixture: "error", ["-uiRingDeepLink"])
 
         // An earlier sign-in's notice is the sign-in screen's: it does not follow "New here?" into Fair Access.
         let signIn = app.buttons["signIn.button"]

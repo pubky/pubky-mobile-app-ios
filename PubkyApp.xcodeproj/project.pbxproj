@@ -174,6 +174,7 @@
 		6E85CA468A06AF56C6BADEBF /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 21E838C7CD9865FCA86B729C /* SettingsView.swift */; };
 		7148F7D32B4A7C26F8C01A39 /* ComposerParentMedia.swift in Sources */ = {isa = PBXBuildFile; fileRef = 927C603F75B1A435E3965A16 /* ComposerParentMedia.swift */; };
 		727280225476FB266B1B8436 /* DeletePostFilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 12D8B1CF8FBF77F1C3BB87D5 /* DeletePostFilesTests.swift */; };
+		72D44B5A060CCFEB9C8F43C3 /* RingKeychainSignInUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D0D44FCFCB0B0FD1A75CFCD2 /* RingKeychainSignInUITests.swift */; };
 		73CE6A8AC41CC3CAB26720C5 /* PublishNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7B84643A181793AD74BFBE7D /* PublishNotice.swift */; };
 		748748EE87FEF75DD4E8521B /* CustomFeedWritesUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 51CD89F3FF39F85E73AB1DD4 /* CustomFeedWritesUITests.swift */; };
 		7520BB2DB6331F0538797B7D /* PubkyAuthService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B92EFEC2AD48D413639AA62 /* PubkyAuthService.swift */; };
@@ -703,6 +704,7 @@
 		CF5D8B7900F2583B02BA8BFA /* LocalCollectionsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalCollectionsModel.swift; sourceTree = "<group>"; };
 		D09149817DF59604A8EB7C1D /* LocalPostsModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalPostsModel.swift; sourceTree = "<group>"; };
 		D0B2653C99F4911330159E63 /* FeedWriteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeedWriteService.swift; sourceTree = "<group>"; };
+		D0D44FCFCB0B0FD1A75CFCD2 /* RingKeychainSignInUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RingKeychainSignInUITests.swift; sourceTree = "<group>"; };
 		D11851475CBC1C88CBDBB59C /* AvatarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AvatarView.swift; sourceTree = "<group>"; };
 		D1700DDEB17B1D81A370A94C /* SocialWriteService+Collections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SocialWriteService+Collections.swift"; sourceTree = "<group>"; };
 		D299255F7E50149B685013B1 /* AccountDeletionServiceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountDeletionServiceTests.swift; sourceTree = "<group>"; };
@@ -971,6 +973,7 @@
 				429994632573F7D2EC02D840 /* ProfileStatusUITests.swift */,
 				44ECA4C9FCCD851772C08A5E /* ReplyParentUITests.swift */,
 				6D64D1A16AE9CB2AEF433054 /* ReportPostUITests.swift */,
+				D0D44FCFCB0B0FD1A75CFCD2 /* RingKeychainSignInUITests.swift */,
 				F13DEBD56B56455118B0C094 /* SettingsLegalUITests.swift */,
 				100BA7D07F2EB54D4008A72F /* SignInJourneyUITests.swift */,
 			);
@@ -1856,6 +1859,7 @@
 				E5CBCADBC457BC3838EA8D58 /* ProfileStatusUITests.swift in Sources */,
 				7FF6334266818BA3FFED4465 /* ReplyParentUITests.swift in Sources */,
 				5DACCF27BEF40A5E84649C57 /* ReportPostUITests.swift in Sources */,
+				72D44B5A060CCFEB9C8F43C3 /* RingKeychainSignInUITests.swift in Sources */,
 				0770E6FD9C5A38CA56F536B1 /* SettingsLegalUITests.swift in Sources */,
 				20B555DD8CF1FDE8F716BC55 /* SignInJourneyUITests.swift in Sources */,
 			);

@@ -266,10 +266,12 @@ final class ComposeJourneyUITests: XCTestCase {
         XCTAssertTrue(firstCard(app).staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "Try me twice")).firstMatch.waitForExistence(timeout: 10))
     }
 
-    func testPublishingAfterTheFakeRingSignInUsesTheSessionItPersisted() {
-        let app = launch(fixture: "authenticated")
-        XCTAssertTrue(app.buttons["signIn.button"].waitForExistence(timeout: 10))
-        app.buttons["signIn.button"].tap()
+    func testPublishingAfterTheRingKeySignInUsesTheSessionItPersisted() {
+        let app = launch(fixture: "authenticated", ["-uiRingKeys", "default"])
+        // The fixture viewer (`SDKFixtures.pubky`), as Pubky Ring shares it.
+        let viewer = app.buttons["signIn.ring.8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"]
+        XCTAssertTrue(viewer.waitForExistence(timeout: 10))
+        viewer.tap()
         openNewPost(app).typeText("Signed in a moment ago")
         post(app)
         assertComposerClosed(app)

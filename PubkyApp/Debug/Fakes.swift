@@ -453,6 +453,9 @@ final class FakePubkySDKClient: PubkySDKClient {
 /// Canned SDK responses in the exact `[flag, payload]` shape the FFI produces.
 enum SDKFixtures {
     static let pubky = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
+    /// A pubky that neither the fake Nexus nor the fake homeserver knows, and that has no homeserver: a key Pubky Ring
+    /// holds that was never signed up (`-uiRingKeys`).
+    static let unknownPubky = "hqs71m75ftoj5qeozgxfwtch3cc8gmugp914ee5h635y9n157ieh"
     /// Not `<pubky>:<cookie>`, so `SessionCookie` refuses it: fine for everything but uploads (and for the tests that
     /// check a malformed secret is refused).
     static let sessionSecret = "fixture-session-secret"
@@ -872,7 +875,8 @@ enum NexusFixtures {
                 return .http(status: 204, body: Data())
             }
             if path.hasSuffix("/details") {
-                return newAccount ? .http(status: 404, body: Data()) : .http(status: 200, body: profileDetails)
+                let unknown = newAccount || path.hasSuffix("/v0/user/\(SDKFixtures.unknownPubky)/details")
+                return unknown ? .http(status: 404, body: Data()) : .http(status: 200, body: profileDetails)
             }
             if path.hasSuffix("/v0/bootstrap/\(SDKFixtures.pubky)") {
                 return .http(status: 404, body: Data())

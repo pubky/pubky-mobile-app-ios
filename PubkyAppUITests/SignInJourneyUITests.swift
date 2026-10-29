@@ -1,12 +1,13 @@
 import XCTest
 
 /// Journeys driven by the `-uiFixture <name>` launch argument (debug builds only). Main actor, like every
-/// `XCUIApplication` and `XCUIElement` API it calls; the other UI test classes are too.
+/// `XCUIApplication` and `XCUIElement` API it calls; the other UI test classes are too. The sign-in that hands Ring a link
+/// is hidden behind `FeatureFlags.ringDeepLinkSignIn`: its journeys show its button with `-uiRingDeepLink`.
 @MainActor
 final class SignInJourneyUITests: XCTestCase {
-    private func launch(_ fixture: String) -> XCUIApplication {
+    private func launch(_ fixture: String, _ extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-uiFixture", fixture]
+        app.launchArguments = ["-uiFixture", fixture] + extra
         app.launch()
         return app
     }
@@ -21,13 +22,14 @@ final class SignInJourneyUITests: XCTestCase {
 
     func testSignedOutShowsSignInScreen() {
         let app = launch("signedOut")
-        XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
-        XCTAssertTrue(element(app, "screen.signIn").exists)
+        XCTAssertTrue(element(app, "screen.signIn").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "signIn.ringEmpty").waitForExistence(timeout: 10), "Ring shares no pubky")
+        XCTAssertFalse(element(app, "signIn.button").exists, "the deep-link sign-in is hidden")
         XCTAssertFalse(element(app, "signIn.notice").exists)
     }
 
     func testWaitingForRingAndCancel() {
-        let app = launch("waiting")
+        let app = launch("waiting", ["-uiRingDeepLink"])
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
         element(app, "signIn.button").tap()
         XCTAssertTrue(element(app, "screen.waiting").waitForExistence(timeout: 10))
@@ -37,7 +39,7 @@ final class SignInJourneyUITests: XCTestCase {
     }
 
     func testFinishingPreviousLockout() {
-        let app = launch("finishingPrevious")
+        let app = launch("finishingPrevious", ["-uiRingDeepLink"])
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
         element(app, "signIn.button").tap()
         XCTAssertTrue(element(app, "screen.finishingPrevious").waitForExistence(timeout: 10))
@@ -45,7 +47,7 @@ final class SignInJourneyUITests: XCTestCase {
     }
 
     func testRingUnavailableShowsStoreLink() {
-        let app = launch("error")
+        let app = launch("error", ["-uiRingDeepLink"])
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
         element(app, "signIn.button").tap()
         XCTAssertTrue(element(app, "signIn.notice").waitForExistence(timeout: 10))
@@ -57,11 +59,11 @@ final class SignInJourneyUITests: XCTestCase {
         let app = launch("restoring")
         XCTAssertTrue(element(app, "screen.restoring").waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Restoring your session…"].exists)
-        XCTAssertFalse(element(app, "signIn.button").exists)
+        XCTAssertFalse(element(app, "screen.signIn").exists)
     }
 
     func testAuthenticatedJourneyThroughFakeRingLandsOnHome() {
-        let app = launch("authenticated")
+        let app = launch("authenticated", ["-uiRingDeepLink"])
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
         element(app, "signIn.button").tap()
         XCTAssertTrue(element(app, "screen.home").waitForExistence(timeout: 15))
@@ -91,7 +93,7 @@ final class SignInJourneyUITests: XCTestCase {
         element(app, "profile.tab.overview").tap()
         XCTAssertTrue(element(app, "profile.signOut").waitForExistence(timeout: 10))
         element(app, "profile.signOut").tap()
-        XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "screen.signIn").waitForExistence(timeout: 10))
     }
 
     func testFilterDrawerChangesReach() {
@@ -186,7 +188,7 @@ final class SignInJourneyUITests: XCTestCase {
         element(app, "settings.tab.account").tap()
         XCTAssertTrue(element(app, "profile.signOut").waitForExistence(timeout: 5))
         element(app, "profile.signOut").tap()
-        XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "screen.signIn").waitForExistence(timeout: 10))
     }
 
     func testHotSearchNotificationsAndCustomFeeds() {

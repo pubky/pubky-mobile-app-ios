@@ -34,6 +34,12 @@ enum DebugFixture: String, CaseIterable {
     /// `-uiRingWithoutPubky` with `authenticated`: the fake Ring holds no pubky, so it approves only a sign-up link and drops
     /// any other with no callback, as Ring drops a sign-in link then ("No Pubkys exist").
     static let ringWithoutPubkyArgument = "-uiRingWithoutPubky"
+    /// `-uiRingKeys <default|mismatch>`: the pubkys the fake Pubky Ring shares through the keychain (`RingKeys`). Without
+    /// it Ring shares none, and the sign-in screen shows its empty card.
+    static let ringKeysArgument = "-uiRingKeys"
+    /// `-uiRingDeepLink`: the sign-in screen shows the deep-link button that `FeatureFlags.ringDeepLinkSignIn` hides, for
+    /// the journeys of the sign-in that hands Ring a link.
+    static let ringDeepLinkArgument = "-uiRingDeepLink"
 
     /// Adds the deleting journeys' posts to the fake Nexus feed: two of the viewer's own, a tombstone and a repost of it (see
     /// `NexusFixtures.deletionPosts`).
@@ -90,11 +96,13 @@ enum DebugFixture: String, CaseIterable {
     case waiting
     /// Blocked-worker cap already reached: tapping sign-in shows the lockout screen.
     case finishingPrevious
-    /// Ring cannot be opened: sign-in notice with the App Store link.
+    /// Ring is not installed: it cannot be opened (sign-in notice with the App Store link), and the empty card offers to
+    /// get it.
     case error
     /// A stored session whose revalidation never completes: restoring screen.
     case restoring
-    /// Fake Ring approves immediately: full sign-in through to the profile.
+    /// Fake Ring approves immediately: full sign-in through to the profile. With `-uiRingKeys`, the relay answers a tap on
+    /// a pubky with the session of the key it approved.
     case authenticated
     /// A stored session that revalidates: profile without any approval.
     case restored
@@ -173,6 +181,7 @@ enum DebugFixture: String, CaseIterable {
         let arguments = ProcessInfo.processInfo.arguments
         let replyParent = arguments.firstIndex(of: Self.replyParentArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let liveViewer = arguments.firstIndex(of: Self.liveViewerArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        let ringKeys = arguments.firstIndex(of: Self.ringKeysArgument).flatMap { arguments.indices.contains($0 + 1) ? RingKeys(rawValue: arguments[$0 + 1]) : nil }
         let newAccount = arguments.contains(Self.newAccountArgument)
         let moderation = arguments.contains(ModerationFixtures.argument)
         let nexusResponder = NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), editFixtures: arguments.contains(Self.editFixturesArgument), collectionFixtures: arguments.contains(Self.collectionFixturesArgument), newAccount: newAccount)
@@ -195,6 +204,7 @@ enum DebugFixture: String, CaseIterable {
             sdk = FakePubkySDKClient(awaitBehavior: .hang)
             store = InMemorySessionStore()
             opener.result = false
+            opener.canOpenResult = false
         case .restoring:
             sdk = FakePubkySDKClient(revalidateBehavior: .hang)
             store = InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
@@ -214,8 +224,12 @@ enum DebugFixture: String, CaseIterable {
         }
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
 
-        // Ring shares no pubky: the sign-in screen shows its empty card.
+        // Without `-uiRingKeys` Ring shares no pubky: the sign-in screen shows its empty card.
         let sharedKeys = FakeSharedPubkyKeys()
+        if let ringKeys {
+            ringKeys.install(in: sharedKeys, sdk: sdk)
+            if case .authenticated = self { sdk.setAwaitBehavior(.sessionForApprovedKey) }
+        }
         let auth = PubkyAuthService(sdk: sdk, store: store, sharedKeys: sharedKeys, clock: clock, policy: policy)
         let profile = ProfileService(configuration: .production, http: http)
         let model = AppSessionModel(
@@ -325,8 +339,33 @@ enum DebugFixture: String, CaseIterable {
             homegate: HomegateService(http: FakeHTTPClient(HomegateFixtures.responder(info: smsInfo, failSend: failSmsSend)), baseURL: AppConfiguration.production.homegateURL),
             imageLoader: moderation ? ModerationFixtures.imageLoader() : .shared,
             drafts: drafts,
-            pendingInvites: pendingInvites
+            pendingInvites: pendingInvites,
+            showsRingDeepLinkSignIn: FeatureFlags.ringDeepLinkSignIn || arguments.contains(Self.ringDeepLinkArgument)
         )
+    }
+
+    /// The records the fake Pubky Ring shares with `-uiRingKeys`. Their secrets are 64 hex characters that are nobody's
+    /// key: the fake SDK derives the scripted pubky from each.
+    enum RingKeys: String {
+        /// The fixture viewer, whom Nexus knows as "Satoshi", and `SDKFixtures.unknownPubky`, whose row shows the bare key
+        /// and which has no homeserver to sign in to.
+        case `default`
+        /// The fixture viewer's record holds the unknown pubky's key: the sign-in refuses it.
+        case mismatch
+
+        private static let viewerSecret = String(repeating: "0f", count: 32)
+        private static let unknownSecret = String(repeating: "e1", count: 32)
+
+        func install(in sharedKeys: FakeSharedPubkyKeys, sdk: FakePubkySDKClient) {
+            sdk.setPublicKey(SDKFixtures.pubky, forSecretKey: Self.viewerSecret)
+            sdk.setPublicKey(SDKFixtures.unknownPubky, forSecretKey: Self.unknownSecret)
+            switch self {
+            case .default:
+                sharedKeys.secrets = [SDKFixtures.pubky: Self.viewerSecret, SDKFixtures.unknownPubky: Self.unknownSecret]
+            case .mismatch:
+                sharedKeys.secrets = [SDKFixtures.pubky: Self.unknownSecret]
+            }
+        }
     }
 
     /// `-uiAttachSampleFiles` with a fixture: every composer opens with a video as if from Photos, a WAV and a PDF as if
