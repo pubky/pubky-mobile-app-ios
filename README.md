@@ -122,11 +122,12 @@ cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set DEVELOPMENT_
 open PubkyApp.xcodeproj
 ```
 
-Crash reporting is on in Release builds (the Sentry DSN is committed in `Config/Shared.xcconfig`) and off in Debug
-builds unless `Config/Local.xcconfig` sets `SENTRY_DSN`. Unit test runs and the debug fixtures UI tests launch never
-report. On the Mac that archives for TestFlight, set up the dSYM upload once so crash reports are readable:
+Crash reporting and Pubky Pulse analytics are on in Release builds only: the Sentry DSN and the Pulse client key are
+public, write-only credentials committed in `Config/Shared.xcconfig`. Debug builds report to neither unless
+`Config/Local.xcconfig` sets `SENTRY_DSN` or `PULSE_CLIENT_KEY`, and unit test runs and the debug fixtures UI tests
+launch never do. Pulse also only runs once the user accepts its consent prompt. On the Mac that archives for
+TestFlight, set up the dSYM upload once so crash reports are readable:
 `brew install getsentry/tools/sentry-cli && sentry-cli login` (see `scripts/upload-dsyms-to-sentry.sh`).
-Pubky Pulse analytics likewise needs `PULSE_CLIENT_KEY`, and then only runs once the user accepts its consent prompt.
 
 `scripts/bootstrap.sh` downloads `bindings/ios` from `pubky/pubky-core-ffi` at the revision in `Dependencies.lock`,
 places it under the git-ignored `Packages/PubkyCoreKit/Vendor/`, and refuses to continue if any SHA-256 differs.

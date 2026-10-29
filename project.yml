@@ -97,7 +97,7 @@ targets:
           - pubkyring
         # Release builds only (Config/Shared.xcconfig); empty turns crash reporting off.
         SentryDSN: $(SENTRY_DSN)
-        # Empty unless set in Config/Local.xcconfig; an empty key removes Pulse and its consent prompt.
+        # Release builds only (Config/Shared.xcconfig); an empty key removes Pulse and its consent prompt.
         PulseClientKey: $(PULSE_CLIENT_KEY)
         PulseEndpoint: $(PULSE_ENDPOINT)
     settings:
