@@ -126,7 +126,7 @@ struct UserProfileView: View {
                 UserListView(model: model.list(for: .friends, tab: .friends), endpoints: endpoints, emptyTitle: "No friends yet", emptyDetail: "Friends are people who follow each other.")
             }
         case .tagged:
-            titled("Tagged", count: model.user.user?.counts.tagged) {
+            titled("Tagged", count: model.user.user?.counts.uniqueTags) {
                 TaggedTabView(user: model.user.user, taggers: model.taggers, endpoints: endpoints)
             }
         }
