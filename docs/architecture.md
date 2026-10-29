@@ -5,8 +5,10 @@
 ```
 SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
                      ├──▶ PubkyAuthService ──▶ SessionStore (KeychainSessionStore)
+                     │          ├──────────▶ SharedPubkyKeys (SharedPubkyKeychain, read-only) ──▶ Ring's keychain records
                      │          └──────────▶ PubkySDKClient (LivePubkySDKClient) ──▶ PubkyCoreKit (uniffi bindings)
                      └──▶ ProfileService ──▶ HTTPClient (URLSession) ──▶ Nexus
+Ring's pubkys: RingKeysModel ──▶ SharedPubkyKeys (account names only), ProfileService, PubkySDKClient (profile.json)
 
 Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + PubkySDKClient (JSON PUT/DELETE) ──▶ homeserver
          MediaWriteService ──▶ ImagePreparer, HomeserverStorageResolver, URLSessionBlobTransport (blobs) ──▶ homeserver
@@ -17,14 +19,18 @@ Sign-up: HomegateService ──▶ HTTPClient (URLSession) ──▶ homegate.pu
 ```
 
 - **Views** render `AppSessionState` and call model methods. No IO.
-- **AppSessionModel** owns the state machine `launching | signedOut | starting | waitingForRing | finishingPrevious |
-  restoring | restoreFailed | unsupportedSession | onboarding | authenticated`. Every transition happens on the main
-  actor.
-- **PubkyAuthService** owns attempts, the lazy await, restore, persist-before-publish and sign-out.
+- **AppSessionModel** owns the state machine `launching | signedOut | starting | waitingForRing | signingInWithRing |
+  finishingPrevious | restoring | restoreFailed | unsupportedSession | onboarding | authenticated`. Every transition
+  happens on the main actor.
+- **PubkyAuthService** owns attempts, the lazy await, the sign-in with a key Ring shares, restore,
+  persist-before-publish and sign-out.
+- **SharedPubkyKeychain** reads the pubkys Pubky Ring shares through the keychain, and one secret key just in time for a
+  sign-in. It has no write API. **RingKeysModel** lists those pubkys on the sign-in screen with their public profiles
+  (see "Signing in with a key Ring shares").
 - **PubkySDKClient** is the only place that touches the generated bindings. It returns the SDK's raw
   `[flag, payload]` arrays; **SDKResponseDecoder** turns them into `Session`, `URL` or `SDKFailure`.
 - **SessionStore** persists `{ schema: 1, strategy: "cookie", pubky, sessionSecret }` in the Keychain
-  (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
+  (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`), in the app's own access group (see "The entitlement").
 - **ProfileService** reads `GET {nexus}/v0/user/{pubky}/details` and builds `{cdn}/avatar/{pubky}?v={indexed_at}`
   only when `image` is non-null.
 - **SocialWriteService** builds the objects with `pubky-app-specs` and writes them through the FFI, all but
@@ -60,6 +66,10 @@ pubky-core-ffi `74fea507`, `pubky` 0.10.0:
   `PubkyCoreKit` test target calls `parseDeepLink` to trigger it deliberately.
 - `PubkyCookieAuthFlow` is `#[deprecated]` upstream in favour of the grant flow. This app uses the cookie flow on
   purpose, like the web app; the grant migration is out of scope.
+- `auth(url, secretKey)` parses a `pubkyauth://` link, signs an auth token for the capabilities the link names with the
+  key, encrypts it and posts it to the link's relay channel. It answers `["false", "Authorization success"]`, or
+  `"true"` with `Authorization failure: …` or the secret key's decoding error. It approves whatever the link asks for.
+- `getPublicKeyFromSecretKey` answers `{"public_key": <bare z32>, "uri": "pubky://…"}`, with no network.
 - A sign-up link is the sign-in link with the host `signup` and `hs` (the homeserver, raw z-base32) and `st` (the invite
   code) after its parameters (pubky 0.10 `append_signup_params`). Ring approves either kind on the same relay channel,
   so the stored cookie flow's await gets the session. That flow has no homeserver, so `/session` resolves the new
@@ -72,8 +82,9 @@ Every pubky-core-ffi call runs on a `Thread`, never on the main actor or the coo
 `createBlob`, which hashes the whole file (up to 100 MiB for a video or a document; it copies the bytes into Rust, about
 twice the file at a time, and runs in the publish task, never on the main actor):
 
-- **General lane** (`SerialLane`): one thread, FIFO, for the auth calls: `startCookieAuthFlow`, `revalidateSession`,
-  `signOut`. Nothing else runs here.
+- **General lane** (`SerialLane`): one thread, FIFO, for the auth calls: `startCookieAuthFlow`, `auth`
+  (`approveAuthorization`), `revalidateSession`, `signOut`, and the key derivation `getPublicKeyFromSecretKey`
+  (`publicKey`). Nothing else runs here.
 - **Homeserver lane** (`SerialLane`): one thread, FIFO, for the data calls: `putWithSession`, `deleteWithSession`,
   `listPublic`, `getPublic`, and the PKARR resolution calls `getHomeserver` and `resolveHttps` (where uploads go).
   Each is PKARR resolution, plus a homeserver round trip for the data calls, with no app-side timeout, and a screen
@@ -96,6 +107,9 @@ the screen or signing out does not cancel: a sign-out stops it through the file 
 Deleting).
 
 ## Sign-in: lazy await
+
+This is the sign-in that hands Ring a link, behind `FeatureFlags.ringDeepLinkSignIn` (see "The deep-link sign-in,
+kept"). The sign-in screen's list signs in without it (see "Signing in with a key Ring shares").
 
 ```
 signIn ─▶ startCookieAuthFlow (general lane) ─▶ append x-callbacks ─▶ open Ring
@@ -151,6 +165,108 @@ then starts an await that may never end. Plain sign-in has one too: a sign-in li
 and with none Ring drops it ("No Pubkys exist") and calls nothing back, which leaves the lazy await running.
 
 Never spawn extra workers to bypass the cap, and never claim `Task.cancel()` cancels Rust work.
+
+## Signing in with a key Ring shares
+
+The sign-in screen lists the pubkys Pubky Ring shares through the keychain. A tap on one signs in without leaving the
+app: the app starts the cookie flow, approves it itself with the key Ring shares, and awaits the session. Nothing is
+sent to Ring. Pubky Ring v2.0 is the first release that shares its pubkys; Bitkit uses the same group.
+
+```
+tap ─▶ getHomeserver (homeserver lane) ────────────────────── no homeserver ─▶ "This pubky isn't set up yet"
+    ─▶ startCookieAuthFlow (general lane), check the link
+    ─▶ read the secret, publicKey (general lane) == pubky ─── no ─▶ "Couldn't use that pubky"
+    ─▶ approveAuthorization (general lane) ────────────────── failure ─▶ "Sign-in failed", no await
+    ─▶ awaitCookieAuthApproval (detached worker)
+    ─▶ session.pubky == pubky ─────────────────────────────── no ─▶ revoke, "Sign-in failed"
+    ─▶ persist to Keychain ─▶ authenticated (or onboarding) ─▶ load profile
+```
+
+**The records.** Ring (`SharedPubky.m`) writes one generic password per pubky it owns: access group
+`KYH47R284B.pubky.shared`, service `pubky.shared.v1`, account `app.pubkyring:<bare z32 pubky>`, data the secret key as
+64 lowercase hex characters in UTF-8, `kSecAttrAccessibleWhenUnlockedThisDeviceOnly`, not synchronised. It writes a
+record when it saves a pubky and again for every pubky at each cold start, and deletes it first when the pubky is
+deleted. Ring hard-codes the group with its team id, so `SharedPubkyKeychain` does too: only a build signed by team
+`KYH47R284B` can read it. Any other build gets `errSecMissingEntitlement` (-34018).
+
+**Read only.** `SharedPubkyKeychain` has no add, update or delete. The list asks for attributes only
+(`kSecReturnAttributes`, `kSecMatchLimitAll`), never data, so listing reads no secret. Only accounts with Ring's prefix
+and a valid z32 pubky are kept, deduplicated and sorted; another app's records in the group (Bitkit's `to.bitkit:`) are
+skipped. A miss is an empty list, `errSecInteractionNotAllowed` is `.locked`, and any other status is `.unavailable`,
+never a crash. `RingKeysModel` runs the query off the main actor, and shows the empty card for an empty list and for
+an unreadable keychain alike: Get Pubky Ring (its App Store page) when `pubkyring://` cannot be opened, Open Pubky Ring
+when it can. Ring publishes a pubky when it saves it and republishes all of them only on a cold start, so Open Pubky
+Ring shares nothing new when Ring was only suspended.
+
+**Just-in-time read.** `PubkyAuthService.signIn(withRingKeyOf:)` reads the secret of the tapped pubky alone
+(`kSecReturnData`, `kSecMatchLimitOne`), after the flow has started, and hands it to the SDK twice: to derive its
+public key, then to approve. It is a local of that one function, wrapped in `SharedSecretKey`, whose description, debug
+description and mirror are redacted and which is not `Codable`, `Equatable` or `Hashable`. It is never stored, put in
+state, an outcome, an error or a log (nothing on this path is logged), or captured by an escaping closure. A Swift
+`String` cannot be zeroised, and neither can the copies the keychain, UniFFI and Rust make, so the key stays in freed
+memory until it is overwritten. The app's Swift packages share the process with it.
+
+**Validation.** Every app on Ring's team can write to the group, so nothing read from it is trusted:
+
+- the account carries Ring's prefix and a valid z32 pubky;
+- the data is UTF-8 and exactly 64 characters of `[0-9a-f]`, else `.malformed`;
+- the secret derives the account's pubky (`getPublicKeyFromSecretKey`; a `pubky` prefix on a 57-character key is
+  dropped, as some builds of the FFI add one);
+- after the await, the session's pubky is the tapped pubky, else the session is revoked.
+
+A read that finds no well-formed record (missing, malformed, locked, unavailable), or a key that derives another pubky,
+is `.keyUnreadable`, "Couldn't use that pubky", with no approval.
+
+**The order.** One live attempt at a time and the blocked-worker cap hold as for the deep-link sign-in; the state is
+`signingInWithRing(pubky:)`, whose card shows "Signing in…" and Cancel, and the attempt deadline (5 minutes) runs from
+the tap.
+
+1. `getHomeserver(pubky)`. A pubky with no homeserver (`.homeserverNotFound`) has no account: `.notSignedUp`, "This
+   pubky isn't set up yet", before any secret is read. Any other failure carries on, for the session exchange to
+   report. The call is on the homeserver lane, so it can queue behind the list's `profile.json` reads.
+2. `startCookieAuthFlow`. The link must be `pubkyauth://signin` with exactly one `caps`, equal to
+   `AuthPolicy.capabilities`, or the sign-in fails closed: `auth` signs whatever the link names. The attempt keeps the
+   bare SDK link, with no x-callbacks, and `isLocalApproval`.
+3. Read the secret and check that it derives the pubky.
+4. `approveAuthorization` with that link only, never one from `onOpenURL` or anywhere else.
+5. `awaitApproval`, the deep-link sign-in's await. The poller that `startCookieAuthFlow` spawned delivers the token into
+   a one-slot channel, and the relay inbox keeps it, so start, approve, await cannot race.
+6. The session-pubky check, then persist before publish, as for every sign-in.
+
+No await follows a failed approval: nothing would answer it, and the await has no timeout and no cancel, so it would
+block a worker for good and count toward the cap. A successful approval means the token is on its way, so the await
+returns. Cancel and the deadline invalidate the attempt: a step that finishes later returns `.discarded`, and a session
+it produced is revoked. `handle(url:)` and scene activation act on `waitingForRing` only, so they never approve or
+await for this attempt.
+
+**Capabilities.** The token grants exactly the link's capabilities, `/pub/pubky.app/:rw`, the scope the deep-link
+sign-in asks Ring to approve, to this app's flow on the SDK's relay.
+
+**Profile lookups.** `RingKeysModel` looks up each listed pubky while signed out only, concurrently: Nexus's
+`/v0/user/{pubky}/details` through `ProfileService`, and for a pubky Nexus does not know, `profile.json` on its
+homeserver (`getPublic`), of which only `name` is read. These are unauthenticated public GETs, and nothing is cached for
+an account (`NexusRepository`'s cache is not used). They tell Nexus and the homeservers which pubkys sit on this device,
+which they can correlate by IP: an accepted trade-off, the same as Bitkit's picker. A generation counter drops a
+refresh that a newer one overtook, and a card keeps the profile it shows until a lookup answers. The list is read when
+the app reaches the signed-out screen (at launch, after a sign-out) and whenever the scene becomes active while signed
+out, so a pubky Ring adds or deletes shows on the next return to the app.
+
+### The entitlement
+
+`PubkyApp.entitlements` (from `project.yml`) lists `keychain-access-groups`
+`$(AppIdentifierPrefix)app.pubky.mobile`, then `$(AppIdentifierPrefix)pubky.shared`. The first group is the default for
+new items, and `KeychainSessionStore` sets no access group, so the session record lands in the app's own group. With
+`pubky.shared` first, the session secret would be written where Ring and Bitkit can read it.
+`KeychainSessionStoreTests.sessionRecordStaysOutOfTheSharedGroup` checks the group on the real keychain.
+
+### The deep-link sign-in, kept
+
+`FeatureFlags.ringDeepLinkSignIn` (`false`) hides the "Sign in with Pubky Ring" button, which hands Ring a link
+(`PubkyAuthService.beginAttempt`, the x-callbacks, `WaitingForRingView`; see "Sign-in: lazy await"). The code stays
+live: `true` shows the button under the list, `handle(url:)` still answers Ring's callbacks, and "New here?" still sends
+Ring a sign-up link. In Debug, `AppDependencies.showsRingDeepLinkSignIn` lets a fixture show it (`-uiRingDeepLink`);
+Release uses the flag. With the button hidden, a build that cannot read Ring's group (another team, a Ring older than
+v2.0) has no way to sign in to an existing account; only "New here?" works.
 
 ## Session restore
 
@@ -239,7 +355,8 @@ the sign-in screen's style, with "Pubky Ring isn't available" and its link when 
 Install, as the web's cancels and timeouts are silent, and "No changes were made" would be wrong once Ring has made the
 pubky. The notice leaves with Install's Back and with Back out of Fair Access, so it reaches neither the sign-in screen nor
 the next code's Install. The capabilities stay `/pub/pubky.app/:rw`, as for sign-in; the web's sign-up adds Locks and Shop
-scopes that iOS has no use for. The app never creates or holds a secret key: Ring makes the pubky.
+scopes that iOS has no use for. The app never creates or stores a secret key: Ring makes the pubky. It holds one only
+for a sign-in with a key Ring shares, and only for that one sign-in (see "Signing in with a key Ring shares").
 
 ### A pubky without a profile
 

@@ -4,6 +4,13 @@ Simulator tests alone do not complete the milestone. Run every step below on a p
 installed and an existing account, then fill in the record at the bottom. Ring auto-denies its confirmation sheet
 after 60 seconds, which several steps rely on.
 
+Steps 1 to 8 tap the deep-link **Sign in with Pubky Ring** button, which `FeatureFlags.ringDeepLinkSignIn` now hides:
+run them on a build with the flag set to `true`. Steps 15 to 22 sign in from the list of the pubkys Ring shares through
+the keychain. They need Pubky Ring v2.0 or later and an app build signed by team `KYH47R284B`, the team Ring hard-codes
+in its access group `KYH47R284B.pubky.shared`. The record below was signed by Personal Team `M2WLPY92FY`, which cannot
+read that group: such a build shows the empty card in step 15 and cannot pass any of them. Check the signed app with
+`codesign -d --entitlements - <app>` if no rows appear.
+
 | # | Step | Expected |
 |---|------|----------|
 | 1 | Tap **Sign in with Pubky Ring**, approve in Ring, let Ring bring you back. Repeat, but switch back to the app manually before Ring does. | Profile screen with the correct pubky, name and configured avatar, both times. |
@@ -20,6 +27,14 @@ after 60 seconds, which several steps rely on.
 | 12 | Use a test pubky. Repeat step 11 up to the Deny, so Install holds the code and Ring holds the pubky it signed up with it. Delete that pubky in Ring, then tap Continue in the app. | Ring makes a new key, and its sign-up with the used code fails. Note what Ring shows and what Install shows; expected: "Pubky Ring couldn't complete the sign-in / Ring ran into an error while authorizing. Try again from the start." Continue again fails the same way; Back is the only way out. |
 | 13 | With Ring holding no pubky (a fresh Ring install), **New here?** through to Continue. | The sign-up works, with no "No Pubkys exist". Note what Ring shows on its very first launch, before its terms. |
 | 14 | Verify a code so Install shows. Tap the App Store badge, then force-quit the app from the app switcher. Reopen it and tap **New here?**. | Install directly, with no phone step; Continue works with that code. |
+| 15 | With Ring holding the account's pubky (open Ring once after installing or updating it), open the app signed out. | "Your pubkys in Pubky Ring" lists a card for each of Ring's pubkys, with the name and avatar Nexus has (the short pubky for one it does not know). |
+| 16 | Tap the account's card. | The card shows "Signing in…" and Cancel, the other cards are disabled, and Ring does not open. Then Home with the correct pubky and name. Note the seconds from the tap to Home. |
+| 17 | Keep the account's recovery phrase for step 18. Delete every pubky in Ring, uninstall Ring, then open the app signed out. | "Sign in with Pubky Ring" with **Get Pubky Ring**, which opens Ring's App Store page. Note whether any card remains (keychain items can outlive the app that wrote them). |
+| 18 | Install Ring, open the app signed out ("No pubkys found" with **Open Pubky Ring**), tap **Open Pubky Ring**, import the account's pubky in Ring, then switch back to the app. | The account's card appears on the return, with no relaunch. |
+| 19 | Use a test pubky. In Ring, create a new pubky (no sign-up), switch back, and tap its card. | "This pubky isn't set up yet"; the list stays, and Ring does not open. |
+| 20 | On the signed-out list, lock the iPhone, wait a few seconds, then unlock it. | The same cards after unlocking. |
+| 21 | In Ring, delete the test pubky of step 19, then switch back to the app. | Its card is gone on the return, with no relaunch; the account's card stays. |
+| 22 | Sign in as in step 16, then Settings ▸ **Sign Out**. | The sign-in screen with the same cards; Ring still holds the account's pubky. |
 
 ## Record
 
@@ -48,6 +63,14 @@ after 60 seconds, which several steps rely on.
 | 12 | pending | |
 | 13 | pending | |
 | 14 | pending | |
+| 15 | pending | Needs a build signed by team `KYH47R284B`; not yet run. Ring version: · App team: |
+| 16 | pending | Tap to Home: |
+| 17 | pending | |
+| 18 | pending | |
+| 19 | pending | |
+| 20 | pending | |
+| 21 | pending | |
+| 22 | pending | |
 
 First device install required trusting the developer certificate once (Settings > General > VPN & Device
 Management), as expected for a Personal Team build.

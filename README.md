@@ -9,6 +9,17 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
 
 ## What works today
 
+**Signing in (a pubky Pubky Ring shares through the keychain)**
+
+- The sign-in screen lists the pubkys Pubky Ring shares through the keychain as cards, with the name and avatar Nexus
+  has for each (else the name in its `profile.json`, else the short pubky). A tap signs in with that pubky in place:
+  the app approves the sign-in itself with the key Ring shares, and Ring is not opened. The tapped card shows
+  "Signing in…" and Cancel while the others wait.
+- With no pubky to list, a card offers Get Pubky Ring (the App Store page) or, when Ring is installed, Open Pubky Ring.
+  The list is read again whenever the app becomes active while signed out.
+- The older sign-in, which hands Ring a link and waits for its callback, is kept but hidden
+  (`FeatureFlags.ringDeepLinkSignIn`).
+
 **Signing up (an invite code from Homegate, the account from Pubky Ring)**
 
 - The sign-in screen's "New here?" opens the web's Fair Access phone step (a number, then the code texted to it
@@ -106,8 +117,13 @@ menu on them stay separate controls.
 
 - Xcode 26.6 with the iOS 26.5 platform installed (simulator runtime and device support).
 - iOS 17.0 or later on the device / simulator.
-- A physical iPhone with [Pubky Ring](https://pubkyring.app/) installed for the end-to-end sign-in; the simulator
-  can build and run every screen through debug fixtures but cannot open Ring.
+- [Pubky Ring](https://pubkyring.app/) v2.0 or later for the end-to-end sign-in, the first release that shares its
+  pubkys through the keychain; with an older Ring the sign-in screen lists nothing. A physical iPhone, or a simulator
+  with a Ring Release build installed on it (not yet verified). Every screen also runs through debug fixtures.
+- For that sign-in, a build signed by team `KYH47R284B`, Ring's team, and Ring signed by the same team. Ring
+  hard-codes its keychain access group `KYH47R284B.pubky.shared`, so a build of any other team (a Personal Team
+  included) cannot read it and shows the empty card. Set `DEVELOPMENT_TEAM` in `Config/Local.xcconfig` or pass it to
+  `xcodebuild`, and never check this with `CODE_SIGNING_ALLOWED=NO`, which embeds no entitlements.
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) only if you change `project.yml` (`brew install xcodegen`).
 - Rust via [rustup](https://rustup.rs) to build `PubkyAppSpecsKit` (`bootstrap.sh` adds the iOS targets).
 - Node only if you add Lucide icons (`scripts/import-lucide-icons.mjs` reads them from a `lucide-react` install,
@@ -118,7 +134,7 @@ menu on them stay separate controls.
 ```sh
 git clone https://github.com/pubky/pubky-mobile-app-ios.git && cd pubky-mobile-app-ios
 scripts/bootstrap.sh                 # fetch + verify the pinned SDK artifacts (~125 MB), then build the specs kit
-cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set DEVELOPMENT_TEAM (device builds only)
+cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set DEVELOPMENT_TEAM (device builds, Ring's keychain)
 open PubkyApp.xcodeproj
 ```
 
@@ -182,6 +198,12 @@ back. `-uiNewAccount` with `authenticated` or `restored` makes the account one t
 with none), so a journey can kill the app and see Install come back. `-uiRingWithoutPubky` with `authenticated` makes the
 fake Ring one that holds no pubky: it approves only a sign-up link and drops a sign-in link with no callback, as Ring
 does, so a sign-up that sends the wrong link stays on the waiting screen.
+`-uiRingKeys default` makes the fake Ring share two pubkys through the keychain: the fixture account, whom the fake
+Nexus knows as "Satoshi", and a pubky that Nexus does not know and that has no homeserver, whose card shows the bare
+key. With `authenticated`, a tap on the fixture account signs in as it. `-uiRingKeys mismatch` shares the fixture
+account with the other pubky's key, which the sign-in refuses. Without it the fake Ring shares nothing and the sign-in
+screen shows its empty card. `-uiRingDeepLink` shows the "Sign in with Pubky Ring" button that
+`FeatureFlags.ringDeepLinkSignIn` hides, for the journeys of the sign-in that hands Ring a link.
 `-uiFailSupportRequests <n>` makes the fake web app refuse the first n reports or feedback messages, and
 `-uiModerationFixtures` adds a post and a profile the moderation account flagged, and a repost of that post, to the
 feed (`-uiModerationCollection` adds a flagged collection as well). `-uiFailWritesTo <fragment> <n>` fails the first n
@@ -195,6 +217,12 @@ while writes still go to the fake homeserver, so nothing is published. Add `-uiL
 have those accounts muted, with the mutes arriving after that delay (as they can when signing in). UI tests never
 use either; they stay offline.
 
+A Debug build launched with `-stagingNexus` and no `-uiFixture` is live, but reads profiles (the session's and the
+sign-in screen's) and the Nexus repository from `https://nexus.staging.pubky.app` (CDN `/static`), for an end-to-end
+run with a Ring pubky on the staging homeserver. The onboarding's Nexus ingest then goes to staging too. The web app,
+Homegate, the sign-up homeserver and moderation stay production, so use only the sign-in in this mode, not "New here?".
+Release builds have no such switch.
+
 ## Layout
 
 ```
@@ -207,11 +235,13 @@ rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs; build_ios.sh prod
 Packages/PubkyCoreKit/      Swift 5-mode package wrapping the vendored pubky-core-ffi xcframework and bindings
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)
+  PubkyApp.entitlements     Keychain access groups: the app's own first, then Pubky Ring's `pubky.shared`
   App/                      @main, AppDependencies (live wiring; fixtures in Debug)
   Configuration/            AppConfiguration (Nexus, CDN, web app and Homegate URLs, the sign-up homeserver), FeatureFlags
   SDK/                      PubkySDKClient over pubky-core-ffi: auth, session, homeserver PUT/DELETE, public reads
   Auth/                     PubkyAuthService, x-callback URL builder, callback validation, deadline clock, SignupLink
-  Session/                  SessionStore, KeychainSessionStore, InMemorySessionStore
+  Session/                  SessionStore, KeychainSessionStore, InMemorySessionStore, SharedPubkyKeychain (the
+                            pubkys Ring shares, read-only)
   Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds
   Social/                   SocialWriteService: specs object -> PUT/DELETE with the Keychain session
   Media/                    Binary uploads: homeserver resolution, URLSession blob transport with anchored trust,
@@ -225,7 +255,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Profile/                  Edit profile (form, rules, avatar crop, the profile saved this session), ProfileService
   Onboarding/               A new account's onboarding: profile, tags of interest and follow steps, the welcome
   Legal/                    The Terms of Service and Privacy Policy: their pubky.app pages, the in-app browser sheet
-  Model/                    Observable models: session state machine, feeds, profile tabs, hot, search,
+  Model/                    Observable models: session state machine, Ring's pubkys, feeds, profile tabs, hot, search,
                             notifications, follows, tags, custom feeds, deleted posts, moderation
   DesignSystem/             Figma tokens: fonts, spacing, button styles, tag colours (web hash)
   Views/                    SwiftUI screens; Components/ holds cards, chips, editors, drawers
