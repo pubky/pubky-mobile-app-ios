@@ -1176,9 +1176,10 @@ off for the app target's Release builds so it can read the dSYM folder and `~/.s
 ## Usage analytics (Pubky Pulse)
 
 Pubky Pulse (`pubky-pulse-swift`, pinned in `project.yml`) is opt-in, as on the web (`pulse-consent.ts`). It needs a
-client key in the build (`PULSE_CLIENT_KEY`, and optionally `PULSE_ENDPOINT`, in `Config/Local.xcconfig`, written into
-Info.plist). Without one, or while the process runs tests, `PulseSettings.forCurrentProcess()` is nil and the SDK, the
-consent prompt and the Settings switch are all absent.
+client key in the build (`PULSE_CLIENT_KEY`, written into Info.plist). The key is public and write-only, like the
+web's, so `Config/Shared.xcconfig` commits it for Release builds; Debug builds have none unless `Config/Local.xcconfig`
+sets one, which keeps the team's own runs out of the analytics. Without a key, or while the process runs tests,
+`PulseSettings.forCurrentProcess()` is nil and the SDK, the consent prompt and the Settings switch are all absent.
 
 `PulseConsentModel` keeps the choice under the web's key, `pubky-pulse-consent-v1`, in `UserDefaults`. Until it is
 answered, `PulseConsentPrompt` sits over the bottom of every screen with Decline and Accept and no way to close it.

@@ -2,7 +2,7 @@ import Foundation
 import PubkyPulse
 
 /// The Pubky Pulse client key and ingest host a build was made with (`PULSE_CLIENT_KEY`, `PULSE_ENDPOINT`, see
-/// Config/Local.xcconfig.example). Nil when the build has no key: Pulse, its consent prompt and its Settings switch are
+/// Config/Shared.xcconfig: Release builds carry the key, Debug builds only when Local.xcconfig sets one). Nil when the build has no key: Pulse, its consent prompt and its Settings switch are
 /// then all absent, as on the web.
 struct PulseSettings: Equatable, Sendable {
     let clientKey: String

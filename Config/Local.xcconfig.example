@@ -8,8 +8,8 @@ DEVELOPMENT_TEAM = ABCDE12345
 // comment, so write the scheme's slashes as `/$()/`.
 // SENTRY_DSN = https:/$()/publickey@o0.ingest.sentry.io/0
 
-// Optional: Pubky Pulse analytics, opt-in through a consent prompt. Leave the key unset to build without Pulse. The
-// endpoint defaults to Pubky's hosted ingest; set it (with the same `/$()/` escaping) for another host. The Pulse
-// project must have this app's bundle ID, app.pubky.mobile, registered, or the ingest refuses its events.
+// Optional: Pubky Pulse analytics in a Debug build. Release builds already carry the app's key (Shared.xcconfig) and
+// Debug builds none; a key set here replaces it in both. The endpoint defaults to Pubky's hosted ingest; set it (with
+// the same `/$()/` escaping) for another host.
 // PULSE_CLIENT_KEY = pulse_client_...
 // PULSE_ENDPOINT = https:/$()/ingest.pubkypulse.com
