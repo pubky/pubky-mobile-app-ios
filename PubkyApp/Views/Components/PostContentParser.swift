@@ -53,6 +53,13 @@ enum PostLink: Equatable, Sendable {
     }
 }
 
+/// Marks the run of a `pk:`/`pubky` mention with the mentioned pubky, so its text can become the user's name once that
+/// is known (`MentionNames`). An in-app profile URL is shown with the same text and link, so only this tells them apart.
+enum MentionAttribute: AttributedStringKey {
+    typealias Value = String
+    static let name = "PubkyApp.mention"
+}
+
 /// Turns post content into an `AttributedString` the way the web app's `PostText` does:
 /// inline markdown (bold, italic, code, strikethrough), hashtags → tag feeds, `pk:`/`pubky`
 /// mentions → profiles, bare URLs → external links shown as their host ("compact URLs").
@@ -209,6 +216,31 @@ enum PostContentParser {
         return plain
     }
 
+    /// The pubkys the mentions in `text` name, in order of appearance, each once.
+    static func mentionedPubkys(in text: AttributedString) -> [String] {
+        var seen: Set<String> = []
+        var pubkys: [String] = []
+        for run in text.runs {
+            guard let pubky = run[MentionAttribute.self], seen.insert(pubky).inserted else { continue }
+            pubkys.append(pubky)
+        }
+        return pubkys
+    }
+
+    /// `text` with each mention whose pubky has a name in `names` shown as `@name` (web `PostMentions`), its link and
+    /// styling kept. The others keep the short pubky, as the web does while a profile loads or when it has no name.
+    static func applyingMentionNames(_ text: AttributedString, _ names: [String: String]) -> AttributedString {
+        var result = AttributedString()
+        for run in text.runs {
+            if let pubky = run[MentionAttribute.self], let name = names[pubky] {
+                result.append(AttributedString("@" + name, attributes: run.attributes))
+            } else {
+                result.append(AttributedString(text[run.range]))
+            }
+        }
+        return result
+    }
+
     /// `pubky://3jubj…4rjo/pub/loopky/decks/…` for URIs that point at other Pubky apps.
     static func compactPubkyURI(_ url: URL) -> String {
         guard let host = url.host else { return url.absoluteString }
@@ -240,6 +272,8 @@ enum PostContentParser {
         /// `nil` for display-only rewrites (a raw `pubky://` URI to another app, shown compact).
         let link: PostLink?
         var isHashtag = false
+        /// The pubky a mention names; `nil` for every other token.
+        var mention: String?
     }
 
     private static func linkify(_ slice: AttributedString, resolver: InAppLinkResolver, hashtags: Bool) -> AttributedString {
@@ -256,6 +290,7 @@ enum PostContentParser {
             }
             var linked = AttributedString(token.display)
             if let link = token.link { linked.link = link.url }
+            if let mention = token.mention { linked[MentionAttribute.self] = mention }
             result.append(linked)
             cursor = token.range.upperBound
         }
@@ -288,7 +323,7 @@ enum PostContentParser {
             guard let range = Range(match.range(at: 2), in: text) else { continue }
             let mention = String(text[range])
             let pubky = mention.hasPrefix("pk:") ? String(mention.dropFirst(3)) : String(mention.dropFirst(5))
-            tokens.append(Token(range: range, display: "@" + pubky.shortPubky, link: .profile(pubky: pubky)))
+            tokens.append(Token(range: range, display: "@" + pubky.shortPubky, link: .profile(pubky: pubky), mention: pubky))
         }
         if hashtags {
             for match in hashtagPattern.matches(in: text, range: nsRange) {
