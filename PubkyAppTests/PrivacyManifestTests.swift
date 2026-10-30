@@ -33,10 +33,16 @@ struct PrivacyManifestTests {
         #expect(declared == ["NSPrivacyAccessedAPICategoryUserDefaults", "NSPrivacyAccessedAPICategoryFileTimestamp"])
     }
 
-    @Test func everyCollectedTypeIsForAppFunctionalityAndNeverForTracking() throws {
+    @Test func everyCollectedTypeIsForAppFunctionalityOrOptInAnalyticsAndNeverForTracking() throws {
         let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
         let types = Set(collected.compactMap { $0["NSPrivacyCollectedDataType"] as? String })
-        #expect(types == [
+        // Pubky Pulse, only after the user accepts its prompt (PulseConsentModel.swift).
+        let analytics: Set<String> = [
+            "NSPrivacyCollectedDataTypeDeviceID",
+            "NSPrivacyCollectedDataTypeProductInteraction",
+            "NSPrivacyCollectedDataTypePerformanceData",
+        ]
+        #expect(types == Set<String>([
             "NSPrivacyCollectedDataTypeUserID",
             "NSPrivacyCollectedDataTypeName",
             "NSPrivacyCollectedDataTypeOtherUserContent",
@@ -45,10 +51,27 @@ struct PrivacyManifestTests {
             "NSPrivacyCollectedDataTypeBrowsingHistory",
             "NSPrivacyCollectedDataTypeCustomerSupport",
             "NSPrivacyCollectedDataTypePhoneNumber",
-        ])
+            "NSPrivacyCollectedDataTypeCrashData",
+            "NSPrivacyCollectedDataTypeOtherDiagnosticData",
+        ]).union(analytics))
         for entry in collected {
+            let type = entry["NSPrivacyCollectedDataType"] as? String ?? ""
+            let purpose = analytics.contains(type) ? "NSPrivacyCollectedDataTypePurposeAnalytics" : "NSPrivacyCollectedDataTypePurposeAppFunctionality"
             #expect(entry["NSPrivacyCollectedDataTypeTracking"] as? Bool == false)
-            #expect(entry["NSPrivacyCollectedDataTypePurposes"] as? [String] == ["NSPrivacyCollectedDataTypePurposeAppFunctionality"])
+            #expect(entry["NSPrivacyCollectedDataTypePurposes"] as? [String] == [purpose])
+            if analytics.contains(type) {
+                // Pulse gets no user ID, only its own anonymous ID.
+                #expect(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool == false)
+            }
+        }
+    }
+
+    @Test func crashReportsAreNotLinkedToTheUser() throws {
+        // Sentry gets no user ID, only its own random install ID (CrashReporting.swift).
+        let collected = try #require(try manifest()["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        for type in ["NSPrivacyCollectedDataTypeCrashData", "NSPrivacyCollectedDataTypeOtherDiagnosticData"] {
+            let entry = try #require(collected.first { $0["NSPrivacyCollectedDataType"] as? String == type })
+            #expect(entry["NSPrivacyCollectedDataTypeLinked"] as? Bool == false)
         }
     }
 

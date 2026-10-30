@@ -34,12 +34,16 @@ struct PostTextView: View {
 
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(\.openURL) private var openURL
+    @Environment(\.mentionNames) private var mentionNames
+    @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
 
     /// `text-base/medium` in `base/secondary-foreground`, per the Figma post card.
     static let compactFont = Font.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body)
 
     var body: some View {
-        Text(PostRenderCache.shared.attributedText(content))
+        let parsed = PostRenderCache.shared.attributedText(content)
+        let mentioned = PostContentParser.mentionedPubkys(in: parsed)
+        Text(MentionNames.display(parsed, mentioned: mentioned, store: mentionNames, localProfile: localProfile))
             .font(font)
             .foregroundStyle(Color.baseSecondaryForeground)
             .tint(Color.baseBrand)
@@ -56,5 +60,6 @@ struct PostTextView: View {
                 }
                 return .handled
             })
+            .task(id: mentioned) { mentionNames?.request(mentioned) }
     }
 }

@@ -56,6 +56,8 @@ struct MainView: View {
     @State private var localCollections: LocalCollectionsModel
     /// The profile the viewer saved this session, shown everywhere at once.
     @State private var localProfile: LocalProfileModel
+    /// The names mentions show, looked up as post text shows them.
+    @State private var mentionNames: MentionNames
     /// The status the viewer set this session, shown until Nexus catches up.
     @State private var profileStatus: ProfileStatusModel
     /// Which composer is on screen; entry points reach it through `\.compose`.
@@ -119,6 +121,7 @@ struct MainView: View {
         _editedPosts = State(initialValue: EditedPostsModel(viewer: pubky, repository: nexus))
         let localProfile = carryOver?.localProfile ?? LocalProfileModel(viewer: pubky, repository: nexus)
         _localProfile = State(initialValue: localProfile)
+        _mentionNames = State(initialValue: MentionNames(repository: nexus, viewer: pubky))
         _showsWelcome = State(initialValue: carryOver?.showsWelcome ?? false)
         let notices = PublishNoticeCenter()
         _notices = State(initialValue: notices)
@@ -186,6 +189,7 @@ struct MainView: View {
         // links and the app's own routes goes any further, whatever put it in front of `openURL`.
         .modifier(ExternalLinkGate(preferences: preferences, router: router))
         .environment(\.postLinkHandler, PostLinkHandler(router: router))
+        .environment(\.mentionNames, mentionNames)
     }
 
     @ViewBuilder

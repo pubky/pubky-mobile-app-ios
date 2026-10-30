@@ -1270,6 +1270,49 @@ at launch (`AppDependencies.forCurrentProcess`) and at sign-out (`AppSessionMode
 "Local overlay" under Composing), and a saved avatar from its uploaded file for the session (`LocalProfileModel`). `ImageLoader` reads a
 `file:` URL only inside the scratch directory and never hands one to its URL session.
 
+## Crash reporting
+
+Sentry (`sentry-cocoa`, pinned in `project.yml`) is the error sink, as on the web. `CrashReporting.start()` runs first
+in `PubkyApp.init`, before the dependencies are built, and does nothing unless the build carries a DSN: `SENTRY_DSN`,
+written into Info.plist as `SentryDSN`. A DSN can only send events, so `Config/Shared.xcconfig` commits it for Release
+builds; Debug builds have none unless `Config/Local.xcconfig` sets one. It also stays off while the process hosts unit
+tests or runs a debug fixture, which covers every UI test.
+
+The options keep events to what diagnosing a crash needs: `sendDefaultPii` off, no tracing, no network breadcrumbs and
+no failed-request events (their URLs carry homeserver hosts and pubkys), no screenshots or view hierarchy. The app sets
+no Sentry user; release-health sessions carry only the random install ID the SDK creates. `beforeSend` and `beforeBreadcrumb` pass messages, exception values, breadcrumb data and extras through
+`TelemetryScrubber`, the web's `sentry.utils.ts` patterns: pubky URIs, `_pubky.` hosts and keys, emails and phone
+numbers become placeholders, and values under identifying keys (`name`, `pubky`, `author`, ...) are dropped whole.
+The callbacks are static nonisolated functions because the SDK calls them off the main thread.
+
+Release builds report under the `production` environment, and a Debug build given a DSN under `debug`. The app
+target's last build phase, `scripts/upload-dsyms-to-sentry.sh`, uploads a Release build's dSYMs with `sentry-cli` so
+its stack traces arrive symbolicated. It needs `sentry-cli` and an auth token on the Mac that archives (one-time setup
+in the script's header); without them it skips with a build warning and never fails the build. Script sandboxing is
+off for the app target's Release builds so it can read the dSYM folder and `~/.sentryclirc`.
+
+## Usage analytics (Pubky Pulse)
+
+Pubky Pulse (`pubky-pulse-swift`, pinned in `project.yml`) is opt-in, as on the web (`pulse-consent.ts`). It needs a
+client key in the build (`PULSE_CLIENT_KEY`, written into Info.plist). The key is public and write-only, like the
+web's, so `Config/Shared.xcconfig` commits it for Release builds; Debug builds have none unless `Config/Local.xcconfig`
+sets one, which keeps the team's own runs out of the analytics. Without a key, or while the process runs tests,
+`PulseSettings.forCurrentProcess()` is nil and the SDK, the consent prompt and the Settings switch are all absent.
+
+`PulseConsentModel` keeps the choice under the web's key, `pubky-pulse-consent-v1`, in `UserDefaults`. Until it is
+answered, `PulseConsentPrompt` sits over the bottom of every screen with Decline and Accept and no way to close it.
+Settings ▸ Privacy and Safety has a switch for changing the choice later. The SDK is configured only when consent
+stands: at launch for an earlier Accept, or when Accept is tapped.
+
+The Swift SDK differs from the web one in two ways that shape this:
+- **No `beforeSend` hook.** It is configured to collect nothing on its own beyond its session event:
+  `networkTrackingEnabled` off (request URLs carry homeserver hosts and pubkys), `attributionEnabled` off (no Apple
+  Search Ads token), console echo off. The app sets no Pulse user. Any event the app sends later must check the consent
+  and pass its text through `TelemetryScrubber` itself.
+- **No way to stop or purge.** Withdrawing calls `Pulse.clearUser(newAnonymousId: true)`, which replaces the
+  Keychain anonymous ID, then `Pulse.shutdown()`, which stops the flush timer and the lifecycle observer. Shutdown
+  sends what is already buffered, all of it recorded before the withdrawal; the web deletes those events instead.
+
 ## Later upgrade path
 
 When pubky-core-ffi gains `try_poll_cookie_auth_once` / `cancel_cookie_auth_flow`, only `LivePubkySDKClient`

@@ -378,6 +378,7 @@ struct NotificationSettingsCard: View {
 
 struct PrivacySettingsCard: View {
     @Bindable var preferences: PreferencesModel
+    @Environment(PulseConsentModel.self) private var pulseConsent: PulseConsentModel?
 
     private func binding(_ keyPath: WritableKeyPath<LocalPreferences.Privacy, Bool>) -> Binding<Bool> {
         Binding(
@@ -397,6 +398,10 @@ struct PrivacySettingsCard: View {
             SettingsToggleRow(label: "Hide your profile in ‘Active Friends’", isOn: binding(\.hideActiveFriends), disabled: true)
             SettingsToggleRow(label: "Hide your profile in search results", isOn: binding(\.hideSearch), disabled: true)
             SettingsToggleRow(label: "Never show posts from people you don’t follow", isOn: binding(\.neverShowPosts), disabled: true)
+            if let pulseConsent, pulseConsent.isAvailable {
+                SettingsDivider()
+                PulseConsentSettingsRow(consent: pulseConsent)
+            }
         }
     }
 }

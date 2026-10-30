@@ -3,7 +3,17 @@ import SwiftUI
 @main
 struct PubkyApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    @State private var dependencies = AppDependencies.forCurrentProcess()
+    @State private var dependencies: AppDependencies
+    @State private var pulseConsent: PulseConsentModel
+
+    init() {
+        // First, so a crash while the dependencies are built is reported.
+        CrashReporting.start()
+        let pulseConsent = PulseConsentModel.live()
+        pulseConsent.start()
+        _pulseConsent = State(initialValue: pulseConsent)
+        _dependencies = State(initialValue: AppDependencies.forCurrentProcess())
+    }
 
     var body: some Scene {
         WindowGroup {
@@ -11,6 +21,8 @@ struct PubkyApp: App {
                 .environment(\.linkPreviews, dependencies.linkPreviews)
                 .environment(\.supportService, dependencies.support)
                 .environment(\.imageLoader, dependencies.imageLoader)
+                .environment(pulseConsent)
+                .overlay(alignment: .bottom) { PulseConsentPrompt(consent: pulseConsent) }
                 .task { await dependencies.model.start() }
                 .onOpenURL { url in
                     Task { await dependencies.model.handle(url: url) }
