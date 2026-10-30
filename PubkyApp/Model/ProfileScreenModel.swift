@@ -169,7 +169,7 @@ final class UserListModel {
     }
 }
 
-/// Tagger details for the Tagged tab: the user view already carries the tags and tagger ids.
+/// Tagger details for the Tagged tab: its tags carry the tagger ids.
 @MainActor
 @Observable
 final class TaggersModel {
@@ -193,6 +193,70 @@ final class TaggersModel {
     }
 }
 
+/// The Tagged tab's tags, a page at a time like the web's (`useTagged`, `USER_TAGS_PER_PAGE`). The user view only
+/// carries the first five; the tab shows those until the first page arrives.
+@MainActor
+@Observable
+final class ProfileTagsModel {
+    private(set) var tags: [NexusTag] = []
+    /// Whether the first page of `v0/user/{id}/tags` has arrived.
+    private(set) var hasLoaded = false
+    private(set) var isLoadingMore = false
+    private(set) var reachedEnd = false
+    /// Set when a page failed; the next row that asks, or the retry row, tries again.
+    private(set) var pagingError: NexusError?
+
+    private let repository: NexusRepository
+    private let pubky: String
+    private let viewer: String
+    /// Tags Nexus has returned, the next page's offset (a page may repeat a label that moved up).
+    private var consumed = 0
+
+    init(repository: NexusRepository, pubky: String, viewer: String) {
+        self.repository = repository
+        self.pubky = pubky
+        self.viewer = viewer
+    }
+
+    /// The first page, once.
+    func onAppear() async {
+        guard !hasLoaded else { return }
+        await loadMore()
+    }
+
+    func loadMoreIfNeeded(currentLabel: String) async {
+        guard currentLabel == tags.last?.label else { return }
+        await loadMore()
+    }
+
+    /// The next page (the first while none has arrived). A task of the model's own, so the row's `.task` being
+    /// cancelled cannot take the page with it (see `HomeTimelineModel.loadMore`).
+    func loadMore() async {
+        await Task { await self.loadNextPage() }.value
+    }
+
+    private func loadNextPage() async {
+        guard !isLoadingMore, !reachedEnd else { return }
+        isLoadingMore = true
+        pagingError = nil
+        defer { isLoadingMore = false }
+        do {
+            let page = try await repository.fetchUserTags(pubky, viewer: viewer, skip: consumed)
+            if hasLoaded {
+                let known = Set(tags.map(\.label))
+                tags.append(contentsOf: page.filter { !known.contains($0.label) })
+            } else {
+                tags = page
+                hasLoaded = true
+            }
+            consumed += page.count
+            if page.count < NexusPolicy.userTagsPerPage { reachedEnd = true }
+        } catch {
+            if error != .cancelled { pagingError = error }
+        }
+    }
+}
+
 /// One user's profile screen: the header plus lazily created models per tab.
 @MainActor
 @Observable
@@ -201,6 +265,7 @@ final class ProfileScreenModel {
     let isOwnProfile: Bool
     let user: UserProfileModel
     let taggers: TaggersModel
+    let tags: ProfileTagsModel
     /// Only on the signed-in user's own profile.
     let notifications: NotificationsModel?
     var tab: ProfileTab = .overview
@@ -219,6 +284,7 @@ final class ProfileScreenModel {
         self.isOwnProfile = pubky == viewer
         self.user = UserProfileModel(repository: repository, pubky: pubky, viewer: viewer)
         self.taggers = TaggersModel(repository: repository, viewer: viewer)
+        self.tags = ProfileTagsModel(repository: repository, pubky: pubky, viewer: viewer)
         self.notifications = notifications
     }
 
