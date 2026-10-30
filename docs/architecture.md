@@ -28,7 +28,7 @@ Sign-up: HomegateService ──▶ HTTPClient (URLSession) ──▶ homegate.pu
 - **ProfileService** reads `GET {nexus}/v0/user/{pubky}/details` and builds `{cdn}/avatar/{pubky}?v={indexed_at}`
   only when `image` is non-null.
 - **SocialWriteService** builds the objects with `pubky-app-specs` and writes them through the FFI, all but
-  `settings.json` and the mutes, which **PreferencesSyncService** writes; **MediaWriteService** adds the attachment
+  `settings.json`, the mutes and `last_read`, which **PreferencesSyncService** writes; **MediaWriteService** adds the attachment
   uploads, whose bytes take their own transport (see "Binary uploads"). Bookmarks, saved feeds and collections add
   their writes as extensions of it in files of their own (`SocialWriteService+Bookmarks`, `+Feeds`, `+Collections`),
   with **FeedWriteService** and **CollectionWriteService** over them.
@@ -417,7 +417,8 @@ wrapped by UniFFI in `Packages/PubkyAppSpecsKit` (`createFollow`, `createMute`, 
 `editCollectionPost`, the URI builders, `parseUri`, `validationLimitsJson`), so ids and sanitization are byte-identical
 to the web app (verified against the npm package in `PubkyAppSpecsKitContractTests`). The one JSON object specs does not
 define is `settings.json`, the web's `SettingsNormalizer` document, which `PreferencesSyncService` encodes itself (see
-"Settings and mutes"); that service also writes the mutes, and `SocialWriteService` writes the rest.
+"Settings and mutes"); that service also writes the mutes and `last_read` (`{"timestamp": ms}`, which the FFI does not
+wrap), and `SocialWriteService` writes the rest.
 
 Two constraints were found while proving this on device:
 
@@ -679,6 +680,13 @@ leaves them out of the document (`SettingsNormalizer.to`), so a mute never touch
 with stale toggles look newer than the one that just changed them, and the next sync would push the stale ones back.
 The sync takes the `mutes/` listing as the truth except for the targets the viewer muted or unmuted since it started
 reading it, in flight or already written: the listing predates those, and their own write confirms or rolls them back.
+The notifications read mark is shared the same way: `/pub/pubky.app/last_read` (`PubkyAppLastRead`, Unix ms) is
+what the web's `markAllAsRead` writes and its bootstrap reads. `NotificationsModel` reads it when it loads, on refresh
+and when the app comes back to the foreground, and keeps whichever mark is later, its own (`UserDefaults`) or the
+homeserver's. Opening the list writes the newest notification's timestamp, unless the homeserver's mark is already
+later or cannot be read; a failed read or write keeps this device's mark for the next one to carry. The web only reads
+the mark when it starts, so a list cleared here clears there on its next load. pubky-app #2990 moves the file to
+`/priv/app.pubky/v1/last_read.json` with social v1; `PreferencesSyncService.lastReadURL` is the one place to change.
 Signing out (and launching with no session, or one the homeserver rejected) removes every account's preferences, recent
 searches, notification marks, profile marks and saved composer draft, and the saved flagged users, from `UserDefaults`
 (`AccountDefaults` names the keys), next to the Nexus cache, and empties the scratch directory of photos (`MediaScratch`,

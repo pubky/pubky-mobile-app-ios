@@ -372,14 +372,19 @@ final class NotificationsModel {
     private let repository: NexusRepository
     let pubky: String
     private let defaults: UserDefaults?
+    /// The homeserver's `last_read`, the read mark the web shares across devices; `nil` keeps it on this device.
+    private let sync: PreferencesSyncService?
     private var seenKey: String { AccountDefaults.notificationsLastSeenKey(pubky) }
+    /// The write `markSeen` started, for tests to wait on.
+    @ObservationIgnored private(set) var lastReadWrite: Task<Void, Never>?
     /// Actors already asked for, so a page that repeats one (or an actor Nexus does not know) costs no request.
     @ObservationIgnored private var requestedActors: Set<String> = []
 
-    init(repository: NexusRepository, pubky: String, defaults: UserDefaults? = .standard) {
+    init(repository: NexusRepository, pubky: String, defaults: UserDefaults? = .standard, sync: PreferencesSyncService? = nil) {
         self.repository = repository
         self.pubky = pubky
         self.defaults = defaults
+        self.sync = sync
         self.lastSeen = NexusTimestamp(defaults?.object(forKey: AccountDefaults.notificationsLastSeenKey(pubky)) as? Int64 ?? 0)
     }
 
@@ -392,17 +397,43 @@ final class NotificationsModel {
 
     func onAppear() async {
         guard case .idle = phase else { return }
+        async let read: Void = syncLastRead()
         await load(force: false)
+        await read
     }
 
-    func refresh() async { await load(force: true) }
+    func refresh() async {
+        async let read: Void = syncLastRead()
+        await load(force: true)
+        await read
+    }
 
-    /// Marks everything loaded as seen (called when the list is shown).
+    /// Adopts the homeserver's `last_read` when it is later than ours, so what was read on the web or another device
+    /// stops counting as new here (the web reads it when it starts).
+    func syncLastRead() async {
+        guard let sync, let remote = try? await sync.fetchLastRead(), remote > lastSeen else { return }
+        setLastSeen(remote)
+    }
+
+    /// Marks everything loaded as seen (called when the list is shown), here and on the homeserver.
     func markSeen() {
         if highlightSince == nil { highlightSince = lastSeen }
         guard let newest = items.map(\.timestamp).max(), newest > lastSeen else { return }
-        lastSeen = newest
-        defaults?.set(Int64(newest), forKey: seenKey)
+        setLastSeen(newest)
+        guard let sync else { return }
+        lastReadWrite = Task {
+            // Never moves the shared mark back: another device may have read further. When it cannot be read, or the
+            // write fails, this device keeps its mark and the next one carries it (web `markAllAsRead` logs and goes on).
+            let remote: NexusTimestamp?
+            do { remote = try await sync.fetchLastRead() } catch { return }
+            if let remote, remote >= newest { return }
+            try? await sync.pushLastRead(newest)
+        }
+    }
+
+    private func setLastSeen(_ timestamp: NexusTimestamp) {
+        lastSeen = timestamp
+        defaults?.set(Int64(timestamp), forKey: seenKey)
     }
 
     private func load(force: Bool) async {

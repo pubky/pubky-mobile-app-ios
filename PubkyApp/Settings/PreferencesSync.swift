@@ -42,8 +42,8 @@ struct SettingsDocument: Codable, Equatable, Sendable {
     private static let lenient = JSONDecoder()
 }
 
-/// Reads and writes the signed-in user's settings document and mute objects on their homeserver.
-/// Reads go through the SDK's public storage (no session); writes use the Keychain session.
+/// Reads and writes the signed-in user's settings document, mute objects and notifications read mark on their
+/// homeserver. Reads go through the SDK's public storage (no session); writes use the Keychain session.
 struct PreferencesSyncService: Sendable {
     let sdk: any PubkySDKClient
     let store: any SessionStore
@@ -51,6 +51,9 @@ struct PreferencesSyncService: Sendable {
 
     var settingsURL: String { "pubky://\(pubky)/pub/pubky.app/settings.json" }
     var mutesDirectory: String { "pubky://\(pubky)/pub/pubky.app/mutes/" }
+    /// `PubkyAppLastRead`: until when the notifications have been read, in Unix ms, shared with the web and every
+    /// other device. pubky-app #2990 moves it to `/priv/app.pubky/v1/last_read.json` with social v1.
+    var lastReadURL: String { "pubky://\(pubky)/pub/pubky.app/last_read" }
 
     /// `nil` when the file does not exist yet.
     func fetchSettings() async throws(SocialWriteError) -> SettingsDocument? {
@@ -73,6 +76,32 @@ struct PreferencesSyncService: Sendable {
         guard let data = try? JSONEncoder().encode(document) else { throw .invalid("settings") }
         let secret = try sessionSecret()
         try Self.check(await sdk.putWithSession(url: settingsURL, content: String(decoding: data, as: UTF8.self), sessionSecret: secret))
+    }
+
+    /// `nil` when the file does not exist yet (the web writes it on its first sign-in).
+    func fetchLastRead() async throws(SocialWriteError) -> NexusTimestamp? {
+        let raw = await sdk.getPublic(url: lastReadURL)
+        switch SDKResponseDecoder.payload(from: raw) {
+        case .success(let json):
+            guard let data = json.data(using: .utf8),
+                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let timestamp = (object["timestamp"] as? NSNumber)?.int64Value
+            else { throw .homeserver("malformed last_read") }
+            return timestamp
+        case .failure(.sdk(let message)) where message.contains("404"):
+            return nil
+        case .failure(.sdk(let message)):
+            throw .homeserver(message)
+        case .failure:
+            throw .homeserver("malformed response")
+        }
+    }
+
+    /// `PUT /pub/pubky.app/last_read` (web `NotificationController.markAllAsRead`).
+    func pushLastRead(_ timestamp: NexusTimestamp) async throws(SocialWriteError) {
+        guard timestamp > 0 else { throw .invalid("last_read") }
+        let secret = try sessionSecret()
+        try Self.check(await sdk.putWithSession(url: lastReadURL, content: #"{"timestamp":\#(timestamp)}"#, sessionSecret: secret))
     }
 
     /// Mutee pubkys from the `mutes/` directory listing; a missing directory is an empty list.
