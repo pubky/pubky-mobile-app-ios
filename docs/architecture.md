@@ -1145,6 +1145,13 @@ task. That is accepted until measured on a device; the contingency is a streamin
 Rust crate. A publish that outlasts the ~30 s of background time is cancelled and shows the generic copy, with the draft
 kept; a browser tab keeps uploading.
 
+A post's images and videos follow the web's default layout (`PostAttachmentsImagesAndVideos`): a single picture whole
+at its own shape, at most 384 pt tall, and several in two columns of 208 pt tiles that crop to fill, an odd last one
+across both; a card shows four and badges the last with the rest. Tapping a picture opens `MediaViewer`, the web's
+carousel dialog: every image and video of the post, swiped through, the card's picture first and then `main` (decoded
+at most 2048 px), a "2/3" counter and a close button. A picture zooms with a pinch or a double tap (a `UIScrollView`,
+the phone's version of the web's Fullscreen button), and pulling it down at full size closes the viewer.
+
 A video or audio file just posted plays from its uploaded file (`MediaAttachmentsView.playbackURL` asks
 `LocalPostsModel.localFileURL`), as the web plays its object URLs, and the player is rebuilt when the overlay lets the
 file go. A document is still opened from the CDN, since `openURL` refuses `file:` URLs where the web opens a `blob:`

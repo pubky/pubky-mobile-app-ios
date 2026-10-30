@@ -38,7 +38,7 @@ final class ComposeWithPhotoUITests: XCTestCase {
 
         let card = app.descendants(matching: .any).matching(identifier: "post.card").firstMatch
         XCTAssertTrue(card.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "A photo from the fixture")).firstMatch.waitForExistence(timeout: 10), "the new post is the first card")
-        XCTAssertTrue(card.images["post.image.loaded"].waitForExistence(timeout: 10), "with its picture, drawn from the uploaded file (the CDN has no such file)")
+        XCTAssertTrue(card.buttons["post.image.loaded"].waitForExistence(timeout: 10), "with its picture, drawn from the uploaded file (the CDN has no such file); tapping it opens the viewer")
     }
 
     func testRemovingThePhotoLeavesNothingToPost() {
