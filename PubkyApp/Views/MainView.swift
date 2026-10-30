@@ -31,6 +31,7 @@ struct MainView: View {
     let profile: ProfileState
     let nexus: NexusRepository
 
+    @Environment(\.scenePhase) private var scenePhase
     @State private var router: Router
     @State private var home: HomeTimelineModel
     @State private var discovery: DiscoveryModel
@@ -106,7 +107,7 @@ struct MainView: View {
         _moderation = State(initialValue: ModerationModel(preferences: preferences, rules: ModerationRules(configuration: nexus.endpoints.configuration), users: nexus.moderatedUsers))
         _hot = State(initialValue: HotModel(repository: nexus, viewer: pubky))
         _search = State(initialValue: SearchModel(repository: nexus, viewer: pubky))
-        _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky))
+        _notifications = State(initialValue: NotificationsModel(repository: nexus, pubky: pubky, sync: preferencesSync))
         _feeds = State(initialValue: CustomFeedsModel(repository: feeds, pubky: pubky, writes: FeedWriteService(service: writes)))
         let collections = CollectionsModel(repository: nexus, viewer: pubky)
         _collections = State(initialValue: collections)
@@ -155,6 +156,11 @@ struct MainView: View {
             BottomBarHost(profile: profile, endpoints: nexus.endpoints, router: router, notifications: notifications, keyboard: keyboard, drawers: drawers)
         }
         .task { await notifications.onAppear() }
+        // Notifications read on the web or another device stop counting as new when the app comes back.
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else { return }
+            Task { await notifications.syncLastRead() }
+        }
         // The viewer's collections load now, not when Save post or Collections opens: a card of a post that is already
         // in one of them shows the pill as saved at once (web `usePostSaveTargets` loads them with the picker closed).
         .task { if FeatureFlags.collectionWrites { await localCollections.ownList.onAppear() } }
