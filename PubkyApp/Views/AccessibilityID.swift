@@ -39,8 +39,12 @@ enum AccessibilityID {
     static let userProfileScreen = "screen.userProfile"
     static let tagFeedScreen = "screen.tagFeed"
     static let postCard = "post.card"
-    /// A post's picture once it is drawn (not its placeholder or the failure icon).
+    /// A post's picture once it is drawn (not its placeholder or the failure icon). On a card it is the button that
+    /// opens the full-screen viewer, which takes the picture's identifier.
     static let loadedImage = "post.image.loaded"
+    /// The full-screen viewer a post's picture opens, and its close button.
+    static let mediaViewer = "media.viewer"
+    static let mediaViewerClose = "media.viewer.close"
     /// A video's or an audio file's Play button, when the card plays the file just uploaded. Debug builds only set
     /// these identifiers; the CDN's are `post.video` / `post.audio`.
     static let postVideoLocal = "post.video.local"

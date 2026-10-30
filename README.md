@@ -33,10 +33,11 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
 - Home feed with the web's filters (reach, sort, content kind), infinite scroll, pull to refresh, and the user's
   saved custom feeds as tabs (read from the homeserver `feeds/` directory).
 - Posts: rich text with links, hashtags and mentions routed in-app; link previews; images, video, audio and file
-  attachments; articles (`kind: long`) with a markdown body; collections with their member posts; reposts with the
+  attachments, laid out like the web's, with pictures opening full screen to swipe through and zoom; articles (`kind: long`) with a markdown body; collections with their member posts; reposts with the
   embedded original; replies.
 - Profiles for everyone (the signed-in user's included): overview with "Tagged as" and links, posts, replies,
-  followers, following, friends, tagged, collections, and notifications on your own profile with an unread badge.
+  followers, following, friends, tagged, collections, and notifications on your own profile with an unread badge
+  that clears on the web too (`last_read` on the homeserver).
 - Hot (tags, active users, trending posts with reach and timeframe filters), Search (full text, or multi-tag with
   chips), Collections (bookmarks, yours, followed, discover), tag feeds.
 - Settings to the web's layout: account, notification and privacy toggles, muted users, FAQ, legal.
