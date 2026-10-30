@@ -904,6 +904,11 @@ enum NexusFixtures {
             if newAccount, path.hasSuffix("/v0/user/\(SDKFixtures.pubky)") {
                 return .http(status: 404, body: Data())
             }
+            if path.contains("/v0/user/"), path.hasSuffix("/tags") {
+                // Every user's tags are the one their user view carries (`userJSON`), on the first page only.
+                let skip = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "skip_tags" }?.value
+                return .http(status: 200, body: data(skip == nil || skip == "0" ? userJSON(id: author, name: "Fixture Author")["tags"] ?? [] : []))
+            }
             if path.contains("/v0/user/"), !path.hasSuffix("/details") {
                 let pubky = path.split(separator: "/").last.map(String.init) ?? ""
                 return .http(status: 200, body: data(userJSON(id: pubky, name: pubky == author ? "Fixture Author" : "Satoshi")))

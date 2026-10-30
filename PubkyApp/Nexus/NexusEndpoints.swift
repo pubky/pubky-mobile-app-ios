@@ -233,6 +233,12 @@ struct NexusEndpoints: Sendable {
         nexus("v0/user/\(pubky)/details")
     }
 
+    /// `v0/user/{id}/tags?skip_tags=…&limit_tags=…&viewer_id=…`: the profile's tags, most tagged first. The user
+    /// view only carries the first five (web `NexusUserService.tags`).
+    func userTags(_ pubky: String, viewerID: String?, skip: Int, limit: Int) -> URL {
+        nexus("v0/user/\(pubky)/tags", query: [URLQueryItem(name: "skip_tags", value: String(skip)), URLQueryItem(name: "limit_tags", value: String(limit))] + viewerQuery(viewerID))
+    }
+
     func bootstrap(_ pubky: String) -> URL {
         nexus("v0/bootstrap/\(pubky)")
     }
@@ -303,6 +309,8 @@ enum NexusPolicy {
     static let searchResultsPerSection = 10
     static let recentSearchesCount = 8
     static let notificationsPerPage = 20
+    /// `USER_TAGS_PER_PAGE`: the Tagged tab's tags per request.
+    static let userTagsPerPage = 20
     /// Hot/search/notification streams refresh like posts.
     static let hotTTL: Duration = .seconds(300)
 }

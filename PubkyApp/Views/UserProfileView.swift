@@ -127,7 +127,7 @@ struct UserProfileView: View {
             }
         case .tagged:
             titled("Tagged", count: model.user.user?.counts.uniqueTags) {
-                TaggedTabView(user: model.user.user, taggers: model.taggers, endpoints: endpoints)
+                TaggedTabView(user: model.user.user, tags: model.tags, taggers: model.taggers, endpoints: endpoints)
             }
         }
     }
@@ -703,20 +703,27 @@ struct UserCardView: View {
 /// search button opens the tag feed; tapping a tagger opens their profile. Adding tags is a write.
 struct TaggedTabView: View {
     let user: NexusUser?
+    /// The profile's tags a page at a time; the user view carries only the first five.
+    let tags: ProfileTagsModel
     @Bindable var taggers: TaggersModel
     let endpoints: NexusEndpoints
 
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(TagModel.self) private var tagModel: TagModel?
 
+    /// Nexus's tags: the user view's five until the first page arrives.
+    private func nexusTags(_ user: NexusUser) -> [NexusTag] {
+        tags.hasLoaded ? tags.tags : user.tags
+    }
+
     private func mergedTags(_ user: NexusUser) -> [NexusTag] {
-        tagModel?.tags(for: SocialWriteService.profileURI(user.details.id), nexus: user.tags) ?? user.tags
+        tagModel?.tags(for: SocialWriteService.profileURI(user.details.id), nexus: nexusTags(user)) ?? nexusTags(user)
     }
 
     var body: some View {
         Group {
             if let user {
-                if user.tags.isEmpty {
+                if nexusTags(user).isEmpty {
                     VStack(spacing: Spacing.s3) {
                         Spacer()
                         Text("No tags yet").font(PubkyFont.heading).foregroundStyle(Color.baseForeground)
@@ -732,7 +739,7 @@ struct TaggedTabView: View {
                     List {
                         ForEach(mergedTags(user), id: \.label) { tag in
                             HStack(alignment: .center, spacing: Spacing.s3) {
-                                TagSearchRow(tag: tag, toggle: tagModel == nil ? nil : { Task { await tagModel?.toggle(uri: SocialWriteService.profileURI(user.details.id), label: tag.label, nexusRelationship: user.tags.first { $0.label == tag.label }?.relationship ?? false) } }) { linkHandler.open(.tag(label: tag.label)) }
+                                TagSearchRow(tag: tag, toggle: tagModel == nil ? nil : { Task { await tagModel?.toggle(uri: SocialWriteService.profileURI(user.details.id), label: tag.label, nexusRelationship: nexusTags(user).first { $0.label == tag.label }?.relationship ?? false) } }) { linkHandler.open(.tag(label: tag.label)) }
                                 Spacer(minLength: 0)
                                 HStack(spacing: -8) {
                                     ForEach(tag.taggers.prefix(5), id: \.self) { tagger in
@@ -762,17 +769,30 @@ struct TaggedTabView: View {
                             .listRowBackground(Color.clear)
                             .listRowSeparator(.hidden)
                             .listRowInsets(EdgeInsets(top: Spacing.s1, leading: Spacing.s4, bottom: Spacing.s1, trailing: Spacing.s4))
+                            .task { await tags.loadMoreIfNeeded(currentLabel: tag.label) }
+                        }
+                        if tags.isLoadingMore && tags.hasLoaded {
+                            HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                        } else if tags.pagingError != nil {
+                            PagingRetryRow { Task { await tags.loadMore() } }
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
                         }
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
-                    .task(id: user.tags.flatMap(\.taggers)) {
-                        await taggers.load(ids: user.tags.flatMap { $0.taggers.prefix(5) })
+                    .task(id: nexusTags(user).flatMap(\.taggers)) {
+                        await taggers.load(ids: nexusTags(user).flatMap { $0.taggers.prefix(5) })
                     }
                 }
             } else {
                 VStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(maxWidth: .infinity)
             }
+        }
+        .task(id: user?.details.id) {
+            if user != nil { await tags.onAppear() }
         }
         .accessibilityIdentifier(AccessibilityID.profileTaggedList)
     }
