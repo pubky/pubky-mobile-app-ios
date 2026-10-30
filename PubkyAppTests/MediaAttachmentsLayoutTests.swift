@@ -38,6 +38,15 @@ struct MediaAttachmentsLayoutTests {
         #expect(hidden == 0)
     }
 
+    /// Web `sm:grid-cols-2` with `last:odd:col-span-2`: pairs, an odd last one across both columns.
+    @Test(arguments: [(2, [2]), (3, [2, 1]), (4, [2, 2]), (5, [2, 2, 1])])
+    func severalAreLaidOutInPairsWithAnOddLastOneAlone(count: Int, rowSizes: [Int]) {
+        let all = files(count)
+        let rows = MediaAttachmentsView.gridRows(all)
+        #expect(rows.map(\.count) == rowSizes)
+        #expect(rows.flatMap { $0 }.map(\.uri) == all.map(\.uri), "in order")
+    }
+
     /// A video the viewer just posted plays from the file it was uploaded from; Nexus may not have indexed it yet.
     @Test func aLocalFilePlaysBeforeTheCDN() {
         let video = NexusFileDetails(
