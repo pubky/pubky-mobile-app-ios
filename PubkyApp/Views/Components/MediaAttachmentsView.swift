@@ -26,6 +26,11 @@ struct MediaAttachmentsView: View {
         return (shown, visual.count - shown.count)
     }
 
+    /// The rows of several images and videos: pairs, and an odd last one on a row of its own across both columns.
+    nonisolated static func gridRows(_ files: [NexusFileDetails]) -> [[NexusFileDetails]] {
+        stride(from: 0, to: files.count, by: 2).map { Array(files[$0..<min($0 + 2, files.count)]) }
+    }
+
     /// Where a video or audio file plays from: the local file the viewer just uploaded while the post keeps it (a card
     /// would otherwise wait for Nexus to index the file), else the CDN's `main`.
     nonisolated static func playbackURL(_ file: NexusFileDetails, local: URL?, endpoints: NexusEndpoints) -> URL {
@@ -55,38 +60,66 @@ struct MediaAttachmentsView: View {
     }
 }
 
+/// The web's default media layout (`PostAttachmentsImagesAndVideos`): a single picture whole, at its own shape and at
+/// most `singleMaxHeight` tall (`max-h-96 object-contain`); several in two columns of `tileHeight` tiles that crop to
+/// fill (`h-52 object-cover`), an odd last one across both (`last:odd:col-span-2`).
 private struct VisualGrid: View {
     let files: [NexusFileDetails]
     /// Images and videos left out: a "+N" on the last tile.
     let hiddenCount: Int
     let endpoints: NexusEndpoints
 
+    /// Web `h-52`.
+    static let tileHeight: CGFloat = 208
+    /// Web `max-h-96`.
+    static let singleMaxHeight: CGFloat = 384
+    /// Web `gap-3`.
+    static let gap = Spacing.s3
+
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
 
     var body: some View {
-        let columns = files.count == 1 ? 1 : 2
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Spacing.s2), count: columns), spacing: Spacing.s2) {
-            ForEach(files, id: \.uri) { file in
-                Color.baseSecondary
-                    .aspectRatio(files.count == 1 ? 16 / 10 : 1, contentMode: .fit)
-                    .overlay {
-                        if file.isVideo {
-                            let url = MediaAttachmentsView.playbackURL(file, local: localPosts?.localFileURL(for: file.uri), endpoints: endpoints)
-                            VideoAttachment(url: url, name: file.name)
-                                .id(url)
-                        } else {
-                            RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain), points: files.count == 1 ? 320 : 180, fileURI: file.uri)
-                                .accessibilityLabel(file.name)
+        if files.count == 1, let file = files.first, file.isImage {
+            RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain), points: Self.singleMaxHeight, fileURI: file.uri, fits: true)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .frame(maxWidth: .infinity, maxHeight: Self.singleMaxHeight, alignment: .leading)
+                .accessibilityLabel(file.name)
+        } else if files.count == 1, let file = files.first {
+            tile(file)
+                .aspectRatio(16 / 10, contentMode: .fit)
+        } else {
+            VStack(spacing: Self.gap) {
+                ForEach(MediaAttachmentsView.gridRows(files), id: \.first?.uri) { row in
+                    HStack(spacing: Self.gap) {
+                        ForEach(row, id: \.uri) { file in
+                            tile(file)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: Self.tileHeight)
                         }
                     }
-                    .overlay(alignment: .bottomTrailing) {
-                        if hiddenCount > 0, file.uri == files.last?.uri {
-                            MoreMediaBadge(count: hiddenCount)
-                        }
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
             }
         }
+    }
+
+    private func tile(_ file: NexusFileDetails) -> some View {
+        Color.baseSecondary
+            .overlay {
+                if file.isVideo {
+                    let url = MediaAttachmentsView.playbackURL(file, local: localPosts?.localFileURL(for: file.uri), endpoints: endpoints)
+                    VideoAttachment(url: url, name: file.name)
+                        .id(url)
+                } else {
+                    RemoteImage(url: endpoints.fileURL(relativePath: file.urls.feedOrMain), points: Self.tileHeight * 1.6, fileURI: file.uri)
+                        .accessibilityLabel(file.name)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if hiddenCount > 0, file.uri == files.last?.uri {
+                    MoreMediaBadge(count: hiddenCount)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -115,6 +148,8 @@ struct RemoteImage: View {
     /// The `pubky://…/files/{id}` the picture belongs to: a post the viewer just published shows it from the local
     /// file it was uploaded from, while the CDN may not have it yet.
     var fileURI: String?
+    /// Whole at its own shape instead of cropped to fill; until it loads, a 16:10 box holds its place.
+    var fits = false
 
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
 
@@ -122,15 +157,24 @@ struct RemoteImage: View {
         CachedAsyncImage(url: fileURI.flatMap { localPosts?.localFileURL(for: $0) } ?? url, points: points) { phase in
             switch phase {
             case .success(let image):
-                image.resizable().scaledToFill()
+                image.resizable().aspectRatio(contentMode: fits ? .fit : .fill)
                     .accessibilityIdentifier(AccessibilityID.loadedImage)
             case .empty:
-                ProgressView().tint(Color.baseMutedForeground)
+                placeholder { ProgressView().tint(Color.baseMutedForeground) }
             case .failure:
-                Image(.iconPicture).resizable().frame(width: 24, height: 24).foregroundStyle(Color.baseMutedForeground)
+                placeholder { Image(.iconPicture).resizable().frame(width: 24, height: 24).foregroundStyle(Color.baseMutedForeground) }
             @unknown default:
                 EmptyView()
             }
+        }
+    }
+
+    @ViewBuilder
+    private func placeholder(@ViewBuilder _ content: () -> some View) -> some View {
+        if fits {
+            Color.baseSecondary.aspectRatio(16 / 10, contentMode: .fit).overlay(content())
+        } else {
+            content()
         }
     }
 }
