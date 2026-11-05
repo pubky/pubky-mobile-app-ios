@@ -40,10 +40,6 @@
 		<string>pubkyauth</string>
 		<string>pubkyring</string>
 	</array>
-	<key>PulseClientKey</key>
-	<string>$(PULSE_CLIENT_KEY)</string>
-	<key>PulseEndpoint</key>
-	<string>$(PULSE_ENDPOINT)</string>
 	<key>SentryDSN</key>
 	<string>$(SENTRY_DSN)</string>
 	<key>UIAppFonts</key>

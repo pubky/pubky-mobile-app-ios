@@ -2,9 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-	<!-- The app has no advertising or attribution SDK and nothing here is used to track. Sentry (crash reporting) and
-	     Pubky Pulse (opt-in analytics, with Apple Search Ads attribution turned off) ship their own manifests, which
-	     Xcode merges into the app's privacy report. -->
+	<!-- The app has no analytics, advertising or attribution SDK and nothing here is used to track. Sentry (crash
+	     reporting) ships its own manifest, which Xcode merges into the app's privacy report. -->
 	<key>NSPrivacyTracking</key>
 	<false/>
 	<key>NSPrivacyTrackingDomains</key>
@@ -37,9 +36,6 @@
 	       the last screens and taps, sent to Sentry with no user ID (only the random install ID Sentry creates to count
 	       crash-free sessions, never tied to the user's key); pubky keys, homeserver addresses, emails and phone
 	       numbers are redacted from their text first, and no request URLs, screenshots or view hierarchy are attached.
-	     - usage analytics, only after the user accepts the Pubky Pulse prompt, in builds made with a Pulse key: a random
-	       anonymous ID the SDK keeps on the device, the app launches and their launch time, the device model and iOS
-	       version, sent to Pubky Pulse with no user ID; withdrawing consent stops it and replaces the anonymous ID.
 	     Nothing else is sent: no other device identifiers, no location, no contacts. -->
 	<key>NSPrivacyCollectedDataTypes</key>
 	<array>
@@ -161,42 +157,6 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
-			</array>
-		</dict>
-		<dict>
-			<key>NSPrivacyCollectedDataType</key>
-			<string>NSPrivacyCollectedDataTypeDeviceID</string>
-			<key>NSPrivacyCollectedDataTypeLinked</key>
-			<false/>
-			<key>NSPrivacyCollectedDataTypeTracking</key>
-			<false/>
-			<key>NSPrivacyCollectedDataTypePurposes</key>
-			<array>
-				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
-			</array>
-		</dict>
-		<dict>
-			<key>NSPrivacyCollectedDataType</key>
-			<string>NSPrivacyCollectedDataTypeProductInteraction</string>
-			<key>NSPrivacyCollectedDataTypeLinked</key>
-			<false/>
-			<key>NSPrivacyCollectedDataTypeTracking</key>
-			<false/>
-			<key>NSPrivacyCollectedDataTypePurposes</key>
-			<array>
-				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
-			</array>
-		</dict>
-		<dict>
-			<key>NSPrivacyCollectedDataType</key>
-			<string>NSPrivacyCollectedDataTypePerformanceData</string>
-			<key>NSPrivacyCollectedDataTypeLinked</key>
-			<false/>
-			<key>NSPrivacyCollectedDataTypeTracking</key>
-			<false/>
-			<key>NSPrivacyCollectedDataTypePurposes</key>
-			<array>
-				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
 			</array>
 		</dict>
 	</array>
