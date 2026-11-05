@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Builds GrantAuthSpike.xcframework (dynamic frameworks, arm64 device + arm64 simulator) plus the
-# Swift bindings, and vendors them into Packages/GrantAuthSpikeKit/Vendor/ (git-ignored).
+# Swift bindings, and vendors them into target/ios-vendor/ (git-ignored).
 #
 # Requirements: rustup with `aarch64-apple-ios` and `aarch64-apple-ios-sim` targets, Xcode CLT.
 # Usage: rust/pubky-app-specs-ffi/build_ios.sh

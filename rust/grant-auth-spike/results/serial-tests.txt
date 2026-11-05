@@ -1,0 +1,65 @@
+   Compiling grant-auth-spike v0.1.0 (/home/orlando/.t3/worktrees/pubky-mobile-app-ios/spike-grant-auth-phase0/rust/grant-auth-spike)
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> src/lib.rs:10:1
+   |
+10 | uniffi::setup_scaffolding!();
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+   = note: this warning originates in the macro `uniffi::setup_scaffolding` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: `grant-auth-spike` (lib) generated 1 warning
+warning: `grant-auth-spike` (lib test) generated 1 warning (1 duplicate)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.71s
+     Running unittests src/lib.rs (rust/grant-auth-spike/target/debug/deps/grant_auth_spike-1d9de46da240b74c)
+
+running 16 tests
+test testnet::cancelled_testnet_upload ... TESTNET_CANCEL elapsed_ms=2 path_exists=false
+ok
+test testnet::content_types ... CONTENT_TYPE red.jpg buffered=image/jpeg streamed=image/jpeg
+CONTENT_TYPE red.png buffered=image/png streamed=image/png
+CONTENT_TYPE red.mp4 buffered=video/mp4 streamed=video/mp4
+CONTENT_TYPE blank.pdf buffered=application/pdf streamed=application/pdf
+ok
+test testnet::real_flows ... ok
+test testnet::restore_errors_and_cancel_flow ... FLOW_CANCEL elapsed_ms=0
+SDK transport category: Connection
+ok
+test testnet::rotation_burst_soak_upload_revocation ... BURST writes=8 mints=2 recovery_forces=1
+SOAK writes=18140 401s=78 retries=78 forces=26 skipped=5 rotations=285 imports=30 mints=341 failed=0
+ok
+test testnet::streamed_upload_recovery_and_100mib ... UPLOAD bytes=8388608 hash_match=true
+UPLOAD bytes=104857600 hash_match=true
+ok
+test tests::changed_snapshot_keeps_force_budget ... ok
+test tests::error_mapping_is_operation_specific_and_redacted ... ok
+test tests::flow_listener_connection_closes_on_cancel ... ok
+test tests::forces_are_serialized ... ok
+test tests::memory_sink_100mib ... MEMORY baseline_kib=76080 peak_kib=498492 growth_kib=422412
+ok
+test tests::partial_401_reopens_file ... ok
+test tests::redirects_are_errors ... ok
+test tests::refresh_mapping ... ok
+test tests::scripted_recovery ... ok
+test tests::stalls_and_cancellation ... TRANSPORT mode=0 elapsed_ms=357 queued_body_bytes=4395208
+TRANSPORT mode=1 elapsed_ms=300 queued_body_bytes=0
+TRANSPORT mode=2 elapsed_ms=0 queued_body_bytes=32808
+ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 89.62s
+
+     Running unittests src/bin/uniffi-bindgen.rs (rust/grant-auth-spike/target/debug/deps/uniffi_bindgen-a9fabb0b60b73d32)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests grant_auth_spike
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

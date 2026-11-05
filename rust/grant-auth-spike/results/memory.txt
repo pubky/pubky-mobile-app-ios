@@ -1,0 +1,22 @@
+warning: function pointer comparisons do not produce meaningful results since their addresses are not guaranteed to be unique
+  --> src/lib.rs:10:1
+   |
+10 | uniffi::setup_scaffolding!();
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the address of the same function can vary between different codegen units
+   = note: furthermore, different functions could have the same address after being merged together
+   = note: for more information visit <https://doc.rust-lang.org/nightly/core/ptr/fn.fn_addr_eq.html>
+   = note: `#[warn(unpredictable_function_pointer_comparisons)]` on by default
+   = note: this warning originates in the macro `uniffi::setup_scaffolding` (in Nightly builds, run with -Z macro-backtrace for more info)
+
+warning: `grant-auth-spike` (lib test) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+     Running unittests src/lib.rs (rust/grant-auth-spike/target/debug/deps/grant_auth_spike-1d9de46da240b74c)
+
+running 1 test
+test tests::memory_sink_100mib ... MEMORY baseline_kib=21476 peak_kib=30416 growth_kib=8940
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.71s
+
