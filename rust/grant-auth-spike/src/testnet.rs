@@ -339,6 +339,25 @@ async fn restore_errors_and_cancel_flow() {
         exp: 1,
     }
     .sign(&identity, pubky::GRANT_JWS_TYP);
+    assert!(matches!(
+        pubky::PubkySession::import_grant_secret(
+            "pubky-grant-credential-v1:invalid:invalid:invalid",
+            Some(net.client().unwrap())
+        )
+        .await,
+        Err(pubky::Error::Request(
+            pubky::errors::RequestError::Validation { .. }
+        ))
+    ));
+    assert!(matches!(
+        restore_with_client(
+            "pubky-grant-credential-v1:invalid:invalid:invalid".into(),
+            net.client().unwrap(),
+            CancelToken::new()
+        )
+        .await,
+        Err(AppError::AuthRejected)
+    ));
     for jws in ["malformed".to_string(), grant] {
         let secret = format!(
             "pubky-grant-credential-v1:{}:{}:{}",
@@ -346,6 +365,12 @@ async fn restore_errors_and_cancel_flow() {
             URL_SAFE_NO_PAD.encode(pop.secret()),
             jws
         );
+        assert!(matches!(
+            pubky::PubkySession::import_grant_secret(&secret, Some(net.client().unwrap())).await,
+            Err(pubky::Error::Authentication(
+                pubky::errors::AuthError::Validation(_)
+            ))
+        ));
         assert!(matches!(
             restore_with_client(secret, net.client().unwrap(), CancelToken::new()).await,
             Err(AppError::AuthRejected)
