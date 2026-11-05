@@ -1791,7 +1791,9 @@ dependencies = [
 name = "grant-auth-spike"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
+ "futures-executor",
  "futures-util",
  "pubky 0.17.1",
  "pubky-app-specs",

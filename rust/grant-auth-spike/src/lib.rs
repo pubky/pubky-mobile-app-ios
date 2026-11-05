@@ -47,6 +47,34 @@ fn status(s: u16, exchange: bool) -> AppError {
     }
 }
 fn map(e: pubky::Error, restore: bool) -> AppError {
+    #[cfg(test)]
+    if let pubky::Error::Request(pubky::errors::RequestError::Transport(ref transport)) = e {
+        eprintln!(
+            "SDK transport category: {:?}",
+            pubky::errors::RequestErrorKind::from_transport(transport)
+        );
+        let mut source = std::error::Error::source(transport);
+        while let Some(error) = source {
+            let text = error.to_string().to_lowercase();
+            for known in [
+                "reset",
+                "closed",
+                "incomplete",
+                "no_error",
+                "refused_stream",
+                "goaway",
+                "deadline",
+                "body",
+                "cancel",
+                "channel",
+            ] {
+                if text.contains(known) {
+                    eprintln!("transport source contains known category: {known}");
+                }
+            }
+            source = error.source();
+        }
+    }
     use pubky::{
         errors::{AuthError, RequestError},
         CredentialRefreshError,
@@ -210,12 +238,30 @@ async fn upload_attempt(
             }
             response
         } else {
-            session
-                .unwrap()
+            let session = session.unwrap();
+            let resource =
+                pubky::PubkyResource::new(session.public_key(), path).map_err(|e| map(e, false))?;
+            let expected = session
+                .client()
+                .request_async(
+                    pubky::Method::PUT,
+                    resource.to_transport_url().map_err(|e| map(e, false))?,
+                )
+                .await
+                .map_err(|e| map(e, false))?
+                .build()
+                .map_err(|_| AppError::Network)?
+                .url()
+                .clone();
+            let response = session
                 .storage()
                 .put(path, body)
                 .await
-                .map_err(|e| map(e, false))?
+                .map_err(|e| map(e, false))?;
+            if response.url() != &expected {
+                return Err(invalid());
+            }
+            response
         };
         if !response.status().is_success() {
             return Err(status(response.status().as_u16(), false));
@@ -307,7 +353,7 @@ where
 impl AppSession {
     pub async fn pubky(self: Arc<Self>) -> Result<String> {
         work(CancelToken::new(), async move {
-            Ok(self.session.public_key().to_string())
+            Ok(self.session.public_key().z32())
         })
         .await
     }
@@ -557,5 +603,7 @@ pub async fn restore_grant_flow(state: String) -> Result<Arc<GrantAuthFlow>> {
     })
     .await
 }
+#[cfg(test)]
+mod testnet;
 #[cfg(test)]
 mod tests;

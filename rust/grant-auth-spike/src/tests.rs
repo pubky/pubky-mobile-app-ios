@@ -293,7 +293,7 @@ async fn redirects_are_errors() {
         let file = local_file(8, "redirect").await;
         let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let dest = format!("http://{}/target", target.local_addr().unwrap());
-        let target = tokio::spawn(async move {
+        let mut target = tokio::spawn(async move {
             let (mut s, _) = target.accept().await.unwrap();
             let h = headers(&mut s).await;
             assert!(!String::from_utf8_lossy(&h)
@@ -316,8 +316,133 @@ async fn redirects_are_errors() {
                 .is_err()
         );
         server.await.unwrap();
-        target.abort();
-        let _ = target.await;
+        match tokio::time::timeout(Duration::from_millis(100), &mut target).await {
+            Ok(result) => result.unwrap(),
+            Err(_) => {
+                target.abort();
+                let _ = target.await;
+            }
+        }
         tokio::fs::remove_file(file).await.unwrap();
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn partial_401_reopens_file() {
+    let size = 8 * 1024 * 1024;
+    let file = local_file(size, "partial").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/upload", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        headers(&mut s).await;
+        let mut consumed = 0;
+        let mut b = [0; 8192];
+        while consumed < 1024 * 1024 {
+            consumed += s.read(&mut b).await.unwrap();
+        }
+        s.write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        let drain = tokio::spawn(async move {
+            let mut b = [0; 8192];
+            while let Ok(n) = s.read(&mut b).await {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+        let (mut s, _) = listener.accept().await.unwrap();
+        headers(&mut s).await;
+        let n = read_chunked(&mut s).await;
+        s.write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        drain.abort();
+        let _ = drain.await;
+        n
+    });
+    let m = Metrics::default();
+    recover(
+        &Mutex::new(()),
+        &m,
+        || async { "redacted".into() },
+        || async { Ok(()) },
+        || upload_attempt("", &file, Some(&url), Duration::from_secs(3), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.await.unwrap(), size);
+    assert_eq!(metric_value(&m.sends), 2);
+    tokio::fs::remove_file(file).await.unwrap();
+}
+fn metric_value(v: &AtomicU64) -> u64 {
+    v.load(SeqCst)
+}
+#[test]
+fn refresh_mapping() {
+    for s in [None, Some(401), Some(404), Some(503)] {
+        let error = pubky::Error::CredentialRefresh(pubky::CredentialRefreshError::Request {
+            status: s.map(|s| pubky::StatusCode::from_u16(s).unwrap()),
+        });
+        assert_eq!(
+            map(error, false),
+            match s {
+                None => AppError::Network,
+                Some(503) => AppError::Server { status: 503 },
+                _ => AppError::AuthRejected,
+            }
+        );
+    }
+}
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_listener_connection_closes_on_cancel() {
+    for approving in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/inbox", listener.local_addr().unwrap());
+        let ready = Arc::new(tokio::sync::Notify::new());
+        let notify = ready.clone();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            headers(&mut socket).await;
+            notify.notify_one();
+            let mut b = [0];
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), socket.read(&mut b))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+        });
+        let flow = start_with_client(
+            "/pub/:rw".into(),
+            FlowKind::Signin,
+            "pubky.app".into(),
+            url,
+            XCallback {
+                source: None,
+                success: None,
+                error: None,
+                cancel: None,
+            },
+            PubkyHttpClient::new().unwrap(),
+        )
+        .await
+        .unwrap();
+        ready.notified().await;
+        let waiter = if approving {
+            let f = flow.clone();
+            Some(tokio::spawn(
+                async move { f.approve(CancelToken::new()).await },
+            ))
+        } else {
+            None
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        flow.cancel().await.unwrap();
+        if let Some(waiter) = waiter {
+            assert!(matches!(waiter.await.unwrap(), Err(AppError::Cancelled)));
+        }
+        server.await.unwrap();
     }
 }

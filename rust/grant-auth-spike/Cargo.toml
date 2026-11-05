@@ -20,6 +20,8 @@ pubky-testnet = "=0.17.1"
 pubky-homeserver = "=0.17.1"
 tokio-postgres = "0.7"
 blake3 = "1"
+futures-executor = "0.3"
+base64 = "0.22"
 [profile.release]
 opt-level = "z"
 lto = true
