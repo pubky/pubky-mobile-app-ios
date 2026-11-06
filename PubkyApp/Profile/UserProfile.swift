@@ -23,6 +23,21 @@ struct NexusUserDetails: Codable, Equatable, Sendable {
     }
 }
 
+extension NexusUserDetails {
+    /// A null `bio` reads as empty, as on the web (`userDetails.bio ?? ''`): Nexus writes a stub without one when it
+    /// ingests an account before reading its profile. In an extension so the memberwise initializer stays.
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        name = try container.decode(String.self, forKey: .name)
+        bio = try container.decodeIfPresent(String.self, forKey: .bio) ?? ""
+        image = try container.decodeIfPresent(String.self, forKey: .image)
+        links = try container.decodeIfPresent([Link].self, forKey: .links)
+        status = try container.decodeIfPresent(String.self, forKey: .status)
+        indexedAt = try container.decode(Int64.self, forKey: .indexedAt)
+    }
+}
+
 /// What the profile screen renders. Kept in memory only.
 struct UserProfile: Equatable, Sendable {
     let pubky: String

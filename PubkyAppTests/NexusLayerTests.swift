@@ -2,6 +2,14 @@ import Foundation
 import Testing
 @testable import PubkyApp
 
+/// An account Nexus ingested before reading its profile, as production answers for it (`v0/user/{id}/details` and
+/// `v0/user/{id}`, captured 2026-11-06): the name is the id, and the bio, links, status and image are null.
+enum NexusStubUser {
+    static let id = "68rkfi1d78baobycj6w4b7dga43o8qtnuhubban5at6qywrieb5y"
+    static let details = #"{"name":"68rkfi1d78baobycj6w4b7dga43o8qtnuhubban5at6qywrieb5y","bio":null,"id":"68rkfi1d78baobycj6w4b7dga43o8qtnuhubban5at6qywrieb5y","links":null,"status":null,"image":null,"indexed_at":1784731163493,"deleted":false,"epoch":"v0"}"#
+    static let user = #"{"details":\#(details),"counts":{"tagged":0,"tags":0,"unique_tags":0,"posts":0,"replies":0,"collections":0,"following":0,"followers":1,"friends":0,"bookmarks":0},"tags":[],"relationship":{"following":false,"followed_by":false},"social_graph_status":"networked"}"#
+}
+
 struct NexusModelsTests {
     @Test func decodesPostFromNexusShape() throws {
         let data = NexusFixtures.data(NexusFixtures.postJSON(id: "P1", content: "hi", indexedAt: 42, kind: "image", attachments: [NexusFixtures.fileURI], replies: 3, tags: [("pubky", 2)]))
@@ -45,6 +53,29 @@ struct NexusModelsTests {
         #expect(user.details.id == "u")
         #expect(user.relationship.following)
         #expect(user.socialGraphStatus == nil)
+    }
+
+    @Test func decodesANexusStubsNullBioAsEmpty() throws {
+        let details = try JSONDecoder().decode(NexusUserDetails.self, from: Data(NexusStubUser.details.utf8))
+        #expect(details.bio == "")
+        #expect(details.id == NexusStubUser.id)
+        #expect(details.name == NexusStubUser.id)
+        #expect(details.image == nil)
+        #expect(details.links == nil)
+        #expect(details.status == nil)
+        #expect(details.indexedAt == 1_784_731_163_493)
+    }
+
+    @Test func userDetailsDecodesItsOtherFieldsAsBefore() throws {
+        let json = #"{"id":"u","name":"N","bio":"B","image":"pubky://i","links":[{"title":"Site","url":"https://pubky.app"}],"status":"S","indexed_at":7}"#
+        let details = try JSONDecoder().decode(NexusUserDetails.self, from: Data(json.utf8))
+        let expected = NexusUserDetails(id: "u", name: "N", bio: "B", image: "pubky://i", links: [.init(title: "Site", url: "https://pubky.app")], status: "S", indexedAt: 7)
+        #expect(details == expected)
+
+        for incomplete in [#"{"name":"N","indexed_at":7}"#, #"{"id":"u","indexed_at":7}"#, #"{"id":"u","name":"N"}"#] {
+            let decoded = try? JSONDecoder().decode(NexusUserDetails.self, from: Data(incomplete.utf8))
+            #expect(decoded == nil, "the id, name and timestamp stay required")
+        }
     }
 
     @Test func timelinePostRoundTripsThroughCodable() throws {
@@ -187,6 +218,53 @@ struct NexusRepositoryTests {
 
         let offline = makeRepository(http: FakeHTTPClient { _ in .failure })
         await #expect(throws: NexusError.network) { try await offline.fetchTimeline(FeedFilter(reach: .all), viewer: "v", useBootstrap: false) }
+    }
+
+    @Test func fetchUserLoadsANexusStubAndCachesIt() async throws {
+        let repo = makeRepository(http: FakeHTTPClient(status: 200, body: Data(NexusStubUser.user.utf8)))
+        let user = try await repo.fetchUser(NexusStubUser.id, viewer: SDKFixtures.pubky)
+        #expect(user.details.id == NexusStubUser.id)
+        #expect(user.details.bio == "")
+        #expect(user.counts.followers == 1)
+        #expect(user.socialGraphStatus == "networked")
+
+        guard case .fresh(let cached) = await repo.cachedUser(NexusStubUser.id, viewer: SDKFixtures.pubky) else { Issue.record("expected fresh cache"); return }
+        #expect(cached == user, "the cached copy re-encodes the empty bio and reads it back")
+    }
+
+    @Test func usersByIDsKeepsANexusStubInTheList() async throws {
+        let other = String(decoding: NexusFixtures.data(NexusFixtures.userJSON(id: NexusFixtures.author, name: "Fixture Author")), as: UTF8.self)
+        let http = FakeHTTPClient(status: 200, body: Data("[\(NexusStubUser.user),\(other)]".utf8))
+        let repo = makeRepository(http: http)
+
+        let details = try await repo.fetchUserDetails([NexusStubUser.id, NexusFixtures.author], viewer: SDKFixtures.pubky)
+        #expect(details[NexusStubUser.id]?.bio == "")
+        #expect(details[NexusFixtures.author]?.name == "Fixture Author")
+        #expect(requestPaths(http).contains { $0.hasSuffix("/v0/stream/users/by_ids") })
+    }
+
+    @Test func aPostByANexusStubKeepsItsAuthor() async throws {
+        let posts = NexusFixtures.data([NexusFixtures.postJSON(id: "P1", author: NexusStubUser.id, content: "hi", indexedAt: 1)])
+        let users = Data("[\(NexusStubUser.user)]".utf8)
+        let repo = makeRepository(http: FakeHTTPClient { request in
+            guard let path = request.url?.path else { return .http(status: 404, body: Data()) }
+            if path.hasSuffix("/v0/stream/posts") { return .http(status: 200, body: posts) }
+            if path.hasSuffix("/v0/stream/users/by_ids") { return .http(status: 200, body: users) }
+            return .http(status: 404, body: Data())
+        })
+
+        let page = try await repo.fetchTimeline(FeedFilter(reach: .all), viewer: SDKFixtures.pubky, useBootstrap: false)
+        #expect(page.posts.first?.author?.id == NexusStubUser.id)
+    }
+
+    /// `NexusBootstrap.users` is a plain array: one user that fails to decode fails the whole home feed.
+    @Test func aNexusStubDoesNotFailTheBootstrap() async throws {
+        let post = String(decoding: NexusFixtures.data(NexusFixtures.postJSON(id: "P1", author: NexusStubUser.id, content: "hi", indexedAt: 1)), as: UTF8.self)
+        let body = #"{"users":[\#(NexusStubUser.user)],"posts":[\#(post)],"files":[],"ids":{"stream":["\#(NexusStubUser.id):P1"],"influencers":[],"recommended":[],"hot_tags":[]},"indexed":true}"#
+        let repo = makeRepository(http: FakeHTTPClient(status: 200, body: Data(body.utf8)))
+
+        let page = try await repo.fetchTimeline(FeedFilter(reach: .following), viewer: SDKFixtures.pubky, useBootstrap: true)
+        #expect(page.posts.first?.author?.id == NexusStubUser.id)
     }
 }
 
