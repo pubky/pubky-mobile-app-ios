@@ -43,6 +43,12 @@ struct ProfileServiceTests {
         #expect(profile.name == nil)
     }
 
+    @Test func aNullBioStillFindsTheProfile() async {
+        let http = FakeHTTPClient(status: 200, body: Data(NexusStubUser.details.utf8))
+        let outcome = await service(http).fetchProfile(pubky: NexusStubUser.id)
+        #expect(outcome == .found(UserProfile(pubky: NexusStubUser.id, name: NexusStubUser.id, avatarURL: nil)))
+    }
+
     @Test func notFoundNetworkFailureBadStatusAndDecoding() async {
         #expect(await service(FakeHTTPClient(status: 404, body: Data())).fetchProfile(pubky: pubky) == .notFound)
         #expect(await service(FakeHTTPClient { _ in .failure }).fetchProfile(pubky: pubky) == .failure(.network))
