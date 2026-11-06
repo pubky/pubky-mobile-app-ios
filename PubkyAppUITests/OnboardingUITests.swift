@@ -83,7 +83,10 @@ final class OnboardingUITests: XCTestCase {
         continueFromTags(app)
 
         // The starter pack: the Fixture Author, with the interest they share.
-        XCTAssertTrue(element(app, "onboarding.suggestion.\(author)").waitForExistence(timeout: 10))
+        let suggestion = element(app, "onboarding.suggestion.\(author)")
+        XCTAssertTrue(suggestion.waitForExistence(timeout: 10))
+        let tagsStat = suggestion.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Tags 1")).firstMatch
+        XCTAssertTrue(tagsStat.exists, "TAGS is the fixture's `tagged` (1), as on the web, not its `tags` (0)")
         let sharedTag = element(app, "onboarding.suggestionTag.\(author).bitcoin")
         XCTAssertTrue(sharedTag.exists, "the tag shared with the interests")
         XCTAssertEqual(sharedTag.elementType, .staticText, "display-only: read as text, not as a button")

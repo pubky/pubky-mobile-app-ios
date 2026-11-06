@@ -490,7 +490,7 @@ private struct SuggestedUserCard: View {
                 }
                 Spacer(minLength: 0)
                 HStack(spacing: Spacing.s3) {
-                    stat("TAGS", suggestion.user.counts.tags)
+                    stat("TAGS", suggestion.user.counts.tagged)
                     stat("POSTS", suggestion.user.counts.posts)
                 }
             }
