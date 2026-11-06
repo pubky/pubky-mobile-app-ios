@@ -60,4 +60,10 @@ struct AvatarViewOverrideTests {
         #expect(AvatarView.source(url: theirs, pubky: nil, viewer: viewer, entry: entry(.replaced(file))) == .remote(theirs), "a site that does not say whose")
         #expect(AvatarView.source(url: cdn, pubky: viewer, viewer: nil, entry: entry(.deleted)) == .remote(cdn), "no local profile")
     }
+
+    /// Web `--avatar-zoom-size`: `min(362px, 90vw)`.
+    @Test func theEnlargedAvatarIs90PercentOfTheWidthUpTo362Points() {
+        #expect(AvatarZoomView.size(forWidth: 320) == 288)
+        #expect(AvatarZoomView.size(forWidth: 430) == 362)
+    }
 }

@@ -51,6 +51,8 @@ enum AccessibilityID {
     static let profileName = "profile.name"
     static let profilePubky = "profile.pubky"
     static let profileAvatar = "profile.avatar"
+    /// The enlarged picture a tap on the profile's avatar opens.
+    static let profileAvatarZoom = "profile.avatar.zoom"
     static let profileUserList = "profile.userList"
     static let profileTaggedList = "profile.taggedList"
     static let profileSeeAllTags = "profile.seeAllTags"

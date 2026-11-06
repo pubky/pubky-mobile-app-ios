@@ -26,7 +26,7 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
   embedded original; replies.
 - Profiles for everyone (the signed-in user's included): overview with "Tagged as" and links, posts, replies,
   followers, following, friends, tagged, collections, and notifications on your own profile with an unread badge
-  that clears on the web too (`last_read` on the homeserver).
+  that clears on the web too (`last_read` on the homeserver). Tapping a profile's picture enlarges it, as on the web.
 - Hot (tags, active users, trending posts with reach and timeframe filters), Search (full text, or multi-tag with
   chips), Collections (bookmarks, yours, followed, discover), tag feeds.
 - Settings to the web's layout: account, notification and privacy toggles, muted users, FAQ, legal.
