@@ -139,7 +139,7 @@ final class DeletedPostsModel {
         counts.replies > 0 || counts.reposts > 0 || counts.tags > 0 ? .tombstone : .removed
     }
 
-    /// The counts as the viewer's cards show them: Nexus's, plus the viewer's own replies, reposts and tags it has not
+    /// The counts a delete is judged by: Nexus's, plus the viewer's own replies, reposts and tags it has not
     /// indexed yet (web: the local writes bump the counts `isPostLinked` reads), less the replies they deleted for good.
     private func shownCounts(of post: TimelinePost) -> NexusPostCounts {
         let counts = post.post.counts

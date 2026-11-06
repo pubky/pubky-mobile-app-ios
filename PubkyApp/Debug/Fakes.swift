@@ -619,7 +619,7 @@ enum NexusFixtures {
                 "id": id, "content": content, "indexed_at": indexedAt, "author": author, "kind": kind,
                 "uri": "pubky://\(author)/pub/pubky.app/posts/\(id)", "attachments": attachments,
             ],
-            "counts": ["tags": tags.count, "unique_tags": tags.count, "replies": replies, "reposts": 0],
+            "counts": ["tags": tags.reduce(0) { $0 + $1.1 }, "unique_tags": tags.count, "replies": replies, "reposts": 0],
             "tags": tags.map { ["label": $0.0, "taggers": [SDKFixtures.pubky], "taggers_count": $0.1, "relationship": false] },
             "relationships": ["replied": (replied as Any?) ?? NSNull(), "reposted": (reposted as Any?) ?? NSNull(), "mentioned": []],
             "bookmark": bookmarked ? ["id": "2GN0JCHX9NYXPECQDS8KSMSE7M", "indexed_at": indexedAt] as [String: Any] : NSNull(),
