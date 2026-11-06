@@ -203,7 +203,7 @@ struct PostCardView: View {
             let replies = replyCount(of: target)
             // A repost the viewer just made counts at once (see `displayedRepostCount`).
             let reposts = localPosts?.displayedRepostCount(for: target) ?? target.post.counts.reposts
-            PostActionPill(icon: .iconTag, count: target.post.counts.tags, accessibilityLabel: "\(target.post.counts.tags) tags")
+            PostActionPill(icon: .iconTag, count: target.post.counts.uniqueTags, accessibilityLabel: "\(target.post.counts.uniqueTags) tags")
             // Replies the viewer just wrote count at once, and once (see `displayedReplyCount`).
             PostActionPill(icon: .iconMessageCircle, count: replies, accessibilityLabel: "\(replies) replies", hint: "Reply to this post", identifier: AccessibilityID.replyPill) {
                 compose(.reply(to: target))
