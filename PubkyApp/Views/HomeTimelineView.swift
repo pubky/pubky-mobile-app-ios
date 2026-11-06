@@ -14,6 +14,8 @@ struct HomeTimelineView: View {
 
     @State private var showsFilters = false
     @State private var showsDiscovery = false
+    /// Bumped by the logo to scroll the feed back to its top (`PostListView`).
+    @State private var scrollToTopRequest = 0
     /// The Create Feed / Edit Feed sheet (`FeatureFlags.customFeedWrites`).
     @State private var feedEditor: FeedEditor?
     /// For the confirmations of a saved feed's write.
@@ -57,7 +59,7 @@ struct HomeTimelineView: View {
             }
             .padding(.horizontal, Spacing.s4)
 
-            PostListView(model: model, endpoints: endpoints)
+            PostListView(model: model, endpoints: endpoints, scrollToTopRequest: scrollToTopRequest)
         }
         .background(Color.baseBackground)
         .toolbar(.hidden, for: .navigationBar)
@@ -129,16 +131,23 @@ struct HomeTimelineView: View {
     }
 
     /// Figma "Pubky / Navbar / Signed in": filters (ghost icon), centered logo, feed tips (ghost icon).
+    /// The logo scrolls the feed to its top, as on the web (`Logo`, `handleFeedNavClick`).
     private var navbar: some View {
         HStack {
             GhostIconButton(icon: .iconSlidersHorizontal, label: "Filters") { showsFilters = true }
                 .accessibilityIdentifier(AccessibilityID.homeFiltersButton)
             Spacer()
-            Image(.pubkyLogo)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 109, height: 36)
-                .accessibilityLabel("Pubky")
+            Button { scrollToTopRequest += 1 } label: {
+                Image(.pubkyLogo)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 109, height: 36)
+                    .frame(width: 109, height: 48)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Pubky")
+            .accessibilityIdentifier(AccessibilityID.homeLogo)
             Spacer()
             GhostIconButton(icon: .iconLightbulb, label: "Discover") { showsDiscovery = true }
                 .accessibilityIdentifier(AccessibilityID.homeDiscoveryButton)
@@ -308,6 +317,8 @@ struct PostListView: View {
     var bottomInset: CGFloat = 0
     var emptyTitle = "Nothing here yet"
     var emptyDetail: String?
+    /// A change scrolls the list back to its first post.
+    var scrollToTopRequest = 0
 
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
@@ -336,20 +347,26 @@ struct PostListView: View {
     }
 
     var body: some View {
-        content
-            // Forget the local copies Nexus now returns (here, not in `body`: it changes observable state).
-            .onChange(of: model.posts, initial: true) { _, posts in
-                localPosts?.reconcile(with: posts)
-                deletedPosts?.reconcile(with: posts)
+        ScrollViewReader { proxy in
+            content.onChange(of: scrollToTopRequest) { _, _ in
+                // The list's first row, not `model.posts.first`: that may be hidden, and local posts sit above it.
+                guard let first = (localPostsOnTop + visiblePosts).first else { return }
+                withAnimation { proxy.scrollTo(first.id, anchor: .top) }
             }
-            // When the newest page ends on a hidden (muted) post, the row-driven trigger never fires:
-            // keep fetching until a visible post lands at the tail or the stream ends. Keyed on the tail's
-            // hidden state too: signing in, the mutes arrive from the homeserver after the first page, and a
-            // page that just became all-muted must page on (web `TimelineFeedContent` re-filters on mute changes).
-            .task(id: FillTrigger(count: model.posts.count, tailHidden: model.posts.last.map(isHidden) ?? false)) {
-                guard case .loaded = model.phase, let last = model.posts.last, !model.reachedEnd else { return }
-                if isHidden(last) { await model.loadMore() }
-            }
+        }
+        // Forget the local copies Nexus now returns (here, not in `body`: it changes observable state).
+        .onChange(of: model.posts, initial: true) { _, posts in
+            localPosts?.reconcile(with: posts)
+            deletedPosts?.reconcile(with: posts)
+        }
+        // When the newest page ends on a hidden (muted) post, the row-driven trigger never fires:
+        // keep fetching until a visible post lands at the tail or the stream ends. Keyed on the tail's
+        // hidden state too: signing in, the mutes arrive from the homeserver after the first page, and a
+        // page that just became all-muted must page on (web `TimelineFeedContent` re-filters on mute changes).
+        .task(id: FillTrigger(count: model.posts.count, tailHidden: model.posts.last.map(isHidden) ?? false)) {
+            guard case .loaded = model.phase, let last = model.posts.last, !model.reachedEnd else { return }
+            if isHidden(last) { await model.loadMore() }
+        }
     }
 
     /// What re-runs the fill-past-hidden-posts task: a new page, or the tail becoming hidden (mutes arriving).

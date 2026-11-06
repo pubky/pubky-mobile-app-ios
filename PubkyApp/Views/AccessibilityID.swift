@@ -22,6 +22,7 @@ enum AccessibilityID {
 
     static let homeScreen = "screen.home"
     static let homeFiltersButton = "home.filters"
+    static let homeLogo = "home.logo"
     static let homeDiscoveryButton = "home.discovery"
     static let homeProfileButton = "home.profile"
     static let homeList = "home.list"
