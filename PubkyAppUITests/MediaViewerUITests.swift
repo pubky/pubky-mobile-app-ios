@@ -67,4 +67,29 @@ final class MediaViewerUITests: XCTestCase {
         screenshot(app, "zoomed")
         XCTAssertTrue(viewer.exists)
     }
+
+    /// A profile's avatar enlarges on a tap (web `AvatarZoomModal`), even with no picture, as the fixture viewer has: a
+    /// tap on it leaves it open and a tap outside closes it.
+    func testTappingTheProfileAvatarEnlargesItAndATapOutsideClosesIt() {
+        let app = launch()
+        let profile = app.buttons["home.profile"]
+        XCTAssertTrue(profile.waitForExistence(timeout: 15))
+        profile.tap()
+        XCTAssertTrue(element(app, "screen.profile").waitForExistence(timeout: 10))
+        let avatar = element(app, "profile.avatar.initial").firstMatch
+        XCTAssertTrue(avatar.waitForExistence(timeout: 10), "the fixture viewer has no picture")
+
+        avatar.tap()
+        let zoom = element(app, "profile.avatar.zoom")
+        XCTAssertTrue(zoom.waitForExistence(timeout: 5), "the avatar enlarged")
+        XCTAssertEqual(zoom.label, "Satoshi's avatar enlarged")
+        screenshot(app, "avatar-zoom")
+
+        zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertFalse(zoom.waitForNonExistence(timeout: 2), "a tap on the picture leaves it open")
+
+        zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+        XCTAssertTrue(zoom.waitForNonExistence(timeout: 5), "a tap outside closes it")
+        XCTAssertTrue(avatar.exists, "back on the profile")
+    }
 }

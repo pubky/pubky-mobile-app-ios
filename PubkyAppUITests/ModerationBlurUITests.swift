@@ -128,4 +128,23 @@ final class ModerationBlurUITests: XCTestCase {
         avatar.tap()
         XCTAssertTrue(element(app, "screen.userProfile").waitForExistence(timeout: 10), "shown now, the picture opens the profile like any other")
     }
+
+    /// On the flagged author's profile the first tap on the blurred picture shows it instead of enlarging it, and the next
+    /// tap enlarges it. The card's name opens the profile: a tap on the card's picture would already have shown it.
+    func testAFlaggedProfilePictureIsShownByATapBeforeTheNextEnlargesIt() {
+        let app = launch()
+        let author = app.buttons["Open profile of Flagged Author"].firstMatch
+        XCTAssertTrue(author.waitForExistence(timeout: 15))
+        author.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 70, dy: 0)).tap()
+        XCTAssertTrue(element(app, "screen.userProfile").waitForExistence(timeout: 10))
+        let picture = element(app, "profile.avatar.image").firstMatch
+        XCTAssertTrue(picture.waitForExistence(timeout: 10), "the fixture image loader serves it offline")
+        let zoom = element(app, "profile.avatar.zoom")
+
+        picture.tap()
+        XCTAssertFalse(zoom.waitForExistence(timeout: 2), "the tap showed the picture, it did not enlarge it")
+
+        picture.tap()
+        XCTAssertTrue(zoom.waitForExistence(timeout: 5), "shown now, the picture enlarges like any other")
+    }
 }

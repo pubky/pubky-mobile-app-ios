@@ -375,13 +375,14 @@ struct ProfileHeaderView: View {
 
     @State private var copiedPubky = false
     @State private var choosingStatus = false
+    @State private var zoomingAvatar = false
     @Environment(PreferencesModel.self) private var preferences: PreferencesModel?
     @Environment(ProfileStatusModel.self) private var statusModel: ProfileStatusModel?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     #if DEBUG
-    /// The UI tests' hook on the avatar, which makes it a VoiceOver element. Release keeps it hidden, beside the name
-    /// it would repeat.
+    /// The UI tests' hook on the avatar, which makes it a VoiceOver element. Release keeps the picture hidden: the
+    /// button around it is the element, with its own label.
     private static let avatarAccessibilityID: String? = AccessibilityID.profileAvatar
     #else
     private static let avatarAccessibilityID: String? = nil
@@ -390,17 +391,28 @@ struct ProfileHeaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
             AdaptiveStack(spacing: Spacing.s4) {
-                AvatarView(
-                    url: user.details.image == nil ? nil : endpoints.avatarURL(pubky: user.details.id, indexedAt: user.details.indexedAt),
-                    name: user.details.name,
-                    size: 64,
-                    pubky: user.details.id,
-                    accessibilityID: Self.avatarAccessibilityID,
-                    // The web's `alt`: the person's name.
-                    accessibilityName: user.details.name.isEmpty ? "Unnamed" : user.details.name
-                )
+                // Web `ProfilePageHeader`: on any profile, with a picture or not, a tap enlarges the avatar.
+                Button {
+                    zoomingAvatar = true
+                } label: {
+                    AvatarView(
+                        url: avatarURL,
+                        name: user.details.name,
+                        size: 64,
+                        pubky: user.details.id,
+                        accessibilityID: Self.avatarAccessibilityID,
+                        // The web's `alt`: the person's name.
+                        accessibilityName: displayName
+                    )
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(displayName)
+                .accessibilityHint("Opens the picture")
+                .fullScreenCover(isPresented: $zoomingAvatar) {
+                    AvatarZoomView(url: avatarURL, name: user.details.name, pubky: user.details.id, accessibilityName: displayName)
+                }
                 VStack(alignment: .leading, spacing: Spacing.s1) {
-                    Text(user.details.name.isEmpty ? "Unnamed" : user.details.name)
+                    Text(displayName)
                         .font(.custom(PubkyFont.Family.bold, size: 24, relativeTo: .title2))
                         .foregroundStyle(Color.baseForeground)
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
@@ -490,6 +502,14 @@ struct ProfileHeaderView: View {
 
     private var profileURL: URL {
         URL(string: "https://pubky.app/profile/\(user.details.id)") ?? endpoints.configuration.nexusURL
+    }
+
+    private var avatarURL: URL? {
+        user.details.image == nil ? nil : endpoints.avatarURL(pubky: user.details.id, indexedAt: user.details.indexedAt)
+    }
+
+    private var displayName: String {
+        user.details.name.isEmpty ? "Unnamed" : user.details.name
     }
 }
 

@@ -1152,6 +1152,9 @@ carousel dialog: every image and video of the post, swiped through, the card's p
 at most 2048 px), a "2/3" counter and a close button. A picture zooms with a pinch or a double tap (a `UIScrollView`,
 the phone's version of the web's Fullscreen button), and pulling it down at full size closes the viewer.
 
+Tapping a profile's avatar opens `AvatarZoomView` (the web's `AvatarZoomModal`), not `MediaViewer`: the same `AvatarView`
+at `min(362 pt, 90% of the width)` over a 60% black backdrop, closed by a tap outside it, with no close button or zoom.
+
 A video or audio file just posted plays from its uploaded file (`MediaAttachmentsView.playbackURL` asks
 `LocalPostsModel.localFileURL`), as the web plays its object URLs, and the player is rebuilt when the overlay lets the
 file go. A document is still opened from the CDN, since `openURL` refuses `file:` URLs where the web opens a `blob:`

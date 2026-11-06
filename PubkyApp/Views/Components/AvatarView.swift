@@ -158,3 +158,39 @@ private struct AvatarAccessibility: ViewModifier {
         }
     }
 }
+
+/// What tapping a profile's avatar opens (the web's `AvatarZoomModal`): the picture as a circle over the dimmed profile.
+/// A tap outside the circle closes it and a tap on the picture does not, though a blurred one still takes its tap.
+struct AvatarZoomView: View {
+    let url: URL?
+    let name: String?
+    let pubky: String?
+    /// The person's name, as VoiceOver says it.
+    let accessibilityName: String
+
+    @Environment(\.dismiss) private var dismiss
+
+    /// Web `--avatar-zoom-size`: `min(362px, 90vw)`.
+    nonisolated static func size(forWidth width: CGFloat) -> CGFloat {
+        min(362, width * 0.9)
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack {
+                Color.black.opacity(0.6)
+                    .ignoresSafeArea()
+                    .onTapGesture { dismiss() }
+                AvatarView(url: url, name: name, size: Self.size(forWidth: proxy.size.width), pubky: pubky)
+                    // The corners of its square are outside the circle, so they close it too (web `rounded-full`).
+                    .contentShape(Circle())
+            }
+        }
+        .presentationBackground(.clear)
+        .accessibilityElement(children: .ignore)
+        .accessibilityAddTraits(.isImage)
+        .accessibilityLabel("\(accessibilityName)'s avatar enlarged")
+        .accessibilityIdentifier(AccessibilityID.profileAvatarZoom)
+        .accessibilityAction(.escape) { dismiss() }
+    }
+}
