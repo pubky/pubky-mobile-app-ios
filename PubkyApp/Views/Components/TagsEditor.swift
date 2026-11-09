@@ -12,6 +12,8 @@ struct TagsEditor: View {
     /// How many chips to show before the rest is folded (nil shows all).
     var limit: Int? = nil
     var showsAdd = true
+    /// When set, the expanded form a post card's tag pill reveals, in place of the chips (web `PostTagsPanel`).
+    var panel: PostTagsPanelModel? = nil
 
     @Environment(TagModel.self) private var tags: TagModel?
     @Environment(\.postLinkHandler) private var linkHandler
@@ -22,6 +24,22 @@ struct TagsEditor: View {
     private var merged: [NexusTag] { tags?.tags(for: uri, nexus: nexusTags) ?? nexusTags }
 
     var body: some View {
+        Group {
+            if let panel {
+                expanded(panel)
+            } else {
+                chips
+            }
+        }
+        // Only the "+" opens the field focused: what it left open does not carry over to the other form.
+        .onChange(of: panel != nil) { _, _ in
+            isAdding = false
+            focused = false
+            draft = ""
+        }
+    }
+
+    private var chips: some View {
         FlowLayout(spacing: Spacing.s2) {
             ForEach(visible, id: \.label) { tag in
                 TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship) {
@@ -65,6 +83,44 @@ struct TagsEditor: View {
         }
     }
 
+    /// The field over one row per tag. The pill only reveals the tags, so the field is not focused and no keyboard comes
+    /// up (web `PostInlineTagsActions`: the "+" owns autofocus). The rows scroll inside a cap, like the web's `max-h-80`:
+    /// the card stays short, and a row asks for the next page when it is really scrolled into view.
+    @ViewBuilder
+    private func expanded(_ panel: PostTagsPanelModel) -> some View {
+        // The post view's five until the first page arrives.
+        let nexus = panel.tags.hasLoaded ? panel.tags.tags : nexusTags
+        let shown = tags?.tags(for: uri, nexus: nexus) ?? nexus
+        VStack(alignment: .leading, spacing: Spacing.s2) {
+            addField
+            if !shown.isEmpty {
+                CappedHeight(maxHeight: 320) {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: Spacing.s2) {
+                            ForEach(shown, id: \.label) { tag in
+                                TaggedTagRow(tag: tag, toggle: { Task { await tags?.toggle(uri: uri, label: tag.label, nexusRelationship: nexus.first { $0.label == tag.label }?.relationship ?? false) } }, taggers: panel.taggers, endpoints: panel.endpoints)
+                                    .task { await panel.tags.loadMoreIfNeeded(currentLabel: tag.label) }
+                            }
+                            if panel.tags.isLoadingMore && panel.tags.hasLoaded {
+                                HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }
+                            } else if panel.tags.pagingError != nil {
+                                PagingRetryRow { Task { await panel.tags.loadMore() } }
+                            }
+                        }
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // A tap between the controls stays on the panel instead of opening the post (web: `event.stopPropagation()`).
+        .background { Color.clear.contentShape(Rectangle()).onTapGesture {}.accessibilityHidden(true) }
+        .task { await panel.tags.onAppear() }
+        .task(id: nexus.flatMap(\.taggers)) {
+            await panel.taggers.load(ids: nexus.flatMap { $0.taggers.prefix(5) })
+        }
+    }
+
     private var visible: [NexusTag] {
         guard let limit else { return merged }
         return Array(merged.prefix(limit))
@@ -89,14 +145,17 @@ struct TagsEditor: View {
                 .onChange(of: focused) { _, isFocused in if !isFocused, draft.isEmpty { isAdding = false } }
                 .frame(width: 112)
                 .accessibilityIdentifier(AccessibilityID.addTagField)
-            Button {
-                draft = ""
-                isAdding = false
-            } label: {
-                Image(.iconX).resizable().frame(width: 12, height: 12).foregroundStyle(Color.baseMutedForeground)
+            // The panel's field stays open, there is nothing to cancel.
+            if isAdding {
+                Button {
+                    draft = ""
+                    isAdding = false
+                } label: {
+                    Image(.iconX).resizable().frame(width: 12, height: 12).foregroundStyle(Color.baseMutedForeground)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Cancel")
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Cancel")
         }
         .padding(.horizontal, Spacing.s3)
         .padding(.vertical, 6)
@@ -111,5 +170,21 @@ struct TagsEditor: View {
         isAdding = false
         guard !label.trimmingCharacters(in: .whitespaces).isEmpty else { return }
         Task { _ = await tags.add(uri: uri, rawLabel: label) }
+    }
+}
+
+/// Gives its one subview the height it asks for, up to `maxHeight`: a `ScrollView` that stops at the end of short
+/// content instead of filling the cap.
+private struct CappedHeight: Layout {
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: proposal.width ?? size.width, height: min(size.height, maxHeight))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

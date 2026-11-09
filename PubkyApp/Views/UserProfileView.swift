@@ -591,6 +591,53 @@ private struct TagSearchRow: View {
     }
 }
 
+/// One tag and who applied it (web `TaggedItem`): the chip and its search button, then up to five taggers' avatars and
+/// "+N". Tapping a tagger opens their profile.
+struct TaggedTagRow: View {
+    let tag: NexusTag
+    /// Toggles the viewer's tag; nil makes the chip open the tag feed.
+    let toggle: (() -> Void)?
+    let taggers: TaggersModel
+    let endpoints: NexusEndpoints
+
+    @Environment(\.postLinkHandler) private var linkHandler
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Spacing.s3) {
+            TagSearchRow(tag: tag, toggle: toggle) { linkHandler.open(.tag(label: tag.label)) }
+            Spacer(minLength: 0)
+            HStack(spacing: -8) {
+                ForEach(tag.taggers.prefix(5), id: \.self) { tagger in
+                    Button {
+                        linkHandler.open(.profile(pubky: tagger))
+                    } label: {
+                        let details = taggers.taggers[tagger]
+                        AvatarView(
+                            url: details?.image == nil ? nil : endpoints.avatarURL(pubky: tagger, indexedAt: details?.indexedAt ?? 0),
+                            name: details?.name ?? tagger,
+                            size: 28,
+                            pubky: tagger
+                        )
+                        .overlay(Circle().strokeBorder(Color.baseBackground, lineWidth: 2))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open profile of \(name(for: tagger))")
+                }
+                if tag.taggersCount > 5 {
+                    Text("+\(tag.taggersCount - 5)")
+                        .font(PubkyFont.label)
+                        .foregroundStyle(Color.baseMutedForeground)
+                        .padding(.leading, Spacing.s3)
+                }
+            }
+        }
+    }
+
+    private func name(for tagger: String) -> String {
+        taggers.taggers[tagger].map { $0.name.isEmpty ? "Unnamed" : $0.name } ?? tagger.shortPubky
+    }
+}
+
 // MARK: - Lists
 
 /// Followers / following / friends: paged Figma "Pubky / Users / Details" cards.
@@ -728,7 +775,6 @@ struct TaggedTabView: View {
     @Bindable var taggers: TaggersModel
     let endpoints: NexusEndpoints
 
-    @Environment(\.postLinkHandler) private var linkHandler
     @Environment(TagModel.self) private var tagModel: TagModel?
 
     /// Nexus's tags: the user view's five until the first page arrives.
@@ -758,38 +804,11 @@ struct TaggedTabView: View {
                 } else {
                     List {
                         ForEach(mergedTags(user), id: \.label) { tag in
-                            HStack(alignment: .center, spacing: Spacing.s3) {
-                                TagSearchRow(tag: tag, toggle: tagModel == nil ? nil : { Task { await tagModel?.toggle(uri: SocialWriteService.profileURI(user.details.id), label: tag.label, nexusRelationship: nexusTags(user).first { $0.label == tag.label }?.relationship ?? false) } }) { linkHandler.open(.tag(label: tag.label)) }
-                                Spacer(minLength: 0)
-                                HStack(spacing: -8) {
-                                    ForEach(tag.taggers.prefix(5), id: \.self) { tagger in
-                                        Button {
-                                            linkHandler.open(.profile(pubky: tagger))
-                                        } label: {
-                                            let details = taggers.taggers[tagger]
-                                            AvatarView(
-                                                url: details?.image == nil ? nil : endpoints.avatarURL(pubky: tagger, indexedAt: details?.indexedAt ?? 0),
-                                                name: details?.name ?? tagger,
-                                                size: 28,
-                                                pubky: tagger
-                                            )
-                                            .overlay(Circle().strokeBorder(Color.baseBackground, lineWidth: 2))
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel("Open profile of \(name(for: tagger))")
-                                    }
-                                    if tag.taggersCount > 5 {
-                                        Text("+\(tag.taggersCount - 5)")
-                                            .font(PubkyFont.label)
-                                            .foregroundStyle(Color.baseMutedForeground)
-                                            .padding(.leading, Spacing.s3)
-                                    }
-                                }
-                            }
-                            .listRowBackground(Color.clear)
-                            .listRowSeparator(.hidden)
-                            .listRowInsets(EdgeInsets(top: Spacing.s1, leading: Spacing.s4, bottom: Spacing.s1, trailing: Spacing.s4))
-                            .task { await tags.loadMoreIfNeeded(currentLabel: tag.label) }
+                            TaggedTagRow(tag: tag, toggle: tagModel == nil ? nil : { Task { await tagModel?.toggle(uri: SocialWriteService.profileURI(user.details.id), label: tag.label, nexusRelationship: nexusTags(user).first { $0.label == tag.label }?.relationship ?? false) } }, taggers: taggers, endpoints: endpoints)
+                                .listRowBackground(Color.clear)
+                                .listRowSeparator(.hidden)
+                                .listRowInsets(EdgeInsets(top: Spacing.s1, leading: Spacing.s4, bottom: Spacing.s1, trailing: Spacing.s4))
+                                .task { await tags.loadMoreIfNeeded(currentLabel: tag.label) }
                         }
                         if tags.isLoadingMore && tags.hasLoaded {
                             HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }
@@ -815,9 +834,5 @@ struct TaggedTabView: View {
             if user != nil { await tags.onAppear() }
         }
         .accessibilityIdentifier(AccessibilityID.profileTaggedList)
-    }
-
-    private func name(for tagger: String) -> String {
-        taggers.taggers[tagger].map { $0.name.isEmpty ? "Unnamed" : $0.name } ?? tagger.shortPubky
     }
 }
