@@ -292,6 +292,9 @@ final class PubkyAuthService {
         let stored: StoredSession
         switch record {
         case .supported(let value): stored = value
+        case .legacyCookie(let cookie):
+            await migrateLegacyCookie(cookie)
+            return .noSession
         case .unsupported(let schema, let strategy): return .unsupportedRecord(schema: schema, strategy: strategy)
         }
 
@@ -318,6 +321,13 @@ final class PubkyAuthService {
         } catch {
             return .failed(message: "The saved session couldn't be checked.")
         }
+    }
+
+    /// A record from a build before grant sessions (web parity: cookie users sign in again). The record goes whatever the
+    /// revocation does; there is no retry, the cookie has a server-side expiry.
+    private func migrateLegacyCookie(_ cookie: StoredSession) async {
+        try? store.delete()
+        try? await client.revokeLegacyCookie(secret: cookie.sessionSecret)
     }
 
     /// A public read of `profile.json` on the homeserver lane. A 404 (`FFIHTTPStatus`) is `.missing`; any other failure,

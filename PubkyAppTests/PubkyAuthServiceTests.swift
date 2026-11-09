@@ -371,6 +371,26 @@ struct PubkyAuthServiceTests {
         #expect(h.pendingFlows.record == nil)
     }
 
+    // MARK: Legacy cookie migration
+
+    private static let legacyRecord = Data("{\"schema\":1,\"strategy\":\"cookie\",\"pubky\":\"\(SDKFixtures.pubky)\",\"sessionSecret\":\"\(SDKFixtures.pubky):cookie\"}".utf8)
+
+    @Test func aCookieRecordIsRevokedAndDeletedAndNeverAdopted() async {
+        let h = Harness(store: InMemorySessionStore(rawRecord: Self.legacyRecord))
+        #expect(await h.service.restore() == .noSession)
+        #expect(h.sdk.revokedCookies == ["\(SDKFixtures.pubky):cookie"])
+        #expect(h.sdk.revalidateCalls.isEmpty, "a cookie is never restored as a session")
+        #expect(!h.store.hasRecord)
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) == nil)
+    }
+
+    @Test func aCookieThatCannotBeRevokedIsDeletedAnyway() async {
+        let h = Harness(store: InMemorySessionStore(rawRecord: Self.legacyRecord))
+        h.sdk.setRevokeFailure(.network)
+        #expect(await h.service.restore() == .noSession)
+        #expect(!h.store.hasRecord, "no retry queue")
+    }
+
     // MARK: Sign out
 
     @Test func signOutClearsLocallyThenRevokesRemotely() async {

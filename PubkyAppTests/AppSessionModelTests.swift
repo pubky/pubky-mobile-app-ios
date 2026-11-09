@@ -146,6 +146,15 @@ struct AppSessionModelTests {
         #expect(!h.store.hasRecord)
     }
 
+    @Test func launchWithACookieRecordMigratesToTheSignInScreen() async {
+        let raw = Data("{\"schema\":1,\"strategy\":\"cookie\",\"pubky\":\"\(SDKFixtures.pubky)\",\"sessionSecret\":\"\(SDKFixtures.pubky):cookie\"}".utf8)
+        let h = Harness(store: InMemorySessionStore(rawRecord: raw))
+        await h.model.start()
+        #expect(h.model.state == .signedOut(notice: nil))
+        #expect(!h.store.hasRecord)
+        #expect(h.sdk.revokedCookies == ["\(SDKFixtures.pubky):cookie"])
+    }
+
     // MARK: Sign in, happy path via x-success
 
     @Test func signInWaitsForTheApprovalFromTheStartAndACallbackOnlySaysItIsFinishing() async throws {
