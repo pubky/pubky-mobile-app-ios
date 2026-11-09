@@ -38,7 +38,7 @@ final class AppSessionModel {
     private let clock: any DeadlineClock
     private let accountData: (any AccountScopedStore)?
     /// Where the account's recent searches, notification marks and preferences live (`AccountDefaults`). Cleared
-    /// with `accountData` whenever the session ends. Tests pass a suite of their own, or nil.
+    /// with `accountData` on an explicit sign-out. Tests pass a suite of their own, or nil.
     private let accountDefaults: UserDefaults?
     /// The composer's photos and the local copies of what was published: emptied on sign-out. Nil in tests.
     private let mediaScratch: MediaScratch?
@@ -62,8 +62,11 @@ final class AppSessionModel {
     private var backgroundToken: BackgroundActivityToken?
     /// Set when the Keychain was locked at restore time; retried on the next scene activation.
     private var restoreDeferred = false
-    /// A stale callback arrived before restore finished (cold start from a Ring callback).
-    private var pendingStaleNotice = false
+    /// A callback that arrived before restore finished (a cold start from Ring): handled once restore has decided, so a
+    /// resumed attempt is live by then.
+    private var deferredCallback: URL?
+    /// The flow's approval, which runs for as long as the attempt does. Readable so a test can wait for it.
+    @ObservationIgnored private(set) var approvalTask: Task<Void, Never>?
 
     init(
         auth: PubkyAuthService,
@@ -85,6 +88,7 @@ final class AppSessionModel {
         self.accountDefaults = accountDefaults
         self.mediaScratch = mediaScratch
         self.checksProfile = checksProfile
+        auth.onSessionRejected { [weak self] _ in await self?.sessionRejected() }
     }
 
     var policy: AuthPolicy { auth.policy }
@@ -104,21 +108,14 @@ final class AppSessionModel {
     }
 
     private func runRestore() async {
-        let staleNotice: SignInNotice? = pendingStaleNotice ? .staleCallback : nil
-        pendingStaleNotice = false
-
         switch await auth.restore() {
-        case .noSession:
+        case .noSession, .invalidated:
             // Nobody is signed in, so nothing recorded for an account may remain (e.g. a sign-out cut short).
             endProfileCheck()
             await removeAccountData()
-            state = .signedOut(notice: staleNotice)
-        case .restored(let session):
-            await becomeAuthenticated(pubky: session.pubky)
-        case .invalidated:
-            endProfileCheck()
-            await removeAccountData()
-            state = .signedOut(notice: staleNotice)
+            await resumeAttemptOrSignOut()
+        case .restored(let pubky):
+            await becomeAuthenticated(pubky: pubky)
         case .failed(let message):
             state = .restoreFailed(message: message)
         case .keychainLocked:
@@ -129,6 +126,25 @@ final class AppSessionModel {
         case .unsupportedRecord:
             state = .unsupportedSession
         }
+        await handleDeferredCallback()
+    }
+
+    /// No session: a sign-in the app was killed during carries on, otherwise the sign-in screen.
+    private func resumeAttemptOrSignOut() async {
+        guard let attempt = await auth.resumePendingAttempt() else {
+            state = .signedOut(notice: nil)
+            return
+        }
+        state = .waitingForRing(attempt, awaiting: true)
+        beginBackgroundActivity()
+        scheduleDeadline(for: attempt)
+        startApproval(attempt)
+    }
+
+    private func handleDeferredCallback() async {
+        guard let url = deferredCallback else { return }
+        deferredCallback = nil
+        await handle(url: url)
     }
 
     // MARK: Sign-in
@@ -150,28 +166,20 @@ final class AppSessionModel {
 
     private func startAttempt(signup invite: SignupInvite?) async {
         guard case .signedOut = state else { return }
-        guard auth.canStartAttempt else {
-            state = .finishingPrevious
-            return
-        }
 
         state = .starting
         let attempt: AuthAttempt
         do {
             attempt = try await auth.beginAttempt(signup: invite)
         } catch {
-            switch error {
-            case .tooManyBlockedAwaits, .attemptInProgress:
-                state = .finishingPrevious
-            case .sdk:
-                state = .signedOut(notice: .sdkFailed)
-            }
+            state = .signedOut(notice: .sdkFailed)
             return
         }
 
         state = .waitingForRing(attempt, awaiting: false)
         beginBackgroundActivity()
         scheduleDeadline(for: attempt)
+        startApproval(attempt)
 
         let opened = await urlOpener.open(attempt.authorizationURL)
         guard opened else {
@@ -192,10 +200,20 @@ final class AppSessionModel {
 
     /// Entry point for `onOpenURL`.
     func handle(url: URL) async {
+        switch state {
+        case .launching, .restoring:
+            // Handled when restore has decided, so a flow resumed from a cold start is live.
+            deferredCallback = url
+            return
+        default:
+            break
+        }
+
         switch auth.disposition(of: url) {
         case .live(.success):
-            guard case .waitingForRing(let attempt, _) = state else { return }
-            await approve(attempt)
+            // The approval is on its way (`approvalTask`): nothing more to do than say so.
+            guard case .waitingForRing(let attempt, false) = state else { return }
+            state = .waitingForRing(attempt, awaiting: true)
 
         case .live(.cancel):
             cancelSignIn()
@@ -207,24 +225,15 @@ final class AppSessionModel {
             state = .signedOut(notice: .ringDeclined(code))
 
         case .stale:
-            switch state {
-            case .signedOut:
-                state = .signedOut(notice: .staleCallback)
-            case .launching, .restoring:
-                // Cold start via a callback from a previous process: show the notice once
-                // restore decides there is no session.
-                pendingStaleNotice = true
-            default:
-                return
-            }
+            guard case .signedOut = state else { return }
+            state = .signedOut(notice: .staleCallback)
 
         case .invalid:
             return
         }
     }
 
-    /// Entry point for `scenePhase == .active`. A manual return from Ring is treated as evidence
-    /// of approval, so the (lazy) await starts here if a callback has not started it already.
+    /// Entry point for `scenePhase == .active`. A manual return from Ring is treated as evidence of approval.
     func sceneDidBecomeActive() async {
         if restoreDeferred {
             restoreDeferred = false
@@ -239,29 +248,34 @@ final class AppSessionModel {
             return
         }
         if !awaiting {
-            await approve(attempt)
+            state = .waitingForRing(attempt, awaiting: true)
         }
     }
 
-    private func approve(_ attempt: AuthAttempt) async {
-        guard case .waitingForRing(let live, false) = state, live.id == attempt.id else { return }
-        state = .waitingForRing(attempt, awaiting: true)
+    /// Starts waiting on the flow. It runs for as long as the attempt does: a cancel stops it.
+    private func startApproval(_ attempt: AuthAttempt) {
+        approvalTask = Task { [weak self] in await self?.approve(attempt) }
+    }
 
+    private func approve(_ attempt: AuthAttempt) async {
         let outcome = await auth.awaitApproval(for: attempt)
-        defer { releaseLockoutIfPossible() }
 
         switch outcome {
         case .discarded:
-            // The attempt was cancelled, expired or superseded while the SDK was blocked.
+            // The attempt was cancelled, expired or superseded while the flow was waiting.
             return
 
         case .failure(let failure):
-            guard isLive(attempt) || isAwaitingState(attempt) else { return }
+            guard isAwaitingState(attempt) else { return }
             noteSignUpFailure(failure, of: attempt)
             endAttemptBookkeeping()
             state = .signedOut(notice: .sdkFailed)
 
         case .session(let session):
+            guard isAwaitingState(attempt) else {
+                await auth.discard(session)
+                return
+            }
             do {
                 try await auth.persist(session)
             } catch {
@@ -269,6 +283,11 @@ final class AppSessionModel {
                 state = .signedOut(notice: .persistenceFailed)
                 return
             }
+            guard isAwaitingState(attempt) else {
+                await auth.discard(session)
+                return
+            }
+            deferredCallback = nil
             endAttemptBookkeeping()
             await becomeAuthenticated(pubky: session.pubky)
         }
@@ -276,7 +295,7 @@ final class AppSessionModel {
 
     /// The evidence a device check needs to tell a PKARR miss from anything else. The SDK's message stays `.private`: nobody has
     /// checked that it never carries a URL or key material, so it is readable only in Xcode's console with the debugger attached.
-    private func noteSignUpFailure(_ failure: SDKFailure, of attempt: AuthAttempt) {
+    private func noteSignUpFailure(_ failure: SessionCallError, of attempt: AuthAttempt) {
         #if DEBUG
         if attempt.isSignUp { Self.logger.error("Sign-up session failed: \(String(describing: failure), privacy: .private)") }
         #endif
@@ -387,6 +406,22 @@ final class AppSessionModel {
         await auth.signOutStoredSession()
     }
 
+    /// A write found the grant refused (expired or revoked): the normal sign-in, keeping the account's drafts, preferences
+    /// and searches (web parity). The holder has already dropped the session.
+    private func sessionRejected() async {
+        switch state {
+        case .authenticated, .onboarding, .restoring, .restoreFailed:
+            break
+        default:
+            return
+        }
+        profileTask?.cancel()
+        profileTask = nil
+        endProfileCheck()
+        auth.forgetRejectedSession()
+        state = .signedOut(notice: nil)
+    }
+
     /// The session ended (a sign-out, or a restore with no session or a rejected one): a late answer for the profile check
     /// then changes nothing and writes no mark, and the next sign-in reads `profile.json` again.
     private func endProfileCheck() {
@@ -411,12 +446,6 @@ final class AppSessionModel {
     private func isAwaitingState(_ attempt: AuthAttempt) -> Bool {
         if case .waitingForRing(let live, _) = state { return live.id == attempt.id }
         return false
-    }
-
-    private func releaseLockoutIfPossible() {
-        if case .finishingPrevious = state, !auth.isLockedOut {
-            state = .signedOut(notice: nil)
-        }
     }
 
     private func scheduleDeadline(for attempt: AuthAttempt) {
@@ -450,6 +479,7 @@ final class AppSessionModel {
     }
 
     private func endAttemptBookkeeping() {
+        approvalTask = nil
         deadlineTask?.cancel()
         deadlineTask = nil
         endBackgroundActivity()

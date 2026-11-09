@@ -8,6 +8,8 @@ struct AppSessionModelTests {
     struct Harness {
         let sdk: FakePubkySDKClient
         let store: InMemorySessionStore
+        let pendingFlows: InMemoryPendingFlowStore
+        let holder: SessionHolder
         let clock: ManualDeadlineClock
         let opener: FakeURLOpener
         let http: FakeHTTPClient
@@ -18,6 +20,8 @@ struct AppSessionModelTests {
             policy: AuthPolicy = .production,
             sdk: FakePubkySDKClient = FakePubkySDKClient(),
             store: InMemorySessionStore = InMemorySessionStore(),
+            pendingFlows: InMemoryPendingFlowStore = InMemoryPendingFlowStore(),
+            now: @escaping @Sendable () -> Date = { Date() },
             http: FakeHTTPClient = FakeHTTPClient(status: 200, body: FakeHTTPClient.userDetailsJSON()),
             accountData: (any AccountScopedStore)? = nil,
             accountDefaults: UserDefaults? = nil,
@@ -27,12 +31,14 @@ struct AppSessionModelTests {
         ) {
             self.sdk = sdk
             self.store = store
+            self.pendingFlows = pendingFlows
             self.http = http
+            holder = SessionHolder()
             // The fixture pubky has published a profile, unless a test says otherwise: the check after sign-in finds it.
             sdk.setPublicFile(profileJSON, at: SocialWriteService.profileURI(SDKFixtures.pubky))
             clock = ManualDeadlineClock()
             opener = FakeURLOpener()
-            service = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
+            service = PubkyAuthService(sdk: sdk, client: sdk, store: store, pendingFlows: pendingFlows, holder: holder, clock: clock, policy: policy, now: now)
             model = AppSessionModel(
                 auth: service,
                 profile: ProfileService(configuration: .production, http: http),
@@ -60,6 +66,15 @@ struct AppSessionModelTests {
         func callback(_ kind: AuthCallbackKind, attempt: UUID, extraQuery: String = "") -> URL {
             let base = XCallbackURLBuilder.callbackURL(policy: service.policy, kind: kind, attempt: attempt)
             return URL(string: base.absoluteString + extraQuery)!
+        }
+
+        /// Ring's success callback, then the approval arriving on the relay, and everything that follows it.
+        func approve(_ attempt: AuthAttempt, with response: [String] = SDKFixtures.sessionResponse()) async {
+            await model.handle(url: callback(.success, attempt: attempt.id))
+            #expect(await sdk.waitForPendingAwaits(1))
+            let approval = model.approvalTask
+            sdk.resolveNextAwait(with: response)
+            await approval?.value
         }
 
         /// Polls until the model reaches an authenticated state with a settled profile.
@@ -124,7 +139,7 @@ struct AppSessionModelTests {
     }
 
     @Test func launchWithExpiredSessionSignsOut() async {
-        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(RevalidationFailure.invalidatedMessage)))
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(SDKFixtures.invalidatedMessage)))
         let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret)))
         await h.model.start()
         #expect(h.model.state == .signedOut(notice: nil))
@@ -133,7 +148,7 @@ struct AppSessionModelTests {
 
     // MARK: Sign in, happy path via x-success
 
-    @Test func signInOpensRingWithoutAwaitingThenAwaitsOnSuccessCallback() async throws {
+    @Test func signInWaitsForTheApprovalFromTheStartAndACallbackOnlySaysItIsFinishing() async throws {
         let h = Harness()
         await h.launchSignedOut()
 
@@ -141,38 +156,54 @@ struct AppSessionModelTests {
         let attempt = try #require(h.liveAttempt)
         #expect(h.model.state == .waitingForRing(attempt, awaiting: false))
         #expect(h.opener.openedURLs == [attempt.authorizationURL])
-        #expect(h.sdk.awaitCalls == 0)
+        #expect(await h.sdk.waitForPendingAwaits(1), "the flow is waiting before Ring returns")
 
-        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
+        await h.model.handle(url: h.callback(.success, attempt: attempt.id))
         #expect(h.model.state == .waitingForRing(attempt, awaiting: true))
+        #expect(h.sdk.awaitCalls == 1)
 
+        let approval = h.model.approvalTask
         h.sdk.resolveNextAwait(with: sessionResponse)
-        await handling.value
+        await approval?.value
 
         if case .authenticated(let pubky, _) = h.model.state { #expect(pubky == SDKFixtures.pubky) } else { Issue.record("expected authenticated") }
         #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret), "persisted before publish")
         #expect(await h.waitForProfile() != nil)
     }
 
-    @Test func manualReturnStartsTheAwait() async throws {
+    @Test func aManualReturnSaysItIsFinishingAndStartsNoSecondWait() async throws {
         let h = Harness()
         await h.launchSignedOut()
         await h.model.signIn()
         let attempt = try #require(h.liveAttempt)
-
-        let activation = Task { await h.model.sceneDidBecomeActive() }
         #expect(await h.sdk.waitForPendingAwaits(1))
+
+        await h.model.sceneDidBecomeActive()
         #expect(h.model.state == .waitingForRing(attempt, awaiting: true))
 
-        // a second activation or a late x-success must not start another await
         await h.model.sceneDidBecomeActive()
         await h.model.handle(url: h.callback(.success, attempt: attempt.id))
         #expect(h.sdk.awaitCalls == 1)
 
+        let approval = h.model.approvalTask
         h.sdk.resolveNextAwait(with: sessionResponse)
-        await activation.value
+        await approval?.value
         if case .authenticated = h.model.state {} else { Issue.record("expected authenticated") }
+    }
+
+    @Test func anApprovalBeforeTheCallbackSignsInAndTheLateCallbackChangesNothing() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        let approval = h.model.approvalTask
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await approval?.value
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated") }
+
+        await h.model.handle(url: h.callback(.success, attempt: attempt.id))
+        if case .authenticated = h.model.state {} else { Issue.record("a late callback changes nothing") }
     }
 
     // MARK: Cancel paths leave nothing blocked
@@ -185,7 +216,7 @@ struct AppSessionModelTests {
 
         h.model.cancelSignIn()
         #expect(h.model.state == .signedOut(notice: .cancelled))
-        #expect(h.sdk.awaitCalls == 0)
+        #expect(h.pendingFlows.record == nil)
 
         await h.model.signIn()
         #expect(h.liveAttempt != nil)
@@ -199,7 +230,6 @@ struct AppSessionModelTests {
         let attempt = try #require(h.liveAttempt)
         await h.model.handle(url: h.callback(.cancel, attempt: attempt.id))
         #expect(h.model.state == .signedOut(notice: .cancelled))
-        #expect(h.sdk.awaitCalls == 0)
     }
 
     @Test func ringErrorCallbackMapsCodeAndIgnoresMessage() async throws {
@@ -209,7 +239,6 @@ struct AppSessionModelTests {
         let attempt = try #require(h.liveAttempt)
         await h.model.handle(url: h.callback(.error, attempt: attempt.id, extraQuery: "&errorCode=AUTH_FAILED&errorMessage=<script>"))
         #expect(h.model.state == .signedOut(notice: .ringDeclined(.authFailed)))
-        #expect(h.sdk.awaitCalls == 0)
     }
 
     @Test func deadlineExpiryReturnsToSignIn() async throws {
@@ -221,7 +250,6 @@ struct AppSessionModelTests {
         h.clock.advance(by: .seconds(301))
         await h.model.sceneDidBecomeActive()
         #expect(h.model.state == .signedOut(notice: .expired))
-        #expect(h.sdk.awaitCalls == 0, "an expired attempt is never awaited")
     }
 
     @Test func deadlineTimerFiresWithoutUserAction() async throws {
@@ -248,12 +276,10 @@ struct AppSessionModelTests {
 
         await h.model.handle(url: h.callback(.success, attempt: UUID()))
         #expect(h.model.state == .waitingForRing(attempt, awaiting: false))
-        #expect(h.sdk.awaitCalls == 0)
 
         h.model.cancelSignIn()
         await h.model.handle(url: h.callback(.success, attempt: attempt.id))
         #expect(h.model.state == .signedOut(notice: .staleCallback))
-        #expect(h.sdk.awaitCalls == 0, "a stale x-success never triggers an await")
     }
 
     @Test func staleCallbackOnColdStartShowsNoticeAfterRestore() async {
@@ -296,10 +322,9 @@ struct AppSessionModelTests {
         #expect(h.model.state == .waitingForRing(attempt, awaiting: false))
         let opened = try #require(h.opener.openedURLs.first)
         #expect(opened == attempt.authorizationURL)
-        #expect(opened.absoluteString.hasPrefix("pubkyauth://signup?"))
+        #expect(opened.absoluteString.hasPrefix("pubkyauth://signup_grant?"))
         #expect(opened.absoluteString.contains("&hs=\(invite.homeserver)&st=\(invite.code)&x-source="))
         #expect(attempt.isSignUp)
-        #expect(h.sdk.awaitCalls == 0)
     }
 
     @Test func aSignUpWithoutAProfileGoesToTheOnboarding() async throws {
@@ -309,10 +334,7 @@ struct AppSessionModelTests {
         await h.launchSignedOut()
         await h.model.signUp(with: try makeInvite())
         let attempt = try #require(h.liveAttempt)
-        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.sdk.resolveNextAwait(with: sessionResponse)
-        await handling.value
+        await h.approve(attempt)
 
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
         #expect(h.sdk.publicReadCalls == [Self.profileURI], "one public read of profile.json")
@@ -335,11 +357,10 @@ struct AppSessionModelTests {
         let attempt = try #require(h.liveAttempt)
         await h.model.handle(url: h.callback(.error, attempt: attempt.id, extraQuery: "&errorCode=SIGNUP_FAILED"))
         #expect(h.model.state == .signedOut(notice: .ringDeclined(.unknown("SIGNUP_FAILED"))))
-        #expect(h.sdk.awaitCalls == 0)
     }
 
-    @Test func aSignUpOnAnUnexpectedLinkIsSDKFailedAndOpensNothing() async throws {
-        let h = Harness(sdk: FakePubkySDKClient(startResponse: SDKFixtures.authorizationURLResponse("pubkyauth://signin_grant?caps=a&relay=b&secret=c")))
+    @Test func aSignUpFlowThatCannotStartIsSDKFailedAndOpensNothing() async throws {
+        let h = Harness(sdk: FakePubkySDKClient(startResponse: SDKFixtures.errorResponse("Failed to start auth flow: x")))
         await h.launchSignedOut()
         await h.model.signUp(with: try makeInvite())
         #expect(h.model.state == .signedOut(notice: .sdkFailed))
@@ -363,21 +384,22 @@ struct AppSessionModelTests {
         #expect(h.model.state == .waitingForRing(attempt, awaiting: false))
     }
 
-    // MARK: Late results and the blocked-worker cap
+    // MARK: Late results
 
-    @Test func cancelWhileAwaitingDiscardsLateSessionAndRevokesIt() async throws {
+    @Test func cancelWhileWaitingDiscardsALateSessionAndRevokesIt() async throws {
         let h = Harness()
+        h.sdk.makeCancelLate()
         await h.launchSignedOut()
         await h.model.signIn()
         _ = try #require(h.liveAttempt)
-        let activation = Task { await h.model.sceneDidBecomeActive() }
         #expect(await h.sdk.waitForPendingAwaits(1))
+        let approval = h.model.approvalTask
 
         h.model.cancelSignIn()
         #expect(h.model.state == .signedOut(notice: .cancelled))
 
         h.sdk.resolveNextAwait(with: sessionResponse)
-        await activation.value
+        await approval?.value
         #expect(h.model.state == .signedOut(notice: .cancelled), "a late session never signs the user in")
         #expect(!h.store.hasRecord)
 
@@ -389,40 +411,14 @@ struct AppSessionModelTests {
         #expect(revoked)
     }
 
-    @Test func lockoutAtCapAndReleaseWhenWorkerReturns() async throws {
-        var policy = AuthPolicy.production
-        policy.maxBlockedAwaits = 1
-        let h = Harness(policy: policy)
-        await h.launchSignedOut()
-
-        await h.model.signIn()
-        _ = try #require(h.liveAttempt)
-        let activation = Task { await h.model.sceneDidBecomeActive() }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.model.cancelSignIn()
-
-        await h.model.signIn()
-        #expect(h.model.state == .finishingPrevious)
-        #expect(h.sdk.startCalls.count == 1, "no new flow is started while locked out")
-
-        h.sdk.resolveNextAwait(with: SDKFixtures.errorResponse("Auth approval failed: gave up"))
-        await activation.value
-        #expect(h.model.state == .signedOut(notice: nil), "lockout releases when the blocked worker returns")
-
-        await h.model.signIn()
-        #expect(h.liveAttempt != nil)
-    }
-
     @Test func approvalFailureReturnsToSignIn() async throws {
         let h = Harness()
         await h.launchSignedOut()
         await h.model.signIn()
         let attempt = try #require(h.liveAttempt)
-        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.sdk.resolveNextAwait(with: SDKFixtures.errorResponse("Auth approval failed: relay"))
-        await handling.value
+        await h.approve(attempt, with: SDKFixtures.errorResponse("Auth approval failed: relay"))
         #expect(h.model.state == .signedOut(notice: .sdkFailed))
+        #expect(h.pendingFlows.record == nil)
     }
 
     @Test func persistFailureRevokesAndReturnsToSignIn() async throws {
@@ -431,10 +427,7 @@ struct AppSessionModelTests {
         await h.model.signIn()
         let attempt = try #require(h.liveAttempt)
         h.store.failNextWrite(with: .unavailable(status: -1))
-        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.sdk.resolveNextAwait(with: sessionResponse)
-        await handling.value
+        await h.approve(attempt)
         #expect(h.model.state == .signedOut(notice: .persistenceFailed))
         #expect(h.sdk.signOutCalls == [SDKFixtures.sessionSecret])
     }
@@ -502,10 +495,7 @@ struct AppSessionModelTests {
         await h.launchSignedOut()
         await h.model.signIn()
         let attempt = try #require(h.liveAttempt)
-        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.sdk.resolveNextAwait(with: sessionResponse)
-        await handling.value
+        await h.approve(attempt)
 
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
         #expect(h.sdk.publicReadCalls == [Self.profileURI], "one public read of profile.json")
@@ -520,10 +510,7 @@ struct AppSessionModelTests {
         await h.launchSignedOut()
         await h.model.signIn()
         let attempt = try #require(h.liveAttempt)
-        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.sdk.resolveNextAwait(with: sessionResponse)
-        await handling.value
+        await h.approve(attempt)
 
         if case .authenticated(let pubky, _) = h.model.state { #expect(pubky == SDKFixtures.pubky) } else { Issue.record("expected authenticated, got \(h.model.state)") }
         #expect(defaults.bool(forKey: Self.markKey), "the web persists hasProfile")
@@ -722,10 +709,7 @@ struct AppSessionModelTests {
         // The same pubky again: the read of the session that ended is not the answer for this one.
         await h.model.signIn()
         let attempt = try #require(h.liveAttempt)
-        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.sdk.resolveNextAwait(with: sessionResponse)
-        await handling.value
+        await h.approve(attempt)
         if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
         #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.profileURI], "a new session reads again")
     }
@@ -739,8 +723,9 @@ struct AppSessionModelTests {
         await starting.value
         #expect(h.model.state == .restoreFailed(message: AppSessionModel.profileCheckTimedOutMessage), "the late answer, no profile, waits for Retry")
 
-        // The Retry finds the session rejected by the homeserver: signed out, as by Sign Out.
-        h.sdk.setRevalidateBehavior(.respond(SDKFixtures.errorResponse(RevalidationFailure.invalidatedMessage)))
+        // The session is gone, and the Retry finds the grant refused by the homeserver: signed out, as by Sign Out.
+        await h.holder.drop()
+        h.sdk.setRevalidateBehavior(.respond(SDKFixtures.errorResponse(SDKFixtures.invalidatedMessage)))
         await h.model.retryRestore()
         #expect(h.model.state == .signedOut(notice: nil))
 
@@ -748,10 +733,7 @@ struct AppSessionModelTests {
         h.sdk.setPublicFile(SDKFixtures.profileJSON, at: Self.profileURI)
         await h.model.signIn()
         let attempt = try #require(h.liveAttempt)
-        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.sdk.resolveNextAwait(with: sessionResponse)
-        await handling.value
+        await h.approve(attempt)
         if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, not a new profile over the web's, got \(h.model.state)") }
         #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.profileURI], "a new session reads again")
     }
@@ -768,6 +750,113 @@ struct AppSessionModelTests {
         await starting.value
         #expect(h.model.state == .signedOut(notice: nil), "the answer is for a session that is gone")
         #expect(defaults.object(forKey: Self.markKey) == nil, "and writes no mark")
+    }
+
+    // MARK: Pending flow (a sign-in the app was killed during)
+
+    private func pendingRecord(id: UUID, createdAt: Date) -> PendingFlowRecord {
+        let configuration = AppConfiguration.production
+        return PendingFlowRecord(
+            attemptID: id, isSignUp: false, createdAt: createdAt, authorizationURL: SDKFixtures.authorizationURL, flowState: SDKFixtures.flowState,
+            clientID: configuration.authClientID, homeserver: configuration.homeserver, relay: configuration.authRelay, inviteCodeHash: nil
+        )
+    }
+
+    @Test func aColdLaunchFromTheCallbackRebuildsTheAttemptAndKeepsWaiting() async throws {
+        let id = UUID()
+        let wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let h = Harness(pendingFlows: InMemoryPendingFlowStore(initial: pendingRecord(id: id, createdAt: wall.addingTimeInterval(-60))), now: { wall })
+
+        // Ring's callback reaches the app before `start()`.
+        await h.model.handle(url: h.callback(.success, attempt: id))
+        #expect(h.model.state == .launching)
+        await h.model.start()
+
+        let attempt = try #require(h.liveAttempt)
+        #expect(attempt.id == id, "the same attempt")
+        #expect(attempt.deadline == h.clock.now.advanced(by: .seconds(120)))
+        #expect(h.model.state == .waitingForRing(attempt, awaiting: true))
+        #expect(h.sdk.restoredFlowStates == [SDKFixtures.flowState])
+        #expect(h.pendingFlows.record != nil, "kept while the flow waits")
+
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        let approval = h.model.approvalTask
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await approval?.value
+
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
+        #expect(h.pendingFlows.record == nil, "gone once the flow returned")
+    }
+
+    @Test func aResumedAttemptExpiresAtItsOriginalDeadline() async throws {
+        let wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let h = Harness(pendingFlows: InMemoryPendingFlowStore(initial: pendingRecord(id: UUID(), createdAt: wall.addingTimeInterval(-170))), now: { wall })
+        await h.model.start()
+        _ = try #require(h.liveAttempt)
+        h.clock.advance(by: .seconds(11))
+        await h.model.sceneDidBecomeActive()
+        #expect(h.model.state == .signedOut(notice: .expired))
+        #expect(h.pendingFlows.record == nil)
+    }
+
+    @Test func aPendingFlowFromAnExpiredAttemptIsDropped() async {
+        let wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let h = Harness(pendingFlows: InMemoryPendingFlowStore(initial: pendingRecord(id: UUID(), createdAt: wall.addingTimeInterval(-181))), now: { wall })
+        await h.launchSignedOut()
+        #expect(h.pendingFlows.record == nil)
+        #expect(h.sdk.restoredFlowStates.isEmpty)
+    }
+
+    @Test func aLaunchWithASessionIgnoresAndDeletesAPendingFlow() async throws {
+        let h = Harness(store: storedSession(), pendingFlows: InMemoryPendingFlowStore(initial: pendingRecord(id: UUID(), createdAt: Date())))
+        await h.model.start()
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated") }
+        #expect(h.pendingFlows.record == nil)
+        #expect(h.sdk.restoredFlowStates.isEmpty)
+    }
+
+    @Test func aLiveAttemptCancelledByRingDeletesTheSavedFlow() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        #expect(h.pendingFlows.record?.attemptID == attempt.id, "saved before Ring opened")
+        await h.model.handle(url: h.callback(.cancel, attempt: attempt.id))
+        #expect(h.pendingFlows.record == nil)
+    }
+
+    // MARK: A refused grant
+
+    private func writes(_ h: Harness) -> SocialWriteService {
+        SocialWriteService(sdk: h.sdk, holder: h.holder, pubky: SDKFixtures.pubky)
+    }
+
+    @Test func aRefusedGrantOnAWriteReturnsToSignInAndKeepsTheAccountsData() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Self.markKey)
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        await h.model.start()
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated") }
+
+        h.sdk.scriptCallErrors([.authRejected])
+        await #expect(throws: SocialWriteError.notSignedIn) { try await writes(h).put(url: "/pub/x", json: "{}") }
+
+        #expect(h.model.state == .signedOut(notice: nil))
+        #expect(!h.store.hasRecord)
+        #expect(defaults.bool(forKey: Self.markKey), "account data is kept (web parity)")
+    }
+
+    @Test func aRetryableFailureOnAWriteStaysSignedIn() async throws {
+        let h = Harness(store: storedSession())
+        await h.model.start()
+        for failure in [SessionCallError.unauthorized, .network, .forbidden, .rateLimited, .server(status: 500)] {
+            h.sdk.scriptCallErrors([failure])
+            await #expect(throws: SocialWriteError.self) { try await writes(h).put(url: "/pub/x", json: "{}") }
+            if case .authenticated = h.model.state {} else { Issue.record("expected authenticated after \(failure)") }
+        }
+        #expect(h.store.hasRecord)
     }
 
     // MARK: Asking Nexus to index the account

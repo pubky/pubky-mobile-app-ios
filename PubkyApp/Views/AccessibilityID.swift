@@ -10,7 +10,6 @@ enum AccessibilityID {
     static let waitingScreen = "screen.waiting"
     static let waitingCancelButton = "waiting.cancel"
 
-    static let finishingPreviousScreen = "screen.finishingPrevious"
     static let restoringScreen = "screen.restoring"
 
     static let restoreFailedScreen = "screen.restoreFailed"

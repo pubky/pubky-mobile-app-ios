@@ -88,15 +88,13 @@ enum DebugFixture: String, CaseIterable {
     case signedOut
     /// Sign-in opens a fake Ring that never answers: waiting screen.
     case waiting
-    /// Blocked-worker cap already reached: tapping sign-in shows the lockout screen.
-    case finishingPrevious
     /// Ring cannot be opened: sign-in notice with the App Store link.
     case error
-    /// A stored session whose revalidation never completes: restoring screen.
+    /// A stored session whose restore never completes: restoring screen.
     case restoring
     /// Fake Ring approves immediately: full sign-in through to the profile.
     case authenticated
-    /// A stored session that revalidates: profile without any approval.
+    /// A stored session that restores: profile without any approval.
     case restored
 
     /// Whether this run attaches `sampleImage()` to every new composer.
@@ -168,7 +166,6 @@ enum DebugFixture: String, CaseIterable {
         let clock = SystemDeadlineClock()
         let sdk: FakePubkySDKClient
         let store: InMemorySessionStore
-        var policy = AuthPolicy.production
         let opener = FakeURLOpener()
         let arguments = ProcessInfo.processInfo.arguments
         let replyParent = arguments.firstIndex(of: Self.replyParentArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
@@ -187,10 +184,6 @@ enum DebugFixture: String, CaseIterable {
         case .waiting:
             sdk = FakePubkySDKClient(awaitBehavior: .hang)
             store = InMemorySessionStore()
-        case .finishingPrevious:
-            sdk = FakePubkySDKClient(awaitBehavior: .hang)
-            store = InMemorySessionStore()
-            policy.maxBlockedAwaits = 0
         case .error:
             sdk = FakePubkySDKClient(awaitBehavior: .hang)
             store = InMemorySessionStore()
@@ -199,7 +192,7 @@ enum DebugFixture: String, CaseIterable {
             sdk = FakePubkySDKClient(revalidateBehavior: .hang)
             store = InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
         case .authenticated:
-            sdk = FakePubkySDKClient(awaitBehavior: .immediate(SDKFixtures.sessionResponse(sessionSecret: SDKFixtures.wellFormedSessionSecret)))
+            sdk = FakePubkySDKClient()
             store = InMemorySessionStore()
         case .restored:
             let viewer = liveViewer ?? SDKFixtures.pubky
@@ -214,7 +207,8 @@ enum DebugFixture: String, CaseIterable {
         }
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
 
-        let auth = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
+        let holder = SessionHolder()
+        let auth = PubkyAuthService(sdk: sdk, client: sdk, store: store, pendingFlows: InMemoryPendingFlowStore(), holder: holder, clock: clock, policy: .production)
         let profile = ProfileService(configuration: .production, http: http)
         let model = AppSessionModel(
             auth: auth,
@@ -226,14 +220,15 @@ enum DebugFixture: String, CaseIterable {
         )
 
         if case .authenticated = self {
-            // Simulate Ring: approve, then open the x-success callback back into the app.
+            // Simulate Ring: open the x-success callback back into the app, then the approval arrives on the relay.
             let withoutPubky = arguments.contains(Self.ringWithoutPubkyArgument)
             opener.onOpen = { url in
-                if withoutPubky, !url.absoluteString.hasPrefix(SignupLink.signupPrefix) { return }
+                if withoutPubky, !url.absoluteString.hasPrefix("pubkyauth://signup_grant") { return }
                 guard let callback = FakeURLOpener.callbackURL(in: url, key: "x-success") else { return }
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(300))
                     await model.handle(url: callback)
+                    sdk.resolveNextAwait(with: SDKFixtures.sessionResponse(sessionSecret: SDKFixtures.wellFormedSessionSecret))
                 }
             }
         }
@@ -314,8 +309,8 @@ enum DebugFixture: String, CaseIterable {
             linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
             preferences: InMemoryPreferencesStore(),
             feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
-            writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
-            preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) },
+            writes: { pubky in SocialWriteService(sdk: sdk, holder: holder, pubky: pubky) },
+            preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, holder: holder, pubky: pubky) },
             backgroundActivity: NoopBackgroundActivity(),
             blobTransport: blobTransport,
             support: SupportService(http: FakeHTTPClient(SupportFixtures.responder(failingFirst: supportFailures)), webURL: AppConfiguration.production.webURL),
