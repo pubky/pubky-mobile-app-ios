@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 @testable import PubkyApp
 
@@ -10,11 +11,18 @@ struct NotificationsLastReadTests {
     /// The newest of the three notifications Nexus lists.
     private let newest: NexusTimestamp = 1_789_600_000_000
 
-    private func nexus() -> NexusRepository {
-        let notifications = NexusFixtures.data((0..<3).map { ["timestamp": newest - Int64($0) * 1_000, "body": ["type": "follow", "followed_by": NexusFixtures.author]] as [String: Any] })
+    /// `laterNewest` is the first row of every fetch after the first: a refresh that brings a new notification.
+    private func nexus(laterNewest: NexusTimestamp? = nil) -> NexusRepository {
+        let page = { (first: NexusTimestamp) in
+            NexusFixtures.data((0..<3).map { ["timestamp": first - Int64($0) * 1_000, "body": ["type": "follow", "followed_by": NexusFixtures.author]] as [String: Any] })
+        }
+        let firstPage = page(newest)
+        let laterPage = page(laterNewest ?? newest)
+        let fetches = OSAllocatedUnfairLock(initialState: 0)
         let http = FakeHTTPClient { request in
             guard let url = request.url, url.path.hasSuffix("/notifications") else { return NexusFixtures.responder()(request) }
-            return .http(status: 200, body: notifications)
+            let fetch = fetches.withLock { count in count += 1; return count }
+            return .http(status: 200, body: fetch == 1 ? firstPage : laterPage)
         }
         return NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
     }
@@ -69,6 +77,29 @@ struct NotificationsLastReadTests {
         await model.lastReadWrite?.value
         #expect(model.unreadCount == 0)
         #expect(lastReadWrites(sdk) == [#"{"timestamp":\#(newest)}"#])
+    }
+
+    /// A refresh can bring a newer row while the previous mark is still being written. The later mark waits for it, so the
+    /// older PUT cannot land last and stay on the homeserver.
+    @Test func aLaterMarkWaitsForTheOneBeforeIt() async {
+        let sdk = FakePubkySDKClient()
+        let later = newest + 5_000
+        let model = NotificationsModel(repository: nexus(laterNewest: later), pubky: viewer, defaults: nil, sync: sync(sdk))
+        await model.onAppear()
+
+        sdk.holdWrites()
+        model.markSeen()
+        await sdk.waitUntilWritesHeld(1)
+        await model.refresh()
+        #expect(model.items.first?.timestamp == later)
+
+        model.markSeen()
+        for _ in 0..<200 { await Task.yield() }
+        #expect(lastReadWrites(sdk) == [#"{"timestamp":\#(newest)}"#], "the later mark has not written yet")
+
+        sdk.releaseWrites()
+        await model.lastReadWrite?.value
+        #expect(lastReadWrites(sdk) == [#"{"timestamp":\#(newest)}"#, #"{"timestamp":\#(later)}"#])
     }
 
     @Test func aLaterSharedMarkIsNotMovedBack() async {
