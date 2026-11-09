@@ -88,7 +88,7 @@ final class MediaViewerUITests: XCTestCase {
         zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertFalse(zoom.waitForNonExistence(timeout: 2), "a tap on the picture leaves it open")
 
-        zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+        zoom.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
         XCTAssertTrue(zoom.waitForNonExistence(timeout: 5), "a tap outside closes it")
         XCTAssertTrue(avatar.exists, "back on the profile")
     }
