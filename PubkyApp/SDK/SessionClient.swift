@@ -52,8 +52,7 @@ enum GrantFlowKind: Equatable, Sendable {
     case signUp(SignupInvite)
 }
 
-/// Starting and restoring what `AuthenticatedSession` and `GrantFlowHandle` wrap. The public reads stay on
-/// `PubkySDKClient` until pubky-core-ffi goes.
+/// Starting and restoring what `AuthenticatedSession` and `GrantFlowHandle` wrap. The public reads are on `PubkySDKClient`.
 protocol GrantAuthClient: Sendable {
     func startFlow(capabilities: String, kind: GrantFlowKind, clientID: String, relay: String, callbacks: XCallbackURLBuilder.Callbacks) async throws -> any GrantFlowHandle
     func restoreFlow(state: String) async throws -> any GrantFlowHandle

@@ -109,8 +109,8 @@ enum BlobTransportError: Error, Equatable, Sendable {
     }
 }
 
-/// Moves blob bytes to the owner's homeserver, and pages the app directory's listing, which the public pubky-core-ffi reads
-/// cannot page. Everything else (records, posts, deletes) goes through the held session.
+/// Moves blob bytes to the owner's homeserver, and pages the app directory's listing, which the public reads
+/// (`PubkySDKClient`) cannot page. Everything else (records, posts, deletes) goes through the held session.
 protocol BlobTransport: Sendable {
     /// `GET /info`, no credentials. Never throws: a failure is in the response.
     func info(at endpoint: HomeserverEndpoint) async -> ProbeResponse
@@ -122,8 +122,8 @@ protocol BlobTransport: Sendable {
     /// crate's retries inside it (the web's `putBlob`).
     func put(_ upload: BlobUpload, through writes: SocialWriteService) async throws(BlobTransportError) -> PutOutcome
 
-    /// Unauthenticated `GET` of one page of the owner's `/pub/pubky.app/` directory, deep and oldest path first, as pubky
-    /// 0.10's `ListBuilder` asks: the non-empty, trimmed lines of a 200 (`pubky://` URLs), in the homeserver's order.
+    /// Unauthenticated `GET` of one page of the owner's `/pub/pubky.app/` directory, deep and oldest path first, as the
+    /// SDK's `ListBuilder` asks: the non-empty, trimmed lines of a 200 (`pubky://` URLs), in the homeserver's order.
     /// Anything but a 200 throws (a missing directory is `.http(404, …)`).
     func listPage(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) async throws(BlobTransportError) -> [String]
 }

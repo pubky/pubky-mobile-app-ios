@@ -57,12 +57,10 @@ struct HomeserverStorageResolverTests {
     }
 
     @Test func homeserverLookupFailuresHaveFixedCases() async {
-        let cases: [([String], HomeserverStorageResolver.Failure)] = [
-            (["true", "No homeserver found for this public key"], .homeserverNotFound),
-            (["true", "Failed to get homeserver: DHT timeout"], .homeserverUnreachable),
-            (["true", "Invalid public key: Invalid length"], .invalidResponse),
-            (["false", "not-a-key"], .invalidResponse),
-            (["garbage"], .invalidResponse),
+        let cases: [(Result<String?, PublicReadError>, HomeserverStorageResolver.Failure)] = [
+            (.success(nil), .homeserverNotFound),
+            (.failure(.unreachable), .homeserverUnreachable),
+            (.failure(.invalid), .invalidResponse),
         ]
         for (response, expected) in cases {
             sdk.setHomeserverResponse(response, for: owner)
@@ -73,12 +71,12 @@ struct HomeserverStorageResolverTests {
 
     @Test func recordFailuresHaveFixedCases() async {
         sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: owner)
-        let cases: [([String], HomeserverStorageResolver.Failure)] = [
-            (["true", "No HTTPS records found"], .noICANNEndpoint),
-            (["true", "No signed packet found: not found"], .homeserverUnreachable),
-            (["false", "not json"], .invalidResponse),
-            (SDKFixtures.httpsRecordsResponse(#"{"https_records":[{"name":"\#(homeserver)","priority":1,"target":"","port":6287}]}"#), .noICANNEndpoint),
-            (SDKFixtures.httpsRecordsResponse(#"{"https_records":[{"name":"\#(homeserver)","priority":1,"target":"hs.local"}]}"#), .noICANNEndpoint),
+        let cases: [(Result<[HTTPSRecord], PublicReadError>, HomeserverStorageResolver.Failure)] = [
+            (.success([]), .noICANNEndpoint),
+            (.failure(.unreachable), .homeserverUnreachable),
+            (.failure(.invalid), .invalidResponse),
+            (.success([HTTPSRecord(name: homeserver, priority: 1, target: "", port: 6287)]), .noICANNEndpoint),
+            (.success([HTTPSRecord(name: homeserver, priority: 1, target: "hs.local")]), .noICANNEndpoint),
         ]
         for (response, expected) in cases {
             sdk.setHTTPSResponse(response, for: homeserver)
@@ -90,8 +88,8 @@ struct HomeserverStorageResolverTests {
     @Test func anAliasIsFollowedAndTheEndpointKeepsTheUsersHomeserverKey() async throws {
         let alias = NexusFixtures.author
         sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: owner)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(#"{"https_records":[{"name":"\#(homeserver)","priority":1,"target":"\#(alias)"}]}"#), for: homeserver)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(#"{"https_records":[{"name":"\#(alias)","priority":1,"target":"hs.example.org"}]}"#), for: alias)
+        sdk.setHTTPSResponse(.success([HTTPSRecord(name: homeserver, priority: 1, target: alias)]), for: homeserver)
+        sdk.setHTTPSResponse(.success([HTTPSRecord(name: alias, priority: 1, target: "hs.example.org")]), for: alias)
         let storage = try await resolver().storage(for: owner)
         #expect(storage.endpoint.host == "hs.example.org")
         #expect(storage.homeserver == homeserver)
@@ -101,8 +99,8 @@ struct HomeserverStorageResolverTests {
     @Test func anAliasCycleIsRefused() async {
         let alias = NexusFixtures.author
         sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: owner)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(#"{"https_records":[{"name":"\#(homeserver)","priority":1,"target":"\#(alias)"}]}"#), for: homeserver)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(#"{"https_records":[{"name":"\#(alias)","priority":1,"target":"\#(homeserver)"}]}"#), for: alias)
+        sdk.setHTTPSResponse(.success([HTTPSRecord(name: homeserver, priority: 1, target: alias)]), for: homeserver)
+        sdk.setHTTPSResponse(.success([HTTPSRecord(name: alias, priority: 1, target: homeserver)]), for: alias)
         #expect(await failure() == .aliasLoop)
     }
 }

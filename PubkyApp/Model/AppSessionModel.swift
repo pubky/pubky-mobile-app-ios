@@ -48,7 +48,7 @@ final class AppSessionModel {
 
     private var deadlineTask: Task<Void, Never>?
     /// The `profile.json` read in flight, shared by every Retry until its answer is used: a Retry waits for it rather than
-    /// queueing a second read on the homeserver lane, where a queued job cannot be cancelled.
+    /// starting a second read, because a read that has started cannot be cancelled.
     @ObservationIgnored private var profileCheck: (pubky: String, task: Task<ProfilePresence, Never>)?
     /// The 12 s deadline of the wait on the restoring screen. Readable so a test can wait for it after moving the clock.
     @ObservationIgnored private(set) var profileCheckDeadline: Task<Void, Never>?

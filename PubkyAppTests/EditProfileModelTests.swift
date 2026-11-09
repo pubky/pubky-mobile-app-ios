@@ -705,15 +705,12 @@ struct EditProfileModelTests {
         #expect(rig.localProfile.entry == nil)
     }
 
-    @Test(arguments: [
-        "Request failed: Server responded with an error: 503 Service Unavailable - x",
-        "Request failed: error sending request",
-    ])
-    func aFailedReadSendsNoPUT(message: String) async throws {
+    @Test(arguments: [PublicReadError.status(503), .unreachable])
+    func aFailedReadSendsNoPUT(failure: PublicReadError) async throws {
         let rig = Rig()
         await rig.model.load()
         await rig.pickAndCrop(try rig.pickedJPEG())
-        rig.sdk.setReadFailure(message)
+        rig.sdk.setReadFailure(failure)
         await rig.model.save()?.value
 
         #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])

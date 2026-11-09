@@ -211,7 +211,7 @@ struct LocalCollectionsModelTests {
         rig.serve(PostTombstone.content)
         #expect(await rig.model.toggle(post(itemA), in: collection()) == .failed("Collection not found"), "a deleted one")
 
-        rig.sdk.setReadFailure("Request failed: 500")
+        rig.sdk.setReadFailure(.status(500))
         #expect(await rig.model.toggle(post(itemA), in: collection()) == .failed("Failed to update collection."), "any other read failure")
     }
 

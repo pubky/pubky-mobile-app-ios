@@ -343,8 +343,8 @@ struct FileDeletionServiceTests {
 
     @Test func aRecordThatIsGoneOrUnreadableIsLeftAlone() async {
         let rig = Rig()
-        // The fake answers a file it does not have with the 404 the FFI reports.
-        rig.sdk.setReadFailure("Request failed: 503", forURLsContaining: fileURI(fileB))
+        // The fake answers a file it does not have with a 404.
+        rig.sdk.setReadFailure(.status(503), forURLsContaining: fileURI(fileB))
 
         await rig.deleteFiles([fileURI(fileA), fileURI(fileB)])
         #expect(rig.sdk.writeCalls.isEmpty, "the blob of either is unknown: nothing is deleted")

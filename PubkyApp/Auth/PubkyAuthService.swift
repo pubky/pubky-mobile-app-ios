@@ -336,13 +336,16 @@ final class PubkyAuthService {
         try? await client.revokeLegacyCookie(secret: cookie.sessionSecret)
     }
 
-    /// A public read of `profile.json` on the homeserver lane. A 404 (`FFIHTTPStatus`) is `.missing`; any other failure,
-    /// a malformed response included, is `.unknown`. The body is not decoded: a file that is there is a profile.
+    /// A public read of `profile.json`. A 404 is `.missing`; any other failure is `.unknown`. The body is not decoded: a file
+    /// that is there is a profile.
     func profilePresence(pubky: String) async -> ProfilePresence {
-        switch SDKResponseDecoder.payload(from: await sdk.getPublic(url: SocialWriteService.profileURI(pubky))) {
-        case .success: return .exists
-        case .failure(.sdk(let message)) where FFIHTTPStatus.parse(message) == 404: return .missing
-        case .failure: return .unknown
+        do throws(PublicReadError) {
+            _ = try await sdk.getPublic(url: SocialWriteService.profileURI(pubky))
+            return .exists
+        } catch .notFound {
+            return .missing
+        } catch {
+            return .unknown
         }
     }
 

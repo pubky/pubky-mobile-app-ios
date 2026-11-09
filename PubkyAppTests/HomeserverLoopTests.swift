@@ -23,8 +23,8 @@ private func fetchOutcome(_ repository: CustomFeedsRepository) -> Task<CustomFee
     }
 }
 
-/// The custom-feeds loop is one `list` and N sequential `get`s on a lane that cannot be interrupted, so it
-/// stops between calls when its task is cancelled (a screen left, the account signed out).
+/// The custom-feeds loop is one `list` and N sequential `get`s that cannot be interrupted, so it stops between
+/// calls when its task is cancelled (a screen left, the account signed out).
 struct CustomFeedsCancellationTests {
     @Test(.timeLimit(.minutes(1))) func cancelledWhileListingItReadsNothingAndCachesNothing() async {
         let sdk = sdkWithFeeds()
@@ -39,6 +39,22 @@ struct CustomFeedsCancellationTests {
 
         #expect(await task.value == .cancelled)
         #expect(sdk.publicReadCalls == [feedsDirectory], "the listing was already in flight; no file was read after it")
+        guard case .miss = await repository.cached(viewer) else { Issue.record("a cancelled fetch must cache nothing"); return }
+    }
+
+    /// A 404 writes an empty list to the cache, so the cancel check has to come before it.
+    @Test(.timeLimit(.minutes(1))) func cancelledWhileListingAMissingDirectoryCachesNothing() async {
+        let sdk = FakePubkySDKClient()
+        let cache = NexusCache.inMemoryOnly()
+        let repository = CustomFeedsRepository(sdk: sdk, cache: cache)
+        sdk.holdReads()
+
+        let task = fetchOutcome(repository)
+        await sdk.waitUntilReadsHeld(1)
+        task.cancel()
+        sdk.releaseReads()
+
+        #expect(await task.value == .cancelled)
         guard case .miss = await repository.cached(viewer) else { Issue.record("a cancelled fetch must cache nothing"); return }
     }
 

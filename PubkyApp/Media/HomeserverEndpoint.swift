@@ -218,7 +218,7 @@ enum HostPolicy {
 }
 
 /// Picks the ICANN endpoint out of a homeserver key's HTTPS records, like the SDK's ICANN branch
-/// (pubky 0.10.0 `client/http_targets/native.rs:81-127`). Pure: alias targets are returned for the caller to resolve.
+/// (pubky 0.17.1 `client/http_targets/native.rs:93-139`). Pure: alias targets are returned for the caller to resolve.
 enum HTTPSRecordSelector {
     enum Selection: Equatable, Sendable {
         case endpoint(HomeserverEndpoint)
@@ -255,7 +255,7 @@ enum HTTPSRecordSelector {
     }
 
     /// The record's port: 1…65535; absent, `0` or 443 is the default. Under the loopback policy `localhost` takes the
-    /// policy's port (the testnet publishes its HTTP port only in a SvcParam the FFI drops).
+    /// policy's port (the testnet publishes its HTTP port only in a SvcParam the crate drops).
     private static func port(of record: HTTPSRecord, host: String, policy: TransportSecurityPolicy) -> Port {
         if let loopback = policy.loopback, host == HostPolicy.localhost { return .use(loopback.port) }
         guard let port = record.port, port != 0 else { return .use(nil) }
@@ -265,8 +265,8 @@ enum HTTPSRecordSelector {
 
     /// Why no endpoint came out of a resolution.
     enum ResolutionFailure: Error, Equatable, Sendable {
-        /// The key's records could not be read (the SDK's error, verbatim).
-        case records(SDKFailure)
+        /// The key's records could not be read.
+        case records(PublicReadError)
         /// Only direct endpoints or refused hosts.
         case noICANNEndpoint
         /// Aliases deeper than `maxAliasDepth`, or a cycle.
@@ -281,7 +281,7 @@ enum HTTPSRecordSelector {
     static func resolve(
         homeserver: String,
         policy: TransportSecurityPolicy,
-        records: (String) async -> Result<[HTTPSRecord], SDKFailure>
+        records: (String) async -> Result<[HTTPSRecord], PublicReadError>
     ) async -> Result<HomeserverEndpoint, ResolutionFailure> {
         var key = homeserver
         var seen: Set<String> = [homeserver]

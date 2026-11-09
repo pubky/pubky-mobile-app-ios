@@ -85,7 +85,7 @@ struct NotificationsLastReadTests {
 
     @Test func whenTheMarkCannotBeReadNothingIsWrittenAndThisDeviceStillMarksItsOwn() async {
         let sdk = FakePubkySDKClient()
-        sdk.setReadFailure("Request failed: 503", forURLsContaining: "last_read")
+        sdk.setReadFailure(.status(503), forURLsContaining: "last_read")
         let model = NotificationsModel(repository: nexus(), pubky: viewer, defaults: nil, sync: sync(sdk))
         await model.onAppear()
         #expect(model.items.count == 3, "the list does not wait on the mark")
