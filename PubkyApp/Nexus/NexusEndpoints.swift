@@ -223,6 +223,12 @@ struct NexusEndpoints: Sendable {
         nexus("v0/post/\(author)/\(postID)", query: viewerQuery(viewerID))
     }
 
+    /// `v0/post/{author}/{id}/tags?skip_tags=…&limit_tags=…&viewer_id=…`: the post's tags. The post view only carries
+    /// the first five (web `NexusPostService.getPostTags`).
+    func postTags(author: String, postID: String, viewerID: String?, skip: Int, limit: Int) -> URL {
+        nexus("v0/post/\(author)/\(postID)/tags", query: [URLQueryItem(name: "skip_tags", value: String(skip)), URLQueryItem(name: "limit_tags", value: String(limit))] + viewerQuery(viewerID))
+    }
+
     // MARK: Users
 
     func userView(_ pubky: String, viewerID: String?) -> URL {
@@ -311,6 +317,9 @@ enum NexusPolicy {
     static let notificationsPerPage = 20
     /// `USER_TAGS_PER_PAGE`: the Tagged tab's tags per request.
     static let userTagsPerPage = 20
+    /// A post's tags per request in its card's expanded tags. The web's `POST_TAGS_PER_PAGE` is 3; here the first page
+    /// replaces the five the post view carries, so a page must not be shorter than them.
+    static let postTagsPerPage = 20
     /// Hot/search/notification streams refresh like posts.
     static let hotTTL: Duration = .seconds(300)
 }

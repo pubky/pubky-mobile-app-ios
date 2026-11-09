@@ -186,6 +186,11 @@ struct NexusRepository: Sendable {
         try await client.getLossy(NexusTag.self, from: endpoints.userTags(pubky, viewerID: viewer, skip: skip, limit: NexusPolicy.userTagsPerPage)).uniqued(by: \.label)
     }
 
+    /// A page of the post's tags by offset (`v0/post/{author}/{id}/tags`); not cached.
+    func fetchPostTags(author: String, id: String, viewer: String?, skip: Int) async throws(NexusError) -> [NexusTag] {
+        try await client.getLossy(NexusTag.self, from: endpoints.postTags(author: author, postID: id, viewerID: viewer, skip: skip, limit: NexusPolicy.postTagsPerPage)).uniqued(by: \.label)
+    }
+
     /// Details for a set of users (taggers), cache-first with one `users/by_ids` call for the rest.
     func fetchUserDetails(_ pubkys: [String], viewer: String?) async throws(NexusError) -> [String: NexusUserDetails] {
         var found: [String: NexusUserDetails] = [:]

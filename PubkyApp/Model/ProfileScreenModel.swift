@@ -193,13 +193,20 @@ final class TaggersModel {
     }
 }
 
-/// The Tagged tab's tags, a page at a time like the web's (`useTagged`, `USER_TAGS_PER_PAGE`). The user view only
-/// carries the first five; the tab shows those until the first page arrives.
+/// The Tagged tab's tags, a page at a time like the web's (`useTagged`, `USER_TAGS_PER_PAGE`), or a post's in its card's
+/// expanded tags (`usePostTags`). The user and post views only carry the first five; the list shows those until the
+/// first page arrives.
 @MainActor
 @Observable
 final class ProfileTagsModel {
+    /// Whose tags these are: `v0/user/{id}/tags` or `v0/post/{author}/{id}/tags`.
+    private enum Source {
+        case user(String)
+        case post(author: String, id: String)
+    }
+
     private(set) var tags: [NexusTag] = []
-    /// Whether the first page of `v0/user/{id}/tags` has arrived.
+    /// Whether the first page has arrived.
     private(set) var hasLoaded = false
     private(set) var isLoadingMore = false
     private(set) var reachedEnd = false
@@ -207,14 +214,20 @@ final class ProfileTagsModel {
     private(set) var pagingError: NexusError?
 
     private let repository: NexusRepository
-    private let pubky: String
+    private let source: Source
     private let viewer: String
     /// Tags Nexus has returned, the next page's offset (a page may repeat a label that moved up).
     private var consumed = 0
 
     init(repository: NexusRepository, pubky: String, viewer: String) {
         self.repository = repository
-        self.pubky = pubky
+        self.source = .user(pubky)
+        self.viewer = viewer
+    }
+
+    init(repository: NexusRepository, postAuthor: String, postID: String, viewer: String) {
+        self.repository = repository
+        self.source = .post(author: postAuthor, id: postID)
         self.viewer = viewer
     }
 
@@ -241,7 +254,16 @@ final class ProfileTagsModel {
         pagingError = nil
         defer { isLoadingMore = false }
         do {
-            let page = try await repository.fetchUserTags(pubky, viewer: viewer, skip: consumed)
+            let page: [NexusTag]
+            let perPage: Int
+            switch source {
+            case .user(let pubky):
+                page = try await repository.fetchUserTags(pubky, viewer: viewer, skip: consumed)
+                perPage = NexusPolicy.userTagsPerPage
+            case .post(let author, let id):
+                page = try await repository.fetchPostTags(author: author, id: id, viewer: viewer, skip: consumed)
+                perPage = NexusPolicy.postTagsPerPage
+            }
             if hasLoaded {
                 let known = Set(tags.map(\.label))
                 tags.append(contentsOf: page.filter { !known.contains($0.label) })
@@ -250,11 +272,19 @@ final class ProfileTagsModel {
                 hasLoaded = true
             }
             consumed += page.count
-            if page.count < NexusPolicy.userTagsPerPage { reachedEnd = true }
+            if page.count < perPage { reachedEnd = true }
         } catch {
             if error != .cancelled { pagingError = error }
         }
     }
+}
+
+/// What a post card's expanded tags read (web `PostTagsPanel`). Made on the first expansion and kept by the card, so
+/// collapsing and expanding again does not load the first page again.
+struct PostTagsPanelModel {
+    let tags: ProfileTagsModel
+    let taggers: TaggersModel
+    let endpoints: NexusEndpoints
 }
 
 /// One user's profile screen: the header plus lazily created models per tab.

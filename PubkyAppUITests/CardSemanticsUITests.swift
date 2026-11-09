@@ -83,6 +83,30 @@ final class CardSemanticsUITests: XCTestCase {
         assertOnFeed(app)
     }
 
+    /// The pill only reveals the tags (web `PostInlineTagsActions`): the field is there but not focused, so no
+    /// keyboard comes up, and each tag is listed with its taggers. A second tap goes back to the chips.
+    func testTheTagPillRevealsTheTagsWithoutTheKeyboard() {
+        let app = launch()
+        let card = firstCard(app)
+        XCTAssertTrue(card.buttons["Add tag"].exists, "collapsed, the \"+\" is there")
+        XCTAssertFalse(element(app, "tag.addField").exists, "collapsed, the field is not")
+
+        card.buttons["2 tags"].tap()
+        XCTAssertTrue(element(app, "tag.addField").waitForExistence(timeout: 5), "the field is revealed")
+        XCTAssertEqual(app.keyboards.count, 0, "the pill must not focus the field")
+        XCTAssertTrue(card.buttons["Search #pubky"].waitForExistence(timeout: 10), "each tag has its row")
+        XCTAssertTrue(card.buttons["Search #bitcoin"].exists)
+        let profiles = card.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Open profile of "))
+        XCTAssertGreaterThanOrEqual(profiles.count, 3, "the author, and a tagger on each row")
+        XCTAssertFalse(card.buttons["Add tag"].exists, "the panel replaces the chips")
+        assertOnFeed(app)
+
+        card.buttons["2 tags"].tap()
+        XCTAssertTrue(element(app, "tag.addField").waitForNonExistence(timeout: 5), "a second tap collapses it")
+        XCTAssertTrue(card.buttons["Add tag"].waitForExistence(timeout: 5), "the chips are back")
+        assertOnFeed(app)
+    }
+
     func testTheReplyPillComposesWithoutOpeningThePost() {
         let app = launch()
         firstCard(app).buttons["2 replies"].tap()

@@ -127,6 +127,11 @@ struct NexusEndpointsTests {
         #expect(endpoints.avatarURL(pubky: "u", indexedAt: 7).absoluteString == "https://nexus.pubky.app/static/avatar/u?v=7")
         #expect(endpoints.fileURL(relativePath: "owner/file/feed").absoluteString == "https://nexus.pubky.app/static/files/owner/file/feed")
     }
+
+    @Test func postTagsURLPagesAsTheViewer() {
+        #expect(endpoints.postTags(author: "a", postID: "p", viewerID: "v", skip: 20, limit: 20).absoluteString == "https://nexus.pubky.app/v0/post/a/p/tags?skip_tags=20&limit_tags=20&viewer_id=v")
+        #expect(endpoints.postTags(author: "a", postID: "p", viewerID: nil, skip: 0, limit: 20).absoluteString == "https://nexus.pubky.app/v0/post/a/p/tags?skip_tags=0&limit_tags=20")
+    }
 }
 
 struct NexusCacheTests {

@@ -44,6 +44,15 @@ final class TagModel {
 
     func isPending(uri: String, label: String) -> Bool { pending.contains(Key(uri: uri, label: label)) }
 
+    /// The models of a post card's expanded tags, read as this viewer.
+    func postTagsPanel(author: String, id: String) -> PostTagsPanelModel {
+        PostTagsPanelModel(
+            tags: ProfileTagsModel(repository: repository, postAuthor: author, postID: id, viewer: pubky),
+            taggers: TaggersModel(repository: repository, viewer: pubky),
+            endpoints: repository.endpoints
+        )
+    }
+
     /// Labels a publish has written on `uri` (for a plain repost, the reposted post): shown there at once, as the
     /// web's `TagApplication.commitCreate` writes each tag locally first. Nothing is sent.
     func showWritten(_ labels: [String], on uri: String) {

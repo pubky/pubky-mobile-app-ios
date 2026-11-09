@@ -16,6 +16,11 @@ struct PostCardView: View {
     @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
     @Environment(ModerationModel.self) private var moderation: ModerationModel?
     @Environment(LocalCollectionsModel.self) private var localCollections: LocalCollectionsModel?
+    @Environment(TagModel.self) private var tagWrites: TagModel?
+
+    /// Whether the tag pill has revealed the post's tags (web `PostInlineTagsActions.tagsExpanded`).
+    @State private var tagsExpanded = false
+    @State private var tagsPanel: PostTagsPanelModel?
 
     init(post: TimelinePost, endpoints: NexusEndpoints, isExpanded: Bool = false) {
         loaded = post
@@ -184,7 +189,7 @@ struct PostCardView: View {
     private var interactRow: some View {
         VStack(alignment: .leading, spacing: Spacing.s4) {
             if let target = actionTarget {
-                TagsEditor(uri: SocialWriteService.postURI(author: target.details.author, id: target.details.id), nexusTags: target.post.tags)
+                TagsEditor(uri: SocialWriteService.postURI(author: target.details.author, id: target.details.id), nexusTags: target.post.tags, panel: tagsExpanded ? tagsPanel : nil)
             }
             // One trailing row as designed while the pills fit; at large text sizes they wrap onto a second row
             // instead of squeezing the counts until they clip. No Spacer in the row: its spacing would count towards
@@ -203,7 +208,9 @@ struct PostCardView: View {
             let replies = replyCount(of: target)
             // A repost the viewer just made counts at once (see `displayedRepostCount`).
             let reposts = localPosts?.displayedRepostCount(for: target) ?? target.post.counts.reposts
-            PostActionPill(icon: .iconTag, count: target.post.counts.uniqueTags, accessibilityLabel: "\(target.post.counts.uniqueTags) tags")
+            PostActionPill(icon: .iconTag, count: target.post.counts.uniqueTags, accessibilityLabel: "\(target.post.counts.uniqueTags) tags", hint: tagsExpanded ? "Hide this post's tags" : "Show this post's tags", identifier: AccessibilityID.tagPill) {
+                toggleTags(of: target)
+            }
             // Replies the viewer just wrote count at once, and once (see `displayedReplyCount`).
             PostActionPill(icon: .iconMessageCircle, count: replies, accessibilityLabel: "\(replies) replies", hint: "Reply to this post", identifier: AccessibilityID.replyPill) {
                 compose(.reply(to: target))
@@ -227,6 +234,13 @@ struct PostCardView: View {
     /// collection.
     private var actionTarget: TimelinePost? {
         post.actionTarget(viewer: deletedPosts?.pubky) { deletedPosts?.isDeleted($0) ?? $0.isTombstone }
+    }
+
+    private func toggleTags(of target: TimelinePost) {
+        if tagsPanel == nil {
+            tagsPanel = tagWrites?.postTagsPanel(author: target.details.author, id: target.details.id)
+        }
+        tagsExpanded.toggle()
     }
 
     private func replyCount(of target: TimelinePost) -> Int {

@@ -932,6 +932,14 @@ enum NexusFixtures {
             if path.hasSuffix("/v0/files/by_ids") {
                 return .http(status: 200, body: data([fileJSON()]))
             }
+            if path.contains("/v0/post/"), path.hasSuffix("/tags") {
+                // A post's tags are the ones its view carries, on the first page only.
+                let id = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
+                guard let post = (timelinePosts + replyPosts).first(where: { ($0["details"] as? [String: Any])?["id"] as? String == id }) else {
+                    return .http(status: 404, body: Data())
+                }
+                return .http(status: 200, body: data(param("skip_tags") == nil || param("skip_tags") == "0" ? post["tags"] ?? [] : []))
+            }
             if path.contains("/v0/post/") {
                 let parts = path.split(separator: "/")
                 if let id = parts.last, let post = (timelinePosts + replyPosts).first(where: { ($0["details"] as? [String: Any])?["id"] as? String == String(id) }) {
