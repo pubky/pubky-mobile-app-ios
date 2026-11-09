@@ -421,7 +421,10 @@ final class NotificationsModel {
         guard let newest = items.map(\.timestamp).max(), newest > lastSeen else { return }
         setLastSeen(newest)
         guard let sync else { return }
+        let previous = lastReadWrite
         lastReadWrite = Task {
+            // After the mark before it: reads run concurrently, and an older PUT landing last would stay on the homeserver.
+            await previous?.value
             // Never moves the shared mark back: another device may have read further. When it cannot be read, or the
             // write fails, this device keeps its mark and the next one carries it (web `markAllAsRead` logs and goes on).
             let remote: NexusTimestamp?
