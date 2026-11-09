@@ -563,6 +563,122 @@ async fn redirects_are_errors() {
     }
 }
 
+/// One send of `put_text` or `delete`. An `AppSession` needs a real homeserver and that never redirects a write, so the
+/// SDK's `put` and `delete` are stood in for by what they send: a request from the SDK's own client, with its redirect
+/// policy. Their status check has nothing to add, a redirect ends in a success here.
+/// So these tests prove `send_write`, not that `put_text` and `delete` call it; the testnet tests run those two for real.
+async fn write_to(
+    client: &PubkyHttpClient,
+    method: pubky::Method,
+    url: reqwest::Url,
+    body: Option<&'static str>,
+) -> std::result::Result<(), SendError> {
+    send_write(client, method.clone(), url.clone(), async {
+        let mut request = client.request_async(method, url).await?;
+        if let Some(body) = body {
+            request = request.body(body);
+        }
+        Ok(request.send().await?)
+    })
+    .await
+}
+
+/// The next request on `listener` to start with `line`, read to its end: closing with unread data can reset the
+/// connection before the answer is seen. Anything else is skipped, because tools on a developer's machine probe new
+/// ports with a `GET /`.
+async fn expect_request(listener: &tokio::net::TcpListener, line: &str) -> tokio::net::TcpStream {
+    loop {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let head = String::from_utf8(headers(&mut socket).await).unwrap();
+        if !head.starts_with(line) {
+            continue;
+        }
+        let length = head
+            .lines()
+            .find_map(|line| {
+                line.to_lowercase()
+                    .strip_prefix("content-length: ")?
+                    .parse()
+                    .ok()
+            })
+            .unwrap_or(0);
+        socket.read_exact(&mut vec![0; length]).await.unwrap();
+        return socket;
+    }
+}
+
+/// A write answered by a 303 and the GET it turns into answered by a 200: an error on the first send, without a refresh.
+async fn assert_303_is_an_error(method: pubky::Method, body: Option<&'static str>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let url = reqwest::Url::parse(&format!("http://{address}/pub/pubky.app/posts/1")).unwrap();
+    let write = format!("{method} /pub/pubky.app/posts/1 ");
+    let server = tokio::spawn(async move {
+        let mut socket = expect_request(&listener, &write).await;
+        socket.write_all(format!("HTTP/1.1 303 See Other\r\nLocation: http://{address}/elsewhere\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        let mut socket = expect_request(&listener, "GET /elsewhere ").await;
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    let client = PubkyHttpClient::new().unwrap();
+    let metrics = Metrics::default();
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        let result = recover(
+            &Mutex::new(()),
+            &metrics,
+            || async { "redacted".to_string() },
+            || async { panic!("a redirect must not refresh") },
+            || write_to(&client, method.clone(), url.clone(), body),
+        )
+        .await;
+        server.await.unwrap();
+        result
+    })
+    .await
+    .unwrap();
+    assert_eq!(result, Err(AppError::Server { status: 300 }));
+    assert_eq!(metrics.sends.load(SeqCst), 1);
+    assert_eq!(metrics.forces.load(SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn redirected_text_put_is_an_error() {
+    assert_303_is_an_error(pubky::Method::PUT, Some("{\"content\":\"hello\"}")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn redirected_delete_is_an_error() {
+    assert_303_is_an_error(pubky::Method::DELETE, None).await;
+}
+
+/// The check compares a URL with itself when nothing redirected: a stored write stays a success.
+#[tokio::test(flavor = "multi_thread")]
+async fn write_answered_at_its_own_url_succeeds() {
+    for (method, body) in [
+        (pubky::Method::PUT, Some("{}")),
+        (pubky::Method::DELETE, None),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/pub/x", listener.local_addr().unwrap());
+        let write = format!("{method} /pub/x ");
+        let server = tokio::spawn(async move {
+            let mut socket = expect_request(&listener, &write).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let client = PubkyHttpClient::new().unwrap();
+        let url = reqwest::Url::parse(&url).unwrap();
+        assert_eq!(write_to(&client, method, url, body).await, Ok(()));
+        server.await.unwrap();
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn partial_401_reopens_file() {
     let size = 8 * 1024 * 1024;
