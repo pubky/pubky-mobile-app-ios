@@ -30,7 +30,7 @@ private final class TestClock: Sendable {
     func passUserTTL() { advance(Double(NexusPolicy.userTTL.components.seconds) + 1) }
 }
 
-/// The session store, counting its reads (a save reads the Keychain once).
+/// The session store, counting its reads (the wiring reads it once; a save holds the session and never reads it).
 private final class CountingSessionStore: SessionStore {
     private let inner: InMemorySessionStore
     private let reads = OSAllocatedUnfairLock(initialState: 0)
@@ -82,7 +82,7 @@ private final class Outcomes {
 }
 
 /// A form over the fixture Nexus (counting its requests), a fake homeserver with the viewer's `profile.json` (as Nexus
-/// has them) and a blob transport, and a session `SessionCookie` accepts. Crops and sanitized files go to a directory of
+/// has them) and a blob transport, and a session. Crops and sanitized files go to a directory of
 /// its own: the test host empties the app's scratch at launch.
 @MainActor
 private struct Rig {
@@ -818,7 +818,7 @@ struct EditProfileModelTests {
         }
         #expect(local == rig.transport.putCalls.first?.upload.fileURL, "the sanitized file that went up")
         #expect(rig.model.avatar == .unchanged(local), "the form shows the saved picture, not the deleted crop")
-        #expect(rig.store.readCount == 1, "one session read for the upload and the PUT")
+        #expect(rig.store.readCount == 1, "only the wiring read the store: the upload and the PUT did not")
     }
 
     @Test(.timeLimit(.minutes(1))) func theSubmitTextFollowsTheWebWithAnAvatar() async throws {
@@ -1162,7 +1162,7 @@ struct EditProfileModelTests {
             return
         }
         #expect(rig.model.avatar == .unchanged(local), "the form shows the saved picture")
-        #expect(rig.store.readCount == 1, "one session read for the upload and the PUT")
+        #expect(rig.store.readCount == 1, "only the wiring read the store: the upload and the PUT did not")
     }
 
     @Test(.timeLimit(.minutes(1))) func theCreateSubmitTextIsContinueThenTheWebsSteps() async throws {

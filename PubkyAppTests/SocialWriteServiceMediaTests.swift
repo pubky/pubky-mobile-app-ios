@@ -4,8 +4,7 @@ import Testing
 @testable import PubkyApp
 
 private let viewer = SDKFixtures.pubky
-/// A secret `SessionCookie` accepts: `<owner>:<cookie>`.
-private let wellFormedSecret = "\(SDKFixtures.pubky):fixture-cookie"
+private let wellFormedSecret = SDKFixtures.wellFormedSessionSecret
 private let jpegHeader = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00, 0x01])
 
 /// The `SocialWriteService` members the upload pipeline and the profile save use.
@@ -16,32 +15,61 @@ struct SocialWriteServiceMediaTests {
         SocialWriteService(sdk: sdk, store: store, pubky: viewer)
     }
 
-    @Test func aPinnedServiceNeverReadsTheStoreAgain() async throws {
+    @Test func aPinnedServiceGoesOnWithTheKeychainGone() async throws {
         let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
-        let pinned = try service(store).pinned()
+        let pinned = try await service(store).pinned()
         try store.delete()  // the Keychain is gone (or locked) from here on
 
         try await pinned.put(url: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0", json: "{}")
         try await pinned.delete(url: "pubky://\(viewer)/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER")
-        #expect(try pinned.sessionCookie().owner == viewer)
         #expect(sdk.writeCalls.map(\.method) == ["PUT", "DELETE"])
 
         await #expect(throws: SocialWriteError.notSignedIn) { try await service(store).put(url: "pubky://\(viewer)/pub/pubky.app/files/x", json: "{}") }
     }
 
-    @Test func pinningWithoutASessionIsNotSignedIn() {
-        #expect(throws: SocialWriteError.notSignedIn) { try service(InMemorySessionStore()).pinned() }
+    @Test func pinningWithoutASessionIsNotSignedIn() async {
+        await #expect(throws: SocialWriteError.notSignedIn) { try await service(InMemorySessionStore()).pinned() }
         let other = InMemorySessionStore(initial: StoredSession(pubky: NexusFixtures.author, sessionSecret: "\(NexusFixtures.author):c"))
-        #expect(throws: SocialWriteError.notSignedIn) { try service(other).pinned() }
+        await #expect(throws: SocialWriteError.notSignedIn) { try await service(other).pinned() }
     }
 
-    @Test func theCookieIsBuiltOnlyFromAWellFormedSecret() throws {
-        let good = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
-        #expect(try service(good).sessionCookie().owner == viewer)
+    /// `putBlob` is what the live transport's PUT calls.
+    @Test func aBlobGoesThroughTheHeldSessionAtItsOwnURL() async throws {
+        let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
+        let file = try TestFixtures.temporaryFile(jpegHeader)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let upload = BlobUpload(owner: viewer, blobID: "F9YN1FRPBR0WHXM88VKZAQ49ER", contentHash: "x", fileURL: file, byteCount: Int64(jpegHeader.count), contentType: "image/jpeg")
 
-        let malformed = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.sessionSecret))
-        #expect(throws: SocialWriteError.notSignedIn) { try service(malformed).sessionCookie() }
-        #expect(throws: SocialWriteError.notSignedIn) { try service(InMemorySessionStore()).sessionCookie() }
+        #expect(try await service(store).putBlob(upload) == .accepted(status: 200))
+        #expect(sdk.filePutCalls.map(\.url) == ["pubky://\(viewer)/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER"])
+        #expect(sdk.filePutCalls.map(\.fileURL) == [file])
+    }
+
+    @Test func aFailedBlobPutKeepsTheUploadErrorMapping() async throws {
+        let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
+        let file = try TestFixtures.temporaryFile(jpegHeader)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let upload = BlobUpload(owner: viewer, blobID: "F9YN1FRPBR0WHXM88VKZAQ49ER", contentHash: "x", fileURL: file, byteCount: Int64(jpegHeader.count), contentType: "image/jpeg")
+        let cases: [(SessionCallError, BlobTransportError)] = [
+            (.server(status: 507), .http(status: 507, contentType: nil, bodyPrefix: "")),
+            (.forbidden, .http(status: 403, contentType: nil, bodyPrefix: "")),
+            (.notFound, .http(status: 404, contentType: nil, bodyPrefix: "")),
+            (.rateLimited, .http(status: 429, contentType: nil, bodyPrefix: "")),
+            (.server(status: 300), .redirect(status: 300)),
+            (.network, .transport(.networkConnectionLost)),
+            (.unauthorized, .transport(.userAuthenticationRequired)),
+            (.cancelled, .cancelled),
+            (.authRejected, .http(status: 401, contentType: nil, bodyPrefix: "")),
+        ]
+        for (scripted, expected) in cases {
+            sdk.scriptCallErrors([scripted])
+            do {
+                _ = try await service(store).putBlob(upload)
+                Issue.record("expected \(expected)")
+            } catch {
+                #expect(error == expected)
+            }
+        }
     }
 
     @Test func blobAndFileObjectsComeFromTheSpecs() throws {
@@ -106,7 +134,7 @@ struct SocialWriteServiceMediaTests {
         #expect(throws: SocialWriteError.self) { try service(InMemorySessionStore()).profileObject(name: "ab", bio: "", image: nil, links: [], status: nil) }
     }
 
-    @Test func deleteGoesThroughTheSDKWithTheSession() async throws {
+    @Test func deleteGoesThroughTheHeldSession() async throws {
         let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
         let url = "pubky://\(viewer)/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER"
         try await service(store).delete(url: url)

@@ -184,8 +184,8 @@ final class DeletedPostsModel {
         pending.insert(id)
         if outcome == .removed { localPosts?.markDeleted(id) }
         defer { pending.remove(id) }
-        // Read before the post DELETE: a sign-out while it is in flight empties the file table, while the session can
-        // still be read until the sign-out clears the Keychain.
+        // Read before the post DELETE: a sign-out while it is in flight empties the file table, while the session stays
+        // held until the sign-out drops it.
         let generation: Int?
         if deletesFiles {
             generation = await repository.cache.fileTableGeneration
@@ -214,15 +214,15 @@ final class DeletedPostsModel {
 
     /// Web `PostApplication.commitDelete`: once the homeserver accepted the DELETE of a post nothing pointed at, its
     /// attachments go too, best effort (`FileDeletionService`). A failure is never shown and never undoes the delete.
-    /// The session is read once, now, for the whole cleanup (the Keychain item locks with the phone).
+    /// The login is read once, now, for the whole cleanup.
     private func deleteFiles(of post: TimelinePost, generation: Int) async {
         guard let uris = post.details.attachments, !uris.isEmpty, let pinned = await Self.pin(service) else { return }
         await FileDeletionService(writes: pinned, files: repository.cache, sleep: sleep).deleteFiles(uris, known: post.attachments, generation: generation)
     }
 
-    /// The one session read of the cleanup, off the main actor (a Keychain read), as `EditProfileModel.pin`.
+    /// The login the cleanup runs in, read once, off the main actor, as `EditProfileModel.pin`.
     private nonisolated static func pin(_ service: SocialWriteService) async -> SocialWriteService? {
-        try? service.pinned()
+        try? await service.pinned()
     }
 
     private func entry(_ compositeID: String) -> Entry? {

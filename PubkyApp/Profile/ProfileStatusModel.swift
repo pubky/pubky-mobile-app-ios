@@ -115,8 +115,8 @@ final class ProfileStatusModel {
         return nil
     }
 
-    /// The one session read of a save, off the main actor (a Keychain read).
+    /// The login a save runs in, read once, off the main actor.
     private nonisolated static func pin(_ writes: SocialWriteService) async throws(SocialWriteError) -> SocialWriteService {
-        try writes.pinned()
+        try await writes.pinned()
     }
 }

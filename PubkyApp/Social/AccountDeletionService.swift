@@ -22,8 +22,8 @@ enum AccountDeletionError: Error, Equatable, Sendable {
 /// the whole directory, delete it in the web's order, and `profile.json` last. The homeserver account, the key and the
 /// session stay; the caller signs out after.
 ///
-/// The listing goes over the upload session (`BlobTransport.listPage`), because the pinned FFI cannot page a listing; the
-/// DELETEs go through the FFI with the session read once (`writes` is pinned). Nothing is rolled back: a deletion that
+/// The listing goes over the upload session (`BlobTransport.listPage`), unauthenticated; the DELETEs go through the held
+/// session in one login (`writes` is pinned). Nothing is rolled back: a deletion that
 /// stops leaves what is left, and the next one lists that.
 struct AccountDeletionService: Sendable {
     /// Web `LIST_DEFAULT_LIMIT`.

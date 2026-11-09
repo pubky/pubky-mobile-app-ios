@@ -43,10 +43,10 @@ struct SettingsDocument: Codable, Equatable, Sendable {
 }
 
 /// Reads and writes the signed-in user's settings document, mute objects and notifications read mark on their
-/// homeserver. Reads go through the SDK's public storage (no session); writes use the Keychain session.
+/// homeserver. Reads go through the SDK's public storage (no session); writes go through the held session.
 struct PreferencesSyncService: Sendable {
     let sdk: any PubkySDKClient
-    let store: any SessionStore
+    let holder: SessionHolder
     let pubky: String
 
     var settingsURL: String { "pubky://\(pubky)/pub/pubky.app/settings.json" }
@@ -74,8 +74,7 @@ struct PreferencesSyncService: Sendable {
     func pushSettings(_ preferences: LocalPreferences) async throws(SocialWriteError) {
         let document = SettingsDocument(preferences)
         guard let data = try? JSONEncoder().encode(document) else { throw .invalid("settings") }
-        let secret = try sessionSecret()
-        try Self.check(await sdk.putWithSession(url: settingsURL, content: String(decoding: data, as: UTF8.self), sessionSecret: secret))
+        try await put(url: settingsURL, content: String(decoding: data, as: UTF8.self))
     }
 
     /// `nil` when the file does not exist yet (the web writes it on its first sign-in).
@@ -100,8 +99,7 @@ struct PreferencesSyncService: Sendable {
     /// `PUT /pub/pubky.app/last_read` (web `NotificationController.markAllAsRead`).
     func pushLastRead(_ timestamp: NexusTimestamp) async throws(SocialWriteError) {
         guard timestamp > 0 else { throw .invalid("last_read") }
-        let secret = try sessionSecret()
-        try Self.check(await sdk.putWithSession(url: lastReadURL, content: #"{"timestamp":\#(timestamp)}"#, sessionSecret: secret))
+        try await put(url: lastReadURL, content: #"{"timestamp":\#(timestamp)}"#)
     }
 
     /// Mutee pubkys from the `mutes/` directory listing; a missing directory is an empty list.
@@ -124,28 +122,33 @@ struct PreferencesSyncService: Sendable {
     func mute(_ target: String) async throws(SocialWriteError) {
         let object: SpecsObject
         do { object = try createMute(author: pubky, mutee: target) } catch { throw .invalid(String(describing: error)) }
-        let secret = try sessionSecret()
-        try Self.check(await sdk.putWithSession(url: object.url, content: object.json, sessionSecret: secret))
+        try await put(url: object.url, content: object.json)
     }
 
     /// `DELETE /pub/pubky.app/mutes/{target}`.
     func unmute(_ target: String) async throws(SocialWriteError) {
         let object: SpecsObject
         do { object = try createMute(author: pubky, mutee: target) } catch { throw .invalid(String(describing: error)) }
-        let secret = try sessionSecret()
-        try Self.check(await sdk.deleteWithSession(url: object.url, sessionSecret: secret))
+        try await delete(url: object.url)
     }
 
-    private func sessionSecret() throws(SocialWriteError) -> String {
-        guard case .supported(let stored)? = try? store.read(), stored.pubky == pubky else { throw .notSignedIn }
-        return stored.sessionSecret
+    private func delete(url: String) async throws(SocialWriteError) {
+        do {
+            try await holder.perform(owner: pubky) { session in
+                try await session.delete(path: url)
+            }
+        } catch {
+            throw SocialWriteError(sessionFailure: error)
+        }
     }
 
-    private static func check(_ raw: [String]) throws(SocialWriteError) {
-        switch SDKResponseDecoder.acknowledgement(from: raw) {
-        case .success: return
-        case .failure(.sdk(let message)): throw .homeserver(message)
-        case .failure: throw .homeserver("malformed response")
+    private func put(url: String, content: String) async throws(SocialWriteError) {
+        do {
+            try await holder.perform(owner: pubky) { session in
+                try await session.putText(path: url, text: content)
+            }
+        } catch {
+            throw SocialWriteError(sessionFailure: error)
         }
     }
 }

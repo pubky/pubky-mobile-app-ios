@@ -116,9 +116,9 @@ final class DeleteAccountModel {
         }
     }
 
-    /// The one session read of a deletion, off the main actor (a Keychain read).
+    /// The login a deletion runs in, read once, off the main actor.
     private nonisolated static func pin(_ writes: SocialWriteService) async throws(SocialWriteError) -> SocialWriteService {
-        try writes.pinned()
+        try await writes.pinned()
     }
 
     /// What stopped it, without a URL or a message.
