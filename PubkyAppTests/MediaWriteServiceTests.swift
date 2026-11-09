@@ -483,7 +483,7 @@ struct MediaWriteServiceTests {
         rig.sdk.holdWrites()
         let task = Task { try await rig.service.publish(content: "x", replyingTo: nil, explicitTags: [], attachments: [.prepared(image)]) }
 
-        await rig.sdk.waitUntilWritesHeld(1)  // the record PUT, on the lane
+        await rig.sdk.waitUntilWritesHeld(1)  // the record PUT, held
         #expect(rig.sdk.writeCalls.last?.url.contains("/files/") == true)
         task.cancel()
         rig.sdk.releaseWrites()
@@ -501,7 +501,7 @@ struct MediaWriteServiceTests {
 
         await rig.sdk.waitUntilWritesHeld(1)  // the record PUT
         rig.sdk.releaseNextWrite()
-        await rig.sdk.waitUntilWritesHeld(1)  // the post PUT, on the lane
+        await rig.sdk.waitUntilWritesHeld(1)  // the post PUT, held
         #expect(rig.sdk.writeCalls.last?.url.contains("/posts/") == true)
         task.cancel()
         rig.sdk.releaseWrites()
