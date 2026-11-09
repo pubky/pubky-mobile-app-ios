@@ -249,8 +249,10 @@ final class PubkyAuthService {
     }
 
     /// Persist-before-publish. On failure the fresh grant is revoked best-effort and the error is rethrown so the caller
-    /// never shows authenticated content without a stored record. Then the session becomes the signed-in user's.
-    func persist(_ session: any AuthenticatedSession) async throws(SessionStoreError) {
+    /// never shows authenticated content without a stored record. Then the session becomes the signed-in user's, and the
+    /// login it became is returned. `isCurrent` says whether its attempt is still the one being signed in: once that has
+    /// ended a newer login may be in place, so nothing is written or installed, the session is revoked and the result is nil.
+    func persist(_ session: any AuthenticatedSession, isCurrent: () -> Bool) async throws(SessionStoreError) -> SessionLogin? {
         let secret: String
         do {
             secret = try await session.exportSecret()
@@ -258,19 +260,23 @@ final class PubkyAuthService {
             try? await session.signOut()
             throw .encodingFailed
         }
+        guard isCurrent() else {
+            try? await session.signOut()
+            return nil
+        }
         do {
             try store.write(StoredSession(pubky: session.pubky, sessionSecret: secret))
         } catch {
             try? await session.signOut()
             throw error
         }
-        await holder.install(session)
+        return await holder.install(session)
     }
 
-    /// The approved session could not be used after all (the attempt ended while it was being saved).
-    func discard(_ session: any AuthenticatedSession) async {
-        await holder.drop()
-        try? store.delete()
+    /// The approved session could not be used after all (the attempt ended while it was being saved): it is revoked. If it
+    /// was installed as `login`, that login and its stored record go too, unless a later sign-in has replaced them.
+    func discard(_ session: any AuthenticatedSession, installed login: SessionLogin? = nil) async {
+        if let login, await holder.drop(ifCurrent: login) != nil { try? store.delete() }
         try? await session.signOut()
     }
 
@@ -345,18 +351,23 @@ final class PubkyAuthService {
         try? store.delete()
     }
 
-    /// Clears local credentials first (never blocked by the network), then revokes remotely.
-    func signOutStoredSession() async {
-        let session = await holder.drop()
+    /// Clears the local credentials, never blocked by the network: the stored record goes before the first suspension, then
+    /// the held session. Returns the best-effort remote revocation of what was cleared; it touches neither, so a sign-in
+    /// that completes before it runs keeps its login.
+    func clearLocalSession() async -> @Sendable () async -> Void {
         var secret: String?
-        if session == nil, case .supported(let stored)? = try? store.read() {
+        if case .supported(let stored)? = try? store.read() {
             secret = stored.sessionSecret
         }
         try? store.delete()
-        if let session {
-            try? await session.signOut()
-        } else if let secret, let restored = try? await client.restoreSession(secret: secret) {
-            try? await restored.signOut()
+        let session = await holder.drop()
+        let client = client
+        return { [secret] in
+            if let session {
+                try? await session.signOut()
+            } else if let secret, let restored = try? await client.restoreSession(secret: secret) {
+                try? await restored.signOut()
+            }
         }
     }
 }

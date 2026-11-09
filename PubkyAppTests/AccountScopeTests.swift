@@ -17,6 +17,61 @@ private final class RecordingAccountStore: AccountScopedStore {
     func removeAll() async { events.append("removeAll\(probe())") }
 }
 
+/// A store whose `activate` waits until the test releases it: a saved sign-in still getting the account's cache ready.
+@MainActor
+private final class HeldActivationStore: AccountScopedStore {
+    private var held: CheckedContinuation<Void, Never>?
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func activate(pubky: String) async {
+        await withCheckedContinuation { continuation in
+            held = continuation
+            waiter?.resume()
+            waiter = nil
+        }
+    }
+
+    func removeAll() async {}
+
+    func waitUntilHeld() async {
+        guard held == nil else { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
+}
+
+/// A store whose `removeAll` waits until the test releases it: a sign-out with its cache cleanup still out.
+@MainActor
+private final class HeldAccountStore: AccountScopedStore {
+    private var held: CheckedContinuation<Void, Never>?
+    private var waiter: CheckedContinuation<Void, Never>?
+
+    func activate(pubky: String) async {}
+
+    func removeAll() async {
+        await withCheckedContinuation { continuation in
+            held = continuation
+            waiter?.resume()
+            waiter = nil
+        }
+    }
+
+    /// Suspends until `removeAll` is waiting. A test that never gets there is stopped by its time limit.
+    func waitUntilHeld() async {
+        guard held == nil else { return }
+        await withCheckedContinuation { waiter = $0 }
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
+    }
+}
+
 private func signedIn(as pubky: String = viewer) -> InMemorySessionStore {
     InMemorySessionStore(initial: StoredSession(pubky: pubky, sessionSecret: SDKFixtures.sessionSecret))
 }
@@ -35,9 +90,71 @@ struct AccountDataLifecycleTests {
 
         await h.model.signOut()
         #expect(h.model.state == .signedOut(notice: nil))
-        #expect(accountData.events == ["activate:\(viewer)", "removeAll(signedOut=true, keychain=true, remoteSignOuts=0)"], "the screen is signed out and the request has not been sent when the local data goes")
+        #expect(accountData.events == ["activate:\(viewer)", "removeAll(signedOut=true, keychain=false, remoteSignOuts=0)"], "the screen is signed out, the login is gone and the request has not been sent when the cache goes")
         #expect(sdk.signOutCalls == [SDKFixtures.sessionSecret], "the remote revoke still happens")
         #expect(!h.store.hasRecord)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aPublishStepDuringTheCacheCleanupIsNotSignedIn() async throws {
+        let sdk = FakePubkySDKClient()
+        let accountData = HeldAccountStore()
+        let h = AppSessionModelTests.Harness(sdk: sdk, store: signedIn(), accountData: accountData)
+        await h.model.start()
+        let pinned = try await SocialWriteService(sdk: sdk, holder: h.holder, pubky: viewer).pinned()
+
+        let signingOut = Task { await h.model.signOut() }
+        await accountData.waitUntilHeld()
+
+        await #expect(throws: SocialWriteError.notSignedIn) { try await pinned.put(url: "/pub/x", json: "{}") }
+        #expect(sdk.writeCalls.isEmpty, "the step never reached the session")
+        #expect(!h.store.hasRecord)
+        #expect(sdk.signOutCalls.isEmpty, "the network still comes last")
+
+        accountData.release()
+        await signingOut.value
+        #expect(sdk.signOutCalls == [SDKFixtures.sessionSecret])
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSignInCompletedDuringTheCacheCleanupSurvivesTheSignOut() async throws {
+        let sdk = FakePubkySDKClient()
+        let accountData = HeldAccountStore()
+        let h = AppSessionModelTests.Harness(sdk: sdk, store: signedIn(), accountData: accountData)
+        await h.model.start()
+
+        let signingOut = Task { await h.model.signOut() }
+        await accountData.waitUntilHeld()
+
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        await h.approve(attempt, with: SDKFixtures.sessionResponse(sessionSecret: "newer-login"))
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        let login = try #require(await h.holder.login(owner: viewer))
+
+        accountData.release()
+        await signingOut.value
+
+        #expect(await h.holder.login(owner: viewer) == login, "the new login is still held")
+        #expect(h.store.storedSession == StoredSession(pubky: viewer, sessionSecret: "newer-login"), "and still stored")
+        #expect(sdk.signOutCalls == [SDKFixtures.sessionSecret], "only the old session is revoked")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCancelAfterTheLoginIsSavedDoesNotUndoIt() async throws {
+        let sdk = FakePubkySDKClient()
+        let accountData = HeldActivationStore()
+        let h = AppSessionModelTests.Harness(sdk: sdk, accountData: accountData)
+        await h.launchSignedOut()
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+
+        let approving = Task { await h.approve(attempt, with: SDKFixtures.sessionResponse()) }
+        await accountData.waitUntilHeld()
+        h.model.cancelSignIn()
+        accountData.release()
+        await approving.value
+
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) != nil)
+        #expect(sdk.signOutCalls.isEmpty)
     }
 
     @Test func signOutDeletesTheComposersPhotos() async throws {

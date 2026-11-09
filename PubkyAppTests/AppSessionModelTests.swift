@@ -420,6 +420,59 @@ struct AppSessionModelTests {
         #expect(revoked)
     }
 
+    /// An approval of attempt A stopped in its export, with A then cancelled: the moment a later attempt can start.
+    private func cancelWhileExporting(_ h: Harness) async throws -> Task<Void, Never>? {
+        h.sdk.holdExport(ofSecret: "session-a")
+        await h.model.signIn()
+        _ = try #require(h.liveAttempt)
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        let approval = h.model.approvalTask
+        h.sdk.resolveNextAwait(with: SDKFixtures.sessionResponse(sessionSecret: "session-a"))
+        await h.sdk.waitUntilExportHeld()
+
+        h.model.cancelSignIn()
+        #expect(h.model.state == .signedOut(notice: .cancelled))
+        return approval
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCancelledApprovalStillBeingSavedLeavesANewerLoginAlone() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        let approvalA = try await cancelWhileExporting(h)
+
+        await h.model.signIn()
+        let attemptB = try #require(h.liveAttempt)
+        await h.approve(attemptB, with: SDKFixtures.sessionResponse(sessionSecret: "session-b"))
+        let newer = try #require(await h.holder.login(owner: SDKFixtures.pubky))
+
+        h.sdk.releaseExport()
+        await approvalA?.value
+
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) == newer, "B's login is still the one held")
+        #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: "session-b"), "and the one stored")
+        #expect(h.sdk.signOutCalls == ["session-a"], "A's own session is revoked")
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aFailedSaveOfACancelledApprovalLeavesTheNextAttemptAlone() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        let approvalA = try await cancelWhileExporting(h)
+
+        await h.model.signIn()
+        let attemptB = try #require(h.liveAttempt)
+        h.sdk.setExportFailure(.network)
+        h.sdk.releaseExport()
+        await approvalA?.value
+        h.sdk.setExportFailure(nil)
+
+        #expect(h.model.state == .waitingForRing(attemptB, awaiting: false), "A's failure is not B's to report")
+        #expect(h.service.liveAttempt == attemptB)
+        await h.approve(attemptB, with: SDKFixtures.sessionResponse(sessionSecret: "session-b"))
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: "session-b"))
+    }
+
     @Test func approvalFailureReturnsToSignIn() async throws {
         let h = Harness()
         await h.launchSignedOut()

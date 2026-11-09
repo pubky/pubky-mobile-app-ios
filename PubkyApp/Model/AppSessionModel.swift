@@ -274,19 +274,27 @@ final class AppSessionModel {
                 await auth.discard(session)
                 return
             }
+            let login: SessionLogin?
             do {
-                try await auth.persist(session)
+                login = try await auth.persist(session, isCurrent: { isAwaitingState(attempt) })
             } catch {
+                // The session is revoked. If the attempt was cancelled meanwhile, the cancel did the bookkeeping, and the state
+                // may be a newer attempt's: this failure is not its to report.
+                guard isAwaitingState(attempt) else { return }
                 endAttemptBookkeeping()
                 state = .signedOut(notice: .persistenceFailed)
                 return
             }
+            // Nil: the attempt ended during the save, which revoked the session and left the Keychain and the holder alone.
+            guard let login else { return }
             guard isAwaitingState(attempt) else {
-                await auth.discard(session)
+                await auth.discard(session, installed: login)
                 return
             }
             deferredCallback = nil
             endAttemptBookkeeping()
+            // Off the waiting screen before anything suspends: the login is committed, and Cancel must not undo it.
+            state = .restoring
             await becomeAuthenticated(pubky: session.pubky)
         }
     }
@@ -399,9 +407,12 @@ final class AppSessionModel {
         profileTask = nil
         endProfileCheck()
         state = .signedOut(notice: nil)
-        // Local first: the screen is already signed out; drop the account's cached data, then revoke remotely.
-        await removeAccountData()
-        await auth.signOutStoredSession()
+        // Local first: the screen is already signed out. The login ends before the cache empties, so a later step of an old
+        // publish stops and a sign-in during the cleanup is left alone; the remote revocation comes last.
+        removeAccountDefaultsAndMedia()
+        let revokeRemotely = await auth.clearLocalSession()
+        await accountData?.removeAll()
+        await revokeRemotely()
     }
 
     /// A write found the grant refused (expired or revoked): the normal sign-in, keeping the account's drafts, preferences
@@ -428,11 +439,11 @@ final class AppSessionModel {
         profileCheckDeadline?.cancel()
     }
 
-    /// The defaults and the media files go first and at once (no suspension before them), then the cache.
-    private func removeAccountData() async {
+    /// The defaults and the media files go first and at once, with no suspension before them: this removes every account's,
+    /// so running any later could take what a new sign-in has recorded.
+    private func removeAccountDefaultsAndMedia() {
         if let accountDefaults { AccountDefaults.removeAll(from: accountDefaults) }
         mediaScratch?.purge()
-        await accountData?.removeAll()
     }
 
     // MARK: Helpers
