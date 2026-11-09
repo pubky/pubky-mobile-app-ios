@@ -5,8 +5,8 @@ import Network
 /// homeserver key's HTTPS records the way the SDK chooses it, minus the PubkyTLS branch URLSession cannot speak.
 ///
 /// Only this file can make one (the initialisers are `fileprivate`), and it makes them only from records that pass
-/// `HostPolicy`. So nothing can point a session cookie at an arbitrary URL: an authenticated request is built from a
-/// `ResolvedStorage`, which only comes from here.
+/// `HostPolicy`. So nothing can point a request at an arbitrary URL: a request is built from a `ResolvedStorage`, which
+/// only comes from here.
 struct HomeserverEndpoint: Equatable, Sendable {
     enum Scheme: String, Equatable, Sendable {
         case https
@@ -130,7 +130,7 @@ struct TransportSecurityPolicy: Sendable {
     }
 }
 
-/// Which ICANN hosts a cookie may be sent to (architecture.md, Binary uploads). Pure.
+/// Which ICANN hosts a homeserver request may go to (architecture.md, Binary uploads). Pure.
 enum HostPolicy {
     static let localhost = "localhost"
 
@@ -277,7 +277,7 @@ enum HTTPSRecordSelector {
     static let maxAliasDepth = 3
 
     /// Selects from `homeserver`'s records, following aliases through `records(for:)` up to `maxAliasDepth` with a
-    /// cycle check. The endpoint keeps the original homeserver key: that is the key the cookie is bound to.
+    /// cycle check. The endpoint keeps the original homeserver key.
     static func resolve(
         homeserver: String,
         policy: TransportSecurityPolicy,

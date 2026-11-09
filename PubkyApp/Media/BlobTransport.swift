@@ -14,21 +14,16 @@ struct BlobUpload: Equatable, Sendable {
     let contentType: String
 }
 
-/// A blob's bytes, mapped from its file rather than read: neither the hash nor the PUT body holds a copy of a file of up
-/// to 100 MiB (specs `maxBlobSizeBytes`).
+/// A blob's bytes, mapped from its file rather than read: the hash holds no copy of a file of up to 100 MiB (specs
+/// `maxBlobSizeBytes`).
 enum BlobFile {
     static func contents(of url: URL) throws -> Data {
         try Data(contentsOf: url, options: .alwaysMapped)
     }
 }
 
-/// Bytes sent so far and the total, from `didSendBodyData`.
-typealias UploadProgress = @Sendable (_ sent: Int64, _ expected: Int64) -> Void
-
-/// Why a request was refused before anything was sent. Fixed cases only: no free text, so nothing from a rejected
-/// secret can reach a log.
+/// Why a request was refused before anything was sent. Fixed cases only.
 enum InvalidRequestReason: Equatable, Sendable {
-    case cookieMalformed
     case ownerMismatch
     case hostMismatch
     case pathMismatch
@@ -94,10 +89,28 @@ enum BlobTransportError: Error, Equatable, Sendable {
     case transport(URLError.Code)
     /// The task was cancelled by its caller.
     case cancelled
+
+    /// What a PUT through the held session failed with. A retryable 401 has no status, so the composer says "try again"; a
+    /// refused grant is a 401, so it says the session expired. The crate reports a followed redirect as a 3xx.
+    init(sessionFailure error: any Error) {
+        switch error as? SessionCallError {
+        case .cancelled?: self = .cancelled
+        case .network?: self = .transport(.networkConnectionLost)
+        case .unauthorized?: self = .transport(.userAuthenticationRequired)
+        case .notSignedIn?, .authRejected?: self = .http(status: 401, contentType: nil, bodyPrefix: "")
+        case .forbidden?: self = .http(status: 403, contentType: nil, bodyPrefix: "")
+        case .notFound?: self = .http(status: 404, contentType: nil, bodyPrefix: "")
+        case .rateLimited?: self = .http(status: 429, contentType: nil, bodyPrefix: "")
+        case .server(let status)? where (300...399).contains(status): self = .redirect(status: status)
+        case .server(let status)?: self = .http(status: status, contentType: nil, bodyPrefix: "")
+        case .validation?: self = .invalidRequest(.pathMismatch)
+        case nil: self = .transport(.unknown)
+        }
+    }
 }
 
-/// Moves blob bytes to the owner's homeserver, and pages the app directory's listing, which the pinned FFI cannot page.
-/// Everything else (records, posts, deletes) stays on the FFI.
+/// Moves blob bytes to the owner's homeserver, and pages the app directory's listing, which the public pubky-core-ffi reads
+/// cannot page. Everything else (records, posts, deletes) goes through the held session.
 protocol BlobTransport: Sendable {
     /// `GET /info`, no credentials. Never throws: a failure is in the response.
     func info(at endpoint: HomeserverEndpoint) async -> ProbeResponse
@@ -105,13 +118,9 @@ protocol BlobTransport: Sendable {
     /// `HEAD` of the blob's path on `storage.route`, no credentials. Never throws: a failure is in the response.
     func head(_ upload: BlobUpload, at storage: ResolvedStorage) async -> ProbeResponse
 
-    /// Authenticated, unconditional `PUT` of `upload.fileURL` on `storage.route`, one attempt (the web's `putBlob`).
-    func put(
-        _ upload: BlobUpload,
-        cookie: SessionCookie,
-        at storage: ResolvedStorage,
-        progress: UploadProgress?
-    ) async throws(BlobTransportError) -> PutOutcome
+    /// Authenticated, unconditional `PUT` of `upload.fileURL` through the held session (`writes.putBlob`): one call, with the
+    /// crate's retries inside it (the web's `putBlob`).
+    func put(_ upload: BlobUpload, through writes: SocialWriteService) async throws(BlobTransportError) -> PutOutcome
 
     /// Unauthenticated `GET` of one page of the owner's `/pub/pubky.app/` directory, deep and oldest path first, as pubky
     /// 0.10's `ListBuilder` asks: the non-empty, trimmed lines of a 200 (`pubky://` URLs), in the homeserver's order.

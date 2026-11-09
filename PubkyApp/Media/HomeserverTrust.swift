@@ -1,10 +1,10 @@
 import Foundation
 import Security
 
-/// Server-trust decisions for the upload session (architecture.md, Binary uploads).
+/// Server-trust decisions for the homeserver session (architecture.md, Binary uploads).
 ///
 /// A host in `policy.anchoredHosts` is evaluated against those roots **only** (`SecTrustSetAnchorCertificatesOnly`),
-/// so a TLS-inspection root installed by MDM or the user cannot read the cookie. Every other host gets iOS system
+/// so a TLS-inspection root installed by MDM or the user cannot see the requests. Every other host gets iOS system
 /// trust, a documented residual. This is the only file in the app that creates a `URLCredential` from a trust.
 struct HomeserverTrust: Sendable {
     let policy: TransportSecurityPolicy

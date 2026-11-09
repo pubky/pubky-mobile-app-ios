@@ -2,9 +2,9 @@ import Foundation
 import os
 
 extension URLSessionConfiguration {
-    /// The configuration of the only session that ever carries a homeserver session cookie: no cookie jar, no cache, no
-    /// credential store, a User-Agent but never a Cookie in the shared headers, bounded timeouts, TLS 1.2 or later. A
-    /// new instance every call, so a test can add URLProtocol stubs to its own copy.
+    /// The configuration of the session the unauthenticated homeserver requests use: no cookie jar, no cache, no credential
+    /// store, a User-Agent but never a Cookie in the shared headers, bounded timeouts, TLS 1.2 or later. A new instance every
+    /// call, so a test can add URLProtocol stubs to its own copy.
     static func homeserverUploads() -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieStorage = nil
@@ -14,9 +14,7 @@ extension URLSessionConfiguration {
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpAdditionalHeaders = ["User-Agent": UserAgent.value]
-        // Idle timeout: bandwidth throttling slows a request down, it never stalls it for a minute.
         configuration.timeoutIntervalForRequest = 60
-        // Whole task: the largest file specs allows (100 MiB) over a slow uplink; the 60 s idle timeout catches a stall.
         configuration.timeoutIntervalForResource = 3600
         // Fail fast; the user retries.
         configuration.waitsForConnectivity = false
@@ -27,7 +25,7 @@ extension URLSessionConfiguration {
 }
 
 extension URLSession {
-    /// The upload session. Never `URLSession.shared`, never the Nexus client's session (which has a jar and a cache),
+    /// The homeserver session. Never `URLSession.shared`, never the Nexus client's session (which has a jar and a cache),
     /// never a background session (those follow redirects without asking the delegate).
     static func homeserverUploads(policy: TransportSecurityPolicy = .production, configuration: URLSessionConfiguration = .homeserverUploads()) -> URLSession {
         URLSession(configuration: configuration, delegate: HomeserverSessionDelegate(trust: HomeserverTrust(policy: policy)), delegateQueue: nil)
@@ -61,8 +59,8 @@ final class HomeserverSessionDelegate: NSObject, URLSessionTaskDelegate, Sendabl
     }
 }
 
-/// One task's delegate: refuses redirects, evaluates trust, forwards upload progress and caps the response body. Its
-/// mutable state is behind a lock, so it is checked `Sendable`.
+/// One task's delegate: refuses redirects, evaluates trust and caps the response body. Its mutable state is behind a lock,
+/// so it is checked `Sendable`.
 final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
     /// How much of a response body is kept and read.
     struct Limits: Sendable {
@@ -74,7 +72,6 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
         /// is the size of the resource, not of a body.
         let checksDeclaredLength: Bool
 
-        static let put = Limits(keep: 256, cap: 64 * 1024, checksDeclaredLength: true)
         static let info = Limits(keep: 16 * 1024, cap: 16 * 1024, checksDeclaredLength: true)
         static let head = Limits(keep: 0, cap: 0, checksDeclaredLength: false)
         /// A listing page: 500 lines of about 100 bytes, with room to spare. A page cut at the cap fails.
@@ -105,13 +102,11 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
 
     private let trust: HomeserverTrust
     private let limits: Limits
-    private let progress: UploadProgress?
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    init(trust: HomeserverTrust, limits: Limits, progress: UploadProgress? = nil) {
+    init(trust: HomeserverTrust, limits: Limits) {
         self.trust = trust
         self.limits = limits
-        self.progress = progress
     }
 
     /// Suspends until the task completes. Resumed exactly once, from `didCompleteWithError` or here if it already ran.
@@ -129,7 +124,7 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
     // MARK: URLSessionTaskDelegate
 
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest) async -> URLRequest? {
-        // URLSession would forward the hand-set Cookie and the whole body to wherever `Location` points.
+        // A public read follows no redirect either: the host was checked before the request existed.
         nil
     }
 
@@ -139,12 +134,7 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
         return (answer.disposition, answer.credential)
     }
 
-    /// Defence in depth. An upload task (from a file or a stream) is a resumable upload in Apple's draft: after a
-    /// `104 Upload Resumption Supported` with a `Location`, URLSession sends a HEAD to that Location, on any host and
-    /// with the hand-set Cookie, without asking the redirect delegate. This callback only notifies, asynchronously, so
-    /// cancelling here cannot reliably stop that HEAD. The real protection is that the PUT is a data task with the body in
-    /// memory, which URLSession never treats as resumable; this only makes sure a stray 1xx ends the task and is reported
-    /// like a refused redirect.
+    /// Defence in depth: a stray 1xx hand-off ends the task and is reported like a refused redirect.
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceiveInformationalResponse response: HTTPURLResponse) {
         let status = response.statusCode
         guard Self.isHandOff(status) else { return }
@@ -155,10 +145,6 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
     /// Every 1xx but `100 Continue` (which URLSession does not send for, but costs nothing to let pass).
     static func isHandOff(_ status: Int) -> Bool {
         (101...199).contains(status)
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, didSendBodyData bytesSent: Int64, totalBytesSent: Int64, totalBytesExpectedToSend: Int64) {
-        progress?(totalBytesSent, totalBytesExpectedToSend)
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
@@ -213,14 +199,9 @@ final class UploadTaskDelegate: NSObject, URLSessionDataDelegate, Sendable {
     }
 }
 
-/// The URLSession transport (architecture.md, Binary uploads). Every request runs as a data task with a per-task
-/// delegate, never through the async `upload(for:…)`/`data(for:)`, which buffer the whole response body and skip the
-/// delegate's data callbacks.
-///
-/// The PUT body is the file, mapped, and sent as a data task, not as an upload task from the file: an upload task is a
-/// resumable upload (`Upload-Draft-Interop-Version`, `Upload-Complete`), which a server can hand to another URL with a
-/// `104` that URLSession follows with the cookie before any delegate can stop it. The file is mapped from disk, so a
-/// 100 MiB body is never copied into memory.
+/// The URLSession transport (architecture.md, Binary uploads): the homeserver requests that need no credentials. Every
+/// request runs as a data task with a per-task delegate, never through the async `data(for:)`, which buffers the whole
+/// response body and skips the delegate's data callbacks. The PUT only hands over to the held session.
 final class URLSessionBlobTransport: BlobTransport {
     private let session: URLSession
     private let builder: StorageRequestBuilder
@@ -269,34 +250,8 @@ final class URLSessionBlobTransport: BlobTransport {
         return ProbeResponse(refused: reason)
     }
 
-    func put(
-        _ upload: BlobUpload,
-        cookie: SessionCookie,
-        at storage: ResolvedStorage,
-        progress: UploadProgress?
-    ) async throws(BlobTransportError) -> PutOutcome {
-        var request = try builder.put(upload, cookie: cookie, at: storage)
-        // The allow-rule once more, right before the cookie leaves.
-        guard request.url?.host(percentEncoded: false)?.lowercased() == storage.endpoint.host else { throw .invalidRequest(.hostMismatch) }
-        guard !Task.isCancelled else { throw .cancelled }
-        do {
-            request.httpBody = try BlobFile.contents(of: upload.fileURL)
-        } catch {
-            throw .transport(.cannotOpenFile)
-        }
-        let outcome = await run(UploadTaskDelegate(trust: trust, limits: .put, progress: progress)) { session.dataTask(with: request) }
-        let status = try Self.status(of: outcome)
-        switch status {
-        case 201: return .created
-        case 200...299: return .accepted(status: status)
-        case 300...399: throw .redirect(status: status)
-        default:
-            throw .http(
-                status: status,
-                contentType: outcome.headers["content-type"],
-                bodyPrefix: Self.prefix(of: outcome.body)
-            )
-        }
+    func put(_ upload: BlobUpload, through writes: SocialWriteService) async throws(BlobTransportError) -> PutOutcome {
+        try await writes.putBlob(upload)
     }
 
     func listPage(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) async throws(BlobTransportError) -> [String] {

@@ -8,8 +8,7 @@ import UniformTypeIdentifiers
 @testable import PubkyApp
 
 private let owner = SDKFixtures.pubky
-/// A secret `SessionCookie` accepts.
-private let secret = "\(SDKFixtures.pubky):fixture-cookie"
+private let secret = SDKFixtures.wellFormedSessionSecret
 
 private func ffiError(_ verb: String, _ status: String) -> String {
     "Failed to \(verb): Request failed: Server responded with an error: \(status) - x"
@@ -122,7 +121,7 @@ struct MediaWriteServiceTests {
         let published = try await rig.publish(images.map { .prepared($0) }, tags: ["photos"]).get()
 
         #expect(rig.transport.putCalls.count == 2)
-        #expect(rig.transport.putCalls.allSatisfy { $0.cookieOwner == owner && $0.host == "homeserver.pubky.app" && $0.route == .pathAddressed })
+        #expect(rig.transport.putCalls.allSatisfy { $0.owner == owner })
         #expect(rig.transport.presenceCalls.count == 2, "one HEAD per blob")
         let puts = rig.puts
         #expect(puts.count == 4, "two records, the post, one tag: \(puts)")
@@ -420,21 +419,15 @@ struct MediaWriteServiceTests {
 
     // MARK: Session and storage
 
-    @Test func noSessionOrAMalformedOneIsNotSignedInAndNothingIsSent() async throws {
+    @Test func noSessionIsNotSignedInAndNothingIsSent() async throws {
         let rig = Rig()
         try rig.store.delete()
         #expect(await rig.publish([.prepared(try rig.image(1))]) == .failure(.failed(.write(.notSignedIn))))
-
-        let malformed = Rig()
-        try malformed.store.write(StoredSession(pubky: owner, sessionSecret: SDKFixtures.sessionSecret))
-        #expect(await malformed.publish([.prepared(try malformed.image(1))]) == .failure(.failed(.write(.notSignedIn))))
-        #expect(malformed.transport.putCalls.isEmpty && malformed.sdk.writeCalls.isEmpty)
+        #expect(rig.transport.putCalls.isEmpty && rig.sdk.writeCalls.isEmpty)
     }
 
-    @Test func aTextOnlyPublishResolvesNothingAndNeedsNoCookie() async throws {
+    @Test func aTextOnlyPublishResolvesNothing() async throws {
         let rig = Rig()
-        // A secret the cookie builder refuses: only uploads need the cookie.
-        try rig.store.write(StoredSession(pubky: owner, sessionSecret: SDKFixtures.sessionSecret))
         let published = try await rig.publish([], content: "just text").get()
         #expect(published.attachments.isEmpty)
         #expect(published.post.kind == .short)
@@ -450,7 +443,7 @@ struct MediaWriteServiceTests {
         #expect(rig.transport.putCalls.isEmpty && rig.sdk.writeCalls.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1))) func theSessionIsReadOnceRecordsPostAndRollbackGoOutAfterTheStoreFails() async throws {
+    @Test(.timeLimit(.minutes(1))) func recordsPostAndRollbackGoOutAfterTheStoreFails() async throws {
         let rig = Rig()
         let image = try rig.image(1)
         rig.sdk.setWriteFailure(ffiError("put", "400 Bad Request"), forURLsContaining: "/posts/")
@@ -529,7 +522,7 @@ struct MediaWriteServiceTests {
     @Test(.timeLimit(.minutes(1))) func anImageUploadIsHeadThenBlobThenRecordAndNoPost() async throws {
         let rig = Rig()
         let input = try rig.originalJPEG()
-        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        let pinned = try await SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
         rig.transport.hold()
         let task = Task { try await rig.service.uploadImage(input, with: pinned) }
         await rig.transport.waitUntilPutsHeld(1)
@@ -554,7 +547,7 @@ struct MediaWriteServiceTests {
     @Test func aFailedImageUploadRollsNothingBackAndDropsItsSanitizedFile() async throws {
         let rig = Rig()
         let input = try rig.originalJPEG()
-        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        let pinned = try await SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
         rig.sdk.setWriteFailure(ffiError("put", "503 Service Unavailable"), forURLsContaining: "/files/")
         do {
             _ = try await rig.service.uploadImage(input, with: pinned)
@@ -571,7 +564,7 @@ struct MediaWriteServiceTests {
     @Test func eachImageUploadPreparesAgainAndMintsANewFile() async throws {
         let rig = Rig()
         let input = try rig.originalJPEG()
-        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        let pinned = try await SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
         let first = try await rig.service.uploadImage(input, with: pinned)
         let second = try await rig.service.uploadImage(input, with: pinned)
         #expect(first.fileURI != second.fileURI, "a new file id")
@@ -581,7 +574,7 @@ struct MediaWriteServiceTests {
     @Test func cancellingBeforeTheBlobPutSendsNothing() async throws {
         let rig = Rig()
         let input = try rig.originalJPEG()
-        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        let pinned = try await SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
         let task = Task { () async -> Result<UploadedAttachment, MediaPublishError> in
             withUnsafeCurrentTask { $0?.cancel() }
             // Swift 6.0 does not infer a closure's caught error type: name it.
@@ -601,12 +594,12 @@ struct MediaWriteServiceTests {
         #expect(preparedFiles(rig).isEmpty)
     }
 
-    @Test func anImageUploadReadsOnlyThePinnedSession() async throws {
+    @Test func anImageUploadGoesOnWithTheKeychainGone() async throws {
         let rig = Rig()
         let input = try rig.originalJPEG()
-        let pinned = try SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
+        let pinned = try await SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
         try rig.store.delete()  // the Keychain is gone (or locked) from here on
         let uploaded = try await rig.service.uploadImage(input, with: pinned)
-        #expect(rig.puts == [uploaded.fileURI], "the pinned secret did it")
+        #expect(rig.puts == [uploaded.fileURI], "the pinned login did it")
     }
 }
