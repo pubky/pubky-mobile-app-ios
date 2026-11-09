@@ -102,8 +102,9 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         var readHoldAfter: Int?
         var heldReads: [CheckedContinuation<Void, Never>] = []
         var heldReadWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
-        /// PKARR resolution: `getHomeserver` answers per user, `resolveHttps` per key. Unscripted keys answer as the
-        /// crate does for a key with nothing published: no homeserver, no records.
+        /// PKARR resolution: `getHomeserver` answers per user, `resolveHttps` per key. An unscripted user has no homeserver,
+        /// and unscripted records are a published packet without HTTPS records. The crate fails the lookup for a key with no
+        /// packet at all: script that as `.failure(.unreachable)`.
         var homeserverResponses: [String: Result<String?, PublicReadError>] = [:]
         var httpsResponses: [String: Result<[HTTPSRecord], PublicReadError>] = [:]
         /// Every `getHomeserver` / `resolveHttps` argument, in call order.
