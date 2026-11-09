@@ -936,7 +936,7 @@ struct EditProfileModelTests {
         #expect(rig.fileRecordPuts.count == 1, "the file record PUT is held")
 
         rig.activity.expire()
-        rig.sdk.releaseWrites()  // a call already on the SDK lane still lands
+        rig.sdk.releaseWrites()  // a write the fake already held still lands
         await saving.value
         #expect(rig.profilePuts.isEmpty, "the check before the profile PUT stops it")
         #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])

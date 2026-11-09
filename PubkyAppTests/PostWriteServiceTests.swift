@@ -312,12 +312,12 @@ struct PostTagWritingTests {
         sdk.holdWrites()
         let task = Task { await service.writeTags(for: post) }
 
-        await sdk.waitUntilWritesHeld(1)  // the first tag, already on the lane
+        await sdk.waitUntilWritesHeld(1)  // the first tag, already in flight
         task.cancel()
         sdk.releaseWrites()
         let outcome = await task.value
 
-        #expect(outcome.written == ["one"], "what was on the lane lands")
+        #expect(outcome.written == ["one"], "what was already in flight lands")
         #expect(outcome.failed == ["two"], "nothing new starts")
         #expect(sdk.writeCalls.count == 1)
     }
