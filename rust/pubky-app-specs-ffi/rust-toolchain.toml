@@ -1,0 +1,3 @@
+[toolchain]
+# 1.91 produces a device dylib Xcode 27 refuses to link (`mis-aligned LINKEDIT string pool`).
+channel = "1.99.1"

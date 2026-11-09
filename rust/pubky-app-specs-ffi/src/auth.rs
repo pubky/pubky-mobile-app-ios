@@ -1,0 +1,927 @@
+//! Grant sessions and every owned homeserver request, through UniFFI.
+//!
+//! Thin glue over the `pubky` SDK: the SDK does the grant flow, the proof of possession and the bearer refresh for a
+//! session we hold. What lives here is what the SDK leaves to its caller on native: the recovery of a request that sent a
+//! bearer another refresh had already replaced, a watchdog for streamed uploads, cancellation Swift can reach, and errors
+//! typed per operation. docs/architecture.md, "Grant sessions", has the rules.
+//!
+//! Nothing here may put a grant secret, a bearer, saved flow state or an invite code in an error, in `Debug` or in a log:
+//! every error is built from fixed text, and upstream errors are dropped after their category is read.
+
+use futures_util::StreamExt;
+use pubky::{PubkyHttpClient, PubkySession};
+use std::{
+    fmt,
+    future::Future,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
+use tokio::{sync::Mutex, time::Instant};
+use tokio_util::sync::CancellationToken;
+
+/// At most this many sends for one call, whatever the mix of stale bearers and lost connections.
+const MAX_SENDS: usize = 4;
+
+/// How long a legacy cookie's revocation may hold up the launch that migrates it.
+const LEGACY_REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error, uniffi::Error)]
+pub enum AppError {
+    #[error("Network failure")]
+    Network,
+    /// A 401 on a storage request, after the retries. Retryable, never a sign-out: another refresh may have replaced the
+    /// bearer while the request was in flight.
+    #[error("Retryable unauthorized")]
+    Unauthorized,
+    /// The grant itself is expired, revoked or unusable. The only terminal outcome.
+    #[error("Grant rejected")]
+    AuthRejected,
+    #[error("Forbidden")]
+    Forbidden,
+    #[error("Not found")]
+    NotFound,
+    #[error("Rate limited")]
+    RateLimited,
+    #[error("Server status {status}")]
+    Server { status: u16 },
+    /// Fixed text only.
+    #[error("Invalid input: {message}")]
+    Validation { message: String },
+    #[error("Cancelled")]
+    Cancelled,
+}
+
+type Result<T> = std::result::Result<T, AppError>;
+
+/// One send's failure, before the retry rules. `ConnectionLost` never reaches Swift.
+#[derive(Debug, PartialEq)]
+enum SendError {
+    App(AppError),
+    /// `put_file` only: the connection died mid-body, which may be a 401 the client never got to read. A server that
+    /// answers before reading the whole body closes with unread data, so the client can see the reset first.
+    ConnectionLost,
+}
+
+impl From<AppError> for SendError {
+    fn from(error: AppError) -> Self {
+        Self::App(error)
+    }
+}
+
+fn invalid() -> AppError {
+    AppError::Validation {
+        message: "Invalid input".into(),
+    }
+}
+
+fn status_error(status: u16, exchange: bool) -> AppError {
+    match status {
+        401 | 404 if exchange => AppError::AuthRejected,
+        401 => AppError::Unauthorized,
+        403 => AppError::Forbidden,
+        404 => AppError::NotFound,
+        429 => AppError::RateLimited,
+        _ => AppError::Server { status },
+    }
+}
+
+/// `force_refresh` and the SDK's own refresh inside a request: a refused exchange is the grant's end.
+fn refresh_error(error: pubky::CredentialRefreshError) -> AppError {
+    match error {
+        pubky::CredentialRefreshError::Request { status } => status
+            .map(|status| status_error(status.as_u16(), true))
+            .unwrap_or(AppError::Network),
+        _ => AppError::Network,
+    }
+}
+
+/// Restoring a stored credential, and an approved flow's exchange. A stored token that is malformed, invalid or expired
+/// and a refused exchange end the grant; everything else keeps the credential for a retry.
+fn restore_error(error: pubky::Error) -> AppError {
+    use pubky::{
+        errors::{AuthError, RequestError},
+        Error::*,
+    };
+    match error {
+        CredentialRefresh(error) => refresh_error(error),
+        Request(RequestError::Server { status, .. }) => status_error(status.as_u16(), true),
+        Request(RequestError::Validation { .. }) | Authentication(AuthError::Validation(_)) => {
+            AppError::AuthRejected
+        }
+        Authentication(_) | Parse(_) => invalid(),
+        _ => AppError::Network,
+    }
+}
+
+/// An owned storage request. A 401 is retryable: the bearer the request carried may simply have been replaced.
+fn storage_error(error: pubky::Error) -> AppError {
+    use pubky::{errors::RequestError, Error::*};
+    match error {
+        CredentialRefresh(error) => refresh_error(error),
+        Request(RequestError::Server { status, .. }) => status_error(status.as_u16(), false),
+        Request(RequestError::Validation { .. }) | Authentication(_) | Parse(_) => invalid(),
+        _ => AppError::Network,
+    }
+}
+
+/// A lost connection on an upload may hide a 401 (`SendError::ConnectionLost`). A connect error may not: nothing was
+/// sent, so a phone without a network makes no extra round of attempts. Matches the `io::Error` kind, never its text.
+fn connection_lost(transport: &reqwest::Error) -> bool {
+    if transport.is_connect() {
+        return false;
+    }
+    let mut source = std::error::Error::source(transport);
+    while let Some(error) = source {
+        if let Some(io) = error.downcast_ref::<std::io::Error>() {
+            use std::io::ErrorKind::*;
+            if matches!(
+                io.kind(),
+                BrokenPipe | ConnectionReset | ConnectionAborted | UnexpectedEof
+            ) {
+                return true;
+            }
+        }
+        source = error.source();
+    }
+    false
+}
+
+fn upload_error(error: pubky::Error) -> SendError {
+    if let pubky::Error::Request(pubky::errors::RequestError::Transport(transport)) = &error {
+        if connection_lost(transport) {
+            return SendError::ConnectionLost;
+        }
+    }
+    storage_error(error).into()
+}
+
+fn runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("the session runtime starts")
+    })
+}
+
+/// Runs SDK work on the crate's runtime, not on async-compat's single-threaded fallback, and stops at `cancel`. UniFFI
+/// 0.25.3 never drops a Rust future when the Swift `Task` is cancelled, so cancellation is an explicit call.
+async fn work<T: Send + 'static>(
+    cancel: Arc<CancelToken>,
+    future: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    runtime()
+        .spawn(async move {
+            tokio::select! {
+                biased;
+                _ = cancel.0.cancelled() => Err(AppError::Cancelled),
+                result = future => result,
+            }
+        })
+        .await
+        .map_err(|_| AppError::Network)?
+}
+
+/// One HTTP client per process: it owns the PKARR cache and the connection pool.
+fn http_client() -> Result<PubkyHttpClient> {
+    static CLIENT: OnceLock<PubkyHttpClient> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    let client = PubkyHttpClient::new().map_err(|_| AppError::Network)?;
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
+
+#[derive(uniffi::Object, Default)]
+pub struct CancelToken(CancellationToken);
+
+#[uniffi::export]
+impl CancelToken {
+    #[uniffi::constructor]
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::default())
+    }
+
+    pub fn cancel(&self) {
+        self.0.cancel();
+    }
+}
+
+#[derive(Default)]
+struct Metrics {
+    sends: std::sync::atomic::AtomicU64,
+    unauthorized: std::sync::atomic::AtomicU64,
+    retries: std::sync::atomic::AtomicU64,
+    forces: std::sync::atomic::AtomicU64,
+    skipped: std::sync::atomic::AtomicU64,
+}
+
+fn inc(counter: &std::sync::atomic::AtomicU64) {
+    counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The stale-bearer rules for one call (docs/architecture.md, "Grant sessions").
+///
+/// A 401 is retried once as it is: the usual cause is a refresh running at the same moment, whose credential lock the
+/// retry waits for. A second one forces a refresh of the same credential, under `mutex`, and only if the bearer is still
+/// the one that failed; if it changed the force is skipped without spending the call's one force. `snapshot` is a hint:
+/// the SDK may refresh after it and send a newer bearer. Sends stop at `MAX_SENDS`, ending in a retryable error. Only a
+/// refused force is terminal.
+async fn recover<T, S, SF, R, RF, A, AF>(
+    mutex: &Mutex<()>,
+    metrics: &Metrics,
+    snapshot: S,
+    refresh: R,
+    mut attempt: A,
+) -> Result<T>
+where
+    S: Fn() -> SF,
+    SF: Future<Output = String>,
+    R: Fn() -> RF,
+    RF: Future<Output = Result<()>>,
+    A: FnMut() -> AF,
+    AF: Future<Output = std::result::Result<T, SendError>>,
+{
+    let mut forced = false;
+    let mut last = AppError::Unauthorized;
+    for send in 0..MAX_SENDS {
+        let before = snapshot().await;
+        inc(&metrics.sends);
+        match attempt().await {
+            Ok(value) => return Ok(value),
+            Err(SendError::App(AppError::Unauthorized)) => {
+                last = AppError::Unauthorized;
+                inc(&metrics.unauthorized);
+            }
+            Err(SendError::ConnectionLost) => last = AppError::Network,
+            Err(SendError::App(error)) => return Err(error),
+        }
+        if send == MAX_SENDS - 1 {
+            break;
+        }
+        inc(&metrics.retries);
+        if send >= 1 && !forced {
+            let _guard = mutex.lock().await;
+            if snapshot().await != before {
+                inc(&metrics.skipped);
+            } else {
+                refresh().await?;
+                forced = true;
+                inc(&metrics.forces);
+            }
+        }
+    }
+    Err(last)
+}
+
+/// How long each part of one upload attempt may take.
+#[derive(Clone, Copy)]
+struct UploadLimits {
+    /// From the send to the first body poll: PKARR, connect, TLS.
+    before_body: Duration,
+    /// Between body polls: no bytes consumed for this long is a stall.
+    idle_body: Duration,
+    /// After the last byte, for the response headers. The homeserver answers a PUT only once it has stored the body.
+    response: Duration,
+}
+
+/// `before_body` and `response` are 60 s until a real homeserver says otherwise; `idle_body` is the idle timeout the
+/// URLSession transport has always used.
+const UPLOAD_LIMITS: UploadLimits = UploadLimits {
+    before_body: Duration::from_secs(60),
+    idle_body: Duration::from_secs(60),
+    response: Duration::from_secs(60),
+};
+
+#[derive(Clone, Copy)]
+enum BodyProgress {
+    NotStarted,
+    LastPoll(Instant),
+}
+
+/// The file as a body, reporting every poll to the watchdog. EOF closes the channel, which switches the watchdog to
+/// the response timer.
+struct WatchedFile {
+    stream: tokio_util::io::ReaderStream<tokio::fs::File>,
+    progress: Option<tokio::sync::watch::Sender<BodyProgress>>,
+    started: bool,
+}
+
+impl futures_util::Stream for WatchedFile {
+    type Item = std::io::Result<tokio_util::bytes::Bytes>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        if !self.started {
+            self.started = true;
+            if let Some(progress) = &self.progress {
+                let _ = progress.send(BodyProgress::LastPoll(Instant::now()));
+            }
+        }
+        let result = self.stream.poll_next_unpin(cx);
+        if let std::task::Poll::Ready(item) = &result {
+            if item.is_none() {
+                self.progress.take();
+            } else if let Some(progress) = &self.progress {
+                let _ = progress.send(BodyProgress::LastPoll(Instant::now()));
+            }
+        }
+        result
+    }
+}
+
+/// One upload attempt: the file is opened again for every attempt, and `send` gets it as a streamed body. Not reqwest's
+/// `read_timeout`, which is one deadline from the start of the request and would count a slow upload as a stall.
+async fn send_file<F, Fut>(
+    file: &str,
+    limits: UploadLimits,
+    send: F,
+) -> std::result::Result<(), SendError>
+where
+    F: FnOnce(reqwest::Body) -> Fut,
+    Fut: Future<Output = std::result::Result<(), SendError>>,
+{
+    let file = tokio::fs::File::open(file).await.map_err(|_| invalid())?;
+    let (progress, mut watchdog) = tokio::sync::watch::channel(BodyProgress::NotStarted);
+    let body = reqwest::Body::wrap_stream(WatchedFile {
+        stream: tokio_util::io::ReaderStream::with_capacity(file, 8192),
+        progress: Some(progress),
+        started: false,
+    });
+    let started = Instant::now();
+    let send = send(body);
+    tokio::pin!(send);
+    loop {
+        let deadline = match *watchdog.borrow() {
+            BodyProgress::NotStarted => started + limits.before_body,
+            BodyProgress::LastPoll(at) => at + limits.idle_body,
+        };
+        tokio::select! {
+            result = &mut send => return result,
+            _ = tokio::time::sleep_until(deadline) => return Err(AppError::Network.into()),
+            changed = watchdog.changed() => {
+                if changed.is_err() {
+                    return tokio::time::timeout(limits.response, &mut send)
+                        .await
+                        .map_err(|_| SendError::App(AppError::Network))?;
+                }
+            }
+        }
+    }
+}
+
+/// A followed redirect is an error: the body went somewhere the request did not name.
+fn check_final_url(
+    requested: &reqwest::Url,
+    response: &reqwest::Response,
+) -> std::result::Result<(), SendError> {
+    if response.url() == requested {
+        Ok(())
+    } else {
+        Err(AppError::Server { status: 300 }.into())
+    }
+}
+
+/// A path of the session's own user: `/pub/…`, or an address whose owner is that user (pubky-core-ffi `session_path`).
+fn owned_path(owner: &pubky::PublicKey, input: &str) -> Result<String> {
+    if input.starts_with('/') {
+        return pubky::ResourcePath::parse(input)
+            .map(|path| path.as_str().to_string())
+            .map_err(|_| invalid());
+    }
+    let resource = input
+        .parse::<pubky::PubkyResource>()
+        .map_err(|_| invalid())?;
+    if resource.owner != *owner {
+        return Err(AppError::Validation {
+            message: "The address belongs to a different pubky".into(),
+        });
+    }
+    Ok(resource.path.as_str().to_string())
+}
+
+/// A grant session held in memory. It is never replaced while its user stays signed in: recovery refreshes it in place.
+#[derive(uniffi::Object)]
+pub struct AppSession {
+    session: PubkySession,
+    recovery: Mutex<()>,
+    metrics: Metrics,
+}
+
+impl fmt::Debug for AppSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AppSession")
+            .field("pubky", &self.session.public_key().z32())
+            .field("credential", &"<redacted>")
+            .finish()
+    }
+}
+
+impl AppSession {
+    fn from_sdk(session: PubkySession) -> Arc<Self> {
+        Arc::new(Self {
+            session,
+            recovery: Mutex::new(()),
+            metrics: Metrics::default(),
+        })
+    }
+
+    async fn bearer(&self) -> String {
+        match self.session.as_grant() {
+            Some(grant) => grant.current_bearer().await,
+            None => String::new(),
+        }
+    }
+
+    async fn force_refresh(&self) -> Result<()> {
+        self.session
+            .as_grant()
+            .ok_or_else(invalid)?
+            .force_refresh()
+            .await
+            .map(|_| ())
+            .map_err(storage_error)
+    }
+
+    async fn recover<T, F, Fut>(&self, attempt: F) -> Result<T>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = std::result::Result<T, SendError>>,
+    {
+        recover(
+            &self.recovery,
+            &self.metrics,
+            || self.bearer(),
+            || self.force_refresh(),
+            attempt,
+        )
+        .await
+    }
+
+    fn path(&self, input: &str) -> Result<String> {
+        owned_path(&self.session.public_key(), input)
+    }
+
+    async fn put_file_with(&self, path: String, file: String, limits: UploadLimits) -> Result<()> {
+        let path = self.path(&path)?;
+        self.recover(|| send_file(&file, limits, |body| self.put_body(&path, body)))
+            .await
+    }
+
+    async fn put_body(
+        &self,
+        path: &str,
+        body: reqwest::Body,
+    ) -> std::result::Result<(), SendError> {
+        let resource =
+            pubky::PubkyResource::new(self.session.public_key(), path).map_err(|_| invalid())?;
+        let transport = resource.to_transport_url().map_err(|_| invalid())?;
+        // The URL the SDK will send to, resolved the same way, to compare with where the response came from.
+        let requested = self
+            .session
+            .client()
+            .request_async(pubky::Method::PUT, transport)
+            .await
+            .map_err(storage_error)?
+            .build()
+            .map_err(|_| AppError::Network)?
+            .url()
+            .clone();
+        let response = self
+            .session
+            .storage()
+            .put(path, body)
+            .await
+            .map_err(upload_error)?;
+        check_final_url(&requested, &response)
+    }
+}
+
+/// `Content-Length`, `Content-Type`, `ETag` (without its quotes) and `Last-Modified` of a stored file.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StorageStats {
+    pub content_length: Option<u64>,
+    pub content_type: Option<String>,
+    pub etag: Option<String>,
+    pub last_modified_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct StorageListOptions {
+    pub reverse: bool,
+    pub shallow: bool,
+    pub limit: Option<u16>,
+    pub cursor: Option<String>,
+}
+
+#[uniffi::export]
+impl AppSession {
+    /// The signed-in user (bare z-base32).
+    pub fn pubky(&self) -> String {
+        self.session.public_key().z32()
+    }
+
+    pub fn capabilities(&self) -> Vec<String> {
+        self.session
+            .info()
+            .capabilities()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl AppSession {
+    /// What `restore_session` takes back. A bearer-equivalent secret: Keychain only.
+    pub async fn export_secret(self: Arc<Self>) -> Result<String> {
+        work(CancelToken::new(), async move {
+            self.session
+                .as_grant()
+                .ok_or_else(invalid)?
+                .export_local_secret()
+                .await
+                .ok_or_else(invalid)
+        })
+        .await
+    }
+
+    pub async fn put_text(
+        self: Arc<Self>,
+        path: String,
+        text: String,
+        cancel: Arc<CancelToken>,
+    ) -> Result<()> {
+        work(cancel, async move {
+            let path = self.path(&path)?;
+            self.recover(|| async {
+                self.session
+                    .storage()
+                    .put(path.as_str(), text.clone())
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| storage_error(error).into())
+            })
+            .await
+        })
+        .await
+    }
+
+    /// Streams `file_path`; the homeserver infers the content type from the bytes and the path.
+    pub async fn put_file(
+        self: Arc<Self>,
+        path: String,
+        file_path: String,
+        cancel: Arc<CancelToken>,
+    ) -> Result<()> {
+        work(cancel, async move {
+            self.put_file_with(path, file_path, UPLOAD_LIMITS).await
+        })
+        .await
+    }
+
+    pub async fn delete(self: Arc<Self>, path: String, cancel: Arc<CancelToken>) -> Result<()> {
+        work(cancel, async move {
+            let path = self.path(&path)?;
+            self.recover(|| async {
+                self.session
+                    .storage()
+                    .delete(path.as_str())
+                    .await
+                    .map(|_| ())
+                    .map_err(|error| storage_error(error).into())
+            })
+            .await
+        })
+        .await
+    }
+
+    /// `HEAD` of one of the user's files; `None` on a 404 or 410.
+    pub async fn stats(
+        self: Arc<Self>,
+        path: String,
+        cancel: Arc<CancelToken>,
+    ) -> Result<Option<StorageStats>> {
+        work(cancel, async move {
+            let path = self.path(&path)?;
+            let stats = self
+                .recover(|| async {
+                    self.session
+                        .storage()
+                        .stats(path.as_str())
+                        .await
+                        .map_err(|error| SendError::App(storage_error(error)))
+                })
+                .await?;
+            Ok(stats.map(|stats| StorageStats {
+                content_length: stats.content_length,
+                content_type: stats.content_type,
+                etag: stats.etag,
+                last_modified_ms: stats.last_modified.and_then(|time| {
+                    time.duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+                }),
+            }))
+        })
+        .await
+    }
+
+    /// One page of a directory of the user's (`path` ends in `/`), as `pubky://` URLs.
+    pub async fn list(
+        self: Arc<Self>,
+        path: String,
+        options: StorageListOptions,
+        cancel: Arc<CancelToken>,
+    ) -> Result<Vec<String>> {
+        work(cancel, async move {
+            let path = self.path(&path)?;
+            let resources = self
+                .recover(|| async {
+                    let storage = self.session.storage();
+                    let mut builder = storage
+                        .list(path.as_str())
+                        .map_err(|error| SendError::App(storage_error(error)))?
+                        .reverse(options.reverse)
+                        .shallow(options.shallow);
+                    if let Some(limit) = options.limit {
+                        builder = builder.limit(limit);
+                    }
+                    if let Some(cursor) = &options.cursor {
+                        builder = builder.cursor(cursor);
+                    }
+                    builder
+                        .send()
+                        .await
+                        .map_err(|error| SendError::App(storage_error(error)))
+                })
+                .await?;
+            Ok(resources
+                .iter()
+                .map(|resource| resource.to_pubky_url())
+                .collect())
+        })
+        .await
+    }
+
+    /// Revokes the grant on the homeserver.
+    pub async fn sign_out(self: Arc<Self>, cancel: Arc<CancelToken>) -> Result<()> {
+        work(cancel, async move {
+            self.session
+                .clone()
+                .signout()
+                .await
+                .map_err(|(error, _)| storage_error(error))
+        })
+        .await
+    }
+}
+
+async fn restore_with_client(
+    secret: String,
+    client: PubkyHttpClient,
+    cancel: Arc<CancelToken>,
+) -> Result<Arc<AppSession>> {
+    work(cancel, async move {
+        PubkySession::import_grant_secret(&secret, Some(client))
+            .await
+            .map(AppSession::from_sdk)
+            .map_err(restore_error)
+    })
+    .await
+}
+
+/// Restores a grant session from its secret. One mint, which is also the validation: there is no `revalidate`, it would
+/// send a possibly expired bearer without refreshing it and report a healthy grant as gone.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn restore_session(secret: String, cancel: Arc<CancelToken>) -> Result<Arc<AppSession>> {
+    let client = work(CancelToken::new(), async { http_client() }).await?;
+    restore_with_client(secret, client, cancel).await
+}
+
+async fn revoke_legacy_with_client(
+    secret: String,
+    client: PubkyHttpClient,
+    limit: Duration,
+) -> Result<()> {
+    work(CancelToken::new(), async move {
+        if secret.starts_with("pubky-grant-credential") {
+            return Err(invalid());
+        }
+        tokio::time::timeout(limit, async {
+            let session = pubky::Pubky::with_client(client)
+                .restore_session(&secret)
+                .await
+                .map_err(storage_error)?;
+            session
+                .signout()
+                .await
+                .map_err(|(error, _)| storage_error(error))
+        })
+        .await
+        .map_err(|_| AppError::Network)?
+    })
+    .await
+}
+
+/// Migration only: revokes a stored cookie session, best effort, and refuses a grant secret. Cookies are never adopted.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn revoke_legacy_cookie(secret: String) -> Result<()> {
+    let client = work(CancelToken::new(), async { http_client() }).await?;
+    revoke_legacy_with_client(secret, client, LEGACY_REVOKE_TIMEOUT).await
+}
+
+/// The x-callback parameters of the authorization link.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct XCallback {
+    pub source: Option<String>,
+    pub success: Option<String>,
+    pub error: Option<String>,
+    pub cancel: Option<String>,
+}
+
+#[derive(uniffi::Enum)]
+pub enum FlowKind {
+    Signin,
+    Signup {
+        homeserver: String,
+        invite: Option<String>,
+    },
+}
+
+impl fmt::Debug for FlowKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Signin => f.write_str("Signin"),
+            Self::Signup { homeserver, invite } => f
+                .debug_struct("Signup")
+                .field("homeserver", homeserver)
+                .field("invite", &invite.as_ref().map(|_| "<redacted>"))
+                .finish(),
+        }
+    }
+}
+
+/// One sign-in or sign-up attempt, one object per attempt: there is no global slot.
+#[derive(uniffi::Object)]
+pub struct GrantAuthFlow {
+    inner: Mutex<Option<pubky::PubkyGrantAuthFlow>>,
+    cancelled: CancellationToken,
+}
+
+impl fmt::Debug for GrantAuthFlow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("GrantAuthFlow(<redacted>)")
+    }
+}
+
+impl GrantAuthFlow {
+    fn wrapping(flow: pubky::PubkyGrantAuthFlow) -> Arc<Self> {
+        Arc::new(Self {
+            inner: Mutex::new(Some(flow)),
+            cancelled: CancellationToken::new(),
+        })
+    }
+}
+
+#[uniffi::export(async_runtime = "tokio")]
+impl GrantAuthFlow {
+    /// The `pubkyauth://` link for Ring, with its x-callback. Holds the relay secret: never log it.
+    pub async fn authorization_url(self: Arc<Self>) -> Result<String> {
+        work(CancelToken::new(), async move {
+            Ok(self
+                .inner
+                .lock()
+                .await
+                .as_ref()
+                .ok_or(AppError::Cancelled)?
+                .authorization_url()
+                .to_string())
+        })
+        .await
+    }
+
+    /// Local state for `restore_grant_flow`, as JSON. Holds the client and relay keys: Keychain only.
+    pub async fn save(self: Arc<Self>) -> Result<String> {
+        work(CancelToken::new(), async move {
+            serde_json::to_string(
+                &self
+                    .inner
+                    .lock()
+                    .await
+                    .as_ref()
+                    .ok_or(AppError::Cancelled)?
+                    .save_local()
+                    .ok_or_else(invalid)?,
+            )
+            .map_err(|_| invalid())
+        })
+        .await
+    }
+
+    /// Stops the flow and any `approve` waiting on it. Dropping the SDK flow aborts its relay listener.
+    pub async fn cancel(self: Arc<Self>) -> Result<()> {
+        self.cancelled.cancel();
+        work(CancelToken::new(), async move {
+            self.inner.lock().await.take();
+            Ok(())
+        })
+        .await
+    }
+
+    /// Waits for approval and exchanges the grant. Once this returns the relay's message has been consumed: only the
+    /// session it yields carries the approval.
+    pub async fn approve(self: Arc<Self>, cancel: Arc<CancelToken>) -> Result<Arc<AppSession>> {
+        work(cancel, async move {
+            let flow = self.inner.lock().await.take().ok_or(AppError::Cancelled)?;
+            tokio::select! {
+                biased;
+                _ = self.cancelled.cancelled() => Err(AppError::Cancelled),
+                session = flow.await_approval() => session.map(AppSession::from_sdk).map_err(restore_error),
+            }
+        })
+        .await
+    }
+}
+
+async fn start_with_client(
+    capabilities: String,
+    kind: FlowKind,
+    client_id: String,
+    relay: String,
+    x_callback: XCallback,
+    client: PubkyHttpClient,
+) -> Result<Arc<GrantAuthFlow>> {
+    work(CancelToken::new(), async move {
+        let kind = match kind {
+            FlowKind::Signin => pubky::AuthFlowKind::signin(),
+            FlowKind::Signup { homeserver, invite } => {
+                pubky::AuthFlowKind::signup(homeserver.parse().map_err(|_| invalid())?, invite)
+            }
+        };
+        let flow = pubky::PubkyGrantAuthFlow::builder(
+            &capabilities
+                .parse::<pubky::Capabilities>()
+                .map_err(|_| invalid())?,
+            kind,
+            pubky::ClientId::new(&client_id).map_err(|_| invalid())?,
+        )
+        .client(client)
+        .relay(relay.parse().map_err(|_| invalid())?)
+        .x_callback(pubky::deep_links::XCallbackParams {
+            x_source: x_callback.source,
+            x_success: x_callback.success,
+            x_error: x_callback.error,
+            x_cancel: x_callback.cancel,
+        })
+        .start()
+        .map_err(storage_error)?;
+        Ok(GrantAuthFlow::wrapping(flow))
+    })
+    .await
+}
+
+async fn restore_flow_with_client(
+    state: String,
+    client: PubkyHttpClient,
+) -> Result<Arc<GrantAuthFlow>> {
+    work(CancelToken::new(), async move {
+        let flow = pubky::PubkyGrantAuthFlow::restore(
+            serde_json::from_str(&state).map_err(|_| invalid())?,
+            client,
+        )
+        .map_err(storage_error)?;
+        Ok(GrantAuthFlow::wrapping(flow))
+    })
+    .await
+}
+
+/// Starts a sign-in or sign-up. `capabilities` as `/pub/pubky.app/:rw`.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn start_grant_flow(
+    capabilities: String,
+    kind: FlowKind,
+    client_id: String,
+    relay: String,
+    x_callback: XCallback,
+) -> Result<Arc<GrantAuthFlow>> {
+    let client = work(CancelToken::new(), async { http_client() }).await?;
+    start_with_client(capabilities, kind, client_id, relay, x_callback, client).await
+}
+
+/// Continues a flow from `GrantAuthFlow::save`, after the app was killed while Ring had it. Polls the relay from the
+/// start again.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn restore_grant_flow(state: String) -> Result<Arc<GrantAuthFlow>> {
+    let client = work(CancelToken::new(), async { http_client() }).await?;
+    restore_flow_with_client(state, client).await
+}
+
+#[cfg(test)]
+mod testnet;
+#[cfg(test)]
+mod tests;

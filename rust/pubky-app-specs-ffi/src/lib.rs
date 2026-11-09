@@ -9,6 +9,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod auth;
 mod composer;
 
 use base64::Engine as _;
