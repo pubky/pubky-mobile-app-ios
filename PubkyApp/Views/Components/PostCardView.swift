@@ -186,14 +186,15 @@ struct PostCardView: View {
             if let target = actionTarget {
                 TagsEditor(uri: SocialWriteService.postURI(author: target.details.author, id: target.details.id), nexusTags: target.post.tags)
             }
-            // One trailing row as designed while the pills fit; at large text sizes they wrap onto a second row
-            // instead of squeezing the counts until they clip. No Spacer in the row: its spacing would count towards
-            // the row's ideal width and give way to the wrapping layout 8pt before the pills stop fitting.
+            // One row starting at the tags' left edge while the pills fit (web `PostMain`'s `justify-start` on a
+            // phone); at large text sizes they wrap onto a second row instead of squeezing the counts until they clip.
+            // No Spacer in the row: its spacing would count towards the row's ideal width and give way to the wrapping
+            // layout 8pt before the pills stop fitting.
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: Spacing.s2) { actionPills }
                 FlowLayout(spacing: Spacing.s2) { actionPills }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
