@@ -9,7 +9,7 @@ struct AppDependencies {
     let linkPreviews: LinkPreviewService
     let preferences: PreferencesStore
     let feeds: CustomFeedsRepository
-    /// Homeserver writes for the signed-in pubky (session read from the store at write time).
+    /// Homeserver writes for the signed-in pubky, through the held session.
     let writes: (String) -> SocialWriteService
     let preferencesSync: (String) -> PreferencesSyncService
     /// Extra time when the app leaves the foreground: the Ring handoff, and a publish under way.
@@ -32,8 +32,17 @@ struct AppDependencies {
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
         let sdk = LivePubkySDKClient()
-        let store = KeychainSessionStore()
-        let auth = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: .production)
+        let holder = SessionHolder()
+        let auth = PubkyAuthService(
+            sdk: sdk,
+            client: LiveGrantAuthClient(),
+            store: KeychainSessionStore(),
+            pendingFlows: KeychainPendingFlowStore(),
+            holder: holder,
+            clock: clock,
+            policy: .production,
+            currentInviteCode: { UserDefaultsPendingInviteStore().read()?.code }
+        )
         let http = URLSessionHTTPClient()
         let profile = ProfileService(configuration: .production, http: http)
         let cache = NexusCache()
@@ -60,8 +69,8 @@ struct AppDependencies {
             linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
             preferences: UserDefaultsPreferencesStore(),
             feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
-            writes: { pubky in SocialWriteService(sdk: sdk, store: store, pubky: pubky) },
-            preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, store: store, pubky: pubky) },
+            writes: { pubky in SocialWriteService(sdk: sdk, holder: holder, pubky: pubky) },
+            preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, holder: holder, pubky: pubky) },
             backgroundActivity: backgroundActivity,
             blobTransport: URLSessionBlobTransport(session: .homeserverUploads(policy: .production), builder: StorageRequestBuilder(policy: .production)),
             support: SupportService(http: http, webURL: AppConfiguration.production.webURL),

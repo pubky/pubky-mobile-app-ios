@@ -14,35 +14,6 @@ struct RestoringView: View {
     }
 }
 
-struct FinishingPreviousView: View {
-    var body: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            Image(systemName: "hourglass")
-                .font(.system(size: 44))
-                .foregroundStyle(.secondary)
-            VStack(spacing: 8) {
-                Text("A previous sign-in is still finishing")
-                    .font(.title2.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                Text("This app is still waiting on an earlier sign-in request and can't start a new one right now. Quit the app and open it again to start a new sign-in. Waiting here won't help.")
-                    .font(.body)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.horizontal)
-            Spacer()
-            Button("Sign in with Pubky Ring") {}
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(true)
-                .padding(.bottom)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AccessibilityID.finishingPreviousScreen)
-    }
-}
-
 struct RestoreFailedView: View {
     let message: String
     let retry: () -> Void

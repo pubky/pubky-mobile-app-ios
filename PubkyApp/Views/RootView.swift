@@ -53,8 +53,6 @@ struct RootView: View {
                 WaitingForRingView(isFinishing: awaiting) {
                     model.cancelSignIn()
                 }
-            case .finishingPrevious:
-                FinishingPreviousView()
             case .restoreFailed(let message):
                 RestoreFailedView(
                     message: message,
@@ -102,7 +100,6 @@ struct RootView: View {
         case .launching, .restoring: return "restoring"
         case .signedOut, .starting: return "signedOut"
         case .waitingForRing: return "waiting"
-        case .finishingPrevious: return "finishingPrevious"
         case .restoreFailed: return "restoreFailed"
         case .unsupportedSession: return "unsupportedSession"
         case .onboarding: return "onboarding"

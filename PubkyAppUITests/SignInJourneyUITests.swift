@@ -36,14 +36,6 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sign-in cancelled"].exists)
     }
 
-    func testFinishingPreviousLockout() {
-        let app = launch("finishingPrevious")
-        XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
-        element(app, "signIn.button").tap()
-        XCTAssertTrue(element(app, "screen.finishingPrevious").waitForExistence(timeout: 10))
-        XCTAssertTrue(app.staticTexts["A previous sign-in is still finishing"].exists)
-    }
-
     func testRingUnavailableShowsStoreLink() {
         let app = launch("error")
         XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))

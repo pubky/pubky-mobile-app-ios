@@ -13,9 +13,8 @@ struct AuthPolicy: Sendable {
     var callbackHost = "auth"
     /// Wall-clock budget for one attempt, measured with `ContinuousClock` so background time counts.
     var attemptTimeout: Duration = .seconds(5 * 60)
-    /// How many abandoned `awaitCookieAuthApproval` workers may stay blocked before sign-in is
-    /// disabled for the rest of the process lifetime.
-    var maxBlockedAwaits = 3
+    /// How long a sign-in in progress survives the app being killed (web `PENDING_GRANT_RESUME_WINDOW_MS`).
+    var pendingFlowWindow: TimeInterval = 3 * 60
 
     static let production = AuthPolicy()
 }

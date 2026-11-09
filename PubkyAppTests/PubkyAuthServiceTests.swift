@@ -4,32 +4,96 @@ import Testing
 
 @MainActor
 struct PubkyAuthServiceTests {
+    /// Now, for the wall clock a pending flow's age is measured with; a test moves it by hand.
+    final class WallClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var date = Date(timeIntervalSince1970: 1_800_000_000)
+        var now: Date { lock.withLock { date } }
+        func advance(by seconds: TimeInterval) { lock.withLock { date += seconds } }
+    }
+
     @MainActor
     struct Harness {
         let sdk: FakePubkySDKClient
         let store: InMemorySessionStore
+        let pendingFlows: InMemoryPendingFlowStore
+        let holder: SessionHolder
         let clock: ManualDeadlineClock
+        let wallClock = WallClock()
         let service: PubkyAuthService
 
-        init(policy: AuthPolicy = .production, sdk: FakePubkySDKClient = FakePubkySDKClient(), store: InMemorySessionStore = InMemorySessionStore()) {
+        init(
+            policy: AuthPolicy = .production,
+            sdk: FakePubkySDKClient = FakePubkySDKClient(),
+            store: InMemorySessionStore = InMemorySessionStore(),
+            pendingFlows: InMemoryPendingFlowStore = InMemoryPendingFlowStore(),
+            configuration: AppConfiguration = .production,
+            inviteCode: String? = nil
+        ) {
             self.sdk = sdk
             self.store = store
+            self.pendingFlows = pendingFlows
+            holder = SessionHolder()
             clock = ManualDeadlineClock()
-            service = PubkyAuthService(sdk: sdk, store: store, clock: clock, policy: policy)
+            let wallClock = self.wallClock
+            service = PubkyAuthService(
+                sdk: sdk, client: sdk, store: store, pendingFlows: pendingFlows, holder: holder, clock: clock, policy: policy, configuration: configuration,
+                now: { wallClock.now }, currentInviteCode: { inviteCode }
+            )
+        }
+
+        /// What `beginAttempt` saved for a flow, as a record for a later launch.
+        func record(createdAt: Date, attemptID: UUID = UUID(), isSignUp: Bool = false, inviteHash: String? = nil, configuration: AppConfiguration = .production) -> PendingFlowRecord {
+            PendingFlowRecord(
+                attemptID: attemptID, isSignUp: isSignUp, createdAt: createdAt, authorizationURL: SDKFixtures.authorizationURL, flowState: SDKFixtures.flowState,
+                clientID: configuration.authClientID, homeserver: configuration.homeserver, relay: configuration.authRelay, inviteCodeHash: inviteHash
+            )
         }
     }
 
     // MARK: Start
 
-    @Test func beginAttemptStartsFlowWithCapabilitiesAndDoesNotAwait() async throws {
+    @Test func beginAttemptStartsTheFlowAndSavesItBeforeReturning() async throws {
         let h = Harness()
         let attempt = try await h.service.beginAttempt()
 
         #expect(h.sdk.startCalls == ["/pub/pubky.app/:rw"])
-        #expect(h.sdk.awaitCalls == 0, "lazy await: nothing blocks until there is evidence of approval")
+        #expect(h.sdk.flowStarts == [FakePubkySDKClient.FlowStart(kind: .signIn, clientID: "pubky.app", relay: "https://httprelay.pubky.app/inbox")])
         #expect(h.service.liveAttempt == attempt)
         #expect(attempt.authorizationURL.absoluteString.contains("x-success=pubkyapp%3A%2F%2Fauth%2Fsuccess%3Fattempt%3D\(attempt.id.uuidString.lowercased())"))
         #expect(attempt.deadline == h.clock.now.advanced(by: .seconds(300)))
+
+        let record = try #require(h.pendingFlows.record)
+        #expect(record.attemptID == attempt.id)
+        #expect(record.authorizationURL == attempt.authorizationURL.absoluteString)
+        #expect(record.flowState == SDKFixtures.flowState)
+        #expect(record.createdAt == h.wallClock.now)
+        #expect(record.clientID == "pubky.app")
+        #expect(!record.isSignUp)
+    }
+
+    @Test func aPendingRecordNeverPrintsItsSecrets() {
+        let h = Harness()
+        let record = h.record(createdAt: Date())
+        for text in [String(describing: record), String(reflecting: record)] {
+            #expect(!text.contains(SDKFixtures.flowState))
+            #expect(!text.contains("secret"))
+        }
+    }
+
+    @Test func aPendingFlowThatCannotBeSavedOpensNothing() async {
+        let h = Harness()
+        h.pendingFlows.failNextWrite(with: .unavailable(status: -25300))
+        await #expect(throws: AuthServiceError.pendingFlowNotSaved) { try await h.service.beginAttempt() }
+        #expect(h.service.liveAttempt == nil)
+        #expect(h.sdk.cancelledFlows == 1, "the flow it started is stopped")
+    }
+
+    @Test func aFlowThatCannotBeSavedByTheSDKIsAFailedStart() async {
+        let h = Harness()
+        h.sdk.setSaveFailure(.network)
+        await #expect(throws: AuthServiceError.flowFailed) { try await h.service.beginAttempt() }
+        #expect(h.pendingFlows.record == nil)
     }
 
     @Test func duplicateStartIsRejected() async throws {
@@ -39,9 +103,9 @@ struct PubkyAuthServiceTests {
         #expect(h.sdk.startCalls.count == 1)
     }
 
-    @Test func sdkStartFailureSurfaces() async {
+    @Test func aFlowThatFailsToStartSurfaces() async {
         let h = Harness(sdk: FakePubkySDKClient(startResponse: SDKFixtures.errorResponse("Invalid capabilities: x")))
-        await #expect(throws: AuthServiceError.sdk(.sdk(message: "Invalid capabilities: x"))) { try await h.service.beginAttempt() }
+        await #expect(throws: AuthServiceError.flowFailed) { try await h.service.beginAttempt() }
         #expect(h.service.liveAttempt == nil)
     }
 
@@ -51,32 +115,28 @@ struct PubkyAuthServiceTests {
         try #require(SignupInvite(homeserver: AppConfiguration.production.homeserver, code: "TEST-0000-0000"))
     }
 
-    @Test func aSignUpAttemptOpensTheRewrittenLinkWithCallbacks() async throws {
+    @Test func aSignUpAttemptStartsASignUpFlow() async throws {
         let h = Harness()
-        let attempt = try await h.service.beginAttempt(signup: try invite())
+        let signup = try invite()
+        let attempt = try await h.service.beginAttempt(signup: signup)
 
         let url = attempt.authorizationURL.absoluteString
-        #expect(url.hasPrefix("pubkyauth://signup?"))
+        #expect(url.hasPrefix("pubkyauth://signup_grant?"))
         #expect(url.contains("&hs=\(AppConfiguration.production.homeserver)&st=TEST-0000-0000&x-source=Pubky%20App&x-success="))
         #expect(attempt.isSignUp)
-        #expect(h.sdk.startCalls == ["/pub/pubky.app/:rw"])
-        #expect(h.sdk.awaitCalls == 0, "a sign-up is awaited lazily too")
+        #expect(h.sdk.flowStarts.first?.kind == .signUp(signup))
         #expect(h.service.liveAttempt == attempt)
-    }
 
-    @Test func aSignUpOnAnUnexpectedLinkStartsNoAttempt() async throws {
-        let h = Harness(sdk: FakePubkySDKClient(startResponse: SDKFixtures.authorizationURLResponse("pubkyauth://signin_grant?caps=a&relay=b&secret=c")))
-        let signup = try invite()
-        await #expect(throws: AuthServiceError.sdk(.malformedPayload("signup link"))) { try await h.service.beginAttempt(signup: signup) }
-        #expect(h.service.liveAttempt == nil)
-        #expect(h.service.canStartAttempt)
+        let record = try #require(h.pendingFlows.record)
+        #expect(record.isSignUp)
+        #expect(record.inviteCodeHash?.count == 64, "a SHA-256 of the code, in hex")
+        #expect(record.inviteCodeHash != "TEST-0000-0000")
     }
 
     @Test func aSignInAttemptIsNotASignUp() async throws {
         let h = Harness()
         let attempt = try await h.service.beginAttempt()
-        #expect(attempt.authorizationURL.absoluteString.hasPrefix("pubkyauth://signin?"))
-        #expect(!attempt.authorizationURL.absoluteString.contains("&hs="))
+        #expect(attempt.authorizationURL.absoluteString.hasPrefix("pubkyauth://signin_grant?"))
         #expect(!attempt.isSignUp)
     }
 
@@ -96,18 +156,24 @@ struct PubkyAuthServiceTests {
         if case .stale = h.service.disposition(of: live) {} else { Issue.record("expected stale after invalidation") }
     }
 
-    // MARK: Cancel paths leave nothing blocked
+    // MARK: Ending an attempt
 
-    @Test func cancelBeforeAwaitLeavesNoBlockedWorkerAndAllowsRestart() async throws {
+    @Test func invalidatingCancelsTheFlowDeletesTheRecordAndAllowsRestart() async throws {
         let h = Harness()
         _ = try await h.service.beginAttempt()
         h.service.invalidateLiveAttempt()
 
-        #expect(h.sdk.awaitCalls == 0)
-        #expect(h.service.blockedAbandonedAwaits == 0)
-        #expect(h.service.canStartAttempt)
+        #expect(h.pendingFlows.record == nil)
+        #expect(h.service.liveAttempt == nil)
+        // The flow's cancel is fire-and-forget.
+        var cancelled = false
+        for _ in 0..<200 where !cancelled {
+            cancelled = h.sdk.cancelledFlows == 1
+            if !cancelled { try await Task.sleep(for: .milliseconds(5)) }
+        }
+        #expect(cancelled)
         _ = try await h.service.beginAttempt()
-        #expect(h.sdk.startCalls.count == 2, "the second start replaces the SDK's stored flow")
+        #expect(h.sdk.startCalls.count == 2)
     }
 
     @Test func deadlineExpiryUsesInjectedClock() async throws {
@@ -119,71 +185,80 @@ struct PubkyAuthServiceTests {
         h.clock.advance(by: .seconds(1))
         #expect(h.service.expireLiveAttemptIfNeeded())
         #expect(h.service.liveAttempt == nil)
-        #expect(h.sdk.awaitCalls == 0)
+        #expect(h.pendingFlows.record == nil)
     }
 
     // MARK: Await
 
-    @Test func awaitReturnsSessionForLiveAttempt() async throws {
+    @Test func awaitReturnsTheSessionAndDeletesTheRecord() async throws {
         let h = Harness()
         let attempt = try await h.service.beginAttempt()
         let task = Task { await h.service.awaitApproval(for: attempt) }
         #expect(await h.sdk.waitForPendingAwaits(1))
-        #expect(h.service.isAwaiting(attempt))
 
         h.sdk.resolveNextAwait(with: SDKFixtures.sessionResponse())
-        let outcome = await task.value
-        #expect(outcome == .session(Session(pubky: SDKFixtures.pubky, capabilities: ["/pub/pubky.app/:rw"], sessionSecret: SDKFixtures.sessionSecret)))
+        guard case .session(let session) = await task.value else {
+            Issue.record("expected a session")
+            return
+        }
+        #expect(session.pubky == SDKFixtures.pubky)
         #expect(h.service.liveAttempt == nil)
-        #expect(h.service.canStartAttempt)
+        #expect(h.pendingFlows.record == nil, "past this point it cannot be resumed")
     }
 
-    @Test func awaitReportsSDKFailure() async throws {
+    @Test func awaitReportsAFailureAndDeletesTheRecord() async throws {
         let h = Harness()
         let attempt = try await h.service.beginAttempt()
         let task = Task { await h.service.awaitApproval(for: attempt) }
         #expect(await h.sdk.waitForPendingAwaits(1))
-        h.sdk.resolveNextAwait(with: SDKFixtures.errorResponse("Auth approval failed: relay"))
-        #expect(await task.value == .failure(.sdk(message: "Auth approval failed: relay")))
+        h.sdk.resolveNextAwait(with: SDKFixtures.errorResponse("relay gave up"))
+        guard case .failure(.network) = await task.value else {
+            Issue.record("expected a network failure")
+            return
+        }
         #expect(h.service.liveAttempt == nil)
-    }
-
-    @Test func secondAwaitForSameAttemptIsDiscardedWithoutCallingSDK() async throws {
-        let h = Harness()
-        let attempt = try await h.service.beginAttempt()
-        let first = Task { await h.service.awaitApproval(for: attempt) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-
-        #expect(await h.service.awaitApproval(for: attempt) == .discarded)
-        #expect(h.sdk.awaitCalls == 1)
-
-        h.sdk.resolveNextAwait(with: SDKFixtures.sessionResponse())
-        _ = await first.value
+        #expect(h.pendingFlows.record == nil)
     }
 
     @Test func awaitForNonLiveAttemptIsDiscarded() async throws {
         let h = Harness()
         let attempt = try await h.service.beginAttempt()
         h.service.invalidateLiveAttempt()
-        #expect(await h.service.awaitApproval(for: attempt) == .discarded)
+        guard case .discarded = await h.service.awaitApproval(for: attempt) else {
+            Issue.record("expected discarded")
+            return
+        }
         #expect(h.sdk.awaitCalls == 0)
     }
 
-    @Test func lateSessionForInvalidatedAttemptIsDiscardedAndRevoked() async throws {
+    @Test func cancellingEndsTheWaitingFlow() async throws {
         let h = Harness()
+        let attempt = try await h.service.beginAttempt()
+        let task = Task { await h.service.awaitApproval(for: attempt) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        h.service.invalidateLiveAttempt()
+        guard case .discarded = await task.value else {
+            Issue.record("expected discarded")
+            return
+        }
+    }
+
+    @Test func aLateSessionForAnInvalidatedAttemptIsRevoked() async throws {
+        let h = Harness()
+        h.sdk.makeCancelLate()
         let attempt = try await h.service.beginAttempt()
         let task = Task { await h.service.awaitApproval(for: attempt) }
         #expect(await h.sdk.waitForPendingAwaits(1))
 
         h.service.invalidateLiveAttempt()
-        #expect(h.service.blockedAbandonedAwaits == 1)
-
         h.sdk.resolveNextAwait(with: SDKFixtures.sessionResponse(sessionSecret: "late-secret"))
-        #expect(await task.value == .discarded)
-        #expect(h.service.blockedAbandonedAwaits == 0)
+        guard case .discarded = await task.value else {
+            Issue.record("expected discarded")
+            return
+        }
         #expect(!h.store.hasRecord, "a late session is never persisted")
 
-        // Revocation is fire-and-forget on the general lane.
+        // Revocation is fire-and-forget.
         var revoked = false
         for _ in 0..<200 where !revoked {
             revoked = h.sdk.signOutCalls == ["late-secret"]
@@ -192,91 +267,25 @@ struct PubkyAuthServiceTests {
         #expect(revoked)
     }
 
-    @Test func lateFailureForInvalidatedAttemptIsDiscardedWithoutRevocation() async throws {
-        let h = Harness()
-        let attempt = try await h.service.beginAttempt()
-        let task = Task { await h.service.awaitApproval(for: attempt) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.service.invalidateLiveAttempt()
-        h.sdk.resolveNextAwait(with: SDKFixtures.errorResponse("Auth approval failed: x"))
-        #expect(await task.value == .discarded)
-        #expect(h.sdk.signOutCalls.isEmpty)
-    }
-
-    // MARK: Blocked-worker cap
-
-    @Test func lockoutAfterMaxBlockedAwaitsAndReleaseWhenOneReturns() async throws {
-        var policy = AuthPolicy.production
-        policy.maxBlockedAwaits = 2
-        let h = Harness(policy: policy)
-
-        var tasks: [Task<ApprovalOutcome, Never>] = []
-        for _ in 0..<2 {
-            let attempt = try await h.service.beginAttempt()
-            tasks.append(Task { await h.service.awaitApproval(for: attempt) })
-            #expect(await h.sdk.waitForPendingAwaits(tasks.count))
-            h.service.invalidateLiveAttempt()
-        }
-
-        #expect(h.service.blockedAbandonedAwaits == 2)
-        #expect(h.service.isLockedOut)
-        #expect(!h.service.canStartAttempt)
-        await #expect(throws: AuthServiceError.tooManyBlockedAwaits) { try await h.service.beginAttempt() }
-
-        h.sdk.resolveNextAwait(with: SDKFixtures.errorResponse("Auth approval failed: gave up"))
-        _ = await tasks[0].value
-        #expect(h.service.blockedAbandonedAwaits == 1)
-        #expect(h.service.canStartAttempt)
-
-        h.sdk.resolveNextAwait(with: SDKFixtures.errorResponse("x"))
-        _ = await tasks[1].value
-    }
-
-    @Test func liveAwaitDoesNotCountTowardTheCap() async throws {
-        var policy = AuthPolicy.production
-        policy.maxBlockedAwaits = 1
-        let h = Harness(policy: policy)
-        let attempt = try await h.service.beginAttempt()
-        let task = Task { await h.service.awaitApproval(for: attempt) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        #expect(h.service.blockedAbandonedAwaits == 0)
-        #expect(!h.service.isLockedOut)
-        h.sdk.resolveNextAwait(with: SDKFixtures.sessionResponse())
-        _ = await task.value
-    }
-
-    @Test func generalLaneIsNotBlockedByPendingAwait() async throws {
-        let h = Harness(store: InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret)))
-        let attempt = try await h.service.beginAttempt()
-        let awaitTask = Task { await h.service.awaitApproval(for: attempt) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-
-        // restore and sign-out complete while the await is still blocked
-        #expect(await h.service.restore() == .restored(Session(pubky: SDKFixtures.pubky, capabilities: ["/pub/pubky.app/:rw"], sessionSecret: SDKFixtures.sessionSecret)))
-        await h.service.signOutStoredSession()
-        #expect(h.sdk.signOutCalls == [SDKFixtures.sessionSecret])
-
-        h.sdk.resolveNextAwait(with: SDKFixtures.errorResponse("x"))
-        _ = await awaitTask.value
-    }
-
     // MARK: Persist before publish
 
-    @Test func persistWritesRecord() async throws {
+    @Test func persistWritesTheRecordThenInstallsTheSession() async throws {
         let h = Harness()
-        let session = Session(pubky: "p", capabilities: [], sessionSecret: "s")
+        let session = FakeAppSession(pubky: "p", secret: "s", sdk: h.sdk)
         try await h.service.persist(session)
         #expect(h.store.storedSession == StoredSession(pubky: "p", sessionSecret: "s"))
         #expect(h.sdk.signOutCalls.isEmpty)
+        #expect(await h.holder.login(owner: "p") != nil)
     }
 
-    @Test func persistFailureRevokesSessionAndRethrows() async throws {
+    @Test func aFailedCredentialSaveRevokesTheGrantAndRethrows() async throws {
         let h = Harness()
         h.store.failNextWrite(with: .unavailable(status: -25300))
-        let session = Session(pubky: "p", capabilities: [], sessionSecret: "s")
+        let session = FakeAppSession(pubky: "p", secret: "s", sdk: h.sdk)
         await #expect(throws: SessionStoreError.unavailable(status: -25300)) { try await h.service.persist(session) }
         #expect(h.sdk.signOutCalls == ["s"])
         #expect(!h.store.hasRecord)
+        #expect(await h.holder.login(owner: "p") == nil, "never installed")
     }
 
     // MARK: Restore
@@ -291,29 +300,38 @@ struct PubkyAuthServiceTests {
         #expect(h.sdk.revalidateCalls.isEmpty)
     }
 
-    @Test func restoreValidSession() async {
+    @Test func restoreInstallsTheSessionWithOneMint() async {
         let h = Harness(store: InMemorySessionStore(initial: stored()))
-        #expect(await h.service.restore() == .restored(Session(pubky: SDKFixtures.pubky, capabilities: ["/pub/pubky.app/:rw"], sessionSecret: SDKFixtures.sessionSecret)))
+        #expect(await h.service.restore() == .restored(pubky: SDKFixtures.pubky))
         #expect(h.sdk.revalidateCalls == [SDKFixtures.sessionSecret])
         #expect(h.store.writeCount == 0, "identical secret is not re-persisted")
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) != nil)
     }
 
-    @Test func restoreRepersistsChangedSecret() async {
+    @Test func restoreRepersistsAChangedSecret() async {
         let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.sessionResponse(sessionSecret: "rotated")))
         let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored()))
         _ = await h.service.restore()
         #expect(h.store.storedSession?.sessionSecret == "rotated")
     }
 
-    @Test func restoreExplicitInvalidationClearsCredentials() async {
-        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(RevalidationFailure.invalidatedMessage)))
+    @Test func aHeldSessionIsNotRestoredAgain() async {
+        let h = Harness(store: InMemorySessionStore(initial: stored()))
+        _ = await h.service.restore()
+        #expect(await h.service.restore() == .restored(pubky: SDKFixtures.pubky))
+        #expect(h.sdk.revalidateCalls.count == 1, "a Retry after the profile check does not mint again")
+    }
+
+    @Test func aRefusedOrMalformedGrantClearsTheCredential() async {
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(SDKFixtures.invalidatedMessage)))
         let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored()))
         #expect(await h.service.restore() == .invalidated)
         #expect(!h.store.hasRecord)
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) == nil)
     }
 
-    @Test func restoreTransientFailureKeepsCredentials() async {
-        for message in ["Failed to import session: pkarr", "Failed to revalidate session: 503", "something new"] {
+    @Test func aNetworkFailureKeepsTheCredentialForARetry() async {
+        for message in ["Failed to import session: pkarr", "503", "something new"] {
             let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(message)))
             let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored()))
             if case .failed = await h.service.restore() {} else { Issue.record("expected failed for \(message)") }
@@ -346,19 +364,116 @@ struct PubkyAuthServiceTests {
         #expect(h.sdk.revalidateCalls.isEmpty)
     }
 
+    @Test func aLaunchWithASessionDeletesAPendingFlow() async {
+        let h = Harness(store: InMemorySessionStore(initial: stored()))
+        try? h.pendingFlows.write(h.record(createdAt: h.wallClock.now))
+        _ = await h.service.restore()
+        #expect(h.pendingFlows.record == nil)
+    }
+
     // MARK: Sign out
 
     @Test func signOutClearsLocallyThenRevokesRemotely() async {
         let h = Harness(store: InMemorySessionStore(initial: stored("to-revoke")))
+        _ = await h.service.restore()
         await h.service.signOutStoredSession()
         #expect(!h.store.hasRecord)
         #expect(h.sdk.signOutCalls == ["to-revoke"])
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) == nil)
+    }
+
+    @Test func signOutOfAFailedRestoreRevokesFromTheStoredSecret() async {
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse("offline")))
+        let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored("to-revoke")))
+        _ = await h.service.restore()
+        await h.service.signOutStoredSession()
+        #expect(!h.store.hasRecord)
     }
 
     @Test func signOutWithoutRecordDoesNothingRemotely() async {
         let h = Harness()
         await h.service.signOutStoredSession()
         #expect(h.sdk.signOutCalls.isEmpty)
+    }
+
+    // MARK: Pending flow
+
+    @Test func aFreshPendingFlowIsTheSameAttemptWithItsOriginalDeadline() async throws {
+        let h = Harness()
+        let id = UUID()
+        try h.pendingFlows.write(h.record(createdAt: h.wallClock.now.addingTimeInterval(-60), attemptID: id))
+
+        let attempt = try #require(await h.service.resumePendingAttempt())
+        #expect(attempt.id == id)
+        #expect(attempt.deadline == h.clock.now.advanced(by: .seconds(120)), "created 60 s ago, a 180 s window")
+        #expect(attempt.authorizationURL.absoluteString == SDKFixtures.authorizationURL)
+        #expect(h.sdk.restoredFlowStates == [SDKFixtures.flowState])
+        #expect(h.service.liveAttempt == attempt)
+        #expect(h.pendingFlows.record != nil, "kept until the flow returns")
+
+        let url = XCallbackURLBuilder.callbackURL(policy: .production, kind: .success, attempt: id)
+        #expect(h.service.disposition(of: url) == .live(.success(attempt: id)))
+    }
+
+    @Test func aPendingFlowAtTheWindowIsExpired() async throws {
+        let h = Harness()
+        try h.pendingFlows.write(h.record(createdAt: h.wallClock.now.addingTimeInterval(-180)))
+        #expect(await h.service.resumePendingAttempt() == nil)
+        #expect(h.pendingFlows.record == nil)
+        #expect(h.sdk.restoredFlowStates.isEmpty)
+    }
+
+    @Test func aPendingFlowJustInsideTheWindowResumes() async throws {
+        let h = Harness()
+        try h.pendingFlows.write(h.record(createdAt: h.wallClock.now.addingTimeInterval(-179.5)))
+        #expect(await h.service.resumePendingAttempt() != nil)
+    }
+
+    @Test func aPendingFlowFromTheFutureIsNotResumed() async throws {
+        let h = Harness()
+        try h.pendingFlows.write(h.record(createdAt: h.wallClock.now.addingTimeInterval(30)))
+        #expect(await h.service.resumePendingAttempt() == nil)
+        #expect(h.pendingFlows.record == nil)
+    }
+
+    @Test func aPendingFlowForAnotherEnvironmentIsDeleted() async throws {
+        let other = AppConfiguration(nexusURL: AppConfiguration.production.nexusURL, cdnURL: AppConfiguration.production.cdnURL, webURL: AppConfiguration.production.webURL, appHosts: AppConfiguration.production.appHosts, moderationID: AppConfiguration.production.moderationID, moderatedTags: AppConfiguration.production.moderatedTags, homegateURL: AppConfiguration.production.homegateURL, homeserver: AppConfiguration.production.homeserver, authClientID: "staging.pubky.app", authRelay: AppConfiguration.production.authRelay)
+        let h = Harness(configuration: other)
+        try h.pendingFlows.write(h.record(createdAt: h.wallClock.now))
+        #expect(await h.service.resumePendingAttempt() == nil)
+        #expect(h.pendingFlows.record == nil)
+    }
+
+    @Test func aPendingFlowThatCannotBeRestoredIsDeleted() async throws {
+        let h = Harness()
+        h.sdk.setRestoreFlowFailure(.validation("Invalid input"))
+        try h.pendingFlows.write(h.record(createdAt: h.wallClock.now))
+        #expect(await h.service.resumePendingAttempt() == nil)
+        #expect(h.pendingFlows.record == nil)
+    }
+
+    @Test func aPendingSignUpNeedsTheSameInvite() async throws {
+        let code = "TEST-0000-0000"
+        let signup = Harness(inviteCode: code)
+        let attempt = try await signup.service.beginAttempt(signup: try invite())
+        let saved = try #require(signup.pendingFlows.record)
+        #expect(attempt.isSignUp)
+
+        let sameInvite = Harness(inviteCode: code)
+        try sameInvite.pendingFlows.write(saved)
+        let resumed = try #require(await sameInvite.service.resumePendingAttempt())
+        #expect(resumed.isSignUp)
+
+        let anotherInvite = Harness(inviteCode: "TEST-1111-1111")
+        try anotherInvite.pendingFlows.write(saved)
+        #expect(await anotherInvite.service.resumePendingAttempt() == nil)
+        #expect(anotherInvite.pendingFlows.record == nil)
+    }
+
+    @Test func noPendingFlowStartsNothing() async {
+        let h = Harness()
+        #expect(await h.service.resumePendingAttempt() == nil)
+        #expect(h.sdk.restoredFlowStates.isEmpty)
     }
 
     // MARK: Profile presence
@@ -392,7 +507,7 @@ struct PubkyAuthServiceTests {
     }
 
     @Test func profilePresenceIsUnknownForAMalformedResponse() async {
-        let service = PubkyAuthService(sdk: MalformedReadSDK(), store: InMemorySessionStore(), clock: ManualDeadlineClock(), policy: .production)
+        let service = PubkyAuthService(sdk: MalformedReadSDK(), client: FakePubkySDKClient(), store: InMemorySessionStore(), pendingFlows: InMemoryPendingFlowStore(), holder: SessionHolder(), clock: ManualDeadlineClock(), policy: .production)
         #expect(await service.profilePresence(pubky: SDKFixtures.pubky) == .unknown)
     }
 }
@@ -401,12 +516,6 @@ struct PubkyAuthServiceTests {
 private struct MalformedReadSDK: PubkySDKClient {
     let inner = FakePubkySDKClient()
 
-    func startCookieAuthFlow(capabilities: String) async -> [String] { await inner.startCookieAuthFlow(capabilities: capabilities) }
-    func awaitCookieAuthApproval() async -> [String] { await inner.awaitCookieAuthApproval() }
-    func revalidateSession(sessionSecret: String) async -> [String] { await inner.revalidateSession(sessionSecret: sessionSecret) }
-    func signOut(sessionSecret: String) async -> [String] { await inner.signOut(sessionSecret: sessionSecret) }
-    func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] { await inner.putWithSession(url: url, content: content, sessionSecret: sessionSecret) }
-    func deleteWithSession(url: String, sessionSecret: String) async -> [String] { await inner.deleteWithSession(url: url, sessionSecret: sessionSecret) }
     func listPublic(url: String) async -> [String] { await inner.listPublic(url: url) }
     func getPublic(url: String) async -> [String] { ["oops"] }
     func getHomeserver(pubky: String) async -> [String] { await inner.getHomeserver(pubky: pubky) }

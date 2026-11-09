@@ -1,18 +1,20 @@
+import CryptoKit
 import Foundation
 
 enum AuthServiceError: Error, Equatable, Sendable {
     /// Another attempt is live.
     case attemptInProgress
-    /// `AuthPolicy.maxBlockedAwaits` abandoned workers are still blocked in Rust.
-    case tooManyBlockedAwaits
-    case sdk(SDKFailure)
+    /// The grant flow could not be started.
+    case flowFailed
+    /// The pending flow could not be saved, so Ring was not opened.
+    case pendingFlowNotSaved
 }
 
-/// Result of waiting on the SDK for an attempt.
-enum ApprovalOutcome: Equatable, Sendable {
-    case session(Session)
-    case failure(SDKFailure)
-    /// The attempt was invalidated before the SDK returned; any session it produced was revoked.
+/// Result of waiting on the flow for an attempt.
+enum ApprovalOutcome: Sendable {
+    case session(any AuthenticatedSession)
+    case failure(SessionCallError)
+    /// The attempt was invalidated before the flow returned; any session it produced was revoked.
     case discarded
 }
 
@@ -26,8 +28,8 @@ enum CallbackDisposition: Equatable, Sendable {
 
 enum RestoreOutcome: Equatable, Sendable {
     case noSession
-    case restored(Session)
-    /// Homeserver rejected the session, or the record belonged to a different pubky. Cleared.
+    case restored(pubky: String)
+    /// The grant was refused, or the record belonged to a different pubky. Cleared.
     case invalidated
     /// Credentials kept; the user may retry or sign out.
     case failed(message: String)
@@ -46,74 +48,105 @@ enum ProfilePresence: Equatable, Sendable {
     case unknown
 }
 
-/// Orchestrates Ring sign-in against the pinned pubky-core-ffi cookie flow.
+/// Orchestrates Ring sign-in through the grant flow, session restore and the legacy-cookie migration.
 ///
-/// Lazy await: `beginAttempt` starts the flow and returns the URL but does **not** call
-/// `awaitCookieAuthApproval`. The caller invokes `awaitApproval(for:)` only once there is evidence
-/// of approval (a valid `x-success`, or the user returning to the app). Cancel paths therefore
-/// leave nothing blocked: the next `startCookieAuthFlow` replaces the SDK's stored flow and its
-/// poller is dropped. Workers that were blocked when their attempt was invalidated are counted;
-/// once `maxBlockedAwaits` are outstanding, `canStartAttempt` is false until one returns.
+/// A flow's `approve` runs from the start of the attempt: a callback from Ring means the approval is on its way, not that
+/// it has arrived, and `cancel` stops the flow at any point.
 @MainActor
 final class PubkyAuthService {
     private let sdk: any PubkySDKClient
+    private let client: any GrantAuthClient
     private let store: any SessionStore
+    private let pendingFlows: any PendingFlowStore
+    private let holder: SessionHolder
     private let clock: any DeadlineClock
+    private let now: @Sendable () -> Date
+    private let configuration: AppConfiguration
+    /// The invite the app is holding for a sign-up, to check a resumed flow against.
+    private let currentInviteCode: @Sendable () -> String?
     let policy: AuthPolicy
 
     private(set) var liveAttempt: AuthAttempt?
-    /// Attempt ids with an outstanding `awaitCookieAuthApproval` call.
-    private var awaitingAttemptIDs: Set<UUID> = []
+    private var liveFlow: (any GrantFlowHandle)?
 
-    init(sdk: any PubkySDKClient, store: any SessionStore, clock: any DeadlineClock, policy: AuthPolicy) {
+    init(
+        sdk: any PubkySDKClient,
+        client: any GrantAuthClient,
+        store: any SessionStore,
+        pendingFlows: any PendingFlowStore,
+        holder: SessionHolder,
+        clock: any DeadlineClock,
+        policy: AuthPolicy,
+        configuration: AppConfiguration = .production,
+        now: @escaping @Sendable () -> Date = { Date() },
+        currentInviteCode: @escaping @Sendable () -> String? = { nil }
+    ) {
         self.sdk = sdk
+        self.client = client
         self.store = store
+        self.pendingFlows = pendingFlows
+        self.holder = holder
         self.clock = clock
         self.policy = policy
+        self.configuration = configuration
+        self.now = now
+        self.currentInviteCode = currentInviteCode
+    }
+
+    /// `handler` runs when a grant is refused for the current login, after the session is dropped.
+    func onSessionRejected(_ handler: @escaping @Sendable (SessionLogin) async -> Void) {
+        holder.setRejectionHandler(handler)
     }
 
     // MARK: Attempt lifecycle
 
-    /// Blocked workers whose attempt is no longer live.
-    var blockedAbandonedAwaits: Int {
-        awaitingAttemptIDs.subtracting(liveAttempt.map { [$0.id] } ?? []).count
-    }
-
-    var isLockedOut: Bool { blockedAbandonedAwaits >= policy.maxBlockedAwaits }
-
-    var canStartAttempt: Bool { liveAttempt == nil && !isLockedOut }
-
-    func isAwaiting(_ attempt: AuthAttempt) -> Bool { awaitingAttemptIDs.contains(attempt.id) }
-
-    /// Starts the SDK flow and returns the Ring URL. Does not await approval. With `invite`, the URL asks Ring to create and
-    /// sign up a pubky first (`SignupLink`); the flow the SDK stored is the same sign-in flow, which Ring answers on the same
-    /// relay channel.
+    /// Starts the flow, saves it and returns the attempt. With `invite`, Ring is asked to create and sign up a pubky first
+    /// (a sign-up link). The saved record is written before anything is returned: if that fails nothing is opened.
     func beginAttempt(signup invite: SignupInvite? = nil) async throws(AuthServiceError) -> AuthAttempt {
         guard liveAttempt == nil else { throw .attemptInProgress }
-        guard !isLockedOut else { throw .tooManyBlockedAwaits }
-
-        let raw = await sdk.startCookieAuthFlow(capabilities: policy.capabilities)
-        // A duplicate start may have slipped in while suspended; re-check before publishing.
-        guard liveAttempt == nil else { throw .attemptInProgress }
-
-        let baseURL: URL
-        switch SDKResponseDecoder.authorizationURL(from: raw) {
-        case .success(let url): baseURL = url
-        case .failure(let failure): throw .sdk(failure)
-        }
-
-        var linkURL = baseURL
-        if let invite {
-            // Fail closed: an unexpected link is never sent to Ring.
-            guard let signup = SignupLink.rewriting(baseURL, for: invite) else { throw .sdk(.malformedPayload("signup link")) }
-            linkURL = signup
-        }
 
         let id = UUID()
-        let url = XCallbackURLBuilder.appendingCallbacks(
-            XCallbackURLBuilder.callbacks(policy: policy, attempt: id),
-            to: linkURL
+        let flow: any GrantFlowHandle
+        let url: URL
+        let flowState: String
+        do {
+            flow = try await client.startFlow(
+                capabilities: policy.capabilities,
+                kind: invite.map { GrantFlowKind.signUp($0) } ?? .signIn,
+                clientID: configuration.authClientID,
+                relay: configuration.authRelay,
+                callbacks: XCallbackURLBuilder.callbacks(policy: policy, attempt: id)
+            )
+            url = try await flow.authorizationURL()
+            flowState = try await flow.save()
+        } catch {
+            throw .flowFailed
+        }
+
+        // A duplicate start may have slipped in while suspended; re-check before publishing.
+        guard liveAttempt == nil else {
+            await flow.cancel()
+            throw .attemptInProgress
+        }
+
+        let record = PendingFlowRecord(
+            attemptID: id,
+            isSignUp: invite != nil,
+            createdAt: now(),
+            authorizationURL: url.absoluteString,
+            flowState: flowState,
+            clientID: configuration.authClientID,
+            homeserver: configuration.homeserver,
+            relay: configuration.authRelay,
+            inviteCodeHash: invite.map { Self.hash(ofInviteCode: $0.code) }
         )
+        do {
+            try pendingFlows.write(record)
+        } catch {
+            await flow.cancel()
+            throw .pendingFlowNotSaved
+        }
+
         let attempt = AuthAttempt(
             id: id,
             authorizationURL: url,
@@ -121,7 +154,47 @@ final class PubkyAuthService {
             isSignUp: invite != nil
         )
         liveAttempt = attempt
+        liveFlow = flow
         return attempt
+    }
+
+    /// A saved flow younger than the window, for this environment, as a live attempt with the same id and its original
+    /// deadline. Anything else is deleted. Only with no session: a launch with one deletes the record (`restore`).
+    func resumePendingAttempt() async -> AuthAttempt? {
+        guard liveAttempt == nil, let record = try? pendingFlows.read() else { return nil }
+        let age = now().timeIntervalSince(record.createdAt)
+        guard age >= 0, age < policy.pendingFlowWindow, matchesEnvironment(record), let url = URL(string: record.authorizationURL) else {
+            try? pendingFlows.delete()
+            return nil
+        }
+        let flow: any GrantFlowHandle
+        do {
+            flow = try await client.restoreFlow(state: record.flowState)
+        } catch {
+            try? pendingFlows.delete()
+            return nil
+        }
+        let attempt = AuthAttempt(
+            id: record.attemptID,
+            authorizationURL: url,
+            deadline: clock.now.advanced(by: .seconds(policy.pendingFlowWindow - age)),
+            isSignUp: record.isSignUp
+        )
+        liveAttempt = attempt
+        liveFlow = flow
+        return attempt
+    }
+
+    private func matchesEnvironment(_ record: PendingFlowRecord) -> Bool {
+        guard record.clientID == configuration.authClientID, record.homeserver == configuration.homeserver, record.relay == configuration.authRelay else {
+            return false
+        }
+        guard record.isSignUp else { return true }
+        return record.inviteCodeHash == currentInviteCode().map(Self.hash(ofInviteCode:))
+    }
+
+    private nonisolated static func hash(ofInviteCode code: String) -> String {
+        SHA256.hash(data: Data(code.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
     func disposition(of url: URL) -> CallbackDisposition {
@@ -130,55 +203,75 @@ final class PubkyAuthService {
         return .stale(callback)
     }
 
-    /// Ends the live attempt without touching the SDK. If a worker is blocked on it, that worker
-    /// becomes an abandoned one and its eventual result is discarded.
+    /// Ends the live attempt: its flow is cancelled and the saved record deleted, and whatever it still produces is discarded.
     func invalidateLiveAttempt() {
-        liveAttempt = nil
+        endLiveAttempt()
     }
 
     /// Invalidates the live attempt when its deadline has passed. Returns whether it did.
     func expireLiveAttemptIfNeeded() -> Bool {
         guard let live = liveAttempt, clock.now >= live.deadline else { return false }
-        liveAttempt = nil
+        endLiveAttempt()
         return true
     }
 
-    /// Calls `awaitCookieAuthApproval` for the live attempt. Returns `.discarded` if the attempt
-    /// is not live, is already being awaited, or was invalidated before the SDK returned.
-    func awaitApproval(for attempt: AuthAttempt) async -> ApprovalOutcome {
-        guard liveAttempt?.id == attempt.id, !awaitingAttemptIDs.contains(attempt.id) else {
-            return .discarded
-        }
-        awaitingAttemptIDs.insert(attempt.id)
-        let raw = await sdk.awaitCookieAuthApproval()
-        awaitingAttemptIDs.remove(attempt.id)
-
-        let decoded = SDKResponseDecoder.session(from: raw)
-
-        guard liveAttempt?.id == attempt.id else {
-            if case .success(let session) = decoded {
-                let sdk = self.sdk
-                Task.detached { _ = await sdk.signOut(sessionSecret: session.sessionSecret) }
-            }
-            return .discarded
-        }
-
+    private func endLiveAttempt() {
+        if let flow = liveFlow { Task { await flow.cancel() } }
+        try? pendingFlows.delete()
         liveAttempt = nil
-        switch decoded {
-        case .success(let session): return .session(session)
-        case .failure(let failure): return .failure(failure)
+        liveFlow = nil
+    }
+
+    /// Waits for the live attempt's flow. `.discarded` if the attempt is not live, or was invalidated before the flow
+    /// returned; a session that arrives for an invalidated attempt is revoked. The saved record goes as soon as the flow
+    /// returns: past that point it cannot be resumed.
+    func awaitApproval(for attempt: AuthAttempt) async -> ApprovalOutcome {
+        guard liveAttempt?.id == attempt.id, let flow = liveFlow else { return .discarded }
+        do {
+            let session = try await flow.approve()
+            guard liveAttempt?.id == attempt.id else {
+                Task.detached { try? await session.signOut() }
+                return .discarded
+            }
+            finishFlow()
+            return .session(session)
+        } catch {
+            guard liveAttempt?.id == attempt.id else { return .discarded }
+            finishFlow()
+            return .failure(error as? SessionCallError ?? .network)
         }
     }
 
-    /// Persist-before-publish. On failure the fresh session is revoked best-effort and the error
-    /// is rethrown so the caller never shows authenticated content without a stored record.
-    func persist(_ session: Session) async throws(SessionStoreError) {
+    private func finishFlow() {
+        try? pendingFlows.delete()
+        liveAttempt = nil
+        liveFlow = nil
+    }
+
+    /// Persist-before-publish. On failure the fresh grant is revoked best-effort and the error is rethrown so the caller
+    /// never shows authenticated content without a stored record. Then the session becomes the signed-in user's.
+    func persist(_ session: any AuthenticatedSession) async throws(SessionStoreError) {
+        let secret: String
         do {
-            try store.write(StoredSession(session: session))
+            secret = try await session.exportSecret()
         } catch {
-            _ = await sdk.signOut(sessionSecret: session.sessionSecret)
+            try? await session.signOut()
+            throw .encodingFailed
+        }
+        do {
+            try store.write(StoredSession(pubky: session.pubky, sessionSecret: secret))
+        } catch {
+            try? await session.signOut()
             throw error
         }
+        await holder.install(session)
+    }
+
+    /// The approved session could not be used after all (the attempt ended while it was being saved).
+    func discard(_ session: any AuthenticatedSession) async {
+        await holder.drop()
+        try? store.delete()
+        try? await session.signOut()
     }
 
     // MARK: Restore and sign-out
@@ -202,28 +295,28 @@ final class PubkyAuthService {
         case .unsupported(let schema, let strategy): return .unsupportedRecord(schema: schema, strategy: strategy)
         }
 
-        let raw = await sdk.revalidateSession(sessionSecret: stored.sessionSecret)
-        switch SDKResponseDecoder.session(from: raw) {
-        case .success(let session):
+        try? pendingFlows.delete()
+        // Already held: a Retry after the profile check, not a new launch.
+        if await holder.login(owner: stored.pubky) != nil { return .restored(pubky: stored.pubky) }
+
+        do {
+            let session = try await client.restoreSession(secret: stored.sessionSecret)
             guard session.pubky == stored.pubky else {
                 try? store.delete()
                 return .invalidated
             }
-            if session.sessionSecret != stored.sessionSecret {
-                try? store.write(StoredSession(session: session))
+            await holder.install(session)
+            if let secret = try? await session.exportSecret(), secret != stored.sessionSecret {
+                try? store.write(StoredSession(pubky: stored.pubky, sessionSecret: secret))
             }
-            return .restored(session)
-
-        case .failure(.sdk(let message)):
-            let classification = RevalidationFailure.classify(message)
-            if classification.keepsCredentials {
-                return .failed(message: Self.restoreFailureCopy(for: classification))
-            }
+            return .restored(pubky: stored.pubky)
+        } catch SessionCallError.authRejected {
             try? store.delete()
             return .invalidated
-
-        case .failure(.malformedResponse), .failure(.malformedPayload):
-            return .failed(message: "The saved session couldn't be checked. Try again.")
+        } catch SessionCallError.network {
+            return .failed(message: "Couldn't reach your homeserver to check the saved session.")
+        } catch {
+            return .failed(message: "The saved session couldn't be checked.")
         }
     }
 
@@ -237,26 +330,23 @@ final class PubkyAuthService {
         }
     }
 
+    /// The grant was refused: the session is already gone, the stored record goes with it. Account data stays.
+    func forgetRejectedSession() {
+        try? store.delete()
+    }
+
     /// Clears local credentials first (never blocked by the network), then revokes remotely.
     func signOutStoredSession() async {
+        let session = await holder.drop()
         var secret: String?
-        if case .supported(let stored)? = try? store.read() {
+        if session == nil, case .supported(let stored)? = try? store.read() {
             secret = stored.sessionSecret
         }
         try? store.delete()
-        if let secret {
-            _ = await sdk.signOut(sessionSecret: secret)
-        }
-    }
-
-    private static func restoreFailureCopy(for failure: RevalidationFailure) -> String {
-        switch failure {
-        case .invalidated:
-            return "Your session has expired."
-        case .transient:
-            return "Couldn't reach your homeserver to check the saved session."
-        case .unknown:
-            return "The saved session couldn't be checked."
+        if let session {
+            try? await session.signOut()
+        } else if let secret, let restored = try? await client.restoreSession(secret: secret) {
+            try? await restored.signOut()
         }
     }
 }

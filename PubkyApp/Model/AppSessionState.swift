@@ -8,7 +8,7 @@ enum SignInNotice: Equatable, Sendable {
     case ringDeclined(RingErrorCode)
     /// `UIApplication.open` returned false: Ring is not installed or the scheme is blocked.
     case ringUnavailable
-    /// The SDK reported an error while starting or awaiting the flow.
+    /// The flow could not be started, or failed while waiting for approval.
     case sdkFailed
     /// The session could not be written to the Keychain; it was revoked.
     case persistenceFailed
@@ -27,13 +27,11 @@ enum AppSessionState: Equatable, Sendable {
     /// Before `start()` has run.
     case launching
     case signedOut(notice: SignInNotice?)
-    /// `startCookieAuthFlow` in progress.
+    /// The grant flow is being started.
     case starting
-    /// Ring has the URL. `awaiting` is true once `awaitCookieAuthApproval` has been called.
+    /// Ring has the URL and the flow is waiting for its approval. `awaiting` is true once Ring is back (a callback, or the
+    /// user returning to the app), when the screen says the sign-in is finishing.
     case waitingForRing(AuthAttempt, awaiting: Bool)
-    /// The blocked-worker cap is reached; sign-in is disabled until a worker returns or the app
-    /// is relaunched.
-    case finishingPrevious
     case restoring
     /// Credentials kept. Offers Retry and Sign Out.
     case restoreFailed(message: String)

@@ -94,7 +94,7 @@ struct AccountDataLifecycleTests {
         defer { defaults?.removePersistentDomain(forName: suite) }
         await recordDefaults(in: suite, for: viewer)
 
-        let rejected = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(RevalidationFailure.invalidatedMessage)))
+        let rejected = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(SDKFixtures.invalidatedMessage)))
         let h = AppSessionModelTests.Harness(sdk: rejected, store: signedIn(), accountDefaults: defaults)
         await h.model.start()
         #expect(h.model.state == .signedOut(notice: nil))
@@ -133,17 +133,14 @@ struct AccountDataLifecycleTests {
 
         await h.model.signIn()
         let attempt = try #require(h.liveAttempt)
-        let handling = Task { await h.model.handle(url: h.callback(.success, attempt: attempt.id)) }
-        #expect(await h.sdk.waitForPendingAwaits(1))
-        h.sdk.resolveNextAwait(with: SDKFixtures.sessionResponse())
-        await handling.value
+        await h.approve(attempt)
 
         if case .authenticated = h.model.state {} else { Issue.record("expected authenticated") }
         #expect(accountData.events == ["removeAll", "activate:\(viewer)"])
     }
 
     @Test func aSessionTheHomeserverRejectedClearsTheStore() async {
-        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(RevalidationFailure.invalidatedMessage)))
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(SDKFixtures.invalidatedMessage)))
         let accountData = RecordingAccountStore()
         let h = AppSessionModelTests.Harness(sdk: sdk, store: signedIn(), accountData: accountData)
         await h.model.start()

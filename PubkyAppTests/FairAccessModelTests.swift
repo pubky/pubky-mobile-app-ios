@@ -79,7 +79,6 @@ private enum Fixture {
         ("restoring", false),
         ("signedOut", false),
         ("waiting", false),
-        ("finishingPrevious", false),
         ("restoreFailed", false),
         ("unsupportedSession", false),
     ]
