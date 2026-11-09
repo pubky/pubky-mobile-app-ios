@@ -91,7 +91,7 @@ struct HomeserverTrustTests {
 
         let session = URLSession(configuration: .ephemeral)
         let task = session.dataTask(with: try #require(URL(string: "https://homeserver.pubky.app/info")))
-        let delegate = UploadTaskDelegate(trust: HomeserverTrust(policy: policy), limits: .put)
+        let delegate = UploadTaskDelegate(trust: HomeserverTrust(policy: policy), limits: .head)
         let fromTask = await delegate.urlSession(session, task: task, didReceive: try productionChallenge())
         #expect(fromTask.0 == .cancelAuthenticationChallenge)
         delegate.urlSession(session, task: task, didCompleteWithError: URLError(.cancelled))
@@ -118,7 +118,7 @@ struct HomeserverTrustTests {
         let trust = HomeserverTrust(policy: .production)
         let methods = [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM, NSURLAuthenticationMethodClientCertificate, NSURLAuthenticationMethodDefault]
         for method in methods {
-            let fromTask = await UploadTaskDelegate(trust: trust, limits: .put).urlSession(session, task: task, didReceive: challenge(method))
+            let fromTask = await UploadTaskDelegate(trust: trust, limits: .head).urlSession(session, task: task, didReceive: challenge(method))
             let fromSession = await HomeserverSessionDelegate(trust: trust).urlSession(session, task: task, didReceive: challenge(method))
             #expect(fromTask.0 == .performDefaultHandling && fromTask.1 == nil, "\(method)")
             #expect(fromSession.0 == .performDefaultHandling && fromSession.1 == nil, "\(method)")

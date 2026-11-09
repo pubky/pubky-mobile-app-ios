@@ -42,39 +42,31 @@ private func tlsListener() async throws -> (RawHTTPListener, Int) {
     return (listener, try await listener.start())
 }
 
-/// Real TLS handshakes against the upload session: an anchored host is trusted only through its anchors, and there is
+/// Real TLS handshakes against the homeserver session: an anchored host is trusted only through its anchors, and there is
 /// no path that accepts any certificate. Also shows which delegate gets the challenge:
 /// a rejection reported as `.serverCertificateUntrusted` was recorded by the task's own delegate.
 @Suite(.serialized, .timeLimit(.minutes(1)), .enabled(if: testIdentityAvailable, "SecPKCS12Import produced no identity in this test host"))
 struct HomeserverTrustWireTests {
-    private func put(port: Int, anchors: [String: [Data]]) async throws -> Result<PutOutcome, BlobTransportError> {
+    private func probe(port: Int, anchors: [String: [Data]]) async -> ProbeResponse {
         let policy = TransportSecurityPolicy.loopbackForTesting(scheme: .https, port: port, anchoredHosts: anchors)
         let transport = URLSessionBlobTransport(session: .homeserverUploads(policy: policy), builder: StorageRequestBuilder(policy: policy))
-        let bytes = Data(repeating: 7, count: 2048)
-        let file = try TestFixtures.temporaryFile(bytes)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let upload = BlobUpload(owner: owner, blobID: "F9YN1FRPBR0WHXM88VKZAQ49ER", contentHash: "", fileURL: file, byteCount: Int64(bytes.count), contentType: "image/jpeg")
-        let storage = ResolvedStorage.testing(endpoint: .testing(scheme: .https, host: "localhost", port: port))
-        let cookie = try SessionCookie(sessionSecret: "\(owner):SENTINELCOOKIE123", expectedOwner: owner)
-        do {
-            return .success(try await transport.put(upload, cookie: cookie, at: storage, progress: nil))
-        } catch {
-            return .failure(error)
-        }
+        return await transport.info(at: .testing(scheme: .https, host: "localhost", port: port))
     }
 
-    @Test func anchoredToItsOwnRootTheUploadGoesThrough() async throws {
+    @Test func anchoredToItsOwnRootTheRequestGoesThrough() async throws {
         let (listener, port) = try await tlsListener()
         defer { listener.stop() }
         let root = try TestFixtures.data("test-root", "der")
-        #expect(try await put(port: port, anchors: ["localhost": [root]]) == .success(.created))
+        let response = await probe(port: port, anchors: ["localhost": [root]])
+        #expect(response.errorCode == nil)
+        #expect(response.status == 201)
         #expect(listener.captures.count == 1)
     }
 
-    @Test func anchoredToTheISRGRootsTheCookieNeverLeaves() async throws {
+    @Test func anchoredToTheISRGRootsNothingLeaves() async throws {
         let (listener, port) = try await tlsListener()
         defer { listener.stop() }
-        #expect(try await put(port: port, anchors: ["localhost": ISRGRoots.der]) == .failure(.transport(.serverCertificateUntrusted)))
+        #expect(await probe(port: port, anchors: ["localhost": ISRGRoots.der]).errorCode == .serverCertificateUntrusted)
         #expect(listener.connections >= 1, "the listener took the connection: it is the handshake that failed")
         #expect(listener.receivedBytes == 0, "no HTTP bytes: the handshake stopped before the request")
     }
@@ -82,8 +74,8 @@ struct HomeserverTrustWireTests {
     @Test func withoutAnchorsSystemTrustRefusesTheTestRoot() async throws {
         let (listener, port) = try await tlsListener()
         defer { listener.stop() }
-        let result = try await put(port: port, anchors: [:])
-        guard case .failure(.transport(let code)) = result else {
+        let result = await probe(port: port, anchors: [:])
+        guard let code = result.errorCode else {
             Issue.record("expected a TLS failure, got \(result)")
             return
         }

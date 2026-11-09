@@ -131,7 +131,7 @@ struct HTTPSRecordSelectorTests {
         let result = await HTTPSRecordSelector.resolve(homeserver: hs, policy: .production) { key in .success(table[key] ?? []) }
         let endpoint = try result.get()
         #expect(endpoint.host == "hs.example.org")
-        #expect(endpoint.homeserver == hs, "the cookie stays bound to the user's homeserver key")
+        #expect(endpoint.homeserver == hs, "the endpoint stays bound to the user's homeserver key")
     }
 
     @Test func resolutionStopsOnACycleAndPassesSDKErrorsOn() async {

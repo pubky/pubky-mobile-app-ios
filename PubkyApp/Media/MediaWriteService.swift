@@ -46,23 +46,21 @@ enum MediaPublishError: Error, Equatable, Sendable {
 
 /// Publishes a post with image attachments (web `PostController.commitCreate` → `FileApplication.commitCreate` →
 /// `PostApplication.commitCreate`; architecture.md, Binary uploads):
-/// 1. The session is read once (`SocialWriteService.pinned()`) and, when there are attachments, the cookie is built
-///    from it.
+/// 1. The login is pinned once (`SocialWriteService.pinned()`).
 /// 2. Sequentially, before any network: each original is prepared (and reported back, so the caller swaps its draft
 ///    item to the sanitized file), then its blob and file record are minted, so file ids are distinct and in order.
 ///    The post is prepared then too, with the file URIs in order, as the web builds it before uploading.
 /// 3. When there is something to upload, the owner's storage is resolved, once.
 /// 4. Uploads run two at a time: an unauthenticated HEAD (a blob that was already there is never rolled back), the
-///    blob PUT (one attempt), then the file record PUT. Every started upload is awaited. Any failure stops the publish
-///    with no rollback of the others, as on the web's create path.
+///    blob PUT through the held session, then the file record PUT. Every started upload is awaited. Any failure stops the
+///    publish with no rollback of the others, as on the web's create path.
 /// 5. The post PUT, then its tags. A definite rejection (4xx but 408, or 507) rolls the uploads back; any other
 ///    failure keeps everything so the same post can be re-sent. A re-send never rolls back.
 ///
 /// `Task.isCancelled` is checked before every blob, record and post PUT, before each tag and before each rollback
-/// DELETE. A call already on the SDK lane cannot be stopped (`SerialLane`); that is accepted.
+/// DELETE. A call in flight stops with the task.
 struct MediaWriteService: Sendable {
-    /// At most this many uploads at once: URLSession runs a task's timeouts while it waits for one of the
-    /// `httpMaximumConnectionsPerHost` (2) connections.
+    /// At most this many uploads at once.
     static let uploadWidth = 2
     /// Web `DELETE_IDEMPOTENT_MAX_ATTEMPTS`.
     static let deleteAttempts = 3
@@ -111,11 +109,8 @@ struct MediaWriteService: Sendable {
         onPrepared: @Sendable (Int, PreparedImage) async -> Void = { _, _ in }
     ) async throws(MediaPublishError) -> MediaPublishResult {
         let pinned: SocialWriteService
-        let cookie: SessionCookie?
         do {
-            pinned = try writes.pinned()
-            // Only uploads need the cookie: a text-only post goes through the FFI alone, as before.
-            cookie = try attachments.isEmpty ? nil : pinned.sessionCookie()
+            pinned = try await writes.pinned()
         } catch {
             throw .failed(.write(error))
         }
@@ -154,14 +149,14 @@ struct MediaWriteService: Sendable {
         // No attachments: nothing to upload, so no resolution either (three network calls, and a failure that would
         // otherwise fail a text-only post).
         var uploaded: [UploadedAttachment] = []
-        if let cookie, !minted.isEmpty {
+        if !minted.isEmpty {
             let storage: ResolvedStorage
             do {
                 storage = try await HomeserverStorageResolver(sdk: pinned.sdk, transport: transport, policy: policy).storage(for: pinned.pubky)
             } catch {
                 throw .failed(.media(.storage(error)))
             }
-            uploaded = try await upload(minted, cookie: cookie, storage: storage, writes: pinned)
+            uploaded = try await upload(minted, storage: storage, writes: pinned)
         }
         return try await finish(post, attachments: uploaded, posts: posts, writes: pinned, mayRollBack: true)
     }
@@ -174,7 +169,7 @@ struct MediaWriteService: Sendable {
     func resend(_ post: PreparedPost, attachments: [UploadedAttachment]) async throws(MediaPublishError) -> MediaPublishResult {
         let pinned: SocialWriteService
         do {
-            pinned = try writes.pinned()
+            pinned = try await writes.pinned()
         } catch {
             // The first attempt may have landed: keep the post rather than start over and risk a duplicate.
             throw .postOutcomeUnknown(.write(error), post: post, attachments: attachments)
@@ -185,23 +180,17 @@ struct MediaWriteService: Sendable {
     /// Uploads one picture on its own: the profile's avatar (web `FileController.commitCreate`). `input` is prepared
     /// again on every attempt (the web re-sanitizes its avatar file), its blob and file record are minted, the owner's
     /// storage is resolved, then HEAD → blob PUT → record PUT. `pinned` is the caller's `pinned()` service, so a save
-    /// reads the session once (the Keychain item locks with the phone). Cancellation is checked before the blob and
+    /// runs in one login. Cancellation is checked before the blob and
     /// record PUTs. Nothing is rolled back: what was uploaded stays. The sanitized file of a failed attempt is deleted
     /// here; a successful one is the caller's (`UploadedAttachment.image`).
     func uploadImage(_ input: URL, with pinned: SocialWriteService) async throws(MediaPublishError) -> UploadedAttachment {
-        let cookie: SessionCookie
-        do {
-            cookie = try pinned.sessionCookie()
-        } catch {
-            throw .failed(.write(error))
-        }
         let image: PreparedImage
         do {
             image = try await preparer.prepare(input)
         } catch {
             throw .failed(.media(.preparation(error)))
         }
-        switch await uploadSingle(image, cookie: cookie, writes: pinned) {
+        switch await uploadSingle(image, writes: pinned) {
         case .success(let uploaded):
             return uploaded
         case .failure(let error):
@@ -259,7 +248,7 @@ struct MediaWriteService: Sendable {
     }
 
     /// `uploadImage`'s steps after the preparation: mint, resolve, then one `uploadOne`.
-    private func uploadSingle(_ image: PreparedImage, cookie: SessionCookie, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
+    private func uploadSingle(_ image: PreparedImage, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
         let file: MintedFile
         do {
             file = try mint(image, with: writes, after: [])
@@ -273,18 +262,18 @@ struct MediaWriteService: Sendable {
         } catch {
             return .failure(.failed(.media(.storage(error))))
         }
-        return await uploadOne(file, cookie: cookie, storage: storage, writes: writes)
+        return await uploadOne(file, storage: storage, writes: writes)
     }
 
     /// Two at a time; the next starts when one finishes. Every started upload is awaited (web `Promise.allSettled`);
     /// after a failure no new one starts. The first failure in attachment order is thrown.
-    private func upload(_ files: [MintedFile], cookie: SessionCookie, storage: ResolvedStorage, writes: SocialWriteService) async throws(MediaPublishError) -> [UploadedAttachment] {
+    private func upload(_ files: [MintedFile], storage: ResolvedStorage, writes: SocialWriteService) async throws(MediaPublishError) -> [UploadedAttachment] {
         var results = [Result<UploadedAttachment, MediaPublishError>?](repeating: nil, count: files.count)
         await withTaskGroup(of: (Int, Result<UploadedAttachment, MediaPublishError>).self) { group in
             var next = 0
             while next < min(Self.uploadWidth, files.count) {
                 let started = next
-                group.addTask { (started, await uploadOne(files[started], cookie: cookie, storage: storage, writes: writes)) }
+                group.addTask { (started, await uploadOne(files[started], storage: storage, writes: writes)) }
                 next += 1
             }
             var failed = false
@@ -293,7 +282,7 @@ struct MediaWriteService: Sendable {
                 if case .failure = result { failed = true }
                 guard !failed, next < files.count else { continue }
                 let started = next
-                group.addTask { (started, await uploadOne(files[started], cookie: cookie, storage: storage, writes: writes)) }
+                group.addTask { (started, await uploadOne(files[started], storage: storage, writes: writes)) }
                 next += 1
             }
         }
@@ -309,9 +298,9 @@ struct MediaWriteService: Sendable {
         return uploaded
     }
 
-    /// HEAD (unauthenticated), blob PUT (one unconditional attempt, as the web's `putBlob`; `.accepted` counts as
-    /// stored), then the file record PUT through the FFI.
-    private func uploadOne(_ file: MintedFile, cookie: SessionCookie, storage: ResolvedStorage, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
+    /// HEAD (unauthenticated), blob PUT (one unconditional call, as the web's `putBlob`; `.accepted` counts as stored),
+    /// then the file record PUT.
+    private func uploadOne(_ file: MintedFile, storage: ResolvedStorage, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
         let upload = BlobUpload(owner: writes.pubky, blobID: file.blobID, contentHash: file.contentHash, fileURL: file.image.fileURL, byteCount: Int64(file.image.byteCount), contentType: file.image.contentType)
         // Anything but a 404 counts as "was there before": a rollback must never delete someone else's (or an older
@@ -319,7 +308,7 @@ struct MediaWriteService: Sendable {
         let existedBefore = await transport.presence(of: upload, at: storage) != .absent
         guard !Task.isCancelled else { return .failure(.cancelled) }
         do {
-            _ = try await transport.put(upload, cookie: cookie, at: storage, progress: nil)
+            _ = try await transport.put(upload, through: writes)
         } catch {
             return .failure(error == .cancelled ? .cancelled : .failed(.media(.upload(error))))
         }

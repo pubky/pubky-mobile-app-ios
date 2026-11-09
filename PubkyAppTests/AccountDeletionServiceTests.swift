@@ -68,8 +68,8 @@ private final class ScriptedTransport: BlobTransport {
 
     func info(at endpoint: HomeserverEndpoint) async -> ProbeResponse { await inner.info(at: endpoint) }
     func head(_ upload: BlobUpload, at storage: ResolvedStorage) async -> ProbeResponse { await inner.head(upload, at: storage) }
-    func put(_ upload: BlobUpload, cookie: SessionCookie, at storage: ResolvedStorage, progress: UploadProgress?) async throws(BlobTransportError) -> PutOutcome {
-        try await inner.put(upload, cookie: cookie, at: storage, progress: progress)
+    func put(_ upload: BlobUpload, through writes: SocialWriteService) async throws(BlobTransportError) -> PutOutcome {
+        try await inner.put(upload, through: writes)
     }
     func listPage(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) async throws(BlobTransportError) -> [String] {
         let index = served.withLock { (count: inout Int) -> Int in

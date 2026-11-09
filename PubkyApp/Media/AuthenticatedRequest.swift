@@ -1,43 +1,5 @@
 import Foundation
 
-/// The homeserver session cookie, derived from the Keychain secret `"<owner z32>:<cookie>"` exactly as the SDK
-/// derives it (pubky 0.10.0 `cookie/secret.rs:108-113`, `cookie/credential.rs:268-277`): split at the first `:`, sent
-/// as `Cookie: <owner>=<cookie>`.
-///
-/// The header value is `fileprivate`: only `StorageRequestBuilder` below can put it on a request, and every textual
-/// form of this type prints `<redacted>`.
-struct SessionCookie: Sendable, CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
-    /// The session's user (bare z-base32).
-    let owner: String
-    fileprivate let headerValue: String
-
-    /// Validates `sessionSecret` and refuses it with a fixed reason; nothing is sent either way.
-    init(sessionSecret: String, expectedOwner: String) throws(BlobTransportError) {
-        guard let separator = sessionSecret.firstIndex(of: ":") else { throw .invalidRequest(.cookieMalformed) }
-        let owner = String(sessionSecret[..<separator])
-        let value = sessionSecret[sessionSecret.index(after: separator)...]
-        guard Z32PublicKey.isValid(owner) else { throw .invalidRequest(.cookieMalformed) }
-        guard owner == expectedOwner else { throw .invalidRequest(.ownerMismatch) }
-        guard (1...Self.maxValueBytes).contains(value.utf8.count), value.utf8.allSatisfy(Self.isCookieOctet) else {
-            throw .invalidRequest(.cookieMalformed)
-        }
-        self.owner = owner
-        self.headerValue = "\(owner)=\(value)"
-    }
-
-    static let maxValueBytes = 4096
-
-    /// RFC 6265 `cookie-octet`: visible ASCII except `"`, `,`, `;` and `\`. `:` is allowed.
-    static func isCookieOctet(_ byte: UInt8) -> Bool {
-        byte == 0x21 || (0x23...0x2B).contains(byte) || (0x2D...0x3A).contains(byte)
-            || (0x3C...0x5B).contains(byte) || (0x5D...0x7E).contains(byte)
-    }
-
-    var description: String { "SessionCookie(\(owner), <redacted>)" }
-    var debugDescription: String { description }
-    var customMirror: Mirror { Mirror(self, children: ["owner": owner, "value": "<redacted>"], displayStyle: .struct) }
-}
-
 /// `PubkyApp-iOS/<version> (<build>)`: lets homeserver operators tell iOS traffic apart. No user data.
 enum UserAgent {
     static let value: String = {
@@ -48,8 +10,9 @@ enum UserAgent {
     }()
 }
 
-/// The only way to build a request to the homeserver, and the only place the cookie goes on one (architecture.md,
-/// Binary uploads). Every check that fails throws a fixed reason before a request exists.
+/// The only way to build a request to the homeserver over URLSession (architecture.md, Binary uploads): the unauthenticated
+/// ones. Authenticated requests go through the held session (`SessionHolder`). Every check that fails throws a fixed reason
+/// before a request exists.
 struct StorageRequestBuilder: Sendable {
     let policy: TransportSecurityPolicy
 
@@ -57,25 +20,14 @@ struct StorageRequestBuilder: Sendable {
     static let infoTimeout: TimeInterval = 5
     static let listTimeout: TimeInterval = 30
 
-    /// Authenticated PUT of the blob bytes on `storage.route`. The transport attaches the body (the file's bytes, as
-    /// `httpBody`), so `Content-Length` is the file size and the request is never chunked.
-    func put(_ upload: BlobUpload, cookie: SessionCookie, at storage: ResolvedStorage) throws(BlobTransportError) -> URLRequest {
-        guard cookie.owner == upload.owner else { throw .invalidRequest(.ownerMismatch) }
-        var request = try blobRequest(method: "PUT", upload: upload, storage: storage)
-        request.setValue(cookie.headerValue, forHTTPHeaderField: "Cookie")
-        request.setValue(upload.contentType, forHTTPHeaderField: "Content-Type")
-        request.setValue("*/*", forHTTPHeaderField: "Accept")
-        return request
-    }
-
-    /// Unauthenticated HEAD of the blob path: never a cookie.
+    /// Unauthenticated HEAD of the blob path.
     func head(_ upload: BlobUpload, at storage: ResolvedStorage) throws(BlobTransportError) -> URLRequest {
         var request = try blobRequest(method: "HEAD", upload: upload, storage: storage)
         request.timeoutInterval = Self.headTimeout
         return request
     }
 
-    /// `GET /info`: never a cookie, never `pubky-host`.
+    /// `GET /info`: never `pubky-host`.
     func info(at endpoint: HomeserverEndpoint) throws(BlobTransportError) -> URLRequest {
         guard policy.allows(endpoint) else { throw .invalidRequest(.schemeNotAllowed) }
         guard let url = endpoint.url(path: "/info"), Self.matches(url, endpoint) else { throw .invalidRequest(.hostMismatch) }
@@ -85,8 +37,8 @@ struct StorageRequestBuilder: Sendable {
         return request
     }
 
-    /// Unauthenticated GET of one page of the owner's app directory listing (deep, oldest first): never a cookie;
-    /// `pubky-host` on the legacy route only. `cursor` is the last URL of the previous page, form-encoded into the query.
+    /// Unauthenticated GET of one page of the owner's app directory listing (deep, oldest first); `pubky-host` on the
+    /// legacy route only. `cursor` is the last URL of the previous page, form-encoded into the query.
     func list(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) throws(BlobTransportError) -> URLRequest {
         guard Z32PublicKey.isValid(owner) else { throw .invalidRequest(.ownerMismatch) }
         guard policy.allows(storage.endpoint) else { throw .invalidRequest(.schemeNotAllowed) }

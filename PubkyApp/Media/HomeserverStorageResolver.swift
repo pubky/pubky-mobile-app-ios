@@ -4,8 +4,8 @@ import Foundation
 /// (`resolveHttps` through `HTTPSRecordSelector`), and the route `/info` asks for. Uncached: one resolution per publish
 /// or save, two lane calls and a `GET /info`, is cheap next to the uploads.
 ///
-/// The cookie only ever goes to the endpoint this returns: the owner's own signed homeserver record names it, and
-/// `HTTPSRecordSelector` and `TransportSecurityPolicy` decide which hosts are acceptable.
+/// The owner's own signed homeserver record names the endpoint this returns, and `HTTPSRecordSelector` and
+/// `TransportSecurityPolicy` decide which hosts are acceptable.
 struct HomeserverStorageResolver: Sendable {
     /// Why no storage came out. Fixed cases: nothing from the SDK's free text is kept.
     enum Failure: Error, Equatable, Sendable {
