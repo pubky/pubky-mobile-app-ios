@@ -4,12 +4,15 @@
 
 ```
 SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
-                     ├──▶ PubkyAuthService ──▶ SessionStore (KeychainSessionStore)
-                     │          └──────────▶ PubkySDKClient (LivePubkySDKClient) ──▶ PubkyCoreKit (uniffi bindings)
+                     ├──▶ PubkyAuthService ──▶ SessionStore (KeychainSessionStore), PendingFlowStore
+                     │          ├──────────▶ GrantAuthClient (LiveGrantAuthClient) ──▶ PubkyAppSpecsKit (rust/pubky-app-specs-ffi)
+                     │          ├──────────▶ SessionHolder (the one live session)
+                     │          └──────────▶ PubkySDKClient (LivePubkySDKClient) ──▶ PubkyCoreKit (public reads, until PR 2)
                      └──▶ ProfileService ──▶ HTTPClient (URLSession) ──▶ Nexus
 
-Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + PubkySDKClient (JSON PUT/DELETE) ──▶ homeserver
-         MediaWriteService ──▶ ImagePreparer, HomeserverStorageResolver, URLSessionBlobTransport (blobs) ──▶ homeserver
+Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + SessionHolder (PUT/DELETE, blob PUTs) ──▶ homeserver
+         MediaWriteService ──▶ ImagePreparer, HomeserverStorageResolver, URLSessionBlobTransport (HEAD; the PUT hands
+                                over to the held session) ──▶ homeserver
          FeedWriteService, CollectionWriteService ──▶ SocialWriteService (saved feeds; collections, whose cover goes
                                                        through MediaWriteService)
 Support: SupportService ──▶ HTTPClient (URLSession) ──▶ pubky.app /api/report, /api/feedback (the web app files them in Chatwoot)
@@ -17,19 +20,20 @@ Sign-up: HomegateService ──▶ HTTPClient (URLSession) ──▶ homegate.pu
 ```
 
 - **Views** render `AppSessionState` and call model methods. No IO.
-- **AppSessionModel** owns the state machine `launching | signedOut | starting | waitingForRing | finishingPrevious |
-  restoring | restoreFailed | unsupportedSession | onboarding | authenticated`. Every transition happens on the main
-  actor.
-- **PubkyAuthService** owns attempts, the lazy await, restore, persist-before-publish and sign-out.
-- **PubkySDKClient** is the only place that touches the generated bindings. It returns the SDK's raw
-  `[flag, payload]` arrays; **SDKResponseDecoder** turns them into `Session`, `URL` or `SDKFailure`.
-- **SessionStore** persists `{ schema: 1, strategy: "cookie", pubky, sessionSecret }` in the Keychain
-  (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
+- **AppSessionModel** owns the state machine `launching | signedOut | starting | waitingForRing | restoring |
+  restoreFailed | unsupportedSession | onboarding | authenticated`. Every transition happens on the main actor.
+- **PubkyAuthService** owns attempts, the pending flow, restore, the cookie migration, persist-before-publish and sign-out.
+- **GrantAuthClient** is the only place that touches the crate's auth objects; **SessionHolder** owns the one live session,
+  and every authenticated call runs through it (see "Grant sessions").
+- **PubkySDKClient** is the only place that touches the pubky-core-ffi bindings, for public reads. It returns the SDK's raw
+  `[flag, payload]` arrays; **SDKResponseDecoder** turns them into values or `SDKFailure`.
+- **SessionStore** persists `{ schema: 1, strategy: "grant", pubky, sessionSecret }` in the Keychain
+  (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`); a `"cookie"` record is from an older build and is only ever migrated.
 - **ProfileService** reads `GET {nexus}/v0/user/{pubky}/details` and builds `{cdn}/avatar/{pubky}?v={indexed_at}`
   only when `image` is non-null.
-- **SocialWriteService** builds the objects with `pubky-app-specs` and writes them through the FFI, all but
+- **SocialWriteService** builds the objects with `pubky-app-specs` and writes them through the held session, all but
   `settings.json`, the mutes and `last_read`, which **PreferencesSyncService** writes; **MediaWriteService** adds the attachment
-  uploads, whose bytes take their own transport (see "Binary uploads"). Bookmarks, saved feeds and collections add
+  uploads (see "Binary uploads"). Bookmarks, saved feeds and collections add
   their writes as extensions of it in files of their own (`SocialWriteService+Bookmarks`, `+Feeds`, `+Collections`),
   with **FeedWriteService** and **CollectionWriteService** over them.
 - **SupportService** posts a report or feedback to the web app's own routes; it is not a homeserver write and holds no
@@ -41,53 +45,46 @@ Sign-up: HomegateService ──▶ HTTPClient (URLSession) ──▶ homegate.pu
 Everything is constructor-injected (`AppDependencies.live()`); tests and `-uiFixture` journeys swap in the fakes
 under `PubkyApp/Debug/` (compiled only in Debug).
 
-## Facts about the pinned SDK the design depends on
+## Facts about the SDK the design depends on
 
-pubky-core-ffi `74fea507`, `pubky` 0.10.0:
+`pubky` 0.17.1 (`rust/pubky-app-specs-ffi`, exact pin):
+
+- Restoring a grant secret mints a new bearer (`POST /auth/grant/session`), and **each exchange replaces the previous
+  bearer for that grant**. A held session refreshes its own bearer before it expires, single-flight, but it attaches the
+  bearer before the request is sent, so a request can reach the homeserver after a concurrent refresh replaced it and be
+  refused. On native there is no 401 retry; the crate adds one (see "Grant sessions").
+- `revalidate()` sends the current bearer without refreshing and reports 401/404 as "no session", so after a while idle it
+  would call a healthy grant gone. Restoring (one mint) is the validation.
+- `force_refresh` is `#[doc(hidden)]`, so the crate pins `pubky` exactly and keeps tests for it. See "Maintenance".
+- A sign-up link is `pubkyauth://signup_grant?…&hs=<homeserver>&st=<invite>`. The exchange resolves the new user's
+  homeserver through PKARR.
+- The relay inbox message is deleted once it is delivered, so saved flow state holds keys, not the approval.
+- The storage `put` takes no headers; the homeserver works out a file's type from its bytes and path. A streamed body is
+  sent chunked.
+
+pubky-core-ffi `74fea507` (`pubky` 0.10.0), public reads only until PR 2:
 
 - Responses are `[error.to_string(), payload]`; `"true"` at index 0 means **error**.
-- Session JSON keys are snake_case: `pubky` (z32), `capabilities`, `session_secret`.
-- `startCookieAuthFlow` stores the flow in a process-wide slot and **spawns the relay poller immediately**.
-  `awaitCookieAuthApproval` takes the flow and blocks the calling thread until approval or three consecutive relay
-  transport failures (a 408 long-poll timeout is normal and resets the counter). There is no timeout and no cancel.
-- Storing a new flow drops the previous un-awaited flow, whose `Drop` aborts its poller.
-- The inbox relay (`https://httprelay.pubky.app/inbox`, the SDK default) keeps a delivered token for about five
-  minutes.
-- `revalidateSession` failure strings, exact: `Session is no longer valid (expired or invalidated)`,
-  `Failed to import session: …`, `Failed to revalidate session: …`.
 - The generated Swift wraps every call in `try!`; a Rust panic is a `fatalError`. Nothing catches it.
 - `uniffiEnsureInitialized()` runs on the first call and `fatalError`s on a contract mismatch; the
   `PubkyCoreKit` test target calls `parseDeepLink` to trigger it deliberately.
-- `PubkyCookieAuthFlow` is `#[deprecated]` upstream in favour of the grant flow. This app uses the cookie flow on
-  purpose, like the web app; the grant migration is out of scope.
-- A sign-up link is the sign-in link with the host `signup` and `hs` (the homeserver, raw z-base32) and `st` (the invite
-  code) after its parameters (pubky 0.10 `append_signup_params`). Ring approves either kind on the same relay channel,
-  so the stored cookie flow's await gets the session. That flow has no homeserver, so `/session` resolves the new
-  pubky's `_pubky` record through PKARR.
 
-## Execution lanes
+## Execution
 
-Every pubky-core-ffi call runs on a `Thread`, never on the main actor or the cooperative pool. The
-`pubky-app-specs` builders (`PubkyAppSpecsKit`) do no IO and run inline wherever they are called; the costliest is
-`createBlob`, which hashes the whole file (up to 100 MiB for a video or a document; it copies the bytes into Rust, about
-twice the file at a time, and runs in the publish task, never on the main actor):
+The crate's calls (`GrantAuthClient`, `AuthenticatedSession`) run on one crate-owned multi-thread Tokio runtime. They are
+`async`, so they use no thread of Swift's while they wait, and each takes a cancel token that `withTaskCancellationHandler`
+fires: UniFFI 0.25.3 never cancels a Rust future by itself.
 
-- **General lane** (`SerialLane`): one thread, FIFO, for the auth calls: `startCookieAuthFlow`, `revalidateSession`,
-  `signOut`. Nothing else runs here.
-- **Homeserver lane** (`SerialLane`): one thread, FIFO, for the data calls: `putWithSession`, `deleteWithSession`,
-  `listPublic`, `getPublic`, and the PKARR resolution calls `getHomeserver` and `resolveHttps` (where uploads go).
-  Each is PKARR resolution, plus a homeserver round trip for the data calls, with no app-side timeout, and a screen
-  can queue many (the custom feeds are one `list` and N `get`s, settings sync a few more), so they must not sit in
-  front of a sign-in or a sign-out.
-- **Detached workers** (`DetachedBlockingWorker`): one throwaway thread per `awaitCookieAuthApproval`.
+Every pubky-core-ffi call runs on the **homeserver lane**, a `SerialLane` thread, never on the main actor or the
+cooperative pool: `listPublic`, `getPublic`, and the PKARR resolution calls `getHomeserver` and `resolveHttps`. The
+`pubky-app-specs` builders do no IO and run inline wherever they are called; the costliest is `createBlob`, which hashes
+the whole file (up to 100 MiB for a video or a document; it copies the bytes into Rust, about twice the file at a time,
+and runs in the publish task, never on the main actor).
 
 The support routes, Homegate and moderation make no FFI call: reports, feedback and Homegate's three routes are
 `URLSession` requests through `HTTPClient`, and moderation is computation over the tags Nexus already returns.
 
-Concurrent `block_on` calls on the FFI's multi-thread Tokio runtime are supported, so a blocked await never delays
-restore, sign-out or late-session revocation, and a slow homeserver never delays a sign-in.
-
-A job cannot be cancelled once it is queued (nor once it runs), so loops that make many homeserver calls check
+A job on the lane cannot be cancelled once it is queued (nor once it runs), so loops that make many homeserver calls check
 `Task.isCancelled` between them: `CustomFeedsRepository.fetch`, `PreferencesModel.syncFromHomeserver` and
 `FileDeletionService.deleteFiles`. Signing out removes `MainView`, which cancels the tasks it started; a loop stops
 before its next call, writes nothing to the cache, and reports nothing (cancellation is not a failure). The call already
@@ -95,76 +92,133 @@ queued or running still completes. The file cleanup of a deleted post runs in th
 the screen or signing out does not cancel: a sign-out stops it through the file table's generation instead (see
 Deleting).
 
-## Sign-in: lazy await
+## Sign-in: the grant flow
 
 ```
-signIn ─▶ startCookieAuthFlow (general lane) ─▶ append x-callbacks ─▶ open Ring
-                                                                        │
-              x-success(attempt) ─────────┐                             │  x-cancel / x-error / Cancel /
-              scene active (manual return)┴─▶ awaitCookieAuthApproval   │  Ring 60 s auto-deny / 5 min deadline
-                                              (detached worker)         └─▶ invalidate attempt id, back to signedOut
-                                                    │
-                       session ─▶ persist to Keychain ─▶ authenticated ─▶ load profile
+signIn ─▶ startGrantFlow ─▶ save flow to Keychain ─▶ approve() waits on the relay ─▶ open Ring
+                                                               │
+       x-success / manual return: "finishing" on screen        │  x-cancel / x-error / Cancel / 5 min deadline:
+                                                               │  cancel the flow, back to signedOut
+       approval arrives ─▶ persist to Keychain ─▶ install in SessionHolder ─▶ authenticated ─▶ load profile
 ```
 
-`awaitCookieAuthApproval` is **not** called after start. It is called only when there is evidence of approval:
+The flow's `approve` starts at once and waits, so a callback from Ring means the approval is on its way, not that it has
+arrived. Ring returned by itself about 4 s before the approval landed on a real iPhone, on the same `approve` call that was
+waiting while iOS had the app suspended. A callback or a manual return only moves the screen to "Finishing sign-in…".
 
-1. a valid `x-success` callback for the live attempt, or
-2. the scene becomes active while the attempt is live and not yet awaited (manual return from Ring).
-
-Because the token is already sitting in the relay inbox at that point, the await returns after one relay GET plus
-the homeserver exchange. Cancel, `x-cancel`, `x-error`, Ring's 60-second auto-deny and the deadline all just
-invalidate the attempt id; nothing is blocked, and the next `startCookieAuthFlow` replaces the stored flow so the old
-poller dies.
+Client id `pubky.app` and the relay (`AppConfiguration.authClientID`, `authRelay`), capabilities `/pub/pubky.app/:rw`,
+`x-source` `Pubky App` and the `pubkyapp://auth/<kind>?attempt=<uuid>` callbacks, which the SDK puts on the link with
+`encodeURIComponent` semantics. Callback URLs carry exactly one query parameter and no `&`, so they survive Ring's repeated
+whole-URL decoding and Ring's own `appendParams` on the error callback.
 
 Rules:
 
-- One live attempt at a time; duplicate starts are refused. This is what prevents a start from racing an await for
-  the SDK's single stored flow.
-- Callbacks only navigate or cancel. **Only the SDK approval establishes identity.** `errorCode` (`AUTH_FAILED`,
+- One live attempt at a time; duplicate starts are refused.
+- Callbacks only navigate or cancel. **Only the flow's approval establishes identity.** `errorCode` (`AUTH_FAILED`,
   `AUTH_ERROR`) maps to static copy; `errorMessage` is never rendered.
 - The deadline is measured with `ContinuousClock`, so time spent suspended counts.
 - Persist before publish: the Keychain record is written before the model becomes `authenticated`; if the write
-  fails the fresh session is revoked and an error is shown.
-- A late result for an invalidated attempt is discarded, never persisted or logged, and its session is revoked
-  best-effort on the general lane.
+  fails the fresh grant is revoked and an error is shown.
+- A session that arrives for an attempt that already ended is discarded, never persisted or logged, and revoked best-effort.
 
-### x-callback encoding
+### A sign-in the app is killed during
 
-The SDK's own `XCallbackParams::append_to_url` uses `encodeURIComponent` semantics: unreserved plus `-_.!~*'()`
-pass through, a space is `%20` (never `+`), everything else is percent-encoded. Ring decodes each value exactly once.
-`URLComponents` does not produce this encoding, so `XCallbackURLBuilder` assembles the query by hand and emits keys in
-the SDK's order (`x-source`, `x-success`, `x-error`, `x-cancel`). Callback URLs carry exactly one query parameter
-(`attempt=<uuid>`) and no `&`, so they survive Ring's repeated whole-URL decoding and Ring's own `appendParams` on
-the error callback.
+Web parity (#2840). The guarantee is **an approval not yet received survives the app being killed**, nothing more: the SDK
+acknowledges the relay message before it returns the approval.
 
-## The accepted limitation: blocked workers
-
-The only way to reach a permanently blocked worker is: return to the app manually **without** having approved (which
-starts the await), then cancel. That worker stays blocked in Rust while the relay is healthy. `PubkyAuthService`
-counts such abandoned workers; when `AuthPolicy.maxBlockedAwaits` (3) are outstanding, `canStartAttempt` is false and
-the model shows `finishingPrevious`, whose copy says that quitting and reopening the app is how to start a new
-sign-in. The state releases by itself if a worker returns (relay failure or late approval).
-
-Sign-up gives it more ways in: dismissing Ring's "Configuring Pubky" or error sheet sends no callback, and a manual return
-then starts an await that may never end. Plain sign-in has one too: a sign-in link reaches Ring only when it holds a pubky,
-and with none Ring drops it ("No Pubkys exist") and calls nothing back, which leaves the lazy await running.
-
-Never spawn extra workers to bypass the cap, and never claim `Task.cancel()` cancels Rust work.
+One Keychain record (`PendingFlowRecord`, `ThisDeviceOnly`, never logged) holds the SDK's saved flow and the attempt: its id,
+whether it is a sign-up, its wall-clock start, the link, and the environment it belongs to (client id, homeserver, relay,
+the invite code's hash for a sign-up). It is written before Ring is opened; if the write fails the attempt fails. At launch
+with no session, a record younger than 3 minutes for this environment becomes the same `AuthAttempt` (same id, deadline =
+start + 3 minutes, not reset) and the flow keeps waiting; anything else is deleted. A callback that arrives while the launch
+is still deciding waits for that decision (`AppSessionModel.deferredCallback`), so it finds the attempt live. The record goes
+as soon as the flow returns, or expires: past that point it cannot be resumed. Dying between the relay's message and the
+Keychain write means the user taps Continue or Sign in again.
 
 ## Session restore
 
-Launch → record present → `restoring` (not the signed-out screen; `revalidateSession` does PKARR resolution plus a
-homeserver round trip) → compare returned `pubky` with the stored one.
+Launch → record present → `restoring` → one mint (`restoreSession`), which is also the validation. A write-back of
+`exportSecret()` if it changed.
 
-- `Session is no longer valid (expired or invalidated)` → clear, signed out.
-- `Failed to import session: …`, `Failed to revalidate session: …`, anything unknown → keep credentials,
-  `restoreFailed` with Retry and Sign Out.
+- A malformed, locally expired or refused grant (`.authRejected`) → clear the record, signed out.
 - Identity mismatch → clear, signed out.
+- A network or server failure → keep the credential, `restoreFailed` with Retry and Sign Out.
 - `errSecInteractionNotAllowed` → stay in `restoring`, retry on the next scene activation.
+- A `"cookie"` record → the migration below.
 - Unsupported `schema`/`strategy` → `unsupportedSession` with Sign Out only; never overwritten.
 
+A Retry after the profile check failed finds the session already held and does not mint again.
+
 Sign-out clears the Keychain and UI first and revokes remotely afterwards; the network never blocks local sign-out.
+
+**Migration** (web parity). A cookie session is never used for I/O again: at launch a cookie record is deleted and revoked
+best-effort with a short bound (`revoke_legacy_cookie`, 5 s), and the normal sign-in screen shows. Account data is kept.
+There is no retry queue, where the web has one: the cookie has a server-side expiry, and a revocation that failed once is not
+worth a persistent queue on a phone.
+
+## Grant sessions
+
+`SessionHolder` (an actor in `AppDependencies`) owns **the one live session** of the signed-in account. It is never replaced
+while the user stays signed in. Services never get the session: each authenticated call runs through
+`holder.perform(owner:epoch:)`.
+
+**Login epoch.** A number that increases only when a session is installed (launch restore, sign-in) or dropped (sign-out, a
+refused grant). `SocialWriteService.pinned()` pins the account and the epoch for a whole publish (file records, the post,
+tags, the rollback): if the epoch changed, even for a sign-in to the same pubky, the next step stops with `.notSignedIn`.
+Credential recovery does not change the epoch, so a publish spanning one continues. The phone locking does not matter: the
+session is in memory and recovery never reads the Keychain.
+
+**Stale bearers.** These rules live in the crate (`recover` in `src/auth.rs`) and cover every owned call:
+
+1. A 401 is retried once on the same session. The usual cause is a concurrent refresh, whose credential lock the retry waits
+   for. All owned writes are idempotent; a file is re-streamed from disk.
+2. A second 401 forces a refresh of the same credential, under a mutex, only if the bearer is still the one that failed. If
+   it changed the force is skipped without spending the call's one force, and the call simply retries.
+3. A storage 401 is **never terminal**, even after the call's own forced refresh: the bearer it sent may have been superseded
+   while it was in flight. At most one force and four sends per call, ending in a retryable `Unauthorized`.
+4. The only terminal outcome is a refused exchange (`force_refresh` answered 401/404), `AuthRejected`: the grant is expired or
+   revoked. The holder drops the session, if the failure is for the login that is still current, and the app shows the normal
+   sign-in, **keeping account data**.
+
+**Lost connections on uploads.** The homeserver authenticates before reading a body, answers 401 and closes with unread data,
+so the client can see the reset instead of the answer. In `put_file` only, a transport error whose source chain holds an
+`io::Error` of kind `BrokenPipe`, `ConnectionReset`, `ConnectionAborted` or `UnexpectedEof` takes the 401's path, inside the
+same budget, and ends as `Network` at the cap. A connect error returns `Network` at once, so a phone without a network makes
+no extra round of attempts.
+
+**Errors.** Typed per operation in the crate, from fixed text only: `Network`, `Unauthorized`, `AuthRejected`, `Forbidden`,
+`NotFound`, `RateLimited`, `Server{status}`, `Validation{message}`, `Cancelled`. Restoring maps a malformed or expired stored
+token and a refused exchange to `AuthRejected`; a storage 401 is `Unauthorized`. `Network`, `Forbidden`, `RateLimited` and
+`Server` never sign out. The services map them to `SocialWriteError` and `BlobTransportError`, where a retryable 401 has no
+HTTP status: the composer says "try again" and a retry re-sends.
+
+**Account data** (drafts, cached preferences, recent searches) is removed only on an explicit sign-out. A lost session, a
+migration, a rejected restore or a relaunch with no session keep it; the keys are per pubky.
+
+## Maintenance
+
+The session layer is this app's responsibility on native: secret-safe errors and logging, HTTP transport configuration,
+cancellation, and recovery concurrency. The per-release checks below are the standing procedure; their owner is Orlando.
+
+For each `pubky` SDK release:
+
+1. Bump the exact pin in `rust/pubky-app-specs-ffi/Cargo.toml` and the lockfile (`pubky`, `pubky-testnet`, `pubky-homeserver`).
+2. Review the SDK's changes to refresh, errors, serialization and transport. On every bump also read the matching upgrade
+   PR in pubky-core-ffi and follow its open issues; it stays the reference for binding patterns (client setup, record shaping).
+3. Confirm the hidden `force_refresh` still behaves. If it goes away, the fallback is restoring a replacement session from
+   the grant secret, with its in-flight coordination designed then.
+4. Run the crate's integration tests, in `rust/pubky-app-specs-ffi`:
+   `TEST_PUBKY_CONNECTION_STRING=postgres://… CARGO_BUILD_JOBS=2 cargo test -- --test-threads=1 --nocapture` (a local Postgres
+   with a CREATEDB role), and the memory test alone in a fresh process:
+   `cargo test --lib auth::tests::memory_sink_100mib -- --exact --test-threads=1 --nocapture`.
+5. Build (`scripts/bootstrap.sh`, the app, the device link) and run the device check: Ring sign-in and sign-up with an invite,
+   kill the app while Ring is open then approve and relaunch within 3 minutes, a large upload.
+6. Regenerate the licence notices when the crate graph changed.
+
+Upstream path: file the session-holder requirements and the Phase 0 evidence on pubky-core-ffi (#40/#41) and switch back
+only if it ships maintained session handles, concurrent refresh and recovery, cancellable flows and streaming uploads with a
+dependable release pipeline. This layer is the wrong call if it grows into protocol code, hidden APIs keep forcing
+workarounds, or nobody owns these checks.
 
 ## Sign-up and onboarding
 
@@ -207,7 +261,7 @@ the web cannot read `Retry-After` across origins either. The request carries the
 **The invite code's life.** A verified session cannot be validated a second time, so a code the app forgets is lost, and a
 number gets only so many verifications (Homegate's defaults are 2 a week and 4 a year; production's limits are not
 confirmed). `PendingInviteStore` keeps the code in `UserDefaults` (`signup.pendingInvite.v1`, outside the account keys,
-which a launch with no session clears) from the valid check until a session starts, for at most seven days and only for
+which a sign-out clears) from the valid check until a session starts, for at most seven days and only for
 the configured homeserver. A sign-up attempt that ends without a
 session (Ring missing, an error, a cancel, the deadline) comes back to Install with the same code, as the web's Scan page
 keeps its code. So does an app the system ended while the user was getting Ring: "New here?" then opens Install directly.
@@ -215,23 +269,15 @@ The code goes at the start of any session ("onboarding" or "authenticated"; `Fai
 "restoring", which a failed restore passes through again) and at Install's Back, the user's own way to a new code. It is
 never logged.
 
-**The link.** The pinned FFI only starts sign-in links. `SignupLink` rewrites one into a sign-up link: the host `signup`,
-then `&hs=<homeserver>&st=<invite code>` after `caps`, `relay` and `secret`, which are kept byte for byte, and the
-x-callbacks after those, in the SDK's order. It refuses any other shape (a different scheme or host, a missing, repeated
-or extra key, an empty value, a fragment): an unexpected link is never sent to Ring, and a later SDK that changes the
-link has to be looked at, not guessed. `hs` is the configured homeserver (`AppConfiguration.homeserver`, the web's
+**The link.** The flow is a grant sign-up, `AuthFlowKind.signup(homeserver, invite)`, so the SDK builds the web's own
+`signup_grant` link, with the x-callbacks. `hs` is the configured homeserver (`AppConfiguration.homeserver`, the web's
 runtime config and Ring's production homeserver), not Homegate's `homeserverPubky`, as on the web; a Debug build logs a
-mismatch. The invite and the homeserver are checked to be characters that need no encoding, so the link survives Ring
-decoding it up to three times. `PubkyCoreKitContractTests` runs the real parser over the rewritten link.
+mismatch.
 
-**Why the await still works.** Ring answers a sign-up link on the same relay channel as a sign-in link, so the cookie
-flow the SDK stored still gets the approval; the lazy await, the deadline and persist-before-publish are unchanged. That
-flow has no homeserver, so the session exchange resolves the new pubky's `_pubky` record through PKARR. Ring publishes it
-before it asks the user to Authorize, and whether the app's lookup finds it in time is the one assumption a device has to
-confirm. If it fails, Continue again with the same code: Ring reuses the pubky it saved under that code and goes straight to
-Authorize. If that fails too, the fallback is the grant flow, which binds the session to `hs` with no PKARR lookup and
-sends the web's own `signup_grant` link: bump the pin to pubky-core-ffi `cecd67c` and start sign-ups with
-`startGrantAuthFlowWithConfig`. It needs a session of a new kind in the store, and it is not built.
+**After Ring approves.** The grant exchange still resolves the new user's homeserver through PKARR (`require_homeserver_of`).
+Ring publishes the record before it asks the user to Authorize, and whether the app's lookup finds it in time is the one
+assumption a device has to confirm. If it fails, Continue again with the same code: Ring reuses the pubky it saved under
+that code and goes straight to Authorize.
 
 **What Ring sends back.** Ring's sign-up error codes (`SIGNUP_FAILED`, `SIGNUP_ERROR`, `OFFLINE`) land in
 `.ringDeclined(.unknown)`, "Ring ran into an error while authorizing. Try again from the start.", which Install shows in
@@ -251,8 +297,8 @@ After a sign-in or a restore, `AppSessionModel` asks whether the pubky has a pro
   it is not read again. The mark goes with the rest on sign-out and at a launch with no session.
 - `missing` is the state `onboarding(pubky:)` (web `NEEDS_PROFILE_CREATION`). It has no sign-out, as the web's has none,
   and every launch starts it again until the first profile is saved (after that the pubky has a `profile.json`).
-- `unknown` is `restoreFailed("Could not determine the account profile. Try again.")` with Retry, which revalidates the
-  session and checks again, and Sign Out. The web retries a restore's read three times; the app reads once.
+- `unknown` is `restoreFailed("Could not determine the account profile. Try again.")` with Retry, which checks again
+  (a session already held is not minted again), and Sign Out. The web retries a restore's read three times; the app reads once.
 
 The wait is "Restoring your session…", for at most 12 seconds (web `bounded`), and then
 `restoreFailed("Your session is saved, but account data is still loading. Try again.")`. The read is one task shared by
@@ -311,10 +357,8 @@ profile that was just saved: Nexus does not know the account for a few seconds, 
   and its step), no Dev Mode. Selection's subtitle is cut down to "Verify quickly using your phone number.". No Passport,
   browser keys or recovery backup. No `/invite/<code>` links: the app does not claim pubky.app's universal links, so they
   open the web, and Ring takes the code directly.
-- **The sign-up link is the pinned SDK's sign-in link rewritten** (kind `signup`, a cookie flow); the web sends a
-  `signup_grant` link from a grant flow. So the app's link carries the x-callbacks (the web sends none and relies on the
-  relay), asks for `/pub/pubky.app/:rw` (not the web's app, Locks and Shop), and finds its session through the new
-  pubky's PKARR record, not straight on `hs`.
+- **The sign-up link carries the x-callbacks** (the web sends none and relies on the relay) and asks for `/pub/pubky.app/:rw`
+  (not the web's app, Locks and Shop).
 - **The invite code is kept in `UserDefaults` for at most seven days**; the web keeps it in localStorage with no limit.
   As on the web it survives a failed or cancelled attempt and an app kill, and goes at Install's Back and when a session
   starts. Unlike the web, "New here?" with a saved code opens Install directly: the web's "Join" goes to Fair Access,
@@ -409,15 +453,14 @@ never leaves the app, so nothing asks "Leave Pubky?". The pages must be live bef
 ## Write side: pubky-app-specs as a second package
 
 Writes need two things: the object to PUT (validated JSON, id, homeserver path) and the transport. Every JSON object
-(follows, mutes, tags, posts, file records, `profile.json`, `settings.json`) goes through pubky-core-ffi's
-`putWithSession` / `deleteWithSession`, exposed through `PubkySDKClient`. Blob bytes are the exception: the FFI PUTs
-text only, so they take `URLSessionBlobTransport` (see "Binary uploads"). The objects come from `pubky-app-specs`,
+(follows, mutes, tags, posts, file records, `profile.json`, `settings.json`) and every blob goes through the held session
+(`SessionHolder`, see "Grant sessions"). The objects come from `pubky-app-specs`,
 wrapped by UniFFI in `Packages/PubkyAppSpecsKit` (`createFollow`, `createMute`, `createTag`, `createPost`, `createUser`,
 `createBlob`, `createFile`, `articleContent`, `editPost`, `createBookmark`, `createFeed`, `createCollectionPost`,
 `editCollectionPost`, the URI builders, `parseUri`, `validationLimitsJson`), so ids and sanitization are byte-identical
 to the web app (verified against the npm package in `PubkyAppSpecsKitContractTests`). The one JSON object specs does not
 define is `settings.json`, the web's `SettingsNormalizer` document, which `PreferencesSyncService` encodes itself (see
-"Settings and mutes"); that service also writes the mutes and `last_read` (`{"timestamp": ms}`, which the FFI does not
+"Settings and mutes"); that service also writes the mutes and `last_read` (`{"timestamp": ms}`, which specs does not
 wrap), and `SocialWriteService` writes the rest.
 
 Two constraints were found while proving this on device:
@@ -430,7 +473,8 @@ Two constraints were found while proving this on device:
 
 The framework's module is named after the framework (`ffi_module_name = "PubkyAppSpecs"`) so Clang's framework
 lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the published `pubky-app-specs` crate
-(no code is copied), so following a specs release is a version bump plus `bootstrap.sh`.
+(no code is copied), so following a specs release is a version bump plus `bootstrap.sh`. The crate pins Rust 1.99.1
+(`rust-toolchain.toml`): Rust 1.91 builds a device dylib Xcode 27 will not link.
 
 ### Composing
 
@@ -790,7 +834,7 @@ then signs out.
   `last_read`, follows, files, feeds, bookmarks and blobs, then `profile.json`. Tags go before posts and newer posts
   (replies) before older ones (their parents), because Nexus keeps a deleted post that something still points at as a
   `[DELETED]` tombstone.
-- **Deleting.** One DELETE per file through the FFI, up to 3 attempts 500 ms × attempt apart, a 404 counting as done; the
+- **Deleting.** One DELETE per file through the held session, up to 3 attempts 500 ms × attempt apart, a 404 counting as done; the
   last error stops the deletion. Progress is the web's `Math.round(done / total * 100)` with `profile.json` in the
   total, and the confirm reads "Deleting... N%" with both buttons off and the sheet undismissable while it runs.
 - **Ending.** Success calls `AppSessionModel.signOut()`, so the app shows the sign-in screen, and the dialog stays busy
@@ -1012,46 +1056,43 @@ applies to collection cards and to the repost preview (which opens the original)
 
 Photos (and, behind `postFileAttachments`, videos, audio and files) on posts, replies and reposts, the avatar and a
 collection's background are blobs on the user's homeserver, written in the web's order: the blob, then a file record
-pointing at it, then the post or `profile.json` pointing at the file. The file records, posts and `profile.json` are JSON
-and go through the FFI like every other write; only the blob bytes do not.
+pointing at it, then the post or `profile.json` pointing at the file. Everything goes through the held session, the
+blob's bytes streamed from disk.
 
-**Why URLSession.** The pinned FFI's `putWithSession` PUTs UTF-8 text only (a bytes PUT is pubky-core-ffi #25), so blob
-bytes go out through `URLSessionBlobTransport` (`PubkyApp/Media/`), a small transport built around the one secret it
-carries, the session cookie. Its session is its own: ephemeral, no cookie storage, credential store or URL cache, the
-User-Agent its only shared header, 60 s idle and 3600 s per task (the largest file specs allows, 100 MiB, over a slow
-uplink; the idle timeout catches a stall), TLS 1.2 or later, two connections per host. It is
-never `.shared`, the Nexus session or a background session.
+**The PUT.** One `put_file` call per blob (`SocialWriteService.putBlob`, the web's `putBlob`), with the crate's retries inside
+it. The file is streamed from disk, so a 100 MiB upload never sits in memory (about 9 MiB of growth, measured), and it is
+reopened for every send. There is no content type: the homeserver infers it from the bytes and the path, the same for a
+streamed and a buffered PUT (tested). A progress watchdog, not reqwest's `read_timeout`, which is one fixed deadline from the
+start of the request: 60 s until the first body poll (PKARR, connect), 60 s with no bytes consumed, and 60 s for the response
+after the last byte. Any response whose final URL differs from the requested one (a followed redirect) is an error, so a
+blob is never quietly stored somewhere else. Two uploads run at a time.
+
+The crate's outcome becomes `BlobTransportError` in `BlobTransportError(sessionFailure:)`, so the size limits and the upload
+copy did not change: a 507 is the storage-limit message, a refused grant a lost session, and a retryable 401 "try again".
+
+**Unauthenticated requests stay on URLSession.** `GET /info`, the HEAD before a PUT and the directory listing carry no
+credential, so they stayed on `URLSessionBlobTransport` (`PubkyApp/Media/`): ephemeral, no cookie storage, credential store or
+URL cache, 60 s idle, TLS 1.2 or later, two connections per host, never `.shared`, the Nexus session or a background session.
+The crate's `stats` and `list` could replace the HEAD and the listing; nothing calls them yet.
 
 **Where the bytes go.** `HomeserverStorageResolver` resolves once per publish or save, uncached: `getHomeserver` gives
 the owner's homeserver key and `resolveHttps` its signed HTTPS records, both on the homeserver lane.
 `HTTPSRecordSelector` picks the endpoint the way pubky 0.10 does for ICANN hosts: the records of the homeserver's own
 name, lowest priority first; the direct (PubkyTLS) record skipped; a port that is absent, 0 or 443 is the default and
 any other in range is used as given; an alias target is followed at most 3 hops (the SDK allows 7), with cycles refused.
-The endpoint keeps the homeserver key, which the cookie belongs to. Then `GET /info`, with no cookie and a 5 s timeout:
-when its features list `path-addressed-storage` the blob goes to `PUT /storage/<owner>/pub/pubky.app/blobs/<id>`,
-otherwise (a failed `/info` included, as in the SDK) to the legacy `PUT /pub/pubky.app/blobs/<id>` with
-`pubky-host: <owner>`.
+Then `GET /info`, with a 5 s timeout: when its features list `path-addressed-storage` the HEAD goes to
+`/storage/<owner>/pub/pubky.app/blobs/<id>`, otherwise (a failed `/info` included, as in the SDK) to the legacy
+`/pub/pubky.app/blobs/<id>` with `pubky-host: <owner>`. The PUT addresses the same path through the SDK.
 
 **Which hosts.** `HostPolicy` accepts a plain public DNS name (ASCII labels of `[a-z0-9-]`, at least one dot, a last
 label that is not all digits, no special-use suffix such as `local`, `internal`, `onion` or `test`) or a public
 dotted-quad IPv4, always over `https`. Loose IPv4 forms, IPv6 and `localhost` are refused; only DEBUG test policies
-allow `http://localhost:<port>`. Endpoints can only be made by the selector (their initialisers are file-private), the
-request builder (`StorageRequestBuilder`) is the only place a cookie goes on a request and checks scheme, host, port
-and the exact path, and the transport checks the host once more right before the request leaves.
-
-**The PUT.** One unconditional attempt per blob, as the web's `putBlob`. The file is mapped (`BlobFile`), not read, and
-sent as the `httpBody` of a data task, so `Content-Length` is the file size, nothing is chunked and a 100 MiB body is
-never copied into memory.
-Never an upload task: from a file URLSession makes a resumable upload (`Upload-Draft-Interop-Version`,
-`Upload-Complete`), which a server can hand to another URL with a `104` that URLSession follows with the cookie before
-any delegate can stop it. Redirects are refused (`willPerformHTTPRedirection` answers nil, and a 3xx is an error), and
-so is every 1xx but 100: the delegate cancels the task and the status is reported as a refused hand-off. Response
-bodies are capped: a PUT keeps 256 bytes and is cancelled past 64 KiB, `/info` keeps 16 KiB, a HEAD nothing. A 201 is
-created, another 2xx accepted, anything else an HTTP error whose body is never shown.
+allow `http://localhost:<port>`. Endpoints can only be made by the selector (their initialisers are file-private), and the
+request builder (`StorageRequestBuilder`) checks scheme, host, port and the exact path.
 
 **Listing.** Like `GET /info` and the blob HEAD, the app directory's listing goes over URLSession, not the FFI
 (`BlobTransport.listPage`, used by the account deletion): an unauthenticated `GET` of the directory on the same session,
-trust and redirect refusal as the uploads, with no cookie, `limit=500` and the last URL of the previous page
+trust and redirect refusal as the other requests, with `limit=500` and the last URL of the previous page
 form-encoded as `cursor`, deep and oldest first as pubky 0.10's `ListBuilder` asks. The path follows `/info` like the
 blob's (`/storage/<owner>/pub/pubky.app/` or the legacy `/pub/pubky.app/` with `pubky-host`). The cursor must be a URL
 inside the owner's app directory. A 200's body is `pubky://` lines (trimmed, empty ones skipped); the body is capped at
@@ -1060,22 +1101,16 @@ a 404.
 
 **Trust.** `HomeserverTrust` evaluates `homeserver.pubky.app` against the ISRG roots only (X1, X2, YE and YR, bundled
 in `Resources/ISRG` with their SHA-256 pinned by a test, through `SecTrustSetAnchorCertificatesOnly`), so a
-TLS-inspection root installed by MDM or the user cannot read the cookie; a rejected chain is reported as an untrusted
+TLS-inspection root installed by MDM or the user cannot see the requests; a rejected chain is reported as an untrusted
 certificate. Every other homeserver gets iOS system trust. That is the residual: the app cannot know which roots another
-homeserver uses. No other kind of challenge gets a credential.
-
-**The cookie.** `SessionCookie` turns the Keychain secret `<owner>:<cookie>` into `Cookie: <owner>=<cookie>`, as the SDK
-derives it, and refuses a malformed value or another owner; every textual form of it is `<redacted>`. The cookie is a
-bearer credential bound to no homeserver, so any host it reached could replay it, which is why the host rules above
-are strict. The FFI's own text writes send the same cookie the same way; binding it is upstream (pubky-core #578).
+homeserver uses. No other kind of challenge gets a credential. This covers the unauthenticated requests; the SDK's own client
+carries the session.
 
 **Order and rollback** (`MediaWriteService`, web `PostController.commitCreate` → `FileApplication.commitCreate` →
-`PostApplication.commitCreate`). The session is read once (`SocialWriteService.pinned()`: the Keychain item is
-`WhenUnlockedThisDeviceOnly`, and a publish can outlast the lock). Before any network each attachment's blob and file
+`PostApplication.commitCreate`). The login is pinned once (`SocialWriteService.pinned()`). Before any network each attachment's blob and file
 record are minted (a file id is a microsecond timestamp; a duplicate is minted again), a picked photo prepared first,
-and the post is built with the file URIs in order. The storage is resolved once. Uploads run two at a time (URLSession
-runs a task's timeouts while it waits for one of its two connections): an unauthenticated HEAD (anything but a 404
-marks the blob as there before), the blob PUT, then the file record PUT through the FFI. A failed upload ends the
+and the post is built with the file URIs in order. The storage is resolved once. Uploads run two at a time: an unauthenticated
+HEAD (anything but a 404 marks the blob as there before), the blob PUT, then the file record PUT. A failed upload ends the
 publish without rolling back the others, as on the web's create path. Then the post PUT and its tags.
 
 - A **definite rejection** of the post (a 4xx but 408, a 507, or nothing sent) rolls the uploads back, best effort,
@@ -1089,7 +1124,7 @@ publish without rolling back the others, as on the web's create path. Then the p
   post PUT, which can delete the files of a post that did land.
 
 Cancellation (the sheet closing, the background time running out) is checked before every PUT, tag and rollback
-DELETE; a call already on the SDK lane still lands, and what landed stays.
+DELETE, and a call in flight stops with its task; what landed stays.
 
 **Image preparation** (`ImagePreparer`, web `stripImageMetadata.ts`, with ImageIO instead of a canvas). The type is
 read from the bytes: JPEG, PNG, GIF, WebP or HEIC/HEIF; anything else is refused, and so is an original over 20 MiB.
@@ -1138,7 +1173,7 @@ Files is uploaded as it is, as on the web, and a `.mov` from Files is refused. T
 the one costly step, and the MP4's after it. On iOS 17 the export cannot be cancelled (`AVAssetExportSession` is not
 `Sendable`), which that check bounds.
 
-The bytes are mapped for the hash and the PUT body (`BlobFile`), so neither holds a copy of a file of up to 100 MiB.
+The bytes are mapped for the hash (`BlobFile`) and streamed for the PUT, so neither holds a copy of a file of up to 100 MiB.
 What still copies is `createBlob(author:data:)`: UniFFI lowers the `Data` into a `[UInt8]` and Rust lifts it into a
 `Vec<u8>`, so about twice the file is in memory at once, for one file at a time (minting is sequential), in the publish
 task. That is accepted until measured on a device; the contingency is a streaming `create_blob_from_file` in the
@@ -1193,9 +1228,6 @@ off for the app target's Release builds so it can read the dSYM folder and `~/.s
 
 ## Later upgrade path
 
-When pubky-core-ffi gains `try_poll_cookie_auth_once` / `cancel_cookie_auth_flow`, only `LivePubkySDKClient`
-changes (a poll loop with real cancellation). `PubkyAuthService`, the state machine and the views stay as they are.
-
 When pubky-core-ffi gains a paged `list` (with `limit`, `cursor`, `reverse` and `shallow`), it replaces
 `BlobTransport.listPage`, and only `AccountDeletionService` and the other listings (custom feeds, mutes, which see at
-most the first 100 entries today) change with it.
+most the first 100 entries today) change with it. The crate's `AppSession.list` is the same thing for the user's own files.
