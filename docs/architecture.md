@@ -75,7 +75,7 @@ runtime, over one HTTP client. They are `async`, so they use no thread of Swift'
 take a cancel token that `withTaskCancellationHandler` fires: UniFFI 0.25.3 never cancels a Rust future by itself.
 
 The public reads (`listPublic`, `getPublic`, and the PKARR lookups `getHomeserver` and `resolveHttps`) take no token and run
-concurrently. The `pubky-app-specs` builders do no IO and run inline wherever they are called; the costliest is `createBlob`, which hashes
+concurrently, so a read-then-write that has to stay in order orders itself (`NotificationsModel.markSeen`). The `pubky-app-specs` builders do no IO and run inline wherever they are called; the costliest is `createBlob`, which hashes
 the whole file (up to 100 MiB for a video or a document; it copies the bytes into Rust, about twice the file at a time,
 and runs in the publish task, never on the main actor).
 
@@ -93,8 +93,9 @@ Deleting).
 What a read answers (`rust/pubky-app-specs-ffi/src/public_read.rs`, mapped by `PublicReadError.init(generated:)`):
 
 - `.notFound` is a real HTTP 404 and nothing else: it is what sends a pubky to onboarding and replaces settings and mutes.
-  A user with no homeserver is `nil` and a packet without HTTPS records is an empty list. Every failed PKARR lookup, a
-  packet that was not found included, is `.unreachable`.
+  `getHomeserver` answers `nil` for a user with no homeserver or no packet at all, and `resolveHttps` an empty list for a
+  packet without HTTPS records. Every other failed PKARR lookup, `resolveHttps` of a key with no packet included, is
+  `.unreachable`.
 - `.status` is any other HTTP status, `.unreachable` is no answer at all, and `.invalid` is an address, key or listing line
   the SDK refused. No SDK text crosses the boundary.
 - A body that is not valid UTF-8 comes back as `base64:` and standard base64, so a read never fails on what its bytes are.
