@@ -3,9 +3,8 @@ import Foundation
 /// A single long-lived `Thread` that executes jobs strictly in FIFO order.
 ///
 /// pubky-core-ffi functions are synchronous and each one runs a Tokio `block_on`; they must never
-/// run on the main actor or on Swift's cooperative thread pool. `LivePubkySDKClient` keeps two of
-/// these: the general lane for the auth calls (`startCookieAuthFlow`, `revalidateSession`, `signOut`)
-/// and the homeserver lane for the data calls (`put`, `delete`, `list`, `get`).
+/// run on the main actor or on Swift's cooperative thread pool. `LivePubkySDKClient` keeps one of
+/// these: the homeserver lane for the public reads (`list`, `get`) and the PKARR calls.
 ///
 /// A job cannot be cancelled once it is queued: cancelling the awaiting task only stops the caller from
 /// enqueueing more, so long loops check `Task.isCancelled` between calls.
@@ -55,22 +54,6 @@ final class SerialLane: @unchecked Sendable {
             let job = queue.removeFirst()
             condition.unlock()
             job()
-        }
-    }
-}
-
-/// Runs one job on a dedicated, throwaway `Thread`.
-///
-/// Used for `awaitCookieAuthApproval`, which can block for the rest of the process lifetime when
-/// nobody approves. Each call gets its own thread so a blocked await never starves the general
-/// lane; `PubkyAuthService` caps how many of these may be outstanding.
-enum DetachedBlockingWorker {
-    static func run<T: Sendable>(name: String, _ body: @escaping @Sendable () -> T) async -> T {
-        await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in
-            let thread = Thread { continuation.resume(returning: body()) }
-            thread.name = name
-            thread.qualityOfService = .userInitiated
-            thread.start()
         }
     }
 }

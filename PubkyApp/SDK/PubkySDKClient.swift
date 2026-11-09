@@ -1,32 +1,12 @@
 import Foundation
 
-/// Thin, async boundary over the pubky-core-ffi free functions this app uses.
+/// Thin, async boundary over the pubky-core-ffi free functions this app still uses: the public reads, which need no session.
+/// Authenticated calls are `GrantAuthClient` and `AuthenticatedSession`.
 ///
 /// Implementations return the SDK's raw `[flag, payload]` arrays untouched; decoding lives in
-/// `SDKResponseDecoder`. The live implementation owns the execution lanes; fakes exist only for
+/// `SDKResponseDecoder`. The live implementation owns the execution lane; fakes exist only for
 /// tests and debug fixtures.
 protocol PubkySDKClient: Sendable {
-    /// Starts a cookie auth flow and returns the `pubkyauth://` URL. The SDK stores the flow in a
-    /// process-wide slot and starts polling the relay immediately; a later start replaces (and
-    /// thereby cancels) an un-awaited flow.
-    func startCookieAuthFlow(capabilities: String) async -> [String]
-
-    /// Takes the stored flow and blocks until approval, or until the relay poller gives up after
-    /// three consecutive transport failures. There is no timeout and no cancellation.
-    func awaitCookieAuthApproval() async -> [String]
-
-    /// Restores a session from its secret and asks the homeserver whether it is still valid.
-    func revalidateSession(sessionSecret: String) async -> [String]
-
-    /// Restores a session from its secret and signs it out on the homeserver.
-    func signOut(sessionSecret: String) async -> [String]
-
-    /// PUTs UTF-8 content at a `pubky://…/pub/…` URL owned by the session's user.
-    func putWithSession(url: String, content: String, sessionSecret: String) async -> [String]
-
-    /// DELETEs a `pubky://…/pub/…` URL owned by the session's user.
-    func deleteWithSession(url: String, sessionSecret: String) async -> [String]
-
     /// Lists a public `pubky://…/pub/…/` directory; payload is a JSON array of `pubky://` URLs.
     func listPublic(url: String) async -> [String]
 
