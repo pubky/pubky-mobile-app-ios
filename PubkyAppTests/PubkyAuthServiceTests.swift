@@ -394,7 +394,8 @@ struct PubkyAuthServiceTests {
     // MARK: Sign out
 
     @Test func signOutClearsLocallyThenRevokesRemotely() async {
-        let h = Harness(store: InMemorySessionStore(initial: stored("to-revoke")))
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.sessionResponse(sessionSecret: "to-revoke")))
+        let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored("to-revoke")))
         _ = await h.service.restore()
         await h.service.signOutStoredSession()
         #expect(!h.store.hasRecord)
