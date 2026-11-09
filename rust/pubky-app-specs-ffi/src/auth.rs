@@ -51,7 +51,7 @@ pub enum AppError {
     Cancelled,
 }
 
-type Result<T> = std::result::Result<T, AppError>;
+pub(crate) type Result<T> = std::result::Result<T, AppError>;
 
 /// One send's failure, before the retry rules. `ConnectionLost` never reaches Swift.
 #[derive(Debug, PartialEq)]
@@ -68,7 +68,7 @@ impl From<AppError> for SendError {
     }
 }
 
-fn invalid() -> AppError {
+pub(crate) fn invalid() -> AppError {
     AppError::Validation {
         message: "Invalid input".into(),
     }
@@ -114,7 +114,7 @@ fn restore_error(error: pubky::Error) -> AppError {
 }
 
 /// An owned storage request. A 401 is retryable: the bearer the request carried may simply have been replaced.
-fn storage_error(error: pubky::Error) -> AppError {
+pub(crate) fn storage_error(error: pubky::Error) -> AppError {
     use pubky::{errors::RequestError, Error::*};
     match error {
         CredentialRefresh(error) => refresh_error(error),
@@ -168,7 +168,7 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 
 /// Runs SDK work on the crate's runtime, not on async-compat's single-threaded fallback, and stops at `cancel`. UniFFI
 /// 0.25.3 never drops a Rust future when the Swift `Task` is cancelled, so cancellation is an explicit call.
-async fn work<T: Send + 'static>(
+pub(crate) async fn work<T: Send + 'static>(
     cancel: Arc<CancelToken>,
     future: impl Future<Output = Result<T>> + Send + 'static,
 ) -> Result<T> {
@@ -185,7 +185,7 @@ async fn work<T: Send + 'static>(
 }
 
 /// One HTTP client per process: it owns the PKARR cache and the connection pool.
-fn http_client() -> Result<PubkyHttpClient> {
+pub(crate) fn http_client() -> Result<PubkyHttpClient> {
     static CLIENT: OnceLock<PubkyHttpClient> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
         return Ok(client.clone());
