@@ -131,6 +131,21 @@ struct SessionHolderTests {
         #expect(nothing == nil)
     }
 
+    @Test func droppingALoginThatIsNoLongerCurrentLeavesTheLaterOne() async {
+        let holder = SessionHolder()
+        let first = await holder.install(ScriptedSession())
+        let later = ScriptedSession()
+        let second = await holder.install(later)
+
+        let nothing = await holder.drop(ifCurrent: first)
+        #expect(nothing == nil)
+        #expect(await holder.login(owner: viewer) == second)
+
+        let dropped = await holder.drop(ifCurrent: second)
+        #expect((dropped as? ScriptedSession) === later)
+        #expect(await holder.login(owner: viewer) == nil)
+    }
+
     @Test func installingAgainIsANewEpoch() async {
         let holder = SessionHolder()
         let first = await holder.install(ScriptedSession())

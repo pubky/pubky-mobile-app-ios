@@ -272,20 +272,60 @@ struct PubkyAuthServiceTests {
     @Test func persistWritesTheRecordThenInstallsTheSession() async throws {
         let h = Harness()
         let session = FakeAppSession(pubky: "p", secret: "s", sdk: h.sdk)
-        try await h.service.persist(session)
+        let login = try await h.service.persist(session, isCurrent: { true })
         #expect(h.store.storedSession == StoredSession(pubky: "p", sessionSecret: "s"))
         #expect(h.sdk.signOutCalls.isEmpty)
-        #expect(await h.holder.login(owner: "p") != nil)
+        #expect(login != nil)
+        #expect(await h.holder.login(owner: "p") == login)
     }
 
     @Test func aFailedCredentialSaveRevokesTheGrantAndRethrows() async throws {
         let h = Harness()
         h.store.failNextWrite(with: .unavailable(status: -25300))
         let session = FakeAppSession(pubky: "p", secret: "s", sdk: h.sdk)
-        await #expect(throws: SessionStoreError.unavailable(status: -25300)) { try await h.service.persist(session) }
+        await #expect(throws: SessionStoreError.unavailable(status: -25300)) { try await h.service.persist(session, isCurrent: { true }) }
         #expect(h.sdk.signOutCalls == ["s"])
         #expect(!h.store.hasRecord)
         #expect(await h.holder.login(owner: "p") == nil, "never installed")
+    }
+
+    @Test func aSessionWhoseAttemptEndedIsRevokedAndNeitherSavedNorInstalled() async throws {
+        let h = Harness()
+        let session = FakeAppSession(pubky: "p", secret: "s", sdk: h.sdk)
+        let login = try await h.service.persist(session, isCurrent: { false })
+        #expect(login == nil)
+        #expect(!h.store.hasRecord)
+        #expect(await h.holder.login(owner: "p") == nil)
+        #expect(h.sdk.signOutCalls == ["s"])
+    }
+
+    @Test func discardingEndsALoginOnlyWhileItIsStillTheInstalledOne() async throws {
+        let h = Harness()
+        let older = FakeAppSession(pubky: "p", secret: "older", sdk: h.sdk)
+        let olderLogin = try await h.service.persist(older, isCurrent: { true })
+        let newer = FakeAppSession(pubky: "p", secret: "newer", sdk: h.sdk)
+        let newerLogin = try await h.service.persist(newer, isCurrent: { true })
+
+        await h.service.discard(older, installed: olderLogin)
+        #expect(await h.holder.login(owner: "p") == newerLogin, "the later sign-in stays")
+        #expect(h.store.storedSession == StoredSession(pubky: "p", sessionSecret: "newer"))
+        #expect(h.sdk.signOutCalls == ["older"])
+
+        await h.service.discard(newer, installed: newerLogin)
+        #expect(await h.holder.login(owner: "p") == nil)
+        #expect(!h.store.hasRecord)
+        #expect(h.sdk.signOutCalls == ["older", "newer"])
+    }
+
+    @Test func discardingASessionThatWasNeverInstalledOnlyRevokesIt() async throws {
+        let h = Harness()
+        let current = FakeAppSession(pubky: "p", secret: "current", sdk: h.sdk)
+        let login = try await h.service.persist(current, isCurrent: { true })
+
+        await h.service.discard(FakeAppSession(pubky: "p", secret: "late", sdk: h.sdk))
+        #expect(await h.holder.login(owner: "p") == login)
+        #expect(h.store.storedSession == StoredSession(pubky: "p", sessionSecret: "current"))
+        #expect(h.sdk.signOutCalls == ["late"])
     }
 
     // MARK: Restore
@@ -397,23 +437,31 @@ struct PubkyAuthServiceTests {
         let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.sessionResponse(sessionSecret: "to-revoke")))
         let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored("to-revoke")))
         _ = await h.service.restore()
-        await h.service.signOutStoredSession()
+        let revokeRemotely = await h.service.clearLocalSession()
         #expect(!h.store.hasRecord)
-        #expect(h.sdk.signOutCalls == ["to-revoke"])
         #expect(await h.holder.login(owner: SDKFixtures.pubky) == nil)
+        #expect(h.sdk.signOutCalls.isEmpty, "the network comes after")
+
+        await revokeRemotely()
+        #expect(h.sdk.signOutCalls == ["to-revoke"])
     }
 
     @Test func signOutOfAFailedRestoreRevokesFromTheStoredSecret() async {
         let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse("offline")))
         let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored("to-revoke")))
         _ = await h.service.restore()
-        await h.service.signOutStoredSession()
+        sdk.setRevalidateBehavior(.respond(SDKFixtures.sessionResponse(sessionSecret: "to-revoke")))
+        let revokeRemotely = await h.service.clearLocalSession()
         #expect(!h.store.hasRecord)
+
+        await revokeRemotely()
+        #expect(h.sdk.signOutCalls == ["to-revoke"], "a session restored from the record is revoked, the record already gone")
     }
 
     @Test func signOutWithoutRecordDoesNothingRemotely() async {
         let h = Harness()
-        await h.service.signOutStoredSession()
+        let revokeRemotely = await h.service.clearLocalSession()
+        await revokeRemotely()
         #expect(h.sdk.signOutCalls.isEmpty)
     }
 

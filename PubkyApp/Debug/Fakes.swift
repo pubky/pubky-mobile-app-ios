@@ -63,6 +63,11 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         /// `exportSecret` fails with this.
         var exportFailure: SessionCallError?
         var exportCalls = 0
+        /// While set, the export of the session with this secret waits in `heldExport` until `releaseExport()`, others go
+        /// through: lets a test stop one sign-in between its approval and its save.
+        var exportHoldSecret: String?
+        var heldExport: CheckedContinuation<Void, Never>?
+        var heldExportWaiter: CheckedContinuation<Void, Never>?
         /// The next owned calls throw these, in order, ahead of any scripted write failure.
         var callErrors: [SessionCallError] = []
         var filePutCalls: [(url: String, fileURL: URL)] = []
@@ -237,6 +242,19 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
             return state.exportFailure
         }
         if let failure { throw failure }
+    }
+
+    fileprivate func waitWhileExportHeld(secret: String) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let outcome = state.withLock { state -> (proceed: Bool, waiter: CheckedContinuation<Void, Never>?) in
+                guard state.exportHoldSecret == secret else { return (true, nil) }
+                state.heldExport = continuation
+                defer { state.heldExportWaiter = nil }
+                return (false, state.heldExportWaiter)
+            }
+            outcome.waiter?.resume()
+            if outcome.proceed { continuation.resume() }
+        }
     }
 
     private func throwScriptedFailure(for url: String) throws {
@@ -466,6 +484,31 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         return true
     }
 
+    /// The export of the session with `secret` waits until `releaseExport()`.
+    func holdExport(ofSecret secret: String) { state.withLock { $0.exportHoldSecret = secret } }
+
+    /// Lets the held export through.
+    func releaseExport() {
+        let held = state.withLock { state -> CheckedContinuation<Void, Never>? in
+            state.exportHoldSecret = nil
+            defer { state.heldExport = nil }
+            return state.heldExport
+        }
+        held?.resume()
+    }
+
+    /// Suspends until the export is held; no polling. A test that never gets there is stopped by its time limit.
+    func waitUntilExportHeld() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let reached = state.withLock { state -> Bool in
+                if state.heldExport != nil { return true }
+                state.heldExportWaiter = continuation
+                return false
+            }
+            if reached { continuation.resume() }
+        }
+    }
+
     /// Writes from now on wait until `releaseWrites()`.
     func holdWrites() { state.withLock { $0.holdWrites = true } }
 
@@ -559,6 +602,7 @@ final class FakeAppSession: AuthenticatedSession {
     }
 
     func exportSecret() async throws -> String {
+        await sdk.waitWhileExportHeld(secret: secret)
         try sdk.recordExport()
         return secret
     }

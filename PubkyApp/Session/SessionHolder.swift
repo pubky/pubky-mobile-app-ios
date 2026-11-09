@@ -56,6 +56,12 @@ actor SessionHolder {
         return session
     }
 
+    /// Ends the login only while it is still `login`: a later one stays. The session back as `drop` does, nil otherwise.
+    @discardableResult
+    func drop(ifCurrent login: SessionLogin) -> (any AuthenticatedSession)? {
+        activeLogin == login ? drop() : nil
+    }
+
     /// The current login, when it is `owner`'s.
     func login(owner: String) -> SessionLogin? {
         activeLogin?.owner == owner ? activeLogin : nil
