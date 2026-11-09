@@ -1,5 +1,5 @@
-# cargo-about configuration for scripts/generate-licence-notices.sh, shared by both Rust crate graphs the app links:
-# rust/pubky-app-specs-ffi (PubkyAppSpecsKit) and pubky-core-ffi at the revision in Dependencies.lock (PubkyCoreKit).
+# cargo-about configuration for scripts/generate-licence-notices.sh: the Rust crates the app links, those of
+# rust/pubky-app-specs-ffi (PubkyAppSpecsKit).
 
 # The licences the crates actually use, in order of preference: for a choice such as "MIT OR Apache-2.0" the first one
 # listed here is the one shown. A crate under any other licence fails the run, so a new licence is a deliberate edit.
@@ -22,15 +22,6 @@ ignore-dev-dependencies = true
 
 # Our own unpublished crate (pubky_app_specs_ffi) is the app's code, not a third party.
 private = { ignore = true }
-
-# pubky-core-ffi's own crate has no `license` field; its repository LICENSE is MIT (Copyright (c) 2024 Pubky).
-[pubkycore.clarify]
-license = "MIT"
-
-[[pubkycore.clarify.files]]
-path = "LICENSE"
-license = "MIT"
-checksum = "bafe319ae913fdecb8f1f3a2bda7170727f4ce30e064680c99685cc09e74f9c9"
 
 # aws-lc-sys ships one LICENSE that combines every notice (Amazon, BoringSSL, OpenSSL, SSLeay, fiat, s2n-bignum,
 # jitterentropy) with the licence texts; cargo-about cannot classify it and would fall back to bare SPDX texts without
