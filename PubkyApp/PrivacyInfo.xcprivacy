@@ -164,7 +164,7 @@
 	<!-- Required-reason APIs, from a symbol scan of the Release binaries plus the Swift sources:
 	     - UserDefaults: the app's own preferences, recent searches, the notifications "last seen" mark, the composer's
 	       saved draft, the users the moderation account flagged and the invite code waiting for Ring (CA92.1);
-	     - file metadata: `fstat` is linked by the Rust runtime inside pubky-core-ffi and pubky-app-specs; the app's
+	     - file metadata: `fstat` is linked by the Rust runtime inside pubky-app-specs; the app's
 	       own code reads no file timestamps (NexusCache keeps `storedAt` in the JSON it writes) and the libraries only
 	       touch files in the app container (C617.1).
 	     No system-boot-time (mach_absolute_time, systemUptime), disk-space or active-keyboard API is referenced. -->

@@ -2,6 +2,7 @@
 .DS_Store
 Config/Local.xcconfig
 .sentryclirc
+# The package is gone, but old checkouts still have this 123 MB directory, which `git add -A` would otherwise commit.
 Packages/PubkyCoreKit/Vendor/
 DerivedData/
 .swiftpm/
