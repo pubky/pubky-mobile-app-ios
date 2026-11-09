@@ -1064,8 +1064,8 @@ it. The file is streamed from disk, so a 100 MiB upload never sits in memory (ab
 reopened for every send. There is no content type: the homeserver infers it from the bytes and the path, the same for a
 streamed and a buffered PUT (tested). A progress watchdog, not reqwest's `read_timeout`, which is one fixed deadline from the
 start of the request: 60 s until the first body poll (PKARR, connect), 60 s with no bytes consumed, and 60 s for the response
-after the last byte. Any response whose final URL differs from the requested one (a followed redirect) is an error, so a
-blob is never quietly stored somewhere else. Two uploads run at a time.
+after the last byte. Any response whose final URL differs from the requested one (a followed redirect) is an error, here
+and for text PUTs and DELETEs, so a write is never quietly lost or stored somewhere else. Two uploads run at a time.
 
 The crate's outcome becomes `BlobTransportError` in `BlobTransportError(sessionFailure:)`, so the size limits and the upload
 copy did not change: a 507 is the storage-limit message, a refused grant a lost session, and a retryable 401 "try again".

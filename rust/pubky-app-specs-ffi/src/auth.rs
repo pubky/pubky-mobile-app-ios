@@ -386,6 +386,56 @@ fn check_final_url(
     }
 }
 
+/// Where `client` sends `method` on `transport`, resolved the same way the SDK resolves its own request, to compare with
+/// where the response came from.
+async fn resolved_url(
+    client: &PubkyHttpClient,
+    method: pubky::Method,
+    transport: reqwest::Url,
+) -> Result<reqwest::Url> {
+    Ok(client
+        .request_async(method, transport)
+        .await
+        .map_err(storage_error)?
+        .build()
+        .map_err(|_| AppError::Network)?
+        .url()
+        .clone())
+}
+
+/// One PUT or DELETE with nothing to stream, `send` being the SDK's call. A 303 is why it needs the check: the client
+/// follows it with a GET, and that GET's 200 would report a write that never happened.
+async fn send_write<Fut>(
+    client: &PubkyHttpClient,
+    method: pubky::Method,
+    transport: reqwest::Url,
+    send: Fut,
+) -> std::result::Result<(), SendError>
+where
+    Fut: Future<Output = pubky::Result<reqwest::Response>>,
+{
+    let requested = resolved_url(client, method.clone(), transport.clone()).await?;
+    let response = send.await.map_err(storage_error)?;
+    confirm_write_url(client, method, transport, &requested, &response).await
+}
+
+/// The final URL has to be the one the write was sent to. The SDK resolves the URL again for its own send, and a PKARR
+/// lookup that has only just started working can change the answer between the two, so a mismatch is resolved once more
+/// before it counts as a redirect. A real redirect matches neither.
+async fn confirm_write_url(
+    client: &PubkyHttpClient,
+    method: pubky::Method,
+    transport: reqwest::Url,
+    requested: &reqwest::Url,
+    response: &reqwest::Response,
+) -> std::result::Result<(), SendError> {
+    if response.url() == requested {
+        return Ok(());
+    }
+    let again = resolved_url(client, method, transport).await?;
+    check_final_url(&again, response)
+}
+
 /// A path of the session's own user: `/pub/…`, or an address whose owner is that user (pubky-core-ffi `session_path`).
 fn owned_path(owner: &pubky::PublicKey, input: &str) -> Result<String> {
     if input.starts_with('/') {
@@ -466,6 +516,13 @@ impl AppSession {
         owned_path(&self.session.public_key(), input)
     }
 
+    fn transport_url(&self, path: &str) -> Result<reqwest::Url> {
+        pubky::PubkyResource::new(self.session.public_key(), path)
+            .map_err(|_| invalid())?
+            .to_transport_url()
+            .map_err(|_| invalid())
+    }
+
     async fn put_file_with(&self, path: String, file: String, limits: UploadLimits) -> Result<()> {
         let path = self.path(&path)?;
         self.recover(|| send_file(&file, limits, |body| self.put_body(&path, body)))
@@ -477,27 +534,23 @@ impl AppSession {
         path: &str,
         body: reqwest::Body,
     ) -> std::result::Result<(), SendError> {
-        let resource =
-            pubky::PubkyResource::new(self.session.public_key(), path).map_err(|_| invalid())?;
-        let transport = resource.to_transport_url().map_err(|_| invalid())?;
-        // The URL the SDK will send to, resolved the same way, to compare with where the response came from.
-        let requested = self
-            .session
-            .client()
-            .request_async(pubky::Method::PUT, transport)
-            .await
-            .map_err(storage_error)?
-            .build()
-            .map_err(|_| AppError::Network)?
-            .url()
-            .clone();
+        let transport = self.transport_url(path)?;
+        let requested =
+            resolved_url(self.session.client(), pubky::Method::PUT, transport.clone()).await?;
         let response = self
             .session
             .storage()
             .put(path, body)
             .await
             .map_err(upload_error)?;
-        check_final_url(&requested, &response)
+        confirm_write_url(
+            self.session.client(),
+            pubky::Method::PUT,
+            transport,
+            &requested,
+            &response,
+        )
+        .await
     }
 }
 
@@ -559,12 +612,13 @@ impl AppSession {
         work(cancel, async move {
             let path = self.path(&path)?;
             self.recover(|| async {
-                self.session
-                    .storage()
-                    .put(path.as_str(), text.clone())
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| storage_error(error).into())
+                send_write(
+                    self.session.client(),
+                    pubky::Method::PUT,
+                    self.transport_url(&path)?,
+                    self.session.storage().put(path.as_str(), text.clone()),
+                )
+                .await
             })
             .await
         })
@@ -588,12 +642,13 @@ impl AppSession {
         work(cancel, async move {
             let path = self.path(&path)?;
             self.recover(|| async {
-                self.session
-                    .storage()
-                    .delete(path.as_str())
-                    .await
-                    .map(|_| ())
-                    .map_err(|error| storage_error(error).into())
+                send_write(
+                    self.session.client(),
+                    pubky::Method::DELETE,
+                    self.transport_url(&path)?,
+                    self.session.storage().delete(path.as_str()),
+                )
+                .await
             })
             .await
         })
