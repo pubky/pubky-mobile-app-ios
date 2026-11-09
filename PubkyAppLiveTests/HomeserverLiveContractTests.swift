@@ -21,7 +21,7 @@ struct HomeserverLiveContractTests {
     }
 
     @Test func settingsDocumentParses() async throws {
-        let service = PreferencesSyncService(sdk: sdk, store: InMemorySessionStore(), pubky: Self.account)
+        let service = PreferencesSyncService(sdk: sdk, holder: SessionHolder(), pubky: Self.account)
         let document = try await service.fetchSettings()
         // An account that never saved settings legitimately has none.
         if let document {

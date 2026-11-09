@@ -1,9 +1,8 @@
 import Foundation
 import PubkyAppSpecsKit
-import Security
 
 enum SocialWriteError: Error, Equatable, Sendable {
-    /// No session secret in the Keychain: the user must sign in again.
+    /// No live session for this account, or the login it was pinned to has ended: the user must sign in again.
     case notSignedIn
     /// `pubky-app-specs` rejected the object (bad pubky, label, …).
     case invalid(String)
@@ -15,15 +14,34 @@ enum SocialWriteError: Error, Equatable, Sendable {
         guard case .homeserver(let message) = self else { return nil }
         return FFIHTTPStatus.parse(message)
     }
+
+    /// What a call through `SessionHolder` failed with. A retryable 401 has no status, so the copy says "try again" and a
+    /// retry re-sends; a refused grant is a lost session.
+    init(sessionFailure error: any Error) {
+        switch error as? SessionCallError {
+        case .notSignedIn?, .authRejected?: self = .notSignedIn
+        case .network?: self = .homeserver("Could not reach the homeserver")
+        case .unauthorized?: self = .homeserver("The homeserver asked for a newer session. Try again.")
+        case .forbidden?: self = .homeserver("\(FFIHTTPStatus.marker)403")
+        case .notFound?: self = .homeserver("\(FFIHTTPStatus.marker)404")
+        case .rateLimited?: self = .homeserver("\(FFIHTTPStatus.marker)429")
+        case .server(let status)?: self = .homeserver("\(FFIHTTPStatus.marker)\(status)")
+        case .validation(let message)?: self = .invalid(message)
+        case .cancelled?: self = .homeserver("Cancelled")
+        case nil: self = .homeserver(String(describing: error))
+        }
+    }
 }
 
 /// Writes social objects to the signed-in user's homeserver: the object is built and validated by
-/// `pubky-app-specs` (`PubkyAppSpecsKit`), then PUT/DELETEd through `pubky-core-ffi` with the
-/// session from the Keychain. This is the one place that touches both Rust libraries for writes.
+/// `pubky-app-specs` (`PubkyAppSpecsKit`), then PUT/DELETEd through the held session (`SessionHolder`). `sdk` is for the
+/// public reads.
 struct SocialWriteService: Sendable {
     let sdk: any PubkySDKClient
-    let store: any SessionStore
+    let holder: SessionHolder
     let pubky: String
+    /// Set by `pinned()`: every call must run in this login.
+    var pinnedEpoch: UInt64?
 
     /// `PUT /pub/pubky.app/follows/{target}`.
     func follow(_ target: String) async throws(SocialWriteError) -> Void {
@@ -33,8 +51,7 @@ struct SocialWriteService: Sendable {
         } catch {
             throw .invalid(String(describing: error))
         }
-        let secret = try sessionSecret()
-        try Self.check(await sdk.putWithSession(url: object.url, content: object.json, sessionSecret: secret))
+        try await put(url: object.url, json: object.json)
     }
 
     /// `DELETE /pub/pubky.app/follows/{target}`.
@@ -45,24 +62,21 @@ struct SocialWriteService: Sendable {
         } catch {
             throw .invalid(String(describing: error))
         }
-        let secret = try sessionSecret()
-        try Self.check(await sdk.deleteWithSession(url: object.url, sessionSecret: secret))
+        try await delete(url: object.url)
     }
 
     /// `PUT /pub/pubky.app/tags/{hash(uri + label)}`. Returns the sanitized label specs will index.
     @discardableResult
     func tag(uri: String, label: String) async throws(SocialWriteError) -> String {
         let object = try Self.tagObject(author: pubky, uri: uri, label: label)
-        let secret = try sessionSecret()
-        try Self.check(await sdk.putWithSession(url: object.url, content: object.json, sessionSecret: secret))
+        try await put(url: object.url, json: object.json)
         return Self.label(in: object.json) ?? label
     }
 
     /// `DELETE` of the same object: the id is a hash of `uri + label`, so it can be rebuilt.
     func untag(uri: String, label: String) async throws(SocialWriteError) {
         let object = try Self.tagObject(author: pubky, uri: uri, label: label)
-        let secret = try sessionSecret()
-        try Self.check(await sdk.deleteWithSession(url: object.url, sessionSecret: secret))
+        try await delete(url: object.url)
     }
 
     /// A post, reply or repost object from `pubky-app-specs`: trims the content, mints a new timestamp id and
@@ -127,23 +141,28 @@ struct SocialWriteService: Sendable {
 
     // MARK: Media
 
-    /// A copy of this service that read the session once, now, and never reads the store again: every later write of
-    /// one publish (file records, the post, its tags, rollback DELETEs) uses this secret. The Keychain item is
-    /// `WhenUnlockedThisDeviceOnly`, so a publish that goes on after the phone locks would otherwise fail as a lost
-    /// session. `.notSignedIn` when there is no session for `pubky`.
-    func pinned() throws(SocialWriteError) -> SocialWriteService {
-        let secret = try sessionSecret()
-        return SocialWriteService(sdk: sdk, store: PinnedSessionStore(session: StoredSession(pubky: pubky, sessionSecret: secret)), pubky: pubky)
+    /// A copy of this service tied to the current login: every later write of one publish (file records, the post, its
+    /// tags, rollback DELETEs) stops with `.notSignedIn` once that login ends, even if the same pubky signs in again.
+    /// Credential recovery is not a new login, and a locked phone does not matter: the session is in memory.
+    /// `.notSignedIn` when there is no session for `pubky`.
+    func pinned() async throws(SocialWriteError) -> SocialWriteService {
+        guard let login = await holder.login(owner: pubky) else { throw .notSignedIn }
+        var pinned = self
+        pinned.pinnedEpoch = login.epoch
+        return pinned
     }
 
-    /// The session cookie for the blob transport (`SessionCookie`). `.notSignedIn` when there is no session or
-    /// its secret is not a well-formed cookie for `pubky`; the reason is never kept.
-    func sessionCookie() throws(SocialWriteError) -> SessionCookie {
-        let secret = try sessionSecret()
+    /// The blob's bytes, streamed from `upload.fileURL` through the held session: the crate has the watchdog and the retries.
+    /// `.accepted`: the session reports success without the status.
+    func putBlob(_ upload: BlobUpload) async throws(BlobTransportError) -> PutOutcome {
+        let path = blobUri(author: upload.owner, blobId: upload.blobID)
         do {
-            return try SessionCookie(sessionSecret: secret, expectedOwner: pubky)
+            try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
+                try await session.putFile(path: path, fileURL: upload.fileURL)
+            }
+            return .accepted(status: 200)
         } catch {
-            throw .notSignedIn
+            throw BlobTransportError(sessionFailure: error)
         }
     }
 
@@ -169,15 +188,25 @@ struct SocialWriteService: Sendable {
 
     /// `DELETE`s one of the signed-in user's own `pubky://…/pub/…` URLs (a blob or a file record).
     func delete(url: String) async throws(SocialWriteError) {
-        let secret = try sessionSecret()
-        try Self.check(await sdk.deleteWithSession(url: url, sessionSecret: secret))
+        do {
+            try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
+                try await session.delete(path: url)
+            }
+        } catch {
+            throw SocialWriteError(sessionFailure: error)
+        }
     }
 
     /// `PUT`s an object built earlier at its own URL. The object carries its id, so sending the same one
     /// again after a lost response overwrites it instead of creating a second.
     func put(url: String, json: String) async throws(SocialWriteError) {
-        let secret = try sessionSecret()
-        try Self.check(await sdk.putWithSession(url: url, content: json, sessionSecret: secret))
+        do {
+            try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
+                try await session.putText(path: url, text: json)
+            }
+        } catch {
+            throw SocialWriteError(sessionFailure: error)
+        }
     }
 
     /// `DELETE /pub/pubky.app/posts/{id}` of one of the signed-in user's own posts (web `commitDelete`). Always
@@ -185,8 +214,7 @@ struct SocialWriteService: Sendable {
     /// reposts or tags still point at it. This request leaves the post's tags and files alone: `DeletedPostsModel`
     /// deletes the files afterwards when nothing points at the post (`FeatureFlags.deletePostFiles`).
     func deletePost(id: String) async throws(SocialWriteError) {
-        let secret = try sessionSecret()
-        try Self.check(await sdk.deleteWithSession(url: Self.postURI(author: pubky, id: id), sessionSecret: secret))
+        try await delete(url: Self.postURI(author: pubky, id: id))
     }
 
     /// The URI a tag on a profile points at (`pubky://…/pub/pubky.app/profile.json`).
@@ -212,36 +240,5 @@ struct SocialWriteService: Sendable {
     private static func label(in json: String) -> String? {
         guard let data = json.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return object["label"] as? String
-    }
-
-    private func sessionSecret() throws(SocialWriteError) -> String {
-        guard case .supported(let stored)? = try? store.read(), stored.pubky == pubky else { throw .notSignedIn }
-        return stored.sessionSecret
-    }
-
-    private static func check(_ raw: [String]) throws(SocialWriteError) {
-        switch SDKResponseDecoder.acknowledgement(from: raw) {
-        case .success: return
-        case .failure(.sdk(let message)): throw .homeserver(message)
-        case .failure(.malformedResponse), .failure(.malformedPayload): throw .homeserver("malformed response")
-        }
-    }
-}
-
-/// The session as one publish read it (`SocialWriteService.pinned()`). Read-only: nothing in a publish writes or
-/// deletes the session.
-private struct PinnedSessionStore: SessionStore {
-    let session: StoredSession
-
-    func read() throws(SessionStoreError) -> SessionRecord? {
-        .supported(session)
-    }
-
-    func write(_ session: StoredSession) throws(SessionStoreError) {
-        throw .unavailable(status: errSecWrPerm)
-    }
-
-    func delete() throws(SessionStoreError) {
-        throw .unavailable(status: errSecWrPerm)
     }
 }

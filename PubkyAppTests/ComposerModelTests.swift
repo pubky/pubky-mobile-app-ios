@@ -45,7 +45,7 @@ private final class ManualBackgroundActivity: BackgroundActivity {
 }
 
 /// A composer over the fake SDK, a fake blob transport and the Nexus fixtures, the way `MainView` wires one. The
-/// session secret is one `SessionCookie` accepts, and the viewer's homeserver resolves, so photo posts upload.
+/// viewer has a session and their homeserver resolves, so photo posts upload.
 @MainActor
 private struct Rig {
     let sdk = FakePubkySDKClient()

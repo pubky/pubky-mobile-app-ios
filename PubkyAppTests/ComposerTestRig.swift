@@ -37,7 +37,7 @@ struct ComposerDraftSuite {
 }
 
 /// A composer over the fake SDK, a fake blob transport and the Nexus fixtures, the way `MainView` wires one: the
-/// session secret is one `SessionCookie` accepts and the viewer's homeserver resolves, so photo posts upload. For the
+/// viewer has a session and their homeserver resolves, so photo posts upload. For the
 /// tests of the article, edit and draft features (`ComposerModelTests` keeps its own, which is not shared).
 @MainActor
 struct ComposerTestRig {

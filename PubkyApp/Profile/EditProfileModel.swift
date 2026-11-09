@@ -24,7 +24,7 @@ enum ProfileSaveOutcome: Equatable, Sendable {
 ///
 /// A save (web `handleSubmit`) runs in a task the model keeps, inside a background activity, and is not cancelled by
 /// leaving the screen: it finishes and reports through `onFinish`, as the web's does. Only the background time running
-/// out cancels it. One session read per save: the pinned service uploads the avatar and PUTs `profile.json`. The PUT
+/// out cancels it. One login per save: the pinned service uploads the avatar and PUTs `profile.json`. The PUT
 /// replaces the whole file, so it sends only what the form changed, merged into a fresh read of `profile.json` (web
 /// `commitChanges`, pubky-app #2709): every field the form left alone, the status included, stays as the homeserver
 /// has it. No retry, no rollback: an avatar uploaded before a failed PUT stays, and "Try again!" uploads it again.
@@ -651,9 +651,9 @@ final class EditProfileModel {
         return .success(object.json)
     }
 
-    /// The one session read of a save, off the main actor (a Keychain read).
+    /// The login a save runs in, read once, off the main actor.
     private nonisolated static func pin(_ writes: SocialWriteService) async throws(SocialWriteError) -> SocialWriteService {
-        try writes.pinned()
+        try await writes.pinned()
     }
 
     private func backgroundTimeExpired() {

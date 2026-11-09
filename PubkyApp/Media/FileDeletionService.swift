@@ -11,9 +11,8 @@ import PubkyAppSpecsKit
 ///   table, else a public GET of the record. A record that is gone or cannot be read is left: its blob is unknown.
 /// - Each DELETE is `MediaWriteService.deleteIdempotent`. When the blob cannot be deleted the record is kept, so it
 ///   still leads to the blob.
-/// - Only `owner`'s own `files/<id>` and `blobs/<id>` URIs, exactly as specs builds them, are ever sent. pubky-core-ffi
-///   deletes the path after `/pub/` on the session's own homeserver whatever the URL's host, so a foreign or malformed
-///   URI must never reach it (the web refuses such writes in `HomeserverService.request`).
+/// - Only `owner`'s own `files/<id>` and `blobs/<id>` URIs, exactly as specs builds them, are ever sent (the web refuses
+///   such writes in `HomeserverService.request`, and the session refuses a path of another pubky).
 /// - A sign-out or account switch since `generation` (the table was emptied) stops it at the next blob decision; the
 ///   web has no session left then.
 /// - Nothing is thrown or shown; failures are logged. `Task.isCancelled` is checked before each file.
@@ -22,7 +21,7 @@ struct FileDeletionService: Sendable {
 
     private static let logger = Logger(subsystem: "app.pubky.mobile", category: "media")
 
-    /// A `pinned()` service: one session read for the whole cleanup.
+    /// A `pinned()` service: one login for the whole cleanup.
     let writes: SocialWriteService
     let files: NexusCache
     /// The wait between DELETE attempts; tests end it by hand.

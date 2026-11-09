@@ -74,7 +74,7 @@ struct CollectionWriteService: Sendable {
         } catch {
             throw .rules(error)
         }
-        let pinned = try pinnedService()
+        let pinned = try await pinnedService()
         var uploaded: UploadedAttachment?
         if let cover {
             do throws(MediaPublishError) {
@@ -107,7 +107,7 @@ struct CollectionWriteService: Sendable {
     /// id. When the fresh read already has the change (an add of a member that is there, a remove of one that is not)
     /// nothing is sent (web `commitUpdateCollectionItem`).
     func setMembership(of itemURI: String, inCollection id: String, add: Bool) async throws(CollectionWriteError) -> CollectionMembershipWrite {
-        let pinned = try pinnedService()
+        let pinned = try await pinnedService()
         let json: String
         do throws(SocialWriteError) {
             json = try await pinned.publishedPost(id: id)
@@ -135,9 +135,9 @@ struct CollectionWriteService: Sendable {
         }
     }
 
-    private func pinnedService() throws(CollectionWriteError) -> SocialWriteService {
+    private func pinnedService() async throws(CollectionWriteError) -> SocialWriteService {
         do throws(SocialWriteError) {
-            return try service.pinned()
+            return try await service.pinned()
         } catch {
             throw .write(error)
         }
