@@ -88,7 +88,7 @@ struct AccountDataLifecycleTests {
         #expect(SearchModel(repository: NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly()), viewer: viewer, defaults: defaults).recent.isEmpty)
     }
 
-    @Test func aSessionTheHomeserverRejectedAndALaunchWithoutOneClearTheDefaultsToo() async {
+    @Test func aSessionTheHomeserverRejectedAndALaunchWithoutOneKeepTheDefaults() async {
         let suite = "AccountDefaultsTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)
         defer { defaults?.removePersistentDomain(forName: suite) }
@@ -98,12 +98,11 @@ struct AccountDataLifecycleTests {
         let h = AppSessionModelTests.Harness(sdk: rejected, store: signedIn(), accountDefaults: defaults)
         await h.model.start()
         #expect(h.model.state == .signedOut(notice: nil))
-        #expect(defaults?.dictionaryRepresentation().keys.contains { $0.contains(viewer) } == false)
+        #expect(defaults?.dictionaryRepresentation().keys.contains { $0.contains(viewer) } == true, "account data is kept (web parity)")
 
-        await recordDefaults(in: suite, for: viewer)
         let launched = AppSessionModelTests.Harness(accountDefaults: defaults)
         await launched.model.start()
-        #expect(defaults?.dictionaryRepresentation().keys.contains { $0.contains(viewer) } == false, "nobody is signed in: a sign-out cut short leaves nothing behind")
+        #expect(defaults?.dictionaryRepresentation().keys.contains { $0.contains(viewer) } == true, "a launch with no session is not a sign-out")
     }
 
     @Test func aTransientRestoreFailureKeepsTheAccountsDefaults() async {
@@ -129,23 +128,23 @@ struct AccountDataLifecycleTests {
         let accountData = RecordingAccountStore()
         let h = AppSessionModelTests.Harness(accountData: accountData)
         await h.launchSignedOut()
-        #expect(accountData.events == ["removeAll"], "nobody signed in: nothing may remain")
+        #expect(accountData.events.isEmpty, "a launch with no session removes nothing")
 
         await h.model.signIn()
         let attempt = try #require(h.liveAttempt)
         await h.approve(attempt)
 
         if case .authenticated = h.model.state {} else { Issue.record("expected authenticated") }
-        #expect(accountData.events == ["removeAll", "activate:\(viewer)"])
+        #expect(accountData.events == ["activate:\(viewer)"])
     }
 
-    @Test func aSessionTheHomeserverRejectedClearsTheStore() async {
+    @Test func aSessionTheHomeserverRejectedKeepsTheStore() async {
         let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(SDKFixtures.invalidatedMessage)))
         let accountData = RecordingAccountStore()
         let h = AppSessionModelTests.Harness(sdk: sdk, store: signedIn(), accountData: accountData)
         await h.model.start()
         #expect(h.model.state == .signedOut(notice: nil))
-        #expect(accountData.events == ["removeAll"])
+        #expect(accountData.events.isEmpty, "account data is kept (web parity)")
     }
 
     @Test func aTransientRestoreFailureKeepsTheAccountsData() async {

@@ -24,8 +24,8 @@ protocol PendingInviteStore: Sendable {
     func remove()
 }
 
-/// JSON under `signup.pendingInvite.v1`. Not an `AccountDefaults` key: it belongs to no account yet. A launch with no
-/// session runs `AccountDefaults.removeAll` (`AppSessionModel`), which must not drop it.
+/// JSON under `signup.pendingInvite.v1`. Not an `AccountDefaults` key: it belongs to no account yet, and a sign-out runs
+/// `AccountDefaults.removeAll` (`AppSessionModel`), which must not drop it.
 struct UserDefaultsPendingInviteStore: PendingInviteStore {
     static let key = "signup.pendingInvite.v1"
 
