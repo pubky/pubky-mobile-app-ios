@@ -595,7 +595,7 @@ struct AppSessionModelTests {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
-        h.sdk.setReadFailure("Request failed: Request failed: Server responded with an error: 503 Service Unavailable - x")
+        h.sdk.setReadFailure(.status(503))
         await h.model.start()
 
         #expect(h.model.state == .restoreFailed(message: "Could not determine the account profile. Try again."))
@@ -607,7 +607,7 @@ struct AppSessionModelTests {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
-        h.sdk.setReadFailure("Request failed: error sending request")
+        h.sdk.setReadFailure(.unreachable)
         await h.model.start()
         #expect(h.model.state == .restoreFailed(message: AppSessionModel.profileCheckFailedMessage))
 
@@ -746,7 +746,7 @@ struct AppSessionModelTests {
         defer { defaults.removePersistentDomain(forName: suite) }
         let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
         let starting = await timedOut(h)
-        h.sdk.setReadFailure("Request failed: error sending request")
+        h.sdk.setReadFailure(.unreachable)
         h.sdk.releaseReads()
         await starting.value
         #expect(h.model.state == .restoreFailed(message: AppSessionModel.profileCheckTimedOutMessage))

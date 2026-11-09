@@ -154,7 +154,7 @@ struct ProfileStatusModelTests {
 
     @Test func aFailedReadOrUnreadableProfileSendsNothing() async {
         let failedRead = Rig()
-        failedRead.sdk.setReadFailure(ffiError("503 Service Unavailable"))
+        failedRead.sdk.setReadFailure(.status(503))
         await failedRead.model.set("away", over: 100).value
         #expect(failedRead.sdk.writeCalls.isEmpty)
         #expect(failedRead.failures.messages == [ProfileStatusModel.failedMessage])

@@ -31,6 +31,17 @@ enum SocialWriteError: Error, Equatable, Sendable {
         case nil: self = .homeserver(String(describing: error))
         }
     }
+
+    /// What a public read failed with. Not `init(sessionFailure:)`: a read's 401 keeps its status, and an address the SDK
+    /// refused is not a rejected tag.
+    init(publicRead error: PublicReadError) {
+        switch error {
+        case .notFound: self = .homeserver("\(FFIHTTPStatus.marker)404")
+        case .status(let status): self = .homeserver("\(FFIHTTPStatus.marker)\(status)")
+        case .unreachable: self = .homeserver("Could not reach the homeserver")
+        case .invalid: self = .homeserver("malformed response")
+        }
+    }
 }
 
 /// Writes social objects to the signed-in user's homeserver: the object is built and validated by
@@ -113,11 +124,10 @@ struct SocialWriteService: Sendable {
     /// The user's `profile.json` as their homeserver has it now (web `HomeserverService.getFreshJson`): a public read,
     /// no session. A missing file is a `.homeserver` error whose `httpStatus` is 404.
     func publishedProfile() async throws(SocialWriteError) -> String {
-        let raw = await sdk.getPublic(url: Self.profileURI(pubky))
-        switch SDKResponseDecoder.payload(from: raw) {
-        case .success(let json): return json
-        case .failure(.sdk(let message)): throw .homeserver(message)
-        case .failure(.malformedResponse), .failure(.malformedPayload): throw .homeserver("malformed response")
+        do throws(PublicReadError) {
+            return try await sdk.getPublic(url: Self.profileURI(pubky))
+        } catch {
+            throw SocialWriteError(publicRead: error)
         }
     }
 

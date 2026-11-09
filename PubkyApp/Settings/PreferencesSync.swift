@@ -57,18 +57,16 @@ struct PreferencesSyncService: Sendable {
 
     /// `nil` when the file does not exist yet.
     func fetchSettings() async throws(SocialWriteError) -> SettingsDocument? {
-        let raw = await sdk.getPublic(url: settingsURL)
-        switch SDKResponseDecoder.payload(from: raw) {
-        case .success(let json):
-            guard let document = SettingsDocument.parse(json) else { throw .homeserver("malformed settings.json") }
-            return document
-        case .failure(.sdk(let message)) where message.contains("404"):
+        let json: String
+        do throws(PublicReadError) {
+            json = try await sdk.getPublic(url: settingsURL)
+        } catch .notFound {
             return nil
-        case .failure(.sdk(let message)):
-            throw .homeserver(message)
-        case .failure:
-            throw .homeserver("malformed response")
+        } catch {
+            throw SocialWriteError(publicRead: error)
         }
+        guard let document = SettingsDocument.parse(json) else { throw .homeserver("malformed settings.json") }
+        return document
     }
 
     func pushSettings(_ preferences: LocalPreferences) async throws(SocialWriteError) {
@@ -79,21 +77,19 @@ struct PreferencesSyncService: Sendable {
 
     /// `nil` when the file does not exist yet (the web writes it on its first sign-in).
     func fetchLastRead() async throws(SocialWriteError) -> NexusTimestamp? {
-        let raw = await sdk.getPublic(url: lastReadURL)
-        switch SDKResponseDecoder.payload(from: raw) {
-        case .success(let json):
-            guard let data = json.data(using: .utf8),
-                  let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let timestamp = (object["timestamp"] as? NSNumber)?.int64Value
-            else { throw .homeserver("malformed last_read") }
-            return timestamp
-        case .failure(.sdk(let message)) where message.contains("404"):
+        let json: String
+        do throws(PublicReadError) {
+            json = try await sdk.getPublic(url: lastReadURL)
+        } catch .notFound {
             return nil
-        case .failure(.sdk(let message)):
-            throw .homeserver(message)
-        case .failure:
-            throw .homeserver("malformed response")
+        } catch {
+            throw SocialWriteError(publicRead: error)
         }
+        guard let data = json.data(using: .utf8),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let timestamp = (object["timestamp"] as? NSNumber)?.int64Value
+        else { throw .homeserver("malformed last_read") }
+        return timestamp
     }
 
     /// `PUT /pub/pubky.app/last_read` (web `NotificationController.markAllAsRead`).
@@ -104,18 +100,15 @@ struct PreferencesSyncService: Sendable {
 
     /// Mutee pubkys from the `mutes/` directory listing; a missing directory is an empty list.
     func fetchMutes() async throws(SocialWriteError) -> [String] {
-        let raw = await sdk.listPublic(url: mutesDirectory)
-        switch SDKResponseDecoder.payload(from: raw) {
-        case .success(let json):
-            guard let data = json.data(using: .utf8), let urls = try? JSONDecoder().decode([String].self, from: data) else { throw .homeserver("malformed listing") }
-            return urls.compactMap { $0.split(separator: "/").last.map(String.init) }.filter { !$0.isEmpty }
-        case .failure(.sdk(let message)) where message.contains("404"):
+        let urls: [String]
+        do throws(PublicReadError) {
+            urls = try await sdk.listPublic(url: mutesDirectory)
+        } catch .notFound {
             return []
-        case .failure(.sdk(let message)):
-            throw .homeserver(message)
-        case .failure:
-            throw .homeserver("malformed response")
+        } catch {
+            throw SocialWriteError(publicRead: error)
         }
+        return urls.compactMap { $0.split(separator: "/").last.map(String.init) }.filter { !$0.isEmpty }
     }
 
     /// `PUT /pub/pubky.app/mutes/{target}`.

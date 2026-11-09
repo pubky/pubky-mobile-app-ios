@@ -88,9 +88,8 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         var holdWrites = false
         var heldWrites: [CheckedContinuation<Void, Never>] = []
         var heldWriteWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
-        /// When set, `getPublic` answers with this SDK error message for URLs containing `readFailureFragment` (nil:
-        /// every URL).
-        var readFailure: String?
+        /// When set, `getPublic` fails with this for URLs containing `readFailureFragment` (nil: every URL).
+        var readFailure: PublicReadError?
         var readFailureFragment: String?
         /// Successful PUTs to URLs containing one of these fragments are stored as public files, listed in their
         /// directory, and DELETEs of such URLs remove them, so a later `getPublic` or `listPublic` sees what was
@@ -103,10 +102,10 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         var readHoldAfter: Int?
         var heldReads: [CheckedContinuation<Void, Never>] = []
         var heldReadWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
-        /// PKARR resolution: `getHomeserver` answers per user, `resolveHttps` per key. Unscripted keys answer
-        /// with the SDK's own "not found" errors.
-        var homeserverResponses: [String: [String]] = [:]
-        var httpsResponses: [String: [String]] = [:]
+        /// PKARR resolution: `getHomeserver` answers per user, `resolveHttps` per key. Unscripted keys answer as the
+        /// crate does for a key with nothing published: no homeserver, no records.
+        var homeserverResponses: [String: Result<String?, PublicReadError>] = [:]
+        var httpsResponses: [String: Result<[HTTPSRecord], PublicReadError>] = [:]
         /// Every `getHomeserver` / `resolveHttps` argument, in call order.
         var homeserverCalls: [String] = []
         var httpsCalls: [String] = []
@@ -321,10 +320,10 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         }
     }
 
-    /// Makes `getPublic` fail with `message` (nil restores the files), only for URLs containing `fragment` when given.
-    func setReadFailure(_ message: String?, forURLsContaining fragment: String? = nil) {
+    /// Makes `getPublic` fail with `failure` (nil restores the files), only for URLs containing `fragment` when given.
+    func setReadFailure(_ failure: PublicReadError?, forURLsContaining fragment: String? = nil) {
         state.withLock {
-            $0.readFailure = message
+            $0.readFailure = failure
             $0.readFailureFragment = fragment
         }
     }
@@ -364,26 +363,24 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         }
     }
 
-    func listPublic(url: String) async -> [String] {
+    func listPublic(url: String) async throws(PublicReadError) -> [String] {
         state.withLock { $0.publicReadCalls.append(url) }
         await waitWhileReadsHeld()
         let key = url.hasSuffix("/") ? url : url + "/"
-        guard let children = state.withLock({ $0.publicDirectories[key] }) else { return ["true", "Request failed: 404"] }
-        return ["false", String(decoding: try! JSONSerialization.data(withJSONObject: children), as: UTF8.self)]
+        guard let children = state.withLock({ $0.publicDirectories[key] }) else { throw .notFound }
+        return children
     }
 
-    func getPublic(url: String) async -> [String] {
+    func getPublic(url: String) async throws(PublicReadError) -> String {
         state.withLock { $0.publicReadCalls.append(url) }
         await waitWhileReadsHeld()
-        let (content, failure) = state.withLock { state -> (String?, String?) in
+        let (content, failure) = state.withLock { state -> (String?, PublicReadError?) in
             let fails = state.readFailure != nil && (state.readFailureFragment.map { url.contains($0) } ?? true)
             return (state.publicFiles[url], fails ? state.readFailure : nil)
         }
-        if let failure { return ["true", failure] }
-        // What pubky-core-ffi's `get` answers for a missing file (`FFIHTTPStatus`): its own "Request failed: " before
-        // pubky's, which starts the same, and the homeserver's "Not Found" body.
-        guard let content else { return ["true", "Request failed: Request failed: Server responded with an error: 404 Not Found - Not Found"] }
-        return ["false", content]
+        if let failure { throw failure }
+        guard let content else { throw .notFound }
+        return content
     }
 
     private func waitWhileReadsHeld() async {
@@ -404,27 +401,35 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         }
     }
 
-    func getHomeserver(pubky: String) async -> [String] {
-        state.withLock { state in
+    func getHomeserver(pubky: String) async throws(PublicReadError) -> String? {
+        let response = state.withLock { state -> Result<String?, PublicReadError> in
             state.homeserverCalls.append(pubky)
-            return state.homeserverResponses[pubky] ?? ["true", "No homeserver found for this public key"]
+            return state.homeserverResponses[pubky] ?? .success(nil)
+        }
+        switch response {
+        case .success(let key): return key
+        case .failure(let failure): throw failure
         }
     }
 
-    func resolveHttps(publicKey: String) async -> [String] {
-        state.withLock { state in
+    func resolveHttps(publicKey: String) async throws(PublicReadError) -> [HTTPSRecord] {
+        let response = state.withLock { state -> Result<[HTTPSRecord], PublicReadError> in
             state.httpsCalls.append(publicKey)
-            return state.httpsResponses[publicKey] ?? ["true", "No HTTPS records found"]
+            return state.httpsResponses[publicKey] ?? .success([])
+        }
+        switch response {
+        case .success(let records): return records
+        case .failure(let failure): throw failure
         }
     }
 
     /// Scripts `getHomeserver(pubky:)` (e.g. `SDKFixtures.homeserverResponse()`).
-    func setHomeserverResponse(_ response: [String], for pubky: String) {
+    func setHomeserverResponse(_ response: Result<String?, PublicReadError>, for pubky: String) {
         state.withLock { $0.homeserverResponses[pubky] = response }
     }
 
     /// Scripts `resolveHttps(publicKey:)` (e.g. `SDKFixtures.httpsRecordsResponse()`).
-    func setHTTPSResponse(_ response: [String], for publicKey: String) {
+    func setHTTPSResponse(_ response: Result<[HTTPSRecord], PublicReadError>, for publicKey: String) {
         state.withLock { $0.httpsResponses[publicKey] = response }
     }
 
@@ -694,7 +699,7 @@ extension XCallbackURLBuilder {
     }
 }
 
-/// Canned responses in the exact `[flag, payload]` shape the FFI produces, and fixed session material.
+/// Canned responses for the fakes' scripts, and fixed session material.
 enum SDKFixtures {
     static let pubky = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
     static let sessionSecret = "fixture-session-secret"
@@ -727,17 +732,20 @@ enum SDKFixtures {
     /// homeserver.pubky.app's key.
     static let productionHomeserver = "8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty"
 
-    static func homeserverResponse(_ key: String = productionHomeserver) -> [String] {
-        ["false", key]
+    static func homeserverResponse(_ key: String = productionHomeserver) -> Result<String?, PublicReadError> {
+        .success(key)
     }
 
-    /// `resolveHttps` for homeserver.pubky.app, in pubky-core-ffi's JSON shape. The records are those of its signed
-    /// packet read from the pkarr.pubky.app relay on 2026-09-30: a direct PubkyTLS endpoint (priority 1, port 6287,
-    /// empty target) and the ICANN one (priority 10, `homeserver.pubky.app`, no port), TTL 3600.
-    static let productionHTTPSRecordsJSON = #"{"public_key":"8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty","https_records":[{"name":"8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty","class":"IN","ttl":3600,"priority":1,"target":"","port":6287},{"name":"8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty","class":"IN","ttl":3600,"priority":10,"target":"homeserver.pubky.app"}],"last_seen":1790173800000000,"timestamp":1790173744819933}"#
+    /// `resolveHttps` for homeserver.pubky.app. The records are those of its signed packet read from the
+    /// pkarr.pubky.app relay on 2026-09-30: a direct PubkyTLS endpoint (priority 1, port 6287, empty target) and the
+    /// ICANN one (priority 10, `homeserver.pubky.app`, no port), TTL 3600.
+    static let productionHTTPSRecords = [
+        HTTPSRecord(name: productionHomeserver, priority: 1, target: "", port: 6287),
+        HTTPSRecord(name: productionHomeserver, priority: 10, target: "homeserver.pubky.app"),
+    ]
 
-    static func httpsRecordsResponse(_ json: String = productionHTTPSRecordsJSON) -> [String] {
-        ["false", json]
+    static func httpsRecordsResponse(_ records: [HTTPSRecord] = productionHTTPSRecords) -> Result<[HTTPSRecord], PublicReadError> {
+        .success(records)
     }
 
     /// The fixture viewer's `profile.json` on the fake homeserver, as Nexus has them (`NexusFixtures.userJSON`): one

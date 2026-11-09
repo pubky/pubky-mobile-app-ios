@@ -1,36 +1,60 @@
 import Foundation
-import PubkyCoreKit
+@preconcurrency import PubkyAppSpecsKit
 
-/// Production `PubkySDKClient` backed by the vendored pubky-core-ffi bindings.
+extension PublicReadError {
+    /// The crate's error, or `.unreachable` for anything else that comes out of the bindings. Only `NotFound` is
+    /// `.notFound`: that case decides whether a user goes to onboarding and whether settings and mutes are replaced.
+    init(generated error: any Error) {
+        switch error as? AppError {
+        case .NotFound?: self = .notFound
+        case .Server(let status)?: self = .status(Int(status))
+        case .Unauthorized?: self = .status(401)
+        case .Forbidden?: self = .status(403)
+        case .RateLimited?: self = .status(429)
+        case .Validation?: self = .invalid
+        case .Network?, .AuthRejected?, .Cancelled?, nil: self = .unreachable
+        }
+    }
+}
+
+/// Production `PubkySDKClient`, over the crate's public reads (`rust/pubky-app-specs-ffi/src/public_read.rs`).
 ///
-/// One serial thread, the homeserver lane, for the public reads (list, get) and the PKARR resolution calls (homeserver of
-/// a user, HTTPS records of a key). Each of those is PKARR resolution plus a homeserver round trip with no app-side
-/// timeout, and a screen can queue a dozen of them (custom feeds, settings sync). Sign-in, restore, sign-out and every
-/// owned request go through the crate's own runtime instead (`LiveGrantAuthClient`), so none of them queues here.
-///
-/// Rust panics surface as `fatalError` through the generated `try!` wrappers. That is a crash by
-/// design; nothing here attempts to catch it.
-final class LivePubkySDKClient: PubkySDKClient {
-    private let homeserverLane: SerialLane
-
-    /// The lane is injectable so a test can park it.
-    init(homeserverLane: SerialLane = SerialLane(name: "app.pubky.mobile.sdk.homeserver")) {
-        self.homeserverLane = homeserverLane
+/// Reads run concurrently on the crate's runtime, on the one client the held session uses. They take no cancel token: a read
+/// runs to its end, and callers check `Task.isCancelled` after it returns. Rust panics abort the process: that is a crash by
+/// design.
+struct LivePubkySDKClient: PubkySDKClient {
+    func listPublic(url: String) async throws(PublicReadError) -> [String] {
+        do {
+            return try await publicList(url: url)
+        } catch {
+            throw PublicReadError(generated: error)
+        }
     }
 
-    func listPublic(url: String) async -> [String] {
-        await homeserverLane.run { PubkyCoreKit.list(url: url) }
+    func getPublic(url: String) async throws(PublicReadError) -> String {
+        do {
+            return try await publicGet(url: url)
+        } catch {
+            throw PublicReadError(generated: error)
+        }
     }
 
-    func getPublic(url: String) async -> [String] {
-        await homeserverLane.run { PubkyCoreKit.get(url: url) }
+    func getHomeserver(pubky: String) async throws(PublicReadError) -> String? {
+        do {
+            return try await resolveHomeserver(pubky: pubky)
+        } catch {
+            throw PublicReadError(generated: error)
+        }
     }
 
-    func getHomeserver(pubky: String) async -> [String] {
-        await homeserverLane.run { PubkyCoreKit.getHomeserver(pubky: pubky) }
-    }
-
-    func resolveHttps(publicKey: String) async -> [String] {
-        await homeserverLane.run { PubkyCoreKit.resolveHttps(publicKey: publicKey) }
+    func resolveHttps(publicKey: String) async throws(PublicReadError) -> [HTTPSRecord] {
+        do {
+            let records = try await resolveHttpsRecords(publicKey: publicKey)
+            return records.map { record in
+                HTTPSRecord(name: record.name, priority: Int(record.priority), target: record.target, port: record.port.map { Int($0) })
+            }
+        } catch {
+            throw PublicReadError(generated: error)
+        }
     }
 }

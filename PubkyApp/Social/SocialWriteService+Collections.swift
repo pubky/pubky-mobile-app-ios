@@ -31,11 +31,10 @@ extension SocialWriteService {
     /// One of the viewer's posts as their homeserver has it now (the `publishedProfile` read): a public read, no session.
     /// A missing post is a `.homeserver` error whose `httpStatus` is 404.
     func publishedPost(id: String) async throws(SocialWriteError) -> String {
-        let raw = await sdk.getPublic(url: Self.postURI(author: pubky, id: id))
-        switch SDKResponseDecoder.payload(from: raw) {
-        case .success(let json): return json
-        case .failure(.sdk(let message)): throw .homeserver(message)
-        case .failure(.malformedResponse), .failure(.malformedPayload): throw .homeserver("malformed response")
+        do throws(PublicReadError) {
+            return try await sdk.getPublic(url: Self.postURI(author: pubky, id: id))
+        } catch {
+            throw SocialWriteError(publicRead: error)
         }
     }
 

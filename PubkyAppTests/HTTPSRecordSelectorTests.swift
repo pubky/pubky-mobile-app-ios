@@ -21,9 +21,8 @@ private func endpoint(for target: String, port: Int? = nil) -> HomeserverEndpoin
 
 /// Which HTTPS record a blob goes to: the first ICANN record, the host rules, the port rules.
 struct HTTPSRecordSelectorTests {
-    @Test func productionFixtureSelectsHomeserverPubkyApp() throws {
-        let records = try SDKResponseDecoder.httpsRecords(from: SDKFixtures.httpsRecordsResponse()).get()
-        guard case .endpoint(let endpoint) = select(records) else { Issue.record("no endpoint"); return }
+    @Test func productionFixtureSelectsHomeserverPubkyApp() {
+        guard case .endpoint(let endpoint) = select(SDKFixtures.productionHTTPSRecords) else { Issue.record("no endpoint"); return }
         #expect(endpoint.host == "homeserver.pubky.app")
         #expect(endpoint.scheme == .https)
         #expect(endpoint.hostKind == .dns)
@@ -40,7 +39,7 @@ struct HTTPSRecordSelectorTests {
         }
         #expect(endpoint.scheme == .http)
         #expect(endpoint.host == "localhost")
-        #expect(endpoint.port == 6286, "the policy's port: the testnet's is in a SvcParam the FFI drops")
+        #expect(endpoint.port == 6286, "the policy's port: the testnet's is in a SvcParam the crate drops")
     }
 
     @Test func directOnlyHasNoICANNEndpoint() {
@@ -142,8 +141,8 @@ struct HTTPSRecordSelectorTests {
         let looped = await HTTPSRecordSelector.resolve(homeserver: hs, policy: .production) { key in .success(cycle[key] ?? []) }
         #expect(looped == .failure(.aliasLoop))
 
-        let missing = await HTTPSRecordSelector.resolve(homeserver: hs, policy: .production) { _ in .failure(.sdk(message: "No HTTPS records found")) }
-        #expect(missing == .failure(.records(.sdk(message: "No HTTPS records found"))))
+        let missing = await HTTPSRecordSelector.resolve(homeserver: hs, policy: .production) { _ in .failure(.unreachable) }
+        #expect(missing == .failure(.records(.unreachable)))
 
         let direct = await HTTPSRecordSelector.resolve(homeserver: hs, policy: .production) { _ in .success([record("", priority: 1, port: 6287)]) }
         #expect(direct == .failure(.noICANNEndpoint))

@@ -558,35 +558,21 @@ struct PubkyAuthServiceTests {
 
     @Test func profilePresenceIsMissingForA404() async {
         let h = Harness()
-        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .missing, "the fake answers a missing file as pubky-core-ffi does")
-        h.sdk.setReadFailure("Request failed: Server responded with an error: 404 Not Found - gone")
+        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .missing, "the fake answers a missing file with a 404")
+        h.sdk.setReadFailure(.notFound)
         #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .missing)
     }
 
-    @Test(arguments: [
-        "Request failed: Request failed: Server responded with an error: 503 Service Unavailable - x",
-        "Request failed: Request failed: Server responded with an error: 500 Internal Server Error - x",
-        "Request failed: error sending request",
-        "Failed to resolve homeserver: No homeserver found for this public key",
-    ])
-    func profilePresenceIsUnknownForAnyOtherFailure(message: String) async {
+    @Test(arguments: [PublicReadError.status(503), .status(500), .unreachable])
+    func profilePresenceIsUnknownForAnyOtherFailure(failure: PublicReadError) async {
         let h = Harness()
-        h.sdk.setReadFailure(message)
+        h.sdk.setReadFailure(failure)
         #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .unknown)
     }
 
-    @Test func profilePresenceIsUnknownForAMalformedResponse() async {
-        let service = PubkyAuthService(sdk: MalformedReadSDK(), client: FakePubkySDKClient(), store: InMemorySessionStore(), pendingFlows: InMemoryPendingFlowStore(), holder: SessionHolder(), clock: ManualDeadlineClock(), policy: .production)
-        #expect(await service.profilePresence(pubky: SDKFixtures.pubky) == .unknown)
+    @Test func profilePresenceIsUnknownWhenTheSDKRefusesTheRead() async {
+        let h = Harness()
+        h.sdk.setReadFailure(.invalid)
+        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .unknown)
     }
-}
-
-/// A fake SDK whose public reads answer with something that is not `[flag, payload]`.
-private struct MalformedReadSDK: PubkySDKClient {
-    let inner = FakePubkySDKClient()
-
-    func listPublic(url: String) async -> [String] { await inner.listPublic(url: url) }
-    func getPublic(url: String) async -> [String] { ["oops"] }
-    func getHomeserver(pubky: String) async -> [String] { await inner.getHomeserver(pubky: pubky) }
-    func resolveHttps(publicKey: String) async -> [String] { await inner.resolveHttps(publicKey: publicKey) }
 }

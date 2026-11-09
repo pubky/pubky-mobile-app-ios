@@ -82,12 +82,12 @@ struct FileDeletionService: Sendable {
     /// The record's `src` as the homeserver has it (web: a GET when no local row has it). Nil when it is gone (404)
     /// or cannot be read; either way there is nothing this cleanup can do for it.
     private func publishedSource(of fileURI: String) async -> String? {
-        switch SDKResponseDecoder.payload(from: await writes.sdk.getPublic(url: fileURI)) {
-        case .success(let json):
+        do throws(PublicReadError) {
+            let json = try await writes.sdk.getPublic(url: fileURI)
             return (try? JSONDecoder().decode(FileRecordSource.self, from: Data(json.utf8)))?.src
-        case .failure(.sdk(let message)) where FFIHTTPStatus.parse(message) == 404:
+        } catch .notFound {
             return nil
-        case .failure:
+        } catch {
             Self.logger.error("Could not read a file record to delete")
             return nil
         }

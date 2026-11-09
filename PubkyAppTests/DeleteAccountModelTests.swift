@@ -64,8 +64,8 @@ private final class RecordingStore: AccountScopedStore {
     func activate(pubky: String) async {}
 
     func removeAll() async {
-        let read = await sdk.getPublic(url: profile)
-        let removal = Removal(listCalls: transport.listCalls.count, writeCalls: sdk.writeCalls.count, profile: read.first == "false" ? read.last : nil)
+        let read = try? await sdk.getPublic(url: profile)
+        let removal = Removal(listCalls: transport.listCalls.count, writeCalls: sdk.writeCalls.count, profile: read)
         removals.withLock { $0.append(removal) }
     }
 }

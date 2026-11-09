@@ -438,7 +438,7 @@ struct MediaWriteServiceTests {
 
     @Test func aStorageThatCannotBeResolvedSendsNothing() async throws {
         let rig = Rig()
-        rig.sdk.setHomeserverResponse(SDKFixtures.errorResponse("No homeserver found for this public key"), for: owner)
+        rig.sdk.setHomeserverResponse(.success(nil), for: owner)
         #expect(await rig.publish([.prepared(try rig.image(1))]) == .failure(.failed(.media(.storage(.homeserverNotFound)))))
         #expect(rig.transport.putCalls.isEmpty && rig.sdk.writeCalls.isEmpty)
     }

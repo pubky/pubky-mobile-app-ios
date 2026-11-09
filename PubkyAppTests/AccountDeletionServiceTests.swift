@@ -281,7 +281,7 @@ struct AccountDeletionServiceTests {
 
     @Test func unresolvableStorageDeletesNothing() async {
         let rig = Rig(["posts/0034A0X7NJ52G"])
-        rig.sdk.setHomeserverResponse(["true", HomeserverStorageResolver.noHomeserverMessage], for: owner)
+        rig.sdk.setHomeserverResponse(.success(nil), for: owner)
         #expect(await rig.deleteAll() == .storage(.homeserverNotFound))
         #expect(rig.transport.listCalls.isEmpty && rig.sdk.writeCalls.isEmpty)
     }
