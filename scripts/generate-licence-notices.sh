@@ -7,9 +7,8 @@
 #   THIRD_PARTY_NOTICES.md               the same entries as text
 #
 # Inputs:
-#   - The Rust crates of both vendored kits, read by cargo-about with scripts/licences/about.toml and about.hbs:
-#     rust/pubky-app-specs-ffi/Cargo.lock (PubkyAppSpecsKit) and pubky-core-ffi's Cargo.lock at the revision in
-#     Dependencies.lock (PubkyCoreKit), cloned into a scratch directory. One entry per licence and kit.
+#   - The Rust crates of PubkyAppSpecsKit (rust/pubky-app-specs-ffi/Cargo.lock), read by cargo-about with
+#     scripts/licences/about.toml and about.hbs. One entry per licence.
 #   - The Swift packages pinned in PubkyApp.xcodeproj's Package.resolved, read by LicensePlist from checkouts of the
 #     pinned revisions.
 #   - Lucide (scripts/licences/lucide-LICENSE.txt, lucide-react's LICENSE) and Inter Tight
@@ -20,10 +19,6 @@
 #
 # Usage:
 #   scripts/generate-licence-notices.sh
-#   scripts/generate-licence-notices.sh --from-local DIR   # clone pubky-core-ffi from a local checkout, not GitHub
-#
-# Environment:
-#   PUBKY_CORE_FFI_LOCAL   same as --from-local
 #
 set -euo pipefail
 
@@ -31,17 +26,13 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG_DIR="$REPO_ROOT/scripts/licences"
 BUNDLE="$REPO_ROOT/PubkyApp/Resources/Settings.bundle"
 NOTICES="$REPO_ROOT/THIRD_PARTY_NOTICES.md"
-LOCK_FILE="$REPO_ROOT/Dependencies.lock"
 RESOLVED="$REPO_ROOT/PubkyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
-CORE_FFI_URL="https://github.com/pubky/pubky-core-ffi"
+KIT="pubky-app-specs-ffi"
 PREFIX="com.mono0926.LicensePlist"
-
-LOCAL_CHECKOUT="${PUBKY_CORE_FFI_LOCAL:-}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    --from-local) LOCAL_CHECKOUT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,26p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "generate-licence-notices: unknown argument '$1'" >&2; exit 2 ;;
   esac
 done
@@ -56,8 +47,6 @@ ABOUT_VERSION="$(cargo about --version | awk '{ print $2 }')"
 PLIST_VERSION="$(license-plist --version)"
 say "cargo-about $ABOUT_VERSION, LicensePlist $PLIST_VERSION"
 
-REVISION="$(awk '$1 == "revision" { print $2 }' "$LOCK_FILE")"
-[[ "$REVISION" =~ ^[0-9a-f]{40}$ ]] || fail "Dependencies.lock has no valid 'revision <sha1>' line"
 [[ -f "$RESOLVED" ]] || fail "missing $RESOLVED (run xcodegen generate)"
 
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/licence-notices.XXXXXX")"
@@ -75,43 +64,31 @@ checkout() {
 
 # --- Rust crates ------------------------------------------------------------------------------------------------
 
-CORE_FFI="$SCRATCH/pubky-core-ffi"
-if [[ -n "$LOCAL_CHECKOUT" ]]; then
-  say "pubky-core-ffi @ $REVISION from $LOCAL_CHECKOUT"
-  # A fresh clone, so the local checkout is left as it is.
-  git clone --quiet --no-checkout "$LOCAL_CHECKOUT" "$CORE_FFI"
-  git -C "$CORE_FFI" -c advice.detachedHead=false checkout --quiet "$REVISION"
-else
-  say "pubky-core-ffi @ $REVISION from $CORE_FFI_URL"
-  checkout "$CORE_FFI_URL" "$REVISION" "$CORE_FFI"
-fi
-
-# $1 = kit name (pubky-core-ffi or pubky-app-specs-ffi), $2 = its Cargo.toml. Writes one text per licence into
-# $MANUAL/rust-<kit>-<SPDX id>.txt and the crate count into $SCRATCH/<kit>.crates.
+# $1 = the crate's Cargo.toml. Writes one text per licence into $MANUAL/rust-$KIT-<SPDX id>.txt and the crate count into
+# $SCRATCH/$KIT.crates.
 rust_notices() {
-  local kit="$1" manifest="$2" out="$SCRATCH/$1.about" log="$SCRATCH/$1.log"
-  say "cargo-about: $kit"
+  local manifest="$1" out="$SCRATCH/$KIT.about" log="$SCRATCH/$KIT.log"
+  say "cargo-about: $KIT"
   # Download every crate of the lock first, so cargo-about runs offline and reads only the published crates.
   cargo fetch --locked --quiet --manifest-path "$manifest"
   if ! cargo about --color never generate --frozen --fail --config "$CONFIG_DIR/about.toml" \
       --manifest-path "$manifest" --output-file "$out" "$CONFIG_DIR/about.hbs" 2> "$log"; then
     cat "$log" >&2
-    fail "cargo-about failed for $kit"
+    fail "cargo-about failed for $KIT"
   fi
   # A crate it could not classify, or a clarification whose checksum no longer matches, is only a warning there.
   if grep -E '\[(WARN|ERROR)\]' "$log" >&2; then
-    fail "cargo-about warned for $kit; clarify the crate in scripts/licences/about.toml"
+    fail "cargo-about warned for $KIT; clarify the crate in scripts/licences/about.toml"
   fi
   # Some crates ship CRLF licence files; the outputs keep LF only, as git stores them (.gitattributes).
-  awk -v dir="$MANUAL" -v kit="$kit" -v count="$SCRATCH/$kit.crates" '
+  awk -v dir="$MANUAL" -v kit="$KIT" -v count="$SCRATCH/$KIT.crates" '
     /^%%crates%% / { print $2 > count; next }
     /^%%licence%% / { if (file != "") close(file); file = dir "/rust-" kit "-" $2 ".txt"; next }
     file != "" { sub(/\r$/, ""); print > file }
   ' "$out"
 }
 
-rust_notices pubky-core-ffi "$CORE_FFI/Cargo.toml"
-rust_notices pubky-app-specs-ffi "$REPO_ROOT/rust/pubky-app-specs-ffi/Cargo.toml"
+rust_notices "$REPO_ROOT/rust/pubky-app-specs-ffi/Cargo.toml"
 
 # --- Swift packages -----------------------------------------------------------------------------------------------
 
@@ -139,13 +116,11 @@ LP_CONFIG="$SCRATCH/licenseplist/license_plist.yml"
   echo "  - name: \"Inter Tight\""
   echo "    source: \"https://github.com/rsms/inter-tight\""
   echo "    file: \"manual/inter-tight.txt\""
-  for kit in pubky-core-ffi pubky-app-specs-ffi; do
-    for file in "$MANUAL/rust-$kit-"*.txt; do
-      id="$(basename "$file" .txt)"
-      id="${id#rust-"$kit"-}"
-      echo "  - name: \"Rust crates in $kit ($id)\""
-      echo "    file: \"manual/$(basename "$file")\""
-    done
+  for file in "$MANUAL/rust-$KIT-"*.txt; do
+    id="$(basename "$file" .txt)"
+    id="${id#rust-"$KIT"-}"
+    echo "  - name: \"Rust crates in $KIT ($id)\""
+    echo "    file: \"manual/$(basename "$file")\""
   done
 } > "$LP_CONFIG"
 
@@ -191,8 +166,7 @@ EOF
 # --- THIRD_PARTY_NOTICES.md -------------------------------------------------------------------------------------
 
 plist_json() { plutil -convert json -o - "$1"; }
-core_crates="$(cat "$SCRATCH/pubky-core-ffi.crates")"
-specs_crates="$(cat "$SCRATCH/pubky-app-specs-ffi.crates")"
+specs_crates="$(cat "$SCRATCH/$KIT.crates")"
 packages="$(jq -r '.pins[] | "  - \(.location | sub("^https://github.com/[^/]+/"; "") | sub("\\.git$"; "")) \(.state.version), \(.location)"' "$RESOLVED")"
 
 {
@@ -205,13 +179,9 @@ The app ships third-party open-source code and assets, and their notices go with
 Acknowledgements shows the entries below (\`PubkyApp/Resources/Settings.bundle\`). Both are generated from the pinned
 inputs by \`scripts/generate-licence-notices.sh\`, with cargo-about $ABOUT_VERSION and LicensePlist $PLIST_VERSION.
 
-- **PubkyCoreKit**: prebuilt artifacts (static library, UniFFI bindings) of https://github.com/pubky/pubky-core-ffi at
-  \`$REVISION\` (\`Dependencies.lock\`), fetched by \`scripts/bootstrap.sh\` and not committed.
-  Its $core_crates Rust crates (that revision's \`Cargo.lock\`, iOS targets, without build and dev dependencies) are under
-  "Rust crates in pubky-core-ffi", one entry per licence.
 - **PubkyAppSpecsKit**: a dynamic framework that \`scripts/bootstrap.sh\` builds from \`rust/pubky-app-specs-ffi/\` over
-  the published \`pubky-app-specs\` crate. Its $specs_crates Rust crates (\`rust/pubky-app-specs-ffi/Cargo.lock\`) are
-  under "Rust crates in pubky-app-specs-ffi".
+  the published \`pubky-app-specs\` and \`pubky\` crates. Its $specs_crates Rust crates (\`rust/pubky-app-specs-ffi/Cargo.lock\`,
+  iOS targets, without build and dev dependencies) are under "Rust crates in pubky-app-specs-ffi", one entry per licence.
 - **Swift packages**, linked from source and pinned exactly in \`project.yml\` (\`Package.resolved\`):
 $packages
 
@@ -232,9 +202,7 @@ EOF
 } > "$NOTICES"
 
 entries="$(plist_json "$BUNDLE/$PREFIX.plist" | jq '[.PreferenceSpecifiers[] | select(.Type == "PSChildPaneSpecifier")] | length')"
-for kit in pubky-core-ffi pubky-app-specs-ffi; do
-  licences="$(cd "$MANUAL" && ls rust-"$kit"-*.txt | sed "s/^rust-$kit-//; s/\.txt$//" | paste -sd, -)"
-  texts="$(cat "$MANUAL"/rust-"$kit"-*.txt | grep -c '^Used by: ')"
-  say "$kit: $(cat "$SCRATCH/$kit.crates") crates, $texts licence texts, licences $licences"
-done
+licences="$(cd "$MANUAL" && ls rust-"$KIT"-*.txt | sed "s/^rust-$KIT-//; s/\.txt$//" | paste -sd, -)"
+texts="$(cat "$MANUAL"/rust-"$KIT"-*.txt | grep -c '^Used by: ')"
+say "$KIT: $(cat "$SCRATCH/$KIT.crates") crates, $texts licence texts, licences $licences"
 say "wrote $entries entries to ${BUNDLE#"$REPO_ROOT"/} and ${NOTICES#"$REPO_ROOT"/}"
