@@ -1,0 +1,763 @@
+use super::*;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+fn unauthorized<T>() -> std::result::Result<T, SendError> {
+    Err(SendError::App(AppError::Unauthorized))
+}
+
+#[tokio::test]
+async fn scripted_recovery() {
+    for (sequence, refused, expected, sends, forces) in [
+        (vec![true, false], false, Ok(()), 2, 0),
+        (vec![true, true, false], false, Ok(()), 3, 1),
+        (vec![true, true, true, false], false, Ok(()), 4, 1),
+        (
+            vec![true, true, true, true],
+            false,
+            Err(AppError::Unauthorized),
+            4,
+            1,
+        ),
+        (vec![true, true], true, Err(AppError::AuthRejected), 2, 0),
+    ] {
+        let metrics = Metrics::default();
+        let mutex = Mutex::new(());
+        let mut sequence = sequence.into_iter();
+        let result = recover(
+            &mutex,
+            &metrics,
+            || async { "redacted".to_string() },
+            || async {
+                if refused {
+                    Err(AppError::AuthRejected)
+                } else {
+                    Ok(())
+                }
+            },
+            || {
+                std::future::ready(if sequence.next().unwrap() {
+                    unauthorized()
+                } else {
+                    Ok(())
+                })
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(metrics.sends.load(SeqCst), sends);
+        assert_eq!(metrics.forces.load(SeqCst), forces);
+    }
+}
+
+#[tokio::test]
+async fn changed_snapshot_keeps_force_budget() {
+    let bearer = AtomicU64::new(0);
+    let sends = AtomicU64::new(0);
+    let metrics = Metrics::default();
+    let result = recover(
+        &Mutex::new(()),
+        &metrics,
+        || async { bearer.load(SeqCst).to_string() },
+        || async { Ok(()) },
+        || async {
+            let n = sends.fetch_add(1, SeqCst);
+            if n == 1 {
+                bearer.fetch_add(1, SeqCst);
+            }
+            if n < 3 {
+                unauthorized()
+            } else {
+                Ok(())
+            }
+        },
+    )
+    .await;
+    assert_eq!(result, Ok(()));
+    assert_eq!(metrics.skipped.load(SeqCst), 1);
+    assert_eq!(metrics.forces.load(SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn forces_are_serialized() {
+    let mutex = Arc::new(Mutex::new(()));
+    let active = Arc::new(AtomicU64::new(0));
+    let mut tasks = vec![];
+    for _ in 0..8 {
+        let mutex = mutex.clone();
+        let active = active.clone();
+        tasks.push(tokio::spawn(async move {
+            let metrics = Metrics::default();
+            recover(
+                &mutex,
+                &metrics,
+                || async { "redacted".to_string() },
+                || async {
+                    assert_eq!(active.fetch_add(1, SeqCst), 0);
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                    active.fetch_sub(1, SeqCst);
+                    Ok(())
+                },
+                || async { unauthorized::<()>() },
+            )
+            .await
+        }));
+    }
+    for task in tasks {
+        assert_eq!(task.await.unwrap(), Err(AppError::Unauthorized));
+    }
+}
+
+/// A connection lost mid-upload takes the 401's path inside the same budget, and ends as `Network` at the cap.
+#[tokio::test]
+async fn lost_connection_recovery_rules() {
+    for (sequence, expected, sends, forces) in [
+        (vec![1, 0], Ok(()), 2, 0),
+        (vec![1, 2, 0], Ok(()), 3, 1),
+        (vec![2, 1, 0], Ok(()), 3, 1),
+        (vec![1, 1, 1, 1], Err(AppError::Network), 4, 1),
+        (vec![1, 1, 1, 2], Err(AppError::Unauthorized), 4, 1),
+        (vec![1, 3], Err(AppError::Network), 2, 0),
+    ] {
+        let metrics = Metrics::default();
+        let mutex = Mutex::new(());
+        let mut sequence = sequence.into_iter();
+        let result = recover(
+            &mutex,
+            &metrics,
+            || async { "x".to_string() },
+            || async { Ok(()) },
+            || {
+                std::future::ready(match sequence.next().unwrap() {
+                    0 => Ok(()),
+                    1 => Err(SendError::ConnectionLost),
+                    2 => unauthorized(),
+                    _ => Err(SendError::App(AppError::Network)),
+                })
+            },
+        )
+        .await;
+        assert_eq!(result, expected);
+        assert_eq!(metrics.sends.load(SeqCst), sends);
+        assert_eq!(metrics.forces.load(SeqCst), forces);
+    }
+}
+
+fn server_error(code: u16) -> pubky::Error {
+    pubky::Error::Request(pubky::errors::RequestError::Server {
+        status: pubky::StatusCode::from_u16(code).unwrap(),
+        message: "SECRET".into(),
+    })
+}
+
+fn validation_error() -> pubky::Error {
+    pubky::Error::Request(pubky::errors::RequestError::Validation {
+        message: "SECRET".into(),
+    })
+}
+
+#[test]
+fn error_mapping_is_operation_specific_and_redacted() {
+    use pubky::errors::AuthError;
+    for code in [401, 404] {
+        assert_eq!(restore_error(server_error(code)), AppError::AuthRejected);
+    }
+    assert_eq!(
+        restore_error(server_error(503)),
+        AppError::Server { status: 503 }
+    );
+    assert_eq!(restore_error(server_error(403)), AppError::Forbidden);
+    assert_eq!(restore_error(validation_error()), AppError::AuthRejected);
+    assert_eq!(
+        restore_error(pubky::Error::Authentication(AuthError::Validation(
+            "SECRET".into()
+        ))),
+        AppError::AuthRejected
+    );
+
+    assert_eq!(storage_error(server_error(401)), AppError::Unauthorized);
+    assert_eq!(storage_error(server_error(403)), AppError::Forbidden);
+    assert_eq!(storage_error(server_error(404)), AppError::NotFound);
+    assert_eq!(storage_error(server_error(429)), AppError::RateLimited);
+    assert_eq!(
+        storage_error(server_error(503)),
+        AppError::Server { status: 503 }
+    );
+    assert!(matches!(
+        storage_error(validation_error()),
+        AppError::Validation { .. }
+    ));
+
+    for error in [
+        restore_error(server_error(503)),
+        storage_error(server_error(401)),
+        storage_error(validation_error()),
+    ] {
+        assert!(!format!("{error:?}").contains("SECRET"));
+        assert!(!error.to_string().contains("SECRET"));
+    }
+}
+
+#[test]
+fn refresh_mapping() {
+    for status in [None, Some(401), Some(404), Some(503)] {
+        let error = || {
+            pubky::Error::CredentialRefresh(pubky::CredentialRefreshError::Request {
+                status: status.map(|s| pubky::StatusCode::from_u16(s).unwrap()),
+            })
+        };
+        let expected = match status {
+            None => AppError::Network,
+            Some(503) => AppError::Server { status: 503 },
+            _ => AppError::AuthRejected,
+        };
+        assert_eq!(storage_error(error()), expected);
+        assert_eq!(restore_error(error()), expected);
+    }
+}
+
+#[test]
+fn only_our_own_paths_are_accepted() {
+    let owner = pubky::Keypair::random().public_key();
+    let other = pubky::Keypair::random().public_key();
+    assert_eq!(
+        owned_path(&owner, "/pub/pubky.app/posts/1").unwrap(),
+        "/pub/pubky.app/posts/1"
+    );
+    assert_eq!(
+        owned_path(
+            &owner,
+            &format!("pubky://{}/pub/pubky.app/posts/1", owner.z32())
+        )
+        .unwrap(),
+        "/pub/pubky.app/posts/1"
+    );
+    assert_eq!(
+        owned_path(
+            &owner,
+            &format!("pubky://{}/pub/pubky.app/posts/1", other.z32())
+        ),
+        Err(AppError::Validation {
+            message: "The address belongs to a different pubky".into()
+        })
+    );
+    for bad in [
+        "pub/pubky.app/posts/1",
+        "https://example.com/x",
+        "/pub/../secret",
+    ] {
+        assert!(
+            matches!(owned_path(&owner, bad), Err(AppError::Validation { .. })),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn secrets_are_redacted_in_debug() {
+    let kind = FlowKind::Signup {
+        homeserver: "server".into(),
+        invite: Some("SECRET-INVITE".into()),
+    };
+    let text = format!("{kind:?}");
+    assert!(text.contains("server"));
+    assert!(!text.contains("SECRET-INVITE"));
+    assert!(!format!("{:?}", FlowKind::Signin).contains("SECRET"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_and_session_debug_print_no_material() {
+    let flow = start_with_client(
+        "/pub/:rw".into(),
+        FlowKind::Signin,
+        "pubky.app".into(),
+        "http://127.0.0.1:1/inbox".into(),
+        XCallback {
+            source: None,
+            success: None,
+            error: None,
+            cancel: None,
+        },
+        PubkyHttpClient::new().unwrap(),
+    )
+    .await
+    .unwrap();
+    let text = format!("{flow:?}");
+    assert!(!text.contains("pubkyauth"));
+    assert!(text.contains("redacted"));
+    flow.cancel().await.unwrap();
+}
+
+async fn headers(socket: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut buffer = Vec::new();
+    loop {
+        let mut byte = [0];
+        socket.read_exact(&mut byte).await.unwrap();
+        buffer.push(byte[0]);
+        if buffer.ends_with(b"\r\n\r\n") {
+            return buffer;
+        }
+    }
+}
+
+async fn read_chunked(socket: &mut tokio::net::TcpStream) -> u64 {
+    let mut total = 0;
+    loop {
+        let mut line = vec![];
+        loop {
+            let byte = socket.read_u8().await.unwrap();
+            line.push(byte);
+            if line.ends_with(b"\r\n") {
+                break;
+            }
+        }
+        let size = usize::from_str_radix(std::str::from_utf8(&line[..line.len() - 2]).unwrap(), 16)
+            .unwrap();
+        if size == 0 {
+            let _ = socket.read_u16().await;
+            break;
+        }
+        let mut buffer = [0; 8192];
+        let mut left = size;
+        while left > 0 {
+            let length = left.min(buffer.len());
+            socket.read_exact(&mut buffer[..length]).await.unwrap();
+            left -= length;
+        }
+        socket.read_u16().await.unwrap();
+        total += size as u64;
+    }
+    total
+}
+
+async fn local_file(size: u64, name: &str) -> String {
+    let path = std::env::temp_dir().join(format!("grant-auth-{name}-{}", std::process::id()));
+    let file = tokio::fs::File::create(&path).await.unwrap();
+    file.set_len(size).await.unwrap();
+    path.to_str().unwrap().into()
+}
+
+fn limits(all: Duration) -> UploadLimits {
+    UploadLimits {
+        before_body: all,
+        idle_body: all,
+        response: all,
+    }
+}
+
+/// The real upload path, with a plain client standing in for the SDK's `put`: same body, watchdog and classification.
+async fn upload_to(
+    url: &str,
+    file: &str,
+    limits: UploadLimits,
+) -> std::result::Result<(), SendError> {
+    let url = reqwest::Url::parse(url).unwrap();
+    send_file(file, limits, |body| async move {
+        let response = reqwest::Client::new()
+            .put(url.clone())
+            .bearer_auth("not-a-real-bearer")
+            .body(body)
+            .send()
+            .await
+            .map_err(|error| {
+                if connection_lost(&error) {
+                    SendError::ConnectionLost
+                } else {
+                    SendError::App(AppError::Network)
+                }
+            })?;
+        if !response.status().is_success() {
+            return Err(status_error(response.status().as_u16(), false).into());
+        }
+        check_final_url(&url, &response)
+    })
+    .await
+}
+
+fn app_result(result: std::result::Result<(), SendError>) -> Result<()> {
+    result.map_err(|error| match error {
+        SendError::App(error) => error,
+        SendError::ConnectionLost => AppError::Network,
+    })
+}
+
+fn rss(field: &str) -> u64 {
+    std::fs::read_to_string("/proc/self/status")
+        .unwrap()
+        .lines()
+        .find(|line| line.starts_with(field))
+        .unwrap()
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+/// Run alone in a fresh process for a meaningful peak: `--lib auth::tests::memory_sink_100mib -- --exact`.
+#[tokio::test(flavor = "multi_thread")]
+async fn memory_sink_100mib() {
+    let file = local_file(100 * 1024 * 1024, "memory").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/upload", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        headers(&mut socket).await;
+        let bytes = read_chunked(&mut socket).await;
+        socket
+            .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        bytes
+    });
+    let baseline = rss("VmRSS:");
+    upload_to(&url, &file, limits(Duration::from_secs(3)))
+        .await
+        .unwrap();
+    assert_eq!(server.await.unwrap(), 100 * 1024 * 1024);
+    println!(
+        "MEMORY baseline_kib={baseline} peak_kib={} growth_kib={}",
+        rss("VmHWM:"),
+        rss("VmHWM:").saturating_sub(baseline)
+    );
+    tokio::fs::remove_file(file).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn stalls_and_cancellation() {
+    for mode in [0, 1, 2] {
+        let file = local_file(if mode == 1 { 1024 } else { 100 * 1024 * 1024 }, "stall").await;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/upload", listener.local_addr().unwrap());
+        let ready = Arc::new(tokio::sync::Notify::new());
+        let notify = ready.clone();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            headers(&mut socket).await;
+            if mode == 1 {
+                read_chunked(&mut socket).await;
+            } else {
+                let mut buffer = [0; 8192];
+                socket.read_exact(&mut buffer).await.unwrap();
+            }
+            notify.notify_one();
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            let mut bytes = 0;
+            let mut buffer = [0; 8192];
+            loop {
+                match tokio::time::timeout(Duration::from_secs(1), socket.read(&mut buffer)).await {
+                    Ok(Ok(0)) | Ok(Err(_)) => break,
+                    Ok(Ok(n)) => bytes += n,
+                    _ => panic!("the upload's connection stayed open"),
+                }
+            }
+            bytes
+        });
+        let token = CancelToken::new();
+        let worker = {
+            let token = token.clone();
+            let file = file.clone();
+            tokio::spawn(async move {
+                work(token, async move {
+                    app_result(upload_to(&url, &file, limits(Duration::from_millis(300))).await)
+                })
+                .await
+            })
+        };
+        ready.notified().await;
+        let start = std::time::Instant::now();
+        if mode == 2 {
+            token.cancel();
+        }
+        assert_eq!(
+            worker.await.unwrap(),
+            Err(if mode == 2 {
+                AppError::Cancelled
+            } else {
+                AppError::Network
+            })
+        );
+        let elapsed = start.elapsed();
+        assert!(elapsed < Duration::from_secs(1));
+        println!(
+            "TRANSPORT mode={mode} elapsed_ms={} queued_body_bytes={}",
+            elapsed.as_millis(),
+            server.await.unwrap()
+        );
+        tokio::fs::remove_file(file).await.unwrap();
+    }
+}
+
+/// A slow lookup and connect are not a stall: the body's idle timer starts when the body is first polled.
+#[tokio::test(flavor = "multi_thread")]
+async fn time_before_the_first_body_poll_has_its_own_limit() {
+    let file = local_file(1024, "before-body").await;
+    let slow_start = UploadLimits {
+        before_body: Duration::from_secs(5),
+        idle_body: Duration::from_millis(100),
+        response: Duration::from_secs(5),
+    };
+    let sent = send_file(&file, slow_start, |body| async move {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        drop(body);
+        Ok(())
+    })
+    .await;
+    assert_eq!(sent, Ok(()));
+
+    let never_polled = UploadLimits {
+        before_body: Duration::from_millis(100),
+        idle_body: Duration::from_secs(5),
+        response: Duration::from_secs(5),
+    };
+    let start = std::time::Instant::now();
+    let sent = send_file(&file, never_polled, |body| async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        drop(body);
+        Ok(())
+    })
+    .await;
+    assert_eq!(sent, Err(SendError::App(AppError::Network)));
+    assert!(start.elapsed() < Duration::from_secs(2));
+    tokio::fs::remove_file(file).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn redirects_are_errors() {
+    for code in [303, 307] {
+        let file = local_file(8, "redirect").await;
+        let target = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let destination = format!("http://{}/target", target.local_addr().unwrap());
+        let mut target = tokio::spawn(async move {
+            let (mut socket, _) = target.accept().await.unwrap();
+            let received = headers(&mut socket).await;
+            assert!(!String::from_utf8_lossy(&received)
+                .to_lowercase()
+                .contains("authorization:"));
+            socket
+                .write_all(
+                    b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+        });
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/upload", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            headers(&mut socket).await;
+            socket.write_all(format!("HTTP/1.1 {code} Redirect\r\nLocation: {destination}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes()).await.unwrap();
+        });
+        assert!(upload_to(&url, &file, limits(Duration::from_secs(2)))
+            .await
+            .is_err());
+        server.await.unwrap();
+        match tokio::time::timeout(Duration::from_millis(100), &mut target).await {
+            Ok(result) => result.unwrap(),
+            Err(_) => {
+                target.abort();
+                let _ = target.await;
+            }
+        }
+        tokio::fs::remove_file(file).await.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn partial_401_reopens_file() {
+    let size = 8 * 1024 * 1024;
+    let file = local_file(size, "partial").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/upload", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        headers(&mut socket).await;
+        let mut consumed = 0;
+        let mut buffer = [0; 8192];
+        while consumed < 1024 * 1024 {
+            consumed += socket.read(&mut buffer).await.unwrap();
+        }
+        socket
+            .write_all(
+                b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .unwrap();
+        let drain = tokio::spawn(async move {
+            let mut buffer = [0; 8192];
+            while let Ok(n) = socket.read(&mut buffer).await {
+                if n == 0 {
+                    break;
+                }
+            }
+        });
+        let (mut socket, _) = listener.accept().await.unwrap();
+        headers(&mut socket).await;
+        let received = read_chunked(&mut socket).await;
+        socket
+            .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        drain.abort();
+        let _ = drain.await;
+        received
+    });
+    let metrics = Metrics::default();
+    recover(
+        &Mutex::new(()),
+        &metrics,
+        || async { "redacted".to_string() },
+        || async { Ok(()) },
+        || upload_to(&url, &file, limits(Duration::from_secs(3))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(server.await.unwrap(), size);
+    assert_eq!(metrics.sends.load(SeqCst), 2);
+    tokio::fs::remove_file(file).await.unwrap();
+}
+
+/// What the real homeserver does: it answers 401 before reading the body and closes with unread data, so the client can
+/// see the reset instead of the 401. Whichever it sees, the retry goes out and carries the whole file.
+#[tokio::test(flavor = "multi_thread")]
+async fn early_401_closed_without_draining_is_retried() {
+    let size = 8 * 1024 * 1024;
+    let file = local_file(size, "no-drain").await;
+    let mut lost = 0;
+    let mut answered = 0;
+    for _ in 0..25 {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/upload", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            headers(&mut socket).await;
+            let mut consumed = 0;
+            let mut buffer = [0; 8192];
+            while consumed < 1024 * 1024 {
+                consumed += socket.read(&mut buffer).await.unwrap();
+            }
+            socket
+                .write_all(
+                    b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            drop(socket);
+            let (mut socket, _) = listener.accept().await.unwrap();
+            headers(&mut socket).await;
+            let received = read_chunked(&mut socket).await;
+            socket
+                .write_all(
+                    b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            received
+        });
+        let metrics = Metrics::default();
+        let saw_lost = AtomicU64::new(0);
+        recover(
+            &Mutex::new(()),
+            &metrics,
+            || async { "redacted".to_string() },
+            || async { Ok(()) },
+            || async {
+                let result = upload_to(&url, &file, limits(Duration::from_secs(5))).await;
+                if result == Err(SendError::ConnectionLost) {
+                    saw_lost.fetch_add(1, SeqCst);
+                }
+                result
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(server.await.unwrap(), size);
+        assert_eq!(metrics.sends.load(SeqCst), 2);
+        if saw_lost.load(SeqCst) == 1 {
+            lost += 1;
+        } else {
+            answered += 1;
+        }
+    }
+    println!("NO_DRAIN runs=25 reset_seen={lost} answer_seen={answered}");
+    assert!(
+        lost > 0,
+        "the fixture never made the client see a lost connection"
+    );
+    tokio::fs::remove_file(file).await.unwrap();
+}
+
+/// A failed connect is not a lost 401: one send and no refresh, so a phone without a network stops at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn connect_error_stops_at_once() {
+    let file = local_file(1024, "connect").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/upload", listener.local_addr().unwrap());
+    drop(listener);
+    let metrics = Metrics::default();
+    let result = recover(
+        &Mutex::new(()),
+        &metrics,
+        || async { "redacted".to_string() },
+        || async { panic!("a connect error must not refresh") },
+        || upload_to(&url, &file, limits(Duration::from_secs(5))),
+    )
+    .await;
+    assert_eq!(result, Err(AppError::Network));
+    assert_eq!(metrics.sends.load(SeqCst), 1);
+    assert_eq!(metrics.forces.load(SeqCst), 0);
+    tokio::fs::remove_file(file).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn flow_listener_connection_closes_on_cancel() {
+    for approving in [false, true] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/inbox", listener.local_addr().unwrap());
+        let ready = Arc::new(tokio::sync::Notify::new());
+        let notify = ready.clone();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            headers(&mut socket).await;
+            notify.notify_one();
+            let mut byte = [0];
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), socket.read(&mut byte))
+                    .await
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+        });
+        let flow = start_with_client(
+            "/pub/:rw".into(),
+            FlowKind::Signin,
+            "pubky.app".into(),
+            url,
+            XCallback {
+                source: None,
+                success: None,
+                error: None,
+                cancel: None,
+            },
+            PubkyHttpClient::new().unwrap(),
+        )
+        .await
+        .unwrap();
+        ready.notified().await;
+        let waiter = if approving {
+            let flow = flow.clone();
+            Some(tokio::spawn(async move {
+                flow.approve(CancelToken::new()).await
+            }))
+        } else {
+            None
+        };
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        flow.cancel().await.unwrap();
+        if let Some(waiter) = waiter {
+            assert!(matches!(waiter.await.unwrap(), Err(AppError::Cancelled)));
+        }
+        server.await.unwrap();
+    }
+}
