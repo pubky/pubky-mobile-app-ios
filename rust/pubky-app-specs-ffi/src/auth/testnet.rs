@@ -2,6 +2,10 @@
 //! and `--test-threads=1`: each test owns the only `pubky_test_*` database.
 
 use super::*;
+use crate::public_read::{
+    public_get_with_client, public_list_with_client, resolve_homeserver_with_client,
+    resolve_https_records_with_client,
+};
 use pubky::{ClientId, Keypair};
 use pubky_testnet::EphemeralTestnet;
 use std::{
@@ -764,4 +768,148 @@ async fn streamed_upload_recovery_and_100mib() {
         tokio::fs::remove_file(file).await.unwrap();
         println!("UPLOAD bytes={size} hash_match=true");
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[pubky_testnet::test]
+async fn public_read_get() {
+    let net = testnet().await;
+    let held = signed_in(&net).await;
+    let owner = held.pubky();
+    let text = format!("pubky://{owner}/pub/read/text");
+    held.clone()
+        .put_text(text.clone(), "héllo".into(), CancelToken::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        public_get_with_client(text, net.client().unwrap()).await,
+        Ok("héllo".to_string())
+    );
+
+    held.session
+        .storage()
+        .put("/pub/read/binary", vec![0xff, 0xfe, 0x00])
+        .await
+        .unwrap();
+    assert_eq!(
+        public_get_with_client(
+            format!("pubky://{owner}/pub/read/binary"),
+            net.client().unwrap()
+        )
+        .await,
+        Ok("base64://4A".to_string())
+    );
+
+    assert_eq!(
+        public_get_with_client(
+            format!("pubky://{owner}/pub/read/missing"),
+            net.client().unwrap()
+        )
+        .await,
+        Err(AppError::NotFound)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[pubky_testnet::test]
+async fn public_read_list() {
+    let net = testnet().await;
+    let held = signed_in(&net).await;
+    let owner = held.pubky();
+    for name in ["b", "nested/c", "a"] {
+        held.session
+            .storage()
+            .put(format!("/pub/read/dir/{name}"), "x")
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        public_list_with_client(
+            format!("pubky://{owner}/pub/read/dir/"),
+            net.client().unwrap()
+        )
+        .await,
+        Ok(vec![
+            format!("pubky://{owner}/pub/read/dir/a"),
+            format!("pubky://{owner}/pub/read/dir/b"),
+            format!("pubky://{owner}/pub/read/dir/nested/c"),
+        ])
+    );
+
+    assert_eq!(
+        public_list_with_client(
+            format!("pubky://{owner}/pub/read/missing/"),
+            net.client().unwrap()
+        )
+        .await,
+        Err(AppError::NotFound)
+    );
+
+    // No limit goes out, so a listing stops at the homeserver's default page.
+    for n in 0..101 {
+        held.session
+            .storage()
+            .put(format!("/pub/read/many/{n:03}"), "x")
+            .await
+            .unwrap();
+    }
+    let listed = public_list_with_client(
+        format!("pubky://{owner}/pub/read/many/"),
+        net.client().unwrap(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(listed.len(), 100);
+    assert_eq!(listed[0], format!("pubky://{owner}/pub/read/many/000"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[pubky_testnet::test]
+async fn public_read_homeserver() {
+    let net = testnet().await;
+    let held = signed_in(&net).await;
+    let homeserver = net.homeserver_app().public_key().z32();
+    assert_eq!(
+        resolve_homeserver_with_client(held.pubky(), net.client().unwrap()).await,
+        Ok(Some(homeserver.clone()))
+    );
+    assert_eq!(
+        resolve_homeserver_with_client(format!("pubky{}", held.pubky()), net.client().unwrap())
+            .await,
+        Ok(Some(homeserver))
+    );
+    assert_eq!(
+        resolve_homeserver_with_client(Keypair::random().public_key().z32(), net.client().unwrap())
+            .await,
+        Ok(None)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[pubky_testnet::test]
+async fn public_read_https_records() {
+    let net = testnet().await;
+    let homeserver = net.homeserver_app().public_key().z32();
+    let records = resolve_https_records_with_client(homeserver.clone(), net.client().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(
+        records
+            .iter()
+            .map(|record| (record.priority, record.target.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(1, ""), (10, "localhost")]
+    );
+    assert!(records.iter().all(|record| record.name == homeserver));
+    assert!(records[0].port.is_some());
+
+    // A key nobody published: the lookup failed, which is not the same as an endpoint-less homeserver.
+    assert_eq!(
+        resolve_https_records_with_client(
+            Keypair::random().public_key().z32(),
+            net.client().unwrap()
+        )
+        .await,
+        Err(AppError::Network)
+    );
 }
