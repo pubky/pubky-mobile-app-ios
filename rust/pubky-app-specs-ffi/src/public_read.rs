@@ -6,7 +6,7 @@
 //!
 //! As in `auth.rs`, every error is built from fixed text. `AppError::NotFound` means a real HTTP 404 and nothing else,
 //! because Swift overwrites and empties things on it: a user with no homeserver is `None`, a packet without HTTPS records
-//! is an empty list, and every failed PKARR lookup is `Network`.
+//! is an empty list, and every other failed PKARR lookup is `Network`.
 
 use crate::auth::{http_client, invalid, storage_error, work, AppError, CancelToken, Result};
 use base64::Engine as _;
