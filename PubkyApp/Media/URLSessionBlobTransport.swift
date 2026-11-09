@@ -268,7 +268,7 @@ final class URLSessionBlobTransport: BlobTransport {
         }
     }
 
-    /// pubky 0.10 `ListBuilder.send`'s parse: lossy UTF-8, one entry per line, trimmed, empty lines skipped.
+    /// The SDK's `ListBuilder.send` parse: lossy UTF-8, one entry per line, trimmed, empty lines skipped.
     static func lines(of body: Data) -> [String] {
         String(decoding: body, as: UTF8.self)
             .split(whereSeparator: \.isNewline)

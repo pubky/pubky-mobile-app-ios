@@ -4,8 +4,8 @@ Native SwiftUI iPhone app for [Pubky](https://pubky.app), built to reach feature
 ([`pubky/franky`](https://github.com/pubky/franky)) while reusing its data model and design system. It signs in
 with [Pubky Ring](https://pubkyring.app/), reads the social graph from Nexus, and writes to the user's homeserver:
 objects built by [`pubky-app-specs`](https://github.com/pubky/pubky-app-specs) (and the web's own `settings.json`)
-through the pinned, unmodified [`pubky-core-ffi`](https://github.com/pubky/pubky-core-ffi), and file bytes (photos,
-videos, audio and other files) through the app's own URLSession upload (the FFI sends text only).
+and file bytes (photos, videos, audio and other files), through the app's own Rust crate over the
+[`pubky`](https://github.com/pubky/pubky-homeserver) SDK.
 
 ## What works today
 
@@ -33,7 +33,7 @@ videos, audio and other files) through the app's own URLSession upload (the FFI 
 - Posts, collections and profile pictures the Pubky moderation account tagged `nudity` are blurred while Settings ▸
   Privacy's blur setting is on; a tap shows them for the session.
 
-**Writing (homeserver: JSON through `pubky-core-ffi`, file bytes through the app's own URLSession upload)**
+**Writing (homeserver: JSON and file bytes through the held session in the app's own Rust crate)**
 
 - Compose posts and replies: the Home "+" button, the reply pill on any post and the reply bar on a post's detail
   open one composer sheet. Text up to 2000 characters (typing past it is allowed, Post is not), `@` mention
@@ -119,7 +119,7 @@ menu on them stay separate controls.
 
 ```sh
 git clone https://github.com/pubky/pubky-mobile-app-ios.git && cd pubky-mobile-app-ios
-scripts/bootstrap.sh                 # fetch + verify the pinned SDK artifacts (~125 MB), then build the specs kit
+scripts/bootstrap.sh                 # build the app's Rust library, PubkyAppSpecsKit (needs Rust)
 cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set DEVELOPMENT_TEAM (device builds only)
 open PubkyApp.xcodeproj
 ```
@@ -129,16 +129,10 @@ builds unless `Config/Local.xcconfig` sets `SENTRY_DSN`. Unit test runs and the 
 report. On the Mac that archives for TestFlight, set up the dSYM upload once so crash reports are readable:
 `brew install getsentry/tools/sentry-cli && sentry-cli login` (see `scripts/upload-dsyms-to-sentry.sh`).
 
-`scripts/bootstrap.sh` downloads `bindings/ios` from `pubky/pubky-core-ffi` at the revision in `Dependencies.lock`,
-places it under the git-ignored `Packages/PubkyCoreKit/Vendor/`, and refuses to continue if any SHA-256 differs.
-Until it has run, the `PubkyCoreKit` package cannot resolve and the project does not build. With a local checkout of
-the FFI repo you can skip the network: `scripts/bootstrap.sh --from-local ../pubky-core-ffi`.
-
-The second package, `PubkyAppSpecsKit` (write-object builders and URI helpers from the `pubky-app-specs` crate, and the grant
-sessions and owned homeserver requests over the `pubky` SDK), is built by the same `bootstrap.sh` run from `rust/pubky-app-specs-ffi/` and vendored into the ignored
-`Packages/PubkyAppSpecsKit/Vendor/`. That step needs Rust and takes a couple of minutes the first time.
-`SKIP_SPECS_KIT=1 scripts/bootstrap.sh` skips it. The framework is deliberately **dynamic** and built with the same
-UniFFI version as pubky-core-ffi (0.25.3); see `docs/architecture.md` for why. To add a builder, add a
+`PubkyAppSpecsKit` (write-object builders and URI helpers from the `pubky-app-specs` crate, and the grant sessions, owned
+homeserver requests and public reads over the `pubky` SDK) is built by `bootstrap.sh` from `rust/pubky-app-specs-ffi/` and
+vendored into the ignored `Packages/PubkyAppSpecsKit/Vendor/`. Until it has run, the package cannot resolve and the project
+does not build. It needs Rust and takes a couple of minutes the first time. To add a builder, add a
 `#[uniffi::export]` function to `rust/pubky-app-specs-ffi/src/lib.rs` and run `rust/pubky-app-specs-ffi/build_ios.sh`.
 To track a new `pubky-app-specs` release, bump the version in its `Cargo.toml` and rerun. A new `pubky` release goes through the
 checklist in `docs/architecture.md`, "Maintenance". Its integration tests need a local Postgres with a CREATEDB role
@@ -149,10 +143,6 @@ checklist in `docs/architecture.md`, "Maintenance". Its integration tests need a
 ```sh
 # App + unit tests + UI tests on a simulator (offline: fake SDK, Keychain and Nexus)
 xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
-
-# UniFFI contract smoke test inside the SDK package
-xcodebuild -project PubkyApp.xcodeproj -scheme PubkyCoreKitContract \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 
 # Live contract checks: read-only calls to the real Nexus and homeserver for a public account, and
@@ -209,17 +199,16 @@ use either; they stay offline.
 ```
 project.yml                 XcodeGen spec; regenerate PubkyApp.xcodeproj with `xcodegen generate`
 Config/                     Shared.xcconfig (committed) includes Local.xcconfig (ignored, team id)
-scripts/bootstrap.sh        SDK fetch + verification (Dependencies.lock = revision + SHA-256 per artifact), then specs build
+scripts/bootstrap.sh        Builds PubkyAppSpecsKit (a cargo check, then rust/pubky-app-specs-ffi/build_ios.sh)
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
 scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
 scripts/upload-dsyms-to-sentry.sh  Release build phase: uploads dSYMs to Sentry (skips with a warning without a token)
-rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs and pubky (grant sessions); build_ios.sh produces PubkyAppSpecsKit's framework
-Packages/PubkyCoreKit/      Swift 5-mode package wrapping the vendored pubky-core-ffi xcframework and bindings
+rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs and pubky (grant sessions, public reads); build_ios.sh produces PubkyAppSpecsKit's framework
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)
   App/                      @main, AppDependencies (live wiring; fixtures in Debug)
   Configuration/            AppConfiguration (Nexus, CDN, web app and Homegate URLs, the sign-up homeserver), FeatureFlags
-  SDK/                      PubkySDKClient over pubky-core-ffi (public reads); GrantAuthClient and its live client over the crate
+  SDK/                      PubkySDKClient (public reads) and GrantAuthClient, with their live clients over the crate
   Auth/                     PubkyAuthService, x-callback URL builder, callback validation, deadline clock, SignupInvite
   Session/                  SessionStore, KeychainSessionStore, InMemorySessionStore, PendingFlowStore, SessionHolder
   Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds
@@ -258,25 +247,13 @@ Design comes from the "Pubky SHADCN" Figma library: colours are the `base/*` var
 type is Inter Tight at the design's sizes, icons are Lucide (same as the web), spacing is the 4pt scale
 (`Spacing`). New icons go through `scripts/import-lucide-icons.mjs` so they stay template images.
 
-See [`docs/architecture.md`](docs/architecture.md) for how sign-in works, how two Rust
-libraries coexist in one process, and the limitations inherited from the pinned SDK.
+See [`docs/architecture.md`](docs/architecture.md) for how sign-in works, how the app's Rust library is called and
+bumped ("Maintenance"), and the limitations inherited from the pinned SDK.
 [`docs/acceptance.md`](docs/acceptance.md) is the physical-iPhone acceptance record.
-
-## Bumping the SDK pin
-
-1. Edit the `revision` line in `Dependencies.lock` to the new `pubky-core-ffi` commit.
-2. `rm -rf Packages/PubkyCoreKit/Vendor && scripts/bootstrap.sh --write-lock` (or `--from-local <checkout> --write-lock`).
-3. Run the `PubkyCoreKitContract` scheme tests (UniFFI contract gate) on a simulator and `build-for-testing` for a
-   device.
-4. Re-verify the `get_homeserver` / `resolve_https` strings in `HomeserverStorageResolver`, the
-   `"Server responded with an error: "` marker in `FFIHTTPStatus` and the response shape
-   `[error.to_string(), payload]` in `src/utils.rs`; run `PubkyCoreKitContractTests`.
-5. If the UniFFI version changed, match it in `rust/pubky-app-specs-ffi/Cargo.toml` and rebuild the specs kit.
-6. Run `scripts/generate-licence-notices.sh` for the new crate graph's notices, then commit them with `Dependencies.lock`.
 
 ## License
 
-Application code: see the repository license. Third-party code and assets (the Rust crates of both kits, the Swift
+Application code: see the repository license. Third-party code and assets (the Rust crates of PubkyAppSpecsKit, the Swift
 packages, Lucide, Inter Tight): see `THIRD_PARTY_NOTICES.md`, shown in the app under iOS Settings > Pubky >
 Acknowledgements. After changing a pin, regenerate both with `scripts/generate-licence-notices.sh`
 (needs `cargo install --locked cargo-about --features cli` and `brew install licenseplist`).

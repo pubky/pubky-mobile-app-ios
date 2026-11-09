@@ -6,10 +6,10 @@ enum SocialWriteError: Error, Equatable, Sendable {
     case notSignedIn
     /// `pubky-app-specs` rejected the object (bad pubky, label, …).
     case invalid(String)
-    /// The homeserver or transport failed; the SDK's message.
+    /// The homeserver or transport failed; fixed text, with the status after `FFIHTTPStatus.marker` when there is one.
     case homeserver(String)
 
-    /// The HTTP status the homeserver answered, when the SDK's message carries one (`FFIHTTPStatus`).
+    /// The HTTP status the homeserver answered, when the message carries one (`FFIHTTPStatus`).
     var httpStatus: Int? {
         guard case .homeserver(let message) = self else { return nil }
         return FFIHTTPStatus.parse(message)

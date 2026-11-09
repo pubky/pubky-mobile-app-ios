@@ -7,7 +7,7 @@ SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
                      ├──▶ PubkyAuthService ──▶ SessionStore (KeychainSessionStore), PendingFlowStore
                      │          ├──────────▶ GrantAuthClient (LiveGrantAuthClient) ──▶ PubkyAppSpecsKit (rust/pubky-app-specs-ffi)
                      │          ├──────────▶ SessionHolder (the one live session)
-                     │          └──────────▶ PubkySDKClient (LivePubkySDKClient) ──▶ PubkyCoreKit (public reads, until PR 2)
+                     │          └──────────▶ PubkySDKClient (LivePubkySDKClient) ──▶ PubkyAppSpecsKit (public reads)
                      └──▶ ProfileService ──▶ HTTPClient (URLSession) ──▶ Nexus
 
 Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + SessionHolder (PUT/DELETE, blob PUTs) ──▶ homeserver
@@ -25,8 +25,8 @@ Sign-up: HomegateService ──▶ HTTPClient (URLSession) ──▶ homegate.pu
 - **PubkyAuthService** owns attempts, the pending flow, restore, the cookie migration, persist-before-publish and sign-out.
 - **GrantAuthClient** is the only place that touches the crate's auth objects; **SessionHolder** owns the one live session,
   and every authenticated call runs through it (see "Grant sessions").
-- **PubkySDKClient** is the only place that touches the pubky-core-ffi bindings, for public reads. It returns the SDK's raw
-  `[flag, payload]` arrays; **SDKResponseDecoder** turns them into values or `SDKFailure`.
+- **PubkySDKClient** is the boundary for the public reads, which need no session: typed values, or a `PublicReadError`
+  whose four fixed cases are all that its callers tell apart (see "Execution").
 - **SessionStore** persists `{ schema: 1, strategy: "grant", pubky, sessionSecret }` in the Keychain
   (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`); a `"cookie"` record is from an older build and is only ever migrated.
 - **ProfileService** reads `GET {nexus}/v0/user/{pubky}/details` and builds `{cdn}/avatar/{pubky}?v={indexed_at}`
@@ -61,36 +61,55 @@ under `PubkyApp/Debug/` (compiled only in Debug).
 - The relay inbox message is deleted once it is delivered, so saved flow state holds keys, not the approval.
 - The storage `put` takes no headers; the homeserver works out a file's type from its bytes and path. A streamed body is
   sent chunked.
+- `get` and `list` pick their route per homeserver: `/storage/<owner>/<path>` when its `/info` advertises
+  `path-addressed-storage`, otherwise the legacy `/<path>`. The `GET /info` is capped at 5 s and cached for 60 s, failures
+  included, per homeserver.
 
-pubky-core-ffi `74fea507` (`pubky` 0.10.0), public reads only until PR 2:
-
-- Responses are `[error.to_string(), payload]`; `"true"` at index 0 means **error**.
-- The generated Swift wraps every call in `try!`; a Rust panic is a `fatalError`. Nothing catches it.
-- `uniffiEnsureInitialized()` runs on the first call and `fatalError`s on a contract mismatch; the
-  `PubkyCoreKit` test target calls `parseDeepLink` to trigger it deliberately.
+The generated bindings run `uniffiEnsureInitialized()` on the first call and `fatalError` on a contract mismatch, so every
+call into the crate is its own contract check. The crate is built with `panic = "abort"`: a Rust panic is a crash.
 
 ## Execution
 
-The crate's calls (`GrantAuthClient`, `AuthenticatedSession`) run on one crate-owned multi-thread Tokio runtime. They are
-`async`, so they use no thread of Swift's while they wait, and each takes a cancel token that `withTaskCancellationHandler`
-fires: UniFFI 0.25.3 never cancels a Rust future by itself.
+The crate's calls (`GrantAuthClient`, `AuthenticatedSession`, `PubkySDKClient`) run on one crate-owned multi-thread Tokio
+runtime, over one HTTP client. They are `async`, so they use no thread of Swift's while they wait. The authenticated calls
+take a cancel token that `withTaskCancellationHandler` fires: UniFFI 0.25.3 never cancels a Rust future by itself.
 
-Every pubky-core-ffi call runs on the **homeserver lane**, a `SerialLane` thread, never on the main actor or the
-cooperative pool: `listPublic`, `getPublic`, and the PKARR resolution calls `getHomeserver` and `resolveHttps`. The
-`pubky-app-specs` builders do no IO and run inline wherever they are called; the costliest is `createBlob`, which hashes
+The public reads (`listPublic`, `getPublic`, and the PKARR lookups `getHomeserver` and `resolveHttps`) take no token and run
+concurrently. The `pubky-app-specs` builders do no IO and run inline wherever they are called; the costliest is `createBlob`, which hashes
 the whole file (up to 100 MiB for a video or a document; it copies the bytes into Rust, about twice the file at a time,
 and runs in the publish task, never on the main actor).
 
 The support routes, Homegate and moderation make no FFI call: reports, feedback and Homegate's three routes are
 `URLSession` requests through `HTTPClient`, and moderation is computation over the tags Nexus already returns.
 
-A job on the lane cannot be cancelled once it is queued (nor once it runs), so loops that make many homeserver calls check
+A public read cannot be cancelled once it has started, so loops that make many homeserver calls check
 `Task.isCancelled` between them: `CustomFeedsRepository.fetch`, `PreferencesModel.syncFromHomeserver` and
 `FileDeletionService.deleteFiles`. Signing out removes `MainView`, which cancels the tasks it started; a loop stops
 before its next call, writes nothing to the cache, and reports nothing (cancellation is not a failure). The call already
-queued or running still completes. The file cleanup of a deleted post runs in the post menu's own task, which leaving
+running still completes. The file cleanup of a deleted post runs in the post menu's own task, which leaving
 the screen or signing out does not cancel: a sign-out stops it through the file table's generation instead (see
 Deleting).
+
+What a read answers (`rust/pubky-app-specs-ffi/src/public_read.rs`, mapped by `PublicReadError.init(generated:)`):
+
+- `.notFound` is a real HTTP 404 and nothing else: it is what sends a pubky to onboarding and replaces settings and mutes.
+  A user with no homeserver is `nil` and a packet without HTTPS records is an empty list. Every failed PKARR lookup, a
+  packet that was not found included, is `.unreachable`.
+- `.status` is any other HTTP status, `.unreachable` is no answer at all, and `.invalid` is an address, key or listing line
+  the SDK refused. No SDK text crosses the boundary.
+- A body that is not valid UTF-8 comes back as `base64:` and standard base64, so a read never fails on what its bytes are.
+- Known gaps, kept on purpose: a listing is the homeserver's default page (100 entries; the web asks for 500) and a read has
+  no timeout.
+
+The reads moved here from the old prebuilt library, with these accepted changes:
+
+- A missing file is a numeric 404, not `"404"` found in a message: it matches the web, and a failure whose text merely
+  contained those digits no longer counts as missing.
+- Reads run concurrently instead of one at a time. Each sequence still awaits step by step, and nothing limits them.
+- Reads use the SDK's route selection (see the facts above), the route the writes already use. A hung `/info` can add over
+  5 s to a cold read, inside the 12 s of the profile check.
+- The PKARR relay timeout is 5 s instead of 2 s, on the client the writes already use.
+- A client that fails to build is a failed read instead of a crash.
 
 ## Sign-in: the grant flow
 
@@ -290,8 +309,8 @@ scopes that iOS has no use for. The app never creates or holds a secret key: Rin
 ### A pubky without a profile
 
 After a sign-in or a restore, `AppSessionModel` asks whether the pubky has a profile (web `userIsSignedUp`):
-`PubkyAuthService.profilePresence` reads `pubky://<pubky>/pub/pubky.app/profile.json` on the homeserver lane. A file is
-`exists`, a 404 (`FFIHTTPStatus`) is `missing`, and anything else, a malformed answer included, is `unknown`.
+`PubkyAuthService.profilePresence` reads `pubky://<pubky>/pub/pubky.app/profile.json`. A file is `exists`, a 404 is
+`missing`, and anything else is `unknown`.
 
 - `exists` is remembered per account (`profile.exists.<pubky>`, `AccountDefaults`, as the web persists `hasProfile`), so
   it is not read again. The mark goes with the rest on sign-out and at a launch with no session.
@@ -302,8 +321,8 @@ After a sign-in or a restore, `AppSessionModel` asks whether the pubky has a pro
 
 The wait is "Restoring your session…", for at most 12 seconds (web `bounded`), and then
 `restoreFailed("Your session is saved, but account data is still loading. Try again.")`. The read is one task shared by
-every Retry until its answer is used: a job queued on the homeserver lane cannot be cancelled, so a Retry waits for the
-read already out instead of queueing a second. An answer that arrives after the deadline, or after the session ended, is
+every Retry until its answer is used: a read that has started cannot be cancelled, so a Retry waits for the read already
+out instead of starting a second. An answer that arrives after the deadline, or after the session ended, is
 dropped (a generation counter, bumped by every wait, by the deadline and when the session ends: a sign-out, or a restore
 that finds no session or a rejected one) and writes no mark; the next sign-in reads again. The web moves on by
 itself when a late answer arrives; here the next Retry reads the finished answer with no second request, unless that
@@ -450,7 +469,7 @@ from its buttons, and Fair Access's footer (web `HumanFooter`) from its links, `
 `SFSafariViewController`, Apple's in-app browser, as a sheet that its own Done (Close on iOS 26) dismisses: the reader
 never leaves the app, so nothing asks "Leave Pubky?". The pages must be live before an App Store submission.
 
-## Write side: pubky-app-specs as a second package
+## Write side: pubky-app-specs through the crate
 
 Writes need two things: the object to PUT (validated JSON, id, homeserver path) and the transport. Every JSON object
 (follows, mutes, tags, posts, file records, `profile.json`, `settings.json`) and every blob goes through the held session
@@ -463,13 +482,9 @@ define is `settings.json`, the web's `SettingsNormalizer` document, which `Prefe
 "Settings and mutes"); that service also writes the mutes and `last_read` (`{"timestamp": ms}`, which specs does not
 wrap), and `SocialWriteService` writes the rest.
 
-Two constraints were found while proving this on device:
-
-- **The specs framework must be a dynamic framework.** Both libraries are Rust; two static libraries would duplicate
-  the Rust runtime and the `pubky` crate in one binary. A `cdylib` keeps its runtime private and exports only its
-  `uniffi_*` symbols, so it coexists with `PubkyCore`'s static library.
-- **Both bindings must use the same UniFFI version** (0.25.3 today). UniFFI 0.29 changed the C `struct RustBuffer`
-  layout; two different definitions of that struct in one build fail to compile.
+The crate is a `cdylib`: `build_ios.sh` wraps the dylib in a framework and generates the bindings from it. It stays on
+UniFFI 0.25.3 until an upgrade is done on its own: the generated Swift needs Swift 5 mode, and cancellation is written around
+what that version does.
 
 The framework's module is named after the framework (`ffi_module_name = "PubkyAppSpecs"`) so Clang's framework
 lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the published `pubky-app-specs` crate
@@ -590,8 +605,8 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
   of the record; a record that is gone or unreadable is left. A failure is logged, never shown, and never undoes the
   delete. The session is read once (`pinned()`), right after the post DELETE is accepted, so a phone that locks
   meanwhile does not stop the cleanup. Only the viewer's own `files/<id>` and `blobs/<id>` URIs, exactly as specs builds
-  them, are ever sent: pubky-core-ffi deletes the path after `/pub/` on the session's own homeserver whatever the URL's
-  host, so a foreign or malformed URI must never reach it (the web refuses such writes in `HomeserverService.request`).
+  them, are ever sent (the web refuses such writes in `HomeserverService.request`, and the session refuses a path of another
+  pubky).
   `Task.isCancelled` is checked before each file.
 - **The file table** (web `FileDetailsModel`, as `FileApplication.commitDelete` reads it). `NexusCache` keeps, in
   memory, which blob each of the viewer's file records points at. It is fed by every network read of posts (streams,
@@ -606,7 +621,7 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
 Differences from the web that stay: the file table is in memory (the web's is IndexedDB until sign-out), so a record
 seen only in an earlier launch does not protect its blob (cache hits narrow that); the detail pops as soon as the delete
 starts, and the success haptic and the announcement come when the post DELETE is accepted, where the web's toast waits
-for the file cleanup, which can take seconds on the serial homeserver lane; an attachment that is not one of the
+for the file cleanup, which can take seconds; an attachment that is not one of the
 viewer's own `files/<id>` URIs is skipped, where the web sends a `DELETE` for such a URI as "the record only"; and files
 are deleted one at a time, not in parallel, and a file listed twice once. Two limits also leave files behind, the safe
 direction: a phone that locks between the request and the moment the session is read after it is accepted skips the
@@ -757,7 +772,7 @@ a deleted profile below is for edits: the onboarding's create mode writes the fi
   (`EditProfileModel.changes`, web `getProfileChanges`): the name and bio when they differ, the links when the rows were
   edited and save something else, the image only when the avatar was picked or deleted. Holding the session's profile
   lock (`LocalProfileModel.withWriteLock`, web `withProfileLock`), so two saves from two forms never read the same copy,
-  it reads `profile.json` fresh on the homeserver lane, applies the changes to it, and PUTs the result: the status and
+  it reads `profile.json` fresh, applies the changes to it, and PUTs the result: the status and
   every field the form left alone stay as the homeserver has them (except an empty `image`, which is left out, where the
   web passes it to specs and its save fails). A failed or unreadable read sends no `profile.json`; a 404 (a deleted
   profile) is refused rather than recreated. The messages are the web's: "Session expired. Please sign in." (no session,
@@ -789,7 +804,7 @@ trimmed. Behind `FeatureFlags.profileStatus`; with it off, the profile shows the
   emoji and the text is the rest, trimmed, or "No Status" when nothing is left; text without an emoji is a text-only
   custom status. No status, or `noStatus`, shows no line. Only a predefined key selects its option in the sheet.
 - **Save** (`ProfileStatusModel`, web `commitUpdateStatus`). It takes the session's profile lock (the one Edit profile
-  saves and the account deletion take), reads `profile.json` fresh on the homeserver lane, changes only `status` and
+  saves and the account deletion take), reads `profile.json` fresh, changes only `status` and
   PUTs the result, so the name, bio, links and image stay as the homeserver has them; the PUT is not recorded in
   `LocalProfileModel`. A failed or unreadable read sends nothing; a 404 (a deleted profile) is refused rather than
   recreated. The messages are the web's: "Could not update status. Try again." (anything but the next two), "Cannot
@@ -825,7 +840,7 @@ then signs out.
   Nexus cache is wiped first (the web's `LocalProfileService.deleteAll()`), then the files go. One session read.
 - **Listing** (`AccountDeletionService.listAll`, web `HomeserverService.listAll`). Every file under
   `pubky://<owner>/pub/pubky.app/`, 500 at a time, deep and oldest first, each page starting after the last URL of the
-  one before, over the upload session (`BlobTransport.listPage`, see "Binary uploads"). The pinned FFI's `list` sends no
+  one before, over the upload session (`BlobTransport.listPage`, see "Binary uploads"). The public `list` sends no
   `limit` or `cursor`, so it sees the homeserver's default page of 100 and cannot ask for the next. A 404 is an empty
   directory. A URL outside the owner's app directory, or a non-empty page with nothing new in it, stops the deletion
   before the first DELETE.
@@ -841,7 +856,7 @@ then signs out.
   until then. A failure shows "Failed to delete account. Please try again." at the top of the sheet and the button is
   ready again; nothing is rolled back, and a retry lists what is left. If the background time runs out the deletion
   stops before its next DELETE and reports the same failure.
-- **Differences from the web.** The listing is over the upload session, not the SDK (the FFI cannot page), and ends at
+- **Differences from the web.** The listing is over the upload session, not the SDK (the public read cannot page), and ends at
   an empty page where the web ends at a short one: one more request, and a homeserver that caps pages below 500 cannot
   cut the deletion short. The listing is checked, where the web trusts the homeserver: a URL outside the app directory,
   or a page with nothing new in it, stops the deletion before the first DELETE. The failure shows in the sheet, because
@@ -1076,8 +1091,8 @@ URL cache, 60 s idle, TLS 1.2 or later, two connections per host, never `.shared
 The crate's `stats` and `list` could replace the HEAD and the listing; nothing calls them yet.
 
 **Where the bytes go.** `HomeserverStorageResolver` resolves once per publish or save, uncached: `getHomeserver` gives
-the owner's homeserver key and `resolveHttps` its signed HTTPS records, both on the homeserver lane.
-`HTTPSRecordSelector` picks the endpoint the way pubky 0.10 does for ICANN hosts: the records of the homeserver's own
+the owner's homeserver key and `resolveHttps` its signed HTTPS records.
+`HTTPSRecordSelector` picks the endpoint the way the SDK does for ICANN hosts: the records of the homeserver's own
 name, lowest priority first; the direct (PubkyTLS) record skipped; a port that is absent, 0 or 443 is the default and
 any other in range is used as given; an alias target is followed at most 3 hops (the SDK allows 7), with cycles refused.
 Then `GET /info`, with a 5 s timeout: when its features list `path-addressed-storage` the HEAD goes to
@@ -1090,10 +1105,10 @@ dotted-quad IPv4, always over `https`. Loose IPv4 forms, IPv6 and `localhost` ar
 allow `http://localhost:<port>`. Endpoints can only be made by the selector (their initialisers are file-private), and the
 request builder (`StorageRequestBuilder`) checks scheme, host, port and the exact path.
 
-**Listing.** Like `GET /info` and the blob HEAD, the app directory's listing goes over URLSession, not the FFI
+**Listing.** Like `GET /info` and the blob HEAD, the app directory's listing goes over URLSession, not the crate
 (`BlobTransport.listPage`, used by the account deletion): an unauthenticated `GET` of the directory on the same session,
 trust and redirect refusal as the other requests, with `limit=500` and the last URL of the previous page
-form-encoded as `cursor`, deep and oldest first as pubky 0.10's `ListBuilder` asks. The path follows `/info` like the
+form-encoded as `cursor`, deep and oldest first as the SDK's `ListBuilder` asks. The path follows `/info` like the
 blob's (`/storage/<owner>/pub/pubky.app/` or the legacy `/pub/pubky.app/` with `pubky-host`). The cursor must be a URL
 inside the owner's app directory. A 200's body is `pubky://` lines (trimmed, empty ones skipped); the body is capped at
 1 MiB and a page cut there is an error, never a short listing; anything else is an HTTP error, a missing directory being
@@ -1228,6 +1243,6 @@ off for the app target's Release builds so it can read the dSYM folder and `~/.s
 
 ## Later upgrade path
 
-When pubky-core-ffi gains a paged `list` (with `limit`, `cursor`, `reverse` and `shallow`), it replaces
-`BlobTransport.listPage`, and only `AccountDeletionService` and the other listings (custom feeds, mutes, which see at
-most the first 100 entries today) change with it. The crate's `AppSession.list` is the same thing for the user's own files.
+`AppSession.list` in the crate already pages (`limit`, `cursor`, `reverse` and `shallow`), for the user's own files. When a
+public read gains the same options it replaces `BlobTransport.listPage`, and only `AccountDeletionService` and the other
+listings (custom feeds, mutes, which see at most the first 100 entries today) change with it.
