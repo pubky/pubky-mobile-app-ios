@@ -868,6 +868,47 @@ struct AppSessionModelTests {
         #expect(h.store.hasRecord)
     }
 
+    // MARK: Account data
+
+    @Test func accountDataIsKeptAfterARejectedRestoreAndARelaunchWithNoSession() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Self.markKey)
+
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(SDKFixtures.invalidatedMessage)))
+        let rejected = Harness(sdk: sdk, store: storedSession(), accountDefaults: defaults)
+        await rejected.model.start()
+        #expect(rejected.model.state == .signedOut(notice: nil))
+        #expect(defaults.bool(forKey: Self.markKey))
+
+        let relaunch = Harness(accountDefaults: defaults)
+        await relaunch.launchSignedOut()
+        #expect(defaults.bool(forKey: Self.markKey), "a launch with no session is not a sign-out")
+    }
+
+    @Test func accountDataIsKeptAfterTheCookieMigration() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Self.markKey)
+        let raw = Data("{\"schema\":1,\"strategy\":\"cookie\",\"pubky\":\"\(SDKFixtures.pubky)\",\"sessionSecret\":\"\(SDKFixtures.pubky):cookie\"}".utf8)
+        let h = Harness(store: InMemorySessionStore(rawRecord: raw), accountDefaults: defaults)
+        await h.launchSignedOut()
+        #expect(defaults.bool(forKey: Self.markKey))
+    }
+
+    @Test func anExplicitSignOutWipesTheAccountsDataAndRevokes() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        await h.model.start()
+        #expect(defaults.bool(forKey: Self.markKey))
+
+        await h.model.signOut()
+        #expect(defaults.object(forKey: Self.markKey) == nil)
+        #expect(h.sdk.signOutCalls == [SDKFixtures.sessionSecret])
+        #expect(!h.store.hasRecord)
+    }
+
     // MARK: Asking Nexus to index the account
 
     private func isIngest(_ request: URLRequest) -> Bool {

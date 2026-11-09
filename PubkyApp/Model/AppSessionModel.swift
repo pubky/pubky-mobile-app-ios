@@ -110,9 +110,7 @@ final class AppSessionModel {
     private func runRestore() async {
         switch await auth.restore() {
         case .noSession, .invalidated:
-            // Nobody is signed in, so nothing recorded for an account may remain (e.g. a sign-out cut short).
             endProfileCheck()
-            await removeAccountData()
             await resumeAttemptOrSignOut()
         case .restored(let pubky):
             await becomeAuthenticated(pubky: pubky)
