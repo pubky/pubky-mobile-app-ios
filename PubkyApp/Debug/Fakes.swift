@@ -2,14 +2,21 @@
 import Foundation
 import os
 
-/// Scriptable `PubkySDKClient` for unit tests and UI fixtures. Never compiled into release builds.
-final class FakePubkySDKClient: PubkySDKClient {
+/// What a fake's scripted failure throws, with its message for `String(describing:)`: a script keeps the text it set.
+struct FakeSessionFailure: Error, Equatable, Sendable, CustomStringConvertible {
+    let message: String
+    var description: String { message }
+}
+
+/// Scriptable `PubkySDKClient` and `GrantAuthClient` for unit tests and UI fixtures, with `FakeAppSession` for what a held
+/// session does. Never compiled into release builds.
+final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
     enum AwaitBehavior: Sendable {
-        /// Block until `resolveNextAwait` is called (the realistic default).
+        /// Block until `resolveNextAwait` is called, or the flow is cancelled (the realistic default).
         case manual
         /// Return immediately.
         case immediate([String])
-        /// Never return: models a worker blocked in Rust forever.
+        /// Never return.
         case hang
     }
 
@@ -18,16 +25,47 @@ final class FakePubkySDKClient: PubkySDKClient {
         case hang
     }
 
+    /// One `approve` waiting for `resolveNextAwait`.
+    private struct PendingAwait {
+        let flow: UUID
+        let continuation: CheckedContinuation<[String], Never>
+    }
+
+    /// Where one `startFlow` was pointed.
+    struct FlowStart: Equatable, Sendable {
+        let kind: GrantFlowKind
+        let clientID: String
+        let relay: String
+    }
+
     private struct State {
         var startResponse: [String]
         var awaitBehavior: AwaitBehavior
         var revalidateBehavior: RevalidateBehavior
         var signOutResponse: [String]
-        var pendingAwaits: [CheckedContinuation<[String], Never>] = []
+        var pendingAwaits: [PendingAwait] = []
+        /// A flow's `cancel()` no longer ends its `approve`: a session can still arrive for a cancelled attempt.
+        var cancelIsLate = false
         var startCalls: [String] = []
+        var flowStarts: [FlowStart] = []
         var awaitCalls = 0
+        var cancelledFlows = 0
+        var restoredFlowStates: [String] = []
+        /// `restoreFlow` fails with this.
+        var restoreFlowFailure: SessionCallError?
+        /// `save()` fails with this.
+        var saveFailure: SessionCallError?
         var revalidateCalls: [String] = []
         var signOutCalls: [String] = []
+        var revokedCookies: [String] = []
+        /// `revokeLegacyCookie` fails with this.
+        var revokeFailure: SessionCallError?
+        /// `exportSecret` fails with this.
+        var exportFailure: SessionCallError?
+        var exportCalls = 0
+        /// The next owned calls throw these, in order, ahead of any scripted write failure.
+        var callErrors: [SessionCallError] = []
+        var filePutCalls: [(url: String, fileURL: URL)] = []
         var writeCalls: [(method: String, url: String, content: String)] = []
         /// Public homeserver reads: directory URL → child URLs, file URL → content.
         var publicDirectories: [String: [String]] = [:]
@@ -85,52 +123,131 @@ final class FakePubkySDKClient: PubkySDKClient {
         ))
     }
 
-    func startCookieAuthFlow(capabilities: String) async -> [String] {
-        state.withLock { state in
+    func startFlow(capabilities: String, kind: GrantFlowKind, clientID: String, relay: String, callbacks: XCallbackURLBuilder.Callbacks) async throws -> any GrantFlowHandle {
+        let response = state.withLock { state -> [String] in
             state.startCalls.append(capabilities)
+            state.flowStarts.append(FlowStart(kind: kind, clientID: clientID, relay: relay))
             return state.startResponse
         }
+        guard response.count == 2, response[0] == "false", let base = URL(string: response[1]), base.scheme?.isEmpty == false else {
+            throw Self.approvalError(response)
+        }
+        var link = base
+        if case .signUp(let invite) = kind, let signup = URL(string: base.absoluteString.replacingOccurrences(of: "pubkyauth://signin_grant", with: "pubkyauth://signup_grant") + "&hs=\(invite.homeserver)&st=\(invite.code)") {
+            link = signup
+        }
+        return FakeGrantFlow(sdk: self, url: XCallbackURLBuilder.appendingCallbacks(callbacks, to: link), savedState: SDKFixtures.flowState)
     }
 
-    func awaitCookieAuthApproval() async -> [String] {
-        let behavior = state.withLock { state in
-            state.awaitCalls += 1
-            return state.awaitBehavior
+    func restoreFlow(state flowState: String) async throws -> any GrantFlowHandle {
+        let failure = state.withLock { state -> SessionCallError? in
+            state.restoredFlowStates.append(flowState)
+            return state.restoreFlowFailure
         }
-        switch behavior {
-        case .immediate(let response):
-            return response
-        case .hang:
-            return await withCheckedContinuation { _ in }
-        case .manual:
-            return await withCheckedContinuation { continuation in
-                state.withLock { $0.pendingAwaits.append(continuation) }
-            }
-        }
+        if let failure { throw failure }
+        guard let url = URL(string: SDKFixtures.authorizationURL) else { throw SessionCallError.validation("fixture URL") }
+        return FakeGrantFlow(sdk: self, url: url, savedState: flowState)
     }
 
-    func revalidateSession(sessionSecret: String) async -> [String] {
-        let behavior = state.withLock { state in
-            state.revalidateCalls.append(sessionSecret)
+    func restoreSession(secret: String) async throws -> any AuthenticatedSession {
+        let behavior = state.withLock { state -> RevalidateBehavior in
+            state.revalidateCalls.append(secret)
             return state.revalidateBehavior
         }
         switch behavior {
-        case .respond(let response): return response
+        case .respond(let response): return try session(from: response)
         case .hang: return await withCheckedContinuation { _ in }
         }
     }
 
-    func signOut(sessionSecret: String) async -> [String] {
-        state.withLock { state in
-            state.signOutCalls.append(sessionSecret)
-            return state.signOutResponse
+    func revokeLegacyCookie(secret: String) async throws {
+        let failure = state.withLock { state -> SessionCallError? in
+            state.revokedCookies.append(secret)
+            return state.revokeFailure
+        }
+        if let failure { throw failure }
+    }
+
+    /// `["false", session JSON]` as a session answering through this fake; `["true", message]` as what the crate throws.
+    func session(from response: [String]) throws -> FakeAppSession {
+        guard response.count == 2, response[0] == "false",
+              let object = try? JSONSerialization.jsonObject(with: Data(response[1].utf8)) as? [String: Any],
+              let pubky = object["pubky"] as? String, let secret = object["session_secret"] as? String
+        else { throw Self.approvalError(response) }
+        return FakeAppSession(pubky: pubky, secret: secret, sdk: self)
+    }
+
+    /// A fixture's `["true", message]`: the invalidated message is the refused grant, "Cancelled" a cancellation, others a
+    /// network failure.
+    private static func approvalError(_ response: [String]) -> SessionCallError {
+        guard response.count == 2 else { return .network }
+        switch response[1] {
+        case SDKFixtures.invalidatedMessage: return .authRejected
+        case SDKFixtures.cancelledMessage: return .cancelled
+        default: return .network
         }
     }
 
-    func putWithSession(url: String, content: String, sessionSecret: String) async -> [String] {
+    fileprivate func approve(flow: UUID) async throws -> FakeAppSession {
+        let behavior = state.withLock { state -> AwaitBehavior in
+            state.awaitCalls += 1
+            return state.awaitBehavior
+        }
+        let response: [String]
+        switch behavior {
+        case .immediate(let immediate):
+            response = immediate
+        case .hang:
+            response = await withCheckedContinuation { _ in }
+        case .manual:
+            response = await withCheckedContinuation { continuation in
+                state.withLock { $0.pendingAwaits.append(PendingAwait(flow: flow, continuation: continuation)) }
+            }
+        }
+        return try session(from: response)
+    }
+
+    fileprivate func cancel(flow: UUID) {
+        let waiting = state.withLock { state -> [CheckedContinuation<[String], Never>] in
+            state.cancelledFlows += 1
+            guard !state.cancelIsLate else { return [] }
+            let matching = state.pendingAwaits.filter { $0.flow == flow }
+            state.pendingAwaits.removeAll { $0.flow == flow }
+            return matching.map(\.continuation)
+        }
+        waiting.forEach { $0.resume(returning: SDKFixtures.errorResponse(SDKFixtures.cancelledMessage)) }
+    }
+
+    fileprivate func saveState(_ saved: String) throws -> String {
+        if let failure = state.withLock({ $0.saveFailure }) { throw failure }
+        return saved
+    }
+
+    fileprivate func recordSignOut(secret: String) throws {
+        let response = state.withLock { state -> [String] in
+            state.signOutCalls.append(secret)
+            return state.signOutResponse
+        }
+        if response.first == "true" { throw Self.approvalError(response) }
+    }
+
+    fileprivate func recordExport() throws {
+        let failure = state.withLock { state -> SessionCallError? in
+            state.exportCalls += 1
+            return state.exportFailure
+        }
+        if let failure { throw failure }
+    }
+
+    private func throwScriptedFailure(for url: String) throws {
+        if let error = state.withLock({ state -> SessionCallError? in state.callErrors.isEmpty ? nil : state.callErrors.removeFirst() }) { throw error }
+        if let failure = writeFailure(for: url) { throw FakeSessionFailure(message: failure) }
+    }
+
+    fileprivate func put(url: String, content: String) async throws {
         state.withLock { $0.writeCalls.append(("PUT", url, content)) }
         await waitWhileWritesHeld()
-        if let failure = writeFailure(for: url) { return ["true", failure] }
+        try throwScriptedFailure(for: url)
         state.withLock { state in
             guard state.storedWriteFragments.contains(where: { url.contains($0) }) else { return }
             state.publicFiles[url] = content
@@ -141,20 +258,24 @@ final class FakePubkySDKClient: PubkySDKClient {
                 state.publicDirectories[directory] = children.sorted()
             }
         }
-        return ["false", url]
     }
 
-    func deleteWithSession(url: String, sessionSecret: String) async -> [String] {
+    fileprivate func putFile(url: String, fileURL: URL) async throws {
+        state.withLock { $0.filePutCalls.append((url, fileURL)) }
+        await waitWhileWritesHeld()
+        try throwScriptedFailure(for: url)
+    }
+
+    fileprivate func delete(url: String) async throws {
         state.withLock { $0.writeCalls.append(("DELETE", url, "")) }
         await waitWhileWritesHeld()
-        if let failure = writeFailure(for: url) { return ["true", failure] }
+        try throwScriptedFailure(for: url)
         state.withLock { state in
             guard state.storedWriteFragments.contains(where: { url.contains($0) }) else { return }
             state.publicFiles[url] = nil
             let directory = Self.directory(of: url)
             state.publicDirectories[directory]?.removeAll { $0 == url }
         }
-        return ["false", "Deleted successfully"]
     }
 
     /// The directory a file URL lives in, with its trailing slash: the key `listPublic` looks up.
@@ -309,7 +430,13 @@ final class FakePubkySDKClient: PubkySDKClient {
     // MARK: Test controls
 
     var startCalls: [String] { state.withLock { $0.startCalls } }
+    var flowStarts: [FlowStart] { state.withLock { $0.flowStarts } }
     var awaitCalls: Int { state.withLock { $0.awaitCalls } }
+    var cancelledFlows: Int { state.withLock { $0.cancelledFlows } }
+    var restoredFlowStates: [String] { state.withLock { $0.restoredFlowStates } }
+    var revokedCookies: [String] { state.withLock { $0.revokedCookies } }
+    var exportCalls: Int { state.withLock { $0.exportCalls } }
+    var filePutCalls: [(url: String, fileURL: URL)] { state.withLock { $0.filePutCalls } }
     var revalidateCalls: [String] { state.withLock { $0.revalidateCalls } }
     var signOutCalls: [String] { state.withLock { $0.signOutCalls } }
     var writeCalls: [(method: String, url: String, content: String)] { state.withLock { $0.writeCalls } }
@@ -319,15 +446,23 @@ final class FakePubkySDKClient: PubkySDKClient {
     func setStartResponse(_ response: [String]) { state.withLock { $0.startResponse = response } }
     func setAwaitBehavior(_ behavior: AwaitBehavior) { state.withLock { $0.awaitBehavior = behavior } }
     func setRevalidateBehavior(_ behavior: RevalidateBehavior) { state.withLock { $0.revalidateBehavior = behavior } }
+    func setRestoreFlowFailure(_ failure: SessionCallError?) { state.withLock { $0.restoreFlowFailure = failure } }
+    func setSaveFailure(_ failure: SessionCallError?) { state.withLock { $0.saveFailure = failure } }
+    func setRevokeFailure(_ failure: SessionCallError?) { state.withLock { $0.revokeFailure = failure } }
+    func setExportFailure(_ failure: SessionCallError?) { state.withLock { $0.exportFailure = failure } }
+    /// From now on a flow's `cancel()` leaves its `approve` waiting, so a session can arrive for a cancelled attempt.
+    func makeCancelLate() { state.withLock { $0.cancelIsLate = true } }
+    /// The next owned calls (text PUT, file PUT, DELETE) throw these, in order.
+    func scriptCallErrors(_ errors: [SessionCallError]) { state.withLock { $0.callErrors = errors } }
 
-    /// Resolves the oldest blocked `awaitCookieAuthApproval`. Returns false when none is pending.
+    /// Resolves the oldest waiting `approve`. Returns false when none is pending.
     @discardableResult
     func resolveNextAwait(with response: [String]) -> Bool {
-        let continuation = state.withLock { state -> CheckedContinuation<[String], Never>? in
+        let pending = state.withLock { state -> PendingAwait? in
             state.pendingAwaits.isEmpty ? nil : state.pendingAwaits.removeFirst()
         }
-        guard let continuation else { return false }
-        continuation.resume(returning: response)
+        guard let pending else { return false }
+        pending.continuation.resume(returning: response)
         return true
     }
 
@@ -411,20 +546,127 @@ final class FakePubkySDKClient: PubkySDKClient {
     }
 }
 
-/// Canned SDK responses in the exact `[flag, payload]` shape the FFI produces.
+/// `FakePubkySDKClient`'s side of a held session: the owned calls, recorded and scripted there.
+final class FakeAppSession: AuthenticatedSession {
+    let pubky: String
+    let secret: String
+    private let sdk: FakePubkySDKClient
+
+    init(pubky: String, secret: String, sdk: FakePubkySDKClient) {
+        self.pubky = pubky
+        self.secret = secret
+        self.sdk = sdk
+    }
+
+    func exportSecret() async throws -> String {
+        try sdk.recordExport()
+        return secret
+    }
+
+    func putText(path: String, text: String) async throws { try await sdk.put(url: path, content: text) }
+    func putFile(path: String, fileURL: URL) async throws { try await sdk.putFile(url: path, fileURL: fileURL) }
+    func delete(path: String) async throws { try await sdk.delete(url: path) }
+    func signOut() async throws { try sdk.recordSignOut(secret: secret) }
+}
+
+private final class FakeGrantFlow: GrantFlowHandle {
+    private let id = UUID()
+    private let sdk: FakePubkySDKClient
+    private let url: URL
+    private let savedState: String
+
+    init(sdk: FakePubkySDKClient, url: URL, savedState: String) {
+        self.sdk = sdk
+        self.url = url
+        self.savedState = savedState
+    }
+
+    func authorizationURL() async throws -> URL { url }
+    func save() async throws -> String { try sdk.saveState(savedState) }
+    func approve() async throws -> any AuthenticatedSession { try await sdk.approve(flow: id) }
+    func cancel() async { sdk.cancel(flow: id) }
+}
+
+extension FakePubkySDKClient {
+    /// A holder for `pubky`, signed in with a session answering through this fake when `store` has that user's record. A
+    /// store without one is signed out.
+    func holder(store: any SessionStore, pubky: String) -> SessionHolder {
+        guard case .supported(let stored)? = try? store.read(), stored.pubky == pubky else { return SessionHolder() }
+        return SessionHolder(installed: FakeAppSession(pubky: pubky, secret: stored.sessionSecret, sdk: self))
+    }
+}
+
+extension SocialWriteService {
+    /// Tests' and fixtures' wiring: signed in when `store` has `pubky`'s record.
+    init(sdk: FakePubkySDKClient, store: any SessionStore, pubky: String) {
+        self.init(sdk: sdk, holder: sdk.holder(store: store, pubky: pubky), pubky: pubky)
+    }
+}
+
+extension PreferencesSyncService {
+    /// Tests' and fixtures' wiring: signed in when `store` has `pubky`'s record.
+    init(sdk: FakePubkySDKClient, store: any SessionStore, pubky: String) {
+        self.init(sdk: sdk, holder: sdk.holder(store: store, pubky: pubky), pubky: pubky)
+    }
+}
+
+extension XCallbackURLBuilder {
+    /// Characters left unencoded by JavaScript's `encodeURIComponent` (ASCII only).
+    static let unreserved: CharacterSet = {
+        var set = CharacterSet()
+        set.insert(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+        set.insert(charactersIn: "-_.!~*'()")
+        return set
+    }()
+
+    static func encode(_ value: String) -> String {
+        value.addingPercentEncoding(withAllowedCharacters: unreserved) ?? value
+    }
+
+    /// The link a fake flow hands out, built as the SDK's `XCallbackParams::append_to_url` does: unreserved characters plus
+    /// `-_.!~*'()` pass through, everything else is percent-encoded and a space is `%20`, never `+`; keys in the SDK's order.
+    static func appendingCallbacks(_ callbacks: Callbacks, to authorizationURL: URL) -> URL {
+        let pairs: [(String, String)] = [
+            ("x-source", callbacks.source),
+            ("x-success", callbacks.success.absoluteString),
+            ("x-error", callbacks.error.absoluteString),
+            ("x-cancel", callbacks.cancel.absoluteString),
+        ]
+        let encoded = pairs.map { "\($0)=\(encode($1))" }.joined(separator: "&")
+
+        var absolute = authorizationURL.absoluteString
+        let fragment: String?
+        if let hashIndex = absolute.firstIndex(of: "#") {
+            fragment = String(absolute[absolute.index(after: hashIndex)...])
+            absolute = String(absolute[..<hashIndex])
+        } else {
+            fragment = nil
+        }
+
+        let hasQuery = authorizationURL.query != nil
+        var result = absolute + (hasQuery ? "&" : "?") + encoded
+        if let fragment { result += "#" + fragment }
+        return URL(string: result) ?? authorizationURL
+    }
+}
+
+/// Canned responses in the exact `[flag, payload]` shape the FFI produces, and fixed session material.
 enum SDKFixtures {
     static let pubky = "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo"
-    /// Not `<pubky>:<cookie>`, so `SessionCookie` refuses it: fine for everything but uploads (and for the tests that
-    /// check a malformed secret is refused).
     static let sessionSecret = "fixture-session-secret"
-    /// A secret `SessionCookie` accepts, for journeys and tests that upload.
     static let wellFormedSessionSecret = wellFormedSecret(for: pubky)
 
     static func wellFormedSecret(for pubky: String) -> String {
-        "\(pubky):fixture-cookie"
+        "pubky-grant-credential-v1:\(pubky):fixture"
     }
     static let authorizationURL =
-        "pubkyauth://signin?caps=/pub/pubky.app/:rw&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8&relay=https://httprelay.pubky.app/inbox"
+        "pubkyauth://signin_grant?caps=/pub/pubky.app/:rw&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8&relay=https://httprelay.pubky.app/inbox&cid=pubky.app&cpk=fixture"
+    /// What a fake flow saves.
+    static let flowState = "fixture-flow-state"
+    /// A response that means the grant was refused (`SessionCallError.authRejected`).
+    static let invalidatedMessage = "The grant was refused"
+    /// A response that means the call was cancelled (`SessionCallError.cancelled`).
+    static let cancelledMessage = "Cancelled"
 
     static func authorizationURLResponse(_ url: String = authorizationURL) -> [String] {
         ["false", url]
@@ -984,10 +1226,8 @@ final class FakeURLOpener: URLOpener {
 final class FakeBlobTransport: BlobTransport {
     struct PutCall: Equatable, Sendable {
         let upload: BlobUpload
-        /// Only the cookie's owner is recorded, never its value.
-        let cookieOwner: String
-        let route: StorageRoute
-        let host: String
+        /// The user of the session it went through.
+        let owner: String
     }
 
     /// One `listPage` call.
@@ -1058,8 +1298,8 @@ final class FakeBlobTransport: BlobTransport {
     }
 
     /// Scripted results in order, then `.created`.
-    func put(_ upload: BlobUpload, cookie: SessionCookie, at storage: ResolvedStorage, progress: UploadProgress?) async throws(BlobTransportError) -> PutOutcome {
-        let call = PutCall(upload: upload, cookieOwner: cookie.owner, route: storage.route, host: storage.endpoint.host)
+    func put(_ upload: BlobUpload, through writes: SocialWriteService) async throws(BlobTransportError) -> PutOutcome {
+        let call = PutCall(upload: upload, owner: writes.pubky)
         // Recording, deciding to hold and parking happen under one lock, so a `release()` in between cannot miss it.
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let (proceed, ready) = state.withLock { state -> (Bool, [CheckedContinuation<Void, Never>]) in
@@ -1082,7 +1322,6 @@ final class FakeBlobTransport: BlobTransport {
             if let scripted = state.putByBlob[upload.blobID] { return scripted }
             return state.puts.isEmpty ? .success(.created) : state.puts.removeFirst()
         }
-        progress?(upload.byteCount, upload.byteCount)
         return try result.get()
     }
 

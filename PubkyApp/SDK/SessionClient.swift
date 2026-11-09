@@ -1,0 +1,64 @@
+import Foundation
+
+/// How an authenticated call ended, from the crate's `AppError` (`rust/pubky-app-specs-ffi/src/auth.rs`). Fixed cases only,
+/// so a secret, a URL or a server's own text cannot ride along.
+enum SessionCallError: Error, Equatable, Sendable {
+    /// No session for this owner, or the login it was pinned to has ended.
+    case notSignedIn
+    case network
+    /// A 401 after the crate's retries. Retryable: another refresh may have replaced the bearer in flight. Never a sign-out.
+    case unauthorized
+    /// The grant itself is expired, revoked or unusable. The only terminal failure.
+    case authRejected
+    case forbidden
+    case notFound
+    case rateLimited
+    case server(status: Int)
+    /// Fixed text from the crate.
+    case validation(String)
+    case cancelled
+}
+
+/// A held grant session, in app types. `SessionHolder` keeps the one the signed-in user has; nothing else stores one.
+/// Every method throws `SessionCallError`, or a fake's own error in tests.
+protocol AuthenticatedSession: Sendable {
+    /// The signed-in user (bare z-base32).
+    var pubky: String { get }
+    /// What `GrantAuthClient.restoreSession` takes back. A bearer-equivalent secret: Keychain only.
+    func exportSecret() async throws -> String
+    /// PUT of UTF-8 content at a `pubky://…/pub/…` URL or `/pub/…` path of the session's own user.
+    func putText(path: String, text: String) async throws
+    /// Streamed PUT of a local file; the crate has the watchdog and the retries.
+    func putFile(path: String, fileURL: URL) async throws
+    func delete(path: String) async throws
+    /// Revokes the grant on the homeserver.
+    func signOut() async throws
+}
+
+/// One sign-in or sign-up attempt (the crate's `GrantAuthFlow`). The relay listener runs from the moment it exists.
+protocol GrantFlowHandle: Sendable {
+    /// The `pubkyauth://` link for Ring. Holds the relay secret, and for a sign-up the invite: never log it.
+    func authorizationURL() async throws -> URL
+    /// Local state for `GrantAuthClient.restoreFlow`. Holds the client and relay keys: Keychain only.
+    func save() async throws -> String
+    /// Waits for approval and exchanges the grant. Cancelling the calling task, or `cancel()`, stops it.
+    func approve() async throws -> any AuthenticatedSession
+    /// Stops the flow, and any `approve` waiting on it.
+    func cancel() async
+}
+
+enum GrantFlowKind: Equatable, Sendable {
+    case signIn
+    case signUp(SignupInvite)
+}
+
+/// Starting and restoring what `AuthenticatedSession` and `GrantFlowHandle` wrap. The public reads stay on
+/// `PubkySDKClient` until pubky-core-ffi goes.
+protocol GrantAuthClient: Sendable {
+    func startFlow(capabilities: String, kind: GrantFlowKind, clientID: String, relay: String, callbacks: XCallbackURLBuilder.Callbacks) async throws -> any GrantFlowHandle
+    func restoreFlow(state: String) async throws -> any GrantFlowHandle
+    /// One mint, which is also the validation. `.authRejected` when the stored grant is malformed, expired or refused.
+    func restoreSession(secret: String) async throws -> any AuthenticatedSession
+    /// Migration only: revokes a stored cookie session, best effort, with a short bound in the crate. Cookies are never used.
+    func revokeLegacyCookie(secret: String) async throws
+}
