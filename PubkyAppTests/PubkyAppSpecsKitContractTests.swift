@@ -1,11 +1,9 @@
 import Foundation
 import PubkyAppSpecsKit
-import PubkyCoreKit
 import Testing
 
 /// Contract gate for PubkyAppSpecsKit (pubky-app-specs 0.8.1 through UniFFI as a dynamic framework):
-/// ids and paths must match the npm package, and the framework must coexist with PubkyCore's static
-/// library in one process.
+/// ids and paths must match the npm package.
 struct PubkyAppSpecsKitContractTests {
     let author = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy"
     let followee = "ihgjy51fdnaingcp8rum1omfzd6p8bhm7usune41grd97dho5cwy"
@@ -157,12 +155,6 @@ struct PubkyAppSpecsKitContractTests {
         #expect(json?["lock"] as? String == lock)
         #expect((json?["content"] as? String)?.contains(member) == true)
         #expect(throws: SpecsError.self) { try editCollectionPost(author: author, postId: "not-an-id", postJson: storedJSON, name: "A", description: "", items: [], coverImage: nil, layout: "grid") }
-    }
-
-    @Test func bothRustLibrariesWorkInTheSameProcess() throws {
-        _ = try createFollow(author: author, followee: followee)
-        let deepLink = parseDeepLink(url: "pubkyauth://signin?caps=/pub/pubky.app/:rw&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8&relay=https://httprelay.pubky.app/inbox")
-        #expect(deepLink[0] == "false")
     }
 
     // MARK: Articles and edits

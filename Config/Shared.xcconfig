@@ -18,5 +18,5 @@ SWIFT_STRICT_CONCURRENCY = complete
 SWIFT_TREAT_WARNINGS_AS_ERRORS = NO
 CLANG_ENABLE_MODULES = YES
 
-// PubkyCore.xcframework ships arm64 slices only (device and simulator); Intel simulators are not supported.
+// PubkyAppSpecs.xcframework ships arm64 slices only (device and simulator); Intel simulators are not supported.
 EXCLUDED_ARCHS[sdk=iphonesimulator*] = x86_64

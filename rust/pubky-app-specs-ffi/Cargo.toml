@@ -5,9 +5,7 @@ edition = "2021"
 description = "UniFFI bindings over pubky-app-specs for the Pubky iOS app"
 publish = false
 
-# Only a dynamic library: the app already links pubky-core-ffi statically, and two Rust static
-# libraries in one binary would duplicate the Rust runtime and the `pubky` crate. See
-# docs/architecture.md, "Write side".
+# Only a dynamic library: build_ios.sh wraps it in the framework and generates the bindings from it.
 [lib]
 crate-type = ["cdylib"]
 name = "pubky_app_specs_ffi"
@@ -17,8 +15,8 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
-# Must match the UniFFI version pubky-core-ffi is built with (its Cargo.toml): both bindings expose
-# the C `RustBuffer` struct and Clang rejects two different definitions in one build.
+# Held at 0.25.3 until an upgrade is done on its own: the generated Swift needs Swift 5 mode (PubkyAppSpecsKit's
+# Package.swift), and cancellation is written around what this version does (src/auth.rs, `work`).
 uniffi = { version = "0.25.3", features = ["cli", "tokio"] }
 # The social data model. Bump this to track releases (0.8 -> 0.9 -> pubky-social-specs 1.0).
 pubky-app-specs = "0.8.1"

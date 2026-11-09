@@ -2,8 +2,8 @@
 //
 // PubkyAppSpecsKit wraps the pubky-app-specs UniFFI bindings (write-object builders, URI helpers,
 // validation limits). Vendor/ is git-ignored and produced by rust/pubky-app-specs-ffi/build_ios.sh,
-// which scripts/bootstrap.sh runs. The xcframework is a *dynamic* framework on purpose so its Rust
-// runtime stays separate from PubkyCore's static library.
+// which scripts/bootstrap.sh runs. The xcframework is a dynamic framework because that script wraps
+// the crate's dylib in one and generates the bindings from it.
 import PackageDescription
 
 let package = Package(
