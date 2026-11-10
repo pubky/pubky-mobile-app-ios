@@ -45,6 +45,48 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Pubky Ring isn't available"].exists)
     }
 
+    func testBitkitButtonSitsBesideRing() {
+        let app = launch("signedOut")
+        XCTAssertTrue(element(app, "signIn.bitkitButton").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "signIn.button").exists)
+    }
+
+    func testRingStillSaysPubkyRingWhileWaiting() {
+        let app = launch("waiting")
+        XCTAssertTrue(element(app, "signIn.button").waitForExistence(timeout: 10))
+        element(app, "signIn.button").tap()
+        XCTAssertTrue(app.staticTexts["Waiting for Pubky Ring"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Approve the request in Pubky Ring, then come back to this app."].exists)
+    }
+
+    func testWaitingForBitkitAndCancel() {
+        let app = launch("waiting")
+        XCTAssertTrue(element(app, "signIn.bitkitButton").waitForExistence(timeout: 10))
+        element(app, "signIn.bitkitButton").tap()
+        XCTAssertTrue(app.staticTexts["Waiting for Bitkit"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Approve the request in Bitkit, then come back to this app."].exists)
+        element(app, "waiting.cancel").tap()
+        XCTAssertTrue(element(app, "signIn.notice").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Sign-in cancelled"].exists)
+    }
+
+    func testBitkitUnavailableShowsItsNoticeWithNoStoreLink() {
+        let app = launch("error")
+        XCTAssertTrue(element(app, "signIn.bitkitButton").waitForExistence(timeout: 10))
+        element(app, "signIn.bitkitButton").tap()
+        XCTAssertTrue(element(app, "signIn.notice").waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Bitkit isn't available"].exists)
+        XCTAssertFalse(element(app, "signIn.ringStoreLink").exists)
+    }
+
+    func testAuthenticatedJourneyThroughFakeBitkitLandsOnHome() {
+        let app = launch("authenticated")
+        XCTAssertTrue(element(app, "signIn.bitkitButton").waitForExistence(timeout: 10))
+        element(app, "signIn.bitkitButton").tap()
+        XCTAssertTrue(element(app, "screen.home").waitForExistence(timeout: 15))
+        XCTAssertTrue(text(app, containing: "Hello from the fixture feed").waitForExistence(timeout: 10))
+    }
+
     func testRestoringState() {
         let app = launch("restoring")
         XCTAssertTrue(element(app, "screen.restoring").waitForExistence(timeout: 10))

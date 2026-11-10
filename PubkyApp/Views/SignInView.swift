@@ -1,14 +1,16 @@
 import SwiftUI
 
 /// Landing / sign-in screen, from the "Home - 375px" frame of the Pubky SHADCN library.
-/// Only the hero is implemented: logo, title, lead text and the primary action, which signs in
-/// with Pubky Ring, and "New here?" (web `HeaderButtonSignIn`) when `join` is given. The web landing page's other
-/// secondary actions and marketing sections are omitted.
+/// Only the hero is implemented: logo, title, lead text and the primary actions, which sign in with Pubky Ring and,
+/// when `signInWithBitkit` is given, Bitkit, and "New here?" (web `HeaderButtonSignIn`) when `join` is given. The web
+/// landing page's other secondary actions and marketing sections are omitted.
 struct SignInView: View {
     let notice: SignInNotice?
     var isStarting = false
     /// "New here?" opens Fair Access (`FeatureFlags.phoneSignup`); nil leaves it out.
     var join: (() -> Void)? = nil
+    /// "Sign in with Bitkit" (`FeatureFlags.bitkitSignIn`); nil leaves it out.
+    var signInWithBitkit: (() -> Void)? = nil
     let signIn: () -> Void
 
     private static let ringStoreURL = URL(string: "https://pubkyring.app/")!
@@ -54,23 +56,22 @@ struct SignInView: View {
                 }
 
                 Button(action: signIn) {
-                    if isStarting {
-                        HStack(spacing: Spacing.s2) {
-                            ProgressView().tint(Color.basePrimaryForeground)
-                            Text("Preparing…")
-                        }
-                    } else {
-                        Label {
-                            Text("Sign in with Pubky Ring")
-                        } icon: {
-                            Image(.iconLogIn).resizable()
-                        }
-                    }
+                    signerLabel("Sign in with Pubky Ring", icon: .iconLogIn)
                 }
                 .buttonStyle(.pubky(.action, size: .large))
                 .disabled(isStarting)
                 .accessibilityIdentifier(AccessibilityID.signInButton)
                 .padding(.top, Spacing.s6)
+
+                if let signInWithBitkit {
+                    Button(action: signInWithBitkit) {
+                        signerLabel("Sign in with Bitkit", icon: .iconBitkit)
+                    }
+                    .buttonStyle(.pubky(.action, size: .large))
+                    .disabled(isStarting)
+                    .accessibilityIdentifier(AccessibilityID.signInBitkitButton)
+                    .padding(.top, Spacing.s3)
+                }
 
                 if let join {
                     Button(action: join) {
@@ -94,6 +95,23 @@ struct SignInView: View {
         .clipped()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.signInScreen)
+    }
+
+    /// What a signer's button shows: its title and icon, or "Preparing…" on both while a flow starts (the web's shared "Generating...").
+    @ViewBuilder
+    private func signerLabel(_ title: String, icon: ImageResource) -> some View {
+        if isStarting {
+            HStack(spacing: Spacing.s2) {
+                ProgressView().tint(Color.basePrimaryForeground)
+                Text("Preparing…")
+            }
+        } else {
+            Label {
+                Text(title)
+            } icon: {
+                Image(icon).resizable()
+            }
+        }
     }
 
     struct NoticeView: View {

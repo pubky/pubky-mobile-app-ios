@@ -4,6 +4,7 @@ import Foundation
 enum AccessibilityID {
     static let signInScreen = "screen.signIn"
     static let signInButton = "signIn.button"
+    static let signInBitkitButton = "signIn.bitkitButton"
     static let signInNotice = "signIn.notice"
     static let ringStoreLink = "signIn.ringStoreLink"
 
