@@ -22,6 +22,7 @@ Sign-up: HomegateService ──▶ HTTPClient (URLSession) ──▶ homegate.pu
 - **Views** render `AppSessionState` and call model methods. No IO.
 - **AppSessionModel** owns the state machine `launching | signedOut | starting | waitingForRing | restoring |
   restoreFailed | unsupportedSession | onboarding | authenticated`. Every transition happens on the main actor.
+  `waitingForRing` covers both signers (see "Signing in with Bitkit").
 - **PubkyAuthService** owns attempts, the pending flow, restore, the cookie migration, persist-before-publish and sign-out.
 - **GrantAuthClient** is the only place that touches the crate's auth objects; **SessionHolder** owns the one live session,
   and every authenticated call runs through it (see "Grant sessions").
@@ -115,16 +116,16 @@ The reads moved here from the old prebuilt library, with these accepted changes:
 ## Sign-in: the grant flow
 
 ```
-signIn ─▶ startGrantFlow ─▶ save flow to Keychain ─▶ approve() waits on the relay ─▶ open Ring
+signIn ─▶ startGrantFlow ─▶ save flow to Keychain ─▶ approve() waits on the relay ─▶ open Ring or Bitkit
                                                                │
-       x-success / manual return: "finishing" on screen        │  x-cancel / x-error / Cancel / 5 min deadline:
+       x-success / manual return (Ring): "finishing" on screen │  x-cancel / x-error / Cancel / 5 min deadline:
                                                                │  cancel the flow, back to signedOut
        approval arrives ─▶ persist to Keychain ─▶ install in SessionHolder ─▶ authenticated ─▶ load profile
 ```
 
 The flow's `approve` starts at once and waits, so a callback from Ring means the approval is on its way, not that it has
 arrived. Ring returned by itself about 4 s before the approval landed on a real iPhone, on the same `approve` call that was
-waiting while iOS had the app suspended. A callback or a manual return only moves the screen to "Finishing sign-in…".
+waiting while iOS had the app suspended. A callback or a manual return from Ring only moves the screen to "Finishing sign-in…".
 
 Client id `pubky.app` and the relay (`AppConfiguration.authClientID`, `authRelay`), capabilities `/pub/pubky.app/:rw`,
 `x-source` `Pubky App` and the `pubkyapp://auth/<kind>?attempt=<uuid>` callbacks, which the SDK puts on the link with
@@ -134,12 +135,30 @@ whole-URL decoding and Ring's own `appendParams` on the error callback.
 Rules:
 
 - One live attempt at a time; duplicate starts are refused.
-- Callbacks only navigate or cancel. **Only the flow's approval establishes identity.** `errorCode` (`AUTH_FAILED`,
-  `AUTH_ERROR`) maps to static copy; `errorMessage` is never rendered.
+- Callbacks only navigate or cancel, and only Ring sends them. **Only the flow's approval establishes identity.**
+  `errorCode` (`AUTH_FAILED`, `AUTH_ERROR`) maps to static copy; `errorMessage` is never rendered.
 - The deadline is measured with `ContinuousClock`, so time spent suspended counts.
 - Persist before publish: the Keychain record is written before the model becomes `authenticated`; if the write
   fails the fresh grant is revoked and an error is shown.
 - A session that arrives for an attempt that already ended is discarded, never persisted or logged, and revoked best-effort.
+
+### Signing in with Bitkit
+
+Web parity, behind `FeatureFlags.bitkitSignIn`: a second button under Ring's, on the same flow, for sign-in only. A sign-up
+stays with Ring, as on the web's Scan page, because Bitkit accepts only the sign-in route.
+
+- **One rewrite, at the one open call.** `AuthSigner.handoffURL` is the web's `toBitkitIosAuthUrl`:
+  `pubkyauth://signin_grant?…` becomes `bitkit://pubky-auth/signin?…`, the query byte for byte, with the app's x-parameters
+  still on it (Bitkit ignores them). `AuthAttempt.authorizationURL` and the saved record stay `pubkyauth://`. The `bitkit://`
+  link carries the same secret: never log it.
+- **The signer is in memory only,** on the attempt. `PendingFlowRecord` and `StoredSession` have none. A resumed attempt has
+  the default: it never opens the signer again and always shows "Finishing sign-in…". After sign-in the app does not know
+  who signed, so Settings names both, and its "Open Pubky Ring" does nothing for someone without Ring.
+- **No callbacks.** Bitkit never returns to the app and sends nothing on a denial or a cancel, as on the web. The user comes
+  back by hand and the approval arrives over the relay as usual. A return is no evidence of approval, so the screen stays
+  on "Waiting for Bitkit" until the session arrives, Cancel or the deadline.
+- **Not installed.** `UIApplication.open` returning false gives `.bitkitUnavailable`, with no store link, as the web has none
+  on sign-in. `open` works without `bitkit` in `LSApplicationQueriesSchemes` (a real iPhone, Bitkit 3.1.0), so it is not there.
 
 ### A sign-in the app is killed during
 
@@ -148,7 +167,7 @@ acknowledges the relay message before it returns the approval.
 
 One Keychain record (`PendingFlowRecord`, `ThisDeviceOnly`, never logged) holds the SDK's saved flow and the attempt: its id,
 whether it is a sign-up, its wall-clock start, the link, and the environment it belongs to (client id, homeserver, relay,
-the invite code's hash for a sign-up). It is written before Ring is opened; if the write fails the attempt fails. At launch
+the invite code's hash for a sign-up). It is written before the signer is opened; if the write fails the attempt fails. At launch
 with no session, a record younger than 3 minutes for this environment becomes the same `AuthAttempt` (same id, deadline =
 start + 3 minutes, not reset) and the flow keeps waiting; anything else is deleted. A callback that arrives while the launch
 is still deciding waits for that decision (`AppSessionModel.deferredCallback`), so it finds the attempt live. The record goes
