@@ -160,6 +160,7 @@
 		5F4AF7F227875730835AFD66 /* production-chain-2.der in Resources */ = {isa = PBXBuildFile; fileRef = 08BDC58B423817BEECDDC8DE /* production-chain-2.der */; };
 		5F85132EAFC65F6E1724590F /* SDKTypesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 73EA212501F9593F9598D9F2 /* SDKTypesTests.swift */; };
 		5FADD6012AB6A1D4B46C5BEA /* MainView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 566ADEAE6D6FBBF1C3605693 /* MainView.swift */; };
+		60DEE8AF085AA34D7E07C322 /* AuthSigner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CB54B55C86CE0D58464BA85 /* AuthSigner.swift */; };
 		611CD7587096A8014232D1EB /* LiveGrantAuthClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = B86E6CD5F0BA9D34ACAE1A8F /* LiveGrantAuthClient.swift */; };
 		61A040B61595A813729F7FED /* ProfileStatusModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8D6418999EBAFD97008EB67 /* ProfileStatusModelTests.swift */; };
 		632CAA7FD113BE44834B4912 /* UserRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8AE6F09EBEACE47D48E4A641 /* UserRow.swift */; };
@@ -524,6 +525,7 @@
 		4A726A5795F7DEF347959B40 /* AuthPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthPolicy.swift; sourceTree = "<group>"; };
 		4A7DDAA4B0DDE722CB41A26B /* EditProfileModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditProfileModel.swift; sourceTree = "<group>"; };
 		4BA986B28EA9ACD40CF5F67A /* ComposerTextViewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposerTextViewTests.swift; sourceTree = "<group>"; };
+		4CB54B55C86CE0D58464BA85 /* AuthSigner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AuthSigner.swift; sourceTree = "<group>"; };
 		4E20A7451A9009DD5C7C6775 /* OnboardingNexus.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnboardingNexus.swift; sourceTree = "<group>"; };
 		4E2C1034D8B721EF4FF51C6A /* PostEditTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostEditTests.swift; sourceTree = "<group>"; };
 		4E860C0E15283567B5482953 /* HomegateFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomegateFixtures.swift; sourceTree = "<group>"; };
@@ -1074,6 +1076,7 @@
 				71C9D13B153F965C9518CD87 /* AuthAttempt.swift */,
 				ED493667EF15C926739CC932 /* AuthCallback.swift */,
 				4A726A5795F7DEF347959B40 /* AuthPolicy.swift */,
+				4CB54B55C86CE0D58464BA85 /* AuthSigner.swift */,
 				84B19E9FE71FFFD7078F16FE /* DeadlineClock.swift */,
 				9B92EFEC2AD48D413639AA62 /* PubkyAuthService.swift */,
 				FD82A10F32B9023A34641433 /* SignupInvite.swift */,
@@ -1670,6 +1673,7 @@
 				D325BC4A157FBE8C5ED775FB /* AuthAttempt.swift in Sources */,
 				26E2832AEACF83A01C7CBB84 /* AuthCallback.swift in Sources */,
 				B2C698FAF298092D8A6346AD /* AuthPolicy.swift in Sources */,
+				60DEE8AF085AA34D7E07C322 /* AuthSigner.swift in Sources */,
 				04A588E76E8F6AA60722D131 /* AuthenticatedRequest.swift in Sources */,
 				4C5028CD0E34119FFC9E96CE /* AvatarCrop.swift in Sources */,
 				DFA5B23EA3D299690FB1F798 /* AvatarView.swift in Sources */,
