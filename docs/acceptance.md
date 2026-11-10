@@ -23,9 +23,10 @@ after 60 seconds, which several steps rely on.
 
 ## Sign in with Bitkit
 
-Run these on a physical iPhone, in a Debug build from Xcode with the debugger attached, with Bitkit 3.0.1 or newer, an
-onboarded wallet and a pubky on Bitkit's Profile screen. Note the Bitkit version, and whether that pubky was made in Bitkit
-or adopted from Ring. Sign out of the app before each run, so the profile check runs. Bitkit never returns to the app and
+Run these on a physical iPhone, in a Debug build, with Bitkit 3.0.1 or newer, an onboarded wallet and a pubky on Bitkit's
+Profile screen. Install the build, stop any Xcode session and open the app from the Home screen: a debugger stops iOS
+suspending the app, and B3 exists to catch what a suspension does. Note the Bitkit version, and whether that pubky was made
+in Bitkit or adopted from Ring. Sign out of the app before each run, so the profile check runs. Bitkit never returns to the app and
 sends nothing on a cancel, so every step comes back by hand. Run B1 first: a first-time prompt can be seen only once.
 
 | # | Step | Expected |
