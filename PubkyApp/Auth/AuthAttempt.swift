@@ -8,4 +8,6 @@ struct AuthAttempt: Identifiable, Equatable, Sendable {
     let deadline: ContinuousClock.Instant
     /// Ring was asked to create and sign up a pubky (a sign-up link), not to sign one in.
     let isSignUp: Bool
+    /// Who was asked to approve it, in memory only: a resumed attempt has the default, and never opens the signer again.
+    var signer: AuthSigner = .ring
 }

@@ -8,6 +8,7 @@ struct LinkSafetyTests {
     /// Destinations that act on the device or on another app with one tap.
     static let dangerous = [
         "pubkyauth:///?caps=/pub/pubky.app/:rw&relay=https://evil.example/inbox&secret=abc",
+        "bitkit://pubky-auth/signin?caps=/pub/pubky.app/:rw&relay=https://evil.example/inbox&secret=abc",
         "pubkyring://sign?x=1",
         "tel:+15551234567",
         "sms:+15551234567",

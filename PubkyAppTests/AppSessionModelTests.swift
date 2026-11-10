@@ -315,6 +315,118 @@ struct AppSessionModelTests {
         #expect(h.model.state == .signedOut(notice: .sdkFailed))
     }
 
+    // MARK: Signing in with Bitkit
+
+    @Test func aRingSignInOpensThePubkyauthLink() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signIn()
+
+        let attempt = try #require(h.liveAttempt)
+        #expect(attempt.signer == .ring)
+        let opened = try #require(h.opener.openedURLs.first)
+        #expect(opened == attempt.authorizationURL)
+        #expect(opened.absoluteString.hasPrefix("pubkyauth://signin_grant?"))
+    }
+
+    @Test func aBitkitSignInOpensBitkitWithTheSameQuery() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signIn(with: .bitkit)
+
+        let attempt = try #require(h.liveAttempt)
+        #expect(attempt.signer == .bitkit)
+        #expect(h.model.state == .waitingForRing(attempt, awaiting: false))
+        #expect(h.opener.openedURLs.count == 1)
+        let prefix = "pubkyauth://signin_grant?"
+        #expect(attempt.authorizationURL.absoluteString.hasPrefix(prefix))
+        let query = String(attempt.authorizationURL.absoluteString.dropFirst(prefix.count))
+        #expect(h.opener.openedURLs.first?.absoluteString == "bitkit://pubky-auth/signin?\(query)")
+    }
+
+    @Test func aBitkitSignInSavesThePubkyauthLink() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signIn(with: .bitkit)
+
+        let attempt = try #require(h.liveAttempt)
+        let record = try #require(h.pendingFlows.record)
+        #expect(record.authorizationURL == attempt.authorizationURL.absoluteString)
+        #expect(record.authorizationURL.hasPrefix("pubkyauth://signin_grant?"))
+    }
+
+    @Test func aSignUpIsAlwaysRings() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        let invite = try makeInvite()
+        await h.model.signUp(with: invite)
+
+        let attempt = try #require(h.liveAttempt)
+        #expect(attempt.signer == .ring)
+        #expect(h.opener.openedURLs.first?.scheme == "pubkyauth")
+    }
+
+    @Test func bitkitUnavailableShowsItsOwnNotice() async {
+        let h = Harness()
+        h.opener.result = false
+        await h.launchSignedOut()
+        await h.model.signIn(with: .bitkit)
+        #expect(h.model.state == .signedOut(notice: .bitkitUnavailable))
+        #expect(h.service.liveAttempt == nil)
+        #expect(h.pendingFlows.record == nil)
+    }
+
+    @Test func aManualReturnDuringABitkitAttemptKeepsWaiting() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signIn(with: .bitkit)
+        let attempt = try #require(h.liveAttempt)
+        #expect(await h.sdk.waitForPendingAwaits(1))
+
+        await h.model.sceneDidBecomeActive()
+        #expect(h.model.state == .waitingForRing(attempt, awaiting: false), "a return from Bitkit is no evidence of approval")
+        #expect(h.sdk.awaitCalls == 1)
+    }
+
+    @Test func aBitkitAttemptPastItsDeadlineExpiresOnReturn() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signIn(with: .bitkit)
+        _ = try #require(h.liveAttempt)
+
+        h.clock.advance(by: .seconds(301))
+        await h.model.sceneDidBecomeActive()
+        #expect(h.model.state == .signedOut(notice: .expired))
+    }
+
+    @Test func aBitkitApprovalWithNoCallbackSignsInOnTheOneWait() async throws {
+        let h = Harness()
+        await h.launchSignedOut()
+        await h.model.signIn(with: .bitkit)
+        _ = try #require(h.liveAttempt)
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        await h.model.sceneDidBecomeActive()
+
+        let approval = h.model.approvalTask
+        h.sdk.resolveNextAwait(with: sessionResponse)
+        await approval?.value
+
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.sdk.awaitCalls == 1)
+        #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
+    }
+
+    @Test func aResumedAttemptHasTheDefaultSignerAndOpensNothing() async throws {
+        let wall = Date(timeIntervalSince1970: 1_800_000_000)
+        let h = Harness(pendingFlows: InMemoryPendingFlowStore(initial: pendingRecord(id: UUID(), createdAt: wall.addingTimeInterval(-60))), now: { wall })
+        await h.model.start()
+
+        let attempt = try #require(h.liveAttempt)
+        #expect(attempt.signer == .ring)
+        #expect(h.model.state == .waitingForRing(attempt, awaiting: true), "the finishing state, whoever was asked")
+        #expect(h.opener.openedURLs.isEmpty)
+    }
+
     // MARK: Sign-up (Install's Continue, after Fair Access)
 
     private func makeInvite() throws -> SignupInvite {

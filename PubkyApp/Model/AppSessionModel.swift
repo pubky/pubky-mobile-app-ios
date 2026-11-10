@@ -147,12 +147,12 @@ final class AppSessionModel {
 
     // MARK: Sign-in
 
-    func signIn() async { await startAttempt(signup: nil) }
+    func signIn(with signer: AuthSigner = .ring) async { await startAttempt(signup: nil, signer: signer) }
 
     /// Install's "Continue with Pubky Ring" after Fair Access (web Scan's sign-up link): the same attempt as `signIn()`, with
     /// Ring asked to create and sign up a pubky with `invite` first. Every outcome is the sign-in's: Ring missing is
     /// `.ringUnavailable`, Ring's `SIGNUP_FAILED` / `SIGNUP_ERROR` / `OFFLINE` are `.ringDeclined(.unknown(code))`.
-    func signUp(with invite: SignupInvite) async { await startAttempt(signup: invite) }
+    func signUp(with invite: SignupInvite) async { await startAttempt(signup: invite, signer: .ring) }
 
     /// Fair Access is a flow of its own. The sign-in screen's last notice is not Fair Access's, and one sign-up attempt's notice
     /// is not the sign-in screen's or the next code's. So "New here?", Back out of Fair Access and Install's Back clear it
@@ -162,13 +162,13 @@ final class AppSessionModel {
         state = .signedOut(notice: nil)
     }
 
-    private func startAttempt(signup invite: SignupInvite?) async {
+    private func startAttempt(signup invite: SignupInvite?, signer: AuthSigner) async {
         guard case .signedOut = state else { return }
 
         state = .starting
         let attempt: AuthAttempt
         do {
-            attempt = try await auth.beginAttempt(signup: invite)
+            attempt = try await auth.beginAttempt(signup: invite, signer: signer)
         } catch {
             state = .signedOut(notice: .sdkFailed)
             return
@@ -179,12 +179,12 @@ final class AppSessionModel {
         scheduleDeadline(for: attempt)
         startApproval(attempt)
 
-        let opened = await urlOpener.open(attempt.authorizationURL)
+        let opened = await urlOpener.open(attempt.signer.handoffURL(for: attempt.authorizationURL))
         guard opened else {
             guard isLive(attempt) else { return }
             auth.invalidateLiveAttempt()
             endAttemptBookkeeping()
-            state = .signedOut(notice: .ringUnavailable)
+            state = .signedOut(notice: attempt.signer == .bitkit ? .bitkitUnavailable : .ringUnavailable)
             return
         }
     }
@@ -231,7 +231,8 @@ final class AppSessionModel {
         }
     }
 
-    /// Entry point for `scenePhase == .active`. A manual return from Ring is treated as evidence of approval.
+    /// Entry point for `scenePhase == .active`. A manual return from Ring is treated as evidence of approval. A return from
+    /// Bitkit is not: every return from it is by hand, approved or not, so the screen waits for the session, Cancel or the deadline.
     func sceneDidBecomeActive() async {
         if restoreDeferred {
             restoreDeferred = false
@@ -245,7 +246,7 @@ final class AppSessionModel {
             state = .signedOut(notice: .expired)
             return
         }
-        if !awaiting {
+        if !awaiting, attempt.signer == .ring {
             state = .waitingForRing(attempt, awaiting: true)
         }
     }
@@ -265,7 +266,7 @@ final class AppSessionModel {
 
         case .failure(let failure):
             guard isAwaitingState(attempt) else { return }
-            noteSignUpFailure(failure, of: attempt)
+            noteFailure(failure, of: attempt)
             endAttemptBookkeeping()
             state = .signedOut(notice: .sdkFailed)
 
@@ -299,11 +300,16 @@ final class AppSessionModel {
         }
     }
 
-    /// The evidence a device check needs to tell a PKARR miss from anything else. The SDK's message stays `.private`: nobody has
-    /// checked that it never carries a URL or key material, so it is readable only in Xcode's console with the debugger attached.
-    private func noteSignUpFailure(_ failure: SessionCallError, of attempt: AuthAttempt) {
+    /// The evidence a device check needs to tell a PKARR miss from anything else, for a sign-up or a Bitkit sign-in. The SDK's
+    /// message stays `.private`: nobody has checked that it never carries a URL or key material, so it is readable only in
+    /// Xcode's console with the debugger attached.
+    private func noteFailure(_ failure: SessionCallError, of attempt: AuthAttempt) {
         #if DEBUG
-        if attempt.isSignUp { Self.logger.error("Sign-up session failed: \(String(describing: failure), privacy: .private)") }
+        if attempt.isSignUp {
+            Self.logger.error("Sign-up session failed: \(String(describing: failure), privacy: .private)")
+        } else if attempt.signer == .bitkit {
+            Self.logger.error("Bitkit sign-in session failed: \(String(describing: failure), privacy: .private)")
+        }
         #endif
     }
 
