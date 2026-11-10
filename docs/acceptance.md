@@ -70,13 +70,17 @@ this: it's a wallet.**
 | 12 | pending | |
 | 13 | pending | |
 | 14 | pending | |
-| B1 | pending | Bitkit version: · pubky made in Bitkit or adopted from Ring: · iOS prompt: |
-| B2 | pending | Pause after coming back: |
-| B3 | pending | |
-| B4 | pending | |
-| B5 | pending | |
-| B6 | pending | |
-| B7 | pending | |
+| B1 | not run as written | Bitkit version: 3.1.0 · pubky made in Bitkit or adopted from Ring: not recorded · iOS prompt: not recorded. The first tap on this phone came from a throwaway probe build earlier the same day. |
+| B2 | pass, in part | Sign in, Authorize in Bitkit, come back by hand: "Waiting for Bitkit", then signed in. Not run: force-quitting Bitkit first, its PIN, checking the sheet's permissions. Pause after coming back: not recorded. |
+| B3 | pass | Two runs, not three. |
+| B4 | pass | |
+| B5 | pass | |
+| B6 | pass, in part | A post written and deleted; the profile edit was not run. |
+| B7 | pass, in part | Signed out, then signed in with Bitkit again (each run started signed out); the relaunch while signed out was not run on its own. |
+
+The Bitkit steps ran on 2026-11-10 on the same iPhone 15 Pro, with Bitkit 3.1.0 and a Debug build of `357623d` (merged
+as `27e8f3d`, same tree), from a shortened list of the steps above; each note says what that list left out. Ring step
+1 passed again on that build.
 
 First device install required trusting the developer certificate once (Settings > General > VPN & Device
 Management), as expected for a Personal Team build.
