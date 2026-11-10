@@ -2,7 +2,8 @@
 
 Native SwiftUI iPhone app for [Pubky](https://pubky.app), built to reach feature parity with the web app
 ([`pubky/franky`](https://github.com/pubky/franky)) while reusing its data model and design system. It signs in
-with [Pubky Ring](https://pubkyring.app/), reads the social graph from Nexus, and writes to the user's homeserver:
+with [Pubky Ring](https://pubkyring.app/) or [Bitkit](https://bitkit.to/), reads the social graph from Nexus, and
+writes to the user's homeserver:
 objects built by [`pubky-app-specs`](https://github.com/pubky/pubky-app-specs) (and the web's own `settings.json`)
 and file bytes (photos, videos, audio and other files), through the app's own Rust crate over the
 [`pubky`](https://github.com/pubky/pubky-homeserver) SDK.
@@ -107,8 +108,8 @@ menu on them stay separate controls.
 
 - Xcode 26.6 with the iOS 26.5 platform installed (simulator runtime and device support).
 - iOS 17.0 or later on the device / simulator.
-- A physical iPhone with [Pubky Ring](https://pubkyring.app/) installed for the end-to-end sign-in; the simulator
-  can build and run every screen through debug fixtures but cannot open Ring.
+- A physical iPhone with [Pubky Ring](https://pubkyring.app/) or [Bitkit](https://bitkit.to/) installed for the
+  end-to-end sign-in; the simulator can build and run every screen through debug fixtures but can open neither.
 - [XcodeGen](https://github.com/yonaskolb/XcodeGen) only if you change `project.yml` (`brew install xcodegen`).
 - Rust via [rustup](https://rustup.rs) to build `PubkyAppSpecsKit`. The crate pins 1.99.1 (`rust-toolchain.toml`, rustup fetches
   it); `bootstrap.sh` adds the iOS targets.
@@ -209,7 +210,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   App/                      @main, AppDependencies (live wiring; fixtures in Debug)
   Configuration/            AppConfiguration (Nexus, CDN, web app and Homegate URLs, the sign-up homeserver), FeatureFlags
   SDK/                      PubkySDKClient (public reads) and GrantAuthClient, with their live clients over the crate
-  Auth/                     PubkyAuthService, x-callback URL builder, callback validation, deadline clock, SignupInvite
+  Auth/                     PubkyAuthService, AuthSigner, x-callback URL builder, callback validation, deadline clock, SignupInvite
   Session/                  SessionStore, KeychainSessionStore, InMemorySessionStore, PendingFlowStore, SessionHolder
   Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds
   Social/                   SocialWriteService: specs object -> PUT/DELETE through the held session

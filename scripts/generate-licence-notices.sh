@@ -190,7 +190,7 @@ $packages
   part for the icons derived from Feather.
 - **Inter Tight** fonts in \`PubkyApp/Resources/Fonts\`: SIL Open Font License 1.1.
 
-The Pubky Ring logo and the App Store badge are trademarks of their owners, not open-source licences: they have no entry.
+The Pubky Ring logo, the Bitkit logo and the App Store badge are trademarks of their owners, not open-source licences: they have no entry.
 EOF
   while IFS=$'\t' read -r title file; do
     # LicensePlist splits a text into groups at its horizontal rules; joined back, it reads as one text again.

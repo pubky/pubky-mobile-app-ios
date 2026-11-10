@@ -21,6 +21,27 @@ after 60 seconds, which several steps rely on.
 | 13 | With Ring holding no pubky (a fresh Ring install), **New here?** through to Continue. | The sign-up works, with no "No Pubkys exist". Note what Ring shows on its very first launch, before its terms. |
 | 14 | Verify a code so Install shows. Tap the App Store badge, then force-quit the app from the app switcher. Reopen it and tap **New here?**. | Install directly, with no phone step; Continue works with that code. |
 
+## Sign in with Bitkit
+
+Run these on a physical iPhone, in a Debug build from Xcode with the debugger attached, with Bitkit 3.0.1 or newer, an
+onboarded wallet and a pubky on Bitkit's Profile screen. Note the Bitkit version, and whether that pubky was made in Bitkit
+or adopted from Ring. Sign out of the app before each run, so the profile check runs. Bitkit never returns to the app and
+sends nothing on a cancel, so every step comes back by hand. Run B1 first: a first-time prompt can be seen only once.
+
+| # | Step | Expected |
+|---|------|----------|
+| B1 | With Bitkit running, the first tap of **Sign in with Bitkit** on this phone. If iOS asks whether to open Bitkit, tap Cancel once and note which notice shows, then try again and Open. | Bitkit opens its Authorize sheet. Note whether a prompt appeared. |
+| B2 | Force-quit Bitkit, with its PIN on. Tap **Sign in with Bitkit**, enter the PIN, check the sheet shows pubky.app and `/pub/pubky.app` READ, WRITE, tap Authorize, OK, and come back within 5 s with the iOS back link. | The correct account: Home, or the onboarding for a pubky with no `pubky.app` profile. Note the pause after coming back. |
+| B3 | With Bitkit running and unlocked, Authorize within 10 s, stay in Bitkit for 60 s, then come back. Three runs. | Signed in each time, with no "Couldn't restore your session" and no failed profile. |
+| B4 | Cancel in Bitkit, come back, tap **Cancel** in the app, then sign in again. | "Waiting for Bitkit", never "Finishing sign-in…"; then "Sign-in cancelled"; the next sign-in works. |
+| B5 | Signed in through Bitkit, terminate the app from the app switcher and reopen it. | The session restores with Bitkit not involved. |
+| B6 | Signed in through Bitkit, write a post, delete it and edit the profile. | The writes work. |
+| B7 | Signed in through Bitkit, tap **Sign Out**, relaunch, then sign in with Bitkit again. | Signed out, and stays so across the relaunch; Bitkit still authorizes the next sign-in. |
+
+"Not installed" is tested on the simulator, which has no Bitkit: run a Debug build with no `-uiFixture` and tap
+**Sign in with Bitkit**. Expected: "Bitkit isn't available", with no store link. **Never uninstall Bitkit from a phone for
+this: it's a wallet.**
+
 ## Record
 
 | Field | Value |
@@ -48,6 +69,13 @@ after 60 seconds, which several steps rely on.
 | 12 | pending | |
 | 13 | pending | |
 | 14 | pending | |
+| B1 | pending | Bitkit version: · pubky made in Bitkit or adopted from Ring: · iOS prompt: |
+| B2 | pending | Pause after coming back: |
+| B3 | pending | |
+| B4 | pending | |
+| B5 | pending | |
+| B6 | pending | |
+| B7 | pending | |
 
 First device install required trusting the developer certificate once (Settings > General > VPN & Device
 Management), as expected for a Personal Team build.
