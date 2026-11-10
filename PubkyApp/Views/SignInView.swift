@@ -30,67 +30,70 @@ struct SignInView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-            VStack(alignment: .leading, spacing: 0) {
-                Image(.pubkyLogo)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 109, height: 36)
-                    .accessibilityLabel("Pubky")
-                    .padding(.top, Spacing.s6)
-
-                // Figma: container padding-top 96 + section padding-top 32, header overlaid at 24.
-                Text("\(Text("Unlock ").foregroundStyle(Color.baseBrand))\(Text("the web.").foregroundStyle(Color.baseForeground))")
-                    .font(PubkyFont.title)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isHeader)
-                    .padding(.top, Spacing.s24 + Spacing.s8 - Spacing.s6 - 36)
-
-                Text("Your keys, your content, your rules.")
-                    .font(PubkyFont.lead)
-                    .foregroundStyle(Color.baseMutedForeground)
-                    .padding(.top, Spacing.s6)
-
-                if let notice {
-                    NoticeView(notice: notice)
+            // Scrolls only where it does not fit, such as an iPhone SE with a notice showing.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    Image(.pubkyLogo)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 109, height: 36)
+                        .accessibilityLabel("Pubky")
                         .padding(.top, Spacing.s6)
-                }
 
-                Button(action: signIn) {
-                    signerLabel("Sign in with Pubky Ring", icon: .iconLogIn)
-                }
-                .buttonStyle(.pubky(.action, size: .large))
-                .disabled(isStarting)
-                .accessibilityIdentifier(AccessibilityID.signInButton)
-                .padding(.top, Spacing.s6)
+                    // Figma: container padding-top 96 + section padding-top 32, header overlaid at 24.
+                    Text("\(Text("Unlock ").foregroundStyle(Color.baseBrand))\(Text("the web.").foregroundStyle(Color.baseForeground))")
+                        .font(PubkyFont.title)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityAddTraits(.isHeader)
+                        .padding(.top, Spacing.s24 + Spacing.s8 - Spacing.s6 - 36)
 
-                if let signInWithBitkit {
-                    Button(action: signInWithBitkit) {
-                        signerLabel("Sign in with Bitkit", icon: .iconBitkit)
+                    Text("Your keys, your content, your rules.")
+                        .font(PubkyFont.lead)
+                        .foregroundStyle(Color.baseMutedForeground)
+                        .padding(.top, Spacing.s6)
+
+                    if let notice {
+                        NoticeView(notice: notice)
+                            .padding(.top, Spacing.s6)
+                    }
+
+                    Button(action: signIn) {
+                        signerLabel("Sign in with Pubky Ring", icon: .iconLogIn)
                     }
                     .buttonStyle(.pubky(.action, size: .large))
                     .disabled(isStarting)
-                    .accessibilityIdentifier(AccessibilityID.signInBitkitButton)
-                    .padding(.top, Spacing.s3)
-                }
+                    .accessibilityIdentifier(AccessibilityID.signInButton)
+                    .padding(.top, Spacing.s6)
 
-                if let join {
-                    Button(action: join) {
-                        Label {
-                            Text("New here?")
-                        } icon: {
-                            Image(.iconUserRoundPlus).resizable()
+                    if let signInWithBitkit {
+                        Button(action: signInWithBitkit) {
+                            signerLabel("Sign in with Bitkit", icon: .iconBitkit)
                         }
+                        .buttonStyle(.pubky(.action, size: .large))
+                        .disabled(isStarting)
+                        .accessibilityIdentifier(AccessibilityID.signInBitkitButton)
+                        .padding(.top, Spacing.s3)
                     }
-                    .buttonStyle(.pubky(.secondary, size: .large))
-                    .disabled(isStarting)
-                    .accessibilityIdentifier(AccessibilityID.signInJoin)
-                    .padding(.top, Spacing.s3)
-                }
 
-                Spacer()
+                    if let join {
+                        Button(action: join) {
+                            Label {
+                                Text("New here?")
+                            } icon: {
+                                Image(.iconUserRoundPlus).resizable()
+                            }
+                        }
+                        .buttonStyle(.pubky(.secondary, size: .large))
+                        .disabled(isStarting)
+                        .accessibilityIdentifier(AccessibilityID.signInJoin)
+                        .padding(.top, Spacing.s3)
+                    }
+                }
+                .padding(.horizontal, Spacing.s4)
+                .padding(.bottom, Spacing.s6)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .padding(.horizontal, Spacing.s4)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .clipped()
         .accessibilityElement(children: .contain)
