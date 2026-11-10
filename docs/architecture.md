@@ -156,7 +156,7 @@ stays with Ring, as on the web's Scan page, because Bitkit accepts only the sign
   who signed, so Settings names both, and its "Open Pubky Ring" does nothing for someone without Ring.
 - **No callbacks.** Bitkit never returns to the app and sends nothing on a denial or a cancel, as on the web. The user comes
   back by hand and the approval arrives over the relay as usual. A return is no evidence of approval, so the screen stays
-  on "Waiting for Bitkit" until the session arrives, Cancel or the deadline.
+  on "Waiting for Bitkit" until the session arrives, Cancel, the deadline or a failed wait ("Sign-in failed").
 - **Not installed.** `UIApplication.open` returning false gives `.bitkitUnavailable`, with no store link, as the web has none
   on sign-in. `open` works without `bitkit` in `LSApplicationQueriesSchemes` (a real iPhone, Bitkit 3.1.0), so it is not there.
 
