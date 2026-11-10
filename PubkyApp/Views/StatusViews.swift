@@ -70,7 +70,7 @@ struct UnsupportedSessionView: View {
                 Text("This session can't be used")
                     .font(.title2.weight(.semibold))
                     .multilineTextAlignment(.center)
-                Text("A saved session from another version of this app was found and this version can't read it. Sign out to remove it, then sign in again with Pubky Ring.")
+                Text("A saved session from another version of this app was found and this version can't read it. Sign out to remove it, then sign in again.")
                     .font(.body)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)

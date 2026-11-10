@@ -25,6 +25,9 @@ enum FeatureFlags {
     /// Install screen, whose "Continue with Pubky Ring" asks Ring to create and sign up the pubky. Needs `onboarding` (the
     /// `profile.json` check that starts the new account's onboarding). `false` hides "New here?".
     static let phoneSignup = onboarding
+    /// Signing in with Bitkit next to Pubky Ring (architecture.md, "Signing in with Bitkit"): the sign-in screen's
+    /// "Sign in with Bitkit". `false` hides the button.
+    static let bitkitSignIn = true
     /// Video, audio and other files on posts, replies and reposts, next to photos (architecture.md, Binary uploads).
     /// `false` keeps the photo picker to photos and the Add image button a plain photo button (no Choose File), and the
     /// composer refuses anything but images.

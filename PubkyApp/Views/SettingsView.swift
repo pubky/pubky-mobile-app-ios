@@ -303,7 +303,7 @@ struct AccountSettingsCard: View {
     var deleteAccount: (() -> Void)?
 
     var body: some View {
-        SettingsCard(section: .account, description: "Your keys live in Pubky Ring; this app only holds a session.") {
+        SettingsCard(section: .account, description: "Your keys live in Pubky Ring or Bitkit; this app only holds a session.") {
             SettingsOption(
                 title: "Sign out from Pubky",
                 description: "Sign out to protect your account from unauthorized access.",
@@ -324,7 +324,7 @@ struct AccountSettingsCard: View {
             SettingsDivider()
             SettingsOption(
                 title: "Backup your account",
-                description: "Your recovery phrase and keys are managed by Pubky Ring. Back them up from there.",
+                description: "Your recovery phrase and keys are managed by Pubky Ring or Bitkit. Back them up from there.",
                 buttonTitle: "Open Pubky Ring",
                 icon: .iconLockKeyhole,
                 action: { UIApplication.shared.open(URL(string: "pubkyring://")!) }

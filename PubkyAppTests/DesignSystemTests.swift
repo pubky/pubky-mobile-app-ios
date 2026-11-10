@@ -23,7 +23,7 @@ struct DesignSystemTests {
         #expect(UIColor(named: name, in: .main, compatibleWith: nil) != nil, "\(name) color set missing")
     }
 
-    @Test(arguments: ["PubkyLogo", "IconLogIn", "Swirl"])
+    @Test(arguments: ["PubkyLogo", "IconLogIn", "IconBitkit", "Swirl"])
     func imageAssetExists(name: String) {
         #expect(UIImage(named: name, in: .main, compatibleWith: nil) != nil, "\(name) image set missing")
     }

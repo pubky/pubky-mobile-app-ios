@@ -38,7 +38,7 @@ struct RootView: View {
                         Task { await model.signUp(with: invite) }
                     }
                 } else {
-                    SignInView(notice: notice, join: FeatureFlags.phoneSignup ? { openJoin() } : nil) {
+                    SignInView(notice: notice, join: FeatureFlags.phoneSignup ? { openJoin() } : nil, signInWithBitkit: signInWithBitkit) {
                         Task { await model.signIn() }
                     }
                 }
@@ -46,11 +46,11 @@ struct RootView: View {
                 if let fairAccess, fairAccess.step == .install {
                     FairAccessScreen(model: fairAccess, isStarting: true, close: {}, startOver: {}) { _ in }
                 } else {
-                    // "New here?" stays, disabled, so the screen does not change shape while Ring is being prepared.
-                    SignInView(notice: nil, isStarting: true, join: FeatureFlags.phoneSignup ? {} : nil) {}
+                    // "New here?" and Bitkit's button stay, disabled, so the screen does not change shape while the signer is being prepared.
+                    SignInView(notice: nil, isStarting: true, join: FeatureFlags.phoneSignup ? {} : nil, signInWithBitkit: signInWithBitkit) {}
                 }
-            case .waitingForRing(_, let awaiting):
-                WaitingForRingView(isFinishing: awaiting) {
+            case .waitingForRing(let attempt, let awaiting):
+                WaitingForRingView(isFinishing: awaiting, signerName: attempt.signer.displayName) {
                     model.cancelSignIn()
                 }
             case .restoreFailed(let message):
@@ -86,6 +86,12 @@ struct RootView: View {
         .background(Color.baseBackground.ignoresSafeArea())
         .preferredColorScheme(.dark)
         .tint(Color.baseBrand)
+    }
+
+    /// The sign-in screen's Bitkit action, nil with `FeatureFlags.bitkitSignIn` off.
+    private var signInWithBitkit: (() -> Void)? {
+        guard FeatureFlags.bitkitSignIn else { return nil }
+        return { Task { await model.signIn(with: .bitkit) } }
     }
 
     private func openJoin() {

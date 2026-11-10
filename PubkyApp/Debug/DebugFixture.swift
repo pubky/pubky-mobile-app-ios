@@ -220,14 +220,16 @@ enum DebugFixture: String, CaseIterable {
         )
 
         if case .authenticated = self {
-            // Simulate Ring: open the x-success callback back into the app, then the approval arrives on the relay.
+            // Simulate Ring: open the x-success callback back into the app, then the approval arrives on the relay. Real Bitkit
+            // never calls back, so a `bitkit://` link only gets the approval.
             let withoutPubky = arguments.contains(Self.ringWithoutPubkyArgument)
             opener.onOpen = { url in
                 if withoutPubky, !url.absoluteString.hasPrefix("pubkyauth://signup_grant") { return }
                 guard let callback = FakeURLOpener.callbackURL(in: url, key: "x-success") else { return }
+                let callsBack = url.scheme != "bitkit"
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(300))
-                    await model.handle(url: callback)
+                    if callsBack { await model.handle(url: callback) }
                     sdk.resolveNextAwait(with: SDKFixtures.sessionResponse(sessionSecret: SDKFixtures.wellFormedSessionSecret))
                 }
             }
