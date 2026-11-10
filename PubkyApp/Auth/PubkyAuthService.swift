@@ -102,7 +102,8 @@ final class PubkyAuthService {
 
     /// Starts the flow, saves it and returns the attempt. With `invite`, Ring is asked to create and sign up a pubky first
     /// (a sign-up link). The saved record is written before anything is returned: if that fails nothing is opened.
-    func beginAttempt(signup invite: SignupInvite? = nil) async throws(AuthServiceError) -> AuthAttempt {
+    /// `signer` only goes on the attempt: the saved record is the same for every signer.
+    func beginAttempt(signup invite: SignupInvite? = nil, signer: AuthSigner = .ring) async throws(AuthServiceError) -> AuthAttempt {
         guard liveAttempt == nil else { throw .attemptInProgress }
 
         let id = UUID()
@@ -151,7 +152,8 @@ final class PubkyAuthService {
             id: id,
             authorizationURL: url,
             deadline: clock.now.advanced(by: policy.attemptTimeout),
-            isSignUp: invite != nil
+            isSignUp: invite != nil,
+            signer: signer
         )
         liveAttempt = attempt
         liveFlow = flow

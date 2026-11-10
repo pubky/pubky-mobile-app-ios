@@ -1,6 +1,6 @@
 import Foundation
 
-/// Why the signed-out screen shows a notice. Copy is static; nothing user- or Ring-provided is
+/// Why the signed-out screen shows a notice. Copy is static; nothing user- or signer-provided is
 /// interpolated.
 enum SignInNotice: Equatable, Sendable {
     case cancelled
@@ -8,6 +8,8 @@ enum SignInNotice: Equatable, Sendable {
     case ringDeclined(RingErrorCode)
     /// `UIApplication.open` returned false: Ring is not installed or the scheme is blocked.
     case ringUnavailable
+    /// The same for Bitkit. There is no store link: the web has none on sign-in.
+    case bitkitUnavailable
     /// The flow could not be started, or failed while waiting for approval.
     case sdkFailed
     /// The session could not be written to the Keychain; it was revoked.

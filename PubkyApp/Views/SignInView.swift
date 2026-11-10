@@ -129,6 +129,7 @@ struct SignInView: View {
             case .expired, .staleCallback: return "Sign-in expired"
             case .ringDeclined: return "Pubky Ring couldn't complete the sign-in"
             case .ringUnavailable: return "Pubky Ring isn't available"
+            case .bitkitUnavailable: return "Bitkit isn't available"
             case .sdkFailed: return "Sign-in failed"
             case .persistenceFailed: return "Couldn't save your session"
             }
@@ -146,6 +147,8 @@ struct SignInView: View {
                 return "Ring ran into an error while authorizing. Try again from the start."
             case .ringUnavailable:
                 return "Pubky Ring needs to be installed on this iPhone to sign in. Install it, then try again."
+            case .bitkitUnavailable:
+                return "Bitkit needs to be installed on this iPhone to sign in with it. Install it, then try again."
             case .sdkFailed:
                 return "The sign-in couldn't be completed. Check your connection and try again."
             case .persistenceFailed:

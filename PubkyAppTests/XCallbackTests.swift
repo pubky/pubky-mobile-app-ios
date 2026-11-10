@@ -50,6 +50,59 @@ struct XCallbackURLBuilderTests {
     }
 }
 
+/// `handoffURL` is web `toBitkitIosAuthUrl`: the vectors are `deeplink.test.ts`'s, apart from its empty string, which is no `URL`.
+struct AuthSignerTests {
+    static let grantQuery =
+        "caps=%2Fpub%2Fpubky.app%2F%3Arw%2C%2Fpriv%2Fsocial%2F%3Arw&relay=https%3A%2F%2Frelay.example%2Finbox%2F&secret=a%2Bb_c&cid=pubky.app&cpk=key&label=a+b%20c&label=%2f"
+
+    /// Links Bitkit's handoff leaves as they are. The sign-up grant is the app's own shape.
+    static let notSignInGrants = [
+        "pubkyauth://signin?caps=x&secret=s",
+        "pubkyauth://signup?invite=test",
+        "pubkyauth://signup_grant?caps=x&secret=s&hs=homeserver&st=TEST-0000-0000",
+        "pubkyauth://signin_grant",
+        "pubkyauth://signin_grant?",
+        "https://pubky.app/?secret=s",
+        "bitkit://pubky-auth/signin?caps=x&secret=s",
+    ]
+
+    @Test func bitkitOpensTheSameGrantWithoutChangingQueryOrderOrEncoding() throws {
+        let url = try #require(URL(string: "pubkyauth://signin_grant?\(Self.grantQuery)"))
+        #expect(AuthSigner.bitkit.handoffURL(for: url).absoluteString == "bitkit://pubky-auth/signin?\(Self.grantQuery)")
+    }
+
+    @Test func bitkitKeepsTheXCallbacksOnTheAppsOwnLink() throws {
+        let base = try #require(URL(string: SDKFixtures.authorizationURL))
+        let callbacks = XCallbackURLBuilder.callbacks(policy: .production, attempt: UUID())
+        let url = XCallbackURLBuilder.appendingCallbacks(callbacks, to: base)
+        let prefix = "pubkyauth://signin_grant?"
+        #expect(url.absoluteString.hasPrefix(prefix))
+        let query = String(url.absoluteString.dropFirst(prefix.count))
+        for key in ["x-source=", "x-success=", "x-error=", "x-cancel="] {
+            #expect(query.contains("&\(key)"), "\(key)")
+        }
+
+        #expect(AuthSigner.bitkit.handoffURL(for: url).absoluteString == "bitkit://pubky-auth/signin?\(query)")
+    }
+
+    @Test(arguments: notSignInGrants)
+    func bitkitLeavesAnythingElseUnchanged(_ text: String) throws {
+        let url = try #require(URL(string: text))
+        #expect(AuthSigner.bitkit.handoffURL(for: url).absoluteString == text)
+    }
+
+    @Test(arguments: notSignInGrants + ["pubkyauth://signin_grant?\(grantQuery)"])
+    func ringTakesEveryLinkAsItIs(_ text: String) throws {
+        let url = try #require(URL(string: text))
+        #expect(AuthSigner.ring.handoffURL(for: url) == url)
+    }
+
+    @Test func displayNames() {
+        #expect(AuthSigner.ring.displayName == "Pubky Ring")
+        #expect(AuthSigner.bitkit.displayName == "Bitkit")
+    }
+}
+
 struct AuthCallbackTests {
     let policy = AuthPolicy.production
     let attempt = UUID()
