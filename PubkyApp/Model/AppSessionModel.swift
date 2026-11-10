@@ -232,7 +232,8 @@ final class AppSessionModel {
     }
 
     /// Entry point for `scenePhase == .active`. A manual return from Ring is treated as evidence of approval. A return from
-    /// Bitkit is not: every return from it is by hand, approved or not, so the screen waits for the session, Cancel or the deadline.
+    /// Bitkit is not: every return from it is by hand, approved or not, so the screen waits for the session, Cancel, the deadline
+    /// or a failed wait.
     func sceneDidBecomeActive() async {
         if restoreDeferred {
             restoreDeferred = false
