@@ -21,16 +21,15 @@ struct HotView: View {
         .navigationTitle("Hot")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(Color.baseBackground, for: .navigationBar)
+        // A bottom-bar destination: the bar is the way out, so there is no Back. Filters sit where Back was, as Home's do.
+        .navigationBarBackButtonHidden(true)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    draft = model.filter
-                    showsFilters = true
-                } label: {
-                    Image(.iconSlidersHorizontal).resizable().frame(width: 24, height: 24)
-                }
-                .accessibilityLabel("Filters")
-                .accessibilityIdentifier(AccessibilityID.hotFilters)
+            // On iOS 26 toolbar items sit on a shared glass background; the outline button brings its own.
+            if #available(iOS 26, *) {
+                ToolbarItem(placement: .topBarLeading) { filtersButton }
+                    .sharedBackgroundVisibility(.hidden)
+            } else {
+                ToolbarItem(placement: .topBarLeading) { filtersButton }
             }
         }
         .overlay {
@@ -42,6 +41,26 @@ struct HotView: View {
         .task { await model.onAppear() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.hotScreen)
+    }
+
+    /// The outline icon button (`variant=Outline`, `size=icon`): a white icon in a translucent circle with a border.
+    private var filtersButton: some View {
+        Button {
+            draft = model.filter
+            showsFilters = true
+        } label: {
+            Image(.iconSlidersHorizontal)
+                .resizable()
+                .frame(width: 20, height: 20)
+                .foregroundStyle(Color.baseForeground)
+                .frame(width: 40, height: 40)
+                .background(Color.baseForeground.opacity(0.05), in: Circle())
+                .overlay { Circle().strokeBorder(Color.baseBorder, lineWidth: 1) }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Filters")
+        .accessibilityIdentifier(AccessibilityID.hotFilters)
     }
 
     private func icon(_ section: HotModel.Section) -> ImageResource {
@@ -60,12 +79,7 @@ struct HotView: View {
         case .users:
             users
         case .posts:
-            VStack(alignment: .leading, spacing: Spacing.s2) {
-                SectionTitle(text: "Trending posts")
-                    .padding(.horizontal, Spacing.s4)
-                    .padding(.top, Spacing.s6)
-                PostListView(model: model.posts, endpoints: endpoints, emptyTitle: "Nothing trending", emptyDetail: "Popular posts will show up here.")
-            }
+            PostListView(model: model.posts, endpoints: endpoints, bottomInset: BottomBar.height, emptyTitle: "Nothing trending", emptyDetail: "Popular posts will show up here.")
         }
     }
 
@@ -100,6 +114,7 @@ struct HotView: View {
             }
             .padding(.horizontal, Spacing.s4)
             .padding(.vertical, Spacing.s6)
+            .clearsBottomBar()
         }
         .refreshable { await model.refresh() }
     }
@@ -107,7 +122,6 @@ struct HotView: View {
     private var users: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.s3) {
-                SectionTitle(text: "Active users")
                 switch model.usersPhase {
                 case .idle, .loading:
                     HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 120)
@@ -128,6 +142,7 @@ struct HotView: View {
             }
             .padding(.horizontal, Spacing.s4)
             .padding(.vertical, Spacing.s6)
+            .clearsBottomBar()
         }
         .refreshable { await model.refresh() }
     }
