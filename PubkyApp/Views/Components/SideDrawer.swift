@@ -4,7 +4,7 @@ import SwiftUI
 /// `base/border` edge and the `shadow/2xl` drop shadow. Tap the backdrop or swipe to dismiss. For VoiceOver the
 /// panel is modal (the screen behind it is out of reach), focus moves into it when it opens, and the two-finger
 /// scrub (escape) closes it. The modal trait only reaches the drawer's siblings, so the drawer also reports itself
-/// to `DrawerPresence`, for what the shell draws over the whole stack (the bottom bar).
+/// to `DrawerPresence`, for what the shell draws over the whole stack: the bottom bar, which goes while it is open.
 struct SideDrawer<Content: View>: View {
     @Binding var isPresented: Bool
     var edge: HorizontalEdge = .leading
@@ -75,8 +75,9 @@ struct SideDrawer<Content: View>: View {
     }
 }
 
-/// Which side drawers are open on screen. The shell reads it to take the floating bottom bar out of VoiceOver's
-/// reach while one is: the bar is drawn over the navigation stack, outside the drawer's modal container.
+/// Which side drawers are open on screen. The shell reads it to hide the floating bottom bar while one is: the bar is
+/// drawn over the navigation stack, so it would cover the drawer and stay within VoiceOver's reach outside its modal
+/// container.
 @MainActor
 @Observable
 final class DrawerPresence {
