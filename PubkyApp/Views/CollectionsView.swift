@@ -80,12 +80,12 @@ struct CollectionsView: View {
                 VStack(alignment: .leading, spacing: Spacing.s3) {
                     SectionTitle(text: "My Collections")
                     BookmarksCard(count: bookmarkCount, open: openBookmarks)
-                    section(model.mine, empty: "Collections you create will show up here.")
+                    section(model.mine)
                     newCollectionCTA
                 }
                 VStack(alignment: .leading, spacing: Spacing.s3) {
                     SectionTitle(text: "Followed Collections")
-                    section(model.followed, empty: "Bookmark a collection to follow it here.")
+                    section(model.followed)
                 }
                 VStack(alignment: .leading, spacing: Spacing.s3) {
                     SectionTitle(text: "Discover Collections")
@@ -94,6 +94,8 @@ struct CollectionsView: View {
             }
             .padding(.horizontal, Spacing.s4)
             .padding(.vertical, Spacing.s6)
+            // The last "Show more" scrolls clear of the floating bottom bar.
+            .clearsBottomBar()
         }
         .background(Color.baseBackground)
         .refreshable { await model.refresh() }
@@ -134,8 +136,10 @@ struct CollectionsView: View {
         return deletedPosts?.visible(posts) ?? posts
     }
 
+    /// A section's cards and its "Show more". An empty section shows `empty`, or nothing when it is nil: My Collections
+    /// has the New Collection card under it and Followed its title, so neither needs the line.
     @ViewBuilder
-    private func section(_ feed: HomeTimelineModel, empty: String) -> some View {
+    private func section(_ feed: HomeTimelineModel, empty: String? = nil) -> some View {
         switch feed.phase {
         case .idle, .loading:
             HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }.frame(height: 80)
@@ -146,9 +150,11 @@ struct CollectionsView: View {
         case .loaded:
             let posts = shown(feed)
             if posts.isEmpty {
-                Text(empty)
-                    .font(PubkyFont.body)
-                    .foregroundStyle(Color.baseMutedForeground)
+                if let empty {
+                    Text(empty)
+                        .font(PubkyFont.body)
+                        .foregroundStyle(Color.baseMutedForeground)
+                }
             } else {
                 LazyVStack(spacing: Spacing.s3) {
                     ForEach(posts) { post in
