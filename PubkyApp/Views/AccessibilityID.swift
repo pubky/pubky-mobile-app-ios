@@ -6,6 +6,7 @@ enum AccessibilityID {
     static let signInButton = "signIn.button"
     static let signInBitkitButton = "signIn.bitkitButton"
     static let signInNotice = "signIn.notice"
+    static let signInFooter = "signIn.footer"
     static let ringStoreLink = "signIn.ringStoreLink"
 
     static let waitingScreen = "screen.waiting"
@@ -120,7 +121,6 @@ enum AccessibilityID {
     static let composerCounter = "composer.counter"
     static let composerError = "composer.error"
     static let composerTagField = "composer.tagField"
-    static let composerTagButton = "composer.tagButton"
     static let composerMentionButton = "composer.mentionButton"
     static let composerPhotoButton = "composer.photoButton"
     /// The Add image menu's items (with `postFileAttachments`): Photo Library and Choose File.

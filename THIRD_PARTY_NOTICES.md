@@ -19,7 +19,7 @@ inputs by `scripts/generate-licence-notices.sh`, with cargo-about 0.9.2 and Lice
   part for the icons derived from Feather.
 - **Inter Tight** fonts in `PubkyApp/Resources/Fonts`: SIL Open Font License 1.1.
 
-The Pubky Ring logo, the Bitkit logo and the App Store badge are trademarks of their owners, not open-source licences: they have no entry.
+The Pubky Ring logo, the Bitkit logo, the Synonym and Tether logos, the X logo and the App Store badge are trademarks of their owners, not open-source licences: they have no entry.
 
 ## Inter Tight
 
