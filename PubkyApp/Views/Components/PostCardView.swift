@@ -22,10 +22,14 @@ struct PostCardView: View {
     @State private var tagsExpanded = false
     @State private var tagsPanel: PostTagsPanelModel?
 
-    init(post: TimelinePost, endpoints: NexusEndpoints, isExpanded: Bool = false) {
+    /// On a collection's own page, the hero's actions (Follow / Unfollow, Delete), drawn inside its card.
+    private let collectionActions: AnyView?
+
+    init(post: TimelinePost, endpoints: NexusEndpoints, isExpanded: Bool = false, collectionActions: AnyView? = nil) {
         loaded = post
         self.endpoints = endpoints
         self.isExpanded = isExpanded
+        self.collectionActions = collectionActions
     }
 
     /// `loaded`, with the text of an edit the homeserver accepted while Nexus has not indexed it yet.
@@ -56,7 +60,7 @@ struct PostCardView: View {
             if isBlurred {
                 blurredCollection
             } else {
-                CollectionCardView(collection: collection, post: post, endpoints: endpoints, opensCollection: !isExpanded)
+                CollectionCardView(collection: collection, post: post, endpoints: endpoints, opensCollection: !isExpanded, isHero: isExpanded, actions: collectionActions)
             }
         } else {
             regularCard
