@@ -165,7 +165,7 @@ struct ComposerView: View {
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                ComposerAccessoryBar(model: model, endpoints: endpoints, focusTagField: focusTagField, pickFiles: { showsFileImporter = true }, pickPhotos: { showsPhotoPicker = true })
+                ComposerAccessoryBar(model: model, endpoints: endpoints, pickFiles: { showsFileImporter = true }, pickPhotos: { showsPhotoPicker = true })
             }
             .navigationTitle(model.screenTitle)
             .navigationBarTitleDisplayMode(.inline)
@@ -243,18 +243,29 @@ struct ComposerView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        ToolbarItem(placement: .cancellationAction) {
-            Button("Cancel", action: cancel)
-                .disabled(model.isPublishing)
-                .accessibilityIdentifier(AccessibilityID.composerCancelButton)
-        }
-        // On iOS 26 toolbar items sit on a shared glass background; the brand capsule brings its own fill.
+        // On iOS 26 toolbar items sit on a shared glass background; the outline and brand capsules bring their own.
         if #available(iOS 26, *) {
+            ToolbarItem(placement: .cancellationAction) { cancelButton }
+                .sharedBackgroundVisibility(.hidden)
             ToolbarItem(placement: .confirmationAction) { ComposerPostButton(model: model) }
                 .sharedBackgroundVisibility(.hidden)
         } else {
+            ToolbarItem(placement: .cancellationAction) { cancelButton }
             ToolbarItem(placement: .confirmationAction) { ComposerPostButton(model: model) }
         }
+    }
+
+    /// Cancel as the Figma outline button, not a bar button in the brand tint: the design system has no green text
+    /// buttons.
+    private var cancelButton: some View {
+        Button(action: cancel) {
+            Text("Cancel")
+                // The toolbar proposes a narrow width; the label stays on one line.
+                .fixedSize()
+        }
+        .buttonStyle(.pubky(.outline, size: .small, fullWidth: false))
+        .disabled(model.isPublishing)
+        .accessibilityIdentifier(AccessibilityID.composerCancelButton)
     }
 
     // MARK: Actions
@@ -272,12 +283,6 @@ struct ComposerView: View {
     /// What the Photo Library shows: photos, and with `postFileAttachments` videos too (not for an article's cover).
     private var pickerFilter: PHPickerFilter {
         model.photosAcceptVideos ? .any(of: [.images, .videos]) : .images
-    }
-
-    /// The text view gives up the keyboard to the tag field; both would otherwise ask for it.
-    private func focusTagField() {
-        model.isFocused = false
-        isTagFieldFocused = true
     }
 
     /// The article editor: one part at a time, chosen by the picker pinned above (web `ArticleComposerTabs`).

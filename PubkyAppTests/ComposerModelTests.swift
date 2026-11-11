@@ -222,15 +222,14 @@ struct ComposerLimitTests {
         #expect(rig.model.canPublish, "an emoji is one character, two UTF-16 units")
     }
 
-    @Test func theCounterAppearsWhenTwoHundredOrFewerRemain() {
+    @Test func aPostAlwaysShowsItsCountAgainstTheLimit() {
         let rig = Rig()
-        #expect(!rig.model.showsCounter)
-        rig.type(String(repeating: "a", count: ComposeRules.postMaxLength - ComposerModel.counterThreshold - 1))
-        #expect(!rig.model.showsCounter && rig.model.remaining == 201)
-        rig.type(String(repeating: "a", count: ComposeRules.postMaxLength - ComposerModel.counterThreshold))
-        #expect(rig.model.showsCounter && rig.model.remaining == 200)
+        #expect(rig.model.showsCounter && rig.model.counterText == "0/\(ComposeRules.postMaxLength)")
+        rig.type("New test")
+        #expect(rig.model.counterText == "8/\(ComposeRules.postMaxLength)")
         rig.type(String(repeating: "a", count: ComposeRules.postMaxLength + 12))
         #expect(rig.model.showsCounter && rig.model.remaining == -12)
+        #expect(rig.model.counterText == "\(ComposeRules.postMaxLength + 12)/\(ComposeRules.postMaxLength)")
     }
 
     @Test func voiceOverReadsTheCounterAndPostByState() {
