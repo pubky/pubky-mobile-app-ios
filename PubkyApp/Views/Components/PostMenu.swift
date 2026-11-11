@@ -38,9 +38,10 @@ struct PostMenuActions: Equatable {
     }
 }
 
-/// The card's "More" pill as a native `Menu`: the same 32pt secondary capsule as the other action pills
-/// (`PostActionPill`), opening copy link, copy text and, on the viewer's own posts, edit and delete or, on somebody
-/// else's, report.
+/// The card's "More" pill (the same 32pt secondary capsule as the other action pills, `PostActionPill`), opening the
+/// Figma "Pubky / Dropdown / Menu More" as a popover: copy link, copy text and, on the viewer's own posts, edit and delete
+/// or, on somebody else's, report. A popover, not a native `Menu`: a menu draws in the system's colours and tints its
+/// icons with the brand, where the design has the `base/popover` panel with muted items.
 struct PostMenuButton: View {
     let post: TimelinePost
     let endpoints: NexusEndpoints
@@ -52,47 +53,17 @@ struct PostMenuButton: View {
     @State private var didCopy = false
     @State private var copyFeedback = 0
     @State private var confirmsDelete = false
+    @State private var showsMenu = false
+    /// What a chosen item does once the popover is gone: a sheet or dialog cannot present while it is still closing.
+    @State private var pendingAction: (() -> Void)?
 
     private var actions: PostMenuActions {
         PostMenuActions(post: post, viewer: deletedPosts?.pubky, isDeleted: deletedPosts?.isDeleted(post) ?? post.isTombstone, webURL: endpoints.configuration.webURL)
     }
 
     var body: some View {
-        Menu {
-            Button {
-                copy(actions.link, announcement: "Link copied")
-            } label: {
-                Label { Text("Copy link to post") } icon: { Image(.iconLink) }
-            }
-            if let text = actions.text {
-                Button {
-                    copy(text, announcement: "Text copied")
-                } label: {
-                    Label { Text("Copy text of post") } icon: { Image(.iconFileText) }
-                }
-            }
-            if actions.canEdit {
-                Button {
-                    compose(.edit(post))
-                } label: {
-                    Label { Text("Edit post") } icon: { Image(.iconSquarePen) }
-                }
-            }
-            if FeatureFlags.reportPost, actions.canReport {
-                Button {
-                    support(.reportPost(postURL: actions.link))
-                } label: {
-                    Label { Text("Report post") } icon: { Image(.iconFlag) }
-                }
-            }
-            if actions.canDelete {
-                Divider()
-                Button(role: .destructive) {
-                    confirmsDelete = true
-                } label: {
-                    Label { Text("Delete post") } icon: { Image(.iconTrash2) }
-                }
-            }
+        Button {
+            showsMenu = true
         } label: {
             Image(didCopy ? .iconCheck : .iconEllipsis)
                 .resizable()
@@ -103,11 +74,20 @@ struct PostMenuButton: View {
                 .background(Color.baseSecondary, in: Capsule())
                 .contentShape(Capsule())
         }
-        .menuOrder(.fixed)
         .buttonStyle(.plain)
         .accessibilityLabel("More")
         .accessibilityHint(hint)
         .accessibilityIdentifier(AccessibilityID.postMenu)
+        .popover(isPresented: $showsMenu) {
+            menu
+                .presentationCompactAdaptation(.popover)
+                .presentationBackground(Color.baseBackground)
+        }
+        .onChange(of: showsMenu) { _, isShown in
+            guard !isShown, let action = pendingAction else { return }
+            pendingAction = nil
+            action()
+        }
         .confirmationDialog("Delete post?", isPresented: $confirmsDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 Task { await deletedPosts?.delete(post) }
@@ -131,6 +111,53 @@ struct PostMenuButton: View {
             try? await Task.sleep(for: .seconds(1.5))
             didCopy = false
         }
+    }
+
+    /// Figma "Pubky / Dropdown / Menu More": 16pt padding, items 10pt apart, a 16pt icon 8pt before `text-base/medium`,
+    /// all in `base/muted-foreground`; Delete post in `base/destructive` under a rule.
+    private var menu: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            item("Copy link to post", icon: .iconLink) { copy(actions.link, announcement: "Link copied") }
+            if let text = actions.text {
+                item("Copy text of post", icon: .iconFileText) { copy(text, announcement: "Text copied") }
+            }
+            if actions.canEdit {
+                item("Edit post", icon: .iconSquarePen, afterClosing: true) { compose(.edit(post)) }
+            }
+            if FeatureFlags.reportPost, actions.canReport {
+                item("Report post", icon: .iconFlag, afterClosing: true) { support(.reportPost(postURL: actions.link)) }
+            }
+            if actions.canDelete {
+                Rectangle().fill(Color.baseBorder).frame(height: 1).padding(.vertical, 5)
+                item("Delete post", icon: .iconTrash2, color: .baseDestructive, afterClosing: true) { confirmsDelete = true }
+            }
+        }
+        .padding(.horizontal, Spacing.s4)
+        .padding(.vertical, Spacing.s4 - 5)
+        .frame(minWidth: 200, alignment: .leading)
+        .fixedSize()
+    }
+
+    /// One row. `afterClosing` waits for the popover to go before acting, for what presents something of its own.
+    private func item(_ title: String, icon: ImageResource, color: Color = .baseMutedForeground, afterClosing: Bool = false, action: @escaping () -> Void) -> some View {
+        Button {
+            if afterClosing { pendingAction = action } else { action() }
+            showsMenu = false
+        } label: {
+            HStack(spacing: Spacing.s2) {
+                Image(icon).resizable().frame(width: 16, height: 16)
+                Text(title)
+                    .font(.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(color)
+            // The rows' 10pt gap, split above and below each, so all of it can be tapped.
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity, minHeight: 34, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
     }
 
     private var hint: String {
