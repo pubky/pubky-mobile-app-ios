@@ -34,6 +34,18 @@ private struct NewCollectionFlow: View {
             case .form: form
             }
         }
+        // The step's buttons stay at the bottom of the screen, above the keyboard while a field has it; the fields scroll.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            Group {
+                switch model.step {
+                case .intro: introActions
+                case .form: formActions
+                }
+            }
+            .padding(.horizontal, Spacing.s6)
+            .padding(.vertical, Spacing.s4)
+            .background(Color.baseBackground)
+        }
         .scrollBounceBehavior(.basedOnSize)
         .scrollDismissesKeyboard(.interactively)
         .background(Color.baseBackground)
@@ -78,16 +90,19 @@ private struct NewCollectionFlow: View {
                 .font(.custom(PubkyFont.Family.regular, size: 14, relativeTo: .subheadline))
                 .foregroundStyle(Color.baseMutedForeground)
                 .fixedSize(horizontal: false, vertical: true)
-            VStack(spacing: Spacing.s3) {
-                Button("Continue") { model.continueToForm() }
-                    .buttonStyle(.pubky(.action, size: .large))
-                    .accessibilityIdentifier(AccessibilityID.collectionsIntroContinue)
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(.pubky(.outline, size: .large))
-                    .accessibilityIdentifier(AccessibilityID.collectionsIntroCancel)
-            }
         }
         .padding(Spacing.s6)
+    }
+
+    private var introActions: some View {
+        VStack(spacing: Spacing.s3) {
+            Button("Continue") { model.continueToForm() }
+                .buttonStyle(.pubky(.action, size: .large))
+                .accessibilityIdentifier(AccessibilityID.collectionsIntroContinue)
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.pubky(.outline, size: .large))
+                .accessibilityIdentifier(AccessibilityID.collectionsIntroCancel)
+        }
     }
 
     /// The web's `public/images/collections-onboarding.webp`; the system decodes WebP. Nil when it cannot be read.
@@ -122,23 +137,26 @@ private struct NewCollectionFlow: View {
                 FormError(text: message)
                     .accessibilityIdentifier(AccessibilityID.collectionFormError)
             }
-            HStack(spacing: Spacing.s4) {
-                Button("Cancel") { dismiss() }
-                    .buttonStyle(.pubky(.outline, size: .large))
-                    .disabled(model.isSaving)
-                    .accessibilityIdentifier(AccessibilityID.collectionFormCancel)
-                Button(action: save) {
-                    HStack(spacing: Spacing.s2) {
-                        if model.isSaving { ProgressView().tint(Color.basePrimaryForeground) }
-                        Text(model.submitTitle)
-                    }
-                }
-                .buttonStyle(.pubky(.action, size: .large))
-                .disabled(!model.canSave)
-                .accessibilityIdentifier(AccessibilityID.collectionFormSave)
-            }
         }
         .padding(Spacing.s6)
+    }
+
+    private var formActions: some View {
+        HStack(spacing: Spacing.s4) {
+            Button("Cancel") { dismiss() }
+                .buttonStyle(.pubky(.outline, size: .large))
+                .disabled(model.isSaving)
+                .accessibilityIdentifier(AccessibilityID.collectionFormCancel)
+            Button(action: save) {
+                HStack(spacing: Spacing.s2) {
+                    if model.isSaving { ProgressView().tint(Color.basePrimaryForeground) }
+                    Text(model.submitTitle)
+                }
+            }
+            .buttonStyle(.pubky(.action, size: .large))
+            .disabled(!model.canSave)
+            .accessibilityIdentifier(AccessibilityID.collectionFormSave)
+        }
     }
 
     /// Web `radiogroup` of Cards, List and Visual: icons over a hairline, the chosen one underlined.
