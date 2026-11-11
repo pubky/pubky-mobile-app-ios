@@ -38,9 +38,6 @@ struct PostDetailView: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Spacing.s3) {
                 postSection
-                if model.collection != nil, let post = model.post {
-                    CollectionHeroActions(post: post, items: shownItems)
-                }
                 if let collection = shownCollection {
                     itemsSection(collection)
                 } else {
@@ -79,7 +76,9 @@ struct PostDetailView: View {
     @ViewBuilder
     private var postSection: some View {
         if let post = model.post {
-            PostCardView(post: post, endpoints: endpoints, isExpanded: true)
+            // A collection's Follow / Unfollow (or Delete) sits inside its card, under the tags.
+            let actions = model.collection != nil ? AnyView(CollectionHeroActions(post: post, items: shownItems)) : nil
+            PostCardView(post: post, endpoints: endpoints, isExpanded: true, collectionActions: actions)
         } else {
             switch model.postPhase {
             case .failed(let error):

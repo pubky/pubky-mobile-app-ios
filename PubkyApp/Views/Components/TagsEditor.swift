@@ -12,6 +12,8 @@ struct TagsEditor: View {
     /// How many chips to show before the rest is folded (nil shows all).
     var limit: Int? = nil
     var showsAdd = true
+    /// The chips on one row that scrolls sideways, instead of wrapping onto more rows.
+    var singleRow = false
     /// When set, the expanded form a post card's tag pill reveals, in place of the chips (web `PostTagsPanel`).
     var panel: PostTagsPanelModel? = nil
 
@@ -39,46 +41,58 @@ struct TagsEditor: View {
         }
     }
 
+    @ViewBuilder
     private var chips: some View {
-        FlowLayout(spacing: Spacing.s2) {
-            ForEach(visible, id: \.label) { tag in
-                TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship) {
-                    if let tags {
-                        Task { await tags.toggle(uri: uri, label: tag.label, nexusRelationship: nexusRelationship(tag.label)) }
-                    } else {
-                        linkHandler.open(.tag(label: tag.label))
-                    }
-                }
-                .opacity(tags?.isPending(uri: uri, label: tag.label) == true ? 0.5 : 1)
-                .accessibilityIdentifier(AccessibilityID.tagChip(tag.label))
-                .accessibilityHint(tags == nil ? "Opens the tag feed" : (tag.relationship ? "Double tap to remove your tag" : "Double tap to add your tag"))
+        if singleRow {
+            ScrollView(.horizontal) {
+                HStack(spacing: Spacing.s2) { chipItems }
             }
-            if let limit, merged.count > limit {
-                Text("+\(merged.count - limit)")
-                    .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
-                    .foregroundStyle(Color.baseMutedForeground)
-                    .frame(minHeight: 32)
-            }
-            if showsAdd, tags != nil {
-                if isAdding {
-                    addField
+            .scrollIndicators(.hidden)
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        } else {
+            FlowLayout(spacing: Spacing.s2) { chipItems }
+        }
+    }
+
+    @ViewBuilder
+    private var chipItems: some View {
+        ForEach(visible, id: \.label) { tag in
+            TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship) {
+                if let tags {
+                    Task { await tags.toggle(uri: uri, label: tag.label, nexusRelationship: nexusRelationship(tag.label)) }
                 } else {
-                    Button {
-                        isAdding = true
-                        focused = true
-                    } label: {
-                        Image(.iconPlus)
-                            .resizable()
-                            .frame(width: 16, height: 16)
-                            .foregroundStyle(Color.baseMutedForeground)
-                            .frame(width: 32, height: 32)
-                            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseBorder, style: StrokeStyle(lineWidth: 1, dash: [3])))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Add tag")
-                    .accessibilityIdentifier(AccessibilityID.addTagButton)
+                    linkHandler.open(.tag(label: tag.label))
                 }
+            }
+            .opacity(tags?.isPending(uri: uri, label: tag.label) == true ? 0.5 : 1)
+            .accessibilityIdentifier(AccessibilityID.tagChip(tag.label))
+            .accessibilityHint(tags == nil ? "Opens the tag feed" : (tag.relationship ? "Double tap to remove your tag" : "Double tap to add your tag"))
+        }
+        if let limit, merged.count > limit {
+            Text("+\(merged.count - limit)")
+                .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
+                .foregroundStyle(Color.baseMutedForeground)
+                .frame(minHeight: 32)
+        }
+        if showsAdd, tags != nil {
+            if isAdding {
+                addField
+            } else {
+                Button {
+                    isAdding = true
+                    focused = true
+                } label: {
+                    Image(.iconPlus)
+                        .resizable()
+                        .frame(width: 16, height: 16)
+                        .foregroundStyle(Color.baseMutedForeground)
+                        .frame(width: 32, height: 32)
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseBorder, style: StrokeStyle(lineWidth: 1, dash: [3])))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Add tag")
+                .accessibilityIdentifier(AccessibilityID.addTagButton)
             }
         }
     }

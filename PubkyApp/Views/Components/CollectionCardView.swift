@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Figma "Pubky / Post / Collection": library icon + name, a "N POSTS" stat pill with the owner's
-/// avatar, the description and the collection's tags, over the cover image when there is one.
+/// avatar, the description and the collection's tags, over the cover image when there is one. On the collection's page
+/// the card also holds the page's actions under its tags.
 struct CollectionCardView: View {
     let collection: CollectionContent
     let post: TimelinePost
@@ -9,6 +10,10 @@ struct CollectionCardView: View {
     /// The card is a button that opens the collection's page (`CardOpenButton`). Off where something else
     /// already opens it: the page itself, and a collection previewed inside a repost.
     var opensCollection = false
+    /// The card heads the collection's own page: its tags stay on one row, which scrolls, to keep the hero compact.
+    var isHero = false
+    /// What the page puts at the foot of its hero (`CollectionHeroActions`), inside the card.
+    var actions: AnyView? = nil
 
     @Environment(\.postLinkHandler) private var linkHandler
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
@@ -19,7 +24,11 @@ struct CollectionCardView: View {
             content
                 .tapOpens(opensCollection, action: open)
 
-            TagsEditor(uri: SocialWriteService.postURI(author: post.details.author, id: post.details.id), nexusTags: post.post.tags)
+            TagsEditor(uri: SocialWriteService.postURI(author: post.details.author, id: post.details.id), nexusTags: post.post.tags, singleRow: isHero)
+
+            if let actions {
+                actions
+            }
         }
         .padding(Spacing.s6)
         .frame(maxWidth: .infinity, alignment: .leading)
