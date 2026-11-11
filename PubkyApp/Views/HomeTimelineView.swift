@@ -66,9 +66,10 @@ struct HomeTimelineView: View {
         // Below the drawers, so an open drawer covers it, and above the floating bar `MainView` overlays.
         .overlay(alignment: .bottomTrailing) {
             if showsComposeButton {
+                // Figma: the bar's own 12pt side padding, and no gap above the bar.
                 ComposeButton()
-                    .padding(.trailing, Spacing.s4)
-                    .padding(.bottom, BottomBar.height + Spacing.s2)
+                    .padding(.trailing, Spacing.s3)
+                    .padding(.bottom, BottomBar.height)
                     .transition(.scale.combined(with: .opacity))
             }
         }
