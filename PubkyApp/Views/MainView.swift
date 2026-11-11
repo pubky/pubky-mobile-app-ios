@@ -276,8 +276,9 @@ private struct HomeRoot: View {
 }
 
 /// The floating bottom bar. Hidden while the keyboard is up: it would otherwise ride on top of the keyboard and
-/// cover whatever field is being edited. The active tab, the unread badge, the keyboard and the open drawers are
-/// read here and nowhere above.
+/// cover whatever field is being edited. Hidden too while a side drawer is open: the bar is drawn over the stack, so
+/// it would sit on top of the drawer's panel and backdrop, where a tap meant to close the drawer would change screens.
+/// The active tab, the unread badge, the keyboard and the open drawers are read here and nowhere above.
 private struct BottomBarHost: View {
     let profile: ProfileState
     let endpoints: NexusEndpoints
@@ -288,15 +289,13 @@ private struct BottomBarHost: View {
 
     var body: some View {
         Group {
-            if !keyboard.isVisible {
+            if !keyboard.isVisible && !drawers.isAnyOpen {
                 BottomBar(profile: profile, endpoints: endpoints, active: router.activeTab, badge: notifications.unreadCount, select: router.select)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeOut(duration: 0.2), value: keyboard.isVisible)
-        // An open drawer is modal, but only within the stack; the bar is drawn over the stack, so it leaves
-        // VoiceOver's reach here.
-        .accessibilityHidden(drawers.isAnyOpen)
+        .animation(.easeInOut(duration: 0.25), value: drawers.isAnyOpen)
     }
 }
 
