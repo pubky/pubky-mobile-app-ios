@@ -5,7 +5,7 @@ import SwiftUI
 /// "add tag" field. Chips wrap like the tags on a post card.
 struct ComposerTagsRow: View {
     @Bindable var model: ComposerModel
-    /// Owned by the sheet so the toolbar's tag button can focus the field.
+    /// Owned by the sheet, which hands the field its focus.
     var isFieldFocused: FocusState<Bool>.Binding
 
     var body: some View {

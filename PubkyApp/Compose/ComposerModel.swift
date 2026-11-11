@@ -102,9 +102,6 @@ final class ComposerModel {
         case fileLoadFailed
     }
 
-    /// The counter shows up when this many characters or fewer remain (web `useCharacterLimitWarning`).
-    static let counterThreshold = 200
-
     let context: ComposeContext
     /// Mention autocomplete for this composer; the view reads `suggestions` from it.
     let mentions: MentionSearchModel
@@ -254,8 +251,11 @@ final class ComposerModel {
     var isOverLimit: Bool { isArticle ? ArticleRules.length(text) > ArticleRules.bodyMaxLength : remaining < 0 }
     /// How far past the limit, for VoiceOver; only meaningful while `isOverLimit`.
     private var overLimitBy: Int { isArticle ? ArticleRules.length(text) - ArticleRules.bodyMaxLength : -remaining }
-    /// An article shows a warning under its body instead of the counter.
-    var showsCounter: Bool { !isArticle && remaining <= Self.counterThreshold }
+    /// A post always shows its count against the limit, "21/2000" (Figma "New Post"); an article shows a warning under its
+    /// body instead.
+    var showsCounter: Bool { !isArticle }
+    /// What the counter reads: the characters typed, out of the limit.
+    var counterText: String { "\(characterCount)/\(ComposeRules.postMaxLength)" }
 
     var isPublishing: Bool { phase == .publishing }
     /// The text and tags can change: not while publishing, and not after it succeeded.

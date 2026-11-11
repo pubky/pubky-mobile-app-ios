@@ -2,11 +2,10 @@ import SwiftUI
 
 /// What rides above the keyboard while composing: the failure of the last publish (else what was not added from
 /// the last pick of attachments), then either the mention suggestions (when a mention is being typed) or the toolbar
-/// with `@`, the tag button, the Add image button and the counter.
+/// with `@`, the Add image button and the counter.
 struct ComposerAccessoryBar: View {
     @Bindable var model: ComposerModel
     let endpoints: NexusEndpoints
-    let focusTagField: () -> Void
     let pickFiles: () -> Void
     let pickPhotos: () -> Void
 
@@ -26,7 +25,7 @@ struct ComposerAccessoryBar: View {
                     .transition(.opacity)
             }
             if model.mentions.suggestions.isEmpty {
-                ComposerToolbar(model: model, focusTagField: focusTagField, pickFiles: pickFiles, pickPhotos: pickPhotos)
+                ComposerToolbar(model: model, pickFiles: pickFiles, pickPhotos: pickPhotos)
             } else {
                 MentionSuggestionsView(suggestions: model.mentions.suggestions, endpoints: endpoints) { model.selectMention($0) }
             }
@@ -40,14 +39,13 @@ struct ComposerAccessoryBar: View {
     }
 }
 
-/// `@`, tag, Add image, Add article and the character counter (web `PostInputActionBar`, minus the emoji that come with
+/// `@`, Add image, Add article and the character counter (web `PostInputActionBar`, minus the emoji that come with
 /// a later milestone). Add image is a menu of Photo Library and Choose File with `postFileAttachments` (the items of
 /// iPhone Safari's own menu for the web's file input), else a plain photo button; it is off at the attachment limit, and
-/// an article has neither it nor `@`. The counter shows when 200 or fewer characters remain and turns destructive over
-/// the limit.
+/// an article has neither it nor `@`. Tags are added in the tags row under the text, which has its own field, so the
+/// toolbar has no tag button. The counter reads "21/2000" on every post and turns destructive over the limit.
 private struct ComposerToolbar: View {
     @Bindable var model: ComposerModel
-    let focusTagField: () -> Void
     let pickFiles: () -> Void
     let pickPhotos: () -> Void
 
@@ -57,9 +55,6 @@ private struct ComposerToolbar: View {
                 ToolbarIconButton(icon: .iconAtSign, label: "Mention someone", identifier: AccessibilityID.composerMentionButton) {
                     model.insertAt()
                 }
-            }
-            if model.isTaggable {
-                ToolbarIconButton(icon: .iconTag, label: "Add tag", identifier: AccessibilityID.composerTagButton, action: focusTagField)
             }
             if FeatureFlags.postAttachments && model.showsPhotoButton {
                 if FeatureFlags.postFileAttachments {
@@ -93,7 +88,7 @@ private struct ComposerToolbar: View {
             }
             Spacer(minLength: Spacing.s2)
             if model.showsCounter {
-                Text("\(model.remaining)")
+                Text(model.counterText)
                     .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
                     .monospacedDigit()
                     .foregroundStyle(model.isOverLimit ? Color.baseDestructive : Color.baseMutedForeground)
