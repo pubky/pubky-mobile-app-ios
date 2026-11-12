@@ -86,7 +86,7 @@ final class ArticleComposeUITests: XCTestCase {
         XCTAssertFalse(app.buttons["composer.articleButton"].exists, "an article cannot be started twice")
         XCTAssertFalse(app.buttons["composer.photoButton"].exists, "the cover is picked in Header")
         XCTAssertFalse(app.buttons["composer.mentionButton"].exists, "there are no mentions in an article")
-        XCTAssertTrue(app.buttons["composer.tagButton"].exists, "tags stay")
+        XCTAssertTrue(app.textFields["composer.tagField"].exists, "tags stay")
         XCTAssertFalse(app.textViews["composer.text"].exists, "the post's text view is gone")
         let tagField = app.textFields["composer.tagField"]
         let body = app.textViews["composer.articleBody"]

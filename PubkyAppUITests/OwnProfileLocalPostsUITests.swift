@@ -64,6 +64,8 @@ final class OwnProfileLocalPostsUITests: XCTestCase {
         XCTAssertTrue(menu.waitForExistence(timeout: 15))
         menu.tap()
         app.buttons["Delete post"].tap()
+        // The confirmation shows once the menu's popover has closed.
+        XCTAssertTrue(app.staticTexts["Delete post?"].waitForExistence(timeout: 5), "the confirmation")
         app.buttons["post.delete.confirm"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["A post I will delete"].waitForNonExistence(timeout: 10))
 

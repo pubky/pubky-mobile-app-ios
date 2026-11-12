@@ -57,10 +57,10 @@ final class ComposeJourneyUITests: XCTestCase {
         field.typeText("Shipping the composer #composetest")
         XCTAssertTrue(element(app, "composer.derivedTag.composetest").waitForExistence(timeout: 5), "the hashtag shows as a tag chip")
 
-        // One explicit tag through the toolbar's tag button, then back to the text.
-        app.buttons["composer.tagButton"].tap()
+        // One explicit tag through the tag field under the text.
         let tagField = app.textFields["composer.tagField"]
         XCTAssertTrue(tagField.waitForExistence(timeout: 5))
+        tagField.tap()
         tagField.typeText("Art\n")
         XCTAssertTrue(element(app, "composer.tag.art").waitForExistence(timeout: 5), "lower-cased chip")
 
