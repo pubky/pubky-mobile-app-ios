@@ -12,26 +12,23 @@ struct HotView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            // Figma "Hot - Tags 375px": Home's navbar (filters, logo), then the tabs right under it.
+            PubkyNavbar {
+                GhostIconButton(icon: .iconSlidersHorizontal, label: "Filters") {
+                    draft = model.filter
+                    showsFilters = true
+                }
+                .accessibilityIdentifier(AccessibilityID.hotFilters)
+            }
             LabelTabsBar(tabs: HotModel.Section.allCases, selected: $model.section, title: \.title, icon: icon) { AccessibilityID.hotTab($0) }
                 .padding(.horizontal, Spacing.s4)
             content
                 .id(model.section)
         }
         .background(Color.baseBackground)
+        // A bottom-bar destination: the bar is the way out, so there is no navigation bar and no Back.
         .navigationTitle("Hot")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color.baseBackground, for: .navigationBar)
-        // A bottom-bar destination: the bar is the way out, so there is no Back. Filters sit where Back was, as Home's do.
-        .navigationBarBackButtonHidden(true)
-        .toolbar {
-            // On iOS 26 toolbar items sit on a shared glass background; the outline button brings its own.
-            if #available(iOS 26, *) {
-                ToolbarItem(placement: .topBarLeading) { filtersButton }
-                    .sharedBackgroundVisibility(.hidden)
-            } else {
-                ToolbarItem(placement: .topBarLeading) { filtersButton }
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .overlay {
             SideDrawer(isPresented: $showsFilters, edge: .leading, width: 224) {
                 HotFilterDrawerView(filter: $draft)
@@ -41,26 +38,6 @@ struct HotView: View {
         .task { await model.onAppear() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.hotScreen)
-    }
-
-    /// The outline icon button (`variant=Outline`, `size=icon`): a white icon in a translucent circle with a border.
-    private var filtersButton: some View {
-        Button {
-            draft = model.filter
-            showsFilters = true
-        } label: {
-            Image(.iconSlidersHorizontal)
-                .resizable()
-                .frame(width: 20, height: 20)
-                .foregroundStyle(Color.baseForeground)
-                .frame(width: 40, height: 40)
-                .background(Color.baseForeground.opacity(0.05), in: Circle())
-                .overlay { Circle().strokeBorder(Color.baseBorder, lineWidth: 1) }
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Filters")
-        .accessibilityIdentifier(AccessibilityID.hotFilters)
     }
 
     private func icon(_ section: HotModel.Section) -> ImageResource {
