@@ -157,6 +157,38 @@ struct HomeTimelineView: View {
     }
 }
 
+/// Figma "Pubky / Navbar / Signed in" on the bottom-bar screens other than Home (Hot, Collections): 48pt slots either
+/// side of the centered logo. An empty slot keeps its width, so the logo stays centered.
+struct PubkyNavbar<Leading: View, Trailing: View>: View {
+    @ViewBuilder var leading: Leading
+    @ViewBuilder var trailing: Trailing
+
+    var body: some View {
+        HStack(spacing: 0) {
+            leading.frame(width: 48, height: 48)
+            Spacer(minLength: 0)
+            Image(.pubkyLogo)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 109, height: 36)
+                .accessibilityLabel("Pubky")
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            trailing.frame(width: 48, height: 48)
+        }
+        .frame(height: 48)
+        .padding(.horizontal, Spacing.s4)
+        .padding(.top, Spacing.s6)
+    }
+}
+
+extension PubkyNavbar where Trailing == EmptyView {
+    init(@ViewBuilder leading: () -> Leading) {
+        self.leading = leading()
+        self.trailing = EmptyView()
+    }
+}
+
 /// Figma "Variant=Ghost, Size=icon": 48pt hit area, 20pt icon.
 struct GhostIconButton: View {
     let icon: ImageResource
