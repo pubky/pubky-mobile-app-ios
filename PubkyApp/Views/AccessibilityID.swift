@@ -199,6 +199,8 @@ enum AccessibilityID {
 
     // New Collection.
     static let collectionsNew = "collections.new"
+    /// The small "New" button beside "My Collections".
+    static let collectionsNewButton = "collections.newButton"
     static let newCollectionSheet = "collections.newSheet"
     static let collectionsIntroContinue = "collections.intro.continue"
     static let collectionsIntroCancel = "collections.intro.cancel"
