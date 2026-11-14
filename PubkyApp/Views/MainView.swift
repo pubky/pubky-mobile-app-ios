@@ -212,7 +212,7 @@ struct MainView: View {
         case .hot:
             HotView(model: hot, endpoints: nexus.endpoints)
         case .collections:
-            CollectionsView(model: collections, endpoints: nexus.endpoints) { router.push(.bookmarks) }
+            CollectionsView(model: collections, endpoints: nexus.endpoints, profile: profile) { router.push(.bookmarks) }
         case .bookmarks:
             BookmarksScreen(nexus: nexus, viewer: pubky)
         case .search:

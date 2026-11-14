@@ -57,6 +57,8 @@ final class CollectionsModel {
 struct CollectionsView: View {
     @Bindable var model: CollectionsModel
     let endpoints: NexusEndpoints
+    /// The viewer's profile, for the avatar beside "My Collections".
+    let profile: ProfileState
     let openBookmarks: () -> Void
 
     @Environment(BookmarkModel.self) private var bookmarks: BookmarkModel?
@@ -64,6 +66,7 @@ struct CollectionsView: View {
     @Environment(DeletedPostsModel.self) private var deletedPosts: DeletedPostsModel?
     @Environment(PublishNoticeCenter.self) private var notices: PublishNoticeCenter?
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
 
     /// The New Collection sheet, with whether it starts on the intro.
     @State private var newCollection: NewCollectionRequest?
@@ -75,10 +78,36 @@ struct CollectionsView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            // Figma "Collections - 375px": Home's navbar with the logo; the bar is the way out, so there is no Back.
+            PubkyNavbar {
+                EmptyView()
+            }
+            .padding(.bottom, Spacing.s6)
+            list
+        }
+        .background(Color.baseBackground)
+        .navigationTitle("Collections")
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await model.onAppear() }
+        .sheet(item: $newCollection) { request in
+            if let localCollections {
+                NewCollectionSheet(needsIntro: request.needsIntro, collections: localCollections) { collection in
+                    newCollection = nil
+                    notices?.confirm("Collection created")
+                    linkHandler.open(.post(author: collection.details.author, id: collection.details.id))
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(AccessibilityID.collectionsScreen)
+    }
+
+    private var list: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.s6) {
                 VStack(alignment: .leading, spacing: Spacing.s3) {
-                    SectionTitle(text: "My Collections")
+                    myCollectionsTitle
                     BookmarksCard(count: bookmarkCount, open: openBookmarks)
                     section(model.mine)
                     newCollectionCTA
@@ -93,27 +122,53 @@ struct CollectionsView: View {
                 }
             }
             .padding(.horizontal, Spacing.s4)
-            .padding(.vertical, Spacing.s6)
+            .padding(.bottom, Spacing.s6)
             // The last "Show more" scrolls clear of the floating bottom bar.
             .clearsBottomBar()
         }
-        .background(Color.baseBackground)
         .refreshable { await model.refresh() }
-        .navigationTitle("Collections")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbarBackground(Color.baseBackground, for: .navigationBar)
-        .task { await model.onAppear() }
-        .sheet(item: $newCollection) { request in
-            if let localCollections {
-                NewCollectionSheet(needsIntro: request.needsIntro, collections: localCollections) { collection in
-                    newCollection = nil
-                    notices?.confirm("Collection created")
-                    linkHandler.open(.post(author: collection.details.author, id: collection.details.id))
+    }
+
+    /// Figma "Pubky / CollectionsOverview": "My Collections", the viewer's 32pt avatar and a small secondary "New" button
+    /// (with `FeatureFlags.collectionWrites`), 12pt apart.
+    private var myCollectionsTitle: some View {
+        HStack(spacing: Spacing.s3) {
+            SectionTitle(text: "My Collections")
+            AvatarView(url: viewerAvatarURL, name: viewerName, size: 32, pubky: localProfile?.viewer)
+            if FeatureFlags.collectionWrites, localCollections != nil {
+                Button(action: openNewCollection) {
+                    Label {
+                        Text("New").font(.custom(PubkyFont.Family.bold, size: 12, relativeTo: .caption))
+                    } icon: {
+                        Image(.iconPlus)
+                    }
                 }
+                .buttonStyle(.pubky(.secondary, size: .small, fullWidth: false))
+                .disabled(isLoadingMine)
+                .accessibilityLabel("New Collection")
+                .accessibilityIdentifier(AccessibilityID.collectionsNewButton)
             }
         }
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier(AccessibilityID.collectionsScreen)
+    }
+
+    private var viewerAvatarURL: URL? {
+        if case .loaded(let user) = profile { return user.avatarURL }
+        return nil
+    }
+
+    private var viewerName: String? {
+        if case .loaded(let user) = profile { return user.name }
+        return nil
+    }
+
+    /// New Collection waits for the viewer's collections, to know whether to start on the intro.
+    private var isLoadingMine: Bool {
+        model.mine.phase == .idle || model.mine.phase == .loading
+    }
+
+    private func openNewCollection() {
+        guard let localCollections else { return }
+        newCollection = NewCollectionRequest(needsIntro: localCollections.ownCollections.isEmpty)
     }
 
     /// The Bookmarks card's count, with the viewer's recent bookmarks counted at once (`FeatureFlags.bookmarks`).
@@ -188,16 +243,13 @@ struct CollectionsView: View {
         .frame(maxWidth: .infinity)
         .frame(minHeight: 156)
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.baseMutedForeground.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [4])))
-        if FeatureFlags.collectionWrites, let localCollections {
-            let isLoading = model.mine.phase == .idle || model.mine.phase == .loading
-            Button {
-                newCollection = NewCollectionRequest(needsIntro: localCollections.ownCollections.isEmpty)
-            } label: {
+        if FeatureFlags.collectionWrites, localCollections != nil {
+            Button(action: openNewCollection) {
                 card.contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .disabled(isLoading)
-            .opacity(isLoading ? 0.5 : 1)
+            .disabled(isLoadingMine)
+            .opacity(isLoadingMine ? 0.5 : 1)
             .accessibilityLabel("New Collection")
             .accessibilityIdentifier(AccessibilityID.collectionsNew)
         } else {
