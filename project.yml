@@ -62,8 +62,8 @@ targets:
       path: PubkyApp/Info.plist
       properties:
         CFBundleDisplayName: Pubky
-        CFBundleShortVersionString: "0.1.4"
-        CFBundleVersion: "7"
+        CFBundleShortVersionString: "0.1.5"
+        CFBundleVersion: "8"
         UILaunchScreen:
           UIColorName: BaseBackground
         UIAppFonts:
