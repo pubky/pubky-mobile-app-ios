@@ -106,7 +106,7 @@ menu on them stay separate controls.
 
 ## Requirements
 
-- Xcode 26.6 with the iOS 26.5 platform installed (simulator runtime and device support).
+- Xcode 27.2 with the iOS 27.2 platform installed (simulator runtime and device support).
 - iOS 17.0 or later on the device / simulator.
 - A physical iPhone with [Pubky Ring](https://pubkyring.app/) or [Bitkit](https://bitkit.to/) installed for the
   end-to-end sign-in; the simulator can build and run every screen through debug fixtures but can open neither.
@@ -146,6 +146,10 @@ checklist in `docs/architecture.md`, "Maintenance". Its integration tests need a
 xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp \
   -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
 
+# Only one of them: the PubkyAppUnit scheme runs the unit tests, PubkyAppUI the XCUITests
+xcodebuild -project PubkyApp.xcodeproj -scheme PubkyAppUnit \
+  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' test
+
 # Live contract checks: read-only calls to the real Nexus and homeserver for a public account, and
 # to pubky.app (its moderation config and support routes, never a POST).
 # Not part of the PubkyApp scheme; run by hand before a device build. They check what the fakes
@@ -159,41 +163,11 @@ xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp \
   -destination 'generic/platform=iOS' build-for-testing
 ```
 
-Debug builds accept `-uiFixture <signedOut|waiting|error|restoring|authenticated|restored>` as a
-launch argument to select a scripted journey with fake SDK, Keychain and Nexus (`PubkyApp/Debug/`); release builds
-contain no fixture path. The XCUITests in `PubkyAppUITests` use these fixtures. `restored` is the everyday one: a
-signed-in account with a small feed, a profile, notifications, two custom feeds and working (fake) writes.
-`-uiFailPostWrites <n>` makes the first n post, reply or repost writes fail (deletes included) with a 503 before
-writes succeed again, for retry journeys, and `-uiFailProfileWrites <n>` does the same for `profile.json` (an Edit
-profile save, a status, or the last DELETE of an account deletion). `-uiDeletionFixtures` adds the posts the deleting
-journeys need to the feed: two of the account's own, a tombstone with a reply under it, and a repost of that
-tombstone. `-uiAttachSampleImage` opens every composer with one photo attached (a JPEG drawn at launch),
-`-uiAttachSampleFiles` with a video (as if from Photos), a WAV and a PDF (as if from Files), and
-`-uiAvatarSampleImage` makes Edit profile's avatar pick take that picture cropped to its centre, since UI tests can
-drive neither the system pickers nor the crop screen; `-uiArticleSampleCover` makes an article's Add image attach that
-picture as it is instead of opening the photo picker. `-uiEditFixtures` adds a short post and an article of the
-account's own to the top of the feed, for the editing journeys. `-uiKeepDrafts` keeps the composer's saved draft
-across a launch (any other fixture launch starts with none), so a journey can kill the app and see the draft come
-back. `-uiNewAccount` with `authenticated` or `restored` makes the account one that Pubky Ring has just signed up: no
-`profile.json` on the homeserver and unknown to Nexus, so signing in starts the onboarding.
-`-uiSmsInfo <geoblocked|unavailable>` and `-uiFailSmsSend <blocked|rateLimited>` make the fake Homegate (the phone step of
-"New here?") refuse; it is always the fake in a fixture run, so no fixture run sends an SMS, and it takes the code
-`123456`. `-uiKeepInvite` keeps the invite code the phone step handed out across a launch (any other fixture launch starts
-with none), so a journey can kill the app and see Install come back. `-uiRingWithoutPubky` with `authenticated` makes the
-fake Ring one that holds no pubky: it approves only a sign-up link and drops a sign-in link with no callback, as Ring
-does, so a sign-up that sends the wrong link stays on the waiting screen.
-`-uiFailSupportRequests <n>` makes the fake web app refuse the first n reports or feedback messages, and
-`-uiModerationFixtures` adds a post and a profile the moderation account flagged, and a repost of that post, to the
-feed (`-uiModerationCollection` adds a flagged collection as well). `-uiFailWritesTo <fragment> <n>` fails the first n
-writes to URLs containing the fragment (`/bookmarks/`, `/feeds/`), and `-uiCollectionFixtures` adds the account's own
-collection "Reading list", holding the feed's first post, to the fake Nexus and the fake homeserver. The fake
-homeserver lists what is PUT and forgets what is DELETEd for saved feeds, posts and `profile.json`.
-
-To reproduce a feed issue with real data in the simulator (where Ring cannot sign in), launch with
-`-uiFixture restored -uiLiveViewer <pubky>`: the app reads the real Nexus and link-preview proxy as that account,
-while writes still go to the fake homeserver, so nothing is published. Add `-uiLiveMutes <pubky,…> <seconds>` to
-have those accounts muted, with the mutes arriving after that delay (as they can when signing in). UI tests never
-use either; they stay offline.
+Debug builds accept `-uiFixture <signedOut|waiting|error|restoring|authenticated|restored>` as a launch argument to
+select a scripted journey with fake SDK, Keychain and Nexus (`PubkyApp/Debug/`), plus `-ui*` flags that fail writes, add
+posts to the feed or stand in for the system pickers; release builds contain no fixture path. `restored` is the
+everyday one. [`docs/fixtures.md`](docs/fixtures.md) lists every flag, what it fakes and which UI tests use it,
+including `-uiLiveViewer` for reproducing a feed issue with real Nexus data in the simulator.
 
 ## Layout
 
@@ -234,7 +208,8 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys over the fixtures
 PubkyAppLiveTests/          Live contract checks against Nexus, the homeserver, pubky.app and Homegate (PubkyAppLive scheme)
-docs/                       Architecture notes and the device acceptance record
+docs/                       Architecture notes, the debug fixtures and launch flags, the device acceptance record
+AGENTS.md                   Rules for changes and PRs (CLAUDE.md links to it)
 ```
 
 ## How it maps to the web app
