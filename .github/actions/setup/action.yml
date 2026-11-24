@@ -83,9 +83,11 @@ runs:
       shell: bash
       run: scripts/bootstrap.sh
 
-    # Saved right after building so a failing job still warms the caches.
+    # Saved right after building so a failing job still warms the caches. Only pushes to main save: a pull request's
+    # cache is visible to that pull request alone, so every pull request would store its own copy. Pull requests
+    # restore what main saved (until main has run once, their runs are cold).
     - name: Save the Cargo cache
-      if: steps.vendor.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-hit != 'true'
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vendor.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -96,8 +98,9 @@ runs:
           !rust/pubky-app-specs-ffi/target/ios
         key: ${{ steps.cargo.outputs.cache-primary-key }}
 
+    # Only pushes to main save (see "Save the Cargo cache").
     - name: Save PubkyAppSpecsKit Vendor
-      if: steps.vendor.outputs.cache-hit != 'true'
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vendor.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: Packages/PubkyAppSpecsKit/Vendor
@@ -130,8 +133,9 @@ runs:
           -skipPackageUpdates
         du -sh "$SOURCE_PACKAGES"
 
+    # Only pushes to main save (see "Save the Cargo cache").
     - name: Save Swift packages
-      if: steps.spm.outputs.cache-hit != 'true'
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.spm.outputs.cache-hit != 'true'
       uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
