@@ -48,7 +48,7 @@ xcrun simctl launch <simulator> app.pubky.mobile -uiFixture restored -uiEditFixt
 | `-uiArticleSampleCover` | An article's Add image takes the sample picture instead of opening the photo picker. | `ArticleComposeUITests` |
 | `-uiAvatarSampleImage` | Edit profile's avatar pick skips the picker and the crop screen and takes the sample picture's centred square. | `EditProfileUITests` |
 | `-uiLiveViewer <pubky>` | With `restored`: reads the real Nexus and link-preview proxy as that account; writes still go to the fake homeserver. For reproducing feed issues with real data. | None: UI tests stay offline |
-| `-uiLiveMutes <pubky,…> <seconds>` | With `-uiLiveViewer`: those accounts are muted, and every homeserver read waits that many seconds first. | None |
+| `-uiLiveMutes <pubky,…> <seconds>` | With `-uiLiveViewer`: those accounts are muted, and homeserver reads are held until that many seconds after launch (later reads go through at once). | None |
 
 The fake homeserver lists what is PUT and forgets what is DELETEd for saved feeds, posts and `profile.json`.
 

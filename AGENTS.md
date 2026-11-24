@@ -34,7 +34,7 @@ Pick a simulator once (`xcrun simctl list devices available`; any iPhone on iOS 
 DEST='platform=iOS Simulator,name=<simulator name>'
 ```
 
-| What | Command | Schemes |
+| What | Command | Runs |
 |------|---------|---------|
 | Build | `xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp -destination "$DEST" build` | |
 | Unit tests only (the fast loop) | `xcodebuild -project PubkyApp.xcodeproj -scheme PubkyAppUnit -destination "$DEST" test` | `PubkyAppUnit` = `PubkyAppTests` |
