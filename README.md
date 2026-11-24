@@ -159,8 +159,8 @@ xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp \
   -destination 'generic/platform=iOS' build-for-testing
 ```
 
-Swift warnings are errors in every target (`OTHER_SWIFT_FLAGS` in `project.yml`); deprecations stay warnings, so an SDK
-update cannot break the build. Fix a new warning rather than silencing it.
+Swift warnings are errors in every target (`OTHER_SWIFT_FLAGS` in `project.yml`), except deprecations, so a newly
+deprecated API does not break the build. Other new warnings from an Xcode update do; fix a new warning rather than silencing it.
 
 Debug builds accept `-uiFixture <signedOut|waiting|error|restoring|authenticated|restored>` as a
 launch argument to select a scripted journey with fake SDK, Keychain and Nexus (`PubkyApp/Debug/`); release builds

@@ -18,8 +18,8 @@ settings:
     SWIFT_STRICT_CONCURRENCY: complete
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     ASSETCATALOG_COMPILER_GENERATE_SWIFT_ASSET_SYMBOL_EXTENSIONS: YES
-    # Warnings are errors in every target (the app and all test bundles), except deprecations, so an SDK update
-    # cannot break the build. Kept here rather than in SWIFT_TREAT_WARNINGS_AS_ERRORS, whose flag Xcode appends last,
+    # Warnings are errors in every target (the app and all test bundles), except deprecations, so a newly deprecated
+    # API cannot break the build. Kept here rather than in SWIFT_TREAT_WARNINGS_AS_ERRORS, whose flag Xcode appends last,
     # which would turn deprecations back into errors.
     OTHER_SWIFT_FLAGS: "$(inherited) -warnings-as-errors -Wwarning DeprecatedDeclaration"
 
