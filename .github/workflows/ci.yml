@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The team builds with Xcode 27; `xcode-27` is GitHub's hosted image that carries it (arm64).
+  XCODE_VERSION: "27.2"
+  DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.2
+
+jobs:
+  build-and-unit-test:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+
+      # Builds the app and every test bundle of the scheme, so a UI test that no longer compiles fails here too.
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project PubkyApp.xcodeproj \
+            -scheme PubkyApp \
+            -destination "$DESTINATION" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            -disableAutomaticPackageResolution \
+            -skipPackageUpdates \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            | xcbeautify --renderer github-actions
+
+      - name: Unit tests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project PubkyApp.xcodeproj \
+            -scheme PubkyApp \
+            -destination "$DESTINATION" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            -disableAutomaticPackageResolution \
+            -skipPackageUpdates \
+            -only-testing:PubkyAppTests \
+            -testLanguage en \
+            -testRegion US \
+            -resultBundlePath "$RUNNER_TEMP/unit-tests.xcresult" \
+            | xcbeautify --renderer github-actions
+
+      - name: Upload the test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unit-tests-xcresult
+          path: ${{ runner.temp }}/unit-tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # PubkyApp.xcodeproj is generated from project.yml: fail when they disagree.
+  project-drift:
+    runs-on: macos-26
+    timeout-minutes: 10
+    env:
+      XCODEGEN_VERSION: 2.48.0
+      XCODEGEN_SHA256: 620c9f0dc10849f94728ab5df52d225ebab8187439dd6fee1925e59e80dff892
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install XcodeGen ${{ env.XCODEGEN_VERSION }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
+          echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
+          bin="$(find "$RUNNER_TEMP/xcodegen" -type f -path '*/bin/xcodegen' | head -1)"
+          test -x "$bin"
+          dirname "$bin" >> "$GITHUB_PATH"
+
+      - name: Generate the project
+        run: |
+          xcodegen --version
+          xcodegen generate
+
+      - name: Check for drift
+        run: |
+          if [[ -n "$(git status --porcelain)" ]]; then
+            git status --short
+            git --no-pager diff
+            echo "::error title=Project drift::PubkyApp.xcodeproj differs from what project.yml generates. Run \`xcodegen generate\` and commit the result."
+            exit 1
+          fi
