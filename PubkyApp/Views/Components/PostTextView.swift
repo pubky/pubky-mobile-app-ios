@@ -24,7 +24,7 @@ struct PostLinkHandler: Equatable {
 
 extension EnvironmentValues {
     @Entry var postLinkHandler: PostLinkHandler = .none
-    /// The cache post text is parsed through; tests give a view its own so that its counts are not shared.
+    /// The cache post text is parsed through (`.shared` unless overridden).
     @Entry var postRenderCache: PostRenderCache = .shared
 }
 
