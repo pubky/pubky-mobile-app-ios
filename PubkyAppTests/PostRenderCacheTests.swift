@@ -81,8 +81,13 @@ struct PostRenderCacheTests {
     @MainActor
     @Test func aPostTextViewParsesItsContentOnceAcrossBodyPasses() async {
         let unique = "Render pass \(UUID().uuidString) with #tag and https://example.org/x"
-        let before = PostRenderCache.shared.stats.text
-        let host = UIHostingController(rootView: PostTextView(content: unique, lineLimit: 3))
+        // A cache of its own: the shared one counts every post text the process renders, other tests' included.
+        let cache = PostRenderCache()
+        func textView(lineLimit: Int) -> some View {
+            PostTextView(content: unique, lineLimit: lineLimit).environment(\.postRenderCache, cache)
+        }
+        let before = cache.stats.text
+        let host = UIHostingController(rootView: textView(lineLimit: 3))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -93,11 +98,11 @@ struct PostRenderCacheTests {
             host.view.layoutIfNeeded()
         }
         await settle()
-        host.rootView = PostTextView(content: unique, lineLimit: 5)
+        host.rootView = textView(lineLimit: 5)
         await settle()
-        host.rootView = PostTextView(content: unique, lineLimit: 7)
+        host.rootView = textView(lineLimit: 7)
         await settle()
-        let after = PostRenderCache.shared.stats.text
+        let after = cache.stats.text
         #expect(after.misses - before.misses == 1, "one parse")
         #expect(after.hits - before.hits >= 2, "the later passes were lookups")
         window.isHidden = true
