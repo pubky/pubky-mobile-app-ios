@@ -159,6 +159,9 @@ xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp \
   -destination 'generic/platform=iOS' build-for-testing
 ```
 
+Swift warnings are errors in every target (`OTHER_SWIFT_FLAGS` in `project.yml`); deprecations stay warnings, so an SDK
+update cannot break the build. Fix a new warning rather than silencing it.
+
 Debug builds accept `-uiFixture <signedOut|waiting|error|restoring|authenticated|restored>` as a
 launch argument to select a scripted journey with fake SDK, Keychain and Nexus (`PubkyApp/Debug/`); release builds
 contain no fixture path. The XCUITests in `PubkyAppUITests` use these fixtures. `restored` is the everyday one: a
@@ -194,6 +197,17 @@ To reproduce a feed issue with real data in the simulator (where Ring cannot sig
 while writes still go to the fake homeserver, so nothing is published. Add `-uiLiveMutes <pubky,…> <seconds>` to
 have those accounts muted, with the mutes arriving after that delay (as they can when signing in). UI tests never
 use either; they stay offline.
+
+## Format
+
+[SwiftFormat](https://github.com/nicklockwood/SwiftFormat) 0.64.4, the version CI pins (`.swiftformat` refuses older ones,
+and a newer one may format differently), with the rules in `.swiftformat`. Format before pushing; the `lint` workflow
+fails a pull request with unformatted Swift:
+
+```sh
+swiftformat .          # format
+swiftformat --lint .   # check only, as CI does
+```
 
 ## Layout
 
