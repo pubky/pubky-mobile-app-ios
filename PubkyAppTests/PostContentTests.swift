@@ -102,7 +102,12 @@ struct RelativeTimeTests {
         #expect(RelativeTime.string(fromMilliseconds: ms(15 * 60), now: now) == "15m")
         #expect(RelativeTime.string(fromMilliseconds: ms(3 * 3600), now: now) == "3h")
         #expect(RelativeTime.string(fromMilliseconds: ms(2 * 86_400), now: now) == "2d")
-        #expect(RelativeTime.string(fromMilliseconds: ms(30 * 86_400), now: now).contains(","))
+        // Past a week, an absolute date. Pinned to the US format and UTC so the device's region and zone do not matter.
+        let usDate = Date.FormatStyle(
+            date: .abbreviated, time: .omitted,
+            locale: Locale(identifier: "en_US"), calendar: Calendar(identifier: .gregorian), timeZone: .gmt
+        )
+        #expect(RelativeTime.string(fromMilliseconds: ms(30 * 86_400), now: now, dateStyle: usDate) == "Dec 16, 2026")
     }
 }
 
