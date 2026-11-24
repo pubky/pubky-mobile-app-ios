@@ -1,0 +1,24 @@
+# SwiftFormat, checked by .github/workflows/lint.yml: run `swiftformat .` before pushing.
+# The rules follow the code's existing style; the disabled ones would rewrite much of it or change meaning
+# (isolation, doc comments, explicit types, throws/async, test force unwraps).
+
+--swiftversion 6.0
+# Keep in step with SWIFTFORMAT_VERSION in .github/workflows/lint.yml.
+--minversion 0.64.4
+# Generated: the UniFFI bindings bootstrap.sh vendors, and build output.
+--exclude Packages/PubkyAppSpecsKit/Vendor,rust/*/target,DerivedData,.build
+
+--ifdef no-indent
+--ranges preserve
+--import-grouping testable-last
+
+# One-line bodies (`{ x }`, `if a { return }`) and braces on the condition's last line are the house style.
+--disable wrapFunctionBodies,wrapPropertyBodies,wrapIfStatementBodies,wrapIfExpressionBodies,wrapLoopBodies
+--disable wrapMultilineStatementBraces
+# `case .x(let a)`, `try`/`await` where they apply, explicit `return` and `self`, aligned trailing comments.
+--disable hoistPatternLet,hoistTry,hoistAwait,redundantReturn,redundantSelf,consecutiveSpaces
+# Rewrites that change declarations or meaning rather than layout.
+--disable redundantThrows,redundantAsync,redundantType,redundantNilInit,redundantMemberwiseInit,redundantSwiftUIGroup
+--disable unusedArguments,conditionalAssignment,repeatedGuard,andOperator,preferKeyPath,opaqueGenericParameters
+--disable contentBuilder,extensionAttributes,docComments,numberFormatting
+--disable noForceUnwrapInTests,noForceTryInTests,swiftTestingTestCaseNames
