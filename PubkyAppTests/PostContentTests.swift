@@ -63,8 +63,11 @@ struct PostContentParserTests {
     }
 
     @Test func firstExternalURLSkipsNonHTTP() {
-        // The data detector gives a scheme-less link `https` since iOS 27 (`http` before).
-        #expect(PostContentParser.firstExternalURL(in: "mail me mailto:a@b.co or visit www.pubky.app/x")?.absoluteString == "https://www.pubky.app/x")
+        // The data detector gives a scheme-less link `http` before iOS 27 and `https` since.
+        let url = PostContentParser.firstExternalURL(in: "mail me mailto:a@b.co or visit www.pubky.app/x")
+        #expect(url?.host == "www.pubky.app")
+        #expect(url?.path == "/x")
+        #expect(url?.scheme == "http" || url?.scheme == "https")
         #expect(PostContentParser.firstExternalURL(in: "no links here #tag") == nil)
     }
 
