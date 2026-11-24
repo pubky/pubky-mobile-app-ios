@@ -18,12 +18,13 @@ final class DeleteAccountUITests: XCTestCase {
     }
 
     /// Swipe until `element` can be tapped. `isHittable` does not see the floating bottom bar, so an element under its
-    /// buttons also has to be swiped above them.
+    /// row also has to be swiped above it.
     private func reveal(_ element: XCUIElement, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
-        let barButton = self.element(app, "home.bottomBar").buttons.firstMatch
-        func tappable() -> Bool { element.isHittable && (!barButton.exists || element.frame.maxY <= barButton.frame.minY) }
+        func tappable() -> Bool {
+            element.isHittable && app.isClearOfBottomBar(element)
+        }
         for _ in 0..<6 where !tappable() { app.swipeUp() }
-        XCTAssertTrue(tappable(), "\(element) can be tapped: hittable \(element.isHittable), \(element.frame) vs bar \(barButton.frame)", file: file, line: line)
+        XCTAssertTrue(tappable(), "\(element) can be tapped: hittable \(element.isHittable), \(element.frame) vs bar \(app.bottomBarButton.frame)", file: file, line: line)
     }
 
     /// Settings ▸ Account ▸ Delete Account: the confirmation sheet is open.
