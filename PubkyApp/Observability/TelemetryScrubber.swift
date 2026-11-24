@@ -12,8 +12,7 @@ enum TelemetryScrubber {
     private static let z32 = "ybndrfg8ejkmcpqxot1uwisza345h769"
 
     /// Applied in order: the URI forms first, so a key inside one is redacted with its whole URI.
-    // NSRegularExpression is immutable and documented as safe to use from any thread.
-    nonisolated(unsafe) private static let patterns: [(regex: NSRegularExpression, replacement: String)] = {
+    private static let patterns: [(regex: NSRegularExpression, replacement: String)] = {
         let sources: [(pattern: String, replacement: String)] = [
             (#"\bpubky://[^\s"'<>]+"#, pubkyRedacted),
             (#"\bhttps?://_pubky\.[^\s"'<>]+"#, pubkyRedacted),
