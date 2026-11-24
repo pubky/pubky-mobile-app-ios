@@ -9,7 +9,7 @@ debug fixtures and `-ui*` launch flags. Behaviour and data follow the web app (`
 
 ## Setup
 
-- Xcode 27.2 with the iOS 27.2 simulator runtime.
+- Xcode 27 (27.2 or later) with the iOS 27.2 or later simulator runtime.
 - Rust via rustup. `rust/pubky-app-specs-ffi/rust-toolchain.toml` pins 1.99.1; rustup fetches it.
 - Build the app's Rust library once per checkout, and again after any change under `rust/`:
 
@@ -28,7 +28,7 @@ debug fixtures and `-ui*` launch flags. Behaviour and data follow the web app (`
 
 ## Commands
 
-Pick a simulator once (`xcrun simctl list devices available`; any iPhone on iOS 27.2) and reuse it:
+Pick a simulator once (`xcrun simctl list devices available`; any iPhone on iOS 27.2 or later) and reuse it:
 
 ```sh
 DEST='platform=iOS Simulator,name=<simulator name>'

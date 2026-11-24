@@ -106,7 +106,7 @@ menu on them stay separate controls.
 
 ## Requirements
 
-- Xcode 27.2 with the iOS 27.2 platform installed (simulator runtime and device support).
+- Xcode 27 (27.2 or later) with the iOS 27.2 or later platform installed (simulator runtime and device support).
 - iOS 17.0 or later on the device / simulator.
 - A physical iPhone with [Pubky Ring](https://pubkyring.app/) or [Bitkit](https://bitkit.to/) installed for the
   end-to-end sign-in; the simulator can build and run every screen through debug fixtures but can open neither.
