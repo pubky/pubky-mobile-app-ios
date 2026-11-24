@@ -1,0 +1,71 @@
+name: Nightly live tests
+
+# The PubkyAppLive contract checks: read-only calls to the real Nexus, homeserver, pubky.app and Homegate for the
+# public account in the PubkyAppLive scheme. They depend on those services, so they never run on pull requests.
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+env:
+  XCODE_VERSION: "27.2"
+  DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.2
+
+jobs:
+  live-test:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project PubkyApp.xcodeproj \
+            -scheme PubkyAppLive \
+            -destination "$DESTINATION" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            -disableAutomaticPackageResolution \
+            -skipPackageUpdates \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            | xcbeautify --renderer github-actions
+
+      - name: Live tests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project PubkyApp.xcodeproj \
+            -scheme PubkyAppLive \
+            -destination "$DESTINATION" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            -disableAutomaticPackageResolution \
+            -skipPackageUpdates \
+            -testLanguage en \
+            -testRegion US \
+            -resultBundlePath "$RUNNER_TEMP/live-tests.xcresult" \
+            | xcbeautify --renderer github-actions
+
+      - name: Upload the test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: live-tests-xcresult
+          path: ${{ runner.temp }}/live-tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 14
