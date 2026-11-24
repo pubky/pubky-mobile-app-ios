@@ -1549,7 +1549,7 @@
 			isa = PBXProject;
 			attributes = {
 				BuildIndependentTargetsInParallel = YES;
-				LastUpgradeCheck = 2660;
+				LastUpgradeCheck = 2720;
 				TargetAttributes = {
 					3D2CEF00AC20E2A31B3A7555 = {
 						ProvisioningStyle = Automatic;
