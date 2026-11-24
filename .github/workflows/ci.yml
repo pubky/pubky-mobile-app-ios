@@ -16,7 +16,9 @@ concurrency:
 env:
   # The team builds with Xcode 27; `xcode-27` is GitHub's hosted image that carries it (arm64).
   XCODE_VERSION: "27.2"
-  DESTINATION: platform=iOS Simulator,name=iPhone 17,OS=27.2
+  # The test simulator. The setup action boots it early and sets SIMULATOR_ID, the destination of every step.
+  SIMULATOR_NAME: iPhone 17
+  SIMULATOR_OS: "27.2"
 
 jobs:
   build-and-unit-test:
@@ -30,6 +32,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
+          simulator-name: ${{ env.SIMULATOR_NAME }}
+          simulator-os: ${{ env.SIMULATOR_OS }}
 
       # Builds the app and every test bundle of the scheme, so a UI test that no longer compiles fails here too.
       - name: Build
@@ -38,7 +42,7 @@ jobs:
           xcodebuild build-for-testing \
             -project PubkyApp.xcodeproj \
             -scheme PubkyApp \
-            -destination "$DESTINATION" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             -disableAutomaticPackageResolution \
@@ -46,13 +50,16 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             | xcbeautify --renderer github-actions
 
+      - name: Wait for the simulator
+        run: xcrun simctl bootstatus "$SIMULATOR_ID" -b
+
       - name: Unit tests
         run: |
           set -o pipefail
           xcodebuild test-without-building \
             -project PubkyApp.xcodeproj \
             -scheme PubkyApp \
-            -destination "$DESTINATION" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             -disableAutomaticPackageResolution \
