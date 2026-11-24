@@ -199,4 +199,3 @@ final class CollectionWritesUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Collection Reading list, 1 post"].exists, "the collection is gone from My Collections")
     }
 }
-

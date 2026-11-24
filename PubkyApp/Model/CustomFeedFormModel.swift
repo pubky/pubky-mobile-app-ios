@@ -86,6 +86,7 @@ final class CustomFeedFormModel {
     var layout: String {
         didSet { applyVisualRule() }
     }
+
     /// The post kind, nil for All.
     var content: String?
     private(set) var tags: [String]

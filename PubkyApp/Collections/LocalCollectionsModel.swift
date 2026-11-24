@@ -256,7 +256,7 @@ final class LocalCollectionsModel {
     /// its edit are dropped, and each member the page has a snapshot of loses a collection (the rest are Nexus's to
     /// count). A refusal changes nothing here. The cover file stays on the homeserver, where the web deletes it.
     func delete(_ collection: TimelinePost, items: [TimelinePost]) async {
-        await withWriteLock { () async -> Void in
+        await withWriteLock { () async in
             // The envelope as it stands after the writes that ran before this one.
             let shown = CollectionRules.parse(content(of: collection))
             guard await deletedPosts.delete(collection) else { return }

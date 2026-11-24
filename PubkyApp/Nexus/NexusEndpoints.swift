@@ -214,6 +214,7 @@ struct NexusEndpoints: Sendable {
         if let end { items.append(URLQueryItem(name: "end", value: String(end))) }
         return nexus("v0/user/\(pubky)/notifications", query: items)
     }
+
     var usersByIDs: URL { nexus("v0/stream/users/by_ids") }
     var filesByIDs: URL { nexus("v0/files/by_ids") }
 

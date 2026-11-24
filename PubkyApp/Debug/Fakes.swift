@@ -709,6 +709,7 @@ enum SDKFixtures {
     static func wellFormedSecret(for pubky: String) -> String {
         "pubky-grant-credential-v1:\(pubky):fixture"
     }
+
     static let authorizationURL =
         "pubkyauth://signin_grant?caps=/pub/pubky.app/:rw&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8&relay=https://httprelay.pubky.app/inbox&cid=pubky.app&cpk=fixture"
     /// What a fake flow saves.
@@ -963,12 +964,12 @@ enum NexusFixtures {
     /// are the viewer's bookmarks, the two the fake bookmarks stream returns (`responder`).
     static var timelinePosts: [[String: Any]] {
         [
-        postJSON(id: "0035Q4D3H1SF0", content: "Hello from the fixture feed. Read https://pubky.app/about and follow #pubky and pk:\(SDKFixtures.pubky)", indexedAt: 1_789_530_927_344, replies: 2, tags: [("pubky", 3), ("bitcoin", 21)]),
-        postJSON(id: "0035Q2WK2N3QG", content: "A picture is worth a thousand words.", indexedAt: 1_789_504_888_072, kind: "image", attachments: [fileURI], bookmarked: true),
-        postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "Second author checking in.", indexedAt: 1_789_400_000_000),
-        postJSON(id: "0035Q0ART1CLE", content: articleContent, indexedAt: 1_789_300_000_000, kind: "long", attachments: [fileURI], tags: [("pubky-weekly", 1)]),
-        postJSON(id: "0035Q0C0LLECT", content: collectionContent, indexedAt: 1_789_200_000_000, kind: "collection", tags: [("bitcoin", 4)], bookmarked: true),
-        postJSON(id: "0035Q0REP0ST0", author: SDKFixtures.pubky, content: "", indexedAt: 1_789_100_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/0035Q2WK2N3QG"),
+            postJSON(id: "0035Q4D3H1SF0", content: "Hello from the fixture feed. Read https://pubky.app/about and follow #pubky and pk:\(SDKFixtures.pubky)", indexedAt: 1_789_530_927_344, replies: 2, tags: [("pubky", 3), ("bitcoin", 21)]),
+            postJSON(id: "0035Q2WK2N3QG", content: "A picture is worth a thousand words.", indexedAt: 1_789_504_888_072, kind: "image", attachments: [fileURI], bookmarked: true),
+            postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "Second author checking in.", indexedAt: 1_789_400_000_000),
+            postJSON(id: "0035Q0ART1CLE", content: articleContent, indexedAt: 1_789_300_000_000, kind: "long", attachments: [fileURI], tags: [("pubky-weekly", 1)]),
+            postJSON(id: "0035Q0C0LLECT", content: collectionContent, indexedAt: 1_789_200_000_000, kind: "collection", tags: [("bitcoin", 4)], bookmarked: true),
+            postJSON(id: "0035Q0REP0ST0", author: SDKFixtures.pubky, content: "", indexedAt: 1_789_100_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/0035Q2WK2N3QG"),
         ]
     }
 
@@ -1001,8 +1002,8 @@ enum NexusFixtures {
 
     static var replyPosts: [[String: Any]] {
         [
-        postJSON(id: "0035Q4E00R3P0", author: SDKFixtures.pubky, content: "First reply.", indexedAt: 1_789_531_000_000, replied: "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"),
-        postJSON(id: "0035Q4E00R3P1", author: SDKFixtures.pubky, content: "Second reply.", indexedAt: 1_789_531_100_000, replied: "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"),
+            postJSON(id: "0035Q4E00R3P0", author: SDKFixtures.pubky, content: "First reply.", indexedAt: 1_789_531_000_000, replied: "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"),
+            postJSON(id: "0035Q4E00R3P1", author: SDKFixtures.pubky, content: "Second reply.", indexedAt: 1_789_531_100_000, replied: "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"),
         ]
     }
 
@@ -1038,10 +1039,10 @@ enum NexusFixtures {
 
     static var deletionPosts: [[String: Any]] {
         [
-        postJSON(id: deletablePostID, author: SDKFixtures.pubky, content: "A post I will delete", indexedAt: 1_789_600_000_000),
-        postJSON(id: taggedOwnPostID, author: SDKFixtures.pubky, content: "A tagged post of mine", indexedAt: 1_789_599_000_000, tags: [("keeper", 1)]),
-        postJSON(id: tombstonePostID, content: PostTombstone.content, indexedAt: 1_789_598_000_000, replies: 1),
-        postJSON(id: repostOfTombstoneID, content: "", indexedAt: 1_789_597_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)"),
+            postJSON(id: deletablePostID, author: SDKFixtures.pubky, content: "A post I will delete", indexedAt: 1_789_600_000_000),
+            postJSON(id: taggedOwnPostID, author: SDKFixtures.pubky, content: "A tagged post of mine", indexedAt: 1_789_599_000_000, tags: [("keeper", 1)]),
+            postJSON(id: tombstonePostID, content: PostTombstone.content, indexedAt: 1_789_598_000_000, replies: 1),
+            postJSON(id: repostOfTombstoneID, content: "", indexedAt: 1_789_597_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)"),
         ]
     }
 

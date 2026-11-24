@@ -71,6 +71,7 @@ private final class ScriptedTransport: BlobTransport {
     func put(_ upload: BlobUpload, through writes: SocialWriteService) async throws(BlobTransportError) -> PutOutcome {
         try await inner.put(upload, through: writes)
     }
+
     func listPage(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) async throws(BlobTransportError) -> [String] {
         let index = served.withLock { (count: inout Int) -> Int in
             defer { count += 1 }

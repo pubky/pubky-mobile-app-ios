@@ -131,10 +131,12 @@ final class EditProfileModel {
     var name = "" {
         didSet { if isSeeded { nameError = ProfileFormRules.nameError(name) } }
     }
+
     /// Checked on change when not empty, as the web's `validateBio`.
     var bio = "" {
         didSet { if isSeeded { bioError = ProfileFormRules.bioError(bio) } }
     }
+
     private(set) var links: [ProfileFormRules.Link] = []
 
     private(set) var nameError: String?

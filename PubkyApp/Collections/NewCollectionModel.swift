@@ -26,6 +26,7 @@ final class NewCollectionModel {
     var name = "" {
         didSet { if !name.isEmpty { titleTouched = true } }
     }
+
     var description = ""
     var layout = CollectionRules.defaultLayout
     /// The picked background image, a file in the scratch directory; nil for none.

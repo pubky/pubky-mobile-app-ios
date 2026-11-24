@@ -49,7 +49,7 @@ struct ComposerScreen: View {
 
     var body: some View {
         ComposerView(model: model, endpoints: endpoints, onPublished: onPublished)
-        #if DEBUG
+            #if DEBUG
             .task {
                 // `-uiAttachSampleImage`: a photo, as if picked, for the UI journey.
                 if DebugFixture.attachesSampleImage, model.attachments.isEmpty {
@@ -60,7 +60,7 @@ struct ComposerScreen: View {
                     model.addPicks(DebugFixture.sampleFilePicks())
                 }
             }
-        #endif
+            #endif
     }
 }
 
@@ -180,7 +180,7 @@ struct ComposerView: View {
                 model.discardDraft()
                 dismiss()
             }
-                .accessibilityIdentifier(AccessibilityID.composerDiscardButton)
+            .accessibilityIdentifier(AccessibilityID.composerDiscardButton)
             // No `.cancel` role: iOS 26 shows this dialog as a popover, which leaves out cancel-role buttons.
             Button("Keep editing") {}
                 .accessibilityIdentifier(AccessibilityID.composerKeepEditingButton)
