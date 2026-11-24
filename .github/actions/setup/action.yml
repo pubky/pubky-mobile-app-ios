@@ -1,7 +1,9 @@
 name: Setup
 description: >
   Selects Xcode, provides PubkyAppSpecsKit's Vendor/ (from the cache, or built by scripts/bootstrap.sh with the Rust
-  toolchain and its own cache) and resolves the Swift packages into $SOURCE_PACKAGES. Pass
+  toolchain and its own cache) and resolves the Swift packages into $SOURCE_PACKAGES. Given a simulator, it starts
+  booting it in the background and sets $SIMULATOR_ID: test on -destination "platform=iOS Simulator,id=$SIMULATOR_ID"
+  and run `xcrun simctl bootstatus "$SIMULATOR_ID" -b` before the tests. Pass
   -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" -disableAutomaticPackageResolution -skipPackageUpdates to every later
   xcodebuild call, or it resolves and clones everything again.
 
@@ -9,6 +11,12 @@ inputs:
   xcode-version:
     description: Xcode version to select, as in /Applications/Xcode_<version>.app. No fallback when it is missing.
     default: "27.2"
+  simulator-name:
+    description: Simulator device to boot early (e.g. "iPhone 17"). Empty boots none.
+    default: ""
+  simulator-os:
+    description: iOS version of that simulator (e.g. "27.2").
+    default: ""
 
 outputs:
   xcode-build:
@@ -38,6 +46,29 @@ runs:
         fi
         echo "Selected Xcode $version ($build) at $app"
         echo "build=$build" >> "$GITHUB_OUTPUT"
+
+    # Booting takes a while on a fresh runner; started here, it overlaps with the caches and the build.
+    - name: Boot the simulator
+      if: inputs.simulator-name != ''
+      shell: bash
+      env:
+        SIMULATOR_NAME: ${{ inputs.simulator-name }}
+        SIMULATOR_OS: ${{ inputs.simulator-os }}
+      run: |
+        runtime="com.apple.CoreSimulator.SimRuntime.iOS-${SIMULATOR_OS//./-}"
+        udid="$(xcrun simctl list -j devices available | RUNTIME="$runtime" python3 -c '
+        import json, os, sys
+        devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
+        print(next((d["udid"] for d in devices if d["name"] == os.environ["SIMULATOR_NAME"]), ""))
+        ')"
+        if [[ -z "$udid" ]]; then
+          echo "::error title=Simulator missing::No available $SIMULATOR_NAME on iOS $SIMULATOR_OS ($runtime)"
+          xcrun simctl list devices available
+          exit 1
+        fi
+        echo "Booting $SIMULATOR_NAME (iOS $SIMULATOR_OS) $udid in the background"
+        echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
+        nohup xcrun simctl boot "$udid" > "$RUNNER_TEMP/simctl-boot.log" 2>&1 &
 
     # Vendor/ depends on the crate, the toolchain, the build scripts and the linker of the selected Xcode.
     - name: Restore PubkyAppSpecsKit Vendor
