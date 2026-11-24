@@ -59,14 +59,17 @@ final class CustomFeedWritesUITests: XCTestCase {
         XCTAssertTrue(element(app, "feed.tag.\(tag)").waitForExistence(timeout: 5), "the tag is a chip")
     }
 
-    /// Scrolls the sheet until `element` can be tapped.
+    /// Scrolls the sheet until `element` can be tapped, above the floating bar's row where the bar shows under it.
     private func reveal(_ app: XCUIApplication, _ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        func tappable() -> Bool {
+            element.exists && element.isHittable && app.isClearOfBottomBar(element)
+        }
         var drags = 0
-        while !(element.exists && element.isHittable), drags < 6 {
+        while !tappable(), drags < 6 {
             app.swipeUp()
             drags += 1
         }
-        XCTAssertTrue(element.exists && element.isHittable, "\(element) can be tapped", file: file, line: line)
+        XCTAssertTrue(tappable(), "\(element) can be tapped: \(element.frame) vs bar \(app.bottomBarButton.frame)", file: file, line: line)
     }
 
     // MARK: Create
