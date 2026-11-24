@@ -92,6 +92,8 @@ jobs:
       - uses: ./.github/actions/setup
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
+          simulator-name: ${{ env.SIMULATOR_NAME }}
+          simulator-os: ${{ env.SIMULATOR_OS }}
 
       - name: Build
         run: |
@@ -99,7 +101,7 @@ jobs:
           xcodebuild build-for-testing \
             -project PubkyApp.xcodeproj \
             -scheme PubkyApp \
-            -destination "$DESTINATION" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             -disableAutomaticPackageResolution \
@@ -107,13 +109,16 @@ jobs:
             COMPILER_INDEX_STORE_ENABLE=NO \
             | xcbeautify --renderer github-actions
 
+      - name: Wait for the simulator
+        run: xcrun simctl bootstatus "$SIMULATOR_ID" -b
+
       - name: UI tests
         run: |
           set -o pipefail
           xcodebuild test-without-building \
             -project PubkyApp.xcodeproj \
             -scheme PubkyApp \
-            -destination "$DESTINATION" \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             -disableAutomaticPackageResolution \
