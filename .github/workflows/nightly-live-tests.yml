@@ -22,6 +22,8 @@ jobs:
   live-test:
     runs-on: xcode-27
     timeout-minutes: 45
+    outputs:
+      failed-tests: ${{ steps.failed.outputs.tests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,8 +60,34 @@ jobs:
             -skipPackageUpdates \
             -testLanguage en \
             -testRegion US \
+            -retry-tests-on-failure \
+            -test-iterations 2 \
             -resultBundlePath "$RUNNER_TEMP/live-tests.xcresult" \
             | xcbeautify --renderer github-actions
+
+      # For the issue the report job writes: the tests that failed on their retry too.
+      - name: List the failed tests
+        id: failed
+        if: failure()
+        run: |
+          {
+            echo 'tests<<EOF'
+            xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/live-tests.xcresult" 2>/dev/null \
+              | python3 -c '
+          import json, sys
+          def walk(node, suite):
+              if node.get("nodeType") == "Test Suite":
+                  suite = node.get("name")
+              if node.get("nodeType") == "Test Case" and node.get("result") == "Failed":
+                  name = node.get("name")
+                  print(f"- {suite}/{name}")
+              for child in node.get("children", []):
+                  walk(child, suite)
+          for node in json.load(sys.stdin).get("testNodes", []):
+              walk(node, None)
+          ' || true
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload the test results
         if: failure()
@@ -69,3 +97,52 @@ jobs:
           path: ${{ runner.temp }}/live-tests.xcresult
           if-no-files-found: ignore
           retention-days: 14
+
+  # A scheduled run that fails opens the issue below, or comments on it while it is open, so repeat failures stay in
+  # one place. A scheduled run that passes says so on the open issue once; closing it is left to a person.
+  report:
+    needs: live-test
+    if: always() && github.event_name == 'schedule' && (needs.live-test.result == 'failure' || needs.live-test.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Nightly live tests failed
+      RESULT: ${{ needs.live-test.result }}
+      FAILED_TESTS: ${{ needs.live-test.outputs.failed-tests }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Open or update the issue
+        run: |
+          number="$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
+            | jq -r --arg title "$TITLE" 'map(select(.title == $title)) | sort_by(.number) | .[0].number // empty')"
+
+          if [[ "$RESULT" == success ]]; then
+            [[ -z "$number" ]] && exit 0
+            last="$(gh issue view "$number" --json comments --jq '.comments[-1].body // ""')"
+            if [[ "$last" != "Passing again"* ]]; then
+              gh issue comment "$number" --body "Passing again: $RUN_URL"
+            fi
+            exit 0
+          fi
+
+          {
+            echo "The nightly live tests failed on $(date -u +%Y-%m-%d): $RUN_URL"
+            if [[ -n "$FAILED_TESTS" ]]; then
+              echo
+              echo "Failed after a retry:"
+              echo "$FAILED_TESTS"
+            else
+              echo
+              echo "No failed test was listed (the build or the setup may have failed); see the run."
+            fi
+          } > "$RUNNER_TEMP/body.md"
+
+          if [[ -n "$number" ]]; then
+            gh issue comment "$number" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh issue create --title "$TITLE" --label bug --body-file "$RUNNER_TEMP/body.md"
+          fi
