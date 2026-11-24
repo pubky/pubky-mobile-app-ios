@@ -5,8 +5,7 @@ import XCTest
 /// content, and a tap between the buttons does not fall through to the card behind.
 @MainActor
 final class BottomBarTouchUITests: XCTestCase {
-    /// The row's padding above its buttons (`Spacing.s3`) and the gradient's reach above the row (`Spacing.s8`).
-    private static let rowPadding: CGFloat = 12
+    /// The gradient's reach above the bar's row (`Spacing.s8`).
     private static let fade: CGFloat = 32
 
     private func launch() -> XCUIApplication {
@@ -32,7 +31,7 @@ final class BottomBarTouchUITests: XCTestCase {
 
     func testATapOnTheFadeAboveTheBarReachesTheContentBehindIt() {
         let app = launch()
-        let rowTop = app.bottomBarButton.frame.minY - Self.rowPadding
+        let rowTop = app.bottomBarButton.frame.minY - XCUIApplication.bottomBarRowPadding
         // The middle of the fade: on the bar's frame, above its row.
         let target = rowTop - Self.fade / 2
 
@@ -60,7 +59,7 @@ final class BottomBarTouchUITests: XCTestCase {
         let home = app.buttons["Home"]
         let search = app.buttons["Search"]
         let x = (home.frame.maxX + search.frame.minX) / 2
-        let under = point(app, x: x, y: (home.frame.maxY + Self.rowPadding + app.frame.maxY) / 2)
+        let under = point(app, x: x, y: (home.frame.maxY + XCUIApplication.bottomBarRowPadding + app.frame.maxY) / 2)
         let gap = point(app, x: x, y: home.frame.midY)
         let cards = app.descendants(matching: .any).matching(identifier: "post.card").allElementsBoundByIndex
         for spot in [under, gap] {
