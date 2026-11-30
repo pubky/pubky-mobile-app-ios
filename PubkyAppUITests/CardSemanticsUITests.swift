@@ -101,7 +101,10 @@ final class CardSemanticsUITests: XCTestCase {
         XCTAssertFalse(card.buttons["Add tag"].exists, "the panel replaces the chips")
         assertOnFeed(app)
 
-        card.buttons["2 tags"].tap()
+        // The open panel pushes the pill down, towards the floating bar.
+        let pill = card.buttons["2 tags"]
+        app.scroll(to: pill)
+        pill.tap()
         XCTAssertTrue(element(app, "tag.addField").waitForNonExistence(timeout: 5), "a second tap collapses it")
         XCTAssertTrue(card.buttons["Add tag"].waitForExistence(timeout: 5), "the chips are back")
         assertOnFeed(app)

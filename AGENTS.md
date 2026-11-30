@@ -1,0 +1,98 @@
+# AGENTS.md
+
+Rules for anyone, human or agent, changing this repository. `CLAUDE.md` is a symlink to this file.
+
+Read first: [`README.md`](README.md) for what the app does, [`docs/architecture.md`](docs/architecture.md) for how
+it is built (sign-in, sessions, the Rust crate, the write side), and [`docs/fixtures.md`](docs/fixtures.md) for the
+debug fixtures and `-ui*` launch flags. Behaviour and data follow the web app (`pubky/franky`); design follows the
+"Pubky SHADCN" Figma library. When those docs and this file disagree with the code, the code wins: fix the doc.
+
+## Setup
+
+- Xcode 27 (27.2 or later) with the iOS 27.2 or later simulator runtime.
+- Rust via rustup. `rust/pubky-app-specs-ffi/rust-toolchain.toml` pins 1.99.1; rustup fetches it.
+- Build the app's Rust library once per checkout, and again after any change under `rust/`:
+
+  ```sh
+  scripts/bootstrap.sh
+  ```
+
+  It builds `PubkyAppSpecs.xcframework` into the git-ignored `Packages/PubkyAppSpecsKit/Vendor/`. Until it has run
+  the package does not resolve and nothing builds. Offline, with the crates already fetched, prefix it with
+  `CARGO_NET_OFFLINE=true`.
+- `PubkyApp.xcodeproj` is generated from `project.yml` by XcodeGen and committed. Run `xcodegen generate` after
+  adding, removing or renaming a source file, and after any change to `project.yml`; commit the regenerated project
+  with the change. Never edit the project in Xcode's target editor: the next generate drops it. After generating,
+  `git diff PubkyApp.xcodeproj` shows only what you meant to change; if build settings disappear, your XcodeGen
+  cannot find its `SettingPresets` (run the binary from its install directory, not a symlink to it).
+
+## Commands
+
+Pick a simulator once (`xcrun simctl list devices available`; any iPhone on iOS 27.2 or later) and reuse it:
+
+```sh
+DEST='platform=iOS Simulator,name=<simulator name>'
+```
+
+| What | Command | Runs |
+|------|---------|---------|
+| Build | `xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp -destination "$DEST" build` | |
+| Unit tests only (the fast loop) | `xcodebuild -project PubkyApp.xcodeproj -scheme PubkyAppUnit -destination "$DEST" test` | `PubkyAppUnit` = `PubkyAppTests` |
+| One unit suite | add `-only-testing:PubkyAppTests/<SuiteName>` to the line above | |
+| UI tests only | `xcodebuild -project PubkyApp.xcodeproj -scheme PubkyAppUI -destination "$DEST" test` | `PubkyAppUI` = `PubkyAppUITests` |
+| One UI test class | add `-only-testing:PubkyAppUITests/<ClassName>` to the line above | |
+| Everything offline | `xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp -destination "$DEST" test` | unit + UI |
+| Live contract checks | `xcodebuild -project PubkyApp.xcodeproj -scheme PubkyAppLive -destination "$DEST" test` | `PubkyAppLiveTests` |
+
+Unit and UI tests are offline: they run against the fakes in `PubkyApp/Debug/`. The live checks make read-only calls
+to the real Nexus, a homeserver, pubky.app and Homegate for a public account. They need network but no secret; run
+them when you change a Nexus model, endpoint or policy, or a homeserver or support route.
+
+## Done means
+
+- The build succeeds and the unit tests pass.
+- When anything a user can see or touch changed, the UI tests pass too, and the simulator check below is done.
+- A failure you did not cause is still reported, with the test name and message; never call it a pass.
+
+## Tests
+
+- Unit tests use Swift Testing (`import Testing`) in `PubkyAppTests/`. Write one test per behaviour, and the fewest
+  tests that cover the change. A bug fix starts with a test that fails without the fix.
+- An XCUITest (`PubkyAppUITests/`) covers a whole user journey: launch, act through several screens, see the result.
+  Anything a unit test can check (formatting, rules, model state) is a unit test.
+- Every control or element a UI test touches has an `accessibilityIdentifier`. Add the string to `AccessibilityID`
+  (`PubkyApp/Views/AccessibilityID.swift`) and query the same string from the test; never query by visible copy
+  when an identifier can be added.
+- A UI test that needs new fake behaviour (a failing write, extra feed posts, a stand-in for a system picker) gets a
+  new `-ui*` launch flag in `PubkyApp/Debug/` with a doc comment, and a row in `docs/fixtures.md` naming the tests
+  that use it. UI tests never reach the network.
+- Never weaken or delete a failing test to get green; fix the code or say why the test is wrong.
+
+## Simulator check before a PR is ready
+
+For any user-visible change:
+
+1. Build the Debug app and launch it on a simulator with `-uiFixture restored` (or the fixture the flow needs) and
+   the flags from `docs/fixtures.md` that set the flow up.
+2. Drive the changed flow by hand, including its failure path when a `-uiFail*` flag can produce it.
+3. Attach a screenshot, or a video for anything that moves, to the PR.
+4. List in the PR what still needs a physical iPhone, per [`docs/acceptance.md`](docs/acceptance.md): sign-in and
+   sign-up hand-offs to Pubky Ring and Bitkit, the real Keychain across launches, and anything else the fakes stand
+   in for. Never record results in `docs/acceptance.md` that were not run on a phone.
+
+## Pull requests
+
+- Title in Conventional Commits form: `feat(compose): …`, `fix(hot): …`, `test: …`, `docs: …`, `build: …`,
+  `chore: …`. Commits in the same form. One concern per PR.
+- Fill in every section of [`.github/pull_request_template.md`](.github/pull_request_template.md). "Tests" lists
+  the tests added and the commands run with their results; "Not verified" says plainly what was not run and why.
+  Partial verification is never described as a pass.
+- Update `README.md` ("What works today") when behaviour a user sees changes, `docs/architecture.md` when a design
+  decision changes, and `docs/fixtures.md` when a launch flag changes.
+- Never commit `Config/Local.xcconfig`, the `Vendor/` build output, secrets or tokens.
+
+## Independent review
+
+Before merge, a reviewer who has not seen the author's reasoning reads the diff: a person, or an agent started fresh
+with only the requirement, this file and the diff. Address what it finds or answer it in the PR. A self-review is
+not an independent review and is not described as one.

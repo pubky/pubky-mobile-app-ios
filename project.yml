@@ -3,7 +3,7 @@ options:
   bundleIdPrefix: app.pubky
   deploymentTarget:
     iOS: "17.0"
-  xcodeVersion: "26.6"
+  xcodeVersion: "27.2"
   createIntermediateGroups: true
   generateEmptyDirectories: true
   groupSortPosition: top
@@ -171,6 +171,30 @@ schemes:
         - PubkyAppUITests
     archive:
       config: Release
+
+  # Fast loop: unit tests only (builds the app and PubkyAppTests, not the UI tests).
+  PubkyAppUnit:
+    build:
+      targets:
+        PubkyApp: all
+        PubkyAppTests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - PubkyAppTests
+
+  # XCUITest journeys only, over the -uiFixture fakes (docs/fixtures.md).
+  PubkyAppUI:
+    build:
+      targets:
+        PubkyApp: all
+        PubkyAppUITests: [test]
+    test:
+      config: Debug
+      gatherCoverageData: false
+      targets:
+        - PubkyAppUITests
 
   # Live contract gate: real Nexus + homeserver reads for a public account. Network required.
   PubkyAppLive:
