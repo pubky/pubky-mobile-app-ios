@@ -16,6 +16,7 @@ final class ReplyParentUITests: XCTestCase {
     private func openReply(_ app: XCUIApplication) -> XCUIElement {
         let pill = app.buttons["post.reply"].firstMatch
         XCTAssertTrue(pill.waitForExistence(timeout: 15), "the first card's reply pill")
+        app.scroll(to: pill)
         pill.tap()
         let field = app.textViews["composer.text"]
         XCTAssertTrue(field.waitForExistence(timeout: 10), "the reply sheet")
