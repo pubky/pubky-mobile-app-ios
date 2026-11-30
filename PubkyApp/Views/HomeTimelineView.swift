@@ -598,10 +598,19 @@ struct BottomBar: View {
         .padding(.horizontal, Spacing.s6)
         .padding(.vertical, Spacing.s3)
         .frame(maxWidth: .infinity)
+        // Only the row, its padding and the safe area under it take taps, so one between the buttons does not reach
+        // the card behind. The gradient's fade above the row is drawn over content that is still visible: a tap
+        // there reaches that content (iOS 27 hit-tests the transparent fade, which swallowed those taps).
+        .background(
+            Color.clear
+                .contentShape(Rectangle())
+                .ignoresSafeArea(edges: .bottom)
+        )
         .background(
             LinearGradient(colors: [Color.baseBackground.opacity(0), Color.baseBackground], startPoint: .top, endPoint: .bottom)
                 .padding(.top, -Spacing.s8)
                 .ignoresSafeArea(edges: .bottom)
+                .allowsHitTesting(false)
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(AccessibilityID.bottomBar)

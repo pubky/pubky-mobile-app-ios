@@ -24,6 +24,8 @@ struct PostLinkHandler: Equatable {
 
 extension EnvironmentValues {
     @Entry var postLinkHandler: PostLinkHandler = .none
+    /// The cache post text is parsed through (`.shared` unless overridden).
+    @Entry var postRenderCache: PostRenderCache = .shared
 }
 
 /// Post body with tappable links, hashtags and mentions (see `PostContentParser`).
@@ -33,6 +35,7 @@ struct PostTextView: View {
     var lineLimit: Int? = 12
 
     @Environment(\.postLinkHandler) private var linkHandler
+    @Environment(\.postRenderCache) private var renderCache
     @Environment(\.openURL) private var openURL
     @Environment(\.mentionNames) private var mentionNames
     @Environment(LocalProfileModel.self) private var localProfile: LocalProfileModel?
@@ -41,7 +44,7 @@ struct PostTextView: View {
     static let compactFont = Font.custom(PubkyFont.Family.medium, size: 16, relativeTo: .body)
 
     var body: some View {
-        let parsed = PostRenderCache.shared.attributedText(content)
+        let parsed = renderCache.attributedText(content)
         let mentioned = PostContentParser.mentionedPubkys(in: parsed)
         Text(MentionNames.display(parsed, mentioned: mentioned, store: mentionNames, localProfile: localProfile))
             .font(font)

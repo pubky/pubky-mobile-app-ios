@@ -105,7 +105,12 @@ struct RouterTests {
     @Test func aRebuiltEqualHandlerDoesNotReEvaluateTheCardsThatReadIt() async {
         let router = Router(viewer: viewer)
         let unique = "Stable environment \(UUID().uuidString) #tag"
-        let host = UIHostingController(rootView: AnyView(PostTextView(content: unique).environment(\.postLinkHandler, PostLinkHandler(router: router))))
+        // A cache of its own: the shared one counts every post text the process renders, other tests' included.
+        let cache = PostRenderCache()
+        func textView(_ handler: PostLinkHandler) -> AnyView {
+            AnyView(PostTextView(content: unique).environment(\.postLinkHandler, handler).environment(\.postRenderCache, cache))
+        }
+        let host = UIHostingController(rootView: textView(PostLinkHandler(router: router)))
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 800))
         window.rootViewController = host
         window.makeKeyAndVisible()
@@ -115,16 +120,16 @@ struct RouterTests {
             host.view.layoutIfNeeded()
         }
         await settle()
-        let lookups = { PostRenderCache.shared.stats.text.hits }
+        let lookups = { cache.stats.text.hits }
         let before = lookups()
 
         for _ in 0..<3 {
-            host.rootView = AnyView(PostTextView(content: unique).environment(\.postLinkHandler, PostLinkHandler(router: router)))
+            host.rootView = textView(PostLinkHandler(router: router))
             await settle()
         }
         #expect(lookups() == before, "three new, equal handlers: the body did not run again")
 
-        host.rootView = AnyView(PostTextView(content: unique).environment(\.postLinkHandler, PostLinkHandler(router: Router(viewer: viewer))))
+        host.rootView = textView(PostLinkHandler(router: Router(viewer: viewer)))
         await settle()
         #expect(lookups() > before, "a different handler is a change: the body ran")
         window.isHidden = true

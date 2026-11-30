@@ -41,10 +41,16 @@ final class ModerationBlurUITests: XCTestCase {
         XCTAssertTrue(all.firstMatch.waitForExistence(timeout: 15))
         XCTAssertEqual(all.count, 2, "the post itself and the preview of it in the repost")
 
-        all.element(boundBy: 1).tap()
+        // The repost's own placeholder: an index would move once the post's card scrolls out of the tree.
+        let preview = element(app, "post.repostPreview").buttons["post.moderated"]
+        app.scroll(to: preview)
+        preview.tap()
+        XCTAssertTrue(app.staticTexts[Self.flaggedText].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "screen.postDetail").exists, "and the repost behind the preview did not open")
+        // Back at the top, where the post's own card is in the tree again.
+        app.swipeDown()
         XCTAssertTrue(app.staticTexts[Self.flaggedText].firstMatch.waitForExistence(timeout: 5))
         XCTAssertEqual(all.count, 0, "one post, shown once: both places show it")
-        XCTAssertFalse(element(app, "screen.postDetail").exists, "and the repost behind the preview did not open")
     }
 
     func testAPostShownOnTheCardIsShownInItsDetail() {
