@@ -48,6 +48,7 @@ jobs:
             -disableAutomaticPackageResolution \
             -skipPackageUpdates \
             COMPILER_INDEX_STORE_ENABLE=NO \
+            ENABLE_PREVIEWS=NO \
             | xcbeautify --renderer github-actions
 
       - name: Wait for the simulator

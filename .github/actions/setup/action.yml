@@ -48,7 +48,7 @@ runs:
         echo "build=$build" >> "$GITHUB_OUTPUT"
 
     # The cache keys' file hashes, computed here instead of with hashFiles(), which gives up after 120 s on a busy
-    # runner (the simulator booting in the background). Only tracked files count.
+    # runner. Only tracked files count.
     - name: Hash the cache inputs
       id: hashes
       shell: bash
@@ -59,29 +59,6 @@ runs:
         echo "cargo=$(hash "$ffi/rust-toolchain.toml" "$ffi/Cargo.lock")" >> "$GITHUB_OUTPUT"
         echo "spm=$(hash PubkyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved)" >> "$GITHUB_OUTPUT"
         cat "$GITHUB_OUTPUT"
-
-    # Booting takes a while on a fresh runner; started here, it overlaps with the caches and the build.
-    - name: Boot the simulator
-      if: inputs.simulator-name != ''
-      shell: bash
-      env:
-        SIMULATOR_NAME: ${{ inputs.simulator-name }}
-        SIMULATOR_OS: ${{ inputs.simulator-os }}
-      run: |
-        runtime="com.apple.CoreSimulator.SimRuntime.iOS-${SIMULATOR_OS//./-}"
-        udid="$(xcrun simctl list -j devices available | RUNTIME="$runtime" python3 -c '
-        import json, os, sys
-        devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
-        print(next((d["udid"] for d in devices if d["name"] == os.environ["SIMULATOR_NAME"]), ""))
-        ')"
-        if [[ -z "$udid" ]]; then
-          echo "::error title=Simulator missing::No available $SIMULATOR_NAME on iOS $SIMULATOR_OS ($runtime)"
-          xcrun simctl list devices available
-          exit 1
-        fi
-        echo "Booting $SIMULATOR_NAME (iOS $SIMULATOR_OS) $udid in the background"
-        echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
-        nohup xcrun simctl boot "$udid" > "$RUNNER_TEMP/simctl-boot.log" 2>&1 &
 
     # Vendor/ depends on the crate, the toolchain, the build scripts and the linker of the selected Xcode.
     # CI only tests on iOS Simulator, so it caches a simulator-only XCFramework built without full LTO.
@@ -174,7 +151,14 @@ runs:
 
     - name: Resolve Swift packages
       shell: bash
+      env:
+        SPM_CACHE_HIT: ${{ steps.spm.outputs.cache-hit }}
       run: |
+        if [[ "$SPM_CACHE_HIT" == "true" && -f "$SOURCE_PACKAGES/workspace-state.json" ]]; then
+          echo "SPM cache hit with workspace-state.json present; skipping redundant resolvePackageDependencies."
+          du -sh "$SOURCE_PACKAGES"
+          exit 0
+        fi
         xcodebuild -resolvePackageDependencies \
           -project PubkyApp.xcodeproj \
           -scheme PubkyApp \
@@ -193,3 +177,27 @@ runs:
           ${{ runner.temp }}/SourcePackages
           !${{ runner.temp }}/SourcePackages/artifacts/extract
         key: ${{ steps.spm.outputs.cache-primary-key }}
+
+    # Booting takes a while on a fresh runner; started here (after cache downloads so it does not throttle them),
+    # it overlaps with `xcodebuild build-for-testing`.
+    - name: Boot the simulator
+      if: inputs.simulator-name != ''
+      shell: bash
+      env:
+        SIMULATOR_NAME: ${{ inputs.simulator-name }}
+        SIMULATOR_OS: ${{ inputs.simulator-os }}
+      run: |
+        runtime="com.apple.CoreSimulator.SimRuntime.iOS-${SIMULATOR_OS//./-}"
+        udid="$(xcrun simctl list -j devices available | RUNTIME="$runtime" python3 -c '
+        import json, os, sys
+        devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
+        print(next((d["udid"] for d in devices if d["name"] == os.environ["SIMULATOR_NAME"]), ""))
+        ')"
+        if [[ -z "$udid" ]]; then
+          echo "::error title=Simulator missing::No available $SIMULATOR_NAME on iOS $SIMULATOR_OS ($runtime)"
+          xcrun simctl list devices available
+          exit 1
+        fi
+        echo "Booting $SIMULATOR_NAME (iOS $SIMULATOR_OS) $udid in the background"
+        echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
+        nohup xcrun simctl boot "$udid" > "$RUNNER_TEMP/simctl-boot.log" 2>&1 &
