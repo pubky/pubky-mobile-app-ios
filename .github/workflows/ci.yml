@@ -89,19 +89,21 @@ jobs:
           simulator-os: ${{ env.SIMULATOR_OS }}
 
       # Builds the app and every test bundle of the scheme, so a UI test that no longer compiles fails here too.
+      # Targets generic/platform=iOS Simulator so build-for-testing never blocks on CoreSimulator while the simulator boots.
       - name: Build
         run: |
           set -o pipefail
           xcodebuild build-for-testing \
             -project PubkyApp.xcodeproj \
             -scheme PubkyApp \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -destination "generic/platform=iOS Simulator" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             -disableAutomaticPackageResolution \
             -skipPackageUpdates \
             COMPILER_INDEX_STORE_ENABLE=NO \
             ENABLE_PREVIEWS=NO \
+            ENABLE_DEBUG_DYLIB=NO \
             | xcbeautify --renderer github-actions
 
       - name: Wait for the simulator

@@ -60,6 +60,13 @@ runs:
         echo "spm=$(hash PubkyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved)" >> "$GITHUB_OUTPUT"
         cat "$GITHUB_OUTPUT"
 
+    # SwiftPM keeps a bare clone of every package and the binary artifacts (sentry-cocoa ships every Sentry variant,
+    # about 2 GB unpacked), so both are cached. artifacts/extract is SwiftPM's scratch space.
+    - name: Locate Swift packages
+      shell: bash
+      run: echo "SOURCE_PACKAGES=$RUNNER_TEMP/SourcePackages" >> "$GITHUB_ENV"
+
+    # Restore all caches BEFORE booting the simulator so downloads run at full bandwidth (~54 MB/s vs ~5.5 MB/s).
     # Vendor/ depends on the crate, the toolchain, the build scripts and the linker of the selected Xcode.
     # CI only tests on iOS Simulator, so it caches a simulator-only XCFramework built without full LTO.
     - name: Restore PubkyAppSpecsKit Vendor
@@ -68,6 +75,56 @@ runs:
       with:
         path: Packages/PubkyAppSpecsKit/Vendor
         key: vendor-sim-v2-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.vendor }}
+
+    - name: Restore Swift packages
+      id: spm
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/SourcePackages
+          !${{ runner.temp }}/SourcePackages/artifacts/extract
+        key: spm-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.spm }}
+
+    - name: Restore the Cargo cache
+      if: steps.vendor.outputs.cache-hit != 'true'
+      id: cargo
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          rust/pubky-app-specs-ffi/target
+          !rust/pubky-app-specs-ffi/target/ios
+        key: cargo-sim-v2-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.cargo }}
+        restore-keys: |
+          cargo-sim-v2-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-
+          cargo-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-
+
+    # Booting takes several minutes on a fresh runner; started right after cache downloads finish, it overlaps with
+    # any Rust build and `xcodebuild build-for-testing` (which targets generic/platform=iOS Simulator so it never
+    # blocks on CoreSimulator).
+    - name: Boot the simulator
+      if: inputs.simulator-name != ''
+      shell: bash
+      env:
+        SIMULATOR_NAME: ${{ inputs.simulator-name }}
+        SIMULATOR_OS: ${{ inputs.simulator-os }}
+      run: |
+        runtime="com.apple.CoreSimulator.SimRuntime.iOS-${SIMULATOR_OS//./-}"
+        udid="$(xcrun simctl list -j devices available | RUNTIME="$runtime" python3 -c '
+        import json, os, sys
+        devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
+        print(next((d["udid"] for d in devices if d["name"] == os.environ["SIMULATOR_NAME"]), ""))
+        ')"
+        if [[ -z "$udid" ]]; then
+          echo "::error title=Simulator missing::No available $SIMULATOR_NAME on iOS $SIMULATOR_OS ($runtime)"
+          xcrun simctl list devices available
+          exit 1
+        fi
+        echo "Booting $SIMULATOR_NAME (iOS $SIMULATOR_OS) $udid in the background"
+        echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
+        nohup xcrun simctl boot "$udid" > "$RUNNER_TEMP/simctl-boot.log" 2>&1 &
 
     # Everything below up to "Save PubkyAppSpecsKit Vendor" only runs when Vendor/ has to be built.
     - name: Install the Rust toolchain
@@ -89,22 +146,6 @@ runs:
         rustup target add --toolchain "$channel" aarch64-apple-ios-sim
         rustc --version
         cargo --version
-
-    - name: Restore the Cargo cache
-      if: steps.vendor.outputs.cache-hit != 'true'
-      id: cargo
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ~/.cargo/registry/index
-          ~/.cargo/registry/cache
-          ~/.cargo/git/db
-          rust/pubky-app-specs-ffi/target
-          !rust/pubky-app-specs-ffi/target/ios
-        key: cargo-sim-v2-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.cargo }}
-        restore-keys: |
-          cargo-sim-v2-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-
-          cargo-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-
 
     - name: Build PubkyAppSpecsKit (scripts/bootstrap.sh --simulator-only)
       if: steps.vendor.outputs.cache-hit != 'true'
@@ -134,21 +175,6 @@ runs:
         path: Packages/PubkyAppSpecsKit/Vendor
         key: ${{ steps.vendor.outputs.cache-primary-key }}
 
-    # SwiftPM keeps a bare clone of every package and the binary artifacts (sentry-cocoa ships every Sentry variant,
-    # about 2 GB unpacked), so both are cached. artifacts/extract is SwiftPM's scratch space.
-    - name: Locate Swift packages
-      shell: bash
-      run: echo "SOURCE_PACKAGES=$RUNNER_TEMP/SourcePackages" >> "$GITHUB_ENV"
-
-    - name: Restore Swift packages
-      id: spm
-      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-      with:
-        path: |
-          ${{ runner.temp }}/SourcePackages
-          !${{ runner.temp }}/SourcePackages/artifacts/extract
-        key: spm-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.spm }}
-
     - name: Resolve Swift packages
       shell: bash
       env:
@@ -177,27 +203,3 @@ runs:
           ${{ runner.temp }}/SourcePackages
           !${{ runner.temp }}/SourcePackages/artifacts/extract
         key: ${{ steps.spm.outputs.cache-primary-key }}
-
-    # Booting takes a while on a fresh runner; started here (after cache downloads so it does not throttle them),
-    # it overlaps with `xcodebuild build-for-testing`.
-    - name: Boot the simulator
-      if: inputs.simulator-name != ''
-      shell: bash
-      env:
-        SIMULATOR_NAME: ${{ inputs.simulator-name }}
-        SIMULATOR_OS: ${{ inputs.simulator-os }}
-      run: |
-        runtime="com.apple.CoreSimulator.SimRuntime.iOS-${SIMULATOR_OS//./-}"
-        udid="$(xcrun simctl list -j devices available | RUNTIME="$runtime" python3 -c '
-        import json, os, sys
-        devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
-        print(next((d["udid"] for d in devices if d["name"] == os.environ["SIMULATOR_NAME"]), ""))
-        ')"
-        if [[ -z "$udid" ]]; then
-          echo "::error title=Simulator missing::No available $SIMULATOR_NAME on iOS $SIMULATOR_OS ($runtime)"
-          xcrun simctl list devices available
-          exit 1
-        fi
-        echo "Booting $SIMULATOR_NAME (iOS $SIMULATOR_OS) $udid in the background"
-        echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
-        nohup xcrun simctl boot "$udid" > "$RUNNER_TEMP/simctl-boot.log" 2>&1 &

@@ -42,13 +42,14 @@ jobs:
           xcodebuild build-for-testing \
             -project PubkyApp.xcodeproj \
             -scheme PubkyAppLive \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -destination "generic/platform=iOS Simulator" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             -disableAutomaticPackageResolution \
             -skipPackageUpdates \
             COMPILER_INDEX_STORE_ENABLE=NO \
             ENABLE_PREVIEWS=NO \
+            ENABLE_DEBUG_DYLIB=NO \
             | xcbeautify --renderer github-actions
 
       - name: Wait for the simulator
