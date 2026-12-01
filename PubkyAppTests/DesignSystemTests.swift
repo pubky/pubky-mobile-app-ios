@@ -27,5 +27,4 @@ struct DesignSystemTests {
     func imageAssetExists(name: String) {
         #expect(UIImage(named: name, in: .main, compatibleWith: nil) != nil, "\(name) image set missing")
     }
-
 }

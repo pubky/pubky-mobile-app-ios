@@ -15,6 +15,7 @@ IPHONEOS_DEPLOYMENT_TARGET = 17.0
 CODE_SIGN_STYLE = Automatic
 SWIFT_VERSION = 6.0
 SWIFT_STRICT_CONCURRENCY = complete
+// NO here, yet Swift warnings are errors: see OTHER_SWIFT_FLAGS in project.yml (deprecations stay warnings).
 SWIFT_TREAT_WARNINGS_AS_ERRORS = NO
 CLANG_ENABLE_MODULES = YES
 

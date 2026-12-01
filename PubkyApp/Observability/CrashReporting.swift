@@ -66,7 +66,10 @@ enum CrashReporting {
 
     nonisolated static func scrub(breadcrumb: Breadcrumb) -> Breadcrumb? {
         breadcrumb.message = breadcrumb.message.map { TelemetryScrubber.scrub($0) }
-        breadcrumb.data = breadcrumb.data.map { TelemetryScrubber.scrub($0) }
+        // Key by key: the SDK deprecates replacing `data` whole. Scrubbing keeps every key, so each is overwritten.
+        for (key, value) in TelemetryScrubber.scrub(breadcrumb.data ?? [:]) {
+            breadcrumb.setData(value: value, key: key)
+        }
         return breadcrumb
     }
 }

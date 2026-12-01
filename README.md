@@ -163,11 +163,25 @@ xcodebuild -project PubkyApp.xcodeproj -scheme PubkyApp \
   -destination 'generic/platform=iOS' build-for-testing
 ```
 
+Swift warnings are errors in every target (`OTHER_SWIFT_FLAGS` in `project.yml`), except deprecations, so a newly
+deprecated API does not break the build. Other new warnings from an Xcode update do; fix a new warning rather than silencing it.
+
 Debug builds accept `-uiFixture <signedOut|waiting|error|restoring|authenticated|restored>` as a launch argument to
 select a scripted journey with fake SDK, Keychain and Nexus (`PubkyApp/Debug/`), plus `-ui*` flags that fail writes, add
 posts to the feed or stand in for the system pickers; release builds contain no fixture path. `restored` is the
 everyday one. [`docs/fixtures.md`](docs/fixtures.md) lists every flag, what it fakes and which UI tests use it,
 including `-uiLiveViewer` for reproducing a feed issue with real Nexus data in the simulator.
+
+## Format
+
+[SwiftFormat](https://github.com/nicklockwood/SwiftFormat) 0.64.4, the version CI pins (`.swiftformat` refuses older ones,
+and a newer one may format differently), with the rules in `.swiftformat`. Format before pushing; the `lint` workflow
+fails a pull request with unformatted Swift:
+
+```sh
+swiftformat .          # format
+swiftformat --lint .   # check only, as CI does
+```
 
 ## Layout
 
