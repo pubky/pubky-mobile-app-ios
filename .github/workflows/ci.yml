@@ -4,6 +4,12 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_full:
+        description: Bypass diff filtering and run every CI job
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -21,7 +27,54 @@ env:
   SIMULATOR_OS: "27.2"
 
 jobs:
+  # Cheap Linux gate (~10 s, 1/10th macOS rate) that computes exact diff scope before allocating macOS runners.
+  # Any uncertainty (missing base, empty diff, unknown/shared path, or PUBKY_CI_FORCE_FULL=true) fails safe to full.
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_build_and_unit: ${{ steps.plan.outputs.run_build_and_unit }}
+      run_project_drift: ${{ steps.plan.outputs.run_project_drift }}
+      ui_test_mode: ${{ steps.plan.outputs.ui_test_mode }}
+      ui_only_testing: ${{ steps.plan.outputs.ui_only_testing }}
+      ui_shards_json: ${{ steps.plan.outputs.ui_shards_json }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Verify CI planner rules
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Plan affected CI jobs
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUBKY_CI_FORCE_FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.force_full) && 'true' || vars.PUBKY_CI_FORCE_FULL || 'false' }}
+        run: |
+          python3 scripts/ci-plan.py \
+            --base "$BASE_SHA" \
+            --head HEAD \
+            --event "$EVENT_NAME" \
+            --github-output "$GITHUB_OUTPUT"
+          {
+            echo "### CI Preflight Plan"
+            echo ""
+            echo "| Check | Decision |"
+            echo "|---|---|"
+            echo "| \`build-and-unit-test\` | \`$(grep '^run_build_and_unit=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
+            echo "| \`project-drift\` | \`$(grep '^run_project_drift=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
+            echo "| UI test selection | \`$(grep '^ui_test_mode=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` ($(grep '^ui_test_count=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2) classes) |"
+            echo ""
+            echo "**Reasons:** $(grep '^reasons=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2-)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   build-and-unit-test:
+    needs: preflight
+    if: needs.preflight.outputs.run_build_and_unit == 'true'
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -82,6 +135,8 @@ jobs:
 
   # PubkyApp.xcodeproj is generated from project.yml: fail when they disagree.
   project-drift:
+    needs: preflight
+    if: needs.preflight.outputs.run_project_drift == 'true'
     runs-on: macos-26
     timeout-minutes: 10
     env:
