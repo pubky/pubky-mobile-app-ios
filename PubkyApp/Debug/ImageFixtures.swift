@@ -1,0 +1,35 @@
+#if DEBUG
+import Foundation
+import UIKit
+
+/// The image loader of a fixture run (any `-uiFixture` run except `-uiLiveViewer`, which reads real data, and
+/// `-uiModerationFixtures`, which has its own): the seeded post's picture (also the article's cover) and the link
+/// previews' page image are a picture drawn at launch, and any other image is a 404, so no fixture run loads an image
+/// from the network (`MediaViewerUITests`, `LinkPreviewUITests`). Debug builds only.
+enum ImageFixtures {
+    /// `{cdn}/files/{owner}/{id}/` of the file every fixture post with a picture points at (`NexusFixtures.fileURI`);
+    /// its `main`, `feed` and `small` variants all start with it.
+    static var seededFilePrefix: String {
+        let id = URL(string: NexusFixtures.fileURI)?.lastPathComponent ?? ""
+        return NexusEndpoints(configuration: .production).fileURL(relativePath: "\(NexusFixtures.author)/\(id)").absoluteString + "/"
+    }
+
+    /// The page image `NexusFixtures.ogMetadata(for:)` gives the link previews.
+    static let previewImage = "https://pubky.app/preview.webp"
+
+    static func loader() -> ImageLoader {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 320, height: 200), format: format).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 200))
+        }
+        let filePrefix = seededFilePrefix
+        return ImageLoader(http: FakeHTTPClient { request in
+            let url = request.url?.absoluteString ?? ""
+            return url.hasPrefix(filePrefix) || url == previewImage ? .http(status: 200, body: picture) : .http(status: 404, body: Data())
+        })
+    }
+}
+#endif
