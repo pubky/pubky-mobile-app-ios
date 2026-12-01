@@ -1,0 +1,188 @@
+name: Setup
+description: >
+  Selects Xcode, provides PubkyAppSpecsKit's Vendor/ (from the cache, or built by scripts/bootstrap.sh with the Rust
+  toolchain and its own cache) and resolves the Swift packages into $SOURCE_PACKAGES. Given a simulator, it starts
+  booting it in the background and sets $SIMULATOR_ID: test on -destination "platform=iOS Simulator,id=$SIMULATOR_ID"
+  and run `xcrun simctl bootstatus "$SIMULATOR_ID" -b` before the tests. Pass
+  -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" -disableAutomaticPackageResolution -skipPackageUpdates to every later
+  xcodebuild call, or it resolves and clones everything again.
+
+inputs:
+  xcode-version:
+    description: Xcode version to select, as in /Applications/Xcode_<version>.app. No fallback when it is missing.
+    default: "27.2"
+  simulator-name:
+    description: Simulator device to boot early (e.g. "iPhone 17"). Empty boots none.
+    default: ""
+  simulator-os:
+    description: iOS version of that simulator (e.g. "27.2").
+    default: ""
+
+outputs:
+  xcode-build:
+    description: Build number of the selected Xcode (part of every cache key).
+    value: ${{ steps.xcode.outputs.build }}
+
+runs:
+  using: composite
+  steps:
+    - name: Select Xcode ${{ inputs.xcode-version }}
+      id: xcode
+      shell: bash
+      env:
+        XCODE_VERSION: ${{ inputs.xcode-version }}
+      run: |
+        app="/Applications/Xcode_${XCODE_VERSION}.app"
+        if [[ ! -d "$app" ]]; then
+          echo "::error title=Xcode ${XCODE_VERSION} missing::$app is not on this runner image. Installed: $(ls -d /Applications/Xcode*.app | xargs -n1 basename | tr '\n' ' ')"
+          exit 1
+        fi
+        sudo xcode-select --switch "$app/Contents/Developer"
+        version="$(xcodebuild -version | awk 'NR==1 { print $2 }')"
+        build="$(xcodebuild -version | awk 'NR==2 { print $3 }')"
+        if [[ "$version" != "$XCODE_VERSION" ]]; then
+          echo "::error title=Wrong Xcode::$app reports Xcode $version, expected $XCODE_VERSION"
+          exit 1
+        fi
+        echo "Selected Xcode $version ($build) at $app"
+        echo "build=$build" >> "$GITHUB_OUTPUT"
+
+    # The cache keys' file hashes, computed here instead of with hashFiles(), which gives up after 120 s on a busy
+    # runner (the simulator booting in the background). Only tracked files count.
+    - name: Hash the cache inputs
+      id: hashes
+      shell: bash
+      run: |
+        hash() { git ls-files -z -- "$@" | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1; }
+        ffi=rust/pubky-app-specs-ffi
+        echo "vendor=$(hash scripts/bootstrap.sh "$ffi/build_ios.sh" "$ffi/rust-toolchain.toml" "$ffi/Cargo.toml" "$ffi/Cargo.lock" "$ffi/uniffi.toml" "$ffi/src" "$ffi/fixtures")" >> "$GITHUB_OUTPUT"
+        echo "cargo=$(hash "$ffi/rust-toolchain.toml" "$ffi/Cargo.lock")" >> "$GITHUB_OUTPUT"
+        echo "spm=$(hash PubkyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved)" >> "$GITHUB_OUTPUT"
+        cat "$GITHUB_OUTPUT"
+
+    # Booting takes a while on a fresh runner; started here, it overlaps with the caches and the build.
+    - name: Boot the simulator
+      if: inputs.simulator-name != ''
+      shell: bash
+      env:
+        SIMULATOR_NAME: ${{ inputs.simulator-name }}
+        SIMULATOR_OS: ${{ inputs.simulator-os }}
+      run: |
+        runtime="com.apple.CoreSimulator.SimRuntime.iOS-${SIMULATOR_OS//./-}"
+        udid="$(xcrun simctl list -j devices available | RUNTIME="$runtime" python3 -c '
+        import json, os, sys
+        devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
+        print(next((d["udid"] for d in devices if d["name"] == os.environ["SIMULATOR_NAME"]), ""))
+        ')"
+        if [[ -z "$udid" ]]; then
+          echo "::error title=Simulator missing::No available $SIMULATOR_NAME on iOS $SIMULATOR_OS ($runtime)"
+          xcrun simctl list devices available
+          exit 1
+        fi
+        echo "Booting $SIMULATOR_NAME (iOS $SIMULATOR_OS) $udid in the background"
+        echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
+        nohup xcrun simctl boot "$udid" > "$RUNNER_TEMP/simctl-boot.log" 2>&1 &
+
+    # Vendor/ depends on the crate, the toolchain, the build scripts and the linker of the selected Xcode.
+    - name: Restore PubkyAppSpecsKit Vendor
+      id: vendor
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: Packages/PubkyAppSpecsKit/Vendor
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.vendor }}
+
+    # Everything below up to "Save PubkyAppSpecsKit Vendor" only runs when Vendor/ has to be built.
+    - name: Install the Rust toolchain
+      if: steps.vendor.outputs.cache-hit != 'true'
+      shell: bash
+      working-directory: rust/pubky-app-specs-ffi
+      run: |
+        if ! command -v rustup >/dev/null 2>&1; then
+          echo "::error title=rustup missing::rustup is not on this runner image"
+          exit 1
+        fi
+        # Installs the channel pinned in rust-toolchain.toml (a no-op when the image already has it).
+        rustup toolchain install
+        rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+        rustc --version
+        cargo --version
+
+    - name: Restore the Cargo cache
+      if: steps.vendor.outputs.cache-hit != 'true'
+      id: cargo
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          rust/pubky-app-specs-ffi/target
+          !rust/pubky-app-specs-ffi/target/ios
+        key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.cargo }}
+        restore-keys: |
+          cargo-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-
+
+    - name: Build PubkyAppSpecsKit (scripts/bootstrap.sh)
+      if: steps.vendor.outputs.cache-hit != 'true'
+      shell: bash
+      run: scripts/bootstrap.sh
+
+    # Saved right after building so a failing job still warms the caches. Only pushes to main save: a pull request's
+    # cache is visible to that pull request alone, so every pull request would store its own copy. Pull requests
+    # restore what main saved (until main has run once, their runs are cold).
+    - name: Save the Cargo cache
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vendor.outputs.cache-hit != 'true' && steps.cargo.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+          ~/.cargo/git/db
+          rust/pubky-app-specs-ffi/target
+          !rust/pubky-app-specs-ffi/target/ios
+        key: ${{ steps.cargo.outputs.cache-primary-key }}
+
+    # Only pushes to main save (see "Save the Cargo cache").
+    - name: Save PubkyAppSpecsKit Vendor
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.vendor.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: Packages/PubkyAppSpecsKit/Vendor
+        key: ${{ steps.vendor.outputs.cache-primary-key }}
+
+    # SwiftPM keeps a bare clone of every package and the binary artifacts (sentry-cocoa ships every Sentry variant,
+    # about 2 GB unpacked), so both are cached. artifacts/extract is SwiftPM's scratch space.
+    - name: Locate Swift packages
+      shell: bash
+      run: echo "SOURCE_PACKAGES=$RUNNER_TEMP/SourcePackages" >> "$GITHUB_ENV"
+
+    - name: Restore Swift packages
+      id: spm
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/SourcePackages
+          !${{ runner.temp }}/SourcePackages/artifacts/extract
+        key: spm-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.spm }}
+
+    - name: Resolve Swift packages
+      shell: bash
+      run: |
+        xcodebuild -resolvePackageDependencies \
+          -project PubkyApp.xcodeproj \
+          -scheme PubkyApp \
+          -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+          -disablePackageRepositoryCache \
+          -onlyUsePackageVersionsFromResolvedFile \
+          -skipPackageUpdates
+        du -sh "$SOURCE_PACKAGES"
+
+    # Only pushes to main save (see "Save the Cargo cache").
+    - name: Save Swift packages
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.spm.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ${{ runner.temp }}/SourcePackages
+          !${{ runner.temp }}/SourcePackages/artifacts/extract
+        key: ${{ steps.spm.outputs.cache-primary-key }}
