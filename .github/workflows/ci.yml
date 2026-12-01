@@ -80,10 +80,11 @@ jobs:
           retention-days: 7
 
   # The offline XCUITest journeys (debug fixtures: fake SDK, Keychain and Nexus), on their own runner so they run
-  # alongside the unit tests. One serial run takes most of an hour, hence the long timeout.
+  # alongside the unit tests. A normal serial run takes about 90 minutes with setup, and runners are sometimes 1.5 times
+  # slower, hence the long timeout.
   ui-test:
     runs-on: xcode-27
-    timeout-minutes: 120
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
