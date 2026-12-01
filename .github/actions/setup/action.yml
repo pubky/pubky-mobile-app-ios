@@ -47,6 +47,19 @@ runs:
         echo "Selected Xcode $version ($build) at $app"
         echo "build=$build" >> "$GITHUB_OUTPUT"
 
+    # The cache keys' file hashes, computed here instead of with hashFiles(), which gives up after 120 s on a busy
+    # runner (the simulator booting in the background). Only tracked files count.
+    - name: Hash the cache inputs
+      id: hashes
+      shell: bash
+      run: |
+        hash() { git ls-files -z -- "$@" | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1; }
+        ffi=rust/pubky-app-specs-ffi
+        echo "vendor=$(hash scripts/bootstrap.sh "$ffi/build_ios.sh" "$ffi/rust-toolchain.toml" "$ffi/Cargo.toml" "$ffi/Cargo.lock" "$ffi/uniffi.toml" "$ffi/src" "$ffi/fixtures")" >> "$GITHUB_OUTPUT"
+        echo "cargo=$(hash "$ffi/rust-toolchain.toml" "$ffi/Cargo.lock")" >> "$GITHUB_OUTPUT"
+        echo "spm=$(hash PubkyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved)" >> "$GITHUB_OUTPUT"
+        cat "$GITHUB_OUTPUT"
+
     # Booting takes a while on a fresh runner; started here, it overlaps with the caches and the build.
     - name: Boot the simulator
       if: inputs.simulator-name != ''
@@ -76,7 +89,7 @@ runs:
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: Packages/PubkyAppSpecsKit/Vendor
-        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ hashFiles('scripts/bootstrap.sh', 'rust/pubky-app-specs-ffi/build_ios.sh', 'rust/pubky-app-specs-ffi/rust-toolchain.toml', 'rust/pubky-app-specs-ffi/Cargo.toml', 'rust/pubky-app-specs-ffi/Cargo.lock', 'rust/pubky-app-specs-ffi/uniffi.toml', 'rust/pubky-app-specs-ffi/src/**', 'rust/pubky-app-specs-ffi/fixtures/**') }}
+        key: vendor-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.vendor }}
 
     # Everything below up to "Save PubkyAppSpecsKit Vendor" only runs when Vendor/ has to be built.
     - name: Install the Rust toolchain
@@ -105,7 +118,7 @@ runs:
           ~/.cargo/git/db
           rust/pubky-app-specs-ffi/target
           !rust/pubky-app-specs-ffi/target/ios
-        key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ hashFiles('rust/pubky-app-specs-ffi/rust-toolchain.toml', 'rust/pubky-app-specs-ffi/Cargo.lock') }}
+        key: cargo-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.cargo }}
         restore-keys: |
           cargo-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-
 
@@ -150,7 +163,7 @@ runs:
         path: |
           ${{ runner.temp }}/SourcePackages
           !${{ runner.temp }}/SourcePackages/artifacts/extract
-        key: spm-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ hashFiles('PubkyApp.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved') }}
+        key: spm-v1-${{ runner.os }}-${{ runner.arch }}-xcode-${{ steps.xcode.outputs.build }}-${{ steps.hashes.outputs.spm }}
 
     - name: Resolve Swift packages
       shell: bash
