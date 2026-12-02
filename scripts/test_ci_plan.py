@@ -124,13 +124,18 @@ class CIPlanUnitTests(unittest.TestCase):
         self.assertTrue(any("missing-ui-test-owner" in r for r in plan.reasons))
 
     def test_balanced_ui_sharding_covers_every_class_exactly_once(self) -> None:
-        shards = ci_plan.pack_ui_shards(self.all_ui, max_shards=4)
-        self.assertEqual(len(shards), 4)
-        covered = [cls for shard in shards for cls in shard["classes"]]
-        self.assertEqual(sorted(covered), sorted(self.all_ui))
-        estimates = [shard["estimated_seconds"] for shard in shards]
-        # All 4 shards should be tightly balanced within 10% of the ideal mean (~947 s).
-        self.assertLess(max(estimates) - min(estimates), 100.0, f"unbalanced shards: {estimates}")
+        for max_shards in (2, 3, 4):
+            with self.subTest(max_shards=max_shards):
+                shards = ci_plan.pack_ui_shards(self.all_ui, max_shards=max_shards)
+                self.assertEqual(len(shards), max_shards)
+                covered = [cls for shard in shards for cls in shard["classes"]]
+                self.assertEqual(sorted(covered), sorted(self.all_ui))
+                estimates = [shard["estimated_seconds"] for shard in shards]
+                self.assertLess(max(estimates) - min(estimates), 100.0, f"unbalanced shards: {estimates}")
+
+        # Narrow selection below min_shard_seconds (900 s) collapses to 1 shard (no extra simulator boot).
+        narrow = ci_plan.pack_ui_shards(["CollectionWritesUITests", "CardSemanticsUITests"], max_shards=3)
+        self.assertEqual(len(narrow), 1)
 
     def test_all_feature_owner_tables_reference_real_ui_test_classes(self) -> None:
         ui_set = set(self.all_ui)

@@ -313,12 +313,12 @@ def needs_project_drift(entry: ChangedEntry) -> str | None:
 def pack_ui_shards(
     classes: list[str],
     max_shards: int,
-    min_shard_seconds: float = 300.0,
+    min_shard_seconds: float = 900.0,
 ) -> list[dict[str, object]]:
     """Pack UI test classes into balanced shards via Longest Processing Time first (LPT).
 
-    Avoids over-sharding small selections: if total estimated runtime is below min_shard_seconds,
-    returns a single shard so we don't pay setup+build overhead on extra macOS runners.
+    Avoids over-sharding small selections: each additional xcode-27 shard pays ~9-10 min of cold
+    simulator boot, so selections below min_shard_seconds (default 15 min) stay on a single shard.
     """
     if not classes or max_shards <= 0:
         return []
@@ -400,7 +400,7 @@ def plan_from_entries(
     *,
     event: str = "pull_request",
     force_full: bool = False,
-    ui_shards: int = 4,
+    ui_shards: int = 3,
     fallback_reason: str | None = None,
 ) -> CIPlan:
     all_ui_set = set(all_ui_classes)
@@ -571,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--head", default="HEAD", help="Head Git revision (default: HEAD).")
     parser.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", "pull_request"))
     parser.add_argument("--force-full", action="store_true")
-    parser.add_argument("--ui-shards", type=int, default=4)
+    parser.add_argument("--ui-shards", type=int, default=3)
     parser.add_argument("--status-file", type=Path, help="Read git diff --name-status lines from file instead of git.")
     parser.add_argument("--github-output", type=Path, help="Append step outputs to this file.")
     parser.add_argument("--json", action="store_true", help="Print plan as JSON.")
