@@ -17,6 +17,7 @@
 		048F6F675DBFB1A3E212FEF9 /* DeleteAccountSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE39F42E472372ADDAE014EE /* DeleteAccountSheet.swift */; };
 		04A588E76E8F6AA60722D131 /* AuthenticatedRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 123D30018E02DA8B6327277B /* AuthenticatedRequest.swift */; };
 		051EEA4B7C77AF4A3A2BBA35 /* NewCollectionModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70C023690C492AB58DE33056 /* NewCollectionModel.swift */; };
+		0579C4B81E4C9DA79538709B /* ImageFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDC78B86673F67EDCC1D7E51 /* ImageFixtures.swift */; };
 		0770E6FD9C5A38CA56F536B1 /* SettingsLegalUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F13DEBD56B56455118B0C094 /* SettingsLegalUITests.swift */; };
 		09ACA2E2872F7493619E3D30 /* CrashReporting.swift in Sources */ = {isa = PBXBuildFile; fileRef = E521424E10E3DCD858779069 /* CrashReporting.swift */; };
 		0B3F8C1CAD3B9E22C735A91A /* BookmarkModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6259D793004C99CFBED033B9 /* BookmarkModelTests.swift */; };
@@ -780,6 +781,7 @@
 		FABB5706EC662CC4350058D5 /* HotView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HotView.swift; sourceTree = "<group>"; };
 		FC41E824DD262EDDA8681900 /* root-ye.der */ = {isa = PBXFileReference; path = "root-ye.der"; sourceTree = "<group>"; };
 		FD82A10F32B9023A34641433 /* SignupInvite.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignupInvite.swift; sourceTree = "<group>"; };
+		FDC78B86673F67EDCC1D7E51 /* ImageFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageFixtures.swift; sourceTree = "<group>"; };
 		FE12406E80EC6C4FC4443348 /* InterTight-Light.ttf */ = {isa = PBXFileReference; lastKnownFileType = file; path = "InterTight-Light.ttf"; sourceTree = "<group>"; };
 		FF36AE913241503E84529347 /* ComposeWithPhotoUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposeWithPhotoUITests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -1419,6 +1421,7 @@
 				E8C3C58F8BC953E5E628AF09 /* DebugFixture.swift */,
 				F887CF2A8C13C6C101ED25EB /* Fakes.swift */,
 				4E860C0E15283567B5482953 /* HomegateFixtures.swift */,
+				FDC78B86673F67EDCC1D7E51 /* ImageFixtures.swift */,
 				2BC4FC446135F9D7C3A32C24 /* MediaFixtures.swift */,
 				534076C553C51AC4C9299483 /* ModerationFixtures.swift */,
 				02EDC7BDF2626B29848E38A3 /* SupportFixtures.swift */,
@@ -1744,6 +1747,7 @@
 				DD2750FD6EB8875B050E3377 /* HomeserverStorageResolver.swift in Sources */,
 				C7C7EBC68BF3FA3851D4BE48 /* HomeserverTrust.swift in Sources */,
 				AEEA1562A1214F1B95722BA5 /* HotView.swift in Sources */,
+				0579C4B81E4C9DA79538709B /* ImageFixtures.swift in Sources */,
 				010669126B132DA918509973 /* ImageLoader.swift in Sources */,
 				58CC479285170ACB9F46C34C /* ImagePreparer.swift in Sources */,
 				FB7CD77E68D6710CB21A6A36 /* InAppLinkResolver.swift in Sources */,
@@ -2103,6 +2107,7 @@
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -warnings-as-errors -Wwarning DeprecatedDeclaration";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_COMPILATION_MODE = wholemodule;
@@ -2241,6 +2246,7 @@
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
+				OTHER_SWIFT_FLAGS = "$(inherited) -warnings-as-errors -Wwarning DeprecatedDeclaration";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SDKROOT = iphoneos;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;

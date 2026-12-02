@@ -1,0 +1,46 @@
+name: lint
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Keep in step with `--minversion` in .swiftformat.
+  SWIFTFORMAT_VERSION: "0.64.4"
+  # SHA-256 of that release's swiftformat_linux.zip, from the GitHub release.
+  SWIFTFORMAT_SHA256: "d2ca3c1017bd6421871ac9728f48e0485814e06142bd5b4f7f4a9c76f7fd9c5f"
+
+jobs:
+  swiftformat:
+    name: SwiftFormat
+    # Linux: SwiftFormat needs no Xcode, and macOS minutes cost 10x on this repository.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install SwiftFormat
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/swiftformat.zip" \
+            "https://github.com/nicklockwood/SwiftFormat/releases/download/${SWIFTFORMAT_VERSION}/swiftformat_linux.zip"
+          echo "${SWIFTFORMAT_SHA256}  $RUNNER_TEMP/swiftformat.zip" | sha256sum -c -
+          unzip -q "$RUNNER_TEMP/swiftformat.zip" -d "$RUNNER_TEMP/swiftformat"
+          mv "$RUNNER_TEMP/swiftformat/swiftformat_linux" "$RUNNER_TEMP/swiftformat/swiftformat"
+          chmod +x "$RUNNER_TEMP/swiftformat/swiftformat"
+          test "$("$RUNNER_TEMP/swiftformat/swiftformat" --version)" = "$SWIFTFORMAT_VERSION"
+          echo "$RUNNER_TEMP/swiftformat" >> "$GITHUB_PATH"
+
+      - name: Lint Swift formatting
+        run: swiftformat --lint --reporter github-actions-log .

@@ -1,4 +1,5 @@
 import Foundation
+import Sentry
 import Testing
 @testable import PubkyApp
 
@@ -66,6 +67,22 @@ struct CrashReportingTests {
     @Test func aBuildWithoutADSNHasNone() {
         // The test bundle's Info.plist has no SentryDSN key.
         #expect(CrashReporting.dsn(in: Bundle(for: BundleToken.self)) == nil)
+    }
+
+    @Test func scrubsABreadcrumbsMessageAndData() throws {
+        let breadcrumb = Breadcrumb(level: .info, category: "nexus")
+        breadcrumb.message = "GET pubky://\(pubky)/pub/pubky.app/profile.json"
+        breadcrumb.setData(value: "bob@example.com", key: "contact")
+        breadcrumb.setData(value: "Bob", key: "name")
+        breadcrumb.setData(value: 503, key: "status")
+
+        let scrubbed = try #require(CrashReporting.scrub(breadcrumb: breadcrumb))
+
+        #expect(scrubbed.message == "GET \(redacted)")
+        #expect(scrubbed.data?["contact"] as? String == TelemetryScrubber.emailRedacted)
+        #expect(scrubbed.data?["name"] as? String == TelemetryScrubber.sensitiveValueRedacted)
+        #expect(scrubbed.data?["status"] as? Int == 503)
+        #expect(scrubbed.data?.count == 3)
     }
 }
 

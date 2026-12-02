@@ -110,6 +110,7 @@ final class ComposerModel {
     var text = "" {
         didSet { if !text.utf16.elementsEqual(oldValue.utf16) { contentDidChange() } }
     }
+
     /// The caret or selection in `text`, UTF-16 like `UITextView`.
     var selection = NSRange(location: 0, length: 0)
     /// Whether the text view is first responder. True from the start: the sheet opens on the keyboard.
@@ -128,6 +129,7 @@ final class ComposerModel {
     private(set) var explicitTags: [String] = [] {
         didSet { if explicitTags != oldValue { contentDidChange() } }
     }
+
     /// Hashtags in the text that will also become tags, minus the explicit ones and capped so that both
     /// together stay within `ComposeRules.maxTags`. Shown as muted chips.
     private(set) var derivedTags: [String] = []
@@ -159,6 +161,7 @@ final class ComposerModel {
             }
         }
     }
+
     /// Why the last Publish Article did nothing (an `ArticleRules.Blocker`'s message). Cleared by the next edit.
     private(set) var articleMessage: String?
     private(set) var phase: Phase = .editing
@@ -270,6 +273,7 @@ final class ComposerModel {
         if let edited = context.editedPost { return (characterCount > 0 || !(edited.details.attachments ?? []).isEmpty) && !isOverLimit }
         return (characterCount > 0 || !attachments.isEmpty || isRepost) && !isOverLimit
     }
+
     /// There is something to lose: the sheet asks before discarding and swipe-to-dismiss is off.
     var hasContent: Bool {
         let typed = characterCount > 0 || !explicitTags.isEmpty || !tagDraft.isEmpty || !attachments.isEmpty

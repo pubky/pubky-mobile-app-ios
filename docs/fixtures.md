@@ -2,8 +2,9 @@
 
 Debug builds read these launch arguments; Release builds contain no fixture path. They are defined in
 `PubkyApp/Debug/DebugFixture.swift` (and `ModerationFixtures.swift`), and `AppDependencies` swaps in the fakes when
-`-uiFixture` is present: a fake SDK, Keychain, Nexus, homeserver, Homegate and pubky.app support routes. A fixture run
-makes no network request unless `-uiLiveViewer` asks for one.
+`-uiFixture` is present: a fake SDK, Keychain, Nexus, homeserver, Homegate and pubky.app support routes, and an image
+loader that draws the fixture posts' picture and the link previews' page image at launch (`ImageFixtures.swift`). A
+fixture run makes no network request unless `-uiLiveViewer` asks for one.
 
 Every flag except `-uiFixture` does something only alongside `-uiFixture`. Pass them in Xcode (Product ▸ Scheme ▸
 Edit Scheme ▸ Run ▸ Arguments), from a UI test (`app.launchArguments`), or on an installed build:
