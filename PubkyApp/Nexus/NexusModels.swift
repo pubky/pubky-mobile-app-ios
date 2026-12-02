@@ -1,4 +1,5 @@
 import Foundation
+import PubkyAppSpecsKit
 
 // Nexus API response types, mirroring the web app's `src/core/services/nexus/nexus.types.ts`.
 // Keys are spelled out explicitly so the wire format is visible at a glance and independent of a
@@ -215,6 +216,37 @@ struct NexusFileDetails: Codable, Equatable, Sendable {
     }
 
     var isImage: Bool { contentType.hasPrefix("image/") }
+
+    /// The file's size for a file row ("1.2 MB"), or nil when it is unknown: Nexus keeps no metadata for a v1 file, so
+    /// its synthesised row has size 0 (`v1Media(uri:)`).
+    var sizeLabel: String? {
+        size > 0 ? ByteCountFormatter.string(fromByteCount: size, countStyle: .file) : nil
+    }
+
+    /// What a v1 public media URI alone says about the file, as a row (web `FileNormalizer.toV1FileDetails`): Nexus keeps
+    /// no metadata for v1 files (`files/by_ids` answers nothing for them). The type comes from the extension, the name is
+    /// the filename, size and timestamps are 0, and the variants are relative paths for `NexusEndpoints.fileURL` (`feed`
+    /// and `small` exist for images only). Nil for anything but v1 public media the data model accepts.
+    static func v1Media(uri: String) -> NexusFileDetails? {
+        guard SocialURI.isV1Address(uri), let filename = v1MediaFilename(uri: uri),
+              let id = SocialURI.compositeID(uri, domain: .files), let owner = SocialURI.parse(uri)?.authority
+        else { return nil }
+        let contentType = mediaTypeForFilename(filename: filename)
+        let path = "\(owner)/\(filename)"
+        let isImage = contentType.hasPrefix("image/")
+        return NexusFileDetails(
+            id: id,
+            name: filename,
+            src: uri,
+            contentType: contentType,
+            size: 0,
+            createdAt: 0,
+            indexedAt: 0,
+            ownerID: owner,
+            uri: uri,
+            urls: NexusFileURLs(main: "\(path)/main", feed: isImage ? "\(path)/feed" : nil, small: isImage ? "\(path)/small" : nil)
+        )
+    }
 }
 
 // MARK: Bootstrap

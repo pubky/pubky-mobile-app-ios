@@ -282,14 +282,30 @@ struct NexusEndpoints: Sendable {
         return components?.url ?? configuration.cdnURL
     }
 
-    /// `{cdn}/files/{owner}/{fileId}/{variant}`; Nexus hands back that relative path in `urls`.
+    /// `{cdn}/files/{owner}/{fileId}/{variant}`; Nexus hands back that relative path in `urls`. The form of the file id
+    /// picks the route (web `filesApi.getFileUrl`): a v1 file's `{hash}.{ext}` has a dot and is served under
+    /// `v1StaticURL` (the bare hash, or the 0.x route, answers 400); a 0.x id has none.
     func fileURL(relativePath: String) -> URL {
-        var url = configuration.cdnURL.appending(path: "files")
-        for segment in relativePath.split(separator: "/") {
+        let segments = relativePath.split(separator: "/")
+        let isV1 = segments.count > 1 && segments[1].contains(".")
+        var url = (isV1 ? v1StaticURL : configuration.cdnURL).appending(path: "files")
+        for segment in segments {
             url.append(component: String(segment))
         }
         return url
     }
+
+    /// Where Nexus serves v1 media: the CDN without its trailing `static`, plus `v1/static` (web `getV1CdnUrl`),
+    /// `https://nexus.pubky.app/v1/static` in production.
+    var v1StaticURL: URL {
+        var base = configuration.cdnURL.absoluteString
+        while base.hasSuffix("/") { base.removeLast() }
+        if base.hasSuffix("/static") { base.removeLast("/static".count) }
+        return URL(string: base)?.appending(path: Self.v1StaticPath) ?? configuration.cdnURL
+    }
+
+    /// Web `NEXUS_V1_STATIC_PATH`.
+    static let v1StaticPath = "v1/static"
 }
 
 /// Product-wide read policy, mirroring `src/config/nexus.ts` and the runtime TTL defaults.

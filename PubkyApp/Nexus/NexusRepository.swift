@@ -454,7 +454,9 @@ struct NexusRepository: Sendable {
             await remember(users)
         }
 
-        let uris = Array(Set(posts.flatMap { $0.details.attachments ?? [] })).sorted()
+        // v1 media has no metadata node in Nexus (`files/by_ids` answers nothing for it): `attachments(of:in:)` builds
+        // its row from the URI, so only the 0.x URIs are asked for.
+        let uris = Array(Set(posts.flatMap { $0.details.attachments ?? [] })).filter { !SocialURI.isV1Address($0) }.sorted()
         var files: [String: NexusFileDetails] = [:]
         if !uris.isEmpty {
             let fetched = try await client.postLossy(NexusFileDetails.self, to: endpoints.filesByIDs, body: NexusFilesByIDsBody(uris: uris))
@@ -493,8 +495,12 @@ struct NexusRepository: Sendable {
         await moderatedUsers.record(flags)
     }
 
-    /// The post's files in order, one per URI (an author can list the same file twice; the cards key rows by URI).
+    /// The post's files in order, one per URI (an author can list the same file twice; the cards key rows by URI). A v1
+    /// URI Nexus gave no details for is synthesised from the URI (`NexusFileDetails.v1Media`, web `toV1FileDetails`);
+    /// one the data model refuses is dropped, like any URI without details.
     private static func attachments(of post: NexusPost, in files: [String: NexusFileDetails]) -> [NexusFileDetails] {
-        (post.details.attachments ?? []).uniqued(by: \.self).compactMap { files[$0] }
+        (post.details.attachments ?? []).uniqued(by: \.self).compactMap { uri in
+            files[uri] ?? (SocialURI.isV1Address(uri) ? NexusFileDetails.v1Media(uri: uri) : nil)
+        }
     }
 }
