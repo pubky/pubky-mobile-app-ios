@@ -173,12 +173,16 @@ struct PostWriteService: Sendable {
         )
     }
 
-    /// A post reference as this app writes it, `pubky://{author}/pub/pubky.app/posts/{id}`, when `uri` parses as a post of
-    /// either layout: Nexus serves a migrated user's posts with their v1 spelling (`…/pub/social/v1/posts/{id}`, or a
-    /// version `…/posts/{id}/{editId}.json`), and specs 0.8.1 would write that spelling unchecked into a 0.x post. Nexus
-    /// links both spellings to one node. Anything else is passed on as it is, as before.
+    /// A post reference as this app writes it, `pubky://{author}/pub/pubky.app/posts/{id}`, when `uri` addresses a post in
+    /// the 0.x (`/pub/pubky.app/posts/…`) or social v1 (`/pub/social/v1/posts/…`) namespace: Nexus serves a migrated user's
+    /// posts with their v1 spelling (`…/pub/social/v1/posts/{id}`, or a version `…/posts/{id}/{editId}.json`), and specs
+    /// 0.8.1 would write that spelling unchecked into a 0.x post. Nexus links both spellings to one node. Foreign
+    /// namespaces and anything else are passed on as they are, as before.
     static func zeroXPostURI(_ uri: String) -> String {
-        guard let post = SocialURI.post(uri) else { return uri }
+        guard let parts = SocialURI.parse(uri),
+              parts.path.hasPrefix("/pub/pubky.app/posts/") || parts.path.hasPrefix("/pub/social/v1/posts/"),
+              let post = SocialURI.post(uri)
+        else { return uri }
         return SocialWriteService.postURI(author: post.author, id: post.id)
     }
 

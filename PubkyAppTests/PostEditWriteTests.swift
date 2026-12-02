@@ -151,6 +151,15 @@ struct PostEditPreparationTests {
         #expect(try fields(quote.json) as NSDictionary == (try fields(zeroXQuote.json)) as NSDictionary)
     }
 
+    @Test func zeroXPostURILeavesForeignNamespacesUnchanged() {
+        let foreign = "pubky://\(NexusFixtures.author)/pub/eventky.app/posts/X"
+        #expect(PostWriteService.zeroXPostURI(foreign) == foreign)
+        let priv = "pubky://\(NexusFixtures.author)/priv/social/v1/posts/0035Q2WK2N3QG"
+        #expect(PostWriteService.zeroXPostURI(priv) == priv)
+        let web = "https://example.com/pub/social/v1/posts/0035Q2WK2N3QG"
+        #expect(PostWriteService.zeroXPostURI(web) == web)
+    }
+
     @Test func aLinkInTheNewTextKeepsTheKind() throws {
         let edit = try makeService().prepareEdit(of: try timelinePost(id: postID), content: "now with https://example.com/a link")
         #expect(edit.kind == .short, "the web's content-only edit passes no kind: the stored one stays")
