@@ -11,6 +11,10 @@ import os
 /// finds `profile.json` gone and is refused. It reads the session once. On success it calls `onDeleted`, which signs out,
 /// and stays busy until the screen goes with it. A failure keeps the dialog open for a retry, which lists what is left:
 /// nothing is rolled back. Only the background time running out cancels it, before its next DELETE.
+///
+/// Before anything else it asks `SocialEpochProbe` whether the account moved to the social v1 layout on pubky.app:
+/// deleting only the 0.x copy would leave the v1 account live while the user believes it gone. Migrated: nothing is
+/// deleted and `onMigrated` signs out with the explanation. No answer: the usual failure, nothing deleted.
 @MainActor
 @Observable
 final class DeleteAccountModel {
@@ -37,6 +41,8 @@ final class DeleteAccountModel {
     @ObservationIgnored private let policy: TransportSecurityPolicy
     @ObservationIgnored private let sleep: DebounceSleep
     @ObservationIgnored private let onDeleted: @MainActor () async -> Void
+    /// The account turned out to be migrated (`SocialEpochProbe`): sign out with the explanation.
+    @ObservationIgnored private let onMigrated: @MainActor () async -> Void
     /// The deletion under way.
     @ObservationIgnored private var deleteTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundToken: BackgroundActivityToken?
@@ -50,7 +56,8 @@ final class DeleteAccountModel {
         backgroundActivity: any BackgroundActivity,
         policy: TransportSecurityPolicy = .production,
         sleep: @escaping DebounceSleep = systemSleep,
-        onDeleted: @escaping @MainActor () async -> Void
+        onDeleted: @escaping @MainActor () async -> Void,
+        onMigrated: @escaping @MainActor () async -> Void
     ) {
         self.viewer = viewer
         self.writes = writes
@@ -61,6 +68,7 @@ final class DeleteAccountModel {
         self.policy = policy
         self.sleep = sleep
         self.onDeleted = onDeleted
+        self.onMigrated = onMigrated
     }
 
     /// Web `handleDeleteAccount`: "Deleting... 0%", then the deletion in a task the model keeps, which it returns. Nothing
@@ -85,6 +93,25 @@ final class DeleteAccountModel {
     private func run() async {
         backgroundToken = backgroundActivity.begin(name: "app.pubky.mobile.account-deletion") { [weak self] in
             self?.backgroundTimeExpired()
+        }
+        // Before `pinned()` and the local wipe: a migrated account loses nothing here.
+        switch await SocialEpochProbe(sdk: writes.sdk).isMigrated(pubky: viewer) {
+        case true?:
+            endBackgroundActivity()
+            deleteTask = nil
+            Self.logger.notice("Account deletion stopped: the account moved to social v1")
+            await onMigrated()
+            return
+        case nil:
+            endBackgroundActivity()
+            deleteTask = nil
+            Self.logger.error("Account deletion stopped: the social v1 check had no answer")
+            isDeleting = false
+            progress = 0
+            failure = ProfileSaveError(message: Self.failureMessage)
+            return
+        case false?:
+            break
         }
         let error = await localProfile.withWriteLock { () async -> AccountDeletionError? in
             let pinned: SocialWriteService
@@ -156,6 +183,7 @@ struct DeleteAccountFactory {
     let localData: any AccountScopedStore
     let backgroundActivity: any BackgroundActivity
     let onDeleted: @MainActor () async -> Void
+    let onMigrated: @MainActor () async -> Void
 
     func make() -> DeleteAccountModel {
         DeleteAccountModel(
@@ -165,7 +193,8 @@ struct DeleteAccountFactory {
             localProfile: localProfile,
             localData: localData,
             backgroundActivity: backgroundActivity,
-            onDeleted: onDeleted
+            onDeleted: onDeleted,
+            onMigrated: onMigrated
         )
     }
 }

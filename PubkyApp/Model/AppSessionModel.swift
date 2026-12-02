@@ -410,10 +410,28 @@ final class AppSessionModel {
         default:
             return
         }
+        await endSession(notice: nil)
+    }
+
+    /// Whether `pubky` has moved to the social v1 layout on pubky.app (`SocialEpochProbe`): nil when it could not be told.
+    func isMigrated(pubky: String) async -> Bool? {
+        await auth.socialEpochProbe.isMigrated(pubky: pubky)
+    }
+
+    /// The account moved to the social v1 layout on pubky.app, which this build cannot write (Nexus ignores its 0.x writes):
+    /// the normal sign-out, with `.migratedOnWeb` on the sign-in screen (web precedent: ADR-0026, `SocialMigration.tsx`).
+    /// Only while `pubky` is the signed-in account: a late answer for another account, or after the state moved on, does
+    /// nothing.
+    func signOutMigrated(pubky: String) async {
+        guard case .authenticated(let current, _) = state, current == pubky else { return }
+        await endSession(notice: .migratedOnWeb)
+    }
+
+    private func endSession(notice: SignInNotice?) async {
         profileTask?.cancel()
         profileTask = nil
         endProfileCheck()
-        state = .signedOut(notice: nil)
+        state = .signedOut(notice: notice)
         // Local first: the screen is already signed out. The login ends before the cache empties, so a later step of an old
         // publish stops and a sign-in during the cleanup is left alone; the remote revocation comes last.
         removeAccountDefaultsAndMedia()

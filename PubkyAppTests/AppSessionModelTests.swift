@@ -786,6 +786,66 @@ struct AppSessionModelTests {
         #expect(!h.http.requests.contains { $0.httpMethod == "PUT" }, "and no ingest")
     }
 
+    // MARK: Accounts migrated to social v1 on pubky.app
+
+    @Test func aSignInOfAMigratedAccountWithoutAZeroXProfileIsNotOnboarded() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        h.sdk.setPublicFile("{}", at: Self.v1ProfileURI)
+        await h.launchSignedOut()
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        await h.approve(attempt)
+
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated (MainView then signs it out), got \(h.model.state)") }
+    }
+
+    @Test func signOutMigratedSignsTheCurrentAccountOutWithTheNotice() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        await h.model.start()
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+
+        await h.model.signOutMigrated(pubky: SDKFixtures.pubky)
+        #expect(h.model.state == .signedOut(notice: .migratedOnWeb))
+        #expect(!h.store.hasRecord, "the normal sign-out")
+        #expect(defaults.object(forKey: Self.markKey) == nil)
+    }
+
+    @Test func signOutMigratedDoesNothingForAnotherAccountOrState() async {
+        let h = Harness(store: storedSession())
+        await h.model.start()
+        await h.model.signOutMigrated(pubky: NexusFixtures.author)
+        if case .authenticated = h.model.state {} else { Issue.record("a late answer for another account changes nothing, got \(h.model.state)") }
+        #expect(h.store.hasRecord)
+
+        let signedOut = Harness()
+        await signedOut.launchSignedOut()
+        await signedOut.model.signOutMigrated(pubky: SDKFixtures.pubky)
+        #expect(signedOut.model.state == .signedOut(notice: nil), "not authenticated: nothing to do")
+
+        let failed = Harness(store: storedSession(), checksProfile: true)
+        failed.sdk.setReadFailure(.status(503))
+        await failed.model.start()
+        #expect(failed.model.state == .restoreFailed(message: AppSessionModel.profileCheckFailedMessage))
+        await failed.model.signOutMigrated(pubky: SDKFixtures.pubky)
+        #expect(failed.model.state == .restoreFailed(message: AppSessionModel.profileCheckFailedMessage), "only from authenticated")
+        #expect(failed.store.hasRecord)
+    }
+
+    @Test func isMigratedAsksTheV1Profile() async {
+        let h = Harness()
+        #expect(await h.model.isMigrated(pubky: SDKFixtures.pubky) == false)
+        h.sdk.setPublicFile("{}", at: Self.v1ProfileURI)
+        #expect(await h.model.isMigrated(pubky: SDKFixtures.pubky) == true)
+    }
+
+    @Test func theMigratedNoticeIsTheAgreedCopy() {
+        #expect(SignInNotice.migratedOnWebMessage == "Pubky.app moved to a new data format that this app does not support yet, so you were signed out. Your account and posts are safe; keep using them on pubky.app until the next app update.")
+    }
+
     @Test func signOutForgetsTheKnownProfile() async {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }

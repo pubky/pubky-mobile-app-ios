@@ -77,6 +77,8 @@ private final class Events {
     /// The model's progress each time `onDeleted` ran.
     var progressAtDeletion: [Int] = []
     var probe: @MainActor () -> Int = { -1 }
+    /// How many times `onMigrated` ran.
+    var migrated = 0
 }
 
 /// The messages of a status model's `onFailure`.
@@ -123,7 +125,8 @@ private final class Rig {
             onDeleted: {
                 events.deleted += 1
                 events.progressAtDeletion.append(events.probe())
-            }
+            },
+            onMigrated: { events.migrated += 1 }
         )
         events.probe = { [model] in model.progress }
     }
@@ -152,6 +155,32 @@ struct DeleteAccountModelTests {
         #expect(rig.events.progressAtDeletion == [100], "signed out after the last file")
         #expect(rig.model.isDeleting && rig.model.failure == nil, "busy until the screen goes with the sign-out")
         #expect(rig.activity.begun == ["app.pubky.mobile.account-deletion"] && rig.activity.ended.count == 1)
+    }
+
+    @Test func aMigratedAccountDeletesNothingAndSignsOut() async {
+        let rig = Rig()
+        rig.sdk.setPublicFile("{}", at: SocialEpochProbe.profileURL(owner))
+        await rig.model.delete()?.value
+
+        #expect(rig.events.migrated == 1, "signed out with the explanation")
+        #expect(rig.events.deleted == 0)
+        #expect(rig.localData.all.isEmpty, "the local copy stays: the probe runs before the wipe")
+        #expect(rig.deletes.isEmpty && rig.puts.isEmpty, "nothing is deleted: the v1 account would stay live")
+        #expect(rig.transport.listCalls.isEmpty)
+        #expect(rig.sdk.publicReadCalls == [SocialEpochProbe.profileURL(owner)], "the probe is the first thing")
+        #expect(rig.activity.ended.count == 1)
+    }
+
+    @Test func noAnswerFromTheProbeFailsWithNothingDeleted() async {
+        let rig = Rig()
+        rig.sdk.setReadFailure(.unreachable, forURLsContaining: "/pub/social/v1/")
+        await rig.model.delete()?.value
+
+        #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
+        #expect(!rig.model.isDeleting && rig.model.progress == 0)
+        #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
+        #expect(rig.localData.all.isEmpty && rig.deletes.isEmpty)
+        #expect(rig.activity.ended.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1))) func theButtonReadsTheWebsProgress() async {

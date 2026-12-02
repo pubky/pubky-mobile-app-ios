@@ -16,6 +16,14 @@ enum SignInNotice: Equatable, Sendable {
     case persistenceFailed
     /// A well-formed callback arrived for an attempt that is no longer live.
     case staleCallback
+    /// The account moved to the social v1 data layout on pubky.app, which this build cannot write: it was signed out
+    /// (`AppSessionModel.signOutMigrated`).
+    case migratedOnWeb
+}
+
+extension SignInNotice {
+    /// Adapted from the web's `SIGNING_OUT_COPY` (`SocialMigration.tsx`).
+    static let migratedOnWebMessage = "Pubky.app moved to a new data format that this app does not support yet, so you were signed out. Your account and posts are safe; keep using them on pubky.app until the next app update."
 }
 
 enum ProfileState: Equatable, Sendable {
