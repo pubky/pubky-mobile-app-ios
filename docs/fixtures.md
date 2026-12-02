@@ -38,7 +38,7 @@ xcrun simctl launch <simulator> app.pubky.mobile -uiFixture restored -uiEditFixt
 | `-uiRingWithoutPubky` | With `authenticated`: the fake Ring holds no pubky, approves only a sign-up link and drops a sign-in link with no callback. | `FairAccessUITests` |
 | `-uiNewAccount` | With `authenticated` or `restored`: no `profile.json` and unknown to Nexus, so signing in starts the onboarding. | `OnboardingUITests`, `FairAccessUITests` |
 | `-uiKeepDrafts` | Keeps the composer's saved draft across launches (otherwise every launch starts with none). | `ComposerDraftUITests` |
-| `-uiDeletionFixtures` | Adds two of the viewer's own posts, a tombstone with a reply under it and a repost of the tombstone to the feed. | `PostDeletionUITests`, `OwnProfileLocalPostsUITests` |
+| `-uiDeletionFixtures` | Adds two of the viewer's own posts, a tombstone (`deleted: true` with empty content, as Nexus sends one) with a reply under it and a repost of the tombstone to the feed. | `PostDeletionUITests`, `OwnProfileLocalPostsUITests` |
 | `-uiEditFixtures` | Adds a short post and an article of the viewer's own to the top of the feed. | `PostEditUITests` |
 | `-uiCollectionFixtures` | Adds the viewer's collection "Reading list", holding the feed's first post, to the fake Nexus and homeserver. | `CollectionWritesUITests` |
 | `-uiReplyParent <image\|link>` | Makes a post with only that kind of media the feed's first card. | `ReplyParentUITests` |
@@ -48,6 +48,8 @@ xcrun simctl launch <simulator> app.pubky.mobile -uiFixture restored -uiEditFixt
 | `-uiAttachSampleFiles` | Every composer opens with a video (as if from Photos), a WAV and a PDF (as if from Files). | `ComposeWithFilesUITests` |
 | `-uiArticleSampleCover` | An article's Add image takes the sample picture instead of opening the photo picker. | `ArticleComposeUITests` |
 | `-uiAvatarSampleImage` | Edit profile's avatar pick skips the picker and the crop screen and takes the sample picture's centred square. | `EditProfileUITests` |
+| `-uiV1Fixtures` | With `restored`: a migrated user's posts top the feed, every reference in the social v1 spelling: a picture and a video under `/pub/social/v1/files/` with no file metadata, a repost of the picture post, a reply to it, a collection with a v1 envelope and a `deleted: true` post. The image loader also serves the v1 picture (`ImageFixtures.v1FilePrefix`, derived from `NexusEndpoints.fileURL`). | `SocialV1UITests` |
+| `-uiAccountMigrated` | With `restored`: the fake homeserver holds the viewer's `/pub/social/v1/profile.json`, as for an account pubky.app migrated, so the app signs it out with the `.migratedOnWeb` notice. | `SocialV1UITests` |
 | `-uiLiveViewer <pubky>` | With `restored`: reads the real Nexus and link-preview proxy as that account; writes still go to the fake homeserver. For reproducing feed issues with real data. | None: UI tests stay offline |
 | `-uiLiveMutes <pubky,…> <seconds>` | With `-uiLiveViewer`: those accounts are muted, and homeserver reads are held until that many seconds after launch (later reads go through at once). | None |
 
