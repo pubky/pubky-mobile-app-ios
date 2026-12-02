@@ -396,15 +396,13 @@ struct NexusRepository: Sendable {
         return page
     }
 
-    /// `pubky://{author}/pub/pubky.app/posts/{id}` → `author:id`, dropping malformed URIs and
-    /// duplicates while keeping order (web `collectionItemsToPostIds`).
+    /// A post URI of either layout → `author:id`: `pubky://{author}/pub/pubky.app/posts/{id}`, the v1
+    /// `…/pub/social/v1/posts/{id}` and a v1 version `…/posts/{id}/{editId}.json` (`SocialURI.compositeID`), dropping
+    /// malformed URIs and duplicates while keeping order (web `collectionItemsToPostIds`).
     static func compositeIDs(fromPostURIs uris: [String]) -> [String] {
         var seen = Set<String>()
         return uris.compactMap { uri -> String? in
-            guard uri.hasPrefix("pubky://") else { return nil }
-            let parts = uri.dropFirst("pubky://".count).split(separator: "/").map(String.init)
-            guard parts.count == 5, parts[1] == "pub", parts[2] == "pubky.app", parts[3] == "posts", !parts[0].isEmpty, !parts[4].isEmpty else { return nil }
-            let id = "\(parts[0]):\(parts[4])"
+            guard let id = SocialURI.compositeID(uri, domain: .posts) else { return nil }
             return seen.insert(id).inserted ? id : nil
         }
     }

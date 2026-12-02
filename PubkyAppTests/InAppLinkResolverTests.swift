@@ -32,6 +32,15 @@ struct InAppLinkResolverTests {
         #expect(resolver.resolve(url("pubky://\(pubky)/pub/pubky.app/tags/abc")) == nil)
     }
 
+    @Test func v1PubkyURIsResolveLikeTheirZeroXSpelling() {
+        #expect(resolver.resolve(url("pubky://\(pubky)/pub/social/v1/profile.json")) == .profile(pubky: pubky))
+        #expect(resolver.resolve(url("pubky://\(pubky)/pub/social/v1/posts/0035Q4D3H1SF0")) == .post(author: pubky, id: "0035Q4D3H1SF0"))
+        #expect(resolver.resolve(url("pubky://\(pubky)/pub/social/v1/posts/0035Q4D3H1SF0/0035Q4D3H1SG2.json")) == .post(author: pubky, id: "0035Q4D3H1SF0"), "a version opens its post")
+        #expect(resolver.resolve(url("pubky://\(pubky)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.png")) == nil)
+        #expect(resolver.resolve(url("pubky://\(pubky)/priv/social/v1/posts/0035Q4D3H1SF0")) == nil)
+        #expect(resolver.resolve(url("pubky://\(pubky)/pub/social/v2/posts/0035Q4D3H1SF0")) == nil)
+    }
+
     @Test func postTextRoutesAppLinksInApp() {
         let content = "See https://pubky.app/post/\(other)/0035Q4D3H1SF0 and pubky://\(pubky)/pub/pubky.app/posts/P1 and https://pubky.app/profile/\(pubky) plus https://example.com"
         let attributed = PostContentParser.attributedString(for: content)

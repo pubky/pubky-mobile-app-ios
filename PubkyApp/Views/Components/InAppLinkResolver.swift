@@ -7,8 +7,9 @@ import Foundation
 /// - `https://pubky.app/profile/<pubky>` → profile
 /// - `https://pubky.app/post/<pubky>/<id>` and `/collections/<pubky>/<id>` → post
 /// - `https://pubky.app/search?tags=a,b` → the first tag's feed
-/// - `pubky://<pubky>` and `pubky://<pubky>/pub/pubky.app/profile.json` → profile
-/// - `pubky://<pubky>/pub/pubky.app/posts/<id>` → post
+/// - `pubky://<pubky>`, `pubky://<pubky>/pub/pubky.app/profile.json` and `…/pub/social/v1/profile.json` → profile
+/// - `pubky://<pubky>/pub/pubky.app/posts/<id>`, `…/pub/social/v1/posts/<id>` and a v1 version
+///   `…/posts/<id>/<editId>.json` → post
 struct InAppLinkResolver: Hashable, Sendable {
     let appHosts: Set<String>
 
@@ -58,11 +59,14 @@ struct InAppLinkResolver: Hashable, Sendable {
         // `pubky://<pubky>/...`: Foundation parses the pubky as the host.
         guard let pubky = url.host?.lowercased(), Self.isPubky(pubky) else { return nil }
         let segments = url.path.split(separator: "/").map(String.init)
-        if segments.count == 4, segments[0] == "pub", segments[1] == "pubky.app", segments[2] == "posts", !segments[3].isEmpty {
+        if segments.isEmpty || SocialURI.isProfilePath("/" + segments.joined(separator: "/")) {
+            return .profile(pubky: pubky)
+        }
+        if segments.count == 4, segments[..<3] == ["pub", "pubky.app", "posts"], !segments[3].isEmpty {
             return .post(author: pubky, id: segments[3])
         }
-        if segments.isEmpty || segments == ["pub", "pubky.app", "profile.json"] {
-            return .profile(pubky: pubky)
+        if segments.count == 5 || segments.count == 6, segments[..<4] == ["pub", "social", "v1", "posts"], !segments[4].isEmpty {
+            return .post(author: pubky, id: segments[4])
         }
         return nil
     }
