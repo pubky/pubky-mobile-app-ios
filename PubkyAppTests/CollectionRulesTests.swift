@@ -124,4 +124,20 @@ struct CollectionRulesTests {
         #expect(emptied.items.isEmpty)
         #expect(emptied.name == "Reading list", "the rest of the envelope stays")
     }
+
+    @Test func removingMatchesByCompositeIDAcrossSpellings() throws {
+        let canonical = member("0035Q4D3H1SF0")
+        let other = member("0035Q2WK2N3QG")
+        let v1 = "pubky://\(author)/pub/social/v1/posts/0035Q4D3H1SF0"
+        let v1Version = "pubky://\(author)/pub/social/v1/posts/0035Q4D3H1SF0/0035Q4D3H1SF1.json"
+        let nonCanonicalV0 = "PUBKY://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0?ref=web"
+        let webLink = "https://example.com/post"
+
+        #expect(try CollectionRules.removing(canonical, from: try envelope(items: [v1, other, webLink])).items == [other, webLink], "removes a v1 string")
+        #expect(try CollectionRules.removing(canonical, from: try envelope(items: [v1Version, other])).items == [other], "removes a v1 version URI")
+        #expect(try CollectionRules.removing(canonical, from: try envelope(items: [nonCanonicalV0, other])).items == [other], "removes a non-canonical v0 URI")
+        #expect(try CollectionRules.removing(canonical, from: try envelope(items: [canonical, v1, nonCanonicalV0, other])).items == [other], "drops every spelling of the same post")
+        #expect(try CollectionRules.removing(webLink, from: try envelope(items: [v1, webLink])).items == [v1], "non-post items still match exactly")
+        #expect(try CollectionRules.adding(canonical, to: try envelope(items: [v1])).items == [v1], "adding does not duplicate an existing v1 member")
+    }
 }

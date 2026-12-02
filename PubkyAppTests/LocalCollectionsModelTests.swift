@@ -254,6 +254,28 @@ struct LocalCollectionsModelTests {
         #expect(rig.model.items(of: snapshot, loaded: [post(itemB), post(itemA)]).map(\.details.id) == [itemA, itemB], "in envelope order")
     }
 
+    @Test func removingDropsAV1StringOrNonCanonicalV0Member() async throws {
+        let rig = Rig()
+        let v1Envelope = content(items: [v1URI(itemA), uri(itemB)])
+        rig.serve(v1Envelope)
+        let v1Snapshot = collection(content: v1Envelope)
+
+        let v1Outcome = await rig.model.toggle(post(itemA), in: v1Snapshot)
+        #expect(v1Outcome == .removed("Post removed from collection."))
+        #expect(try written(rig.sdk.writeCalls.last).items == [uri(itemB)])
+        #expect(!rig.model.contains(post(itemA), in: v1Snapshot))
+
+        let nonCanonicalV0 = "PUBKY://\(author)/pub/pubky.app/posts/\(itemA)?ref=web"
+        let nonCanonicalEnvelope = content(items: [nonCanonicalV0, uri(itemB)])
+        rig.serve(nonCanonicalEnvelope, id: otherCollectionID)
+        let nonCanonicalSnapshot = collection(otherCollectionID, content: nonCanonicalEnvelope)
+
+        let nonCanonicalOutcome = await rig.model.toggle(post(itemA), in: nonCanonicalSnapshot)
+        #expect(nonCanonicalOutcome == .removed("Post removed from collection."))
+        #expect(try written(rig.sdk.writeCalls.last).items == [uri(itemB)])
+        #expect(!rig.model.contains(post(itemA), in: nonCanonicalSnapshot))
+    }
+
     @Test func aRefusedPUTChangesNothing() async {
         let rig = Rig()
         rig.serve(content())

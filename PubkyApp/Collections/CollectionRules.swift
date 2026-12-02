@@ -120,21 +120,32 @@ enum CollectionRules {
         return try? normalize(name: name, description: description, items: items, coverImage: cover, layout: object["layout"] as? String)
     }
 
-    /// Web `addItem`: `uri` first, as the newest; the same envelope when it is already there.
+    /// Web `addItem`: `uri` first, as the newest; the same envelope when that post (in any spelling) is already there.
     static func adding(_ uri: String, to envelope: Envelope) throws(Failure) -> Envelope {
         let uri = trimmed(uri)
-        guard !envelope.items.contains(uri) else { return envelope }
+        let targetID = SocialURI.compositeID(uri, domain: .posts)
+        guard !envelope.items.contains(where: { matches($0, uri: uri, compositeID: targetID) }) else { return envelope }
         return try normalize(name: envelope.name, description: envelope.description, items: [uri] + envelope.items, coverImage: envelope.coverImage, layout: envelope.layout.rawValue)
     }
 
-    /// Web `removeItem`: the envelope without `uri`; the same envelope when it is not there.
+    /// Web `removeItem`: the envelope without `uri` or any other spelling of the same post (matched by composite id); the
+    /// same envelope when nothing matches.
     static func removing(_ uri: String, from envelope: Envelope) throws(Failure) -> Envelope {
         let uri = trimmed(uri)
-        guard envelope.items.contains(uri) else { return envelope }
-        return try normalize(name: envelope.name, description: envelope.description, items: envelope.items.filter { $0 != uri }, coverImage: envelope.coverImage, layout: envelope.layout.rawValue)
+        let targetID = SocialURI.compositeID(uri, domain: .posts)
+        let remaining = envelope.items.filter { !matches($0, uri: uri, compositeID: targetID) }
+        guard remaining.count != envelope.items.count else { return envelope }
+        return try normalize(name: envelope.name, description: envelope.description, items: remaining, coverImage: envelope.coverImage, layout: envelope.layout.rawValue)
     }
 
     // MARK: Pieces
+
+    /// Whether `item` names the same member as `uri` (by composite id for post URIs of either layout, else exact).
+    private static func matches(_ item: String, uri: String, compositeID: String?) -> Bool {
+        if item == uri { return true }
+        guard let compositeID else { return false }
+        return SocialURI.compositeID(item, domain: .posts) == compositeID
+    }
 
     private static func normalizedItems(_ raw: [String]) throws(Failure) -> [String] {
         var items: [String] = []
