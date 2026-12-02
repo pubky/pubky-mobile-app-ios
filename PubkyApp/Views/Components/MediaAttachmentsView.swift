@@ -253,7 +253,7 @@ struct VideoAttachment: View {
                 .accessibilityLabel("Play video \(name)")
                 #if DEBUG
                 // Tells the UI journey whether the card plays the file just uploaded or the CDN's.
-                .accessibilityIdentifier(url.isFileURL ? AccessibilityID.postVideoLocal : "post.video")
+                .accessibilityIdentifier(url.isFileURL ? AccessibilityID.postVideoLocal : AccessibilityID.postVideo)
                 #endif
             }
         }

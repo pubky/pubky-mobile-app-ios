@@ -53,6 +53,16 @@ enum DebugFixture: String, CaseIterable {
     /// to the fake homeserver, for the collection journeys (see `NexusFixtures.collectionPosts`).
     static let collectionFixturesArgument = "-uiCollectionFixtures"
 
+    /// `-uiV1Fixtures` with `restored`: a migrated user's posts as Nexus serves them since 2026-12-01 are on top of the
+    /// fake feed, every reference in the social v1 spelling: a picture and a video (`files/{hash}.{ext}`, no file
+    /// metadata), a repost of the picture post, a reply to it, a collection with a v1 envelope and a `deleted: true` post
+    /// (see `NexusFixtures.v1Posts`).
+    static let v1FixturesArgument = "-uiV1Fixtures"
+
+    /// `-uiAccountMigrated` with `restored`: the viewer's fake homeserver holds `/pub/social/v1/profile.json`, as for an
+    /// account pubky.app migrated, so the app signs it out with the `.migratedOnWeb` notice.
+    static let accountMigratedArgument = "-uiAccountMigrated"
+
     /// `-uiReplyParent <image|link>`: a post with only that kind of media is the first card of the feed, for
     /// journeys that reply to it (`NexusFixtures.replyParent(named:)`).
     static let replyParentArgument = "-uiReplyParent"
@@ -172,7 +182,7 @@ enum DebugFixture: String, CaseIterable {
         let liveViewer = arguments.firstIndex(of: Self.liveViewerArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let newAccount = arguments.contains(Self.newAccountArgument)
         let moderation = arguments.contains(ModerationFixtures.argument)
-        let nexusResponder = NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), editFixtures: arguments.contains(Self.editFixturesArgument), collectionFixtures: arguments.contains(Self.collectionFixturesArgument), newAccount: newAccount)
+        let nexusResponder = NexusFixtures.responder(replyParent: replyParent, deletionFixtures: arguments.contains(Self.deletionFixturesArgument), editFixtures: arguments.contains(Self.editFixturesArgument), collectionFixtures: arguments.contains(Self.collectionFixturesArgument), newAccount: newAccount, v1Fixtures: arguments.contains(Self.v1FixturesArgument))
         let http: any HTTPClient = liveViewer == nil
             ? FakeHTTPClient(moderation ? ModerationFixtures.responder(wrapping: nexusResponder, includingCollection: arguments.contains(ModerationFixtures.collectionArgument)) : nexusResponder)
             : URLSessionHTTPClient()
@@ -266,6 +276,9 @@ enum DebugFixture: String, CaseIterable {
         // in `feeds/`, read back by the edit that follows.
         sdk.storeWrites(toURLsContaining: "/feeds/")
         sdk.storeWrites(toURLsContaining: "/pub/pubky.app/posts/")
+        if arguments.contains(Self.accountMigratedArgument) {
+            sdk.setPublicFile(SDKFixtures.profileJSON, at: SocialEpochProbe.profileURL(SDKFixtures.pubky))
+        }
         if arguments.contains(Self.collectionFixturesArgument) {
             sdk.setPublicFile(NexusFixtures.readingListStoredJSON, at: SocialWriteService.postURI(author: SDKFixtures.pubky, id: NexusFixtures.readingListID))
         }

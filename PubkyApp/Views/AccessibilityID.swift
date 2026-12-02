@@ -43,6 +43,8 @@ enum AccessibilityID {
     /// A video's or an audio file's Play button, when the card plays the file just uploaded. Debug builds only set
     /// these identifiers; the CDN's are `post.video` / `post.audio`.
     static let postVideoLocal = "post.video.local"
+    /// A video's Play button when it plays from the CDN.
+    static let postVideo = "post.video"
     static let postAudioLocal = "post.audio.local"
     static let linkPreview = "post.linkPreview"
     static let postAuthor = "post.author"
