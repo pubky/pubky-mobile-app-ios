@@ -101,6 +101,7 @@ final class DeleteAccountModel {
             deleteTask = nil
             Self.logger.notice("Account deletion stopped: the account moved to social v1")
             await onMigrated()
+            isDeleting = false
             return
         case nil:
             endBackgroundActivity()
@@ -112,6 +113,15 @@ final class DeleteAccountModel {
             return
         case false?:
             break
+        }
+        guard !Task.isCancelled else {
+            endBackgroundActivity()
+            deleteTask = nil
+            Self.logger.error("Account deletion stopped: cancelled")
+            isDeleting = false
+            progress = 0
+            failure = ProfileSaveError(message: Self.failureMessage)
+            return
         }
         let error = await localProfile.withWriteLock { () async -> AccountDeletionError? in
             let pinned: SocialWriteService

@@ -164,11 +164,31 @@ struct DeleteAccountModelTests {
 
         #expect(rig.events.migrated == 1, "signed out with the explanation")
         #expect(rig.events.deleted == 0)
+        #expect(!rig.model.isDeleting, "never left busy if sign-out did not dismiss the dialog")
         #expect(rig.localData.all.isEmpty, "the local copy stays: the probe runs before the wipe")
         #expect(rig.deletes.isEmpty && rig.puts.isEmpty, "nothing is deleted: the v1 account would stay live")
         #expect(rig.transport.listCalls.isEmpty)
         #expect(rig.sdk.publicReadCalls == [SocialEpochProbe.profileURL(owner)], "the probe is the first thing")
         #expect(rig.activity.ended.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundExpiryDuringTheProbeStopsBeforeWipingLocalData() async {
+        let rig = Rig()
+        rig.sdk.holdReads()
+        let deleting = rig.model.delete()
+        await rig.sdk.waitUntilReadsHeld(1)
+
+        rig.activity.expire()
+        rig.sdk.releaseReads()
+        await deleting?.value
+
+        #expect(rig.localData.all.isEmpty, "the local copy is untouched when background time ran out during the probe")
+        #expect(rig.deletes.isEmpty && rig.puts.isEmpty)
+        #expect(rig.transport.listCalls.isEmpty)
+        #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
+        #expect(!rig.model.isDeleting && rig.model.progress == 0)
+        #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
+        #expect(rig.activity.ended.count == 1, "ended once, by the expiry")
     }
 
     @Test func noAnswerFromTheProbeFailsWithNothingDeleted() async {
