@@ -427,6 +427,15 @@ final class AppSessionModel {
         await endSession(notice: .migratedOnWeb)
     }
 
+    /// Probes whether `pubky` moved to social v1 (`SocialEpochProbe`) and signs it out with `.migratedOnWeb` when it has.
+    /// Returns `true` when the probe answered migrated, `false` when it answered not migrated or had no answer.
+    @discardableResult
+    func signOutIfMigrated(pubky: String) async -> Bool {
+        guard await isMigrated(pubky: pubky) == true else { return false }
+        await signOutMigrated(pubky: pubky)
+        return true
+    }
+
     private func endSession(notice: SignInNotice?) async {
         profileTask?.cancel()
         profileTask = nil

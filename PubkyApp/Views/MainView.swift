@@ -157,12 +157,12 @@ struct MainView: View {
         }
         .task { await notifications.onAppear() }
         // Notifications read on the web or another device stop counting as new when the app comes back. An account that
-        // moved to the social v1 layout on pubky.app while the app was away is signed out (`signOutMigrated`).
+        // moved to the social v1 layout on pubky.app while the app was away is signed out (`signOutIfMigrated`).
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task { await notifications.syncLastRead() }
             Task { [session, pubky] in
-                if await session.isMigrated(pubky: pubky) == true { await session.signOutMigrated(pubky: pubky) }
+                await session.signOutIfMigrated(pubky: pubky)
             }
         }
         // The viewer's collections load now, not when Save post or Collections opens: a card of a post that is already
@@ -171,10 +171,7 @@ struct MainView: View {
         // Every way in (restore, sign-in, the onboarding's Finish) passes here, and the check dies with the screen. A
         // migrated account is signed out before the launch's settings PUT and mute replacement can run for it.
         .task {
-            if await session.isMigrated(pubky: pubky) == true {
-                await session.signOutMigrated(pubky: pubky)
-                return
-            }
+            if await session.signOutIfMigrated(pubky: pubky) { return }
             guard !Task.isCancelled else { return }
             await preferences.syncFromHomeserver()
         }

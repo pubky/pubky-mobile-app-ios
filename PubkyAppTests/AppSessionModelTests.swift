@@ -842,6 +842,47 @@ struct AppSessionModelTests {
         #expect(await h.model.isMigrated(pubky: SDKFixtures.pubky) == true)
     }
 
+    @Test func signOutIfMigratedSignsOutAMigratedAccountWithNoSettingsWrite() async {
+        let h = Harness(store: storedSession())
+        h.sdk.setPublicFile("{}", at: Self.v1ProfileURI)
+        await h.model.start()
+        let preferences = PreferencesModel(store: InMemoryPreferencesStore(), pubky: SDKFixtures.pubky, sync: PreferencesSyncService(sdk: h.sdk, holder: h.holder, pubky: SDKFixtures.pubky))
+
+        let migrated = await h.model.signOutIfMigrated(pubky: SDKFixtures.pubky)
+        if !migrated { await preferences.syncFromHomeserver() }
+
+        #expect(migrated)
+        #expect(h.model.state == .signedOut(notice: .migratedOnWeb))
+        #expect(!h.store.hasRecord)
+        #expect(h.sdk.writeCalls.isEmpty, "no settings write for a migrated account")
+    }
+
+    @Test func signOutIfMigratedReturnsFalseForANonMigratedAccount() async {
+        let h = Harness(store: storedSession())
+        await h.model.start()
+        let preferences = PreferencesModel(store: InMemoryPreferencesStore(), pubky: SDKFixtures.pubky, sync: PreferencesSyncService(sdk: h.sdk, holder: h.holder, pubky: SDKFixtures.pubky))
+
+        let migrated = await h.model.signOutIfMigrated(pubky: SDKFixtures.pubky)
+        if !migrated { await preferences.syncFromHomeserver() }
+
+        #expect(!migrated)
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.store.hasRecord)
+        #expect(h.sdk.writeCalls.contains { $0.method == "PUT" && $0.url.hasSuffix("/pub/pubky.app/settings.json") }, "a non-migrated account proceeds to sync settings")
+    }
+
+    @Test func signOutIfMigratedReturnsFalseAndSignsNothingOutWhenProbeFails() async {
+        let h = Harness(store: storedSession())
+        await h.model.start()
+        h.sdk.setReadFailure(.unreachable, forURLsContaining: "/pub/social/v1/")
+
+        let migrated = await h.model.signOutIfMigrated(pubky: SDKFixtures.pubky)
+
+        #expect(!migrated)
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.store.hasRecord)
+    }
+
     @Test func theMigratedNoticeIsTheAgreedCopy() {
         #expect(SignInNotice.migratedOnWebMessage == "Pubky.app moved to a new data format that this app does not support yet, so you were signed out. Your account and posts are safe; keep using them on pubky.app until the next app update.")
     }
