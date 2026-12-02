@@ -458,7 +458,7 @@ struct AppSessionModelTests {
         await h.approve(attempt)
 
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
-        #expect(h.sdk.publicReadCalls == [Self.profileURI], "one public read of profile.json")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI], "one public read of profile.json, and on its 404 one of the v1 profile")
         #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret), "the session is kept")
     }
 
@@ -649,6 +649,7 @@ struct AppSessionModelTests {
 
     private static let profileURI = SocialWriteService.profileURI(SDKFixtures.pubky)
     private static let markKey = AccountDefaults.profileExistsKey(SDKFixtures.pubky)
+    private static let v1ProfileURI = SocialEpochProbe.profileURL(SDKFixtures.pubky)
 
     private func storedSession() -> InMemorySessionStore {
         InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
@@ -672,7 +673,7 @@ struct AppSessionModelTests {
         await h.approve(attempt)
 
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
-        #expect(h.sdk.publicReadCalls == [Self.profileURI], "one public read of profile.json")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI], "one public read of profile.json, and on its 404 one of the v1 profile")
         #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret), "the session is kept")
         #expect(defaults.object(forKey: Self.markKey) == nil, "no profile, no mark")
     }
@@ -835,7 +836,7 @@ struct AppSessionModelTests {
         await retrying.value
 
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
-        #expect(h.sdk.publicReadCalls == [Self.profileURI], "the Retry waited for the read already out instead of queueing another")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI], "the Retry waited for the check already out (its 404 and the v1 probe) instead of queueing another")
     }
 
     @Test(.timeLimit(.minutes(1))) func aLateAnswerAfterTheTimeoutWaitsForRetry() async {
@@ -850,7 +851,7 @@ struct AppSessionModelTests {
 
         await h.model.retryRestore()
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky), "Retry reads the finished answer")
-        #expect(h.sdk.publicReadCalls == [Self.profileURI], "with no second read")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI], "with no second check (the 404 and its v1 probe are one)")
     }
 
     @Test(.timeLimit(.minutes(1))) func aLateFailedAnswerAfterTheTimeoutIsReadAgainByRetry() async {
@@ -909,7 +910,7 @@ struct AppSessionModelTests {
         let attempt = try #require(h.liveAttempt)
         await h.approve(attempt)
         if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, not a new profile over the web's, got \(h.model.state)") }
-        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.profileURI], "a new session reads again")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI, Self.profileURI], "a new session reads again (the first check's 404 also asked for the v1 profile)")
     }
 
     @Test(.timeLimit(.minutes(1))) func aLateAnswerAfterSignOutChangesNothing() async {

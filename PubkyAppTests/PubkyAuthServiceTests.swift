@@ -563,6 +563,44 @@ struct PubkyAuthServiceTests {
         #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .missing)
     }
 
+    @Test func profilePresenceOfAMigratedAccountWithoutAZeroXProfileExists() async {
+        let h = Harness()
+        h.sdk.setPublicFile("{}", at: SocialEpochProbe.profileURL(SDKFixtures.pubky))
+        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .exists, "a web account made or migrated since 2026-12-01: never onboarded")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, SocialEpochProbe.profileURL(SDKFixtures.pubky)])
+    }
+
+    @Test func profilePresenceIsUnknownWhenTheV1ProbeHasNoAnswer() async {
+        let h = Harness()
+        h.sdk.setReadFailure(.unreachable, forURLsContaining: "/pub/social/v1/")
+        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .unknown, "a 404, then no answer from the probe")
+    }
+
+    @Test func profilePresenceDoesNotProbeWhenTheZeroXReadFails() async {
+        let h = Harness()
+        h.sdk.setReadFailure(.status(503), forURLsContaining: "/pub/pubky.app/")
+        h.sdk.setPublicFile("{}", at: SocialEpochProbe.profileURL(SDKFixtures.pubky))
+        #expect(await h.service.profilePresence(pubky: SDKFixtures.pubky) == .unknown)
+        #expect(h.sdk.publicReadCalls == [Self.profileURI])
+    }
+
+    // MARK: Social epoch probe
+
+    @Test func theProbeReadsTheV1Profile() async {
+        let sdk = FakePubkySDKClient()
+        let probe = SocialEpochProbe(sdk: sdk)
+        #expect(await probe.isMigrated(pubky: SDKFixtures.pubky) == false, "404")
+        #expect(sdk.publicReadCalls == ["pubky://\(SDKFixtures.pubky)/pub/social/v1/profile.json"])
+
+        sdk.setPublicFile("{}", at: SocialEpochProbe.profileURL(SDKFixtures.pubky))
+        #expect(await probe.isMigrated(pubky: SDKFixtures.pubky) == true, "200")
+
+        for failure in [PublicReadError.status(503), .unreachable, .invalid] {
+            sdk.setReadFailure(failure)
+            #expect(await probe.isMigrated(pubky: SDKFixtures.pubky) == nil, "\(failure)")
+        }
+    }
+
     @Test(arguments: [PublicReadError.status(503), .status(500), .unreachable])
     func profilePresenceIsUnknownForAnyOtherFailure(failure: PublicReadError) async {
         let h = Harness()
