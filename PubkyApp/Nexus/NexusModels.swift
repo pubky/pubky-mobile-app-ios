@@ -33,9 +33,13 @@ struct NexusPostDetails: Codable, Equatable, Sendable {
     /// The `pubky://` URL of the lock server that gates this post, when it is a lock post (web `lock` in
     /// `nexus.types.ts`). Kept so an edit writes it back.
     var lock: String? = nil
+    /// Nexus's tombstone flag: a deleted post Nexus keeps (replies, reposts or tags point at it) now comes as
+    /// `deleted: true` with empty content, where it used to come as `[DELETED]` (`PostTombstone`). Optional, so rows
+    /// cached before it decode.
+    var deleted: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, content, author, kind, uri, attachments, lock
+        case id, content, author, kind, uri, attachments, lock, deleted
         case indexedAt = "indexed_at"
     }
 

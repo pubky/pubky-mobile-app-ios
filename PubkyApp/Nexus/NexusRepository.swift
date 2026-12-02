@@ -22,9 +22,11 @@ struct TimelinePost: Identifiable, Equatable, Sendable, Codable {
     /// `viewer`'s own plain repost that is not a reply, which the web shows in the repost's place; else this post.
     /// Another user's plain repost keeps its own actions, as on the web. Nil, no actions at all, when that original is
     /// missing or `isDeleted`: the web shows only "deleted" or "not found" there. Nil too when it is a collection, shown
-    /// as its own card with its own tags (`RepostPreviewCard`): the web's collection share has no actions.
+    /// as its own card with its own tags (`RepostPreviewCard`): the web's collection share has no actions. A repost that
+    /// is itself deleted (Nexus's flag, `[DELETED]`, or a delete this session) is this post: it shows the placeholder and
+    /// opens itself (web `isContentlessRepost`'s `!isPostDeleted`).
     func actionTarget(viewer: String?, isDeleted: (TimelinePost) -> Bool = { $0.isTombstone }) -> TimelinePost? {
-        guard isPlainRepost, post.relationships.replied == nil, let viewer, details.author == viewer else { return self }
+        guard isPlainRepost, !isDeleted(self), post.relationships.replied == nil, let viewer, details.author == viewer else { return self }
         guard let original = original?.asTimelinePost, !isDeleted(original) else { return nil }
         guard original.details.kind != "collection" || PostRenderCache.shared.collection(original.details.content) == nil else { return nil }
         return original

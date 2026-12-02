@@ -96,10 +96,10 @@ final class EditedPostsModel {
 }
 
 extension NexusPost {
-    /// The post with another `content`; everything else, the lock link included, is kept.
+    /// The post with another `content`; everything else, the lock link and the tombstone flag included, is kept.
     func replacingContent(_ content: String) -> NexusPost {
         NexusPost(
-            details: NexusPostDetails(id: details.id, content: content, indexedAt: details.indexedAt, author: details.author, kind: details.kind, uri: details.uri, attachments: details.attachments, lock: details.lock),
+            details: NexusPostDetails(id: details.id, content: content, indexedAt: details.indexedAt, author: details.author, kind: details.kind, uri: details.uri, attachments: details.attachments, lock: details.lock, deleted: details.deleted),
             counts: counts,
             tags: tags,
             relationships: relationships,

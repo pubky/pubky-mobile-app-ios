@@ -908,13 +908,18 @@ enum NexusFixtures {
         tags: [(String, Int)] = [],
         replied: String? = nil,
         reposted: String? = nil,
-        bookmarked: Bool = false
+        bookmarked: Bool = false,
+        deleted: Bool = false,
+        uri: String? = nil
     ) -> [String: Any] {
-        [
-            "details": [
-                "id": id, "content": content, "indexed_at": indexedAt, "author": author, "kind": kind,
-                "uri": "pubky://\(author)/pub/pubky.app/posts/\(id)", "attachments": attachments,
-            ],
+        var details: [String: Any] = [
+            "id": id, "content": content, "indexed_at": indexedAt, "author": author, "kind": kind,
+            "uri": uri ?? "pubky://\(author)/pub/pubky.app/posts/\(id)", "attachments": attachments,
+        ]
+        // Nexus's tombstone flag, sent only on a deleted post, as Nexus does.
+        if deleted { details["deleted"] = true }
+        return [
+            "details": details,
             "counts": ["tags": tags.reduce(0) { $0 + $1.1 }, "unique_tags": tags.count, "replies": replies, "reposts": 0],
             "tags": tags.map { ["label": $0.0, "taggers": [SDKFixtures.pubky], "taggers_count": $0.1, "relationship": false] },
             "relationships": ["replied": (replied as Any?) ?? NSNull(), "reposted": (reposted as Any?) ?? NSNull(), "mentioned": []],
@@ -1041,7 +1046,8 @@ enum NexusFixtures {
         [
             postJSON(id: deletablePostID, author: SDKFixtures.pubky, content: "A post I will delete", indexedAt: 1_789_600_000_000),
             postJSON(id: taggedOwnPostID, author: SDKFixtures.pubky, content: "A tagged post of mine", indexedAt: 1_789_599_000_000, tags: [("keeper", 1)]),
-            postJSON(id: tombstonePostID, content: PostTombstone.content, indexedAt: 1_789_598_000_000, replies: 1),
+            // How Nexus sends a tombstone since 2026-12: the flag and empty content (`[DELETED]` is the older form).
+            postJSON(id: tombstonePostID, content: "", indexedAt: 1_789_598_000_000, replies: 1, deleted: true),
             postJSON(id: repostOfTombstoneID, content: "", indexedAt: 1_789_597_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)"),
         ]
     }
