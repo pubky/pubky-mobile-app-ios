@@ -175,6 +175,7 @@ struct MainView: View {
                 await session.signOutMigrated(pubky: pubky)
                 return
             }
+            guard !Task.isCancelled else { return }
             await preferences.syncFromHomeserver()
         }
         .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, drafts: drafts, viewer: pubky, profile: profile, router: router, notices: notices))
