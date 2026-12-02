@@ -54,11 +54,14 @@ enum PostSaveRows {
 
     /// In `collections`' order, without the deleted ones and the ones whose content is not a collection; `content`
     /// is the envelope to read for each (the one the viewer last wrote, else the snapshot's).
+    /// Membership is compared by composite id, so an item in either layout's spelling, or a v1 `{uri, note}` object,
+    /// counts. Accepted deviation: the web's picker reads a normalising parser, so an envelope that fails normalisation
+    /// (only a non-web writer makes one) is a row here, whose toggle fails with "Collection content is invalid".
     static func make(post: TimelinePost, collections: [TimelinePost], isDeleted: (TimelinePost) -> Bool, content: (TimelinePost) -> String) -> [Row] {
-        let uri = SocialWriteService.postURI(author: post.details.author, id: post.details.id)
-        return collections.compactMap { collection in
-            guard !isDeleted(collection), let envelope = CollectionRules.parse(content(collection)) else { return nil }
-            return Row(collection: collection, name: envelope.name, isSaved: envelope.items.contains(uri))
+        collections.compactMap { collection in
+            guard !isDeleted(collection), let envelope = CollectionContent.parse(content(collection)) else { return nil }
+            let name = envelope.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            return Row(collection: collection, name: name, isSaved: envelope.memberIDs.contains(post.id))
         }
     }
 }

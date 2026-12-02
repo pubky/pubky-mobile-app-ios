@@ -118,6 +118,8 @@ struct CollectionWriteService: Sendable {
         guard let content = Self.content(ofPostJSON: json) else { throw .invalidContent }
         // A deleted collection that Nexus keeps (replies, tags): the homeserver has nothing, but a stale copy could say so.
         guard content != PostTombstone.content else { throw .notFound }
+        // Strict on purpose: an envelope with a non-string item (a v1 `{uri, note}`) is refused before any PUT, so a 0.x
+        // write never drops a note. The readers use the lenient `CollectionContent.parse`.
         guard let current = CollectionRules.parse(content) else { throw .invalidContent }
         let next: CollectionRules.Envelope
         do throws(CollectionRules.Failure) {

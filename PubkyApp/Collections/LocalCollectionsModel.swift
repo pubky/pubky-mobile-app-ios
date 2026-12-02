@@ -90,10 +90,11 @@ final class LocalCollectionsModel {
         edits[post.id] ?? post.details.content
     }
 
-    /// Whether `collection` holds `item`, by the content shown for it.
+    /// Whether `collection` holds `item`, by the content shown for it, compared by composite id (the envelope may hold
+    /// it in either layout's spelling, or as a v1 `{uri, note}` object).
     func contains(_ item: TimelinePost, in collection: TimelinePost) -> Bool {
-        guard let envelope = CollectionRules.parse(content(of: collection)) else { return false }
-        return envelope.items.contains(Self.uri(of: item))
+        guard let envelope = CollectionContent.parse(content(of: collection)) else { return false }
+        return envelope.memberIDs.contains(item.id)
     }
 
     func isPending(_ item: TimelinePost, in collection: TimelinePost) -> Bool {
@@ -127,8 +128,8 @@ final class LocalCollectionsModel {
     /// viewer added this session. A post a Save post sheet is open on stays where it was, also after the sheet removed it
     /// from this collection, until the sheet closes.
     func items(of collection: TimelinePost, loaded: [TimelinePost]) -> [TimelinePost] {
-        guard let envelope = CollectionRules.parse(content(of: collection)) else { return loaded }
-        let wanted = NexusRepository.compositeIDs(fromPostURIs: envelope.items)
+        guard let envelope = CollectionContent.parse(content(of: collection)) else { return loaded }
+        let wanted = envelope.memberIDs
         var known: [String: TimelinePost] = [:]
         for post in loaded where known[post.id] == nil { known[post.id] = post }
         for (id, post) in addedItems where known[id] == nil { known[id] = post }
@@ -258,12 +259,12 @@ final class LocalCollectionsModel {
     func delete(_ collection: TimelinePost, items: [TimelinePost]) async {
         await withWriteLock { () async in
             // The envelope as it stands after the writes that ran before this one.
-            let shown = CollectionRules.parse(content(of: collection))
+            let shown = CollectionContent.parse(content(of: collection))
             guard await deletedPosts.delete(collection) else { return }
             edits[collection.id] = nil
             created.removeAll { $0.id == collection.id }
             deletedCollections.insert(collection.id)
-            let members = Set(NexusRepository.compositeIDs(fromPostURIs: shown?.items ?? []))
+            let members = Set(shown?.memberIDs ?? [])
             for item in items where members.contains(item.id) { changeCount(of: item, by: -1) }
             await repository.cache.remove(key: NexusRepository.Key.collectionItems(collection.id, viewer: viewer))
             for item in items where members.contains(item.id) { await repository.cache.remove(key: NexusRepository.Key.post(item.id, viewer: viewer)) }
