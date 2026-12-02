@@ -2,7 +2,7 @@
 name = "pubky_app_specs_ffi"
 version = "0.1.0"
 edition = "2021"
-description = "UniFFI bindings over pubky-app-specs for the Pubky iOS app"
+description = "UniFFI bindings over pubky-app-specs and pubky-social-specs (v1 reads) for the Pubky iOS app"
 publish = false
 
 # Only a dynamic library: build_ios.sh wraps it in the framework and generates the bindings from it.
@@ -20,6 +20,9 @@ path = "src/bin/uniffi-bindgen.rs"
 uniffi = { version = "0.25.3", features = ["cli", "tokio"] }
 # The social data model. Bump this to track releases (0.8 -> 0.9 -> pubky-social-specs 1.0).
 pubky-app-specs = "0.8.1"
+# The social v1 data model, read side only (src/social_v1.rs): its v1 URI parser and MIME table. Exact pin, as the
+# web pins it; no features. It turns on serde_json's `float_roundtrip` for the whole graph (its own dependency line).
+pubky-social-specs = "=1.0.0-rc.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "1"

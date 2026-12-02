@@ -12,6 +12,7 @@ uniffi::setup_scaffolding!();
 mod auth;
 mod composer;
 mod public_read;
+mod social_v1;
 
 use base64::Engine as _;
 use pubky_app_specs::{
