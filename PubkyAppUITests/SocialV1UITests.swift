@@ -19,6 +19,12 @@ final class SocialV1UITests: XCTestCase {
         app.descendants(matching: .any)[id]
     }
 
+    /// The card whose text contains `fragment`.
+    private func card(_ app: XCUIApplication, containing fragment: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: "post.card")
+            .containing(NSPredicate(format: "label CONTAINS %@", fragment)).firstMatch
+    }
+
     private func screenshot(_ app: XCUIApplication, _ name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name
@@ -30,17 +36,22 @@ final class SocialV1UITests: XCTestCase {
         let app = launch(["-uiV1Fixtures"])
 
         // The v1 picture, drawn from the v1 static route with a row synthesised from its URI (its name is the filename).
-        let picture = app.buttons.matching(identifier: "post.image.loaded").firstMatch
+        let picture = card(app, containing: "A picture from the v1 tree")
+            .buttons.matching(identifier: "post.image.loaded").firstMatch
         app.scroll(to: picture)
         XCTAssertEqual(picture.label, "AKSZ57W2RFKHV1EHK007FQQ8TW.png")
         screenshot(app, "v1 picture")
 
-        let video = element(app, "post.video")
+        let video = card(app, containing: "A video from the v1 tree")
+            .buttons.matching(identifier: "post.video").firstMatch
         app.scroll(to: video)
         XCTAssertEqual(video.label, "Play video 7BKXG1FPF2D680NCPW5D82BAGM.mp4", "the v1 video is shown, not dropped")
 
-        // The repost's original resolves through its v1 URI.
-        let embed = element(app, "post.repostPreview")
+        // The repost's original resolves through its v1 URI; scoped to the first repost card (v1) because the default
+        // feed also carries a repost below it.
+        let repostCard = app.descendants(matching: .any).matching(identifier: "post.card")
+            .containing(NSPredicate(format: "label BEGINSWITH %@", "Repost by")).firstMatch
+        let embed = repostCard.descendants(matching: .any).matching(identifier: "post.repostPreview").firstMatch
         app.scroll(to: embed)
         let original = embed.buttons["post.open"]
         XCTAssertTrue(original.exists, "the embed shows the v1 original, not \"not found\"")
@@ -55,10 +66,11 @@ final class SocialV1UITests: XCTestCase {
 
     func testAMigratedAccountLandsSignedOutWithTheNotice() {
         let app = launch(["-uiAccountMigrated"])
-        XCTAssertTrue(element(app, "signIn.notice").waitForExistence(timeout: 15), "signed out by the social v1 check")
+        let notice = element(app, "signIn.notice")
+        XCTAssertTrue(notice.waitForExistence(timeout: 15), "signed out by the social v1 check")
         XCTAssertTrue(element(app, "screen.signIn").exists)
-        XCTAssertTrue(app.staticTexts["Your account needs an update"].exists)
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "new data format that this app does not support yet")).firstMatch.exists)
+        XCTAssertEqual(notice.staticTexts["signIn.notice.title"].label, "Your account needs an update")
+        XCTAssertTrue(notice.staticTexts["signIn.notice.detail"].label.contains("new data format that this app does not support yet"))
         screenshot(app, "migrated notice")
     }
 }

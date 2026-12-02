@@ -6,6 +6,8 @@ enum AccessibilityID {
     static let signInButton = "signIn.button"
     static let signInBitkitButton = "signIn.bitkitButton"
     static let signInNotice = "signIn.notice"
+    static let signInNoticeTitle = "signIn.notice.title"
+    static let signInNoticeDetail = "signIn.notice.detail"
     static let signInFooter = "signIn.footer"
     static let ringStoreLink = "signIn.ringStoreLink"
 

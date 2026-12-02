@@ -165,10 +165,12 @@ struct SignInView: View {
                 Text(title)
                     .font(PubkyFont.caption)
                     .foregroundStyle(Color.baseForeground)
+                    .accessibilityIdentifier(AccessibilityID.signInNoticeTitle)
                 Text(detail)
                     .font(PubkyFont.caption)
                     .foregroundStyle(Color.baseMutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(AccessibilityID.signInNoticeDetail)
                 if case .ringUnavailable = notice {
                     Link("Get Pubky Ring", destination: SignInView.ringStoreURL)
                         .font(PubkyFont.caption)
