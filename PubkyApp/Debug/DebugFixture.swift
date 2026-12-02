@@ -317,7 +317,8 @@ enum DebugFixture: String, CaseIterable {
             blobTransport: blobTransport,
             support: SupportService(http: FakeHTTPClient(SupportFixtures.responder(failingFirst: supportFailures)), webURL: AppConfiguration.production.webURL),
             homegate: HomegateService(http: FakeHTTPClient(HomegateFixtures.responder(info: smsInfo, failSend: failSmsSend)), baseURL: AppConfiguration.production.homegateURL),
-            imageLoader: moderation ? ModerationFixtures.imageLoader() : .shared,
+            // Offline images (ImageFixtures), except for a live viewer, whose real posts load from the CDN.
+            imageLoader: moderation ? ModerationFixtures.imageLoader() : liveViewer == nil ? ImageFixtures.loader() : .shared,
             drafts: drafts,
             pendingInvites: pendingInvites
         )

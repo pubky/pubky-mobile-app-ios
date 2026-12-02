@@ -79,6 +79,66 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The offline XCUITest journeys (debug fixtures: fake SDK, Keychain and Nexus), on their own runner so they run
+  # alongside the unit tests. A normal serial run takes about 90 minutes with setup, and runners are sometimes 1.5 times
+  # slower, hence the long timeout.
+  ui-test:
+    runs-on: xcode-27
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+          simulator-name: ${{ env.SIMULATOR_NAME }}
+          simulator-os: ${{ env.SIMULATOR_OS }}
+
+      - name: Build
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project PubkyApp.xcodeproj \
+            -scheme PubkyApp \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            -disableAutomaticPackageResolution \
+            -skipPackageUpdates \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            | xcbeautify --renderer github-actions
+
+      - name: Wait for the simulator
+        run: xcrun simctl bootstatus "$SIMULATOR_ID" -b
+
+      - name: UI tests
+        run: |
+          set -o pipefail
+          xcodebuild test-without-building \
+            -project PubkyApp.xcodeproj \
+            -scheme PubkyApp \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
+            -disableAutomaticPackageResolution \
+            -skipPackageUpdates \
+            -only-testing:PubkyAppUITests \
+            -testLanguage en \
+            -testRegion US \
+            -resultBundlePath "$RUNNER_TEMP/ui-tests.xcresult" \
+            | xcbeautify --renderer github-actions
+
+      - name: Upload the test results
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-tests-xcresult
+          path: ${{ runner.temp }}/ui-tests.xcresult
+          if-no-files-found: ignore
+          retention-days: 7
+
   # PubkyApp.xcodeproj is generated from project.yml: fail when they disagree.
   project-drift:
     runs-on: macos-26
