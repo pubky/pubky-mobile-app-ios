@@ -120,7 +120,8 @@ enum CollectionRules {
         return try? normalize(name: name, description: description, items: items, coverImage: cover, layout: object["layout"] as? String)
     }
 
-    /// Web `addItem`: `uri` first, as the newest; the same envelope when that post (in any spelling) is already there.
+    /// Web `addItem`: `uri` first, as the newest; the same envelope when that post is already present in any spelling
+    /// (composite-id match). Differs from the web's `addItem`, which checks exact string equality.
     static func adding(_ uri: String, to envelope: Envelope) throws(Failure) -> Envelope {
         let uri = trimmed(uri)
         let targetID = SocialURI.compositeID(uri, domain: .posts)
