@@ -47,11 +47,10 @@ final class SocialV1UITests: XCTestCase {
         app.scroll(to: video)
         XCTAssertEqual(video.label, "Play video 7BKXG1FPF2D680NCPW5D82BAGM.mp4", "the v1 video is shown, not dropped")
 
-        // The repost's original resolves through its v1 URI; scoped to the first repost card (v1) because the default
-        // feed also carries a repost below it.
-        let repostCard = app.descendants(matching: .any).matching(identifier: "post.card")
-            .containing(NSPredicate(format: "label BEGINSWITH %@", "Repost by")).firstMatch
-        let embed = repostCard.descendants(matching: .any).matching(identifier: "post.repostPreview").firstMatch
+        // The v1 repost's original resolves through its v1 URI; scoped to the preview containing the v1 picture post's
+        // text because the default feed also carries a repost below it.
+        let embed = app.descendants(matching: .any).matching(identifier: "post.repostPreview")
+            .containing(NSPredicate(format: "label CONTAINS %@", "A picture from the v1 tree")).firstMatch
         app.scroll(to: embed)
         let original = embed.buttons["post.open"]
         XCTAssertTrue(original.exists, "the embed shows the v1 original, not \"not found\"")
