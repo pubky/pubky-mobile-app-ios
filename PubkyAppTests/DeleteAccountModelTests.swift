@@ -41,6 +41,39 @@ private func settle() async {
     }
 }
 
+/// A task that holds the profile lock until the test opens the gate, standing in for a profile save in flight.
+@MainActor
+private final class Gate {
+    private var isOpen = false
+    private var isWaiting = false
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var arrival: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waiter = continuation
+            isWaiting = true
+            arrival?.resume()
+            arrival = nil
+        }
+    }
+
+    /// Suspends until something is inside `wait()`.
+    func untilWaiting() async {
+        guard !isWaiting else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            arrival = continuation
+        }
+    }
+
+    func open() {
+        isOpen = true
+        waiter?.resume()
+        waiter = nil
+    }
+}
+
 /// The local data store, recording when it was emptied relative to the listing, the writes and the stored profile.
 private final class RecordingStore: AccountScopedStore {
     struct Removal: Equatable, Sendable {
@@ -183,6 +216,33 @@ struct DeleteAccountModelTests {
         await deleting?.value
 
         #expect(rig.localData.all.isEmpty, "the local copy is untouched when background time ran out during the probe")
+        #expect(rig.deletes.isEmpty && rig.puts.isEmpty)
+        #expect(rig.transport.listCalls.isEmpty)
+        #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
+        #expect(!rig.model.isDeleting && rig.model.progress == 0)
+        #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
+        #expect(rig.activity.ended.count == 1, "ended once, by the expiry")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundExpiryWhileWaitingForTheProfileLockStopsBeforeWipingLocalData() async {
+        let rig = Rig()
+        let gate = Gate()
+        let holding = Task {
+            await rig.localProfile.withWriteLock { await gate.wait() }
+        }
+        await gate.untilWaiting()
+
+        let deleting = rig.model.delete()
+        await settle()
+        #expect(rig.sdk.publicReadCalls == [SocialEpochProbe.profileURL(owner)], "the probe finished; deletion is waiting for the lock")
+        #expect(rig.localData.all.isEmpty && rig.transport.listCalls.isEmpty)
+
+        rig.activity.expire()
+        gate.open()
+        await holding.value
+        await deleting?.value
+
+        #expect(rig.localData.all.isEmpty, "the local copy is untouched when background time ran out waiting for the lock")
         #expect(rig.deletes.isEmpty && rig.puts.isEmpty)
         #expect(rig.transport.listCalls.isEmpty)
         #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)

@@ -130,6 +130,7 @@ final class DeleteAccountModel {
             } catch {
                 return .notSignedIn
             }
+            guard !Task.isCancelled else { return .cancelled }
             // Web `LocalProfileService.deleteAll()`: the local copy of the account's data goes first.
             await localData.removeAll()
             do throws(AccountDeletionError) {
