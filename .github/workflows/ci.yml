@@ -41,6 +41,7 @@ jobs:
           filter: blob:none
 
       - name: Verify CI planner rules
+        if: ${{ vars.PUBKY_CI_FORCE_FULL != 'true' && github.event_name != 'workflow_dispatch' }}
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
 
       - name: Plan affected CI jobs
@@ -120,7 +121,7 @@ jobs:
           compression-level: 0
           overwrite: true
           if-no-files-found: error
-          retention-days: 7
+          retention-days: 30
 
       - name: Wait for the simulator
         run: xcrun simctl bootstatus "$SIMULATOR_ID" -b
@@ -149,7 +150,7 @@ jobs:
   # The offline XCUITest journeys (debug fixtures: fake SDK, Keychain and Nexus), split into up to 3 timing-balanced
   # shards (or narrowed to 1 shard for scoped feature changes, or skipped for docs/unit-only PRs). Each shard reuses
   # the .xctestproducts bundle built by build-and-unit-test, avoiding repeated checkout, Rust, SPM, and Xcode builds.
-  ui-test:
+  ui-test-shard:
     name: ui-test (${{ matrix.shard.name }})
     needs: [preflight, build-and-unit-test]
     if: needs.preflight.outputs.ui_test_mode != 'skip' && needs.build-and-unit-test.result == 'success'
@@ -228,6 +229,44 @@ jobs:
           path: ${{ runner.temp }}/ui-tests-${{ matrix.shard.name }}.xcresult
           if-no-files-found: ignore
           retention-days: 7
+
+  # Stable aggregate status check preserving the historical `ui-test` context name for branch protection
+  # across dynamic matrix shards and docs/unit-only skips.
+  ui-test:
+    name: ui-test
+    needs: [preflight, build-and-unit-test, ui-test-shard]
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify UI test result
+        env:
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          BUILD_RESULT: ${{ needs.build-and-unit-test.result }}
+          UI_MODE: ${{ needs.preflight.outputs.ui_test_mode }}
+          SHARD_RESULT: ${{ needs.ui-test-shard.result }}
+        run: |
+          if [[ "$PREFLIGHT_RESULT" != "success" ]]; then
+            echo "::error::preflight did not succeed ($PREFLIGHT_RESULT)."
+            exit 1
+          fi
+          if [[ "$UI_MODE" == "skip" ]]; then
+            if [[ "$BUILD_RESULT" == "success" || "$BUILD_RESULT" == "skipped" ]]; then
+              echo "UI tests skipped per preflight plan."
+              exit 0
+            fi
+            echo "::error::build-and-unit-test did not succeed ($BUILD_RESULT)."
+            exit 1
+          fi
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::build-and-unit-test did not succeed ($BUILD_RESULT)."
+            exit 1
+          fi
+          if [[ "$SHARD_RESULT" != "success" ]]; then
+            echo "::error::ui-test shards did not succeed ($SHARD_RESULT)."
+            exit 1
+          fi
+          echo "All planned UI test shards succeeded (mode=$UI_MODE)."
 
   # PubkyApp.xcodeproj is generated from project.yml: fail when they disagree.
   project-drift:

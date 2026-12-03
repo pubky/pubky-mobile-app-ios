@@ -134,6 +134,8 @@ FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "SignInJourneyUITests",
             "ComposerDraftUITests",
             "FeedbackUITests",
+            "DynamicTypeUITests",
+            "FairAccessUITests",
         ),
     ),
     (
@@ -142,7 +144,7 @@ FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "PubkyApp/Onboarding/",
-        ("OnboardingUITests", "SignInJourneyUITests"),
+        ("OnboardingUITests", "SignInJourneyUITests", "FairAccessUITests"),
     ),
     (
         "PubkyApp/Signup/",
@@ -207,9 +209,12 @@ FEATURE_FILE_UI_OWNERS: dict[str, tuple[str, ...]] = {
         "ModerationBlurUITests",
         "SignInJourneyUITests",
         "FeedbackUITests",
+        "EditProfileUITests",
+        "DynamicTypeUITests",
+        "FairAccessUITests",
     ),
     "PubkyApp/Views/DeleteAccountSheet.swift": ("DeleteAccountUITests",),
-    "PubkyApp/Views/StatusViews.swift": ("ProfileStatusUITests",),
+    "PubkyApp/Views/StatusViews.swift": ("ProfileStatusUITests", "SignInJourneyUITests"),
     "PubkyApp/Views/CollectionsView.swift": (
         "CollectionWritesUITests",
         "CardSemanticsUITests",
@@ -227,6 +232,7 @@ FEATURE_FILE_UI_OWNERS: dict[str, tuple[str, ...]] = {
         "HomeFeedTabsUITests",
         "CustomFeedWritesUITests",
         "SignInJourneyUITests",
+        "OnboardingUITests",
     ),
     "PubkyApp/Views/DiscoveryDrawerView.swift": (
         "DrawerAccessibilityUITests",
@@ -259,15 +265,13 @@ FEATURE_FILE_UI_OWNERS: dict[str, tuple[str, ...]] = {
     ),
 }
 
-_SWIFT_CLASS_RE = re.compile(
-    r"^\s*(?:(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)\s+)*"
-    r"(?:(?:public|internal|open|private|fileprivate|final)\s+)*"
-    r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*:\s*([^{]+)\{",
-    re.MULTILINE,
+_SWIFT_CLASS_KEYWORD_RE = re.compile(r"\bclass\s+(?!(?:func|var|let|subscript)\b)")
+_SWIFT_CLASS_DECL_AT_RE = re.compile(
+    r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*(?::\s*([^{]+))?\{"
 )
+_SWIFT_TYPEALIAS_RE = re.compile(r"\btypealias\b")
+_SWIFT_TEST_FUNC_RE = re.compile(r"\bfunc\s+test[A-Za-z0-9_]*\s*\(")
 _SWIFT_TESTING_RE = re.compile(r"^\s*@(?:Test|Suite)\b", re.MULTILINE)
-_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
-_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
 
 
 @dataclass(frozen=True)
@@ -327,22 +331,98 @@ class CIPlan:
         }
 
 
-def _strip_swift_comments(source: str) -> str:
-    return _LINE_COMMENT_RE.sub("", _BLOCK_COMMENT_RE.sub("", source))
+def _strip_swift_comments_and_strings(source: str) -> str:
+    """Strip Swift comments (including nested block comments) and string literals, preserving newlines."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        # Line comment
+        if ch == "/" and nxt == "/":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        # Nested block comment
+        if ch == "/" and nxt == "*":
+            depth = 1
+            i += 2
+            while i < n and depth > 0:
+                if source[i] == "/" and i + 1 < n and source[i + 1] == "*":
+                    depth += 1
+                    i += 2
+                elif source[i] == "*" and i + 1 < n and source[i + 1] == "/":
+                    depth -= 1
+                    i += 2
+                else:
+                    if source[i] == "\n":
+                        out.append("\n")
+                    i += 1
+            out.append(" ")
+            continue
+        # Multiline string literal
+        if source[i : i + 3] == '"""':
+            i += 3
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    if source[i + 1] == "\n":
+                        out.append("\n")
+                    i += 2
+                    continue
+                if source[i : i + 3] == '"""':
+                    i += 3
+                    break
+                if source[i] == "\n":
+                    out.append("\n")
+                i += 1
+            out.append(" ")
+            continue
+        # Single-line string literal
+        if ch == '"':
+            i += 1
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if source[i] == '"':
+                    i += 1
+                    break
+                if source[i] == "\n":
+                    out.append("\n")
+                    i += 1
+                    break
+                i += 1
+            out.append(" ")
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _is_protocol_class_constraint(source: str, pos: int) -> bool:
+    """Return True for deprecated Swift `protocol Foo: class` constraints."""
+    j = pos - 1
+    while j >= 0 and source[j] in " \t\r\n":
+        j -= 1
+    return j >= 0 and source[j] == ":"
 
 
 def discover_ui_test_inventory(repo_root: Path) -> UITestInventory:
     """Scan all Swift sources under PubkyAppUITests/ for actual XCTestCase subclasses.
 
-    Resolves inheritance transitively within PubkyAppUITests/. If Swift Testing attributes or
-    unresolved external test base classes are found (or discovery yields no classes), marks
-    complete=False so callers fall back to running the whole PubkyAppUITests target.
+    Resolves inheritance transitively within PubkyAppUITests/. If Swift Testing attributes,
+    typealiases, unparsed class declarations (e.g. backticked or Unicode identifiers),
+    unresolved external base classes, or unmapped test methods are found, marks complete=False
+    so callers fall back to running the whole PubkyAppUITests target.
     """
     ui_dir = repo_root / "PubkyAppUITests"
     if not ui_dir.is_dir():
         return UITestInventory(all_classes=[], file_to_classes={}, complete=False, uncertainty_reasons=["missing-ui-tests-dir"])
 
     declared: list[tuple[str, str, list[str]]] = []  # (rel_path, class_name, bases)
+    files_with_test_funcs: set[str] = set()
     uncertainty: list[str] = []
 
     for swift_path in sorted(ui_dir.rglob("*.swift")):
@@ -352,12 +432,24 @@ def discover_ui_test_inventory(repo_root: Path) -> UITestInventory:
         except OSError as exc:
             uncertainty.append(f"unreadable-ui-test:{rel_path}:{exc}")
             continue
-        cleaned = _strip_swift_comments(raw)
+        cleaned = _strip_swift_comments_and_strings(raw)
         if _SWIFT_TESTING_RE.search(cleaned):
             uncertainty.append(f"swift-testing-in-ui-target:{rel_path}")
-        for match in _SWIFT_CLASS_RE.finditer(cleaned):
-            cls_name = match.group(1)
-            raw_bases = match.group(2).split("where", 1)[0]
+        if _SWIFT_TYPEALIAS_RE.search(cleaned):
+            uncertainty.append(f"typealias-in-ui-tests:{rel_path}")
+        if _SWIFT_TEST_FUNC_RE.search(cleaned):
+            files_with_test_funcs.add(rel_path)
+
+        for kw_match in _SWIFT_CLASS_KEYWORD_RE.finditer(cleaned):
+            if _is_protocol_class_constraint(cleaned, kw_match.start()):
+                continue
+            decl = _SWIFT_CLASS_DECL_AT_RE.match(cleaned, kw_match.start())
+            if decl is None:
+                uncertainty.append(f"unparsed-class-declaration:{rel_path}")
+                continue
+            cls_name = decl.group(1)
+            raw_bases_group = decl.group(2) or ""
+            raw_bases = raw_bases_group.split("where", 1)[0]
             bases = [b.strip().split("<", 1)[0].strip() for b in raw_bases.split(",") if b.strip()]
             declared.append((rel_path, cls_name, bases))
 
@@ -371,10 +463,10 @@ def discover_ui_test_inventory(repo_root: Path) -> UITestInventory:
                 discovered_set.add(cls_name)
                 changed = True
 
-    # Flag any class in a *Tests.swift file whose base class couldn't be linked to XCTestCase.
+    # Flag any class with an external base class that couldn't be linked to XCTestCase.
     all_declared_names = {cls_name for _, cls_name, _ in declared}
     for rel_path, cls_name, bases in declared:
-        if cls_name not in discovered_set and (rel_path.endswith("Tests.swift") or cls_name.endswith("Tests")):
+        if cls_name not in discovered_set and bases:
             if any(base not in all_declared_names for base in bases):
                 uncertainty.append(f"unresolved-test-base:{rel_path}:{cls_name}")
 
@@ -396,6 +488,12 @@ def discover_ui_test_inventory(repo_root: Path) -> UITestInventory:
     for rel_path in file_to_classes:
         file_to_classes[rel_path] = sorted(dict.fromkeys(file_to_classes[rel_path]))
 
+    # Any file defining `func test...()` without a discovered XCTestCase (e.g. an extension)
+    # cannot be safely covered by per-class sharding -> fail safe to whole-target.
+    for rel_path in sorted(files_with_test_funcs):
+        if rel_path not in file_to_classes:
+            uncertainty.append(f"unmapped-test-method:{rel_path}")
+
     all_classes = sorted(discovered_set)
     if not all_classes:
         uncertainty.append("no-ui-test-classes-discovered")
@@ -405,7 +503,7 @@ def discover_ui_test_inventory(repo_root: Path) -> UITestInventory:
         file_to_classes=file_to_classes,
         shared_base_files=frozenset(shared_base_files),
         complete=len(uncertainty) == 0,
-        uncertainty_reasons=uncertainty,
+        uncertainty_reasons=list(dict.fromkeys(uncertainty)),
     )
 
 
