@@ -5,11 +5,6 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-    inputs:
-      force_full:
-        description: Bypass diff filtering and run every CI job
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -53,7 +48,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
-          PUBKY_CI_FORCE_FULL: ${{ (github.event_name == 'workflow_dispatch' && inputs.force_full) && 'true' || vars.PUBKY_CI_FORCE_FULL || 'false' }}
+          PUBKY_CI_FORCE_FULL: ${{ vars.PUBKY_CI_FORCE_FULL || 'false' }}
         run: |
           python3 scripts/ci-plan.py \
             --base "$BASE_SHA" \
@@ -125,7 +120,7 @@ jobs:
           compression-level: 0
           overwrite: true
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
       - name: Wait for the simulator
         run: xcrun simctl bootstatus "$SIMULATOR_ID" -b

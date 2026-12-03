@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -21,7 +23,9 @@ spec.loader.exec_module(ci_plan)
 
 class CIPlanUnitTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.all_ui = ci_plan.discover_ui_test_classes(REPO_ROOT)
+        self.ui_inventory = ci_plan.discover_ui_test_inventory(REPO_ROOT)
+        self.all_ui = self.ui_inventory.all_classes
+        self.assertTrue(self.ui_inventory.complete, f"unexpected UI inventory uncertainty: {self.ui_inventory.uncertainty_reasons}")
         self.assertGreaterEqual(len(self.all_ui), 30, "expected full PubkyAppUITests inventory on disk")
 
     def test_docs_only_skips_macos_jobs(self) -> None:
@@ -63,9 +67,23 @@ class CIPlanUnitTests(unittest.TestCase):
         self.assertEqual(plan.ui_test_mode, "full")
 
         renamed = ci_plan.parse_name_status("R100\tPubkyApp/Support/A.swift\tPubkyApp/Support/B.swift\n")
-        plan_r = ci_plan.plan_from_entries(renamed, self.all_ui)
+        plan_r = ci_plan.plan_from_entries(renamed, self.ui_inventory)
         self.assertTrue(plan_r.run_project_drift)
         self.assertEqual(plan_r.ui_test_mode, "full")
+
+    def test_rename_out_of_app_or_ui_tests_into_docs_or_unit_tests_runs_full_ui(self) -> None:
+        cases = [
+            "R100\tPubkyApp/Support/Old.swift\tdocs/Old.md\n",
+            "R100\tPubkyAppUITests/BookmarksUITests.swift\tPubkyAppTests/BookmarksHelper.swift\n",
+            "R100\tdocs/Old.md\tPubkyApp/Support/New.swift\n",
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw.strip()):
+                entries = ci_plan.parse_name_status(raw)
+                plan = ci_plan.plan_from_entries(entries, self.ui_inventory)
+                self.assertTrue(plan.run_build_and_unit, plan.reasons)
+                self.assertTrue(plan.run_project_drift, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, "full", plan.reasons)
 
     def test_unit_test_only_edit_runs_build_and_unit_skips_drift_and_ui(self) -> None:
         entries = ci_plan.parse_name_status("M\tPubkyAppTests/RouterTests.swift\n")
@@ -111,10 +129,155 @@ class CIPlanUnitTests(unittest.TestCase):
             {"entries": ci_plan.parse_name_status("M\tREADME.md\n"), "force_full": True},
             {"entries": ci_plan.parse_name_status("M\tREADME.md\n"), "event": "workflow_dispatch"},
         ]:
-            plan = ci_plan.plan_from_entries(all_ui_classes=self.all_ui, **kwargs)
+            plan = ci_plan.plan_from_entries(ui_inventory=self.ui_inventory, **kwargs)
             self.assertTrue(plan.run_build_and_unit)
             self.assertTrue(plan.run_project_drift)
             self.assertEqual(plan.ui_test_mode, "full")
+
+    def test_push_event_runs_full_ui_backstop_for_code_but_skips_docs(self) -> None:
+        code_entries = ci_plan.parse_name_status("M\tPubkyApp/Support/FeedbackModel.swift\n")
+        code_plan = ci_plan.plan_from_entries(code_entries, self.ui_inventory, event="push")
+        self.assertTrue(code_plan.run_build_and_unit)
+        self.assertFalse(code_plan.run_project_drift)
+        self.assertEqual(code_plan.ui_test_mode, "full")
+        self.assertIn("event:push-full-ui-backstop", code_plan.reasons)
+        self.assertEqual(len(code_plan.ui_shards), 3)
+
+        docs_entries = ci_plan.parse_name_status("M\tREADME.md\n")
+        docs_plan = ci_plan.plan_from_entries(docs_entries, self.ui_inventory, event="push")
+        self.assertFalse(docs_plan.run_build_and_unit)
+        self.assertFalse(docs_plan.run_project_drift)
+        self.assertEqual(docs_plan.ui_test_mode, "skip")
+
+    def test_expanded_feature_owner_map_covers_cross_cutting_journeys(self) -> None:
+        expected_owners = {
+            "PubkyApp/Legal/LegalPage.swift": {"FairAccessUITests", "SettingsLegalUITests"},
+            "PubkyApp/Settings/SettingsModel.swift": {"SignInJourneyUITests", "ComposerDraftUITests", "FeedbackUITests"},
+            "PubkyApp/Auth/AuthFlow.swift": {"ComposeJourneyUITests", "SignInJourneyUITests"},
+            "PubkyApp/Profile/ProfileEditor.swift": {"OnboardingUITests", "SignInJourneyUITests", "EditProfileUITests"},
+            "PubkyApp/Compose/Composer.swift": {"ModerationBlurUITests", "ComposeJourneyUITests"},
+            "PubkyApp/Views/SettingsView.swift": {"SignInJourneyUITests", "FeedbackUITests", "SettingsLegalUITests"},
+            "PubkyApp/Views/CollectionsView.swift": {"BookmarksUITests", "SignInJourneyUITests", "CollectionWritesUITests"},
+            "PubkyApp/Views/FilterDrawerView.swift": {"SignInJourneyUITests", "DrawerAccessibilityUITests"},
+            "PubkyApp/Views/DiscoveryDrawerView.swift": {"SignInJourneyUITests", "FeedbackUITests", "DrawerAccessibilityUITests"},
+            "PubkyApp/Views/WaitingForRingView.swift": {"FairAccessUITests", "SignInJourneyUITests"},
+        }
+        for path, required_classes in expected_owners.items():
+            with self.subTest(path=path):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(f"M\t{path}\n"), self.ui_inventory)
+                self.assertEqual(plan.ui_test_mode, "selected")
+                self.assertTrue(required_classes.issubset(set(plan.ui_test_classes)), (path, plan.ui_test_classes))
+
+    def test_ui_discovery_finds_multiple_classes_per_file_and_fails_safe_on_uncertainty(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ui_dir = root / "PubkyAppUITests"
+            ui_dir.mkdir()
+            (ui_dir / "BaseUITestCase.swift").write_text(
+                "import XCTest\nclass BaseUITestCase: XCTestCase {}\n",
+                encoding="utf-8",
+            )
+            (ui_dir / "SettingsLegalUITests.swift").write_text(
+                "import XCTest\n"
+                "@MainActor\n"
+                "final class SettingsLegalUITests: XCTestCase {}\n"
+                "final class ExtraLegalUITests: BaseUITestCase {}\n",
+                encoding="utf-8",
+            )
+            inv = ci_plan.discover_ui_test_inventory(root)
+            self.assertTrue(inv.complete, inv.uncertainty_reasons)
+            self.assertEqual(
+                inv.file_to_classes["PubkyAppUITests/SettingsLegalUITests.swift"],
+                ["ExtraLegalUITests", "SettingsLegalUITests"],
+            )
+
+            # Direct edit of a multi-class UI test file runs every XCTestCase in that file.
+            plan_multi = ci_plan.plan_from_entries(
+                ci_plan.parse_name_status("M\tPubkyAppUITests/SettingsLegalUITests.swift\n"),
+                inv,
+            )
+            self.assertEqual(plan_multi.ui_test_mode, "selected")
+            self.assertEqual(plan_multi.ui_test_classes, ["ExtraLegalUITests", "SettingsLegalUITests"])
+
+            # Editing a shared base class widens to the full suite.
+            plan_base = ci_plan.plan_from_entries(
+                ci_plan.parse_name_status("M\tPubkyAppUITests/BaseUITestCase.swift\n"),
+                inv,
+            )
+            self.assertEqual(plan_base.ui_test_mode, "full")
+
+            # Unresolved external test base class fails safe to whole-target PubkyAppUITests.
+            (ui_dir / "MysteryUITests.swift").write_text(
+                "import XCTest\nfinal class MysteryUITests: ExternalBase {}\n",
+                encoding="utf-8",
+            )
+            uncertain_inv = ci_plan.discover_ui_test_inventory(root)
+            self.assertFalse(uncertain_inv.complete)
+            plan_uncertain = ci_plan.plan_from_entries(
+                ci_plan.parse_name_status("M\tPubkyAppUITests/SettingsLegalUITests.swift\n"),
+                uncertain_inv,
+            )
+            self.assertEqual(plan_uncertain.ui_test_mode, "full")
+            self.assertEqual(len(plan_uncertain.ui_shards), 1)
+            self.assertEqual(plan_uncertain.ui_shards[0]["name"], "all")
+            self.assertEqual(plan_uncertain.ui_shards[0]["only_testing"], "-only-testing:PubkyAppUITests")
+
+    def test_include_working_tree_detects_staged_unstaged_and_untracked_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git_env = {"GIT_CONFIG_NOSYSTEM": "1"}
+
+            def git(*args: str) -> str:
+                proc = subprocess.run(
+                    ["git", "-C", str(repo), "-c", "user.name=Test", "-c", "user.email=test@example.com", *args],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    env={**os.environ, **git_env},
+                )
+                return proc.stdout.strip()
+
+            git("init", "-b", "main")
+            (repo / "README.md").write_text("hello\n", encoding="utf-8")
+            (repo / "PubkyApp" / "Support").mkdir(parents=True)
+            (repo / "PubkyApp" / "Views").mkdir(parents=True)
+            (repo / "PubkyApp" / "Support" / "FeedbackModel.swift").write_text("struct FeedbackModel {}\n", encoding="utf-8")
+            (repo / "PubkyApp" / "Views" / "SettingsView.swift").write_text("struct SettingsView {}\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "base")
+            base_sha = git("rev-parse", "HEAD")
+
+            # Commit a docs-only change.
+            (repo / "README.md").write_text("hello world\n", encoding="utf-8")
+            git("add", "README.md")
+            git("commit", "-m", "docs")
+
+            # Add staged, unstaged, and untracked Swift edits.
+            (repo / "PubkyApp" / "Views" / "SettingsView.swift").write_text("struct SettingsView { let x = 1 }\n", encoding="utf-8")
+            git("add", "PubkyApp/Views/SettingsView.swift")
+            (repo / "PubkyApp" / "Support" / "FeedbackModel.swift").write_text("struct FeedbackModel { let y = 2 }\n", encoding="utf-8")
+            (repo / "PubkyApp" / "Support" / "NewHelper.swift").write_text("struct NewHelper {}\n", encoding="utf-8")
+
+            committed_only = ci_plan.git_diff_entries(repo, base_sha, "HEAD", include_working_tree=False)
+            self.assertEqual([e.path for e in committed_only], ["README.md"])
+
+            working_tree = ci_plan.git_diff_entries(repo, base_sha, "HEAD", include_working_tree=True)
+            paths = {e.path for e in working_tree}
+            self.assertEqual(
+                paths,
+                {
+                    "README.md",
+                    "PubkyApp/Views/SettingsView.swift",
+                    "PubkyApp/Support/FeedbackModel.swift",
+                    "PubkyApp/Support/NewHelper.swift",
+                },
+            )
+            plan = ci_plan.plan_from_entries(working_tree, self.ui_inventory)
+            self.assertTrue(plan.run_build_and_unit)
+            self.assertTrue(plan.run_project_drift)
+            self.assertEqual(plan.ui_test_mode, "selected")
+            self.assertIn("FeedbackUITests", plan.ui_test_classes)
+            self.assertIn("SignInJourneyUITests", plan.ui_test_classes)
 
     def test_missing_owner_on_disk_rejects_narrowing_and_falls_back_to_full(self) -> None:
         entries = ci_plan.parse_name_status("M\tPubkyApp/Support/FeedbackModel.swift\n")

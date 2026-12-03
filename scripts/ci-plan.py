@@ -9,8 +9,9 @@ Given a Git diff (or explicit --status-file for testing), decides:
      along with explicit -only-testing targets and optional timing-balanced shards.
 
 Design rule: any uncertainty (missing base commit, empty/unreadable diff, deleted/renamed
-source file, shared layer edit, unknown path, or PUBKY_CI_FORCE_FULL=true) fails safe to
-running everything ("full"). Every decision records machine- and human-readable reasons.
+source file, shared layer edit, unknown path, incomplete XCTestCase discovery, push to main,
+or PUBKY_CI_FORCE_FULL=true) fails safe to running everything ("full"). Every decision records
+machine- and human-readable reasons.
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -75,8 +77,8 @@ PROJECT_DRIFT_TRIGGER_PREFIXES = (
 )
 
 # Measured per-class UI test durations in seconds from CI Run 46556355618 (xcode-27, iPhone 17 iOS 27.2).
-# Used only to balance shards (LPT bin-packing); discovery always scans PubkyAppUITests/ on disk so new
-# test classes are never dropped.
+# Used only to balance shards (LPT bin-packing); discovery scans actual XCTestCase subclasses under
+# PubkyAppUITests/ on disk so new test classes are never dropped.
 MEASURED_UI_CLASS_SECONDS: dict[str, float] = {
     "ArticleComposeUITests": 199.9,
     "BookmarksUITests": 146.3,
@@ -121,11 +123,18 @@ DEFAULT_NEW_UI_CLASS_SECONDS = 105.0
 FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "PubkyApp/Legal/",
-        ("SettingsLegalUITests", "SignInJourneyUITests", "DeleteAccountUITests"),
+        ("SettingsLegalUITests", "SignInJourneyUITests", "DeleteAccountUITests", "FairAccessUITests"),
     ),
     (
         "PubkyApp/Settings/",
-        ("SettingsLegalUITests", "DeleteAccountUITests", "ModerationBlurUITests"),
+        (
+            "SettingsLegalUITests",
+            "DeleteAccountUITests",
+            "ModerationBlurUITests",
+            "SignInJourneyUITests",
+            "ComposerDraftUITests",
+            "FeedbackUITests",
+        ),
     ),
     (
         "PubkyApp/Support/",
@@ -141,11 +150,11 @@ FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (
         "PubkyApp/Auth/",
-        ("SignInJourneyUITests", "FairAccessUITests", "OnboardingUITests"),
+        ("SignInJourneyUITests", "FairAccessUITests", "OnboardingUITests", "ComposeJourneyUITests"),
     ),
     (
         "PubkyApp/Collections/",
-        ("CollectionWritesUITests", "CardSemanticsUITests"),
+        ("CollectionWritesUITests", "CardSemanticsUITests", "BookmarksUITests", "SignInJourneyUITests"),
     ),
     (
         "PubkyApp/LinkPreview/",
@@ -158,6 +167,8 @@ FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "ProfileStatusUITests",
             "OwnProfileLocalPostsUITests",
             "ProfileReplyBarDynamicTypeUITests",
+            "OnboardingUITests",
+            "SignInJourneyUITests",
         ),
     ),
     (
@@ -174,6 +185,7 @@ FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "ReplyParentUITests",
             "ProfileReplyBarDynamicTypeUITests",
             "BottomBarKeyboardUITests",
+            "ModerationBlurUITests",
         ),
     ),
     (
@@ -193,26 +205,34 @@ FEATURE_FILE_UI_OWNERS: dict[str, tuple[str, ...]] = {
         "SettingsLegalUITests",
         "DeleteAccountUITests",
         "ModerationBlurUITests",
+        "SignInJourneyUITests",
+        "FeedbackUITests",
     ),
     "PubkyApp/Views/DeleteAccountSheet.swift": ("DeleteAccountUITests",),
     "PubkyApp/Views/StatusViews.swift": ("ProfileStatusUITests",),
     "PubkyApp/Views/CollectionsView.swift": (
         "CollectionWritesUITests",
         "CardSemanticsUITests",
+        "BookmarksUITests",
+        "SignInJourneyUITests",
     ),
     "PubkyApp/Views/CustomFeedSheet.swift": (
         "CustomFeedWritesUITests",
         "DrawerAccessibilityUITests",
         "HomeFeedTabsUITests",
+        "SignInJourneyUITests",
     ),
     "PubkyApp/Views/FilterDrawerView.swift": (
         "DrawerAccessibilityUITests",
         "HomeFeedTabsUITests",
         "CustomFeedWritesUITests",
+        "SignInJourneyUITests",
     ),
     "PubkyApp/Views/DiscoveryDrawerView.swift": (
         "DrawerAccessibilityUITests",
         "HomeFeedTabsUITests",
+        "SignInJourneyUITests",
+        "FeedbackUITests",
     ),
     "PubkyApp/Views/JoinView.swift": (
         "FairAccessUITests",
@@ -224,18 +244,30 @@ FEATURE_FILE_UI_OWNERS: dict[str, tuple[str, ...]] = {
         "FairAccessUITests",
         "OnboardingUITests",
     ),
-    "PubkyApp/Views/WaitingForRingView.swift": ("SignInJourneyUITests",),
+    "PubkyApp/Views/WaitingForRingView.swift": ("SignInJourneyUITests", "FairAccessUITests"),
     "PubkyApp/Social/AccountDeletionService.swift": ("DeleteAccountUITests",),
-    "PubkyApp/Social/SocialWriteService+Bookmarks.swift": ("BookmarksUITests",),
+    "PubkyApp/Social/SocialWriteService+Bookmarks.swift": ("BookmarksUITests", "SignInJourneyUITests"),
     "PubkyApp/Social/SocialWriteService+Collections.swift": (
         "CollectionWritesUITests",
         "CardSemanticsUITests",
+        "SignInJourneyUITests",
     ),
     "PubkyApp/Social/SocialWriteService+Feeds.swift": (
         "CustomFeedWritesUITests",
         "HomeFeedTabsUITests",
+        "SignInJourneyUITests",
     ),
 }
+
+_SWIFT_CLASS_RE = re.compile(
+    r"^\s*(?:(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)\s+)*"
+    r"(?:(?:public|internal|open|private|fileprivate|final)\s+)*"
+    r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*:\s*([^{]+)\{",
+    re.MULTILINE,
+)
+_SWIFT_TESTING_RE = re.compile(r"^\s*@(?:Test|Suite)\b", re.MULTILINE)
+_BLOCK_COMMENT_RE = re.compile(r"/\*.*?\*/", re.DOTALL)
+_LINE_COMMENT_RE = re.compile(r"//[^\n]*")
 
 
 @dataclass(frozen=True)
@@ -247,6 +279,21 @@ class ChangedEntry:
     @property
     def is_structural(self) -> bool:
         return self.status[:1] in {"A", "D", "R", "C"}
+
+    @property
+    def all_paths(self) -> tuple[str, ...]:
+        if self.old_path:
+            return (self.old_path, self.path)
+        return (self.path,)
+
+
+@dataclass(frozen=True)
+class UITestInventory:
+    all_classes: list[str]
+    file_to_classes: dict[str, list[str]]
+    shared_base_files: frozenset[str] = frozenset()
+    complete: bool = True
+    uncertainty_reasons: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -280,14 +327,90 @@ class CIPlan:
         }
 
 
-def discover_ui_test_classes(repo_root: Path) -> list[str]:
+def _strip_swift_comments(source: str) -> str:
+    return _LINE_COMMENT_RE.sub("", _BLOCK_COMMENT_RE.sub("", source))
+
+
+def discover_ui_test_inventory(repo_root: Path) -> UITestInventory:
+    """Scan all Swift sources under PubkyAppUITests/ for actual XCTestCase subclasses.
+
+    Resolves inheritance transitively within PubkyAppUITests/. If Swift Testing attributes or
+    unresolved external test base classes are found (or discovery yields no classes), marks
+    complete=False so callers fall back to running the whole PubkyAppUITests target.
+    """
     ui_dir = repo_root / "PubkyAppUITests"
     if not ui_dir.is_dir():
-        return []
-    classes: list[str] = []
-    for path in sorted(ui_dir.glob("*UITests.swift")):
-        classes.append(path.stem)
-    return classes
+        return UITestInventory(all_classes=[], file_to_classes={}, complete=False, uncertainty_reasons=["missing-ui-tests-dir"])
+
+    declared: list[tuple[str, str, list[str]]] = []  # (rel_path, class_name, bases)
+    uncertainty: list[str] = []
+
+    for swift_path in sorted(ui_dir.rglob("*.swift")):
+        rel_path = swift_path.relative_to(repo_root).as_posix()
+        try:
+            raw = swift_path.read_text(encoding="utf-8")
+        except OSError as exc:
+            uncertainty.append(f"unreadable-ui-test:{rel_path}:{exc}")
+            continue
+        cleaned = _strip_swift_comments(raw)
+        if _SWIFT_TESTING_RE.search(cleaned):
+            uncertainty.append(f"swift-testing-in-ui-target:{rel_path}")
+        for match in _SWIFT_CLASS_RE.finditer(cleaned):
+            cls_name = match.group(1)
+            raw_bases = match.group(2).split("where", 1)[0]
+            bases = [b.strip().split("<", 1)[0].strip() for b in raw_bases.split(",") if b.strip()]
+            declared.append((rel_path, cls_name, bases))
+
+    xctest_bases = {"XCTestCase", "XCTest.XCTestCase"}
+    discovered_set: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for _, cls_name, bases in declared:
+            if cls_name not in discovered_set and any(base in xctest_bases or base in discovered_set for base in bases):
+                discovered_set.add(cls_name)
+                changed = True
+
+    # Flag any class in a *Tests.swift file whose base class couldn't be linked to XCTestCase.
+    all_declared_names = {cls_name for _, cls_name, _ in declared}
+    for rel_path, cls_name, bases in declared:
+        if cls_name not in discovered_set and (rel_path.endswith("Tests.swift") or cls_name.endswith("Tests")):
+            if any(base not in all_declared_names for base in bases):
+                uncertainty.append(f"unresolved-test-base:{rel_path}:{cls_name}")
+
+    inherited_ui_bases = {
+        base
+        for _, cls_name, bases in declared
+        if cls_name in discovered_set
+        for base in bases
+        if base in discovered_set
+    }
+    shared_base_files: set[str] = set()
+    file_to_classes: dict[str, list[str]] = {}
+    for rel_path, cls_name, _ in declared:
+        if cls_name in discovered_set:
+            file_to_classes.setdefault(rel_path, []).append(cls_name)
+            if cls_name in inherited_ui_bases:
+                shared_base_files.add(rel_path)
+
+    for rel_path in file_to_classes:
+        file_to_classes[rel_path] = sorted(dict.fromkeys(file_to_classes[rel_path]))
+
+    all_classes = sorted(discovered_set)
+    if not all_classes:
+        uncertainty.append("no-ui-test-classes-discovered")
+
+    return UITestInventory(
+        all_classes=all_classes,
+        file_to_classes=file_to_classes,
+        shared_base_files=frozenset(shared_base_files),
+        complete=len(uncertainty) == 0,
+        uncertainty_reasons=uncertainty,
+    )
+
+
+def discover_ui_test_classes(repo_root: Path) -> list[str]:
+    return discover_ui_test_inventory(repo_root).all_classes
 
 
 def is_non_build_path(path: str) -> bool:
@@ -297,8 +420,7 @@ def is_non_build_path(path: str) -> bool:
 
 
 def needs_project_drift(entry: ChangedEntry) -> str | None:
-    paths = [entry.path] + ([entry.old_path] if entry.old_path else [])
-    for p in paths:
+    for p in entry.all_paths:
         if p in PROJECT_DRIFT_TRIGGER_EXACT:
             return f"project-drift-file:{p}"
         if any(p.startswith(prefix) for prefix in PROJECT_DRIFT_TRIGGER_PREFIXES):
@@ -308,6 +430,19 @@ def needs_project_drift(entry: ChangedEntry) -> str | None:
         if entry.is_structural and any(p.startswith(root) for root in XCODEGEN_SOURCE_ROOTS):
             return f"project-drift-tree-change:{entry.status}:{p}"
     return None
+
+
+def whole_target_ui_shard(all_classes: list[str]) -> list[dict[str, object]]:
+    total_s = sum(MEASURED_UI_CLASS_SECONDS.get(cls, DEFAULT_NEW_UI_CLASS_SECONDS) for cls in all_classes)
+    return [
+        {
+            "id": 1,
+            "name": "all",
+            "classes": list(all_classes),
+            "only_testing": "-only-testing:PubkyAppUITests",
+            "estimated_seconds": round(total_s, 1),
+        }
+    ]
 
 
 def pack_ui_shards(
@@ -328,7 +463,7 @@ def pack_ui_shards(
     )
     total_s = sum(w for w, _ in weighted)
     if total_s <= min_shard_seconds or max_shards == 1 or len(classes) == 1:
-        shard_classes = [cls for _, cls in weighted]
+        shard_classes = sorted(cls for _, cls in weighted)
         return [
             {
                 "id": 1,
@@ -380,39 +515,80 @@ def parse_name_status(raw: str) -> list[ChangedEntry]:
     return entries
 
 
-def git_diff_entries(repo_root: Path, base: str, head: str) -> list[ChangedEntry]:
+def git_diff_entries(
+    repo_root: Path,
+    base: str,
+    head: str = "HEAD",
+    *,
+    include_working_tree: bool = False,
+) -> list[ChangedEntry]:
     if not base or base == ZERO_SHA:
         raise RuntimeError(f"Invalid or zero base ref: {base!r}")
+
+    diff_range = [base] if include_working_tree else [f"{base}..{head}"]
     proc = subprocess.run(
-        ["git", "-C", str(repo_root), "diff", "--name-status", "-M", f"{base}..{head}"],
+        ["git", "-C", str(repo_root), "diff", "--name-status", "-M", *diff_range],
         capture_output=True,
         text=True,
         check=False,
     )
     if proc.returncode != 0:
         raise RuntimeError(f"git diff failed ({proc.returncode}): {proc.stderr.strip()}")
-    return parse_name_status(proc.stdout)
+    entries = parse_name_status(proc.stdout)
+
+    if include_working_tree:
+        untracked = subprocess.run(
+            ["git", "-C", str(repo_root), "ls-files", "--others", "--exclude-standard"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if untracked.returncode != 0:
+            raise RuntimeError(f"git ls-files failed ({untracked.returncode}): {untracked.stderr.strip()}")
+        seen = {e.path for e in entries}
+        for line in untracked.stdout.splitlines():
+            path = line.strip()
+            if path and path not in seen:
+                entries.append(ChangedEntry(status="A", path=path))
+                seen.add(path)
+
+    return entries
+
+
+def _normalize_inventory(ui_inventory: UITestInventory | list[str]) -> UITestInventory:
+    if isinstance(ui_inventory, UITestInventory):
+        return ui_inventory
+    file_to_classes = {f"PubkyAppUITests/{cls}.swift": [cls] for cls in ui_inventory}
+    return UITestInventory(all_classes=list(ui_inventory), file_to_classes=file_to_classes, complete=True)
 
 
 def plan_from_entries(
     entries: list[ChangedEntry] | None,
-    all_ui_classes: list[str],
+    ui_inventory: UITestInventory | list[str],
     *,
     event: str = "pull_request",
     force_full: bool = False,
     ui_shards: int = 3,
     fallback_reason: str | None = None,
 ) -> CIPlan:
+    inventory = _normalize_inventory(ui_inventory)
+    all_ui_classes = inventory.all_classes
     all_ui_set = set(all_ui_classes)
 
+    def full_ui_shards() -> list[dict[str, object]]:
+        if not inventory.complete:
+            return whole_target_ui_shard(all_ui_classes)
+        return pack_ui_shards(all_ui_classes, ui_shards)
+
     def full_plan(reason: str, count: int = 0) -> CIPlan:
+        reasons = [reason] + (inventory.uncertainty_reasons if not inventory.complete else [])
         return CIPlan(
             run_build_and_unit=True,
             run_project_drift=True,
             ui_test_mode="full",
             ui_test_classes=list(all_ui_classes),
-            ui_shards=pack_ui_shards(all_ui_classes, ui_shards),
-            reasons=[reason],
+            ui_shards=full_ui_shards(),
+            reasons=list(dict.fromkeys(reasons)),
             changed_count=count,
         )
 
@@ -430,8 +606,7 @@ def plan_from_entries(
     run_drift = False
 
     for entry in entries:
-        paths = [entry.path] + ([entry.old_path] if entry.old_path else [])
-        if not all(is_non_build_path(p) for p in paths):
+        if not all(is_non_build_path(p) for p in entry.all_paths):
             run_build = True
         drift_reason = needs_project_drift(entry)
         if drift_reason:
@@ -453,58 +628,81 @@ def plan_from_entries(
     if not run_drift:
         reasons.append("project-drift-skipped:no-project-or-tree-changes")
 
+    # On pushes to main, run the full UI test suite as a backstop so a scoped PR landing never
+    # skips the same journey twice.
+    if event == "push":
+        push_reasons = list(dict.fromkeys(reasons + ["event:push-full-ui-backstop"] + inventory.uncertainty_reasons))
+        return CIPlan(
+            run_build_and_unit=True,
+            run_project_drift=run_drift,
+            ui_test_mode="full",
+            ui_test_classes=list(all_ui_classes),
+            ui_shards=full_ui_shards(),
+            reasons=push_reasons,
+            changed_count=len(entries),
+        )
+
     # Determine UI test selection conservatively.
     selected_ui: set[str] = set()
     ui_full_reasons: list[str] = []
+    if not inventory.complete:
+        ui_full_reasons.extend(inventory.uncertainty_reasons)
 
     for entry in entries:
-        path = entry.path
-        if is_non_build_path(path):
-            continue
-        if path.startswith("PubkyAppTests/") or path.startswith("PubkyAppLiveTests/"):
-            reasons.append(f"unit-or-live-test-only:{path}")
-            continue
-        if path == "scripts/test-changed.sh":
-            continue
+        # Check deletions and renames across BOTH old_path and path BEFORE any skip rule so
+        # moving a file out of PubkyApp/ or PubkyAppUITests/ into docs/ or PubkyAppTests/ never skips UI.
+        if entry.status[:1] in {"D", "R"}:
+            for p in entry.all_paths:
+                if p.startswith("PubkyApp/") or p.startswith("PubkyAppUITests/"):
+                    ui_full_reasons.append(f"deleted-or-renamed:{entry.status}:{p}")
+            if any(p.startswith("PubkyApp/") or p.startswith("PubkyAppUITests/") for p in entry.all_paths):
+                continue
 
-        # Deletions or renames in app or UI test sources widen to full.
-        if entry.status[:1] in {"D", "R"} and (
-            path.startswith("PubkyApp/") or path.startswith("PubkyAppUITests/")
-        ):
-            ui_full_reasons.append(f"deleted-or-renamed:{entry.status}:{path}")
-            continue
+        # Classify every path on the entry (source and destination for renames/copies).
+        for path in entry.all_paths:
+            if is_non_build_path(path):
+                continue
+            if path.startswith("PubkyAppTests/") or path.startswith("PubkyAppLiveTests/"):
+                reasons.append(f"unit-or-live-test-only:{path}")
+                continue
+            if path == "scripts/test-changed.sh":
+                continue
 
-        # Direct UI test file edit.
-        if path.startswith("PubkyAppUITests/"):
-            stem = Path(path).stem
-            if stem in all_ui_set:
-                selected_ui.add(stem)
-                reasons.append(f"changed-ui-test:{stem}")
-            else:
-                # Shared UI test helper (e.g. FeedScrolling.swift) or unrecognized file -> full.
-                ui_full_reasons.append(f"ui-test-helper-or-unknown:{path}")
-            continue
+            # Direct UI test file edit: select every XCTestCase class declared in that file,
+            # unless it defines a shared base class inherited by other UI tests.
+            if path.startswith("PubkyAppUITests/"):
+                if path in inventory.shared_base_files:
+                    ui_full_reasons.append(f"ui-test-shared-base:{path}")
+                    continue
+                classes_in_file = inventory.file_to_classes.get(path, [])
+                if classes_in_file:
+                    selected_ui.update(classes_in_file)
+                    reasons.append(f"changed-ui-test:{','.join(classes_in_file)}")
+                else:
+                    # Shared UI test helper (e.g. FeedScrolling.swift) or unrecognized file -> full.
+                    ui_full_reasons.append(f"ui-test-helper-or-unknown:{path}")
+                continue
 
-        # Exact feature file owner.
-        if path in FEATURE_FILE_UI_OWNERS:
-            owners = FEATURE_FILE_UI_OWNERS[path]
-            selected_ui.update(owners)
-            reasons.append(f"feature-file-owner:{path}")
-            continue
-
-        # Scoped feature directory owner.
-        matched_prefix = False
-        for prefix, owners in FEATURE_PREFIX_UI_OWNERS:
-            if path.startswith(prefix):
+            # Exact feature file owner.
+            if path in FEATURE_FILE_UI_OWNERS:
+                owners = FEATURE_FILE_UI_OWNERS[path]
                 selected_ui.update(owners)
-                reasons.append(f"feature-prefix-owner:{prefix}")
-                matched_prefix = True
-                break
-        if matched_prefix:
-            continue
+                reasons.append(f"feature-file-owner:{path}")
+                continue
 
-        # Anything else (shared App/Model/Nexus/Debug/DesignSystem/Views/rust/Packages/CI) -> full.
-        ui_full_reasons.append(f"shared-or-unmapped:{path}")
+            # Scoped feature directory owner.
+            matched_prefix = False
+            for prefix, owners in FEATURE_PREFIX_UI_OWNERS:
+                if path.startswith(prefix):
+                    selected_ui.update(owners)
+                    reasons.append(f"feature-prefix-owner:{prefix}")
+                    matched_prefix = True
+                    break
+            if matched_prefix:
+                continue
+
+            # Anything else (shared App/Model/Nexus/Debug/DesignSystem/Views/rust/Packages/CI) -> full.
+            ui_full_reasons.append(f"shared-or-unmapped:{path}")
 
     # Validate that every selected class actually exists on disk; otherwise fail safe to full.
     if not ui_full_reasons and selected_ui:
@@ -521,7 +719,7 @@ def plan_from_entries(
             run_project_drift=run_drift,
             ui_test_mode="full",
             ui_test_classes=list(all_ui_classes),
-            ui_shards=pack_ui_shards(all_ui_classes, ui_shards),
+            ui_shards=full_ui_shards(),
             reasons=dedup_reasons,
             changed_count=len(entries),
         )
@@ -569,6 +767,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--base", default="", help="Base Git revision (e.g. PR base SHA or push before SHA).")
     parser.add_argument("--head", default="HEAD", help="Head Git revision (default: HEAD).")
+    parser.add_argument(
+        "--include-working-tree",
+        action="store_true",
+        help="Diff base against the working tree (committed + staged + unstaged + untracked files).",
+    )
     parser.add_argument("--event", default=os.environ.get("GITHUB_EVENT_NAME", "pull_request"))
     parser.add_argument("--force-full", action="store_true")
     parser.add_argument("--ui-shards", type=int, default=3)
@@ -578,7 +781,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     force_full = args.force_full or os.environ.get("PUBKY_CI_FORCE_FULL", "").lower() == "true"
-    all_ui_classes = discover_ui_test_classes(args.repo_root)
+    ui_inventory = discover_ui_test_inventory(args.repo_root)
 
     entries: list[ChangedEntry] | None = None
     fallback_reason: str | None = None
@@ -590,13 +793,18 @@ def main(argv: list[str] | None = None) -> int:
             fallback_reason = f"uncertain-status-file:{exc}"
     elif not force_full and args.event not in {"workflow_dispatch", "schedule"}:
         try:
-            entries = git_diff_entries(args.repo_root, args.base, args.head)
+            entries = git_diff_entries(
+                args.repo_root,
+                args.base,
+                args.head,
+                include_working_tree=args.include_working_tree,
+            )
         except Exception as exc:  # noqa: BLE001
             fallback_reason = f"uncertain-git-diff:{exc}"
 
     plan = plan_from_entries(
         entries,
-        all_ui_classes,
+        ui_inventory,
         event=args.event,
         force_full=force_full,
         ui_shards=args.ui_shards,

@@ -26,7 +26,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PLAN_ARGS=(--repo-root "$REPO_ROOT" --base "$BASE" --head HEAD --json)
+# Plan against the working checkout (committed + staged + unstaged + untracked files) to match what xcodebuild builds.
+PLAN_ARGS=(--repo-root "$REPO_ROOT" --base "$BASE" --include-working-tree --json)
 if [[ "$FORCE_FULL" -eq 1 ]]; then
   PLAN_ARGS+=(--force-full)
 fi
