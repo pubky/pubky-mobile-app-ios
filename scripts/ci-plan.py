@@ -66,6 +66,7 @@ XCODEGEN_SOURCE_ROOTS = (
 PROJECT_DRIFT_TRIGGER_EXACT = frozenset(
     {
         "project.yml",
+        "PubkyApp/Info.plist",
         ".github/workflows/ci.yml",
         "scripts/ci-plan.py",
     }
@@ -117,33 +118,19 @@ MEASURED_UI_CLASS_SECONDS: dict[str, float] = {
 DEFAULT_NEW_UI_CLASS_SECONDS = 105.0
 
 # Explicit, conservative feature -> UI test class ownership.
-# Anything outside these scoped paths (e.g., App/, Model/, Nexus/, Debug/, DesignSystem/, SDK/, Session/,
-# Views/Components/, shared Views like MainView/RootView/HomeTimelineView/PostDetailView/UserProfileView,
-# Resources/, Packages/, rust/, project.yml, Config/, .github/) widens to the FULL UI test suite.
+# Only genuinely self-contained feature folders belong here. Cross-cutting directories that hold
+# app-wide shared code (App/, Model/, Nexus/, Debug/, DesignSystem/, SDK/, Session/, Auth/,
+# Settings/, Profile/, Media/, Compose/, Views/Components/, shared Views like MainView/RootView/
+# HomeTimelineView/PostDetailView/UserProfileView, Resources/, Packages/, rust/, project.yml,
+# Config/, .github/) intentionally fall through to the FULL UI test suite.
 FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "PubkyApp/Legal/",
         ("SettingsLegalUITests", "SignInJourneyUITests", "DeleteAccountUITests", "FairAccessUITests"),
     ),
     (
-        "PubkyApp/Settings/",
-        (
-            "SettingsLegalUITests",
-            "DeleteAccountUITests",
-            "ModerationBlurUITests",
-            "SignInJourneyUITests",
-            "ComposerDraftUITests",
-            "FeedbackUITests",
-            "DynamicTypeUITests",
-            "FairAccessUITests",
-            "CardSemanticsUITests",
-            "LinkPreviewUITests",
-            "ReportPostUITests",
-        ),
-    ),
-    (
         "PubkyApp/Support/",
-        ("FeedbackUITests", "ReportPostUITests"),
+        ("FeedbackUITests", "ReportPostUITests", "FairAccessUITests"),
     ),
     (
         "PubkyApp/Onboarding/",
@@ -154,60 +141,30 @@ FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("FairAccessUITests", "SignInJourneyUITests", "OnboardingUITests"),
     ),
     (
-        "PubkyApp/Auth/",
-        ("SignInJourneyUITests", "FairAccessUITests", "OnboardingUITests", "ComposeJourneyUITests"),
-    ),
-    (
-        "PubkyApp/Collections/",
-        ("CollectionWritesUITests", "CardSemanticsUITests", "BookmarksUITests", "SignInJourneyUITests"),
-    ),
-    (
         "PubkyApp/LinkPreview/",
-        ("LinkPreviewUITests", "CardSemanticsUITests", "ComposeJourneyUITests"),
-    ),
-    (
-        "PubkyApp/Profile/",
-        (
-            "EditProfileUITests",
-            "ProfileStatusUITests",
-            "OwnProfileLocalPostsUITests",
-            "ProfileReplyBarDynamicTypeUITests",
-            "OnboardingUITests",
-            "SignInJourneyUITests",
-            "ModerationBlurUITests",
-        ),
-    ),
-    (
-        "PubkyApp/Compose/",
-        (
-            "ArticleComposeUITests",
-            "ComposeJourneyUITests",
-            "ComposeWithFilesUITests",
-            "ComposeWithPhotoUITests",
-            "ComposerDraftUITests",
-            "PostEditUITests",
-            "PostDeletionUITests",
-            "OwnProfileLocalPostsUITests",
-            "ReplyParentUITests",
-            "ProfileReplyBarDynamicTypeUITests",
-            "BottomBarKeyboardUITests",
-            "ModerationBlurUITests",
-        ),
-    ),
-    (
-        "PubkyApp/Media/",
-        (
-            "ComposeWithFilesUITests",
-            "ComposeWithPhotoUITests",
-            "ArticleComposeUITests",
-            "MediaViewerUITests",
-            "EditProfileUITests",
-            "DeleteAccountUITests",
-        ),
+        ("LinkPreviewUITests", "CardSemanticsUITests", "ComposeJourneyUITests", "ReplyParentUITests"),
     ),
 )
 
 FEATURE_FILE_UI_OWNERS: dict[str, tuple[str, ...]] = {
+    "PubkyApp/Collections/CollectionWriteService.swift": (
+        "CollectionWritesUITests",
+        "CardSemanticsUITests",
+        "BookmarksUITests",
+        "SignInJourneyUITests",
+    ),
+    "PubkyApp/Collections/NewCollectionModel.swift": (
+        "CollectionWritesUITests",
+        "CardSemanticsUITests",
+        "BookmarksUITests",
+        "SignInJourneyUITests",
+    ),
+    "PubkyApp/Collections/NewCollectionSheet.swift": (
+        "CollectionWritesUITests",
+        "CardSemanticsUITests",
+        "BookmarksUITests",
+        "SignInJourneyUITests",
+    ),
     "PubkyApp/Views/SettingsView.swift": (
         "SettingsLegalUITests",
         "DeleteAccountUITests",

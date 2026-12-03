@@ -50,11 +50,11 @@ class CIPlanUnitTests(unittest.TestCase):
 
     def test_modified_existing_swift_skips_project_drift_and_selects_feature_ui_tests(self) -> None:
         entries = ci_plan.parse_name_status("M\tPubkyApp/Support/FeedbackModel.swift\n")
-        plan = ci_plan.plan_from_entries(entries, self.all_ui)
+        plan = ci_plan.plan_from_entries(entries, self.ui_inventory)
         self.assertTrue(plan.run_build_and_unit)
         self.assertFalse(plan.run_project_drift)
         self.assertEqual(plan.ui_test_mode, "selected")
-        self.assertEqual(plan.ui_test_classes, ["FeedbackUITests", "ReportPostUITests"])
+        self.assertEqual(plan.ui_test_classes, ["FairAccessUITests", "FeedbackUITests", "ReportPostUITests"])
         # Small selection collapses to 1 shard (no over-sharding).
         self.assertEqual(len(plan.ui_shards), 1)
 
@@ -105,15 +105,33 @@ class CIPlanUnitTests(unittest.TestCase):
             "PubkyApp/Views/Components/PostCardView.swift",
             "PubkyApp/Debug/Fakes.swift",
             "PubkyApp/Observability/CrashReporting.swift",
+            "PubkyApp/Profile/HTTPClient.swift",
+            "PubkyApp/Profile/UserProfile.swift",
+            "PubkyApp/Media/FileDeletionService.swift",
+            "PubkyApp/Compose/LocalPostsModel.swift",
+            "PubkyApp/Settings/LocalPreferences.swift",
+            "PubkyApp/Auth/AuthAttempt.swift",
+            "PubkyApp/Collections/LocalCollectionsModel.swift",
+            "PubkyApp/Collections/CollectionRules.swift",
+            "PubkyApp/Info.plist",
             "rust/pubky-app-specs-ffi/src/lib.rs",
             "project.yml",
             ".github/workflows/ci.yml",
         ]:
             with self.subTest(path=path):
                 entries = ci_plan.parse_name_status(f"M\t{path}\n")
-                plan = ci_plan.plan_from_entries(entries, self.all_ui)
+                plan = ci_plan.plan_from_entries(entries, self.ui_inventory)
                 self.assertTrue(plan.run_build_and_unit)
                 self.assertEqual(plan.ui_test_mode, "full")
+
+    def test_info_plist_edit_triggers_project_drift_on_pr_and_push(self) -> None:
+        entries = ci_plan.parse_name_status("M\tPubkyApp/Info.plist\n")
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                plan = ci_plan.plan_from_entries(entries, self.ui_inventory, event=event)
+                self.assertTrue(plan.run_build_and_unit, plan.reasons)
+                self.assertTrue(plan.run_project_drift, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, "full", plan.reasons)
 
     def test_direct_ui_test_edit_selects_only_that_class(self) -> None:
         entries = ci_plan.parse_name_status("M\tPubkyAppUITests/BookmarksUITests.swift\n")
@@ -158,33 +176,24 @@ class CIPlanUnitTests(unittest.TestCase):
     def test_expanded_feature_owner_map_covers_cross_cutting_journeys(self) -> None:
         expected_owners = {
             "PubkyApp/Legal/LegalPage.swift": {"FairAccessUITests", "SettingsLegalUITests"},
-            "PubkyApp/Settings/SettingsModel.swift": {
-                "SignInJourneyUITests",
-                "ComposerDraftUITests",
-                "FeedbackUITests",
-                "DynamicTypeUITests",
-                "FairAccessUITests",
-                "CardSemanticsUITests",
-                "LinkPreviewUITests",
-                "ReportPostUITests",
-            },
+            "PubkyApp/Support/FeedbackModel.swift": {"FeedbackUITests", "ReportPostUITests", "FairAccessUITests"},
             "PubkyApp/Onboarding/OnboardingView.swift": {
                 "OnboardingUITests",
                 "SignInJourneyUITests",
                 "FairAccessUITests",
             },
-            "PubkyApp/Auth/AuthFlow.swift": {"ComposeJourneyUITests", "SignInJourneyUITests"},
-            "PubkyApp/Profile/ProfileEditor.swift": {
-                "OnboardingUITests",
+            "PubkyApp/LinkPreview/LinkPreviewService.swift": {
+                "LinkPreviewUITests",
+                "CardSemanticsUITests",
+                "ComposeJourneyUITests",
+                "ReplyParentUITests",
+            },
+            "PubkyApp/Collections/NewCollectionSheet.swift": {
+                "CollectionWritesUITests",
+                "CardSemanticsUITests",
+                "BookmarksUITests",
                 "SignInJourneyUITests",
-                "EditProfileUITests",
-                "ModerationBlurUITests",
             },
-            "PubkyApp/Media/HomeserverStorageResolver.swift": {
-                "MediaViewerUITests",
-                "DeleteAccountUITests",
-            },
-            "PubkyApp/Compose/Composer.swift": {"ModerationBlurUITests", "ComposeJourneyUITests"},
             "PubkyApp/Views/SettingsView.swift": {
                 "SignInJourneyUITests",
                 "FeedbackUITests",
