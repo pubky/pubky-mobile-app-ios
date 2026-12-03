@@ -40,6 +40,16 @@ struct PostSaveRowsTests {
         #expect(PostSaveRows.make(post: another, collections: [holding], isDeleted: { _ in false }, content: { $0.details.content }).map(\.isSaved) == [false], "another post is not in it")
     }
 
+    @Test func aV1StringItemAndAV1ObjectItemCountAsSaved() {
+        let v1 = "pubky://\(author)/pub/social/v1/posts/\(itemID)"
+        let objects = String(decoding: try! JSONSerialization.data(withJSONObject: ["name": " Notes ", "items": [["uri": v1, "note": "why"]]] as [String: Any]), as: UTF8.self)
+        let strings = collection("0035QCOLL0001", name: "Reading list", items: [v1])
+        let noted = fixturePost("0035QCOLL0002", author: viewer, content: objects, kind: "collection")
+        let rows = PostSaveRows.make(post: item, collections: [strings, noted], isDeleted: { _ in false }, content: { $0.details.content })
+        #expect(rows.map(\.isSaved) == [true, true])
+        #expect(rows.map(\.name) == ["Reading list", "Notes"], "the name trimmed, as the normalised envelope had it")
+    }
+
     @Test func deletedCollectionsAreLeftOut() {
         let kept = collection("0035QCOLL0001")
         let deleted = collection("0035QCOLL0002", name: "Gone")

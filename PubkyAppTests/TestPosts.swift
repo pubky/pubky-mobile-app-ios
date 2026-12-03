@@ -12,9 +12,10 @@ func fixturePost(
     tags: [(String, Int)] = [],
     replied: String? = nil,
     reposted: String? = nil,
-    indexedAt: Int64 = 1_800_000_000_500
+    indexedAt: Int64 = 1_800_000_000_500,
+    deleted: Bool = false
 ) -> TimelinePost {
-    var object = NexusFixtures.postJSON(id: id, author: author, content: content, indexedAt: indexedAt, kind: kind, replies: replies, tags: tags, replied: replied, reposted: reposted)
+    var object = NexusFixtures.postJSON(id: id, author: author, content: content, indexedAt: indexedAt, kind: kind, replies: replies, tags: tags, replied: replied, reposted: reposted, deleted: deleted)
     var counts = object["counts"] as? [String: Any] ?? [:]
     counts["reposts"] = reposts
     object["counts"] = counts

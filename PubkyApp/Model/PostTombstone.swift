@@ -1,8 +1,9 @@
 import Foundation
 
-/// A deleted post that Nexus keeps because something still points at it (replies, reposts or tags): its
-/// `content` is exactly `[DELETED]` (web `isPostDeleted`). Cards, the detail and previews show
-/// `PostTombstone.message` instead of that text.
+/// A deleted post that Nexus keeps because something still points at it (replies, reposts or tags): Nexus flags it
+/// `deleted: true` with empty content, or, in older data and caches, its `content` is exactly `[DELETED]`; either
+/// signal counts (web `isPostDeleted`). Cards, the detail and previews show `PostTombstone.message` instead of that
+/// text.
 enum PostTombstone {
     static let content = "[DELETED]"
     /// The web's `PostUnavailable` copy for a deleted post.
@@ -23,7 +24,7 @@ enum PostTombstone {
 }
 
 extension NexusPostDetails {
-    var isTombstone: Bool { content == PostTombstone.content }
+    var isTombstone: Bool { deleted == true || content == PostTombstone.content }
 }
 
 extension TimelinePost {

@@ -41,6 +41,39 @@ private func settle() async {
     }
 }
 
+/// A task that holds the profile lock until the test opens the gate, standing in for a profile save in flight.
+@MainActor
+private final class Gate {
+    private var isOpen = false
+    private var isWaiting = false
+    private var waiter: CheckedContinuation<Void, Never>?
+    private var arrival: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            waiter = continuation
+            isWaiting = true
+            arrival?.resume()
+            arrival = nil
+        }
+    }
+
+    /// Suspends until something is inside `wait()`.
+    func untilWaiting() async {
+        guard !isWaiting else { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            arrival = continuation
+        }
+    }
+
+    func open() {
+        isOpen = true
+        waiter?.resume()
+        waiter = nil
+    }
+}
+
 /// The local data store, recording when it was emptied relative to the listing, the writes and the stored profile.
 private final class RecordingStore: AccountScopedStore {
     struct Removal: Equatable, Sendable {
@@ -77,6 +110,8 @@ private final class Events {
     /// The model's progress each time `onDeleted` ran.
     var progressAtDeletion: [Int] = []
     var probe: @MainActor () -> Int = { -1 }
+    /// How many times `onMigrated` ran.
+    var migrated = 0
 }
 
 /// The messages of a status model's `onFailure`.
@@ -123,7 +158,8 @@ private final class Rig {
             onDeleted: {
                 events.deleted += 1
                 events.progressAtDeletion.append(events.probe())
-            }
+            },
+            onMigrated: { events.migrated += 1 }
         )
         events.probe = { [model] in model.progress }
     }
@@ -152,6 +188,79 @@ struct DeleteAccountModelTests {
         #expect(rig.events.progressAtDeletion == [100], "signed out after the last file")
         #expect(rig.model.isDeleting && rig.model.failure == nil, "busy until the screen goes with the sign-out")
         #expect(rig.activity.begun == ["app.pubky.mobile.account-deletion"] && rig.activity.ended.count == 1)
+    }
+
+    @Test func aMigratedAccountDeletesNothingAndSignsOut() async {
+        let rig = Rig()
+        rig.sdk.setPublicFile("{}", at: SocialEpochProbe.profileURL(owner))
+        await rig.model.delete()?.value
+
+        #expect(rig.events.migrated == 1, "signed out with the explanation")
+        #expect(rig.events.deleted == 0)
+        #expect(!rig.model.isDeleting, "never left busy if sign-out did not dismiss the dialog")
+        #expect(rig.localData.all.isEmpty, "the local copy stays: the probe runs before the wipe")
+        #expect(rig.deletes.isEmpty && rig.puts.isEmpty, "nothing is deleted: the v1 account would stay live")
+        #expect(rig.transport.listCalls.isEmpty)
+        #expect(rig.sdk.publicReadCalls == [SocialEpochProbe.profileURL(owner)], "the probe is the first thing")
+        #expect(rig.activity.ended.count == 1)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundExpiryDuringTheProbeStopsBeforeWipingLocalData() async {
+        let rig = Rig()
+        rig.sdk.holdReads()
+        let deleting = rig.model.delete()
+        await rig.sdk.waitUntilReadsHeld(1)
+
+        rig.activity.expire()
+        rig.sdk.releaseReads()
+        await deleting?.value
+
+        #expect(rig.localData.all.isEmpty, "the local copy is untouched when background time ran out during the probe")
+        #expect(rig.deletes.isEmpty && rig.puts.isEmpty)
+        #expect(rig.transport.listCalls.isEmpty)
+        #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
+        #expect(!rig.model.isDeleting && rig.model.progress == 0)
+        #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
+        #expect(rig.activity.ended.count == 1, "ended once, by the expiry")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func backgroundExpiryWhileWaitingForTheProfileLockStopsBeforeWipingLocalData() async {
+        let rig = Rig()
+        let gate = Gate()
+        let holding = Task {
+            await rig.localProfile.withWriteLock { await gate.wait() }
+        }
+        await gate.untilWaiting()
+
+        let deleting = rig.model.delete()
+        await settle()
+        #expect(rig.sdk.publicReadCalls == [SocialEpochProbe.profileURL(owner)], "the probe finished; deletion is waiting for the lock")
+        #expect(rig.localData.all.isEmpty && rig.transport.listCalls.isEmpty)
+
+        rig.activity.expire()
+        gate.open()
+        await holding.value
+        await deleting?.value
+
+        #expect(rig.localData.all.isEmpty, "the local copy is untouched when background time ran out waiting for the lock")
+        #expect(rig.deletes.isEmpty && rig.puts.isEmpty)
+        #expect(rig.transport.listCalls.isEmpty)
+        #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
+        #expect(!rig.model.isDeleting && rig.model.progress == 0)
+        #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
+        #expect(rig.activity.ended.count == 1, "ended once, by the expiry")
+    }
+
+    @Test func noAnswerFromTheProbeFailsWithNothingDeleted() async {
+        let rig = Rig()
+        rig.sdk.setReadFailure(.unreachable, forURLsContaining: "/pub/social/v1/")
+        await rig.model.delete()?.value
+
+        #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
+        #expect(!rig.model.isDeleting && rig.model.progress == 0)
+        #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
+        #expect(rig.localData.all.isEmpty && rig.deletes.isEmpty)
+        #expect(rig.activity.ended.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1))) func theButtonReadsTheWebsProgress() async {

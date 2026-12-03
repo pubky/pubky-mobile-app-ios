@@ -330,7 +330,8 @@ scopes that iOS has no use for. The app never creates or holds a secret key: Rin
 
 After a sign-in or a restore, `AppSessionModel` asks whether the pubky has a profile (web `userIsSignedUp`):
 `PubkyAuthService.profilePresence` reads `pubky://<pubky>/pub/pubky.app/profile.json`. A file is `exists`, a 404 is
-`missing`, and anything else is `unknown`.
+`missing` unless the account has a social v1 profile (then `exists`, and `MainView` signs it out: see "Social v1 data"),
+and anything else is `unknown`.
 
 - `exists` is remembered per account (`profile.exists.<pubky>`, `AccountDefaults`, as the web persists `hasProfile`), so
   it is not read again. The mark goes with the rest on sign-out and at a launch with no session.
@@ -439,7 +440,8 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
 - `NexusModels`: `Codable` mirrors of the web app's `nexus.types.ts` with explicit snake_case keys. `NexusFileDetails.urls`
   accepts both the JSON-string and object encodings Nexus has shipped.
 - `NexusEndpoints`: URL builders for streams (`v0/stream/posts` with `PostStreamQuery`), post view, user details,
-  `bootstrap`, the `by_ids` batch endpoints and the CDN (`avatar/{pubky}?v=`, `files/{owner}/{id}/{variant}`).
+  `bootstrap`, the `by_ids` batch endpoints and the CDN (`avatar/{pubky}?v=`, `files/{owner}/{id}/{variant}`, and
+  `v1/static/files/{owner}/{hash}.{ext}/{variant}` for v1 media: see "Social v1 data").
 - `NexusClient`: typed GET/POST over `HTTPClient` with `NexusError` (`network`, `notFound`, `badStatus`, `decoding`).
 - `NexusCache`: actor-backed TTL cache (memory + JSON files in Caches). `localFirst(key, ttl)` answers
   `fresh | stale | miss`; a fresh hit is never refreshed, a stale hit is shown while the refresh runs. TTLs mirror the
@@ -456,6 +458,65 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
 
 Models (`HomeTimelineModel`, `PostDetailModel`) own phase/refresh/paging state; views (`MainView` → `HomeTimelineView`,
 `PostDetailView`, `PostCardView`) render design tokens only.
+
+## Social v1 data
+
+Since 2026-12-01 the web (pubky.app 1.15.x) migrates every user to the "social v1" layout at sign-in
+(`pubky-social-migrator` 1.0.0-rc.2): the data is copied to `/pub/social/v1/` (and private parts to `/priv/social/v1/`,
+`/priv/app.pubky/v1/`), `/pub/social/v1/profile.json` is written last, and the 0.x copies stay. Nexus keeps an `epoch` per
+user and flips it to `v1` on that `profile.json` PUT; for a `v1` user it ignores every `pubky.app` event. Nexus `/v0`
+serves a migrated user's posts, attachments, reposts and reply parents with `/pub/social/v1/` URIs. This build reads that
+data and does not write it (Phase 1; writing v1 is Phase 2):
+
+- **URIs** (`SocialURI`, a port of the web's `parsePubkyUri`, `buildCompositeIdFromPubkyUri` and `isV1Address`). A post
+  reference of either layout, a v1 version `posts/{id}/{editId}.json` included, is `author:id`
+  (`NexusRepository.compositeIDs(fromPostURIs:)`), so repost originals, reply parents, tags, collections and
+  notifications find their post whichever spelling Nexus sends; Nexus links both spellings to one node. In-app links open
+  a v1 post or profile. An edit of a 0.x post rebuilds `parent` and `embed.uri` in the `pubky.app` spelling
+  (`PostWriteService.zeroXPostURI`): specs 0.8.1 checks those with `Url::parse` only and would write a v1 reference
+  unchecked. `FileDeletionService` stays on the crate's v0 `parse_uri`, so it never deletes a v1 file.
+- **Media.** A v1 file is `files/{hash}.{ext}` with no metadata node: `files/by_ids` answers nothing for it, so
+  `NexusRepository` asks it for 0.x URIs only (no request when none are left) and synthesises the row of a v1 URI from the
+  URI (`NexusFileDetails.v1Media`, web `toV1FileDetails`): `v1MediaFilename` (the crate, over `pubky-social-specs`'
+  parser) must accept it as public media, the type comes from its extension (`mediaTypeForFilename`, a first-wins reverse
+  of the specs' table, else `application/octet-stream`), the name is the filename, size and timestamps are 0, and the
+  variants are `main`, plus `feed` and `small` for images (v1 video and audio have no others). A v1 URI the crate refuses,
+  a private one included, is dropped like any URI without details. `NexusEndpoints.fileURL` serves a file id with a dot
+  from `{cdn without /static}/v1/static/files/…` (web `getFileUrl`; the bare hash, or the 0.x route, answers 400). A file
+  row with size 0 shows no size. `NexusCache.format` 3 drops the pages build 8 cached without that media, once.
+- **Collections.** Content written on the web 1.15+ for a migrated user is stored as written: `items` are `{uri, note}`
+  objects. Every reader goes through `CollectionContent.parse` (web `parseCollectionContent`: strings and the `uri` of
+  objects, notes dropped, anything else skipped) and compares members by composite id (`CollectionContent.memberIDs`).
+  `CollectionRules.parse`, read only by the membership write, stays strict: an envelope with a non-string item is
+  "Collection content is invalid" with no PUT, so a 0.x write never drops a note. Accepted deviation: the web's picker
+  reads a normalising parser, so an envelope that fails normalisation (only a non-web writer makes one) is a Save post
+  row here whose toggle fails with that message. A v1 public file cover goes through the v1 route.
+- **Tombstones.** Nexus now sends a deleted post as `deleted: true` with empty content. `NexusPostDetails.deleted` is
+  optional (cached rows decode), and `isTombstone` is the flag or the older `[DELETED]` (web `isPostDeleted`). A deleted
+  plain repost is its own action target: it shows the placeholder and opens itself (web `isContentlessRepost`).
+- **Articles** written on the web 1.15+ (`cover_image`, inline `attachment:n` slots shifted by one) are not read yet
+  (Phase 2); none exist live at the time of writing.
+- **A migrated account is signed out** (web precedent: ADR-0026, `SocialMigration.tsx`; read-only mode was rejected as
+  more code and a UI state the web does not have). `SocialEpochProbe.isMigrated` is one public read of
+  `pubky://{pubky}/pub/social/v1/profile.json`: 200 true, 404 false, anything else nil. That file is the flip itself, and
+  Nexus lags it, so Nexus details are not asked. Nothing is kept.
+  - `MainView` (mounted only while `.authenticated`, `.id(pubky)`, so restore, sign-in and the onboarding's Finish all
+    pass here, and the check dies with the screen) probes first in its mount task: migrated →
+    `AppSessionModel.signOutMigrated(pubky:)`; otherwise `preferences.syncFromHomeserver()` as before, so the launch's
+    settings PUT and mute replacement never run for a migrated account. A return to the foreground probes again.
+  - `signOutMigrated` acts only while that pubky is `.authenticated` (a late answer for another account does nothing),
+    then runs the normal sign-out with `SignInNotice.migratedOnWeb`: "Your account needs an update" and "Pubky.app moved
+    to a new data format that this app does not support yet, so you were signed out. Your account and posts are safe;
+    keep using them on pubky.app until the next app update."
+  - `profilePresence`: a 0.x `profile.json` is `.exists` after one read; on its 404 the probe decides (migrated `.exists`,
+    so `MainView` signs it out instead of the onboarding writing a second profile; unmigrated `.missing`; no answer
+    `.unknown`). A web account made since 2026-12-01 has only the v1 tree.
+  - Delete Account probes before anything else: migrated → signed out the same way and nothing deleted (deleting only the
+    0.x copy would leave the v1 account live while the user believes it gone); no answer → the usual failure.
+  - Accepted, as the window is one public read: a write started between launch (or a return) and the probe's answer can
+    still go to the 0.x tree and be ignored by Nexus.
+- **Live checks.** `NexusLiveContractTests.hydrationSynthesisesV1MediaThatNexusServes` needs `PUBKY_LIVE_ACCOUNT` to stay
+  unmigrated: never sign that account in on pubky.app until the app writes v1, or the web migrates it.
 
 ## Links in posts
 
@@ -508,7 +569,10 @@ what that version does.
 
 The framework's module is named after the framework (`ffi_module_name = "PubkyAppSpecs"`) so Clang's framework
 lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the published `pubky-app-specs` crate
-(no code is copied), so following a specs release is a version bump plus `bootstrap.sh`. The crate pins Rust 1.99.1
+(no code is copied), so following a specs release is a version bump plus `bootstrap.sh`. It also links
+`pubky-social-specs` (`=1.0.0-rc.2`, the web's exact pin, no features) for reading social v1 data only
+(`src/social_v1.rs`): `v1MediaFilename` and `mediaTypeForFilename` (see "Social v1 data"). That crate turns on serde_json's
+`float_roundtrip` for the whole graph; nothing the crate builds carries a float. The crate pins Rust 1.99.1
 (`rust-toolchain.toml`): Rust 1.91 builds a device dylib Xcode 27 will not link.
 
 ### Composing
@@ -588,8 +652,9 @@ count until Nexus catches up, where the web takes it off at once.
 ### Deleting
 
 `SocialWriteService.deletePost(id:)` is one `DELETE pubky://<viewer>/pub/pubky.app/posts/<id>`, sent whatever the post
-is linked to, like the web's `PostApplication.commitDelete`: Nexus decides whether the post is dropped or kept with the
-content `[DELETED]` because replies, reposts or tags point at it (`isPostLinked`). `DeletedPostsModel` (one per session,
+is linked to, like the web's `PostApplication.commitDelete`: Nexus decides whether the post is dropped or kept as a
+tombstone (`deleted: true` with empty content; `[DELETED]` in older data) because replies, reposts or tags point at it
+(`isPostLinked`). `DeletedPostsModel` (one per session,
 in the environment) is the optimistic layer over that, in the shape of `FollowModel` and `LocalPostsModel`:
 
 - **Prediction.** From the counts the viewer's cards show (the viewer's own replies, reposts and tags Nexus has not
@@ -854,6 +919,9 @@ confirm and Cancel. Behind `FeatureFlags.accountDeletion`; with it off the row s
 It deletes the app's data on the homeserver; like the web it deletes neither the homeserver account nor the key, and
 then signs out.
 
+- **A migrated account.** Before anything else the deletion asks `SocialEpochProbe` whether the account is on the
+  social v1 layout: if so nothing is deleted and the account is signed out with the `.migratedOnWeb` notice; with no
+  answer it fails with the usual message (see "Social v1 data").
 - **Lock and cache.** `DeleteAccountModel` runs the deletion in a task it keeps, inside a background activity, holding
   the session's profile lock from start to end: a status write or profile save already in flight finishes first, and one
   made during the deletion waits, then reads a 404 and is refused (nothing recreates `profile.json`). Inside the lock the

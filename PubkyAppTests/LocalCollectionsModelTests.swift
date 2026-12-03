@@ -39,6 +39,15 @@ private func storedJSON(_ content: String, lock: String? = nil) -> String {
     return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
 }
 
+/// A post's v1 URI (`/pub/social/v1/posts/{id}`), as a migrated user's envelope holds it.
+private func v1URI(_ id: String, by owner: String = author) -> String { "pubky://\(owner)/pub/social/v1/posts/\(id)" }
+
+/// A collection's `content` with items of any shape: v1 `{uri, note}` objects, strings, or junk.
+private func v1Content(name: String = "Reading list", items: [Any]) -> String {
+    let object: [String: Any] = ["name": name, "description": "", "items": items, "cover_image": NSNull(), "layout": "grid"]
+    return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+}
+
 private func decoded(_ json: String) throws -> [String: Any] {
     try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
 }
@@ -222,6 +231,49 @@ struct LocalCollectionsModelTests {
         rig.serve(#"{"items":[]}"#)
         #expect(await rig.model.toggle(post(itemA), in: collection()) == .failed("Collection content is invalid"), "no name")
         #expect(rig.sdk.writeCalls.isEmpty)
+    }
+
+    @Test func aV1EnvelopeWithAnObjectItemIsRefusedWithNoPUT() async {
+        let rig = Rig()
+        // What the web writes for a migrated account: v1 `{uri, note}` items. A 0.x write would drop the note.
+        rig.serve(v1Content(items: [["uri": v1URI(itemB), "note": "keep me"]]))
+        #expect(await rig.model.toggle(post(itemA), in: collection()) == .failed("Collection content is invalid"))
+        rig.serve(v1Content(items: [uri(itemB), ["uri": v1URI(itemC), "note": ""]]))
+        #expect(await rig.model.toggle(post(itemA), in: collection()) == .failed("Collection content is invalid"), "mixed")
+        #expect(rig.sdk.writeCalls.isEmpty)
+    }
+
+    // MARK: Reading v1 envelopes
+
+    @Test func membershipIsByCompositeIDInEitherSpellingAndShape() {
+        let rig = Rig()
+        let snapshot = collection(content: v1Content(items: [v1URI(itemA), ["uri": v1URI(itemB), "note": "a note"], 42, ["note": "no uri"]]))
+        #expect(rig.model.contains(post(itemA), in: snapshot), "a v1 string item")
+        #expect(rig.model.contains(post(itemB), in: snapshot), "a v1 object item")
+        #expect(!rig.model.contains(post(itemC), in: snapshot))
+        #expect(rig.model.items(of: snapshot, loaded: [post(itemB), post(itemA)]).map(\.details.id) == [itemA, itemB], "in envelope order")
+    }
+
+    @Test func removingDropsAV1StringOrNonCanonicalV0Member() async throws {
+        let rig = Rig()
+        let v1Envelope = content(items: [v1URI(itemA), uri(itemB)])
+        rig.serve(v1Envelope)
+        let v1Snapshot = collection(content: v1Envelope)
+
+        let v1Outcome = await rig.model.toggle(post(itemA), in: v1Snapshot)
+        #expect(v1Outcome == .removed("Post removed from collection."))
+        #expect(try written(rig.sdk.writeCalls.last).items == [uri(itemB)])
+        #expect(!rig.model.contains(post(itemA), in: v1Snapshot))
+
+        let nonCanonicalV0 = "PUBKY://\(author)/pub/pubky.app/posts/\(itemA)?ref=web"
+        let nonCanonicalEnvelope = content(items: [nonCanonicalV0, uri(itemB)])
+        rig.serve(nonCanonicalEnvelope, id: otherCollectionID)
+        let nonCanonicalSnapshot = collection(otherCollectionID, content: nonCanonicalEnvelope)
+
+        let nonCanonicalOutcome = await rig.model.toggle(post(itemA), in: nonCanonicalSnapshot)
+        #expect(nonCanonicalOutcome == .removed("Post removed from collection."))
+        #expect(try written(rig.sdk.writeCalls.last).items == [uri(itemB)])
+        #expect(!rig.model.contains(post(itemA), in: nonCanonicalSnapshot))
     }
 
     @Test func aRefusedPUTChangesNothing() async {

@@ -98,7 +98,19 @@ Follows, tags, mutes, settings and deletes are optimistic, rolled back with a no
 Posts and replies are shown once the homeserver accepted them. Either way the affected Nexus caches are invalidated
 because Nexus indexes the homeserver with a lag.
 
-Deleted posts that Nexus keeps show the placeholder on cards, in the detail and in repost previews. Post cards are
+**Accounts pubky.app moved to the social v1 data format** (pubky.app 1.15+ migrates every account at sign-in since
+2026-12-01)
+
+- Their posts read like everyone else's: pictures, videos and files under `/pub/social/v1/files/` (Nexus keeps no
+  metadata for them, so a file shows its name and no size), reposts and reply parents, links to their posts and
+  profiles, and collections written on the web with `{uri, note}` items and a v1 cover.
+- Signing in with such an account, or coming back to the app after it was migrated, signs it out with "Pubky.app moved
+  to a new data format that this app does not support yet…": this build writes only the 0.x format, which Nexus ignores
+  for a migrated account. Delete Account on one signs out the same way and deletes nothing. Writing the v1 format is
+  the next step.
+
+Deleted posts that Nexus keeps (flagged `deleted`, or the older `[DELETED]`) show the placeholder on cards, in the
+detail and in repost previews. Post cards are
 buttons for VoiceOver, Switch Control and Full Keyboard Access; links, hashtags, tag chips, action pills and the
 menu on them stay separate controls.
 
@@ -130,7 +142,8 @@ builds unless `Config/Local.xcconfig` sets `SENTRY_DSN`. Unit test runs and the 
 report. On the Mac that archives for TestFlight, set up the dSYM upload once so crash reports are readable:
 `brew install getsentry/tools/sentry-cli && sentry-cli login` (see `scripts/upload-dsyms-to-sentry.sh`).
 
-`PubkyAppSpecsKit` (write-object builders and URI helpers from the `pubky-app-specs` crate, and the grant sessions, owned
+`PubkyAppSpecsKit` (write-object builders and URI helpers from the `pubky-app-specs` crate, the v1 media helpers from
+`pubky-social-specs`, and the grant sessions, owned
 homeserver requests and public reads over the `pubky` SDK) is built by `bootstrap.sh` from `rust/pubky-app-specs-ffi/` and
 vendored into the ignored `Packages/PubkyAppSpecsKit/Vendor/`. Until it has run, the package cannot resolve and the project
 does not build. It needs Rust and takes a couple of minutes the first time. To add a builder, add a
@@ -192,15 +205,17 @@ scripts/bootstrap.sh        Builds PubkyAppSpecsKit (a cargo check, then rust/pu
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
 scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
 scripts/upload-dsyms-to-sentry.sh  Release build phase: uploads dSYMs to Sentry (skips with a warning without a token)
-rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs and pubky (grant sessions, public reads); build_ios.sh produces PubkyAppSpecsKit's framework
+rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs, pubky-social-specs (v1 reads) and pubky (grant sessions, public reads); build_ios.sh produces PubkyAppSpecsKit's framework
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)
   App/                      @main, AppDependencies (live wiring; fixtures in Debug)
   Configuration/            AppConfiguration (Nexus, CDN, web app and Homegate URLs, the sign-up homeserver), FeatureFlags
   SDK/                      PubkySDKClient (public reads) and GrantAuthClient, with their live clients over the crate
-  Auth/                     PubkyAuthService, AuthSigner, x-callback URL builder, callback validation, deadline clock, SignupInvite
+  Auth/                     PubkyAuthService, AuthSigner, x-callback URL builder, callback validation, deadline clock, SignupInvite,
+                            SocialEpochProbe (is the account on the social v1 layout?)
   Session/                  SessionStore, KeychainSessionStore, InMemorySessionStore, PendingFlowStore, SessionHolder
-  Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds
+  Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds,
+                            SocialURI (pubky:// URIs of both data layouts)
   Social/                   SocialWriteService: specs object -> PUT/DELETE through the held session
   Media/                    Binary uploads: homeserver resolution, URLSession transport for unauthenticated requests,
                             image preparation, the scratch directory, the attachment publish and its rollback

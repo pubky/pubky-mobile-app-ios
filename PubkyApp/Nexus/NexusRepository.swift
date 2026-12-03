@@ -22,9 +22,11 @@ struct TimelinePost: Identifiable, Equatable, Sendable, Codable {
     /// `viewer`'s own plain repost that is not a reply, which the web shows in the repost's place; else this post.
     /// Another user's plain repost keeps its own actions, as on the web. Nil, no actions at all, when that original is
     /// missing or `isDeleted`: the web shows only "deleted" or "not found" there. Nil too when it is a collection, shown
-    /// as its own card with its own tags (`RepostPreviewCard`): the web's collection share has no actions.
+    /// as its own card with its own tags (`RepostPreviewCard`): the web's collection share has no actions. A repost that
+    /// is itself deleted (Nexus's flag, `[DELETED]`, or a delete this session) is this post: it shows the placeholder and
+    /// opens itself (web `isContentlessRepost`'s `!isPostDeleted`).
     func actionTarget(viewer: String?, isDeleted: (TimelinePost) -> Bool = { $0.isTombstone }) -> TimelinePost? {
-        guard isPlainRepost, post.relationships.replied == nil, let viewer, details.author == viewer else { return self }
+        guard isPlainRepost, !isDeleted(self), post.relationships.replied == nil, let viewer, details.author == viewer else { return self }
         guard let original = original?.asTimelinePost, !isDeleted(original) else { return nil }
         guard original.details.kind != "collection" || PostRenderCache.shared.collection(original.details.content) == nil else { return nil }
         return original
@@ -396,15 +398,13 @@ struct NexusRepository: Sendable {
         return page
     }
 
-    /// `pubky://{author}/pub/pubky.app/posts/{id}` → `author:id`, dropping malformed URIs and
-    /// duplicates while keeping order (web `collectionItemsToPostIds`).
+    /// A post URI of either layout → `author:id`: `pubky://{author}/pub/pubky.app/posts/{id}`, the v1
+    /// `…/pub/social/v1/posts/{id}` and a v1 version `…/posts/{id}/{editId}.json` (`SocialURI.compositeID`), dropping
+    /// malformed URIs and duplicates while keeping order (web `collectionItemsToPostIds`).
     static func compositeIDs(fromPostURIs uris: [String]) -> [String] {
         var seen = Set<String>()
         return uris.compactMap { uri -> String? in
-            guard uri.hasPrefix("pubky://") else { return nil }
-            let parts = uri.dropFirst("pubky://".count).split(separator: "/").map(String.init)
-            guard parts.count == 5, parts[1] == "pub", parts[2] == "pubky.app", parts[3] == "posts", !parts[0].isEmpty, !parts[4].isEmpty else { return nil }
-            let id = "\(parts[0]):\(parts[4])"
+            guard let id = SocialURI.compositeID(uri, domain: .posts) else { return nil }
             return seen.insert(id).inserted ? id : nil
         }
     }
@@ -456,7 +456,9 @@ struct NexusRepository: Sendable {
             await remember(users)
         }
 
-        let uris = Array(Set(posts.flatMap { $0.details.attachments ?? [] })).sorted()
+        // v1 media has no metadata node in Nexus (`files/by_ids` answers nothing for it): `attachments(of:in:)` builds
+        // its row from the URI, so only the 0.x URIs are asked for.
+        let uris = Array(Set(posts.flatMap { $0.details.attachments ?? [] })).filter { !SocialURI.isV1Address($0) }.sorted()
         var files: [String: NexusFileDetails] = [:]
         if !uris.isEmpty {
             let fetched = try await client.postLossy(NexusFileDetails.self, to: endpoints.filesByIDs, body: NexusFilesByIDsBody(uris: uris))
@@ -495,8 +497,12 @@ struct NexusRepository: Sendable {
         await moderatedUsers.record(flags)
     }
 
-    /// The post's files in order, one per URI (an author can list the same file twice; the cards key rows by URI).
+    /// The post's files in order, one per URI (an author can list the same file twice; the cards key rows by URI). A v1
+    /// URI Nexus gave no details for is synthesised from the URI (`NexusFileDetails.v1Media`, web `toV1FileDetails`);
+    /// one the data model refuses is dropped, like any URI without details.
     private static func attachments(of post: NexusPost, in files: [String: NexusFileDetails]) -> [NexusFileDetails] {
-        (post.details.attachments ?? []).uniqued(by: \.self).compactMap { files[$0] }
+        (post.details.attachments ?? []).uniqued(by: \.self).compactMap { uri in
+            files[uri] ?? (SocialURI.isV1Address(uri) ? NexusFileDetails.v1Media(uri: uri) : nil)
+        }
     }
 }

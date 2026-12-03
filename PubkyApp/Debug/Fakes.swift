@@ -908,13 +908,18 @@ enum NexusFixtures {
         tags: [(String, Int)] = [],
         replied: String? = nil,
         reposted: String? = nil,
-        bookmarked: Bool = false
+        bookmarked: Bool = false,
+        deleted: Bool = false,
+        uri: String? = nil
     ) -> [String: Any] {
-        [
-            "details": [
-                "id": id, "content": content, "indexed_at": indexedAt, "author": author, "kind": kind,
-                "uri": "pubky://\(author)/pub/pubky.app/posts/\(id)", "attachments": attachments,
-            ],
+        var details: [String: Any] = [
+            "id": id, "content": content, "indexed_at": indexedAt, "author": author, "kind": kind,
+            "uri": uri ?? "pubky://\(author)/pub/pubky.app/posts/\(id)", "attachments": attachments,
+        ]
+        // Nexus's tombstone flag, sent only on a deleted post, as Nexus does.
+        if deleted { details["deleted"] = true }
+        return [
+            "details": details,
             "counts": ["tags": tags.reduce(0) { $0 + $1.1 }, "unique_tags": tags.count, "replies": replies, "reposts": 0],
             "tags": tags.map { ["label": $0.0, "taggers": [SDKFixtures.pubky], "taggers_count": $0.1, "relationship": false] },
             "relationships": ["replied": (replied as Any?) ?? NSNull(), "reposted": (reposted as Any?) ?? NSNull(), "mentioned": []],
@@ -1041,13 +1046,53 @@ enum NexusFixtures {
         [
             postJSON(id: deletablePostID, author: SDKFixtures.pubky, content: "A post I will delete", indexedAt: 1_789_600_000_000),
             postJSON(id: taggedOwnPostID, author: SDKFixtures.pubky, content: "A tagged post of mine", indexedAt: 1_789_599_000_000, tags: [("keeper", 1)]),
-            postJSON(id: tombstonePostID, content: PostTombstone.content, indexedAt: 1_789_598_000_000, replies: 1),
+            // How Nexus sends a tombstone since 2026-12: the flag and empty content (`[DELETED]` is the older form).
+            postJSON(id: tombstonePostID, content: "", indexedAt: 1_789_598_000_000, replies: 1, deleted: true),
             postJSON(id: repostOfTombstoneID, content: "", indexedAt: 1_789_597_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)"),
         ]
     }
 
     static var deletionReplies: [[String: Any]] {
         [postJSON(id: "0035QDEL00004", content: "A reply under the deleted post", indexedAt: 1_789_598_500_000, replied: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)")]
+    }
+
+    // MARK: Social v1 (`-uiV1Fixtures`)
+
+    /// The picture and the video of the v1 posts: `files/{hash}.{ext}` under the author's v1 tree, which Nexus serves with
+    /// no metadata (the app synthesises the rows) from its v1 static route.
+    static let v1ImageFilename = "AKSZ57W2RFKHV1EHK007FQQ8TW.png"
+    static let v1VideoFilename = "7BKXG1FPF2D680NCPW5D82BAGM.mp4"
+    static var v1ImageURI: String { "pubky://\(author)/pub/social/v1/files/\(v1ImageFilename)" }
+    static var v1VideoURI: String { "pubky://\(author)/pub/social/v1/files/\(v1VideoFilename)" }
+    static let v1ImagePostID = "0035QV1A00001"
+    static let v1VideoPostID = "0035QV1A00002"
+    static let v1RepostID = "0035QV1A00003"
+    static let v1ReplyID = "0035QV1A00004"
+    static let v1CollectionID = "0035QV1A00005"
+    static let v1DeletedPostID = "0035QV1A00006"
+
+    /// `pubky://{author}/pub/social/v1/posts/{id}`, how Nexus spells a migrated user's post.
+    static func v1PostURI(_ id: String, author: String = author) -> String { "pubky://\(author)/pub/social/v1/posts/\(id)" }
+
+    /// A migrated user's posts as Nexus serves them since 2026-12-01, on top of the feed: a picture, a video, a repost of
+    /// the picture post, a reply to it (by a v1 version URI), a collection with a v1 envelope (`{uri, note}` items and a v1
+    /// cover) and a deleted post (`deleted: true`, empty content). Every reference uses the v1 spelling.
+    static var v1Posts: [[String: Any]] {
+        let collection = String(decoding: try! JSONSerialization.data(withJSONObject: [
+            "name": "Migrated picks",
+            "description": "A collection written on pubky.app 1.15",
+            "items": [["uri": v1PostURI(v1ImagePostID), "note": "the picture"], ["uri": v1PostURI(v1VideoPostID), "note": ""]],
+            "cover_image": v1ImageURI,
+            "layout": "grid",
+        ] as [String: Any], options: [.sortedKeys]), as: UTF8.self)
+        return [
+            postJSON(id: v1ImagePostID, content: "A picture from the v1 tree", indexedAt: 1_789_700_006_000, kind: "image", attachments: [v1ImageURI], uri: v1PostURI(v1ImagePostID)),
+            postJSON(id: v1VideoPostID, content: "A video from the v1 tree", indexedAt: 1_789_700_005_000, kind: "video", attachments: [v1VideoURI], uri: v1PostURI(v1VideoPostID)),
+            postJSON(id: v1RepostID, author: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", content: "", indexedAt: 1_789_700_004_000, reposted: v1PostURI(v1ImagePostID), uri: v1PostURI(v1RepostID, author: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy")),
+            postJSON(id: v1ReplyID, content: "A reply to the v1 picture", indexedAt: 1_789_700_003_000, replied: "\(v1PostURI(v1ImagePostID))/0035QV1A00009.json", uri: v1PostURI(v1ReplyID)),
+            postJSON(id: v1CollectionID, content: collection, indexedAt: 1_789_700_002_000, kind: "collection", uri: v1PostURI(v1CollectionID)),
+            postJSON(id: v1DeletedPostID, content: "", indexedAt: 1_789_700_001_000, replies: 1, deleted: true, uri: v1PostURI(v1DeletedPostID)),
+        ]
     }
 
     /// Posts for the editing journeys (`-uiEditFixtures`), the viewer's own and newest in the feed: a short post and an
@@ -1089,8 +1134,9 @@ enum NexusFixtures {
     /// deleting journeys' posts (`deletionPosts`, `deletionReplies`); `editFixtures` the editing journeys' (`editPosts`);
     /// `collectionFixtures` adds the viewer's own collection at the end of it (`collectionPosts`). `newAccount` is a
     /// viewer Nexus does not know yet (`-uiNewAccount`): no profile details and no user view for them, nobody followed,
-    /// and the two people the onboarding suggests, each with a `bitcoin` tag.
-    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil, deletionFixtures: Bool = false, editFixtures: Bool = false, collectionFixtures: Bool = false, newAccount: Bool = false) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
+    /// and the two people the onboarding suggests, each with a `bitcoin` tag. `v1Fixtures` puts a migrated user's posts
+    /// on top of the feed (`v1Posts`, `-uiV1Fixtures`).
+    static func responder(profileDetails: Data = FakeHTTPClient.userDetailsJSON(), replyParent: String? = nil, deletionFixtures: Bool = false, editFixtures: Bool = false, collectionFixtures: Bool = false, newAccount: Bool = false, v1Fixtures: Bool = false) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
         { request in
             guard let url = request.url else { return .http(status: 404, body: Data()) }
             // Nexus users as the viewer sees them: a new account follows nobody.
@@ -1109,7 +1155,8 @@ enum NexusFixtures {
             let edits: [[String: Any]] = editFixtures ? editPosts : []
             let feed: [[String: Any]] = deletionFixtures ? deletionPosts + Self.timelinePosts : Self.timelinePosts
             let collections: [[String: Any]] = collectionFixtures ? collectionPosts : []
-            let timelinePosts = parent + edits + feed + collections
+            let v1: [[String: Any]] = v1Fixtures ? v1Posts : []
+            let timelinePosts = v1 + parent + edits + feed + collections
             let replyPosts = deletionFixtures ? Self.replyPosts + deletionReplies : Self.replyPosts
             let path = url.path
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []

@@ -72,8 +72,8 @@ struct PostMenuActionsTests {
 struct PostActionTargetTests {
     private let original = fixturePost("0035Q2WK2N3QG", content: "The original", replies: 2, reposts: 3, tags: [("pubky", 4)])
 
-    private func repost(by author: String, content: String = "", replied: String? = nil, original: TimelinePost?) -> TimelinePost {
-        var post = fixturePost("0035QREP0ST00", author: author, content: content, replied: replied, reposted: postURI("0035Q2WK2N3QG"))
+    private func repost(by author: String, content: String = "", replied: String? = nil, original: TimelinePost?, deleted: Bool = false) -> TimelinePost {
+        var post = fixturePost("0035QREP0ST00", author: author, content: content, replied: replied, reposted: postURI("0035Q2WK2N3QG"), deleted: deleted)
         post.original = original.map { EmbeddedPost($0) }
         return post
     }
@@ -99,11 +99,21 @@ struct PostActionTargetTests {
     @Test func theViewersOwnRepostOfATombstonedOrMissingOriginalHasNoActions() {
         let tombstone = fixturePost("0035Q2WK2N3QG", content: PostTombstone.content)
         #expect(repost(by: viewer, original: tombstone).actionTarget(viewer: viewer) == nil, "the web shows only \"deleted\" there")
-        #expect(repost(by: viewer, original: original).actionTarget(viewer: viewer) { _ in true } == nil, "deleted by the viewer this session")
+        #expect(repost(by: viewer, original: original).actionTarget(viewer: viewer) { $0.id == original.id } == nil, "deleted by the viewer this session")
         #expect(repost(by: viewer, original: nil).actionTarget(viewer: viewer) == nil, "the web shows only \"not found\"")
 
         let theirs = repost(by: other, original: tombstone)
         #expect(theirs.actionTarget(viewer: viewer)?.id == theirs.id, "another user's repost of it keeps its own actions, as on the web")
+    }
+
+    @Test func theViewersOwnDeletedPlainRepostOpensItself() {
+        let flagged = repost(by: viewer, original: original, deleted: true)
+        #expect(flagged.actionTarget(viewer: viewer)?.id == flagged.id, "Nexus's flag: the placeholder, opening the repost itself")
+        let marked = repost(by: viewer, content: PostTombstone.content, original: original)
+        #expect(marked.actionTarget(viewer: viewer)?.id == marked.id, "the old [DELETED] marker")
+        let mine = repost(by: viewer, original: original)
+        #expect(mine.actionTarget(viewer: viewer) { $0.id == mine.id }?.id == mine.id, "deleted this session")
+        #expect(PostCardView.link(opening: flagged, actionTarget: flagged.actionTarget(viewer: viewer)) == .post(author: viewer, id: flagged.details.id))
     }
 
     @Test func theViewersOwnRepostOfACollectionHasNoActions() {

@@ -61,10 +61,12 @@ struct ComposerParentFileChip: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: Spacing.s2)
-            Text(ByteCountFormatter.string(fromByteCount: file.size, countStyle: .file))
-                .font(PubkyFont.label)
-                .foregroundStyle(Color.baseMutedForeground)
-                .lineLimit(1)
+            if let sizeLabel = file.sizeLabel {
+                Text(sizeLabel)
+                    .font(PubkyFont.label)
+                    .foregroundStyle(Color.baseMutedForeground)
+                    .lineLimit(1)
+            }
         }
         .padding(.horizontal, Spacing.s3)
         .padding(.vertical, Spacing.s2)

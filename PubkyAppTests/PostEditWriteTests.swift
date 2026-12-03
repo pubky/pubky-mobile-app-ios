@@ -130,6 +130,36 @@ struct PostEditPreparationTests {
         #expect(edit.attachments == [file])
     }
 
+    @Test func anEditOfARelationshipServedInItsV1SpellingWritesTheZeroXSpelling() throws {
+        let v1Parent = "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q2WK2N3QG/0035Q2WK2N3QH.json"
+        let v1Reposted = "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q2WK2N3QG"
+        let zeroX = "pubky://\(NexusFixtures.author)/pub/pubky.app/posts/0035Q2WK2N3QG"
+        let embedded = EmbeddedPost(try timelinePost(id: "0035Q2WK2N3QG", author: NexusFixtures.author, content: "Original"))
+        let service = makeService()
+
+        let reply = try service.prepareEdit(of: try timelinePost(id: postID, content: "A reply", replied: v1Parent), content: "Edited reply")
+        let zeroXReply = try service.prepareEdit(of: try timelinePost(id: postID, content: "A reply", replied: zeroX), content: "Edited reply")
+        #expect(try fields(reply.json)["parent"] as? String == zeroX)
+        #expect(reply.parentURI == zeroX)
+        #expect(reply.parentCompositeID == "\(NexusFixtures.author):0035Q2WK2N3QG")
+        #expect(try fields(reply.json) as NSDictionary == (try fields(zeroXReply.json)) as NSDictionary, "the same JSON as with the pubky.app spelling")
+
+        let quote = try service.prepareEdit(of: try timelinePost(id: postID, content: "A quote", reposted: v1Reposted, original: embedded), content: "Edited quote")
+        let zeroXQuote = try service.prepareEdit(of: try timelinePost(id: postID, content: "A quote", reposted: zeroX, original: embedded), content: "Edited quote")
+        #expect((try fields(quote.json)["embed"] as? [String: Any])?["uri"] as? String == zeroX)
+        #expect(quote.repostedURI == zeroX)
+        #expect(try fields(quote.json) as NSDictionary == (try fields(zeroXQuote.json)) as NSDictionary)
+    }
+
+    @Test func zeroXPostURILeavesForeignNamespacesUnchanged() {
+        let foreign = "pubky://\(NexusFixtures.author)/pub/eventky.app/posts/X"
+        #expect(PostWriteService.zeroXPostURI(foreign) == foreign)
+        let priv = "pubky://\(NexusFixtures.author)/priv/social/v1/posts/0035Q2WK2N3QG"
+        #expect(PostWriteService.zeroXPostURI(priv) == priv)
+        let web = "https://example.com/pub/social/v1/posts/0035Q2WK2N3QG"
+        #expect(PostWriteService.zeroXPostURI(web) == web)
+    }
+
     @Test func aLinkInTheNewTextKeepsTheKind() throws {
         let edit = try makeService().prepareEdit(of: try timelinePost(id: postID), content: "now with https://example.com/a link")
         #expect(edit.kind == .short, "the web's content-only edit passes no kind: the stored one stays")

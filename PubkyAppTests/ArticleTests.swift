@@ -125,6 +125,27 @@ struct CollectionContentTests {
         #expect(CollectionContent.parse("not json") == nil)
     }
 
+    @Test func parsesV1ObjectItemsAndMixedItems() throws {
+        let a = NexusFixtures.author
+        let raw = #"{"name":"Mixed","items":[{"uri":"pubky://\#(a)/pub/social/v1/posts/0035A","note":"n"},"pubky://\#(a)/pub/pubky.app/posts/0035B",{"note":"no uri"},7,{"uri":3}],"cover_image":null}"#
+        let collection = try #require(CollectionContent.parse(raw))
+        #expect(collection.items == ["pubky://\(a)/pub/social/v1/posts/0035A", "pubky://\(a)/pub/pubky.app/posts/0035B"], "notes dropped, anything else skipped")
+        #expect(collection.memberIDs == ["\(a):0035A", "\(a):0035B"])
+        #expect(collection.coverImage == nil)
+    }
+
+    @Test func aV1CoverResolvesThroughTheV1Route() {
+        let endpoints = NexusEndpoints(configuration: .production)
+        let owner = NexusFixtures.author
+        let hash = "AKSZ57W2RFKHV1EHK007FQQ8TW"
+        let v1 = CollectionContent(name: "c", description: nil, items: [], coverImage: "pubky://\(owner)/pub/social/v1/files/\(hash).png")
+        #expect(v1.coverURL(endpoints: endpoints)?.absoluteString == "https://nexus.pubky.app/v1/static/files/\(owner)/\(hash).png/feed")
+        let privateCover = CollectionContent(name: "c", description: nil, items: [], coverImage: "pubky://\(owner)/priv/social/v1/files/\(hash).png")
+        #expect(privateCover.coverURL(endpoints: endpoints) == nil)
+        let refused = CollectionContent(name: "c", description: nil, items: [], coverImage: "pubky://\(owner)/pub/social/v1/files/\(hash)")
+        #expect(refused.coverURL(endpoints: endpoints) == nil)
+    }
+
     @Test func coverImageResolvesHomeserverFileURIsThroughTheCDN() {
         let endpoints = NexusEndpoints(configuration: .production)
         let owner = NexusFixtures.author

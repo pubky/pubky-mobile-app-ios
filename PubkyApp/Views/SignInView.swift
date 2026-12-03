@@ -165,10 +165,12 @@ struct SignInView: View {
                 Text(title)
                     .font(PubkyFont.caption)
                     .foregroundStyle(Color.baseForeground)
+                    .accessibilityIdentifier(AccessibilityID.signInNoticeTitle)
                 Text(detail)
                     .font(PubkyFont.caption)
                     .foregroundStyle(Color.baseMutedForeground)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(AccessibilityID.signInNoticeDetail)
                 if case .ringUnavailable = notice {
                     Link("Get Pubky Ring", destination: SignInView.ringStoreURL)
                         .font(PubkyFont.caption)
@@ -193,6 +195,7 @@ struct SignInView: View {
             case .bitkitUnavailable: return "Bitkit isn't available"
             case .sdkFailed: return "Sign-in failed"
             case .persistenceFailed: return "Couldn't save your session"
+            case .migratedOnWeb: return "Your account needs an update"
             }
         }
 
@@ -214,6 +217,8 @@ struct SignInView: View {
                 return "The sign-in couldn't be completed. Check your connection and try again."
             case .persistenceFailed:
                 return "Your approval was received but the session couldn't be stored securely, so it was revoked. Try again."
+            case .migratedOnWeb:
+                return SignInNotice.migratedOnWebMessage
             }
         }
     }

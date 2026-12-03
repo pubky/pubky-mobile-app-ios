@@ -156,15 +156,25 @@ struct MainView: View {
             BottomBarHost(profile: profile, endpoints: nexus.endpoints, router: router, notifications: notifications, keyboard: keyboard, drawers: drawers)
         }
         .task { await notifications.onAppear() }
-        // Notifications read on the web or another device stop counting as new when the app comes back.
+        // Notifications read on the web or another device stop counting as new when the app comes back. An account that
+        // moved to the social v1 layout on pubky.app while the app was away is signed out (`signOutIfMigrated`).
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else { return }
             Task { await notifications.syncLastRead() }
+            Task { [session, pubky] in
+                await session.signOutIfMigrated(pubky: pubky)
+            }
         }
         // The viewer's collections load now, not when Save post or Collections opens: a card of a post that is already
         // in one of them shows the pill as saved at once (web `usePostSaveTargets` loads them with the picker closed).
         .task { if FeatureFlags.collectionWrites { await localCollections.ownList.onAppear() } }
-        .task { await preferences.syncFromHomeserver() }
+        // Every way in (restore, sign-in, the onboarding's Finish) passes here, and the check dies with the screen. A
+        // migrated account is signed out before the launch's settings PUT and mute replacement can run for it.
+        .task {
+            if await session.signOutIfMigrated(pubky: pubky) { return }
+            guard !Task.isCancelled else { return }
+            await preferences.syncFromHomeserver()
+        }
         .modifier(ComposerPresentation(composer: composer, nexus: nexus, writes: postWrites, mediaWrites: mediaWrites, backgroundActivity: backgroundActivity, localPosts: localPosts, localProfile: localProfile, tagWrites: tagWrites, editedPosts: editedPosts, drafts: drafts, viewer: pubky, profile: profile, router: router, notices: notices))
         .modifier(SupportPresentation(presenter: support, viewer: pubky, profile: profile, localProfile: localProfile, nexus: nexus))
         .environment(preferences)
@@ -251,7 +261,8 @@ struct MainView: View {
             localProfile: localProfile,
             localData: nexus.cache,
             backgroundActivity: backgroundActivity,
-            onDeleted: { [session] in await session.signOut() }
+            onDeleted: { [session] in await session.signOut() },
+            onMigrated: { [session, pubky] in await session.signOutMigrated(pubky: pubky) }
         )
     }
 }

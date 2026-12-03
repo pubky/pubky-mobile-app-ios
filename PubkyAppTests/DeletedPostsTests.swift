@@ -388,6 +388,17 @@ struct DeletedPostsModelTests {
         #expect(rig.model.isDeleted(own("0035Q4D3H1SF1", content: PostTombstone.content)), "and its own tombstone is shown")
     }
 
+    @Test func nexusTombstoneFlagEndsTheEntry() async {
+        let rig = Rig()
+        await rig.model.delete(own("0035Q4D3H1SF1", replies: 1))
+        #expect(rig.model.entries.count == 1)
+
+        let flagged = fixturePost("0035Q4D3H1SF1", author: viewer, content: "", replies: 1, deleted: true)
+        rig.model.reconcile(with: [flagged])
+        #expect(rig.model.entries.isEmpty, "Nexus caught up, with the flag instead of [DELETED]")
+        #expect(rig.model.isDeleted(flagged))
+    }
+
     @Test func aWrongPredictionIsCorrectedWhenNexusReturnsATombstone() async {
         let rig = Rig()
         let post = own("0035Q4D3H1SF1")

@@ -19,8 +19,6 @@ struct ComposerParentContent: Equatable {
         case empty
     }
 
-    /// What Nexus keeps as the content of a deleted post.
-    static let deletedMarker = "[DELETED]"
     /// Web `PostUnavailable` copy for a deleted post.
     static let deletedMessage = "This post has been deleted by its author."
     /// Thumbnails in the strip; more become a "+N" on the last one.
@@ -40,7 +38,7 @@ struct ComposerParentContent: Equatable {
 
     init(_ post: TimelinePost) {
         let content = post.details.content
-        if content == Self.deletedMarker {
+        if post.isTombstone {
             body = .deleted
             (visuals, files, unresolvedAttachmentCount, link) = ([], [], 0, nil)
             return

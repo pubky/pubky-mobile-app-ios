@@ -51,7 +51,9 @@ struct NexusLiveContractTests {
     }
 
     @Test func hydrationResolvesAuthorsAndAttachments() async throws {
-        let page = try await repository.fetchTimeline(FeedFilter(reach: .all), viewer: Self.account, useBootstrap: false)
+        // Image posts, as many as Nexus gives in one page: migrated users' v1 media is among them (its rows are synthesised).
+        let query = PostStreamQuery(source: .all, viewerID: Self.account, kind: FeedKind.images.kind, limit: NexusPolicy.streamMaxLimit)
+        let page = TimelinePage(posts: try await repository.hydrate(try await client.getLossy(NexusPost.self, from: endpoints.postStream(query)), viewer: Self.account))
         #expect(page.posts.allSatisfy { $0.author != nil }, "every author should be indexed")
         for post in page.posts where !(post.details.attachments ?? []).isEmpty {
             #expect(!post.attachments.isEmpty, "attachments listed on \(post.id) but files/by_ids returned none")
@@ -59,6 +61,34 @@ struct NexusLiveContractTests {
         for post in page.posts where post.post.relationships.reposted != nil {
             #expect(post.original != nil, "repost \(post.id) has no hydrated original")
         }
+    }
+
+    /// Migrated users' media (`/pub/social/v1/files/{hash}.{ext}`), which Nexus keeps no metadata for: the rows are
+    /// synthesised from the URI and every variant they name answers 200 on the v1 static route. The author of such a post
+    /// is migrated, and `PUBKY_LIVE_ACCOUNT` is not (it must stay off pubky.app until the app writes v1: a web sign-in
+    /// would migrate it). Nothing is hard-coded: the post is found in the latest image posts.
+    @Test func hydrationSynthesisesV1MediaThatNexusServes() async throws {
+        let query = PostStreamQuery(source: .all, viewerID: Self.account, kind: FeedKind.images.kind, limit: NexusPolicy.streamMaxLimit)
+        let posts = try await client.getLossy(NexusPost.self, from: endpoints.postStream(query))
+        let v1Post = try #require(
+            posts.first { ($0.details.attachments ?? []).contains { $0.contains("/pub/social/v1/files/") } },
+            "no v1 image post in the latest \(NexusPolicy.streamMaxLimit) image posts"
+        )
+        let hydrated = try #require(try await repository.hydrate([v1Post], viewer: Self.account).first)
+        let v1Files = hydrated.attachments.filter { SocialURI.isV1Address($0.uri) }
+        #expect(!v1Files.isEmpty, "the v1 attachments of \(v1Post.details.compositeID) were dropped")
+        for file in v1Files {
+            #expect(file.size == 0 && file.name.contains("."), "a synthesised row: \(file.uri)")
+            for variant in [file.urls.main, file.urls.feed, file.urls.small].compactMap({ $0 }) {
+                let url = endpoints.fileURL(relativePath: variant)
+                let (_, response) = try await URLSession.shared.data(from: url)
+                #expect((response as? HTTPURLResponse)?.statusCode == 200, "\(url)")
+            }
+        }
+
+        let probe = SocialEpochProbe(sdk: LivePubkySDKClient())
+        #expect(await probe.isMigrated(pubky: Self.account) == false, "the live account must stay unmigrated (keep it off pubky.app)")
+        #expect(await probe.isMigrated(pubky: v1Post.details.author) == true, "the author of v1 media has a v1 profile")
     }
 
     @Test func byIDsAcceptsOurBatchSizes() async throws {

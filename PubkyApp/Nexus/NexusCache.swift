@@ -26,9 +26,11 @@ actor NexusCache {
     /// What the in-memory layer may hold, in bytes of encoded JSON.
     static let defaultMemoryLimit = 16 * 1024 * 1024
 
-    /// The layout of what the files hold. 2: post details carry `lock`. Bump it when a cached type gains a field that
-    /// an edit writes back: `activate(pubky:)` then wipes the files an older build wrote, once.
-    static let format = 2
+    /// The layout of what the files hold. 2: post details carry `lock`. 3: v1 attachments are synthesised (build 8
+    /// cached pages of migrated users' posts without their media). Bump it when a cached type gains a field that an
+    /// edit writes back, or cached pages lack what a fix now reads: `activate(pubky:)` then wipes the files an older
+    /// build wrote, once.
+    static let format = 3
 
     private struct MemoryEntry {
         let data: Data

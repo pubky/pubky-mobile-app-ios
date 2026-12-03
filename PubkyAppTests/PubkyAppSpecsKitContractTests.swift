@@ -192,4 +192,38 @@ struct PubkyAppSpecsKitContractTests {
         #expect(articleContent(title: "t", body: "a\u{1}b") == #"{"title":"t","body":"a\u0001b"}"#)
         #expect(articleContent(title: "\u{FEFF}T\u{3000}", body: "\u{85}b") == "{\"title\":\"T\",\"body\":\"\u{85}b\"}", "U+FEFF is trimmed, U+0085 is kept")
     }
+
+    // MARK: Social v1 reads (pubky-social-specs 1.0.0-rc.2), the CI-run copy of src/social_v1.rs's vectors
+
+    @Test func v1MediaFilenameIsTheRawFilenameOfV1PublicMediaOnly() {
+        let hash = "AKSZ57W2RFKHV1EHK007FQQ8TW"
+        for ext in ["jpg", "png", "mp4"] {
+            #expect(v1MediaFilename(uri: "pubky://\(author)/pub/social/v1/files/\(hash).\(ext)") == "\(hash).\(ext)")
+        }
+        let refused = [
+            "pubky://\(author)/pub/pubky.app/files/0034A0X7NJ52G",
+            "pubky://\(author)/priv/social/v1/files/\(hash).png",
+            hash,
+            "pubky://\(author)",
+            "pubky://\(author)/pub/pubky.app/posts/0034A0X7NJ52G",
+            "pubky://\(author)/pub/social/v1/files/\(hash)",
+        ]
+        for uri in refused {
+            #expect(v1MediaFilename(uri: uri) == nil, "\(uri)")
+        }
+    }
+
+    @Test func mediaTypeForFilenameReversesTheSpecsTableFirstWins() {
+        let expected: [(String, String)] = [
+            ("bin", "application/octet-stream"), ("css", "text/css"), ("csv", "text/csv"), ("gif", "image/gif"),
+            ("html", "text/html"), ("jpg", "image/jpeg"), ("js", "application/javascript"), ("json", "application/json"),
+            ("mp3", "audio/mpeg"), ("mp4", "video/mp4"), ("mpeg", "video/mpeg"), ("pdf", "application/pdf"),
+            ("png", "image/png"), ("svg", "image/svg+xml"), ("txt", "text/plain"), ("wav", "audio/wav"),
+            ("webp", "image/webp"), ("xml", "application/xml"), ("zip", "application/zip"),
+        ]
+        for (ext, type) in expected {
+            #expect(mediaTypeForFilename(filename: "AKSZ57W2RFKHV1EHK007FQQ8TW.\(ext)") == type, "\(ext)")
+        }
+        #expect(mediaTypeForFilename(filename: "AKSZ57W2RFKHV1EHK007FQQ8TW.heic") == "application/octet-stream")
+    }
 }

@@ -458,7 +458,7 @@ struct AppSessionModelTests {
         await h.approve(attempt)
 
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
-        #expect(h.sdk.publicReadCalls == [Self.profileURI], "one public read of profile.json")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI], "one public read of profile.json, and on its 404 one of the v1 profile")
         #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret), "the session is kept")
     }
 
@@ -649,6 +649,7 @@ struct AppSessionModelTests {
 
     private static let profileURI = SocialWriteService.profileURI(SDKFixtures.pubky)
     private static let markKey = AccountDefaults.profileExistsKey(SDKFixtures.pubky)
+    private static let v1ProfileURI = SocialEpochProbe.profileURL(SDKFixtures.pubky)
 
     private func storedSession() -> InMemorySessionStore {
         InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret))
@@ -672,7 +673,7 @@ struct AppSessionModelTests {
         await h.approve(attempt)
 
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
-        #expect(h.sdk.publicReadCalls == [Self.profileURI], "one public read of profile.json")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI], "one public read of profile.json, and on its 404 one of the v1 profile")
         #expect(h.store.storedSession == StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret), "the session is kept")
         #expect(defaults.object(forKey: Self.markKey) == nil, "no profile, no mark")
     }
@@ -785,6 +786,107 @@ struct AppSessionModelTests {
         #expect(!h.http.requests.contains { $0.httpMethod == "PUT" }, "and no ingest")
     }
 
+    // MARK: Accounts migrated to social v1 on pubky.app
+
+    @Test func aSignInOfAMigratedAccountWithoutAZeroXProfileIsNotOnboarded() async throws {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(accountDefaults: defaults, checksProfile: true, profileJSON: nil)
+        h.sdk.setPublicFile("{}", at: Self.v1ProfileURI)
+        await h.launchSignedOut()
+        await h.model.signIn()
+        let attempt = try #require(h.liveAttempt)
+        await h.approve(attempt)
+
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated (MainView then signs it out), got \(h.model.state)") }
+    }
+
+    @Test func signOutMigratedSignsTheCurrentAccountOutWithTheNotice() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = Harness(store: storedSession(), accountDefaults: defaults, checksProfile: true)
+        await h.model.start()
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+
+        await h.model.signOutMigrated(pubky: SDKFixtures.pubky)
+        #expect(h.model.state == .signedOut(notice: .migratedOnWeb))
+        #expect(!h.store.hasRecord, "the normal sign-out")
+        #expect(defaults.object(forKey: Self.markKey) == nil)
+    }
+
+    @Test func signOutMigratedDoesNothingForAnotherAccountOrState() async {
+        let h = Harness(store: storedSession())
+        await h.model.start()
+        await h.model.signOutMigrated(pubky: NexusFixtures.author)
+        if case .authenticated = h.model.state {} else { Issue.record("a late answer for another account changes nothing, got \(h.model.state)") }
+        #expect(h.store.hasRecord)
+
+        let signedOut = Harness()
+        await signedOut.launchSignedOut()
+        await signedOut.model.signOutMigrated(pubky: SDKFixtures.pubky)
+        #expect(signedOut.model.state == .signedOut(notice: nil), "not authenticated: nothing to do")
+
+        let failed = Harness(store: storedSession(), checksProfile: true)
+        failed.sdk.setReadFailure(.status(503))
+        await failed.model.start()
+        #expect(failed.model.state == .restoreFailed(message: AppSessionModel.profileCheckFailedMessage))
+        await failed.model.signOutMigrated(pubky: SDKFixtures.pubky)
+        #expect(failed.model.state == .restoreFailed(message: AppSessionModel.profileCheckFailedMessage), "only from authenticated")
+        #expect(failed.store.hasRecord)
+    }
+
+    @Test func isMigratedAsksTheV1Profile() async {
+        let h = Harness()
+        #expect(await h.model.isMigrated(pubky: SDKFixtures.pubky) == false)
+        h.sdk.setPublicFile("{}", at: Self.v1ProfileURI)
+        #expect(await h.model.isMigrated(pubky: SDKFixtures.pubky) == true)
+    }
+
+    @Test func signOutIfMigratedSignsOutAMigratedAccountWithNoSettingsWrite() async {
+        let h = Harness(store: storedSession())
+        h.sdk.setPublicFile("{}", at: Self.v1ProfileURI)
+        await h.model.start()
+        let preferences = PreferencesModel(store: InMemoryPreferencesStore(), pubky: SDKFixtures.pubky, sync: PreferencesSyncService(sdk: h.sdk, holder: h.holder, pubky: SDKFixtures.pubky))
+
+        let migrated = await h.model.signOutIfMigrated(pubky: SDKFixtures.pubky)
+        if !migrated { await preferences.syncFromHomeserver() }
+
+        #expect(migrated)
+        #expect(h.model.state == .signedOut(notice: .migratedOnWeb))
+        #expect(!h.store.hasRecord)
+        #expect(h.sdk.writeCalls.isEmpty, "no settings write for a migrated account")
+    }
+
+    @Test func signOutIfMigratedReturnsFalseForANonMigratedAccount() async {
+        let h = Harness(store: storedSession())
+        await h.model.start()
+        let preferences = PreferencesModel(store: InMemoryPreferencesStore(), pubky: SDKFixtures.pubky, sync: PreferencesSyncService(sdk: h.sdk, holder: h.holder, pubky: SDKFixtures.pubky))
+
+        let migrated = await h.model.signOutIfMigrated(pubky: SDKFixtures.pubky)
+        if !migrated { await preferences.syncFromHomeserver() }
+
+        #expect(!migrated)
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.store.hasRecord)
+        #expect(h.sdk.writeCalls.contains { $0.method == "PUT" && $0.url.hasSuffix("/pub/pubky.app/settings.json") }, "a non-migrated account proceeds to sync settings")
+    }
+
+    @Test func signOutIfMigratedReturnsFalseAndSignsNothingOutWhenProbeFails() async {
+        let h = Harness(store: storedSession())
+        await h.model.start()
+        h.sdk.setReadFailure(.unreachable, forURLsContaining: "/pub/social/v1/")
+
+        let migrated = await h.model.signOutIfMigrated(pubky: SDKFixtures.pubky)
+
+        #expect(!migrated)
+        if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, got \(h.model.state)") }
+        #expect(h.store.hasRecord)
+    }
+
+    @Test func theMigratedNoticeIsTheAgreedCopy() {
+        #expect(SignInNotice.migratedOnWebMessage == "Pubky.app moved to a new data format that this app does not support yet, so you were signed out. Your account and posts are safe; keep using them on pubky.app until the next app update.")
+    }
+
     @Test func signOutForgetsTheKnownProfile() async {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -835,7 +937,7 @@ struct AppSessionModelTests {
         await retrying.value
 
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky))
-        #expect(h.sdk.publicReadCalls == [Self.profileURI], "the Retry waited for the read already out instead of queueing another")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI], "the Retry waited for the check already out (its 404 and the v1 probe) instead of queueing another")
     }
 
     @Test(.timeLimit(.minutes(1))) func aLateAnswerAfterTheTimeoutWaitsForRetry() async {
@@ -850,7 +952,7 @@ struct AppSessionModelTests {
 
         await h.model.retryRestore()
         #expect(h.model.state == .onboarding(pubky: SDKFixtures.pubky), "Retry reads the finished answer")
-        #expect(h.sdk.publicReadCalls == [Self.profileURI], "with no second read")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI], "with no second check (the 404 and its v1 probe are one)")
     }
 
     @Test(.timeLimit(.minutes(1))) func aLateFailedAnswerAfterTheTimeoutIsReadAgainByRetry() async {
@@ -909,7 +1011,7 @@ struct AppSessionModelTests {
         let attempt = try #require(h.liveAttempt)
         await h.approve(attempt)
         if case .authenticated = h.model.state {} else { Issue.record("expected authenticated, not a new profile over the web's, got \(h.model.state)") }
-        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.profileURI], "a new session reads again")
+        #expect(h.sdk.publicReadCalls == [Self.profileURI, Self.v1ProfileURI, Self.profileURI], "a new session reads again (the first check's 404 also asked for the v1 profile)")
     }
 
     @Test(.timeLimit(.minutes(1))) func aLateAnswerAfterSignOutChangesNothing() async {

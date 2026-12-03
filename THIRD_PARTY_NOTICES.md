@@ -7,8 +7,9 @@ Acknowledgements shows the entries below (`PubkyApp/Resources/Settings.bundle`).
 inputs by `scripts/generate-licence-notices.sh`, with cargo-about 0.9.2 and LicensePlist 3.28.3.
 
 - **PubkyAppSpecsKit**: a dynamic framework that `scripts/bootstrap.sh` builds from `rust/pubky-app-specs-ffi/` over
-  the published `pubky-app-specs` and `pubky` crates. Its 284 Rust crates (`rust/pubky-app-specs-ffi/Cargo.lock`,
-  iOS targets, without build and dev dependencies) are under "Rust crates in pubky-app-specs-ffi", one entry per licence.
+  the published `pubky-app-specs`, `pubky-social-specs` and `pubky` crates. Its 285 Rust crates
+  (`rust/pubky-app-specs-ffi/Cargo.lock`, iOS targets, without build and dev dependencies) are under "Rust crates in
+  pubky-app-specs-ffi", one entry per licence.
 - **Swift packages**, linked from source and pinned exactly in `project.yml` (`Package.resolved`):
   - PhoneNumberKit 5.0.12, https://github.com/PhoneNumberKit/PhoneNumberKit
   - sentry-cocoa 9.31.0, https://github.com/getsentry/sentry-cocoa
@@ -5770,7 +5771,7 @@ SOFTWARE.
 
 ----------------------------------------
 
-Used by: pubky-app-specs 0.8.1
+Used by: pubky-app-specs 0.8.1, pubky-social-specs 1.0.0-rc.2
 
 The MIT License (MIT)
 
