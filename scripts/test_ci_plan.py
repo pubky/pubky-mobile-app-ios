@@ -164,6 +164,9 @@ class CIPlanUnitTests(unittest.TestCase):
                 "FeedbackUITests",
                 "DynamicTypeUITests",
                 "FairAccessUITests",
+                "CardSemanticsUITests",
+                "LinkPreviewUITests",
+                "ReportPostUITests",
             },
             "PubkyApp/Onboarding/OnboardingView.swift": {
                 "OnboardingUITests",
@@ -171,7 +174,16 @@ class CIPlanUnitTests(unittest.TestCase):
                 "FairAccessUITests",
             },
             "PubkyApp/Auth/AuthFlow.swift": {"ComposeJourneyUITests", "SignInJourneyUITests"},
-            "PubkyApp/Profile/ProfileEditor.swift": {"OnboardingUITests", "SignInJourneyUITests", "EditProfileUITests"},
+            "PubkyApp/Profile/ProfileEditor.swift": {
+                "OnboardingUITests",
+                "SignInJourneyUITests",
+                "EditProfileUITests",
+                "ModerationBlurUITests",
+            },
+            "PubkyApp/Media/HomeserverStorageResolver.swift": {
+                "MediaViewerUITests",
+                "DeleteAccountUITests",
+            },
             "PubkyApp/Compose/Composer.swift": {"ModerationBlurUITests", "ComposeJourneyUITests"},
             "PubkyApp/Views/SettingsView.swift": {
                 "SignInJourneyUITests",
@@ -303,6 +315,57 @@ class CIPlanUnitTests(unittest.TestCase):
                         self.assertEqual(len(plan.ui_shards), 1)
                         self.assertEqual(plan.ui_shards[0]["name"], "all")
                         self.assertEqual(plan.ui_shards[0]["only_testing"], "-only-testing:PubkyAppUITests")
+                        self.assertEqual(plan.ui_shards[0]["timeout_minutes"], 180)
+
+    def test_inline_shared_helper_in_ui_test_file_widens_edits_to_full(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ui_dir = root / "PubkyAppUITests"
+            ui_dir.mkdir()
+            (ui_dir / "SettingsLegalUITests.swift").write_text(
+                "import XCTest\n"
+                "final class SettingsLegalUITests: XCTestCase { func testA() { InAppBrowser.close() } }\n"
+                "enum InAppBrowser { static func close() {} }\n",
+                encoding="utf-8",
+            )
+            (ui_dir / "FairAccessUITests.swift").write_text(
+                "import XCTest\n"
+                "final class FairAccessUITests: XCTestCase { func testB() { InAppBrowser.close() } }\n",
+                encoding="utf-8",
+            )
+            inv = ci_plan.discover_ui_test_inventory(root)
+            self.assertTrue(inv.complete, inv.uncertainty_reasons)
+            self.assertIn("PubkyAppUITests/SettingsLegalUITests.swift", inv.shared_base_files)
+            self.assertNotIn("PubkyAppUITests/FairAccessUITests.swift", inv.shared_base_files)
+
+            plan_helper_owner = ci_plan.plan_from_entries(
+                ci_plan.parse_name_status("M\tPubkyAppUITests/SettingsLegalUITests.swift\n"),
+                inv,
+            )
+            self.assertEqual(plan_helper_owner.ui_test_mode, "full")
+
+            plan_consumer = ci_plan.plan_from_entries(
+                ci_plan.parse_name_status("M\tPubkyAppUITests/FairAccessUITests.swift\n"),
+                inv,
+            )
+            self.assertEqual(plan_consumer.ui_test_mode, "selected")
+            self.assertEqual(plan_consumer.ui_test_classes, ["FairAccessUITests"])
+
+    def test_write_github_output_flattens_multiline_diagnostics(self) -> None:
+        plan = ci_plan.plan_from_entries(
+            entries=None,
+            ui_inventory=self.ui_inventory,
+            fallback_reason="uncertain-git-diff:fatal: bad revision\nhint: verify base\r\nthird line",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "github_output.txt"
+            ci_plan.write_github_output(plan, out_path)
+            lines = out_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 8)
+            for line in lines:
+                self.assertIn("=", line)
+            reasons_line = next(line for line in lines if line.startswith("reasons="))
+            self.assertIn("fatal: bad revision hint: verify base third line", reasons_line)
 
     def test_live_repo_discovery_recovers_safely_without_blocking_preflight(self) -> None:
         live_inv = ci_plan.discover_ui_test_inventory(REPO_ROOT)

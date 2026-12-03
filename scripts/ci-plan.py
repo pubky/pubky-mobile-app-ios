@@ -136,6 +136,9 @@ FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "FeedbackUITests",
             "DynamicTypeUITests",
             "FairAccessUITests",
+            "CardSemanticsUITests",
+            "LinkPreviewUITests",
+            "ReportPostUITests",
         ),
     ),
     (
@@ -171,6 +174,7 @@ FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "ProfileReplyBarDynamicTypeUITests",
             "OnboardingUITests",
             "SignInJourneyUITests",
+            "ModerationBlurUITests",
         ),
     ),
     (
@@ -198,6 +202,7 @@ FEATURE_PREFIX_UI_OWNERS: tuple[tuple[str, tuple[str, ...]], ...] = (
             "ArticleComposeUITests",
             "MediaViewerUITests",
             "EditProfileUITests",
+            "DeleteAccountUITests",
         ),
     ),
 )
@@ -268,6 +273,18 @@ FEATURE_FILE_UI_OWNERS: dict[str, tuple[str, ...]] = {
 _SWIFT_CLASS_KEYWORD_RE = re.compile(r"\bclass\s+(?!(?:func|var|let|subscript)\b)")
 _SWIFT_CLASS_DECL_AT_RE = re.compile(
     r"class\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:<[^>]+>)?\s*(?::\s*([^{]+))?\{"
+)
+_SWIFT_TOPLEVEL_SHARED_SYMBOL_RE = re.compile(
+    r"^(?:(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)\s+)*"
+    r"(?:(?:public|internal|open|final|indirect)\s+)*"
+    r"(?:enum|struct|protocol|actor|func)\s+([A-Za-z_][A-Za-z0-9_]*)\b",
+    re.MULTILINE,
+)
+_SWIFT_TOPLEVEL_EXTENSION_RE = re.compile(
+    r"^(?:(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?)\s+)*"
+    r"(?:(?:public|internal|open)\s+)*"
+    r"extension\b",
+    re.MULTILINE,
 )
 _SWIFT_TYPEALIAS_RE = re.compile(r"\btypealias\b")
 _SWIFT_TEST_FUNC_RE = re.compile(r"\bfunc\s+test[A-Za-z0-9_]*\s*\(")
@@ -422,6 +439,9 @@ def discover_ui_test_inventory(repo_root: Path) -> UITestInventory:
         return UITestInventory(all_classes=[], file_to_classes={}, complete=False, uncertainty_reasons=["missing-ui-tests-dir"])
 
     declared: list[tuple[str, str, list[str]]] = []  # (rel_path, class_name, bases)
+    cleaned_by_file: dict[str, str] = {}
+    toplevel_symbols_by_file: dict[str, set[str]] = {}
+    shared_helper_files: set[str] = set()
     files_with_test_funcs: set[str] = set()
     uncertainty: list[str] = []
 
@@ -433,12 +453,18 @@ def discover_ui_test_inventory(repo_root: Path) -> UITestInventory:
             uncertainty.append(f"unreadable-ui-test:{rel_path}:{exc}")
             continue
         cleaned = _strip_swift_comments_and_strings(raw)
+        cleaned_by_file[rel_path] = cleaned
         if _SWIFT_TESTING_RE.search(cleaned):
             uncertainty.append(f"swift-testing-in-ui-target:{rel_path}")
         if _SWIFT_TYPEALIAS_RE.search(cleaned):
             uncertainty.append(f"typealias-in-ui-tests:{rel_path}")
         if _SWIFT_TEST_FUNC_RE.search(cleaned):
             files_with_test_funcs.add(rel_path)
+        if _SWIFT_TOPLEVEL_EXTENSION_RE.search(cleaned):
+            shared_helper_files.add(rel_path)
+        symbols = {m.group(1) for m in _SWIFT_TOPLEVEL_SHARED_SYMBOL_RE.finditer(cleaned)}
+        if symbols:
+            toplevel_symbols_by_file[rel_path] = symbols
 
         for kw_match in _SWIFT_CLASS_KEYWORD_RE.finditer(cleaned):
             if _is_protocol_class_constraint(cleaned, kw_match.start()):
@@ -477,7 +503,20 @@ def discover_ui_test_inventory(repo_root: Path) -> UITestInventory:
         for base in bases
         if base in discovered_set
     }
-    shared_base_files: set[str] = set()
+    shared_base_files: set[str] = set(shared_helper_files)
+    # Any UI test file declaring a top-level internal/public helper (e.g. `enum InAppBrowser` in
+    # SettingsLegalUITests.swift) referenced by another UI test file must widen to full when edited.
+    for owner_path, symbols in toplevel_symbols_by_file.items():
+        if owner_path in shared_base_files:
+            continue
+        patterns = [re.compile(rf"\b{re.escape(sym)}\b") for sym in symbols]
+        for other_path, other_src in cleaned_by_file.items():
+            if other_path == owner_path:
+                continue
+            if any(pat.search(other_src) for pat in patterns):
+                shared_base_files.add(owner_path)
+                break
+
     file_to_classes: dict[str, list[str]] = {}
     for rel_path, cls_name, _ in declared:
         if cls_name in discovered_set:
@@ -539,6 +578,7 @@ def whole_target_ui_shard(all_classes: list[str]) -> list[dict[str, object]]:
             "classes": list(all_classes),
             "only_testing": "-only-testing:PubkyAppUITests",
             "estimated_seconds": round(total_s, 1),
+            "timeout_minutes": 180,
         }
     ]
 
@@ -569,6 +609,7 @@ def pack_ui_shards(
                 "classes": shard_classes,
                 "only_testing": " ".join(f"-only-testing:PubkyAppUITests/{c}" for c in shard_classes),
                 "estimated_seconds": round(total_s, 1),
+                "timeout_minutes": 180 if total_s > 2400 else 75,
             }
         ]
 
@@ -592,6 +633,7 @@ def pack_ui_shards(
                 "classes": ordered,
                 "only_testing": " ".join(f"-only-testing:PubkyAppUITests/{c}" for c in ordered),
                 "estimated_seconds": round(est_s, 1),
+                "timeout_minutes": 180 if est_s > 2400 else 75,
             }
         )
     return result
@@ -845,16 +887,21 @@ def plan_from_entries(
     )
 
 
+def _sanitize_github_output_value(value: str) -> str:
+    """Ensure GITHUB_OUTPUT values stay single-line so multiline errors or filenames never break preflight."""
+    return " ".join(value.replace("\r\n", "\n").replace("\r", "\n").splitlines()).strip()
+
+
 def write_github_output(plan: CIPlan, output_path: Path) -> None:
     lines = [
         f"run_build_and_unit={'true' if plan.run_build_and_unit else 'false'}",
         f"run_project_drift={'true' if plan.run_project_drift else 'false'}",
-        f"ui_test_mode={plan.ui_test_mode}",
+        f"ui_test_mode={_sanitize_github_output_value(plan.ui_test_mode)}",
         f"ui_test_count={len(plan.ui_test_classes)}",
-        f"ui_only_testing={' '.join(plan.ui_only_testing_args)}",
+        f"ui_only_testing={_sanitize_github_output_value(' '.join(plan.ui_only_testing_args))}",
         f"ui_shards_json={json.dumps(plan.ui_shards, separators=(',', ':'))}",
         f"changed_count={plan.changed_count}",
-        f"reasons={'; '.join(plan.reasons[:12])}",
+        f"reasons={_sanitize_github_output_value('; '.join(plan.reasons[:12]))}",
     ]
     with output_path.open("a", encoding="utf-8") as handle:
         handle.write("\n".join(lines) + "\n")

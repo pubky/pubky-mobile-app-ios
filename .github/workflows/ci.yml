@@ -155,11 +155,11 @@ jobs:
     needs: [preflight, build-and-unit-test]
     if: needs.preflight.outputs.ui_test_mode != 'skip' && needs.build-and-unit-test.result == 'success'
     runs-on: xcode-27
-    timeout-minutes: 75
+    timeout-minutes: ${{ matrix.shard.timeout_minutes }}
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJson(needs.preflight.outputs.ui_test_mode != 'skip' && needs.preflight.outputs.ui_shards_json || '[{"name":"skipped","only_testing":""}]') }}
+        shard: ${{ fromJson(needs.preflight.outputs.ui_test_mode != 'skip' && needs.preflight.outputs.ui_shards_json || '[{"name":"skipped","only_testing":"","timeout_minutes":75}]') }}
     steps:
       - name: Select Xcode ${{ env.XCODE_VERSION }}
         run: |
