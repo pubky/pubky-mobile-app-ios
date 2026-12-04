@@ -1,11 +1,22 @@
 #!/usr/bin/env bash
 #
-# Builds PubkyAppSpecs.xcframework (dynamic frameworks, arm64 device + arm64 simulator) plus the
-# Swift bindings, and vendors them into Packages/PubkyAppSpecsKit/Vendor/ (git-ignored).
+# Builds PubkyAppSpecs.xcframework (dynamic frameworks, arm64 device + arm64 simulator by default,
+# or arm64 simulator only with --simulator-only for CI) plus the Swift bindings, and vendors them
+# into Packages/PubkyAppSpecsKit/Vendor/ (git-ignored).
 #
-# Requirements: rustup with `aarch64-apple-ios` and `aarch64-apple-ios-sim` targets, Xcode CLT.
-# Usage: rust/pubky-app-specs-ffi/build_ios.sh
+# Requirements: rustup with the required Apple targets, Xcode CLT.
+# Usage: rust/pubky-app-specs-ffi/build_ios.sh [--simulator-only]
 set -euo pipefail
+
+SIMULATOR_ONLY=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --simulator-only) SIMULATOR_ONLY=1; shift ;;
+    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    *) echo "build_ios: unknown argument '$1'" >&2; exit 2 ;;
+  esac
+done
+
 cd "$(dirname "$0")"
 
 REPO_ROOT="$(cd ../.. && pwd)"
@@ -14,17 +25,32 @@ LIB=libpubky_app_specs_ffi.dylib
 OUT=target/ios
 VENDOR="$REPO_ROOT/Packages/PubkyAppSpecsKit/Vendor"
 
-rustup target add aarch64-apple-ios aarch64-apple-ios-sim >/dev/null
+if [[ "$SIMULATOR_ONLY" -eq 1 ]]; then
+  rustup target add aarch64-apple-ios-sim >/dev/null
+else
+  rustup target add aarch64-apple-ios aarch64-apple-ios-sim >/dev/null
+fi
 
 rm -rf "$OUT" && mkdir -p "$OUT/generated"
 
 export IPHONEOS_DEPLOYMENT_TARGET=17.0
-cargo build --release --target aarch64-apple-ios
-cargo build --release --target aarch64-apple-ios-sim
+if [[ "$SIMULATOR_ONLY" -eq 1 ]]; then
+  # CI only links the simulator slice; disabling full LTO and single-unit codegen cuts cold builds
+  # dramatically while keeping the stripped release dylib layout unchanged.
+  export CARGO_PROFILE_RELEASE_LTO="${CARGO_PROFILE_RELEASE_LTO:-off}"
+  export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="${CARGO_PROFILE_RELEASE_CODEGEN_UNITS:-16}"
+  cargo build --release --target aarch64-apple-ios-sim
+  BINDGEN_LIB="target/aarch64-apple-ios-sim/release/$LIB"
+else
+  cargo build --release --target aarch64-apple-ios
+  cargo build --release --target aarch64-apple-ios-sim
+  BINDGEN_LIB="target/aarch64-apple-ios/release/$LIB"
+fi
 
 # Swift bindings in library mode (reads the exported metadata from the compiled dylib).
-cargo run --release --bin uniffi-bindgen -- generate \
-  --library "target/aarch64-apple-ios/release/$LIB" --language swift --out-dir "$OUT/generated"
+# Build the host bindgen CLI in dev profile: it runs once for <1 s, so release LTO only wastes minutes.
+cargo run --bin uniffi-bindgen -- generate \
+  --library "$BINDGEN_LIB" --language swift --out-dir "$OUT/generated"
 
 make_framework() { # $1 = target triple, $2 = slice dir name
   local fw="$OUT/$2/$NAME.framework"
@@ -60,12 +86,16 @@ EOF
 EOF
 }
 
-make_framework aarch64-apple-ios ios-arm64
+XCFRAMEWORK_ARGS=()
+if [[ "$SIMULATOR_ONLY" -eq 0 ]]; then
+  make_framework aarch64-apple-ios ios-arm64
+  XCFRAMEWORK_ARGS+=(-framework "$OUT/ios-arm64/$NAME.framework")
+fi
 make_framework aarch64-apple-ios-sim ios-arm64-simulator
+XCFRAMEWORK_ARGS+=(-framework "$OUT/ios-arm64-simulator/$NAME.framework")
 
 xcodebuild -create-xcframework \
-  -framework "$OUT/ios-arm64/$NAME.framework" \
-  -framework "$OUT/ios-arm64-simulator/$NAME.framework" \
+  "${XCFRAMEWORK_ARGS[@]}" \
   -output "$OUT/$NAME.xcframework" >/dev/null
 
 rm -rf "$VENDOR"

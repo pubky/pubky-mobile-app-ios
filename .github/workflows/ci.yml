@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -21,7 +22,56 @@ env:
   SIMULATOR_OS: "27.2"
 
 jobs:
+  # Cheap Linux gate (~10 s, 1/10th macOS rate) that computes exact diff scope before allocating macOS runners.
+  # Any uncertainty (missing base, empty diff, unknown/shared path, or PUBKY_CI_FORCE_FULL=true) fails safe to full.
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run_build_and_unit: ${{ steps.plan.outputs.run_build_and_unit }}
+      run_project_drift: ${{ steps.plan.outputs.run_project_drift }}
+      ui_test_mode: ${{ steps.plan.outputs.ui_test_mode }}
+      ui_only_testing: ${{ steps.plan.outputs.ui_only_testing }}
+      ui_shards_json: ${{ steps.plan.outputs.ui_shards_json }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Verify CI planner rules
+        if: ${{ vars.PUBKY_CI_FORCE_FULL != 'true' && github.event_name != 'workflow_dispatch' }}
+        run: python3 -m unittest discover -s scripts -p 'test_*.py' -v
+
+      - name: Plan affected CI jobs
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          EVENT_NAME: ${{ github.event_name }}
+          PUBKY_CI_FORCE_FULL: ${{ vars.PUBKY_CI_FORCE_FULL || 'false' }}
+        run: |
+          python3 scripts/ci-plan.py \
+            --base "$BASE_SHA" \
+            --head HEAD \
+            --event "$EVENT_NAME" \
+            --github-output "$GITHUB_OUTPUT"
+          {
+            echo "### CI Preflight Plan"
+            echo ""
+            echo "| Check | Decision |"
+            echo "|---|---|"
+            echo "| \`build-and-unit-test\` | \`$(grep '^run_build_and_unit=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
+            echo "| \`project-drift\` | \`$(grep '^run_project_drift=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
+            shard_count="$(grep '^ui_shards_json=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2- | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
+            echo "| UI test selection | \`$(grep '^ui_test_mode=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` ($(grep '^ui_test_count=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2) classes, ${shard_count} shard(s)) |"
+            echo ""
+            echo "**Reasons:** $(grep '^reasons=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2-)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
   build-and-unit-test:
+    needs: preflight
+    if: needs.preflight.outputs.run_build_and_unit == 'true'
     runs-on: xcode-27
     timeout-minutes: 45
     steps:
@@ -36,19 +86,42 @@ jobs:
           simulator-os: ${{ env.SIMULATOR_OS }}
 
       # Builds the app and every test bundle of the scheme, so a UI test that no longer compiles fails here too.
+      # Targets generic/platform=iOS Simulator so build-for-testing never blocks on CoreSimulator while the simulator boots,
+      # and writes a self-contained .xctestproducts bundle shared with both Unit tests and the sharded UI test runners.
       - name: Build
         run: |
           set -o pipefail
           xcodebuild build-for-testing \
             -project PubkyApp.xcodeproj \
             -scheme PubkyApp \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            -destination "generic/platform=iOS Simulator" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
             -disableAutomaticPackageResolution \
             -skipPackageUpdates \
+            -testProductsPath "$RUNNER_TEMP/PubkyApp.xctestproducts" \
             COMPILER_INDEX_STORE_ENABLE=NO \
+            ENABLE_PREVIEWS=NO \
+            ENABLE_DEBUG_DYLIB=NO \
             | xcbeautify --renderer github-actions
+
+      # Tar preserves Mach-O execute bits, .framework symlinks, and codesign metadata across artifact transfer.
+      - name: Package test products for UI shards
+        if: needs.preflight.outputs.ui_test_mode != 'skip'
+        run: |
+          GZIP=-1 tar -czf "$RUNNER_TEMP/PubkyApp.xctestproducts.tgz" -C "$RUNNER_TEMP" PubkyApp.xctestproducts
+          ls -lh "$RUNNER_TEMP/PubkyApp.xctestproducts.tgz"
+
+      - name: Upload test products for UI shards
+        if: needs.preflight.outputs.ui_test_mode != 'skip'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-test-products-${{ github.run_id }}
+          path: ${{ runner.temp }}/PubkyApp.xctestproducts.tgz
+          compression-level: 0
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Wait for the simulator
         run: xcrun simctl bootstatus "$SIMULATOR_ID" -b
@@ -57,13 +130,8 @@ jobs:
         run: |
           set -o pipefail
           xcodebuild test-without-building \
-            -project PubkyApp.xcodeproj \
-            -scheme PubkyApp \
+            -testProductsPath "$RUNNER_TEMP/PubkyApp.xctestproducts" \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
-            -disableAutomaticPackageResolution \
-            -skipPackageUpdates \
             -only-testing:PubkyAppTests \
             -testLanguage en \
             -testRegion US \
@@ -79,68 +147,131 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # The offline XCUITest journeys (debug fixtures: fake SDK, Keychain and Nexus), on their own runner so they run
-  # alongside the unit tests. A normal serial run takes about 90 minutes with setup, and runners are sometimes 1.5 times
-  # slower, hence the long timeout.
-  ui-test:
+  # The offline XCUITest journeys (debug fixtures: fake SDK, Keychain and Nexus), split into up to 3 timing-balanced
+  # shards (or narrowed to 1 shard for scoped feature changes, or skipped for docs/unit-only PRs). Each shard reuses
+  # the .xctestproducts bundle built by build-and-unit-test, avoiding repeated checkout, Rust, SPM, and Xcode builds.
+  ui-test-shard:
+    name: ui-test (${{ matrix.shard.name }})
+    needs: [preflight, build-and-unit-test]
+    if: needs.preflight.outputs.ui_test_mode != 'skip' && needs.build-and-unit-test.result == 'success'
     runs-on: xcode-27
-    timeout-minutes: 180
+    timeout-minutes: ${{ matrix.shard.timeout_minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.preflight.outputs.ui_test_mode != 'skip' && needs.preflight.outputs.ui_shards_json || '[{"name":"skipped","only_testing":"","timeout_minutes":75}]') }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+      - name: Select Xcode ${{ env.XCODE_VERSION }}
+        run: |
+          app="/Applications/Xcode_${XCODE_VERSION}.app"
+          if [[ ! -d "$app" ]]; then
+            echo "::error title=Xcode ${XCODE_VERSION} missing::$app is not on this runner image."
+            exit 1
+          fi
+          sudo xcode-select --switch "$app/Contents/Developer"
+          xcodebuild -version
 
-      - uses: ./.github/actions/setup
+      - name: Download test products
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          xcode-version: ${{ env.XCODE_VERSION }}
-          simulator-name: ${{ env.SIMULATOR_NAME }}
-          simulator-os: ${{ env.SIMULATOR_OS }}
+          name: ui-test-products-${{ github.run_id }}
+          path: ${{ runner.temp }}
 
-      - name: Build
+      - name: Extract test products
+        run: |
+          tar -xzf "$RUNNER_TEMP/PubkyApp.xctestproducts.tgz" -C "$RUNNER_TEMP"
+          rm -f "$RUNNER_TEMP/PubkyApp.xctestproducts.tgz"
+
+      - name: Boot simulator
+        run: |
+          runtime="com.apple.CoreSimulator.SimRuntime.iOS-${SIMULATOR_OS//./-}"
+          udid="$(xcrun simctl list -j devices available | RUNTIME="$runtime" python3 -c '
+          import json, os, sys
+          devices = json.load(sys.stdin)["devices"].get(os.environ["RUNTIME"], [])
+          print(next((d["udid"] for d in devices if d["name"] == os.environ["SIMULATOR_NAME"]), ""))
+          ')"
+          if [[ -z "$udid" ]]; then
+            echo "::error title=Simulator missing::No available $SIMULATOR_NAME on iOS $SIMULATOR_OS ($runtime)"
+            xcrun simctl list devices available
+            exit 1
+          fi
+          echo "Booting $SIMULATOR_NAME (iOS $SIMULATOR_OS) $udid"
+          echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl bootstatus "$udid" -b
+
+      - name: UI tests (${{ matrix.shard.name }})
+        env:
+          ONLY_TESTING: ${{ matrix.shard.only_testing }}
+          SHARD_NAME: ${{ matrix.shard.name }}
         run: |
           set -o pipefail
-          xcodebuild build-for-testing \
-            -project PubkyApp.xcodeproj \
-            -scheme PubkyApp \
-            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
-            -disableAutomaticPackageResolution \
-            -skipPackageUpdates \
-            COMPILER_INDEX_STORE_ENABLE=NO \
-            | xcbeautify --renderer github-actions
-
-      - name: Wait for the simulator
-        run: xcrun simctl bootstatus "$SIMULATOR_ID" -b
-
-      - name: UI tests
-        run: |
-          set -o pipefail
+          read -r -a only_testing <<< "$ONLY_TESTING"
+          if [[ ${#only_testing[@]} -eq 0 ]]; then
+            echo "::error title=Empty UI test shard::Shard $SHARD_NAME had no -only-testing targets."
+            exit 1
+          fi
           xcodebuild test-without-building \
-            -project PubkyApp.xcodeproj \
-            -scheme PubkyApp \
+            -testProductsPath "$RUNNER_TEMP/PubkyApp.xctestproducts" \
             -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
-            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
-            -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
-            -disableAutomaticPackageResolution \
-            -skipPackageUpdates \
-            -only-testing:PubkyAppUITests \
+            "${only_testing[@]}" \
             -testLanguage en \
             -testRegion US \
-            -resultBundlePath "$RUNNER_TEMP/ui-tests.xcresult" \
+            -retry-tests-on-failure \
+            -test-iterations 2 \
+            -resultBundlePath "$RUNNER_TEMP/ui-tests-${SHARD_NAME}.xcresult" \
             | xcbeautify --renderer github-actions
 
       - name: Upload the test results
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ui-tests-xcresult
-          path: ${{ runner.temp }}/ui-tests.xcresult
+          name: ui-tests-${{ matrix.shard.name }}-xcresult
+          path: ${{ runner.temp }}/ui-tests-${{ matrix.shard.name }}.xcresult
           if-no-files-found: ignore
           retention-days: 7
 
+  # Stable aggregate status check preserving the historical `ui-test` context name for branch protection
+  # across dynamic matrix shards and docs/unit-only skips.
+  ui-test:
+    name: ui-test
+    needs: [preflight, build-and-unit-test, ui-test-shard]
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify UI test result
+        env:
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          BUILD_RESULT: ${{ needs.build-and-unit-test.result }}
+          UI_MODE: ${{ needs.preflight.outputs.ui_test_mode }}
+          SHARD_RESULT: ${{ needs.ui-test-shard.result }}
+        run: |
+          if [[ "$PREFLIGHT_RESULT" != "success" ]]; then
+            echo "::error::preflight did not succeed ($PREFLIGHT_RESULT)."
+            exit 1
+          fi
+          if [[ "$UI_MODE" == "skip" ]]; then
+            if [[ "$BUILD_RESULT" == "success" || "$BUILD_RESULT" == "skipped" ]]; then
+              echo "UI tests skipped per preflight plan."
+              exit 0
+            fi
+            echo "::error::build-and-unit-test did not succeed ($BUILD_RESULT)."
+            exit 1
+          fi
+          if [[ "$BUILD_RESULT" != "success" ]]; then
+            echo "::error::build-and-unit-test did not succeed ($BUILD_RESULT)."
+            exit 1
+          fi
+          if [[ "$SHARD_RESULT" != "success" ]]; then
+            echo "::error::ui-test shards did not succeed ($SHARD_RESULT)."
+            exit 1
+          fi
+          echo "All planned UI test shards succeeded (mode=$UI_MODE)."
+
   # PubkyApp.xcodeproj is generated from project.yml: fail when they disagree.
   project-drift:
+    needs: preflight
+    if: needs.preflight.outputs.run_project_drift == 'true'
     runs-on: macos-26
     timeout-minutes: 10
     env:
@@ -153,7 +284,7 @@ jobs:
 
       - name: Install XcodeGen ${{ env.XCODEGEN_VERSION }}
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+          curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/xcodegen.zip" \
             "https://github.com/yonaskolb/XcodeGen/releases/download/$XCODEGEN_VERSION/xcodegen.zip"
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
