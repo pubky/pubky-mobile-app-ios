@@ -52,10 +52,22 @@ struct ArticleCardView: View {
         Self.coverURL(attachments: attachments, article: article, path: { $0.feedOrMain }, endpoints: endpoints, localFile: { localPosts?.localFileURL(for: $0) })
     }
 
-    /// The cover: the first attachment when it is an image and the body does not use slot 0 inline, at the CDN
-    /// rendition `path` picks. A file the viewer just uploaded is read from the local copy `localFile` keeps while it
-    /// keeps it (as `RemoteImage` does for photos), because the CDN may not have it yet.
-    static func coverURL(attachments: [NexusFileDetails], article: ArticleContent, path: (NexusFileURLs) -> String, endpoints: NexusEndpoints, localFile: (String) -> URL?) -> URL? {
+    /// The cover: for a v1 article with `cover_image` in its envelope (web `resolveArticleCover` rule A), that URI if
+    /// it names a public image (a v1 public file through the v1 route, or a hydrated attachment); otherwise (rule B,
+    /// 0.x articles and articles without `cover_image`), the first attachment when it is an image and the body does not
+    /// use slot 0 inline, at the CDN rendition `path` picks. A file the viewer just uploaded is read from the local copy
+    /// `localFile` keeps while it keeps it (as `RemoteImage` does for photos), because the CDN may not have it yet.
+    nonisolated static func coverURL(attachments: [NexusFileDetails], article: ArticleContent, path: (NexusFileURLs) -> String, endpoints: NexusEndpoints, localFile: (String) -> URL?) -> URL? {
+        if let coverURI = article.coverImage {
+            if let local = localFile(coverURI) { return local }
+            if let file = NexusFileDetails.v1Media(uri: coverURI) {
+                return file.isImage ? endpoints.fileURL(relativePath: path(file.urls)) : nil
+            }
+            if let file = attachments.first(where: { $0.uri == coverURI }) {
+                return file.isImage ? endpoints.fileURL(relativePath: path(file.urls)) : nil
+            }
+            return nil
+        }
         guard let first = attachments.first, first.isImage, !article.referencesSlotZero else { return nil }
         return localFile(first.uri) ?? endpoints.fileURL(relativePath: path(first.urls))
     }

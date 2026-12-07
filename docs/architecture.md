@@ -448,9 +448,10 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
   web runtime defaults (`NexusPolicy`: posts and streams 5 min, users 10 min). It also holds the file table in memory
   (see Deleting).
 - `NexusRepository`: local-first reads that hydrate posts with author details (cached per user, otherwise one
-  `users/by_ids` call) and attachment metadata (one `files/by_ids` call). A cold following feed is filled from
-  `v0/bootstrap/{pubky}`, which returns posts, authors and files in one round trip. Older pages use `end=<oldest indexed_at>`
-  and are deduplicated by composite id.
+  `users/by_ids` call), attachment metadata (one `files/by_ids` call for 0.x URIs; v1 media synthesised from the URI)
+  and reposted originals (one `posts/by_ids` batch). A cold following feed is filled from `v0/bootstrap/{pubky}`,
+  reusing the returned posts, authors and files and fetching only missing repost originals, 0.x files or authors. Older
+  pages use `end=<oldest indexed_at>` and are deduplicated by composite id.
   Only a short page from Nexus ends a list (posts, users, notifications). A failed request keeps it pageable (the next
   row that asks asks again, and post lists, search tag posts, user lists and notifications show a "Try again" row) and so does a full page that repeats what is listed; offset paging
   (popularity feeds, user lists) skips by what Nexus has returned, repeats included, and a filtered notifications list
@@ -494,8 +495,10 @@ data and does not write it (Phase 1; writing v1 is Phase 2):
 - **Tombstones.** Nexus now sends a deleted post as `deleted: true` with empty content. `NexusPostDetails.deleted` is
   optional (cached rows decode), and `isTombstone` is the flag or the older `[DELETED]` (web `isPostDeleted`). A deleted
   plain repost is its own action target: it shows the placeholder and opens itself (web `isContentlessRepost`).
-- **Articles** written on the web 1.15+ (`cover_image`, inline `attachment:n` slots shifted by one) are not read yet
-  (Phase 2); none exist live at the time of writing.
+- **Articles.** `ArticleContent.parse` reads `cover_image` from the v1 article envelope (web `parseArticleContent`), and
+  `ArticleCardView.coverURL` resolves it first (web `resolveArticleCover` rule A: a v1 public image through the v1
+  route, or a hydrated attachment; a private or non-image `cover_image` renders no cover and does not fall back to slot
+  0). Articles without `cover_image` keep the 0.x slot-0 rule. Writing v1 articles stays Phase 2.
 - **A migrated account is signed out** (web precedent: ADR-0026, `SocialMigration.tsx`; read-only mode was rejected as
   more code and a UI state the web does not have). `SocialEpochProbe.isMigrated` is one public read of
   `pubky://{pubky}/pub/social/v1/profile.json`: 200 true, 404 false, anything else nil. That file is the flip itself, and
