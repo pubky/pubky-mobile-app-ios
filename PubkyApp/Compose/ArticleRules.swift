@@ -1,4 +1,5 @@
 import Foundation
+import PubkyAppSpecsKit
 
 /// The rules of writing an article, ported from the web app (`config/posts.ts`, `usePost.tsx`,
 /// `articleInlineMedia.ts`, `hashtags.ts`): its limits, when it can be published, what stops a publish and which
@@ -98,9 +99,11 @@ enum ArticleRules {
         return referencesOwnFile ? .foreignFile : nil
     }
 
-    /// A strict homeserver file URI, `pubky://{owner}/pub/pubky.app/files/{id}` (web `parseFileUriOwner`): a non-empty id
-    /// with no further path.
+    /// A strict homeserver file URI: v1 public media (`pubky://{owner}/pub/social/v1/files/{hash}.{ext}`, validated by
+    /// `pubky-social-specs`) or 0.x (`pubky://{owner}/pub/pubky.app/files/{id}`, non-empty id with no further path),
+    /// matching web `parseFileUriOwner`.
     private static func isFileURI(_ url: URL) -> Bool {
+        if v1MediaFilename(uri: url.absoluteString) != nil { return true }
         guard url.path.hasPrefix(filesPath) else { return false }
         let id = url.path.dropFirst(filesPath.count)
         return !id.isEmpty && !id.contains("/")

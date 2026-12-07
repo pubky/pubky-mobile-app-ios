@@ -570,10 +570,13 @@ what that version does.
 The framework's module is named after the framework (`ffi_module_name = "PubkyAppSpecs"`) so Clang's framework
 lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the published `pubky-app-specs` crate
 (no code is copied), so following a specs release is a version bump plus `bootstrap.sh`. It also links
-`pubky-social-specs` (`=1.0.0-rc.2`, the web's exact pin, no features) for reading social v1 data only
-(`src/social_v1.rs`): `v1MediaFilename` and `mediaTypeForFilename` (see "Social v1 data"). That crate turns on serde_json's
-`float_roundtrip` for the whole graph; nothing the crate builds carries a float. The crate pins Rust 1.99.1
-(`rust-toolchain.toml`): Rust 1.91 builds a device dylib Xcode 27 will not link.
+`pubky-social-specs` (`=1.0.0-rc.2`, the web's exact pin, with the `migrator` feature, which adds no crates) for social
+v1 media/URI helpers, v1 object builders, versioned post/article/collection editors and deletion planners
+(`src/social_v1.rs`), and the pure 0.x → v1 migration transforms (`src/social_v1_migrate.rs`, `V1Migration`,
+`v1TransformRev`, `v1HashBytes`, `v1ReadsObject`, `v1StableKey`, `v1LegacyMediaKey`). Live app writes remain on 0.x
+until the Phase 2 migration gate and write services land. That crate turns on serde_json's `float_roundtrip` for the
+whole graph; nothing the crate builds carries a float. The crate pins Rust 1.99.1 (`rust-toolchain.toml`): Rust 1.91
+builds a device dylib Xcode 27 will not link.
 
 ### Composing
 
