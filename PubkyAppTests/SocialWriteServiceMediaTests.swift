@@ -72,48 +72,45 @@ struct SocialWriteServiceMediaTests {
         }
     }
 
-    @Test func blobAndFileObjectsComeFromTheSpecs() throws {
+    @Test func v1FileObjectComesFromTheSpecs() throws {
         let store = InMemorySessionStore()
-        let blob = try service(store).blobObject(data: jpegHeader)
-        #expect(blob.id == "F9YN1FRPBR0WHXM88VKZAQ49ER")
-        #expect(blob.url == "pubky://\(viewer)/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER")
-        #expect(blob.contentHash == "en1QvxZeAcj2iEbn9VyJdl+DBW6rpwZ7xctPG3hDwqA=")
-
-        let file = try service(store).fileObject(name: "photo.jpg", src: blob.url, contentType: "image/jpeg", size: jpegHeader.count)
-        #expect(file.url == "pubky://\(viewer)/pub/pubky.app/files/\(file.id)")
-        let json = try #require(JSONSerialization.jsonObject(with: Data(file.json.utf8)) as? [String: Any])
-        #expect(json["src"] as? String == blob.url)
-        #expect(json["content_type"] as? String == "image/jpeg")
-        #expect((json["size"] as? NSNumber)?.intValue == jpegHeader.count)
+        let file = try service(store).v1FileObject(data: jpegHeader, contentType: "image/jpeg")
+        #expect(file.id == "F9YN1FRPBR0WHXM88VKZAQ49ER")
+        #expect(file.filename == "F9YN1FRPBR0WHXM88VKZAQ49ER.jpg")
+        #expect(file.url == "pubky://\(viewer)/pub/social/v1/files/F9YN1FRPBR0WHXM88VKZAQ49ER.jpg")
+        #expect(file.contentHash == "en1QvxZeAcj2iEbn9VyJdl+DBW6rpwZ7xctPG3hDwqA=")
         #expect(sdk.writeCalls.isEmpty, "building writes nothing")
 
-        #expect(throws: SocialWriteError.self) { try service(store).blobObject(data: Data()) }
-        #expect(throws: SocialWriteError.self) { try service(store).fileObject(name: "a.heic", src: blob.url, contentType: "image/heic", size: 12) }
+        #expect(throws: SocialWriteError.self) { try service(store).v1FileObject(data: Data(), contentType: "image/jpeg") }
     }
 
     @Test func aPostObjectCarriesItsAttachmentsInOrder() throws {
-        let files = ["pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0", "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF1"]
-        let object = try service(InMemorySessionStore()).postObject(content: "", kind: "image", parent: nil, attachments: files)
+        let files = [
+            "pubky://\(viewer)/pub/social/v1/files/F9YN1FRPBR0WHXM88VKZAQ49ER.jpg",
+            "pubky://\(viewer)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.png",
+        ]
+        let attachments = files.map { V1Attachment(uri: $0, alt: nil, name: nil) }
+        let object = try service(InMemorySessionStore()).postObject(content: "", kind: "image", parent: nil, attachments: attachments)
         let json = try #require(JSONSerialization.jsonObject(with: Data(object.json.utf8)) as? [String: Any])
-        #expect(json["attachments"] as? [String] == files)
+        let decodedURIs = (json["attachments"] as? [[String: Any]])?.compactMap { $0["uri"] as? String }
+        #expect(decodedURIs == files)
         #expect(json["kind"] as? String == "image")
 
-        let none = try service(InMemorySessionStore()).postObject(content: "hi", kind: "short", parent: nil, attachments: [])
+        let none = try service(InMemorySessionStore()).postObject(content: "hi", kind: "note", parent: nil, attachments: [])
         let plain = try #require(JSONSerialization.jsonObject(with: Data(none.json.utf8)) as? [String: Any])
-        #expect(plain["attachments"] == nil || plain["attachments"] is NSNull, "an empty list writes none")
+        #expect(plain["attachments"] == nil || (plain["attachments"] as? [Any])?.isEmpty == true, "an empty list writes no attachments")
     }
 
     // MARK: Profile
 
-    @Test func aProfileWritesEmptyLinksAndBioAndKeepsTheStatus() throws {
+    @Test func aProfileWritesV1ProfileAndKeepsTheStatus() throws {
         let service = service(InMemorySessionStore())
         let bare = try service.profileObject(name: "Satoshi", bio: "", image: nil, links: [], status: nil)
-        #expect(bare.json == #"{"name":"Satoshi","bio":"","links":[]}"#, "bio and links always written, as the web's body")
-        #expect(bare.url == "pubky://\(viewer)/pub/pubky.app/profile.json")
+        #expect(bare.url == "pubky://\(viewer)/pub/social/v1/profile.json")
         #expect(bare.url == SocialWriteService.profileURI(viewer))
 
         let away = try service.profileObject(name: "Satoshi", bio: "", image: nil, links: [], status: "🌴 Vacationing")
-        #expect(away.json == #"{"name":"Satoshi","bio":"","links":[],"status":"🌴 Vacationing"}"#)
+        #expect(away.json == #"{"name":"Satoshi","bio":null,"image":null,"links":[],"status":"🌴 Vacationing"}"#)
         let empty = try service.profileObject(name: "Satoshi", bio: "", image: "", links: [], status: "")
         #expect(empty.json == bare.json, "an empty status is left out (web `status || undefined`), and an empty image")
         #expect(sdk.writeCalls.isEmpty, "building writes nothing")
@@ -129,7 +126,7 @@ struct SocialWriteServiceMediaTests {
         #expect(json["name"] as? String == "Satoshi" && json["bio"] as? String == "Bitcoin", "trimmed by specs")
         #expect(json["image"] as? String == image)
         let links = try #require(json["links"] as? [[String: String]])
-        #expect(links == [["title": "WEBSITE", "url": "https://example.com/"]], "specs normalises the URL")
+        #expect(links == [["title": "WEBSITE", "url": "https://example.com"]], "specs validates the URL")
 
         #expect(throws: SocialWriteError.self) { try service(InMemorySessionStore()).profileObject(name: "ab", bio: "", image: nil, links: [], status: nil) }
     }

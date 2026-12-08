@@ -61,14 +61,17 @@ struct AppDependencies {
             endpoints: NexusEndpoints(configuration: .production),
             cache: cache,
             // Without the feature there is nothing to blur, so nothing about flagged users is kept.
-            moderatedUsers: FeatureFlags.moderationBlur ? ModeratedUsers(defaults: .standard) : nil
+            moderatedUsers: FeatureFlags.moderationBlur ? ModeratedUsers(defaults: .standard) : nil,
+            bookmarkURIs: { pubky in
+                try await SocialWriteService(sdk: sdk, holder: holder, pubky: pubky).fetchBookmarkedURIs()
+            }
         )
         return AppDependencies(
             model: model,
             nexus: nexus,
             linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
             preferences: UserDefaultsPreferencesStore(),
-            feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
+            feeds: CustomFeedsRepository(sdk: sdk, holder: holder, cache: cache),
             writes: { pubky in SocialWriteService(sdk: sdk, holder: holder, pubky: pubky) },
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, holder: holder, pubky: pubky) },
             backgroundActivity: backgroundActivity,

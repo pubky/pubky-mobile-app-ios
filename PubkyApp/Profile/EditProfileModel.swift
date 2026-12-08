@@ -591,10 +591,11 @@ final class EditProfileModel {
     /// as on the web). A 404 is refused rather than written: the profile was deleted (web "Cannot update a deleted
     /// profile", shown as "Could not update profile"). Returns the JSON that was sent.
     private func putProfile(_ changes: Changes, image: ImageChange, with pinned: SocialWriteService) async -> Result<String, ComposeFailure> {
+        let rawJSON: String
         let published: PublishedProfile
         do {
-            let json = try await pinned.publishedProfile()
-            guard let decoded = try? JSONDecoder().decode(PublishedProfile.self, from: Data(json.utf8)) else {
+            rawJSON = try await pinned.publishedProfile()
+            guard let decoded = try? JSONDecoder().decode(PublishedProfile.self, from: Data(rawJSON.utf8)) else {
                 return .failure(.write(.homeserver("malformed profile.json")))
             }
             published = decoded
@@ -614,23 +615,22 @@ final class EditProfileModel {
                 bio: changes.bio ?? published.bio ?? "",
                 image: writtenImage,
                 links: links,
-                status: published.status
+                status: published.status,
+                existingJSON: rawJSON
             )
         } catch {
             return .failure(.write(error))
         }
         guard !Task.isCancelled else { return .failure(.cancelled) }
         do {
-            try await pinned.put(url: SocialWriteService.profileURI(viewer), json: object.json)
+            try await pinned.put(url: object.url, json: object.json)
         } catch {
             return .failure(.write(error))
         }
         return .success(object.json)
     }
 
-    /// PUTs the whole first `profile.json` once, built from the form alone (web `UserNormalizer.createUser` over
-    /// `commitCreate`): `bio` always, the links as an array, no status. Nothing is read, so a file already there is
-    /// replaced. Returns the JSON that was sent.
+    /// PUTs the whole first `/pub/social/v1/profile.json` once, built from the form alone.
     private func putNewProfile(_ draft: Draft, image: String?, with pinned: SocialWriteService) async -> Result<String, ComposeFailure> {
         let object: SpecsObject
         do {
@@ -646,7 +646,7 @@ final class EditProfileModel {
         }
         guard !Task.isCancelled else { return .failure(.cancelled) }
         do {
-            try await pinned.put(url: SocialWriteService.profileURI(viewer), json: object.json)
+            try await pinned.put(url: object.url, json: object.json)
         } catch {
             return .failure(.write(error))
         }

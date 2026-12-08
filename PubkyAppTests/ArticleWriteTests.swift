@@ -33,22 +33,23 @@ struct ArticlePreparationTests {
         let sdk = FakePubkySDKClient()
         let post = try makeService(sdk: sdk).prepareArticle(title: "  My title  ", body: "\n Body text \n", explicitTags: [])
 
-        let envelope = SocialWriteService.articleJSON(title: "  My title  ", body: "\n Body text \n")
-        #expect(envelope == #"{"title":"My title","body":"Body text"}"#, "trimmed, title first, as JSON.stringify writes it")
-        #expect(post.kind == .long)
-        #expect(post.content == envelope)
+        let parsed = try #require(ArticleContent.parse(post.content))
+        #expect(parsed.title == "My title")
+        #expect(parsed.body == "\n Body text \n", "v1 preserves article body whitespace")
+        #expect(parsed.coverImage == nil)
+        #expect(post.kind == .article)
         let json = try fields(post.json)
-        #expect(json["kind"] as? String == "long")
-        #expect(json["content"] as? String == envelope)
+        #expect(json["kind"] as? String == "article")
+        #expect(json["content"] as? String == post.content)
         #expect(json["parent"] == nil || json["parent"] is NSNull)
         #expect(json["embed"] == nil || json["embed"] is NSNull)
         #expect(post.parentURI == nil && post.parentCompositeID == nil && post.repostedURI == nil)
         #expect(post.attachments.isEmpty)
         #expect(post.id.count == 13)
-        #expect(post.url == "pubky://\(viewer)/pub/pubky.app/posts/\(post.id)")
+        #expect(post.url == "pubky://\(viewer)/pub/social/v1/posts/\(post.id)")
+        #expect(post.versionURL == "pubky://\(viewer)/pub/social/v1/posts/\(post.id)/\(post.editID).json")
         #expect(post.authorPubky == viewer)
         #expect(sdk.writeCalls.isEmpty, "preparing writes nothing")
-        #expect(ArticleContent.parse(post.content)?.title == "My title", "the reader reads it back")
     }
 
     @Test func theTagsAreTheExplicitOnesThenTheBodysHashtags() throws {
@@ -81,17 +82,21 @@ struct ArticlePreparationTests {
 
     @Test func theCoverIsTheOnlyAttachment() throws {
         let service = makeService()
-        let cover = PostAttachment(uri: coverURI, contentType: "image/jpeg")
+        let v1Cover = "pubky://\(viewer)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.jpg"
+        let cover = PostAttachment(uri: v1Cover, contentType: "image/jpeg")
         let withCover = try service.prepareArticle(title: "T", body: "B", explicitTags: [], attachments: [cover])
-        #expect(withCover.attachments == [coverURI])
-        #expect(withCover.kind == .long, "a cover does not make it an image post")
+        #expect(withCover.attachments.isEmpty, "v1 stores the cover in the envelope's cover_image, not attachments")
+        #expect(withCover.kind == .article, "a cover does not make it an image post")
+        let parsedCover = try #require(ArticleContent.parse(withCover.content))
+        #expect(parsedCover.coverImage == v1Cover)
         let json = try fields(withCover.json)
-        #expect(json["attachments"] as? [String] == [coverURI])
-        #expect(json["kind"] as? String == "long")
+        #expect(json["attachments"] == nil || (json["attachments"] as? [Any])?.isEmpty == true)
+        #expect(json["kind"] as? String == "article")
 
         let without = try service.prepareArticle(title: "T", body: "B", explicitTags: [])
         let withoutJSON = try fields(without.json)
-        #expect(withoutJSON["attachments"] == nil || withoutJSON["attachments"] is NSNull)
+        #expect(withoutJSON["attachments"] == nil || (withoutJSON["attachments"] as? [Any])?.isEmpty == true)
+        #expect(ArticleContent.parse(without.content)?.coverImage == nil)
     }
 }
 
@@ -134,19 +139,22 @@ struct ArticleMediaPublishTests {
         )
 
         let uploaded = try #require(result.attachments.first)
+        #expect(rig.transport.putCalls.count == 1, "v1 uploads the cover bytes directly to /pub/social/v1/files/")
         let puts = rig.sdk.writeCalls.filter { $0.method == "PUT" }.map(\.url)
-        #expect(puts.count == 3, "the file record, the post, one tag: \(puts)")
-        #expect(puts[0] == uploaded.fileURI, "the cover's record first")
-        #expect(puts[1] == result.post.url, "then the article")
-        #expect(puts[2].contains("/tags/"), "then its tags")
+        try #require(puts.count == 2, "the article version, then one tag: \(puts)")
+        #expect(puts[0] == result.post.versionURL, "the article first")
+        #expect(puts[1].contains("/pub/social/v1/tags/"), "then its tags")
 
-        #expect(result.post.kind == .long)
-        #expect(result.post.attachments == [uploaded.fileURI])
-        let call = try #require(rig.sdk.writeCalls.first { $0.url == result.post.url })
+        #expect(result.post.kind == .article)
+        #expect(result.post.attachments.isEmpty)
+        let call = try #require(rig.sdk.writeCalls.first { $0.url == result.post.versionURL })
         let json = try fields(call.content)
-        #expect(json["kind"] as? String == "long")
-        #expect(json["attachments"] as? [String] == [uploaded.fileURI])
-        #expect(json["content"] as? String == SocialWriteService.articleJSON(title: "Title", body: "Body #swift"))
+        #expect(json["kind"] as? String == "article")
+        let content = try #require(json["content"] as? String)
+        let parsed = try #require(ArticleContent.parse(content))
+        #expect(parsed.title == "Title")
+        #expect(parsed.body == "Body #swift")
+        #expect(parsed.coverImage == uploaded.fileURI)
     }
 
     @Test func aPublishWithoutATitleStaysAPostOfItsKind() async throws {

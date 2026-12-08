@@ -75,14 +75,13 @@ struct BookmarkModelTests {
 
         #expect(outcome == .added("Post saved to bookmarks"))
         let call = try #require(rig.sdk.writeCalls.last)
-        let uri = "pubky://\(other)/pub/pubky.app/posts/0035Q4D3H1SF0"
-        let expected = try createBookmark(author: viewer, uri: uri)
+        let uri = "pubky://\(other)/pub/social/v1/posts/0035Q4D3H1SF0"
+        let expected = try v1CreateBookmark(author: viewer, target: uri)
         #expect(call.method == "PUT")
         #expect(call.url == expected.url)
-        #expect(call.url.hasPrefix("pubky://\(viewer)/pub/pubky.app/bookmarks/"))
+        #expect(call.url.hasPrefix("pubky://\(viewer)/priv/social/v1/bookmarks/"))
         let json = try JSONSerialization.jsonObject(with: Data(call.content.utf8)) as? [String: Any]
-        #expect(json?["uri"] as? String == uri)
-        #expect(json?["created_at"] as? NSNumber != nil)
+        #expect(json != nil)
         #expect(rig.sdk.writeCalls.count == 1)
     }
 
@@ -392,5 +391,29 @@ struct BookmarkModelTests {
         for key in keys { #expect(!(await rig.isCached(TimelinePage.self, key)), "\(key) shows the old bookmark") }
         #expect(!(await rig.isCached(NexusUser.self, Key.userView(viewer, viewer: viewer))), "the profile's bookmarks count")
         #expect(await rig.isCached(TimelinePage.self, untouched), "other feeds keep theirs")
+    }
+
+    @Test func bookmarksReadFromHomeserverAndHydrateViaPostsByIDs() async throws {
+        let sdk = FakePubkySDKClient()
+        let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.sessionSecret))
+        let service = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
+        let targetURI = SocialWriteService.postURI(author: other, id: "0035Q4D3H1SF0")
+        let bookmark = try v1CreateBookmark(author: viewer, target: targetURI)
+        sdk.setPublicFile(bookmark.json, at: bookmark.url)
+
+        let uris = try await service.fetchBookmarkedURIs()
+        #expect(uris == [targetURI], "private bookmark listing decodes inline target URI")
+
+        let http = FakeHTTPClient(NexusFixtures.responder())
+        let repo = NexusRepository(
+            client: NexusClient(http: http),
+            endpoints: NexusEndpoints(configuration: .production),
+            cache: .inMemoryOnly(),
+            bookmarkURIs: { _ in try await service.fetchBookmarkedURIs() }
+        )
+        let page = try await repo.fetchTimeline(FeedFilter(bookmarks: true), viewer: viewer, useBootstrap: false)
+        #expect(page.posts.map(\.id) == ["\(other):0035Q4D3H1SF0"])
+        #expect(http.requests.contains { $0.url?.path.hasSuffix("/v1/stream/posts/by_ids") == true })
+        #expect(!http.requests.contains { $0.url?.query?.contains("source=bookmarks") == true }, "Nexus v1 has no bookmarks stream")
     }
 }

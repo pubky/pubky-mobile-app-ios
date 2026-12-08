@@ -186,7 +186,7 @@ struct ArticleComposerTests {
         let post = try #require(rig.postCalls.first)
         #expect(rig.postCalls.count == 1)
         let json = try fields(post.content)
-        #expect(json["kind"] as? String == "long")
+        #expect(json["kind"] as? String == "article")
         #expect(json["content"] as? String == envelope)
 
         let order = rig.putCalls.map(\.url)
@@ -196,7 +196,7 @@ struct ArticleComposerTests {
         #expect(labels == ["explicit", "swift"], "the explicit tag, then the body's hashtag, never the title's")
 
         let published = try #require(rig.model.published)
-        #expect(published.post.details.kind == "long", "the local copy is an article")
+        #expect(published.post.details.kind == "article", "the local copy is an article")
         #expect(published.post.details.content == envelope)
     }
 
@@ -299,16 +299,20 @@ struct ArticleComposerTests {
 
         await rig.model.publish()
         #expect(rig.model.phase == .published)
-        #expect(rig.transport.putCalls.count == 1, "the cover's blob")
+        #expect(rig.transport.putCalls.count == 1, "the cover uploaded directly to /pub/social/v1/files/")
+        let coverFilename = try #require(rig.transport.putCalls.first?.upload.v1Filename)
+        let coverURI = "pubky://\(ComposerTestRig.viewer)/pub/social/v1/files/\(coverFilename)"
         let urls = rig.putCalls.map(\.url)
-        let record = try #require(rig.fileRecordCalls.first)
         let post = try #require(rig.postCalls.first)
-        #expect(urls == [record.url, post.url], "the cover's file record, then the article")
+        #expect(urls == [post.url], "only the article JSON PUT goes through sdk.writeCalls in v1")
         let json = try fields(post.content)
-        #expect(json["kind"] as? String == "long")
-        #expect(json["attachments"] as? [String] == [record.url])
-        #expect(json["content"] as? String == SocialWriteService.articleJSON(title: "With a cover", body: "Body"))
-        #expect(rig.model.published?.post.details.kind == "long")
+        #expect(json["kind"] as? String == "article")
+        let content = try #require(json["content"] as? String)
+        let parsed = try #require(ArticleContent.parse(content))
+        #expect(parsed.title == "With a cover")
+        #expect(parsed.body == "Body")
+        #expect(parsed.coverImage == coverURI)
+        #expect(rig.model.published?.post.details.kind == "article")
     }
 
     // MARK: Labels

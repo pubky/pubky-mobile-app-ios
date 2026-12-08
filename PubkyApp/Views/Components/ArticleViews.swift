@@ -6,6 +6,8 @@ import SwiftUI
 struct ArticleCardView: View {
     let article: ArticleContent
     let attachments: [NexusFileDetails]
+    /// Raw stored `post.details.attachments` URIs in slot order so slot-0 cover checks never shift on missing details.
+    var attachmentURIs: [String]? = nil
     let endpoints: NexusEndpoints
 
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
@@ -49,26 +51,49 @@ struct ArticleCardView: View {
     }
 
     private var coverURL: URL? {
-        Self.coverURL(attachments: attachments, article: article, path: { $0.feedOrMain }, endpoints: endpoints, localFile: { localPosts?.localFileURL(for: $0) })
+        Self.coverURL(
+            attachments: attachments,
+            attachmentURIs: attachmentURIs,
+            article: article,
+            path: { $0.feedOrMain },
+            endpoints: endpoints,
+            localFile: { localPosts?.localFileURL(for: $0) }
+        )
     }
 
-    /// The cover: for a v1 article with `cover_image` in its envelope (web `resolveArticleCover` rule A), that URI if
-    /// it names a public image (a v1 public file through the v1 route, or a hydrated attachment); otherwise (rule B,
-    /// 0.x articles and articles without `cover_image`), the first attachment when it is an image and the body does not
-    /// use slot 0 inline, at the CDN rendition `path` picks. A file the viewer just uploaded is read from the local copy
-    /// `localFile` keeps while it keeps it (as `RemoteImage` does for photos), because the CDN may not have it yet.
-    nonisolated static func coverURL(attachments: [NexusFileDetails], article: ArticleContent, path: (NexusFileURLs) -> String, endpoints: NexusEndpoints, localFile: (String) -> URL?) -> URL? {
-        if let coverURI = article.coverImage {
-            if let local = localFile(coverURI) { return local }
-            if let file = NexusFileDetails.v1Media(uri: coverURI) {
+    /// Resolves the article's cover image per web `resolveArticleCover` (after pubky/pubky-app#3253 removed rule A'):
+    /// - Rule A: when the envelope carries a `cover_image` key (`hasCoverImageField`), use that URI if it resolves
+    ///   to an image, or `nil` when `null`/empty (never falls back to slot 0).
+    /// - Rule B: for 0.x articles without `cover_image`, slot 0 of raw `attachmentURIs` (or `attachments.first` when
+    ///   raw URIs aren't supplied) unless the body references `attachment:0`.
+    nonisolated static func coverURL(
+        attachments: [NexusFileDetails],
+        attachmentURIs: [String]? = nil,
+        article: ArticleContent,
+        path: (NexusFileURLs) -> String,
+        endpoints: NexusEndpoints,
+        localFile: (String) -> URL?
+    ) -> URL? {
+        func resolve(_ uri: String) -> URL? {
+            if let local = localFile(uri) { return local }
+            if let file = NexusFileDetails.v1Media(uri: uri) {
                 return file.isImage ? endpoints.fileURL(relativePath: path(file.urls)) : nil
             }
-            if let file = attachments.first(where: { $0.uri == coverURI }) {
+            if let file = attachments.first(where: { $0.uri == uri }) {
                 return file.isImage ? endpoints.fileURL(relativePath: path(file.urls)) : nil
             }
             return nil
         }
-        guard let first = attachments.first, first.isImage, !article.referencesSlotZero else { return nil }
+
+        if article.hasCoverImageField {
+            guard let coverURI = article.coverImage else { return nil }
+            return resolve(coverURI)
+        }
+        guard !article.referencesSlotZero else { return nil }
+        if let rawFirst = attachmentURIs?.first {
+            return resolve(rawFirst)
+        }
+        guard let first = attachments.first, first.isImage else { return nil }
         return localFile(first.uri) ?? endpoints.fileURL(relativePath: path(first.urls))
     }
 }
@@ -77,6 +102,7 @@ struct ArticleCardView: View {
 struct ArticleDetailView: View {
     let article: ArticleContent
     let attachments: [NexusFileDetails]
+    var attachmentURIs: [String]? = nil
     let endpoints: NexusEndpoints
 
     @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
@@ -106,11 +132,23 @@ struct ArticleDetailView: View {
                     .accessibilityLabel("Cover image")
             }
 
-            MarkdownBlocksView(items: PostRenderCache.shared.blockItems(fromMarkdown: article.body), attachments: attachments, endpoints: endpoints)
+            MarkdownBlocksView(
+                items: PostRenderCache.shared.blockItems(fromMarkdown: article.body),
+                attachments: attachments,
+                attachmentURIs: attachmentURIs,
+                endpoints: endpoints
+            )
         }
     }
 
     private var coverURL: URL? {
-        ArticleCardView.coverURL(attachments: attachments, article: article, path: { $0.main }, endpoints: endpoints, localFile: { localPosts?.localFileURL(for: $0) })
+        ArticleCardView.coverURL(
+            attachments: attachments,
+            attachmentURIs: attachmentURIs,
+            article: article,
+            path: { $0.main },
+            endpoints: endpoints,
+            localFile: { localPosts?.localFileURL(for: $0) }
+        )
     }
 }

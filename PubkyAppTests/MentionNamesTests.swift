@@ -99,7 +99,7 @@ private final class NameServer: Sendable {
         let state = self.state
         state.withLock { $0.names = names }
         http = FakeHTTPClient { request in
-            guard request.url?.path.hasSuffix("/v0/stream/users/by_ids") == true else { return .http(status: 404, body: Data()) }
+            guard request.url?.path.hasSuffix("/v1/stream/users/by_ids") == true else { return .http(status: 404, body: Data()) }
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let requested = body?["user_ids"] as? [String] ?? []
             let (names, failing) = state.withLock { state in
@@ -192,7 +192,7 @@ struct MentionNamesTests {
 
     @Test func pubkysAskedForDuringALookupGoOutOnceAfterIt() async {
         let server = NameServer([alice: "Alice", bob: "Bob"])
-        server.http.hold { $0.url?.path.hasSuffix("/v0/stream/users/by_ids") == true }
+        server.http.hold { $0.url?.path.hasSuffix("/v1/stream/users/by_ids") == true }
         let store = makeStore(server)
         store.request([alice])
         await server.http.waitUntilHeld(1)

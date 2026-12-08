@@ -42,7 +42,7 @@ struct NotificationsLastReadTests {
     }
 
     @Test func theMarkLivesAtTheWebsPath() {
-        #expect(sync(FakePubkySDKClient()).lastReadURL == "pubky://\(viewer)/pub/pubky.app/last_read")
+        #expect(sync(FakePubkySDKClient()).lastReadURL == "pubky://\(viewer)/priv/app.pubky/v1/last_read.json")
     }
 
     @Test func notificationsReadOnAnotherDeviceAreNotNewHere() async {

@@ -512,7 +512,7 @@ final class ComposerModel {
 
     /// Opens on the post's text, or on an article's title and body, with the caret at the end.
     private func seedEdit(from post: TimelinePost) {
-        if post.details.kind == PostKind.long.rawValue, let article = ArticleContent.parse(post.details.content) {
+        if PostKind(wireValue: post.details.kind) == .article, let article = ArticleContent.parse(post.details.content) {
             isArticle = true
             skipsTitleCheck = true
             articleTitle = article.title
@@ -526,7 +526,7 @@ final class ComposerModel {
         contentDidChange()
     }
 
-    /// The edit: prepare (unless a retry already has the object), PUT it under the post's own id, then show it
+    /// The edit: prepare (unless a retry already has the object), PUT its new v1 version leaf, then show it
     /// everywhere. Never recorded as a new post and never tagged. A failure keeps the object, so a retry re-sends it.
     private func publishEdit(of original: TimelinePost) async {
         let post: PreparedPost
@@ -535,9 +535,9 @@ final class ComposerModel {
         } else {
             do {
                 if isArticle {
-                    post = try writes.prepareArticleEdit(of: original, title: articleTitle, body: text)
+                    post = try await writes.prepareArticleEdit(of: original, title: articleTitle, body: text)
                 } else {
-                    post = try writes.prepareEdit(of: original, content: text)
+                    post = try await writes.prepareEdit(of: original, content: text)
                 }
             } catch {
                 phase = .failed(.write(error))

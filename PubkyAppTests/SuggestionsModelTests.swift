@@ -29,15 +29,15 @@ private func userJSON(_ id: String, _ scenario: Scenario) -> [String: Any] {
 private func responder(_ scenario: Scenario) -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
     { request in
         guard let path = request.url?.path else { return .http(status: 404, body: Data()) }
-        if path.hasSuffix("/v0/stream/users/ids") {
+        if path.hasSuffix("/v1/stream/users/ids") {
             return .http(status: 200, body: NexusFixtures.data(scenario.ids))
         }
-        if path.hasSuffix("/v0/stream/users/by_ids") {
+        if path.hasSuffix("/v1/stream/users/by_ids") {
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let asked = body?["user_ids"] as? [String] ?? []
             return .http(status: 200, body: NexusFixtures.data(asked.reversed().map { userJSON($0, scenario) }))
         }
-        if path.hasSuffix("/v0/stream/users") {
+        if path.hasSuffix("/v1/stream/users") {
             return .http(status: 200, body: NexusFixtures.data(scenario.ids.map { userJSON($0, scenario) }))
         }
         return .http(status: 404, body: Data())
@@ -78,7 +78,10 @@ private struct Rig {
 
     /// The follows the homeserver saw, in order.
     var followPuts: [String] {
-        sdk.writeCalls.filter { $0.method == "PUT" && $0.url.contains("/follows/") }.map { String($0.url.split(separator: "/").last ?? "") }
+        sdk.writeCalls.filter { $0.method == "PUT" && $0.url.contains("/follows/") }.map {
+            let last = String($0.url.split(separator: "/").last ?? "")
+            return last.hasSuffix(".json") ? String(last.dropLast(5)) : last
+        }
     }
 }
 
@@ -92,9 +95,9 @@ struct SuggestionsModelTests {
         #expect(rig.model.phase == .idle)
         await rig.model.load(interests: ["music", "bitcoin"])
 
-        let idsRequest = try #require(rig.requests(endingWith: "/v0/stream/users/ids").first)
+        let idsRequest = try #require(rig.requests(endingWith: "/v1/stream/users/ids").first)
         #expect(rig.query(idsRequest) == ["source": "starter_pack", "tags": "music,bitcoin", "viewer_id": viewer, "limit": "10"], "the tags in the order picked")
-        let byIDs = try #require(rig.requests(endingWith: "/v0/stream/users/by_ids").first)
+        let byIDs = try #require(rig.requests(endingWith: "/v1/stream/users/by_ids").first)
         #expect(byIDs.httpMethod == "POST")
         let body = rig.body(byIDs)
         #expect(body["user_ids"] as? [String] == [ana, ben, cat])
@@ -111,8 +114,8 @@ struct SuggestionsModelTests {
         let rig = Rig(Scenario(ids: [ana, ben]))
         await rig.model.load(interests: [])
 
-        #expect(rig.requests(endingWith: "/v0/stream/users/ids").isEmpty, "no starter pack without interests")
-        let request = try #require(rig.requests(endingWith: "/v0/stream/users").first)
+        #expect(rig.requests(endingWith: "/v1/stream/users/ids").isEmpty, "no starter pack without interests")
+        let request = try #require(rig.requests(endingWith: "/v1/stream/users").first)
         #expect(rig.query(request) == ["source": "influencers", "timeframe": "this_month", "viewer_id": viewer, "limit": "10"])
         #expect(rig.http.requests.count == 1)
         #expect(rig.model.suggestions.map(\.id) == [ana, ben])
@@ -143,7 +146,7 @@ struct SuggestionsModelTests {
         let rig = Rig()
         await rig.model.load(interests: ["bitcoin", "music"])
         await rig.model.load(interests: ["bitcoin", "music"])
-        #expect(rig.requests(endingWith: "/v0/stream/users/ids").count == 1)
+        #expect(rig.requests(endingWith: "/v1/stream/users/ids").count == 1)
         #expect(rig.model.phase == .loaded && rig.model.suggestions.count == 3)
     }
 
@@ -152,7 +155,7 @@ struct SuggestionsModelTests {
         await rig.model.load(interests: ["bitcoin"])
         await rig.model.load(interests: ["bitcoin", "music"])
         await rig.model.load(interests: ["music", "bitcoin"])
-        let tags = rig.requests(endingWith: "/v0/stream/users/ids").map { rig.query($0)["tags"] }
+        let tags = rig.requests(endingWith: "/v1/stream/users/ids").map { rig.query($0)["tags"] }
         #expect(tags == ["bitcoin", "bitcoin,music", "music,bitcoin"], "the order is part of the request, so a new order loads again")
     }
 

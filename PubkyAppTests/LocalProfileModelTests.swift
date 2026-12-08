@@ -50,7 +50,7 @@ struct LocalProfileModelTests {
 
         let entry = try #require(rig.model.entry)
         #expect(entry.name == "Satoshi" && entry.bio == "Bitcoin", "trimmed by specs")
-        #expect(entry.links == [NexusUserDetails.Link(title: "WEBSITE", url: "https://example.com/")], "the URL as specs normalised it")
+        #expect(entry.links == [NexusUserDetails.Link(title: "WEBSITE", url: "https://example.com")], "the URL as specs normalised it")
         #expect(entry.image == nil && entry.avatar == .unchanged)
     }
 

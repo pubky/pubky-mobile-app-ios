@@ -633,6 +633,36 @@ impl AppSession {
         .await
     }
 
+    /// Authenticated `GET` of a UTF-8 text file under the user's storage (`/pub/...` or `/priv/...`); `None` on 404/410.
+    pub async fn get_text(
+        self: Arc<Self>,
+        path: String,
+        cancel: Arc<CancelToken>,
+    ) -> Result<Option<String>> {
+        work(cancel, async move {
+            let path = self.path(&path)?;
+            self.recover(|| async {
+                match self.session.storage().get(path.as_str()).await {
+                    Ok(response) => response
+                        .text()
+                        .await
+                        .map(Some)
+                        .map_err(|_| SendError::App(AppError::Network)),
+                    Err(error) => {
+                        let mapped = storage_error(error);
+                        if mapped == AppError::NotFound {
+                            Ok(None)
+                        } else {
+                            Err(SendError::App(mapped))
+                        }
+                    }
+                }
+            })
+            .await
+        })
+        .await
+    }
+
     pub async fn put_text(
         self: Arc<Self>,
         path: String,

@@ -166,12 +166,12 @@ struct OwnProfileCountsTests {
     @Test func aDeletedPostTakesOneOffAndAPostKeptAsATombstoneDoesNot() async {
         let rig = Rig()
         #expect(rig.deleted.ownPostCount(10) == 10)
-        await rig.deleted.delete(fixturePost("0035Q4D3H1SF1", author: viewer))
+        await rig.deleted.delete(fixturePost("0035Q4D3H1SF2", author: viewer))
         #expect(rig.deleted.ownPostCount(10) == 9)
         #expect(rig.deleted.ownReplyCount(10) == 10, "a root post is not a reply")
-        await rig.deleted.delete(fixturePost("0035Q4D3H1SF2", author: viewer, tags: [("keeper", 1)]))
+        await rig.deleted.delete(fixturePost("0035Q4D3H1SF4", author: viewer, tags: [("keeper", 1)]))
         #expect(rig.deleted.ownPostCount(10) == 9, "Nexus keeps it as a tombstone: still counted")
-        await rig.deleted.delete(fixturePost("0035Q4D3H1SF3", author: viewer, replied: postURI(parentID)))
+        await rig.deleted.delete(fixturePost("0035Q4D3H1SF6", author: viewer, replied: postURI(parentID)))
         #expect(rig.deleted.ownReplyCount(10) == 9)
         #expect(rig.deleted.ownPostCount(0) == 0, "never below zero")
 
@@ -197,7 +197,7 @@ struct OwnProfileCountsTests {
     func aPostPublishedThenDeletedLeavesTheCountWhereItWas(nexusPosts: Int, note: String) async throws {
         let rig = Rig()
         try await rig.openOwnProfile()
-        await rig.localPosts.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        await rig.localPosts.record(prepared("0035Q4D3H1SF2"), writtenTags: [], author: nil)
         let local = try #require(rig.localPosts.postsOnTop(for: FeedFilter(author: viewer), excluding: []).first)
         await rig.deleted.delete(local)
 
@@ -208,8 +208,8 @@ struct OwnProfileCountsTests {
     @Test func onlyTheViewersOwnProfileIsAdjusted() async throws {
         let rig = Rig()
         try await rig.openOwnProfile()
-        await rig.localPosts.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
-        await rig.deleted.delete(fixturePost("0035Q4D3H1SF9", author: viewer))
+        await rig.localPosts.record(prepared("0035Q4D3H1SF2"), writtenTags: [], author: nil)
+        await rig.deleted.delete(fixturePost("0035Q4D3H1SF8", author: viewer))
         let counts = NexusUserCounts(tagged: 0, tags: 0, uniqueTags: 0, posts: 1, replies: 0, collections: 0, following: 0, followers: 0, friends: 0, bookmarks: 0)
 
         let own = ProfileScreenModel(repository: rig.repository, pubky: viewer, viewer: viewer)

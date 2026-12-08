@@ -28,8 +28,14 @@ protocol AuthenticatedSession: Sendable {
     var capabilities: [String] { get }
     /// What `GrantAuthClient.restoreSession` takes back. A bearer-equivalent secret: Keychain only.
     func exportSecret() async throws -> String
-    /// PUT of UTF-8 content at a `pubky://…/pub/…` URL or `/pub/…` path of the session's own user.
+    /// PUT of UTF-8 content at a `pubky://…/pub/…` or `/priv/…` path of the session's own user.
     func putText(path: String, text: String) async throws
+    /// Authenticated GET of a UTF-8 file under `/pub/…` or `/priv/…`; `nil` on 404/410.
+    func getText(path: String) async throws -> String?
+    /// Authenticated directory listing (`path` ends in `/`), returning `pubky://` URLs; empty on 404.
+    func list(path: String, cursor: String?, limit: UInt16?, reverse: Bool, shallow: Bool) async throws -> [String]
+    /// Authenticated `HEAD` existence check under `/pub/…` or `/priv/…`.
+    func exists(path: String) async throws -> Bool
     /// Streamed PUT of a local file; the crate has the watchdog and the retries.
     func putFile(path: String, fileURL: URL) async throws
     func delete(path: String) async throws
@@ -44,6 +50,29 @@ protocol AuthenticatedSession: Sendable {
         stopOnLegacyData: Bool,
         onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void
     ) async throws -> SocialMigrationReport
+}
+
+extension AuthenticatedSession {
+    /// Lists every entry under `path` (ending in `/`) across cursor pages. Returns `[]` on 404.
+    func listAll(path: String, limit: UInt16 = 500, reverse: Bool = false, shallow: Bool = false) async throws -> [String] {
+        var results: [String] = []
+        var cursor: String?
+        var seenCursors: Set<String> = []
+        while true {
+            let page: [String]
+            do {
+                page = try await list(path: path, cursor: cursor, limit: limit, reverse: reverse, shallow: shallow)
+            } catch SessionCallError.notFound {
+                break
+            }
+            if page.isEmpty { break }
+            results.append(contentsOf: page)
+            if page.count < Int(limit) { break }
+            guard let last = page.last, seenCursors.insert(last).inserted else { break }
+            cursor = last
+        }
+        return results
+    }
 }
 
 /// One sign-in or sign-up attempt (the crate's `GrantAuthFlow`). The relay listener runs from the moment it exists.

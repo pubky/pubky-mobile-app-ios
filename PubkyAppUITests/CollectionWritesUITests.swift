@@ -142,7 +142,7 @@ final class CollectionWritesUITests: XCTestCase {
     func testAddingAPostToACollection() {
         let app = launch(["-uiCollectionFixtures"])
         openSaveSheet(app, cardContaining: Self.picture)
-        let row = app.buttons["save.collection.0035QCOLL0001"]
+        let row = app.buttons["save.collection.0035QC0000000"]
         XCTAssertTrue(row.waitForExistence(timeout: 10), "the viewer's collection is a row")
         XCTAssertTrue(row.label.contains("Reading list"))
         XCTAssertFalse(row.isSelected)
@@ -166,7 +166,7 @@ final class CollectionWritesUITests: XCTestCase {
         XCTAssertTrue(card(app, containing: Self.hello).waitForExistence(timeout: 10))
 
         openSaveSheet(app, cardContaining: Self.hello)
-        let row = app.buttons["save.collection.0035QCOLL0001"]
+        let row = app.buttons["save.collection.0035QC0000000"]
         XCTAssertTrue(row.waitForExistence(timeout: 10))
         waitForSelected(row, true)
         row.tap()

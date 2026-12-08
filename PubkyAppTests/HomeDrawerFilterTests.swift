@@ -76,7 +76,7 @@ struct FeedTabSelectionTests {
 
     @Test func anIDThatIsNotListedFallsBackToTheDrawerTab() {
         #expect(FeedTabSelection(feeds: savedFeeds(), selectedFeedID: "FEEDGONE") == .drawer)
-        #expect(FeedTabSelection(feeds: [], selectedFeedID: "FEED0000000001") == .drawer, "the feeds have not loaded, or the feed was deleted elsewhere")
+        #expect(FeedTabSelection(feeds: [], selectedFeedID: "FEED0000000000000000000004") == .drawer, "the feeds have not loaded, or the feed was deleted elsewhere")
     }
 
     @Test func feedsWithEqualFiltersAreSelectedByID() throws {

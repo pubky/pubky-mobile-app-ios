@@ -125,7 +125,12 @@ enum MarkdownBlockParser {
 struct MarkdownBlocksView: View {
     let items: [MarkdownBlockItem]
     let attachments: [NexusFileDetails]
+    /// Raw stored `post.details.attachments` URIs in slot order, so inline `attachment:n` never shifts when a 0.x file
+    /// fails to hydrate or a URI repeats (web `PostArticleDetail`).
+    var attachmentURIs: [String]? = nil
     let endpoints: NexusEndpoints
+
+    @Environment(LocalPostsModel.self) private var localPosts: LocalPostsModel?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Spacing.s3) {
@@ -196,12 +201,41 @@ struct MarkdownBlocksView: View {
         }
     }
 
-    /// `attachment:n` → the n-th attachment's `main` rendition; anything else as-is (http only).
+    /// `attachment:n` → resolves slot `n` per stored URI in `attachmentURIs` (falling back to `attachments[n]`);
+    /// anything else as-is (http(s) only).
     private func imageURL(for destination: URL) -> URL? {
+        Self.resolveImageURL(
+            for: destination,
+            attachments: attachments,
+            attachmentURIs: attachmentURIs,
+            endpoints: endpoints,
+            localFile: { localPosts?.localFileURL(for: $0) }
+        )
+    }
+
+    nonisolated static func resolveImageURL(
+        for destination: URL,
+        attachments: [NexusFileDetails],
+        attachmentURIs: [String]? = nil,
+        endpoints: NexusEndpoints,
+        localFile: (String) -> URL? = { _ in nil }
+    ) -> URL? {
         if destination.scheme == "attachment" {
-            let text = destination.absoluteString.dropFirst("attachment:".count)
-            guard let index = Int(text), attachments.indices.contains(index), attachments[index].isImage else { return nil }
-            return endpoints.fileURL(relativePath: attachments[index].urls.main)
+            guard let slot = ArticleContent.attachmentSlot(of: destination) else { return nil }
+            if let uris = attachmentURIs {
+                guard uris.indices.contains(slot) else { return nil }
+                let uri = uris[slot]
+                if let local = localFile(uri) { return local }
+                if let file = NexusFileDetails.v1Media(uri: uri) {
+                    return file.isImage ? endpoints.fileURL(relativePath: file.urls.main) : nil
+                }
+                if let file = attachments.first(where: { $0.uri == uri }), file.isImage {
+                    return endpoints.fileURL(relativePath: file.urls.main)
+                }
+                return nil
+            }
+            guard attachments.indices.contains(slot), attachments[slot].isImage else { return nil }
+            return localFile(attachments[slot].uri) ?? endpoints.fileURL(relativePath: attachments[slot].urls.main)
         }
         guard let scheme = destination.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return nil }
         return destination

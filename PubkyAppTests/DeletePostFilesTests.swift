@@ -141,7 +141,7 @@ struct FileTableTests {
         let post = NexusFixtures.data(NexusFixtures.postJSON(id: "0035QFILES001", author: viewer, content: "Photo", indexedAt: 1_789_600_000_000, kind: "image", attachments: [mine, NexusFixtures.fileURI]))
         let files = NexusFixtures.data([NexusFixtures.fileJSON(uri: mine, owner: viewer, id: "FILE00000001"), NexusFixtures.fileJSON()])
         let repository = makeRepository { url in
-            if url.path.contains("/v0/post/") { return post }
+            if url.path.contains("/v1/post/") { return post }
             if url.path.hasSuffix("/v0/files/by_ids") { return files }
             return nil
         }
@@ -163,7 +163,7 @@ struct FileTableTests {
             "ids": ["stream": ["\(viewer):0035QFILES001"], "influencers": [], "recommended": [], "hot_tags": []],
             "indexed": true,
         ] as [String: Any])
-        let repository = makeRepository { url in url.path.hasSuffix("/v0/bootstrap/\(viewer)") ? bootstrap : nil }
+        let repository = makeRepository { url in url.path.hasSuffix("/v1/bootstrap/\(viewer)") ? bootstrap : nil }
 
         let page = try await repository.fetchTimeline(FeedFilter(reach: .following), viewer: viewer, useBootstrap: true)
         #expect(page.posts.first?.attachments.count == 2, "it came from the bootstrap")
@@ -470,9 +470,9 @@ struct DeletedPostsFilesTests {
         func connect(_ connection: Connection, to post: TimelinePost) async {
             switch connection {
             case .reply:
-                await localPosts.record(prepared("0035QREPLY001", replyingTo: post.id), writtenTags: [], author: nil, parentReplyCount: 0)
+                await localPosts.record(prepared("0035QREP1Y000", replyingTo: post.id), writtenTags: [], author: nil, parentReplyCount: 0)
             case .repost:
-                await localPosts.record(prepared("0035QREPOST01", repostOf: SocialWriteService.postURI(author: viewer, id: post.details.id)), writtenTags: [], author: nil, original: EmbeddedPost(post))
+                await localPosts.record(prepared("0035QREP0ST00", repostOf: SocialWriteService.postURI(author: viewer, id: post.details.id)), writtenTags: [], author: nil, original: EmbeddedPost(post))
             case .tag:
                 tags.showWritten(["keeper"], on: SocialWriteService.postURI(author: viewer, id: post.details.id))
             }
@@ -480,7 +480,7 @@ struct DeletedPostsFilesTests {
     }
 
     private static func postURL(_ post: TimelinePost) -> String {
-        SocialWriteService.postURI(author: viewer, id: post.details.id)
+        "pubky://\(viewer)/pub/pubky.app/posts/\(post.details.id)"
     }
 
     private let a = file(fileA, src: blobURI(blobA))
@@ -488,7 +488,7 @@ struct DeletedPostsFilesTests {
 
     @Test func deletingAPostNothingPointsAtDeletesItsFilesAfterThePost() async {
         let rig = Rig()
-        let post = ownPost("0035QDEL00010", files: [a, b])
+        let post = ownPost("0035QDE100010", files: [a, b])
         let model = rig.model()
 
         await model.delete(post)
@@ -500,8 +500,8 @@ struct DeletedPostsFilesTests {
 
     @Test func aPostSomethingPointsAtKeepsItsFiles() async {
         let rig = Rig()
-        let replied = ownPost("0035QDEL00010", files: [a], replies: 1)
-        let tagged = ownPost("0035QDEL00011", files: [b], tags: [("keeper", 1)])
+        let replied = ownPost("0035QDE100010", files: [a], replies: 1)
+        let tagged = ownPost("0035QDE100012", files: [b], tags: [("keeper", 1)])
         let model = rig.model()
 
         await model.delete(replied)
@@ -514,7 +514,7 @@ struct DeletedPostsFilesTests {
     @Test(arguments: Connection.allCases)
     func aConnectionNexusHasNotIndexedYetKeepsTheFiles(connection: Connection) async {
         let rig = Rig()
-        let post = ownPost("0035QDEL00010", files: [a])
+        let post = ownPost("0035QDE100010", files: [a])
         await rig.connect(connection, to: post)
 
         await rig.model().delete(post)
@@ -524,11 +524,11 @@ struct DeletedPostsFilesTests {
     @Test func anIndexedReplyTheViewerDeletedDoesNotLetTheFilesGoWhileSomeoneElsesRemains() async {
         let rig = Rig()
         let model = rig.model()
-        let reply = ownPost("0035QDEL00012", files: [], replied: postURI("0035QDEL00010", author: viewer))
+        let reply = ownPost("0035QDE100014", files: [], replied: postURI("0035QDE100010", author: viewer))
         await model.delete(reply)
 
         // Nexus has processed that delete, and counts one reply left: another person's.
-        let post = ownPost("0035QDEL00010", files: [a], replies: 1)
+        let post = ownPost("0035QDE100010", files: [a], replies: 1)
         await model.delete(post)
         #expect(rig.deletes == [Self.postURL(reply), Self.postURL(post)])
     }
@@ -536,19 +536,19 @@ struct DeletedPostsFilesTests {
     @Test func aReplyPublishedAfterOneWasDeletedKeepsTheFiles() async {
         let rig = Rig()
         let model = rig.model()
-        let post = ownPost("0035QDEL00010", files: [a])
-        let reply = ownPost("0035QDEL00012", files: [], replied: postURI("0035QDEL00010", author: viewer))
+        let post = ownPost("0035QDE100010", files: [a])
+        let reply = ownPost("0035QDE100014", files: [], replied: postURI("0035QDE100010", author: viewer))
         await model.delete(reply)
 
         // Nexus has processed that delete (no replies left); the viewer replies again before its entry expires.
-        await rig.localPosts.record(prepared("0035QDEL00013", replyingTo: post.id), writtenTags: [], author: nil, parentReplyCount: 0)
+        await rig.localPosts.record(prepared("0035QDE100016", replyingTo: post.id), writtenTags: [], author: nil, parentReplyCount: 0)
         await model.delete(post)
         #expect(rig.deletes == [Self.postURL(reply), Self.postURL(post)])
     }
 
     @Test func aRefusedDeleteTouchesNoFile() async {
         let rig = Rig()
-        let post = ownPost("0035QDEL00010", files: [a])
+        let post = ownPost("0035QDE100010", files: [a])
         rig.sdk.setWriteFailure(ffiError("delete", "403 Forbidden"), forURLsContaining: "/posts/")
         let model = rig.model()
 
@@ -561,7 +561,7 @@ struct DeletedPostsFilesTests {
 
     @Test func aFailedCleanupKeepsTheDeleteAndSaysNothing() async {
         let rig = Rig()
-        let post = ownPost("0035QDEL00010", files: [a])
+        let post = ownPost("0035QDE100010", files: [a])
         rig.sdk.setWriteFailure(ffiError("delete", "500 Internal Server Error"), forURLsContaining: "/blobs/")
         let model = rig.model(sleep: giveUpAtOnce)
 
@@ -574,7 +574,7 @@ struct DeletedPostsFilesTests {
 
     @Test func withTheFlagOffOnlyThePostIsDeleted() async {
         let rig = Rig()
-        let post = ownPost("0035QDEL00010", files: [a, b])
+        let post = ownPost("0035QDE100010", files: [a, b])
 
         await rig.model(deletesFiles: false).delete(post)
         #expect(rig.deletes == [Self.postURL(post)])
@@ -584,7 +584,7 @@ struct DeletedPostsFilesTests {
         let rig = Rig()
         let image = PreparedImage(fileURL: FileManager.default.temporaryDirectory.appending(path: "\(fileA).jpg"), fileName: "\(fileA).jpg", contentType: "image/jpeg", byteCount: 10)
         let uploaded = UploadedAttachment(image: image, blobURI: blobURI(blobA), fileURI: fileURI(fileA), blobExistedBefore: false)
-        let local = await rig.localPosts.record(prepared("0035QDEL00014", attachments: [fileURI(fileA)], kind: .image), writtenTags: [], author: nil, attachments: [uploaded])
+        let local = await rig.localPosts.record(prepared("0035QDE100014", attachments: [fileURI(fileA)], kind: .image), writtenTags: [], author: nil, attachments: [uploaded])
 
         await rig.model().delete(local)
         #expect(rig.deletes == [Self.postURL(local), blobURI(blobA), fileURI(fileA)], "the local copy knows its blob")
@@ -592,7 +592,7 @@ struct DeletedPostsFilesTests {
 
     @Test(.timeLimit(.minutes(1))) func aSignOutDuringThePostDeleteStartsNoCleanup() async {
         let rig = Rig()
-        let post = ownPost("0035QDEL00010", files: [a])
+        let post = ownPost("0035QDE100010", files: [a])
         let model = rig.model()
         rig.sdk.holdWrites()
 
@@ -607,7 +607,7 @@ struct DeletedPostsFilesTests {
 
     @Test(.timeLimit(.minutes(1))) func theCleanupKeepsTheSessionItReadWhenItStarted() async throws {
         let rig = Rig()
-        let post = ownPost("0035QDEL00010", files: [a])
+        let post = ownPost("0035QDE100010", files: [a])
         let model = rig.model(sleep: giveUpAtOnce)
         rig.sdk.holdWrites()
 

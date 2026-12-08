@@ -195,7 +195,6 @@ struct SignInView: View {
             case .bitkitUnavailable: return "Bitkit isn't available"
             case .sdkFailed: return "Sign-in failed"
             case .persistenceFailed: return "Couldn't save your session"
-            case .migratedOnWeb: return "Your account needs an update"
             case .permissionsUpgradeRequired: return "Update your permissions"
             case .insufficientPermissions: return "Permissions not granted"
             }
@@ -219,8 +218,6 @@ struct SignInView: View {
                 return "The sign-in couldn't be completed. Check your connection and try again."
             case .persistenceFailed:
                 return "Your approval was received but the session couldn't be stored securely, so it was revoked. Try again."
-            case .migratedOnWeb:
-                return SignInNotice.migratedOnWebMessage
             case .permissionsUpgradeRequired:
                 return SignInNotice.permissionsUpgradeMessage
             case .insufficientPermissions:

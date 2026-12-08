@@ -1,7 +1,7 @@
 import XCTest
 
 /// Creating, editing and deleting saved feeds over the `restored` fixture, which has two saved feeds on the viewer's
-/// homeserver ("Mining" and "Bitcoin", ids `FEED0000000001` and `FEED0000000002`). The fake homeserver accepts every
+/// homeserver ("Mining" and "Bitcoin", ids `FEED0000000000000000000004` and `FEED0000000000000000000008`). The fake homeserver accepts every
 /// write, lists what is PUT and forgets what is DELETEd (or, with `-uiFailWritesTo /feeds/ 1`, fails the first one).
 @MainActor
 final class CustomFeedWritesUITests: XCTestCase {
@@ -91,7 +91,7 @@ final class CustomFeedWritesUITests: XCTestCase {
         XCTAssertTrue(tab.isSelected, "the new feed opens")
         XCTAssertFalse(app.buttons["home.feed.default"].isSelected)
         XCTAssertTrue(app.buttons["home.feed.edit"].exists, "and has the pencil")
-        XCTAssertTrue(app.buttons["home.feed.FEED0000000001"].exists, "the others are still there")
+        XCTAssertTrue(app.buttons["home.feed.FEED0000000000000000000004"].exists, "the others are still there")
     }
 
     func testSaveFeedNeedsANameAndATag() {
@@ -139,7 +139,7 @@ final class CustomFeedWritesUITests: XCTestCase {
 
     func testEditingAFeedRenamesItsTab() {
         let app = launch()
-        openEditFeed(app, tabID: "home.feed.FEED0000000001")
+        openEditFeed(app, tabID: "home.feed.FEED0000000000000000000004")
         XCTAssertEqual(app.textFields["feed.name"].value as? String, "Mining", "the form starts from the stored feed")
         XCTAssertTrue(element(app, "feed.tag.mining").exists)
         type(" news", intoNameOf: app)
@@ -153,22 +153,22 @@ final class CustomFeedWritesUITests: XCTestCase {
         XCTAssertTrue(renamed.waitForExistence(timeout: 10), "the tab shows the new name")
         XCTAssertTrue(renamed.isSelected, "and stays the open feed")
         // The fixture's id is not a hash of the config, so writing it again made a new file and removed the old one.
-        XCTAssertFalse(app.buttons["home.feed.FEED0000000001"].exists, "the old file's tab is gone")
-        XCTAssertTrue(app.buttons["home.feed.FEED0000000002"].exists)
+        XCTAssertFalse(app.buttons["home.feed.FEED0000000000000000000004"].exists, "the old file's tab is gone")
+        XCTAssertTrue(app.buttons["home.feed.FEED0000000000000000000008"].exists)
     }
 
     func testDeletingTheSelectedFeedGoesBackToTheDrawerTab() {
         let app = launch()
-        openEditFeed(app, tabID: "home.feed.FEED0000000001")
+        openEditFeed(app, tabID: "home.feed.FEED0000000000000000000004")
         let delete = app.buttons["feed.delete"]
         reveal(app, delete)
         delete.tap()
 
         XCTAssertTrue(app.staticTexts["Feed deleted"].waitForExistence(timeout: 10), "no question first, as on the web")
         XCTAssertTrue(element(app, "feed.sheet").waitForNonExistence(timeout: 10))
-        XCTAssertTrue(app.buttons["home.feed.FEED0000000001"].waitForNonExistence(timeout: 10), "its tab is gone")
+        XCTAssertTrue(app.buttons["home.feed.FEED0000000000000000000004"].waitForNonExistence(timeout: 10), "its tab is gone")
         XCTAssertTrue(app.buttons["home.feed.default"].isSelected, "the drawer's tab is the open feed again")
         XCTAssertFalse(app.buttons["home.feed.edit"].exists, "and has no pencil")
-        XCTAssertTrue(app.buttons["home.feed.FEED0000000002"].exists)
+        XCTAssertTrue(app.buttons["home.feed.FEED0000000000000000000008"].exists)
     }
 }

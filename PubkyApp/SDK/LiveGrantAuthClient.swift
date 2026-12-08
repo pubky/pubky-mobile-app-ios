@@ -147,6 +147,32 @@ private final class LiveAuthenticatedSession: AuthenticatedSession, @unchecked S
         }
     }
 
+    func getText(path: String) async throws -> String? {
+        try await withCancelToken { token in
+            try await session.getText(path: path, cancel: token)
+        }
+    }
+
+    func list(path: String, cursor: String?, limit: UInt16?, reverse: Bool, shallow: Bool) async throws -> [String] {
+        do {
+            return try await withCancelToken { token in
+                try await session.list(
+                    path: path,
+                    options: StorageListOptions(reverse: reverse, shallow: shallow, limit: limit, cursor: cursor),
+                    cancel: token
+                )
+            }
+        } catch SessionCallError.notFound {
+            return []
+        }
+    }
+
+    func exists(path: String) async throws -> Bool {
+        try await withCancelToken { token in
+            try await session.stats(path: path, cancel: token) != nil
+        }
+    }
+
     func putFile(path: String, fileURL: URL) async throws {
         try await withCancelToken { token in
             try await session.putFile(path: path, filePath: fileURL.path(percentEncoded: false), cancel: token)

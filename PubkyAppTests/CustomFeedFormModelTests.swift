@@ -198,7 +198,8 @@ struct CustomFeedFormModelTests {
 
     @Test func editWritesTheChangedFieldsAndKeepsTheRest() async throws {
         let rig = Rig()
-        let mining = try storedFeed(id: "FEEDOLD", name: "Mining", icon: "pickaxe", tags: ["mining"], layout: "columns")
+        let oldID = "FEED000000000000000000000C"
+        let mining = try storedFeed(id: oldID, name: "Mining", icon: "pickaxe", tags: ["mining"], layout: "columns")
         let form = rig.form(.edit(mining))
         form.name = "Mining news"
         form.sort = "popularity"
@@ -207,8 +208,8 @@ struct CustomFeedFormModelTests {
         let saved = try #require(await form.save())
 
         let calls = rig.sdk.writeCalls
-        #expect(calls.map(\.method) == ["PUT", "DELETE"], "a changed config is a new file, and the old one goes")
-        #expect(calls[1].url == "pubky://\(viewer)/pub/pubky.app/feeds/FEEDOLD")
+        #expect(calls.map(\.method) == ["PUT", "DELETE", "DELETE"], "a changed config is a new file, then v1 public and private old copies go")
+        #expect(calls.contains { $0.method == "DELETE" && $0.url == "pubky://\(viewer)/priv/social/v1/feeds/\(oldID).json" })
         let json = try written(calls.first)
         #expect(json["name"] as? String == "Mining news")
         #expect(json["icon"] as? String == "pickaxe", "the stored icon stays")
@@ -217,7 +218,7 @@ struct CustomFeedFormModelTests {
         #expect(feed["layout"] as? String == "cards")
         #expect(feed["content"] as? String == "image")
         #expect(feed["tags"] as? [String] == ["mining"])
-        #expect(saved.id != "FEEDOLD")
+        #expect(saved.id != oldID)
     }
 
     @Test func whatTheFormCannotOfferIsWrittenBackAsItWas() async throws {
@@ -229,7 +230,7 @@ struct CustomFeedFormModelTests {
         #expect(json["reach"] as? String == "wot", "Tagged as is wot")
         #expect(json["domain_tags"] as? [String] == ["pubky"], "with its profile tags")
 
-        let followers = rig.form(.edit(try storedFeed(id: "FEEDF", reach: "followers")))
+        let followers = rig.form(.edit(try storedFeed(id: "FEED0000000000000000000008", reach: "followers")))
         followers.name = "Followers renamed"
         _ = try #require(await followers.save())
         // The fixture's id is not the hash of its config, so the edit PUTs a new file and then DELETEs the old one.
@@ -273,7 +274,7 @@ struct CustomFeedFormModelTests {
         let edit = rig.form(.edit(created))
         #expect(await edit.delete())
         #expect(rig.sdk.writeCalls.last?.method == "DELETE")
-        #expect(rig.sdk.writeCalls.last?.url == "pubky://\(viewer)/pub/pubky.app/feeds/\(created.id)")
+        #expect(rig.sdk.writeCalls.last?.url == "pubky://\(viewer)/priv/social/v1/feeds/\(created.id).json")
         #expect(rig.feeds.feeds.isEmpty)
         #expect(edit.errorMessage == nil)
     }

@@ -94,7 +94,6 @@
 		3813A0878364B07DC82896FD /* NotificationsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C0E6E5CDDDBC58383FC6AE0 /* NotificationsView.swift */; };
 		3822B705B7A74B203505328D /* CustomFeedWritesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E261446CBBCD415ED024FAE7 /* CustomFeedWritesTests.swift */; };
 		384BC6251E065FF013D13207 /* HomegateFixtures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4E860C0E15283567B5482953 /* HomegateFixtures.swift */; };
-		38854A0923CAE8C7DF195C8A /* SocialEpochProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = C7A5974A04665B4E7A49E7A8 /* SocialEpochProbe.swift */; };
 		3899D139A03A154A88334CAC /* HomeserverLoopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E7552F6EFF5C5AD2BC88D9F /* HomeserverLoopTests.swift */; };
 		39F8A10605E721C75E09B376 /* BoundedCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2775468065B698DA7D8CA0E1 /* BoundedCache.swift */; };
 		3A89C4C54500C946690318DF /* ProfileReplyBarDynamicTypeUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB09067C10889BEB79B22FD3 /* ProfileReplyBarDynamicTypeUITests.swift */; };
@@ -711,7 +710,6 @@
 		C53C6103D3D959A921E13EFF /* KeyboardState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyboardState.swift; sourceTree = "<group>"; };
 		C5CFB9BE8653AC6EAE81850C /* ComposeJourneyUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComposeJourneyUITests.swift; sourceTree = "<group>"; };
 		C6F9999DF9AF96B1540F650A /* OwnProfileLocalPostsUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnProfileLocalPostsUITests.swift; sourceTree = "<group>"; };
-		C7A5974A04665B4E7A49E7A8 /* SocialEpochProbe.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SocialEpochProbe.swift; sourceTree = "<group>"; };
 		C7E492C1C837D3BF48783EDB /* ProfileTagsModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProfileTagsModelTests.swift; sourceTree = "<group>"; };
 		C7EC534329C8159BF60AA2DF /* PostRenderCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PostRenderCache.swift; sourceTree = "<group>"; };
 		C81E889C9047E40E801DFB79 /* ImageLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageLoader.swift; sourceTree = "<group>"; };
@@ -1114,7 +1112,6 @@
 				84B19E9FE71FFFD7078F16FE /* DeadlineClock.swift */,
 				9B92EFEC2AD48D413639AA62 /* PubkyAuthService.swift */,
 				FD82A10F32B9023A34641433 /* SignupInvite.swift */,
-				C7A5974A04665B4E7A49E7A8 /* SocialEpochProbe.swift */,
 				C4C722F794970DAC6B21230D /* XCallbackURLBuilder.swift */,
 			);
 			path = Auth;
@@ -1872,7 +1869,6 @@
 				2002D958567822FA23FB9F12 /* SideDrawer.swift in Sources */,
 				1C2D3907A4C5F4BD1DC9EA84 /* SignInView.swift in Sources */,
 				84187448B9FA50EAE76DEF29 /* SignupInvite.swift in Sources */,
-				38854A0923CAE8C7DF195C8A /* SocialEpochProbe.swift in Sources */,
 				E8A215CDF20143554679CE41 /* SocialMigrationModel.swift in Sources */,
 				3C2D56D11E3A0EC963B824A9 /* SocialMigrationTypes.swift in Sources */,
 				B6C299C5003AAAC7544FDB97 /* SocialMigrationView.swift in Sources */,

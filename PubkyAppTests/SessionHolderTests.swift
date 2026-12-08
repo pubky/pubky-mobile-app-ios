@@ -28,6 +28,9 @@ private final class ScriptedSession: AuthenticatedSession {
 
     func exportSecret() async throws -> String { "secret" }
     func putText(path: String, text: String) async throws { try answer() }
+    func getText(path: String) async throws -> String? { try answer(); return nil }
+    func list(path: String, cursor: String?, limit: UInt16?, reverse: Bool, shallow: Bool) async throws -> [String] { try answer(); return [] }
+    func exists(path: String) async throws -> Bool { try answer(); return false }
     func putFile(path: String, fileURL: URL) async throws { try answer() }
     func delete(path: String) async throws { try answer() }
     func signOut() async throws {}
@@ -273,6 +276,9 @@ private final class HeldSession: AuthenticatedSession {
 
     func exportSecret() async throws -> String { "secret" }
     func putText(path: String, text: String) async throws { try await hold() }
+    func getText(path: String) async throws -> String? { try await hold(); return nil }
+    func list(path: String, cursor: String?, limit: UInt16?, reverse: Bool, shallow: Bool) async throws -> [String] { try await hold(); return [] }
+    func exists(path: String) async throws -> Bool { try await hold(); return false }
     func putFile(path: String, fileURL: URL) async throws { try await hold() }
     func delete(path: String) async throws { try await hold() }
     func signOut() async throws {}

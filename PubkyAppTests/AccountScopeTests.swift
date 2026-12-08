@@ -195,7 +195,7 @@ struct AccountDataLifecycleTests {
 
         let h = AppSessionModelTests.Harness(store: signedIn(), accountDefaults: defaults, checksProfile: true)
         await h.model.start()
-        #expect(keys().count == 7, "signing in removes nothing, and records that the account has a profile")
+        #expect(keys().count == 8, "signing in removes nothing, and records that the account has a profile and its migration status")
         await h.model.signOut()
 
         #expect(keys().isEmpty, "nothing recorded for any account stays on the device")

@@ -8,7 +8,7 @@ struct InterestsModelTests {
     /// A Nexus whose popular tags are `labels`.
     private func rig(labels: [String] = ["bitcoin", "keys", "pubky"]) -> (model: InterestsModel, http: FakeHTTPClient) {
         let http = FakeHTTPClient { request in
-            guard request.url?.path.hasSuffix("/v0/tags/hot") == true else { return .http(status: 404, body: Data()) }
+            guard request.url?.path.hasSuffix("/v1/tags/hot") == true else { return .http(status: 404, body: Data()) }
             let tags: [[String: Any]] = labels.map { ["label": $0, "taggers_id": [NexusFixtures.author], "tagged_count": 5, "taggers_count": 1] }
             return .http(status: 200, body: NexusFixtures.data(tags))
         }
@@ -30,7 +30,7 @@ struct InterestsModelTests {
         #expect(!model.isLoadingPopular)
         #expect(http.requests.count == 1)
         let url = try #require(http.requests.first?.url)
-        #expect(url.path.hasSuffix("/v0/tags/hot"))
+        #expect(url.path.hasSuffix("/v1/tags/hot"))
         let query = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
         #expect(query.contains(URLQueryItem(name: "limit", value: "21")))
         #expect(query.contains(URLQueryItem(name: "timeframe", value: "this_month")))

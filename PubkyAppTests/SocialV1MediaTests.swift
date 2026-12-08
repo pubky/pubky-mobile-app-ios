@@ -100,8 +100,8 @@ struct SocialV1MediaTests {
         let files = NexusFixtures.data([NexusFixtures.fileJSON()])
         let (repo, http) = makeRepository { request in
             let path = request.url?.path ?? ""
-            if path.hasSuffix("/v0/stream/posts") { return .http(status: 200, body: posts) }
-            if path.hasSuffix("/v0/stream/users/by_ids") { return .http(status: 200, body: users) }
+            if path.hasSuffix("/v1/stream/posts") { return .http(status: 200, body: posts) }
+            if path.hasSuffix("/v1/stream/users/by_ids") { return .http(status: 200, body: users) }
             if path.hasSuffix("/v0/files/by_ids") { return .http(status: 200, body: files) }
             return .http(status: 404, body: Data())
         }
@@ -120,8 +120,8 @@ struct SocialV1MediaTests {
         let users = NexusFixtures.data([NexusFixtures.userJSON(id: owner, name: "Fixture Author")])
         let (repo, http) = makeRepository { request in
             let path = request.url?.path ?? ""
-            if path.hasSuffix("/v0/stream/posts") { return .http(status: 200, body: posts) }
-            if path.hasSuffix("/v0/stream/users/by_ids") { return .http(status: 200, body: users) }
+            if path.hasSuffix("/v1/stream/posts") { return .http(status: 200, body: posts) }
+            if path.hasSuffix("/v1/stream/users/by_ids") { return .http(status: 200, body: users) }
             return .http(status: 404, body: Data())
         }
 

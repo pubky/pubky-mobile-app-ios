@@ -14,11 +14,13 @@ struct ArticleRulesTests {
     // MARK: Limits
 
     @Test func theLimitsAreTheWebs() {
+        let limits = try? JSONSerialization.jsonObject(with: Data(v1ValidationLimitsJson().utf8)) as? [String: Any]
+        #expect(ArticleRules.titleMaxLength == limits?["articleTitleMaxLength"] as? Int, "read from v1 specs")
         #expect(ArticleRules.titleMaxLength == 100)
-        let limits = try? JSONSerialization.jsonObject(with: Data(validationLimitsJson().utf8)) as? [String: Any]
-        #expect(ComposeRules.articleContentMaxLength == limits?["postLongContentMaxLength"] as? Int, "read from the specs")
-        #expect(ComposeRules.articleContentMaxLength == 50_000, "specs' long limit today")
-        #expect(ArticleRules.bodyMaxLength == 49_878, "50 000 less the title's 100 and 22 for the JSON")
+        #expect(ComposeRules.articleContentMaxLength == limits?["articleContentMaxLength"] as? Int, "read from v1 specs")
+        #expect(ComposeRules.articleContentMaxLength == 104_000, "v1 raw article envelope cap")
+        #expect(ArticleRules.bodyMaxLength == limits?["articleBodyMaxLength"] as? Int, "read from v1 specs")
+        #expect(ArticleRules.bodyMaxLength == 50_000, "v1 article body cap")
     }
 
     @Test func anArticleNeedsATitleAndABody() {

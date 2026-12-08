@@ -60,29 +60,29 @@ enum ModerationFixtures {
             let flaggedPostKey = "\(flaggedAuthor):\(postID)"
             let repostKey = "\(NexusFixtures.author):\(repostID)"
 
-            if path.hasSuffix("/v0/stream/posts") {
+            if path.hasSuffix("/v1/stream/posts") {
                 // The feed itself, as the base routes it: not replies, bookmarks, a later page or one kind.
                 let source = param("source")
                 if source != "post_replies", source != "bookmarks", param("start") == nil, param("skip") == nil, param("kind") == nil {
                     return adding((includingCollection ? [flaggedCollection] : []) + [moderatedPost, repost], to: base(request), first: true)
                 }
             }
-            if path.hasSuffix("/v0/stream/posts/by_ids") {
+            if path.hasSuffix("/v1/stream/posts/by_ids") {
                 let ids = Set(body?["post_ids"] as? [String] ?? [])
                 var extra: [[String: Any]] = []
                 if ids.contains(flaggedPostKey) { extra.append(moderatedPost) }
                 if ids.contains(repostKey) { extra.append(repost) }
                 return adding(extra, to: base(request), first: false)
             }
-            if path.contains("/v0/post/") {
+            if path.contains("/v1/post/") {
                 if path.hasSuffix("/\(postID)") { return .http(status: 200, body: NexusFixtures.data(moderatedPost)) }
                 if path.hasSuffix("/\(repostID)") { return .http(status: 200, body: NexusFixtures.data(repost)) }
             }
-            if path.hasSuffix("/v0/stream/users/by_ids") {
+            if path.hasSuffix("/v1/stream/users/by_ids") {
                 let ids = Set(body?["user_ids"] as? [String] ?? [])
                 return adding(ids.contains(flaggedAuthor) ? [flaggedUser] : [], to: base(request), first: false)
             }
-            if path.hasSuffix("/v0/user/\(flaggedAuthor)") {
+            if path.hasSuffix("/v1/user/\(flaggedAuthor)") {
                 return .http(status: 200, body: NexusFixtures.data(flaggedUser))
             }
             return base(request)

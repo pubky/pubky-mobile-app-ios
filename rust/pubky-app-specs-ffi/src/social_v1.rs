@@ -103,6 +103,18 @@ pub fn v1_sanitize_tag_label(label: String) -> String {
     sanitize_tag_label(&label)
 }
 
+/// Validates and folds a tag label using `PubkySocialTag` rules; returns the canonical label or `SpecsError::Validation`.
+#[uniffi::export]
+pub fn v1_validate_tag_label(label: String) -> Result<String, SpecsError> {
+    let tag = PubkySocialTag::new(
+        "pubky://o1gg96ewuojmopcjbz8895478wdtxtzzuxnfjjz8o8e77csa1ngo/pub/social/v1/profile.json"
+            .into(),
+        label,
+    );
+    tag.validate(None, &PUB_CTX)?;
+    Ok(tag.label)
+}
+
 /// `pubky://<user>/pub/social/v1/profile.json`.
 #[uniffi::export]
 pub fn v1_user_uri(user_id: String) -> String {

@@ -20,7 +20,7 @@ private func userPage(_ prefix: String) -> Data {
 }
 
 private func isOlderPageRequest(_ request: URLRequest) -> Bool {
-    guard let url = request.url, url.path.hasSuffix("/v0/stream/posts") else { return false }
+    guard let url = request.url, url.path.hasSuffix("/v1/stream/posts") else { return false }
     let names = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.map(\.name) ?? []
     return names.contains("start") || names.contains("skip")
 }
@@ -30,7 +30,7 @@ private func isOlderPageRequest(_ request: URLRequest) -> Bool {
 private func pagedNexus() -> FakeHTTPClient {
     let firstPages = OSAllocatedUnfairLock(initialState: 0)
     return FakeHTTPClient { request in
-        guard let url = request.url, url.path.hasSuffix("/v0/stream/posts") else { return NexusFixtures.responder()(request) }
+        guard let url = request.url, url.path.hasSuffix("/v1/stream/posts") else { return NexusFixtures.responder()(request) }
         if isOlderPageRequest(request) { return .http(status: 200, body: page("OLD", base: 1_000_000)) }
         let count = firstPages.withLock { value -> Int in
             value += 1
@@ -165,7 +165,7 @@ private struct ThrowingHTTPClient: HTTPClient {
 }
 
 struct NexusCancellationMappingTests {
-    private let url = URL(string: "https://nexus.example/v0/stream/posts")!
+    private let url = URL(string: "https://nexus.example/v1/stream/posts")!
 
     @Test func cancellationIsNotANetworkFailure() async {
         for error: any Error in [CancellationError(), URLError(.cancelled)] {
@@ -207,11 +207,11 @@ struct PagingSurvivesRowCancellationTests {
 
     @Test(.timeLimit(.minutes(1))) func aUserListPageLandsEvenWhenTheRowThatAskedIsCancelled() async throws {
         let isOlderUsers: @Sendable (URLRequest) -> Bool = { request in
-            guard let url = request.url, url.path.hasSuffix("/v0/stream/users") else { return false }
+            guard let url = request.url, url.path.hasSuffix("/v1/stream/users") else { return false }
             return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "skip" } == true
         }
         let http = FakeHTTPClient { request in
-            guard let url = request.url, url.path.hasSuffix("/v0/stream/users") else { return NexusFixtures.responder()(request) }
+            guard let url = request.url, url.path.hasSuffix("/v1/stream/users") else { return NexusFixtures.responder()(request) }
             return .http(status: 200, body: isOlderUsers(request) ? userPage("older") : userPage("first"))
         }
         let repository = NexusRepository(client: NexusClient(http: http), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
@@ -247,7 +247,7 @@ struct PagingErrorTests {
     private func nexus(first: Data = page("NEW", base: 3_000_000), older answer: @escaping @Sendable (Int, URLRequest) -> FakeHTTPClient.Response) -> FakeHTTPClient {
         let olderRequests = OSAllocatedUnfairLock(initialState: 0)
         return FakeHTTPClient { request in
-            guard let url = request.url, url.path.hasSuffix("/v0/stream/posts") else { return NexusFixtures.responder()(request) }
+            guard let url = request.url, url.path.hasSuffix("/v1/stream/posts") else { return NexusFixtures.responder()(request) }
             guard isOlderPageRequest(request) else { return .http(status: 200, body: first) }
             let count = olderRequests.withLock { value -> Int in
                 value += 1
@@ -335,7 +335,7 @@ struct PagingErrorTests {
     private func usersNexus(older answer: @escaping @Sendable (Int) -> FakeHTTPClient.Response) -> FakeHTTPClient {
         let olderRequests = OSAllocatedUnfairLock(initialState: 0)
         return FakeHTTPClient { request in
-            guard let url = request.url, url.path.hasSuffix("/v0/stream/users") else { return NexusFixtures.responder()(request) }
+            guard let url = request.url, url.path.hasSuffix("/v1/stream/users") else { return NexusFixtures.responder()(request) }
             guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "skip" }) == true else {
                 return .http(status: 200, body: userPage("first"))
             }

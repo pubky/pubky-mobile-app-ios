@@ -316,4 +316,23 @@ struct ArticleCoverTests {
         #expect(coverURL(of: [cover], body: "![inline](attachment:0)") == nil, "slot 0 used inline")
         #expect(coverURL(of: [cover], body: "![inline](attachment:1)") != nil, "any other slot leaves the cover")
     }
+
+    @Test func explicitNullCoverImageNeverFallsBackToSlotZero() throws {
+        let cover = try file(id: coverID, owner: SDKFixtures.pubky)
+        let explicitNull = try #require(ArticleContent.parse(#"{"title":"T","body":"B","cover_image":null}"#))
+        #expect(explicitNull.hasCoverImageField)
+        #expect(explicitNull.coverImage == nil)
+        let resolvedNull = ArticleCardView.coverURL(attachments: [cover], article: explicitNull, path: { $0.feedOrMain }, endpoints: endpoints, localFile: { _ in nil })
+        #expect(resolvedNull == nil, "explicit cover_image: null must suppress legacy slot-0 fallback")
+
+        let omitted = try #require(ArticleContent.parse(#"{"title":"T","body":"B"}"#))
+        #expect(!omitted.hasCoverImageField)
+        let resolvedOmitted = ArticleCardView.coverURL(attachments: [cover], article: omitted, path: { $0.feedOrMain }, endpoints: endpoints, localFile: { _ in nil })
+        #expect(resolvedOmitted == endpoints.fileURL(relativePath: cover.urls.feedOrMain), "omitted cover_image keeps 0.x slot-0 fallback")
+
+        let v1URI = "pubky://\(viewer)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.png"
+        let explicitV1 = try #require(ArticleContent.parse(#"{"title":"T","body":"B","cover_image":"\#(v1URI)"}"#))
+        let resolvedV1 = ArticleCardView.coverURL(attachments: [], article: explicitV1, path: { $0.feedOrMain }, endpoints: endpoints, localFile: { _ in nil })
+        #expect(resolvedV1 != nil, "v1 cover_image resolves directly without needing a 0.x file record")
+    }
 }

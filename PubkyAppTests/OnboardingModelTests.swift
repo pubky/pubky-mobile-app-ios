@@ -15,14 +15,14 @@ private func responder() -> @Sendable (URLRequest) -> FakeHTTPClient.Response {
             object["relationship"] = ["following": false, "followed_by": false] as [String: Any]
             return object
         }
-        if path.hasSuffix("/v0/tags/hot") {
+        if path.hasSuffix("/v1/tags/hot") {
             let tags: [[String: Any]] = ["bitcoin", "keys", "pubky"].map { ["label": $0, "taggers_id": [ana], "tagged_count": 5, "taggers_count": 1] }
             return .http(status: 200, body: NexusFixtures.data(tags))
         }
-        if path.hasSuffix("/v0/stream/users/ids") {
+        if path.hasSuffix("/v1/stream/users/ids") {
             return .http(status: 200, body: NexusFixtures.data([ana, ben]))
         }
-        if path.hasSuffix("/v0/stream/users/by_ids") || path.hasSuffix("/v0/stream/users") {
+        if path.hasSuffix("/v1/stream/users/by_ids") || path.hasSuffix("/v1/stream/users") {
             return .http(status: 200, body: NexusFixtures.data([user(ana), user(ben)]))
         }
         return .http(status: 404, body: Data())

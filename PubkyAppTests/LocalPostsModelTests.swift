@@ -17,11 +17,11 @@ private final class TestClock: Sendable {
     func advance(_ seconds: TimeInterval) { time.withLock { $0 = $0.addingTimeInterval(seconds) } }
 }
 
-private func prepared(_ id: String, content: String = "Hello", kind: PostKind = .short, replyingTo parentComposite: String? = nil, tags: [String] = []) -> PreparedPost {
-    let url = "pubky://\(viewer)/pub/pubky.app/posts/\(id)"
+private func prepared(_ id: String, content: String = "Hello", kind: PostKind = .note, replyingTo parentComposite: String? = nil, tags: [String] = []) -> PreparedPost {
+    let url = SocialWriteService.postURI(author: viewer, id: id)
     return PreparedPost(
         id: id,
-        path: "/pub/pubky.app/posts/\(id)",
+        path: "/pub/social/v1/posts/\(id)/\(id).json",
         url: url,
         json: "{}",
         content: content,
@@ -82,8 +82,8 @@ struct LocalPostsRecordingTests {
         #expect(details.id == "0035Q4D3H1SF1")
         #expect(details.content == "Hello #pubky #nostr")
         #expect(details.author == viewer)
-        #expect(details.kind == "short")
-        #expect(details.uri == "pubky://\(viewer)/pub/pubky.app/posts/0035Q4D3H1SF1")
+        #expect(details.kind == "note")
+        #expect(details.uri == "pubky://\(viewer)/pub/social/v1/posts/0035Q4D3H1SF1")
         #expect(details.attachments == nil)
         #expect(details.indexedAt == 1_800_000_000_000, "now in milliseconds")
 
@@ -99,7 +99,7 @@ struct LocalPostsRecordingTests {
     @Test func aReplyLinksToItsParent() async {
         let rig = Rig()
         let local = await rig.model.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil)
-        #expect(local.post.relationships.replied == "pubky://\(other)/pub/pubky.app/posts/\(parentID)")
+        #expect(local.post.relationships.replied == "pubky://\(other)/pub/social/v1/posts/\(parentID)")
         #expect(local.author == nil)
     }
 

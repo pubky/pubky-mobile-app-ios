@@ -28,7 +28,11 @@ struct CustomFeedConfig: Equatable, Hashable, Sendable, Codable {
         default: filter.reach = .all
         }
         filter.sort = sort.lowercased() == "popularity" ? .popularity : .recent
-        filter.kind = FeedKind.allCases.first { $0.kind == content?.lowercased() } ?? .all
+        if let rawContent = content, let postKind = PostKind(wireValue: rawContent) {
+            filter.kind = FeedKind.allCases.first { $0.kind.flatMap(PostKind.init(wireValue:)) == postKind } ?? .all
+        } else {
+            filter.kind = .all
+        }
         return filter
     }
 }
@@ -76,53 +80,76 @@ struct CustomFeed: Identifiable, Equatable, Sendable, Codable {
     }
 }
 
-/// Reads the signed-in user's feeds from their homeserver through the SDK's public reads, with the
+/// Reads the signed-in user's private v1 feeds from `/priv/social/v1/feeds/` through the held session, with the
 /// Nexus cache in front so the tabs render offline.
 struct CustomFeedsRepository: Sendable {
     let sdk: PubkySDKClient
+    let holder: SessionHolder?
     let cache: NexusCache
+
+    init(sdk: PubkySDKClient, holder: SessionHolder? = nil, cache: NexusCache) {
+        self.sdk = sdk
+        self.holder = holder
+        self.cache = cache
+    }
 
     enum Key {
         static func feeds(_ pubky: String) -> String { "feeds:\(pubky)" }
     }
 
-    static func directory(for pubky: String) -> String { "pubky://\(pubky)/pub/pubky.app/feeds/" }
+    static func directory(for pubky: String) -> String { "pubky://\(pubky)/priv/social/v1/feeds/" }
 
     func cached(_ pubky: String) async -> LocalFirstRead<[CustomFeed]> {
         await cache.localFirst([CustomFeed].self, key: Key.feeds(pubky), ttl: NexusPolicy.userTTL)
     }
 
-    /// Lists the directory and reads each file; unreadable or malformed entries are skipped. A
-    /// missing directory (no feeds yet) is an empty list, not an error.
-    ///
-    /// One `list` plus N sequential `get`s, each a homeserver round trip that cannot be interrupted, so the
-    /// task's cancellation is checked before every one: a caller that went away (the screen left, the account
-    /// signed out) stops the loop at the next step, and a cancelled fetch caches nothing (half a list would
-    /// pass for the whole list until it expired).
+    /// Lists `/priv/social/v1/feeds/` through the held session and reads each file; unreadable or malformed entries are
+    /// skipped. A missing directory (no feeds yet) is an empty list, not an error.
     func fetch(_ pubky: String) async throws(CustomFeedsError) -> [CustomFeed] {
-        let listing: Result<[String], PublicReadError>
-        do throws(PublicReadError) {
-            listing = .success(try await sdk.listPublic(url: Self.directory(for: pubky)))
-        } catch {
-            listing = .failure(error)
-        }
-        // Before looking at the answer: the 404 below writes to the cache.
-        guard !Task.isCancelled else { throw .cancelled }
+        let dir = Self.directory(for: pubky)
         let urls: [String]
-        switch listing {
-        case .success(let listed):
-            urls = listed
-        case .failure(.notFound):
-            await cache.write([CustomFeed](), key: Key.feeds(pubky))
-            return []
-        case .failure(let failure):
-            throw .transport(String(describing: failure))
+        if let holder {
+            do {
+                urls = try await holder.perform(owner: pubky) { session in
+                    try await session.listAll(path: dir)
+                }
+            } catch {
+                guard !Task.isCancelled else { throw .cancelled }
+                throw .transport(String(describing: error))
+            }
+            guard !Task.isCancelled else { throw .cancelled }
+        } else {
+            let listing: Result<[String], PublicReadError>
+            do throws(PublicReadError) {
+                listing = .success(try await sdk.listPublic(url: dir))
+            } catch {
+                listing = .failure(error)
+            }
+            guard !Task.isCancelled else { throw .cancelled }
+            switch listing {
+            case .success(let listed):
+                urls = listed
+            case .failure(.notFound):
+                await cache.write([CustomFeed](), key: Key.feeds(pubky))
+                return []
+            case .failure(let failure):
+                throw .transport(String(describing: failure))
+            }
         }
         var feeds: [CustomFeed] = []
         for url in urls {
             guard !Task.isCancelled else { throw .cancelled }
-            guard let json = try? await sdk.getPublic(url: url) else { continue }
-            let id = url.split(separator: "/").last.map(String.init) ?? url
+            let json: String?
+            if let holder {
+                json = try? await holder.perform(owner: pubky) { session in
+                    try await session.getText(path: url)
+                }
+            } else {
+                json = try? await sdk.getPublic(url: url)
+            }
+            guard let json else { continue }
+            let leaf = url.split(separator: "/").last.map(String.init) ?? url
+            let id = leaf.hasSuffix(".json") ? String(leaf.dropLast(5)) : leaf
             if let feed = CustomFeed.parse(id: id, json: json) { feeds.append(feed) }
         }
         guard !Task.isCancelled else { throw .cancelled }

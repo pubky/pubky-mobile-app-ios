@@ -59,10 +59,6 @@ enum DebugFixture: String, CaseIterable {
     /// (see `NexusFixtures.v1Posts`).
     static let v1FixturesArgument = "-uiV1Fixtures"
 
-    /// `-uiAccountMigrated` with `restored`: the viewer's fake homeserver holds `/pub/social/v1/profile.json`, as for an
-    /// account pubky.app migrated, so the app signs it out with the `.migratedOnWeb` notice.
-    static let accountMigratedArgument = "-uiAccountMigrated"
-
     /// `-uiLegacyGrant` with `restored`: the stored session restores with only `/pub/pubky.app/:rw` (a pre-social-v1
     /// grant), so launch clears it and shows `.permissionsUpgradeRequired`; signing in again then approves the full
     /// social v1 capabilities through to Home.
@@ -314,9 +310,13 @@ enum DebugFixture: String, CaseIterable {
             }
         }
 
-        // An account deletion lists the viewer's app directory over the blob transport.
         let blobTransport = FakeBlobTransport()
         blobTransport.setListing(SDKFixtures.accountListing(for: liveViewer ?? SDKFixtures.pubky))
+        // Seed account files on the fake SDK too so authenticated `session.listAll` in AccountDeletionService finds them.
+        let accountViewer = liveViewer ?? SDKFixtures.pubky
+        for url in SDKFixtures.accountListing(for: accountViewer) {
+            sdk.setPublicFile("{}", at: url)
+        }
 
         let cache = NexusCache.inMemoryOnly()
         let nexus = NexusRepository(
@@ -324,14 +324,19 @@ enum DebugFixture: String, CaseIterable {
             endpoints: NexusEndpoints(configuration: .production),
             cache: cache,
             // Memory only: a UI run leaves no saved set behind.
-            moderatedUsers: ModeratedUsers()
+            moderatedUsers: ModeratedUsers(),
+            bookmarkURIs: { pubky in
+                try await SocialWriteService(sdk: sdk, holder: holder, pubky: pubky).fetchBookmarkedURIs()
+            }
         )
         sdk.seedPublic(directory: CustomFeedsRepository.directory(for: SDKFixtures.pubky), files: NexusFixtures.customFeedFiles)
-        // A profile save reads `profile.json` first and merges into it: the viewer's, which then holds what the last save
+        // Seed the viewer's two default private bookmarks under `/priv/social/v1/bookmarks/` so Bookmarks & Followed Collections load.
+        for (url, json) in NexusFixtures.bookmarkFiles(for: SDKFixtures.pubky) {
+            sdk.setPublicFile(json, at: url)
+        }
+        // A profile save reads `/pub/social/v1/profile.json` first and merges into it: the viewer's, which then holds what the last save
         // sent. Every viewer has one (a live viewer too, or the check after sign-in would start the onboarding for them),
-        // except in a new account's journeys, where the first save writes it. A run that restores a session must not find
-        // the mark an earlier run left that it had one. A live viewer is a real account: it is marked as having a profile,
-        // so no check read waits behind `-uiLiveMutes`' held reads.
+        // except in a new account's journeys, where the first save writes it.
         if newAccount {
             UserDefaults.standard.removeObject(forKey: AccountDefaults.profileExistsKey(liveViewer ?? SDKFixtures.pubky))
         } else {
@@ -341,19 +346,23 @@ enum DebugFixture: String, CaseIterable {
             if let liveViewer { UserDefaults.standard.set(true, forKey: AccountDefaults.profileExistsKey(liveViewer)) }
         }
         sdk.storeWrites(toURLsContaining: "/profile.json")
-        // Saved feeds and posts the viewer writes (a collection is a post) are on the fake homeserver afterwards: listed
-        // in `feeds/`, read back by the edit that follows.
+        // Saved feeds, bookmarks, mutes, and v1 posts (a collection is a post) stay on the fake homeserver afterwards.
         sdk.storeWrites(toURLsContaining: "/feeds/")
-        sdk.storeWrites(toURLsContaining: "/pub/pubky.app/posts/")
-        if arguments.contains(Self.accountMigratedArgument) {
-            sdk.setPublicFile(SDKFixtures.profileJSON, at: SocialEpochProbe.profileURL(SDKFixtures.pubky))
+        sdk.storeWrites(toURLsContaining: "/bookmarks/")
+        sdk.storeWrites(toURLsContaining: "/mutes/")
+        sdk.storeWrites(toURLsContaining: "/pub/social/v1/posts/")
+        if arguments.contains(Self.editFixturesArgument) {
+            for (url, json) in NexusFixtures.editStoredFiles(for: SDKFixtures.pubky) {
+                sdk.setPublicFile(json, at: url)
+            }
         }
         if arguments.contains(Self.collectionFixturesArgument) {
-            sdk.setPublicFile(NexusFixtures.readingListStoredJSON, at: SocialWriteService.postURI(author: SDKFixtures.pubky, id: NexusFixtures.readingListID))
+            let versionURL = "pubky://\(SDKFixtures.pubky)/pub/social/v1/posts/\(NexusFixtures.readingListID)/\(NexusFixtures.readingListID).json"
+            sdk.setPublicFile(NexusFixtures.readingListStoredJSON, at: versionURL)
         }
         if let viewer = liveViewer, let index = arguments.firstIndex(of: Self.liveMutesArgument), arguments.indices.contains(index + 2), let delay = Double(arguments[index + 2]) {
-            let directory = "pubky://\(viewer)/pub/pubky.app/mutes/"
-            let files = arguments[index + 1].split(separator: ",").map { ("\(directory)\($0)", "{\"created_at\":0}") }
+            let directory = "pubky://\(viewer)/priv/social/v1/mutes/"
+            let files = arguments[index + 1].split(separator: ",").map { ("\(directory)\($0).json", "{\"created_at\":0}") }
             sdk.seedPublic(directory: directory, files: Dictionary(uniqueKeysWithValues: files))
             sdk.holdReads()
             Task {
@@ -362,7 +371,7 @@ enum DebugFixture: String, CaseIterable {
             }
         }
         if let index = arguments.firstIndex(of: Self.failPostWritesArgument), arguments.indices.contains(index + 1), let count = Int(arguments[index + 1]) {
-            sdk.failNextWrites(count, forURLsContaining: "/pub/pubky.app/posts/")
+            sdk.failNextWrites(count, forURLsContaining: "/posts/")
         }
         if let index = arguments.firstIndex(of: Self.failProfileWritesArgument), arguments.indices.contains(index + 1), let count = Int(arguments[index + 1]) {
             sdk.failNextWrites(count, forURLsContaining: "/profile.json")
@@ -392,7 +401,7 @@ enum DebugFixture: String, CaseIterable {
             nexus: nexus,
             linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
             preferences: InMemoryPreferencesStore(),
-            feeds: CustomFeedsRepository(sdk: sdk, cache: cache),
+            feeds: CustomFeedsRepository(sdk: sdk, holder: holder, cache: cache),
             writes: { pubky in SocialWriteService(sdk: sdk, holder: holder, pubky: pubky) },
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, holder: holder, pubky: pubky) },
             backgroundActivity: NoopBackgroundActivity(),

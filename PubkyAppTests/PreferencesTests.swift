@@ -304,7 +304,7 @@ struct PreferencesSyncTests {
         await model.awaitIdle()
         let put = sdk.writeCalls.last
         #expect(put?.method == "PUT")
-        #expect(put?.url == "pubky://\(syncViewer)/pub/pubky.app/mutes/\(syncTarget)")
+        #expect(put?.url == "pubky://\(syncViewer)/priv/social/v1/mutes/\(syncTarget).json")
         #expect(put?.content.contains("created_at") == true)
 
         model.setMuted(syncTarget, false)
@@ -326,7 +326,7 @@ struct MutedPagingTests {
     @Test func loadMoreDoesNotDependOnTheLastRowBeingVisible() async {
         let http = FakeHTTPClient { request in
             let url = request.url!
-            if url.path.hasSuffix("/v0/stream/posts") {
+            if url.path.hasSuffix("/v1/stream/posts") {
                 let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
                 if query.contains(where: { $0.name == "start" }) {
                     return .http(status: 200, body: NexusFixtures.data((0..<10).map { NexusFixtures.postJSON(id: "OLD\($0)", author: SDKFixtures.pubky, content: "older \($0)", indexedAt: 1_000_000 - Int64($0)) }))
@@ -344,6 +344,6 @@ struct MutedPagingTests {
         await model.loadMore()
         #expect(model.posts.count == 20)
         #expect(model.posts.suffix(10).allSatisfy { $0.details.author == SDKFixtures.pubky })
-        #expect(http.requests.filter { $0.url?.path.hasSuffix("/v0/stream/posts") == true }.count == 2)
+        #expect(http.requests.filter { $0.url?.path.hasSuffix("/v1/stream/posts") == true }.count == 2)
     }
 }

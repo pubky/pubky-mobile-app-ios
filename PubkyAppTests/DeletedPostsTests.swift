@@ -53,23 +53,40 @@ private struct Rig {
 struct DeletePostWriteTests {
     @Test func deletingSendsADELETEToTheViewersPostURL() async throws {
         let sdk = FakePubkySDKClient()
-        try await SocialWriteService(sdk: sdk, store: signedIn(), pubky: viewer).deletePost(id: "0035Q4D3H1SF1")
+        try await SocialWriteService(sdk: sdk, store: signedIn(), pubky: viewer).deletePost(id: "0035Q4D3H1SF2")
         let call = try #require(sdk.writeCalls.last)
         #expect(call.method == "DELETE")
-        #expect(call.url == "pubky://\(viewer)/pub/pubky.app/posts/0035Q4D3H1SF1")
+        #expect(call.url == "pubky://\(viewer)/pub/pubky.app/posts/0035Q4D3H1SF2")
         #expect(sdk.writeCalls.count == 1, "one request: attachments and tags are left alone")
+    }
+
+    @Test func deletingV1PostDeletesLegacyThenVersionsOldestFirst() async throws {
+        let sdk = FakePubkySDKClient()
+        let id = "0035Q4D3H1SF2"
+        let v1 = "pubky://\(viewer)/pub/social/v1/posts/\(id)/0035Q4D3H1SF2.json"
+        let v2 = "pubky://\(viewer)/pub/social/v1/posts/\(id)/0035Q4D3H1SF4.json"
+        sdk.setPublicFile("{}", at: v2)
+        sdk.setPublicFile("{}", at: v1)
+
+        try await SocialWriteService(sdk: sdk, store: signedIn(), pubky: viewer).deletePost(id: id)
+        let deletes = sdk.writeCalls.filter { $0.method == "DELETE" }.map(\.url)
+        #expect(deletes == [
+            "pubky://\(viewer)/pub/pubky.app/posts/\(id)",
+            v1,
+            v2,
+        ], "legacy copy first, then v1 versions oldest-first")
     }
 
     @Test func failuresAreClassified() async {
         let sdk = FakePubkySDKClient()
         await #expect(throws: SocialWriteError.notSignedIn) {
-            try await SocialWriteService(sdk: sdk, store: InMemorySessionStore(), pubky: viewer).deletePost(id: "0035Q4D3H1SF1")
+            try await SocialWriteService(sdk: sdk, store: InMemorySessionStore(), pubky: viewer).deletePost(id: "0035Q4D3H1SF2")
         }
         #expect(sdk.writeCalls.isEmpty, "no session, no request")
 
         sdk.setWriteFailure("Request failed: 403")
         await #expect(throws: SocialWriteError.homeserver("Request failed: 403")) {
-            try await SocialWriteService(sdk: sdk, store: signedIn(), pubky: viewer).deletePost(id: "0035Q4D3H1SF1")
+            try await SocialWriteService(sdk: sdk, store: signedIn(), pubky: viewer).deletePost(id: "0035Q4D3H1SF2")
         }
     }
 }
@@ -88,18 +105,18 @@ struct DeletedPostsModelTests {
 
     @Test func deletingAnUnlinkedPostHidesItAndSendsTheDelete() async throws {
         let rig = Rig()
-        let post = own("0035Q4D3H1SF1")
+        let post = own("0035Q4D3H1SF2")
         #expect(rig.model.canDelete(post))
         #expect(rig.model.visible([post]) == [post])
 
         await rig.model.delete(post)
 
         let call = try #require(rig.sdk.writeCalls.last)
-        #expect(call.method == "DELETE" && call.url == "pubky://\(viewer)/pub/pubky.app/posts/0035Q4D3H1SF1")
+        #expect(call.method == "DELETE" && call.url == "pubky://\(viewer)/pub/pubky.app/posts/0035Q4D3H1SF2")
         #expect(rig.model.entries[post.id]?.outcome == .removed)
         #expect(rig.model.hides(post))
         #expect(rig.model.isDeleted(post))
-        #expect(rig.model.visible([post, own("0035Q4D3H1SF2")]).map(\.id) == ["\(viewer):0035Q4D3H1SF2"], "gone from lists, the rest keeps its order")
+        #expect(rig.model.visible([post, own("0035Q4D3H1SF4")]).map(\.id) == ["\(viewer):0035Q4D3H1SF4"], "gone from lists, the rest keeps its order")
         #expect(rig.model.confirmedCount == 1)
         #expect(rig.model.lastError == nil)
         #expect(!rig.model.isPending(post.id))
@@ -108,7 +125,7 @@ struct DeletedPostsModelTests {
 
     @Test func aLinkedPostTurnsIntoATombstoneInsteadOfDisappearing() async {
         let rig = Rig()
-        for post in [own("0035Q4D3H1SF1", replies: 2), own("0035Q4D3H1SF2", reposts: 1), own("0035Q4D3H1SF3", tags: [("keeper", 1)])] {
+        for post in [own("0035Q4D3H1SF2", replies: 2), own("0035Q4D3H1SF4", reposts: 1), own("0035Q4D3H1SF6", tags: [("keeper", 1)])] {
             await rig.model.delete(post)
             #expect(rig.model.entries[post.id]?.outcome == .tombstone)
             #expect(!rig.model.hides(post), "a tombstone stays in the list, as Nexus keeps it")
@@ -127,16 +144,16 @@ struct DeletedPostsModelTests {
     @Test(arguments: Connection.allCases)
     func aConnectionNexusHasNotIndexedYetMakesATombstone(connection: Connection) async {
         let rig = Rig()
-        let post = own("0035Q4D3H1SF1")
+        let post = own("0035Q4D3H1SF2")
         switch connection {
         case .reply:
-            await rig.localPosts.record(prepared("0035Q4D3H1SF2", replyingTo: post.id), writtenTags: [], author: nil, parentReplyCount: 0)
+            await rig.localPosts.record(prepared("0035Q4D3H1SF4", replyingTo: post.id), writtenTags: [], author: nil, parentReplyCount: 0)
         case .repost:
-            var repost = prepared("0035Q4D3H1SF2")
-            repost.repostedURI = SocialWriteService.postURI(author: viewer, id: "0035Q4D3H1SF1")
+            var repost = prepared("0035Q4D3H1SF4")
+            repost.repostedURI = SocialWriteService.postURI(author: viewer, id: "0035Q4D3H1SF2")
             await rig.localPosts.record(repost, writtenTags: [], author: nil, original: EmbeddedPost(post))
         case .tag:
-            rig.tags.showWritten(["keeper"], on: SocialWriteService.postURI(author: viewer, id: "0035Q4D3H1SF1"))
+            rig.tags.showWritten(["keeper"], on: SocialWriteService.postURI(author: viewer, id: "0035Q4D3H1SF2"))
         }
 
         await rig.model.delete(post)
@@ -146,29 +163,29 @@ struct DeletedPostsModelTests {
 
     @Test func aReplyOfSomeoneElsesKeepsThePostEvenAfterTheViewerDeletedAReplyOfTheirOwn() async {
         let rig = Rig()
-        let parentPost = own("0035Q4D3H1SF1")
-        await rig.model.delete(own("0035Q4D3H1SF2", replied: parentPost.id))
+        let parentPost = own("0035Q4D3H1SF2")
+        await rig.model.delete(own("0035Q4D3H1SF4", replied: parentPost.id))
 
         // Nexus has processed the delete; one reply is left, someone else's, and no local reply remains.
-        let refreshed = own("0035Q4D3H1SF1", replies: 1)
+        let refreshed = own("0035Q4D3H1SF2", replies: 1)
         await rig.model.delete(refreshed)
         #expect(rig.model.entries[refreshed.id]?.outcome == .tombstone, "the count must not be read one low")
     }
 
     @Test func aReplyPublishedAfterOneWasDeletedKeepsThePost() async {
         let rig = Rig()
-        let parentPost = own("0035Q4D3H1SF1")
-        await rig.model.delete(own("0035Q4D3H1SF2", replied: parentPost.id))
+        let parentPost = own("0035Q4D3H1SF2")
+        await rig.model.delete(own("0035Q4D3H1SF4", replied: parentPost.id))
 
         // Nexus has processed the delete (no replies left); the viewer replies again before the entry expires.
-        await rig.localPosts.record(prepared("0035Q4D3H1SF3", replyingTo: parentPost.id), writtenTags: [], author: nil, parentReplyCount: 0)
-        await rig.model.delete(own("0035Q4D3H1SF1"))
+        await rig.localPosts.record(prepared("0035Q4D3H1SF6", replyingTo: parentPost.id), writtenTags: [], author: nil, parentReplyCount: 0)
+        await rig.model.delete(own("0035Q4D3H1SF2"))
         #expect(rig.model.entries[parentPost.id]?.outcome == .tombstone)
     }
 
     @Test func theOverlayIsInPlaceWhileTheWriteIsInFlightAndRollsBackOnFailure() async throws {
         let rig = Rig()
-        let post = own("0035Q4D3H1SF1")
+        let post = own("0035Q4D3H1SF2")
         rig.sdk.holdWrites()
         rig.sdk.setWriteFailure("Request failed: 503")
 
@@ -193,7 +210,7 @@ struct DeletedPostsModelTests {
 
     @Test func aRetryAfterAFailureWorks() async {
         let rig = Rig()
-        let post = own("0035Q4D3H1SF1")
+        let post = own("0035Q4D3H1SF2")
         rig.sdk.setWriteFailure("Request failed: 503")
         await rig.model.delete(post)
         #expect(rig.model.lastError != nil)
@@ -207,9 +224,9 @@ struct DeletedPostsModelTests {
 
     @Test func onlyTheViewersOwnPostsCanBeDeleted() async {
         let rig = Rig()
-        let theirs = fixturePost("0035Q4D3H1SF1")
+        let theirs = fixturePost("0035Q4D3H1SF2")
         let collection = fixturePost("0035Q0C0LLECT", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
-        let tombstone = fixturePost("0035Q4D3H1SF2", author: viewer, content: PostTombstone.content)
+        let tombstone = fixturePost("0035Q4D3H1SF4", author: viewer, content: PostTombstone.content)
         #expect(!rig.model.canDelete(theirs))
         #expect(rig.model.canDelete(collection) == FeatureFlags.collectionWrites, "the viewer's own collection, behind its flag")
         #expect(!rig.model.canDelete(tombstone))
@@ -223,19 +240,19 @@ struct DeletedPostsModelTests {
     @Test func aCollectionCanBeDeletedWithCollectionWrites() async throws {
         #expect(FeatureFlags.collectionWrites, "the flag is on, in Debug and Release alike")
         let rig = Rig()
-        let collection = fixturePost("0035QCOLL0001", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
-        let theirs = fixturePost("0035QCOLL0002", author: other, content: NexusFixtures.collectionContent, kind: "collection")
+        let collection = fixturePost("0035QC0100010", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
+        let theirs = fixturePost("0035QC0100012", author: other, content: NexusFixtures.collectionContent, kind: "collection")
         #expect(rig.model.canDelete(collection))
         #expect(rig.model.canDelete(collection, collectionWrites: true))
         #expect(!rig.model.canDelete(collection, collectionWrites: false), "with the flag off a collection is not deletable")
-        #expect(rig.model.canDelete(own("0035Q4D3H1SF1"), collectionWrites: false), "a post is, flag or not")
+        #expect(rig.model.canDelete(own("0035Q4D3H1SF2"), collectionWrites: false), "a post is, flag or not")
         #expect(!rig.model.canDelete(theirs), "somebody else's collection is not the viewer's to delete")
 
         let accepted = await rig.model.delete(collection)
 
         #expect(accepted)
         let call = try #require(rig.sdk.writeCalls.last)
-        #expect(call.method == "DELETE" && call.url == "pubky://\(viewer)/pub/pubky.app/posts/0035QCOLL0001", "the same DELETE as a post")
+        #expect(call.method == "DELETE" && call.url == "pubky://\(viewer)/pub/pubky.app/posts/0035QC0100010", "the same DELETE as a post")
         #expect(rig.model.hides(collection), "gone from lists at once: nothing points at it")
         #expect(rig.model.isDeleted(collection))
         #expect(!rig.model.canDelete(collection), "and it cannot be deleted twice")
@@ -246,10 +263,10 @@ struct DeletedPostsModelTests {
     @Test func aDeletedCollectionIsAnnouncedAsACollection() async {
         let rig = Rig()
         #expect(rig.model.lastConfirmedKind == nil)
-        #expect(await rig.model.delete(own("0035Q4D3H1SF1")))
+        #expect(await rig.model.delete(own("0035Q4D3H1SF2")))
         #expect(rig.model.lastConfirmedKind == "short", "a post is announced as a post")
 
-        let collection = fixturePost("0035QCOLL0001", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
+        let collection = fixturePost("0035QC0100010", author: viewer, content: NexusFixtures.collectionContent, kind: "collection")
         rig.sdk.setWriteFailure("Request failed: 503")
         #expect(await rig.model.delete(collection) == false, "a refused delete says so")
         #expect(rig.model.lastConfirmedKind == "short", "and announces nothing")
@@ -264,8 +281,8 @@ struct DeletedPostsModelTests {
     @Test func aDeletedCollectionShowsTheCollectionPlaceholder() {
         let rig = Rig()
         #expect(PostTombstone.collectionMessage == "This collection has been deleted by its author.")
-        let collection = fixturePost("0035QCOLL0001", author: viewer, content: PostTombstone.content, kind: "collection")
-        let post = fixturePost("0035Q4D3H1SF1", author: viewer, content: PostTombstone.content)
+        let collection = fixturePost("0035QC0100010", author: viewer, content: PostTombstone.content, kind: "collection")
+        let post = fixturePost("0035Q4D3H1SF2", author: viewer, content: PostTombstone.content)
         #expect(rig.model.isDeleted(collection), "a collection Nexus keeps with [DELETED] is a tombstone")
         #expect(PostTombstone.message(for: collection) == PostTombstone.collectionMessage)
         #expect(PostTombstone.message(for: post) == PostTombstone.message, "a post keeps its own")
@@ -274,7 +291,7 @@ struct DeletedPostsModelTests {
 
     @Test func aTombstoneFromNexusIsDeletedWithoutAnEntry() {
         let rig = Rig()
-        let tombstone = fixturePost("0035Q4D3H1SF1", content: PostTombstone.content)
+        let tombstone = fixturePost("0035Q4D3H1SF2", content: PostTombstone.content)
         #expect(rig.model.isDeleted(tombstone))
         #expect(!rig.model.hides(tombstone), "it is shown, as a placeholder")
     }
@@ -283,28 +300,28 @@ struct DeletedPostsModelTests {
 
     @Test func deletingAReplyTakesOneOffTheParentsCount() async {
         let rig = Rig()
-        let reply = own("0035Q4D3H1SF1", replied: parent)
+        let reply = own("0035Q4D3H1SF2", replied: parent)
         #expect(rig.model.replyCount(3, ofPost: parent) == 3)
 
         await rig.model.delete(reply)
         #expect(rig.model.replyCount(3, ofPost: parent) == 2)
-        #expect(rig.model.replyCount(3, ofPost: "\(other):0035Q4D3H1SF9") == 3, "another post's count is untouched")
+        #expect(rig.model.replyCount(3, ofPost: "\(other):0035Q4D3H1SF8") == 3, "another post's count is untouched")
         #expect(rig.model.replyCount(0, ofPost: parent) == 0, "never below zero")
 
-        await rig.model.delete(own("0035Q4D3H1SF2", replied: parent))
+        await rig.model.delete(own("0035Q4D3H1SF4", replied: parent))
         #expect(rig.model.replyCount(3, ofPost: parent) == 1, "one per deleted reply")
     }
 
     @Test func aReplyKeptAsATombstoneStaysInTheCount() async {
         let rig = Rig()
-        await rig.model.delete(own("0035Q4D3H1SF1", replies: 1, replied: parent))
+        await rig.model.delete(own("0035Q4D3H1SF2", replies: 1, replied: parent))
         #expect(rig.model.replyCount(3, ofPost: parent) == 3, "it is still in the thread")
     }
 
     @Test func aFailedDeleteLeavesTheCountAlone() async {
         let rig = Rig()
         rig.sdk.setWriteFailure("Request failed: 503")
-        await rig.model.delete(own("0035Q4D3H1SF1", replied: parent))
+        await rig.model.delete(own("0035Q4D3H1SF2", replied: parent))
         #expect(rig.model.replyCount(3, ofPost: parent) == 3)
     }
 
@@ -327,7 +344,7 @@ struct DeletedPostsModelTests {
 
     @Test func aJustPublishedPostIsRemovedFromTheLocalOverlayAndComesBackOnFailure() async {
         let rig = Rig()
-        let local = await rig.localPosts.record(prepared("0035Q4D3H1SF1"), writtenTags: [], author: nil)
+        let local = await rig.localPosts.record(prepared("0035Q4D3H1SF2"), writtenTags: [], author: nil)
         #expect(rig.localPosts.rootPosts(for: .default, excluding: []).map(\.id) == [local.id])
 
         rig.sdk.setWriteFailure("Request failed: 503")
@@ -344,7 +361,7 @@ struct DeletedPostsModelTests {
 
     @Test func aLocalPostKeptAsATombstoneStaysInTheOverlay() async {
         let rig = Rig()
-        let local = await rig.localPosts.record(prepared("0035Q4D3H1SF1"), writtenTags: ["keeper"], author: nil)
+        let local = await rig.localPosts.record(prepared("0035Q4D3H1SF2"), writtenTags: ["keeper"], author: nil)
         #expect(local.post.counts.tags == 1)
         await rig.model.delete(local)
         #expect(rig.model.entries[local.id]?.outcome == .tombstone, "a tag on it links it")
@@ -361,7 +378,7 @@ struct DeletedPostsModelTests {
     func aPublishedThenDeletedReplyLeavesTheParentsCountWhereItWas(nexusReplies: Int, note: String) async {
         let rig = Rig()
         let parentPost = fixturePost(parentID, replies: 2)
-        _ = await rig.localPosts.record(prepared("0035Q4D3H1SF1", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
+        _ = await rig.localPosts.record(prepared("0035Q4D3H1SF2", replyingTo: parent), writtenTags: [], author: nil, parentReplyCount: 2)
         let reply = rig.localPosts.replies(to: parent, excluding: [])[0]
         #expect(rig.localPosts.displayedReplyCount(for: parentPost) == 3, "the reply counts at once")
 
@@ -376,24 +393,24 @@ struct DeletedPostsModelTests {
 
     @Test func aTombstoneFromNexusEndsTheEntry() async {
         let rig = Rig()
-        let post = own("0035Q4D3H1SF1", replies: 1)
+        let post = own("0035Q4D3H1SF2", replies: 1)
         await rig.model.delete(post)
         #expect(rig.model.entries.count == 1)
 
-        rig.model.reconcile(with: [own("0035Q4D3H1SF1", replies: 1)])
+        rig.model.reconcile(with: [own("0035Q4D3H1SF2", replies: 1)])
         #expect(rig.model.entries.count == 1, "Nexus still returns the live post: the overlay keeps applying")
 
-        rig.model.reconcile(with: [own("0035Q4D3H1SF1", content: PostTombstone.content, replies: 1)])
+        rig.model.reconcile(with: [own("0035Q4D3H1SF2", content: PostTombstone.content, replies: 1)])
         #expect(rig.model.entries.isEmpty, "Nexus caught up")
-        #expect(rig.model.isDeleted(own("0035Q4D3H1SF1", content: PostTombstone.content)), "and its own tombstone is shown")
+        #expect(rig.model.isDeleted(own("0035Q4D3H1SF2", content: PostTombstone.content)), "and its own tombstone is shown")
     }
 
     @Test func nexusTombstoneFlagEndsTheEntry() async {
         let rig = Rig()
-        await rig.model.delete(own("0035Q4D3H1SF1", replies: 1))
+        await rig.model.delete(own("0035Q4D3H1SF2", replies: 1))
         #expect(rig.model.entries.count == 1)
 
-        let flagged = fixturePost("0035Q4D3H1SF1", author: viewer, content: "", replies: 1, deleted: true)
+        let flagged = fixturePost("0035Q4D3H1SF2", author: viewer, content: "", replies: 1, deleted: true)
         rig.model.reconcile(with: [flagged])
         #expect(rig.model.entries.isEmpty, "Nexus caught up, with the flag instead of [DELETED]")
         #expect(rig.model.isDeleted(flagged))
@@ -401,18 +418,18 @@ struct DeletedPostsModelTests {
 
     @Test func aWrongPredictionIsCorrectedWhenNexusReturnsATombstone() async {
         let rig = Rig()
-        let post = own("0035Q4D3H1SF1")
+        let post = own("0035Q4D3H1SF2")
         await rig.model.delete(post)
         #expect(rig.model.hides(post), "predicted a removal")
 
-        rig.model.reconcile(with: [own("0035Q4D3H1SF1", content: PostTombstone.content)])
+        rig.model.reconcile(with: [own("0035Q4D3H1SF2", content: PostTombstone.content)])
         #expect(rig.model.entries.isEmpty)
-        #expect(!rig.model.hides(own("0035Q4D3H1SF1", content: PostTombstone.content)), "Nexus kept a tombstone after all: it is listed")
+        #expect(!rig.model.hides(own("0035Q4D3H1SF2", content: PostTombstone.content)), "Nexus kept a tombstone after all: it is listed")
     }
 
     @Test func entriesExpireLikeThePublishOverlay() async {
         let rig = Rig()
-        let post = own("0035Q4D3H1SF1")
+        let post = own("0035Q4D3H1SF2")
         await rig.model.delete(post)
         rig.clock.advance(DeletedPostsModel.lifetime - 1)
         #expect(rig.model.hides(post))
@@ -428,7 +445,7 @@ struct DeletedPostsModelTests {
 
     @Test func expiredEntriesDoNotCountTowardTheParent() async {
         let rig = Rig()
-        await rig.model.delete(own("0035Q4D3H1SF1", replied: parent))
+        await rig.model.delete(own("0035Q4D3H1SF2", replied: parent))
         #expect(rig.model.replyCount(3, ofPost: parent) == 2)
         rig.clock.advance(DeletedPostsModel.lifetime)
         #expect(rig.model.replyCount(3, ofPost: parent) == 3)
@@ -439,7 +456,7 @@ struct DeletedPostsModelTests {
     @Test func aSuccessfulDeleteDropsTheCachesThatWouldStillShowThePost() async {
         let rig = Rig()
         typealias Key = NexusRepository.Key
-        let post = own("0035Q4D3H1SF1", tags: [("keeper", 1)])
+        let post = own("0035Q4D3H1SF2", tags: [("keeper", 1)])
         let keys = [
             Key.post(post.id, viewer: viewer),
             Key.replies(post.id, viewer: viewer),
@@ -467,7 +484,7 @@ struct DeletedPostsModelTests {
         let keys = [Key.post(parent, viewer: viewer), Key.replies(parent, viewer: viewer), Key.timeline(FeedFilter(author: viewer, authorReplies: true), viewer: viewer)]
         for key in keys { await rig.seed(key) }
 
-        await rig.model.delete(own("0035Q4D3H1SF1", replied: parent))
+        await rig.model.delete(own("0035Q4D3H1SF2", replied: parent))
         for key in keys { #expect(await !rig.isCached(key), "\(key)") }
     }
 
@@ -476,7 +493,7 @@ struct DeletedPostsModelTests {
         let key = NexusRepository.Key.timeline(.default, viewer: viewer)
         await rig.seed(key)
         rig.sdk.setWriteFailure("Request failed: 503")
-        await rig.model.delete(own("0035Q4D3H1SF1"))
+        await rig.model.delete(own("0035Q4D3H1SF2"))
         #expect(await rig.isCached(key), "nothing changed on the homeserver")
     }
 }

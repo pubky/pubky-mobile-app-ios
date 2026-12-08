@@ -67,8 +67,8 @@ final class CustomFeedFormModel {
     /// Web `allContentFilters`; `allContent` is "All".
     static let contentOptions: [Option] = [
         Option(value: allContent, title: "All", icon: .iconLayers),
-        Option(value: "short", title: "Posts", icon: .iconStickyNote),
-        Option(value: "long", title: "Articles", icon: .iconNewspaper),
+        Option(value: "note", title: "Posts", icon: .iconStickyNote),
+        Option(value: "article", title: "Articles", icon: .iconNewspaper),
         Option(value: "collection", title: "Collections", icon: .iconLibrary),
         Option(value: "image", title: "Images", icon: .iconPicture),
         Option(value: "video", title: "Videos", icon: .iconCirclePlay),
@@ -121,7 +121,7 @@ final class CustomFeedFormModel {
         // defaults instead of showing nothing selected.
         sort = Self.sortOptions.contains { $0.value == draft.sort } ? draft.sort : CustomFeedDraft.defaults.sort
         layout = Self.layoutOptions.contains { $0.value == draft.layout } ? draft.layout : CustomFeedDraft.defaults.layout
-        content = draft.content
+        content = draft.content.map { PostKind(wireValue: $0)?.rawValue ?? $0 }
         applyVisualRule()
     }
 

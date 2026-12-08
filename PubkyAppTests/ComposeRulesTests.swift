@@ -138,7 +138,7 @@ struct ComposeHashtagTests {
         #expect(ComposeRules.hashtagLabels(in: "Loving #Pubky and #bitcoin, #PUBKY again #nostr") == ["pubky", "bitcoin", "nostr"])
         #expect(ComposeRules.hashtagLabels(in: "#first\n#second\n#first") == ["first", "second"])
         #expect(ComposeRules.hashtagLabels(in: "#Café and #Ünï and #École") == ["café"], "the first character must be ASCII alphanumeric, like the web pattern")
-        #expect(ComposeRules.hashtagLabels(in: "#aÉCOLE") == ["aécole"])
+        #expect(ComposeRules.hashtagLabels(in: "#aÉCOLE") == ["aÉcole"], "v1 tag fold is ASCII-only lowercase")
         #expect(ComposeRules.hashtagLabels(in: "#123 and #a👀") == ["123", "a👀"])
     }
 

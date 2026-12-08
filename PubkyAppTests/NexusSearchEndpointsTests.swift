@@ -22,20 +22,20 @@ struct NexusSearchEndpointsTests {
     ])
     func nameSearchEncodesOneSegment(prefix: String, encoded: String) throws {
         let url = endpoints.searchUsers(prefix: prefix, limit: 10)
-        #expect(url.absoluteString == "https://nexus.pubky.app/v0/search/users/by_name/\(encoded)?limit=10")
+        #expect(url.absoluteString == "https://nexus.pubky.app/v1/search/users/by_name/\(encoded)?limit=10")
         try expectOneSegment(url, after: "by_name", decodesTo: prefix)
     }
 
     @Test(arguments: [("abc", "abc"), ("8pinxx", "8pinxx"), ("o1gg/96", "o1gg%2F96")])
     func idSearchEncodesOneSegment(prefix: String, encoded: String) throws {
         let url = endpoints.searchUsers(byID: prefix, limit: 10)
-        #expect(url.absoluteString == "https://nexus.pubky.app/v0/search/users/by_id/\(encoded)?limit=10")
+        #expect(url.absoluteString == "https://nexus.pubky.app/v1/search/users/by_id/\(encoded)?limit=10")
         try expectOneSegment(url, after: "by_id", decodesTo: prefix)
     }
 
     @Test func tagSearchEncodesOneSegmentToo() throws {
         let url = endpoints.searchTags(prefix: "web 3/dev", limit: 5)
-        #expect(url.absoluteString == "https://nexus.pubky.app/v0/search/tags/by_prefix/web%203%2Fdev?limit=5")
+        #expect(url.absoluteString == "https://nexus.pubky.app/v1/search/tags/by_prefix/web%203%2Fdev?limit=5")
         try expectOneSegment(url, after: "by_prefix", decodesTo: "web 3/dev")
     }
 
@@ -74,8 +74,8 @@ struct NexusSearchRepositoryTests {
         #expect(users.map(\.id) == [SDKFixtures.pubky])
         #expect(users.map(\.name) == ["Satoshi"])
         let paths = http.requests.compactMap { $0.url?.path }
-        #expect(paths.first == "/v0/search/users/by_id/8pinxx")
-        #expect(paths.contains("/v0/stream/users/by_ids"))
+        #expect(paths.first == "/v1/search/users/by_id/8pinxx")
+        #expect(paths.contains("/v1/stream/users/by_ids"))
     }
 
     @Test func searchByIDWithNoMatchesSkipsTheHydrationRequest() async throws {
@@ -88,7 +88,7 @@ struct NexusSearchRepositoryTests {
     @Test func searchByNameSendsTheEncodedPrefixAndTheLimit() async throws {
         let http = FakeHTTPClient(NexusFixtures.responder())
         _ = try await makeRepository(http).searchUserIDs(prefix: "John Carvalho", limit: 3)
-        #expect(http.requests.first?.url?.absoluteString == "https://nexus.pubky.app/v0/search/users/by_name/John%20Carvalho?limit=3")
+        #expect(http.requests.first?.url?.absoluteString == "https://nexus.pubky.app/v1/search/users/by_name/John%20Carvalho?limit=3")
     }
 
     @Test func userDetailsKeepTheOrderOfTheIDsAndDropUnknownOnes() async throws {

@@ -522,29 +522,6 @@ final class AppSessionModel {
         await endSession(notice: nil)
     }
 
-    /// Whether `pubky` has moved to the social v1 layout on pubky.app (`SocialEpochProbe`): nil when it could not be told.
-    func isMigrated(pubky: String) async -> Bool? {
-        await auth.socialEpochProbe.isMigrated(pubky: pubky)
-    }
-
-    /// The account moved to the social v1 layout on pubky.app, which this build cannot write (Nexus ignores its 0.x writes):
-    /// the normal sign-out, with `.migratedOnWeb` on the sign-in screen (web precedent: ADR-0026, `SocialMigration.tsx`).
-    /// Only while `pubky` is the signed-in account: a late answer for another account, or after the state moved on, does
-    /// nothing.
-    func signOutMigrated(pubky: String) async {
-        guard case .authenticated(let current, _) = state, current == pubky else { return }
-        await endSession(notice: .migratedOnWeb)
-    }
-
-    /// Probes whether `pubky` moved to social v1 (`SocialEpochProbe`) and signs it out with `.migratedOnWeb` when it has.
-    /// Returns `true` when the probe answered migrated, `false` when it answered not migrated or had no answer.
-    @discardableResult
-    func signOutIfMigrated(pubky: String) async -> Bool {
-        guard await isMigrated(pubky: pubky) == true else { return false }
-        await signOutMigrated(pubky: pubky)
-        return true
-    }
-
     private func endSession(notice: SignInNotice?) async {
         activeMigration?.cancel()
         activeMigration = nil

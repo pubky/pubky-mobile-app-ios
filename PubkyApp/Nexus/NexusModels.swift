@@ -66,8 +66,28 @@ struct NexusTag: Codable, Equatable, Sendable {
     let label: String
     let taggers: [String]
     let taggersCount: Int
-    /// Whether the viewer has a relationship with any tagger.
+    /// Legacy `/v0` field omitted on Nexus `/v1` (`taggers.contains(viewer)` replaces it).
     let relationship: Bool
+
+    init(label: String, taggers: [String], taggersCount: Int, relationship: Bool = false) {
+        self.label = label
+        self.taggers = taggers
+        self.taggersCount = taggersCount
+        self.relationship = relationship
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        label = try container.decode(String.self, forKey: .label)
+        taggers = try container.decode([String].self, forKey: .taggers)
+        taggersCount = try container.decode(Int.self, forKey: .taggersCount)
+        relationship = try container.decodeIfPresent(Bool.self, forKey: .relationship) ?? false
+    }
+
+    /// Whether `viewer` applied this tag (works on `/v1`, which omits `relationship`, and legacy `/v0` fixtures).
+    func isTagged(by viewer: String) -> Bool {
+        relationship || taggers.contains(viewer)
+    }
 
     enum CodingKeys: String, CodingKey {
         case label, taggers, relationship
@@ -113,7 +133,46 @@ struct NexusUserCounts: Codable, Equatable, Sendable {
     let following: Int
     let followers: Int
     let friends: Int
+    /// Omitted on Nexus `/v1` (bookmarks are private under `/priv/social/v1/bookmarks/`); defaults to `0`.
     let bookmarks: Int
+
+    init(
+        tagged: Int,
+        tags: Int,
+        uniqueTags: Int,
+        posts: Int,
+        replies: Int,
+        collections: Int,
+        following: Int,
+        followers: Int,
+        friends: Int,
+        bookmarks: Int = 0
+    ) {
+        self.tagged = tagged
+        self.tags = tags
+        self.uniqueTags = uniqueTags
+        self.posts = posts
+        self.replies = replies
+        self.collections = collections
+        self.following = following
+        self.followers = followers
+        self.friends = friends
+        self.bookmarks = bookmarks
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        tagged = try container.decode(Int.self, forKey: .tagged)
+        tags = try container.decode(Int.self, forKey: .tags)
+        uniqueTags = try container.decode(Int.self, forKey: .uniqueTags)
+        posts = try container.decode(Int.self, forKey: .posts)
+        replies = try container.decode(Int.self, forKey: .replies)
+        collections = try container.decode(Int.self, forKey: .collections)
+        following = try container.decode(Int.self, forKey: .following)
+        followers = try container.decode(Int.self, forKey: .followers)
+        friends = try container.decode(Int.self, forKey: .friends)
+        bookmarks = try container.decodeIfPresent(Int.self, forKey: .bookmarks) ?? 0
+    }
 
     enum CodingKeys: String, CodingKey {
         case tagged, tags, posts, replies, collections, following, followers, friends, bookmarks
@@ -285,10 +344,32 @@ struct NexusBootstrapList: Codable, Equatable, Sendable {
 struct NexusBootstrap: Decodable, Equatable, Sendable {
     let users: [NexusUser]
     let posts: [NexusPost]
+    /// Omitted on Nexus `/v1/bootstrap/{pubky}`; defaults to empty.
     let files: [NexusFileDetails]
     let ids: NexusBootstrapList
     /// Whether Nexus has indexed this user yet.
     let indexed: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case users, posts, files, ids, indexed
+    }
+
+    init(users: [NexusUser], posts: [NexusPost], files: [NexusFileDetails] = [], ids: NexusBootstrapList, indexed: Bool) {
+        self.users = users
+        self.posts = posts
+        self.files = files
+        self.ids = ids
+        self.indexed = indexed
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        users = try container.decode([NexusUser].self, forKey: .users)
+        posts = try container.decode([NexusPost].self, forKey: .posts)
+        files = try container.decodeIfPresent([NexusFileDetails].self, forKey: .files) ?? []
+        ids = try container.decode(NexusBootstrapList.self, forKey: .ids)
+        indexed = try container.decode(Bool.self, forKey: .indexed)
+    }
 }
 
 // MARK: Request bodies

@@ -94,7 +94,9 @@ private struct Rig {
     var putCalls: [(method: String, url: String, content: String)] { sdk.writeCalls.filter { $0.method == "PUT" } }
     var postCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/posts/") } }
     var tagCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/tags/") } }
-    var fileRecordCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/files/") } }
+    var uploadedFileURIs: [String] {
+        transport.putCalls.compactMap(\.upload.v1Filename).map { "pubky://\(viewer)/pub/social/v1/files/\($0)" }
+    }
     var deleteCalls: [(method: String, url: String, content: String)] { sdk.writeCalls.filter { $0.method == "DELETE" } }
 }
 
@@ -475,7 +477,7 @@ struct ComposerPublishTests {
         let post = try #require(rig.postCalls.first)
         #expect(rig.postCalls.count == 1 && post.method == "PUT")
         let json = try #require(JSONSerialization.jsonObject(with: Data(post.content.utf8)) as? [String: Any])
-        #expect(json["content"] as? String == "Hello #pubky" && json["kind"] as? String == "short")
+        #expect(json["content"] as? String == "Hello #pubky" && json["kind"] as? String == "note")
         #expect(rig.putCalls.first?.url == post.url, "tags only after the post")
         #expect(rig.tagCalls.count == 2)
 
@@ -495,7 +497,7 @@ struct ComposerPublishTests {
 
         let call = try #require(rig.postCalls.first)
         let json = try #require(JSONSerialization.jsonObject(with: Data(call.content.utf8)) as? [String: Any])
-        #expect(json["parent"] as? String == "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)")
+        #expect(json["parent"] as? String == "pubky://\(parentAuthor)/pub/social/v1/posts/\(parentID)")
 
         let published = try #require(rig.model.published)
         #expect(rig.localPosts.replies(to: parent.id, excluding: []).map(\.id) == [published.post.id])
@@ -513,12 +515,11 @@ struct ComposerPublishTests {
 
         let call = try #require(rig.postCalls.first)
         let json = try #require(JSONSerialization.jsonObject(with: Data(call.content.utf8)) as? [String: Any])
-        let embed = try #require(json["embed"] as? [String: Any])
-        #expect(embed["uri"] as? String == "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)")
+        #expect(json["embed"] as? String == "pubky://\(parentAuthor)/pub/social/v1/posts/\(parentID)")
         #expect(json["content"] as? String == "")
 
         let published = try #require(rig.model.published)
-        #expect(published.post.post.relationships.reposted == "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)")
+        #expect(published.post.post.relationships.reposted == "pubky://\(parentAuthor)/pub/social/v1/posts/\(parentID)")
         #expect(published.post.original?.post.details.id == parentID, "the local card shows the original")
         #expect(published.post.isPlainRepost)
         #expect(rig.localPosts.rootPosts(for: .default, excluding: []).map(\.id) == [published.post.id], "shown in the feed at once")
@@ -531,7 +532,7 @@ struct ComposerPublishTests {
         #expect(rig.model.addTag())
         await rig.model.publish()
 
-        let originalURI = "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)"
+        let originalURI = "pubky://\(parentAuthor)/pub/social/v1/posts/\(parentID)"
         #expect(rig.tagCalls.count == 1, "the tag went on the original")
         #expect(rig.tagWrites.tags(for: originalURI, nexus: original.post.tags).map(\.label) == ["bitcoin"], "and shows there at once")
         #expect(rig.localPosts.displayedRepostCount(for: original) == original.post.counts.reposts + 1)
@@ -546,12 +547,12 @@ struct ComposerPublishTests {
         await rig.model.publish()
 
         let published = try #require(rig.model.published)
-        #expect(rig.tagWrites.tags(for: "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)", nexus: []).isEmpty)
+        #expect(rig.tagWrites.tags(for: "pubky://\(parentAuthor)/pub/social/v1/posts/\(parentID)", nexus: []).isEmpty)
         #expect(published.post.post.tags.map(\.label) == ["bitcoin"], "the quote's local card carries them")
         #expect(rig.localPosts.displayedRepostCount(for: original) == original.post.counts.reposts + 1, "a quote is a repost too")
     }
 
-    @Test func aRepostEmbedsTheOriginalsKind() async throws {
+    @Test func aRepostEmbedsTheOriginalsURI() async throws {
         let object = NexusFixtures.postJSON(id: parentID, author: parentAuthor, content: "", indexedAt: 1_789_530_927_344, kind: "image", attachments: [NexusFixtures.fileURI])
         let picture = TimelinePost(post: try JSONDecoder().decode(NexusPost.self, from: NexusFixtures.data(object)), author: nil, attachments: [])
         let rig = Rig(context: .repost(of: picture))
@@ -560,9 +561,8 @@ struct ComposerPublishTests {
 
         let call = try #require(rig.postCalls.first)
         let json = try #require(JSONSerialization.jsonObject(with: Data(call.content.utf8)) as? [String: Any])
-        #expect(json["kind"] as? String == "short", "the quote is text")
-        let embed = try #require(json["embed"] as? [String: Any])
-        #expect(embed["kind"] as? String == "image", "the embed names the original's kind")
+        #expect(json["kind"] as? String == "note", "the quote is a note")
+        #expect(json["embed"] as? String == "pubky://\(parentAuthor)/pub/social/v1/posts/\(parentID)", "v1 embed is the canonical post URI")
     }
 
     @Test func aQuoteKeepsItsText() async throws {
@@ -588,7 +588,7 @@ struct ComposerPublishTests {
 
         await rig.model.publish()
         #expect(rig.model.phase == .published)
-        #expect(rig.postCalls.count == 1 && rig.postCalls[0].url.hasSuffix("/posts/\(id)"), "the same post")
+        #expect(rig.postCalls.count == 1 && rig.postCalls[0].url.contains("/posts/\(id)/"), "the same post")
     }
 
     @Test func aCancelledResendKeepsThePostAndItsUploads() async throws {
@@ -611,7 +611,7 @@ struct ComposerPublishTests {
         #expect(rig.model.phase == .published)
         #expect(rig.postCalls.count == 2 && rig.postCalls[0].url == rig.postCalls[1].url, "the same post again")
         #expect(rig.postCalls[0].content == rig.postCalls[1].content)
-        #expect(rig.transport.putCalls.count == 1 && rig.fileRecordCalls.count == 1, "nothing uploaded again")
+        #expect(rig.transport.putCalls.count == 1, "nothing uploaded again")
         #expect(rig.model.published?.post.attachments.count == 1, "the kept uploads went with it")
     }
 
@@ -636,7 +636,7 @@ struct ComposerPublishTests {
         #expect(rig.postCalls.count == 2)
         #expect(rig.postCalls[0].url == rig.postCalls[1].url, "the retry PUTs the same URL")
         #expect(rig.postCalls[0].content == rig.postCalls[1].content, "and the same JSON")
-        #expect(rig.postCalls[1].url.hasSuffix("/posts/\(id)"))
+        #expect(rig.postCalls[1].url.contains("/posts/\(id)/"))
         #expect(rig.model.published?.post.details.id == id)
         #expect(rig.model.errorMessage == nil)
     }
@@ -657,7 +657,7 @@ struct ComposerPublishTests {
         let published = try #require(rig.model.published)
         #expect(published.post.details.id != first, "a new timestamp id: the old attempt is not resent")
         #expect(published.post.details.content == "Second try")
-        #expect(rig.postCalls.last?.url.hasSuffix("/posts/\(published.post.details.id)") == true)
+        #expect(rig.postCalls.last?.url.contains("/posts/\(published.post.details.id)/") == true)
     }
 
     @Test func editingTheTagsAfterAFailureMakesANewObject() async throws {
@@ -978,16 +978,17 @@ struct ComposerPhotoPublishTests {
         await rig.model.publish()
 
         #expect(rig.model.phase == .published)
-        #expect(rig.transport.putCalls.count == 1, "one blob")
-        #expect(rig.fileRecordCalls.count == 1, "one file record")
+        #expect(rig.transport.putCalls.count == 1, "one v1 media upload")
+        let uploadedURI = try #require(rig.uploadedFileURIs.first)
         let post = try #require(rig.postCalls.first)
         let json = try #require(JSONSerialization.jsonObject(with: Data(post.content.utf8)) as? [String: Any])
         #expect(json["kind"] as? String == "image")
-        #expect(json["attachments"] as? [String] == rig.fileRecordCalls.map { $0.url })
+        let attachments = try #require(json["attachments"] as? [[String: Any]])
+        #expect(attachments.compactMap { $0["uri"] as? String } == [uploadedURI])
 
         let published = try #require(rig.model.published)
         let file = try #require(published.post.attachments.first)
-        #expect(file.uri == rig.fileRecordCalls.first?.url)
+        #expect(file.uri == uploadedURI)
         let local = try #require(rig.localPosts.localFileURL(for: file.uri), "shown at once from a local file")
         #expect(local == rig.transport.putCalls.first?.upload.fileURL, "the file that was uploaded")
         #expect(!PickedFiles.exists(original), "the picked original (it can carry GPS) is gone")
@@ -1042,7 +1043,7 @@ struct ComposerPhotoPublishTests {
         await rig.model.publish()
         #expect(rig.model.phase == .published)
         #expect(rig.postCalls.count == 2 && rig.postCalls[0].url != rig.postCalls[1].url, "a new post id")
-        #expect(rig.fileRecordCalls.count == 2 && rig.fileRecordCalls[0].url != rig.fileRecordCalls[1].url, "a new file id")
+        #expect(rig.uploadedFileURIs.count == 2 && rig.uploadedFileURIs[0] == rig.uploadedFileURIs[1], "v1 files are content-addressed")
         #expect(rig.transport.putCalls.map(\.upload.fileURL) == [sanitized.fileURL, sanitized.fileURL], "the same sanitized file, not encoded again")
     }
 
@@ -1075,9 +1076,9 @@ struct ComposerPhotoPublishTests {
         await rig.model.publish()
         #expect(rig.model.phase == .published)
         #expect(rig.postCalls.count == 2)
-        #expect(rig.postCalls[0].url == rig.postCalls[1].url && rig.postCalls[1].url.hasSuffix("/posts/\(id)"), "the same post")
+        #expect(rig.postCalls[0].url == rig.postCalls[1].url && rig.postCalls[1].url.contains("/posts/\(id)/"), "the same post")
         #expect(rig.postCalls[0].content == rig.postCalls[1].content, "with the same JSON")
-        #expect(rig.transport.putCalls.count == 1 && rig.fileRecordCalls.count == 1, "nothing uploaded again")
+        #expect(rig.transport.putCalls.count == 1, "nothing uploaded again")
         #expect(rig.model.published?.post.attachments.count == 1)
     }
 
@@ -1107,7 +1108,7 @@ struct ComposerPhotoPublishTests {
         rig.model.cancelPublish()
         rig.transport.release()
         await publishing.value
-        #expect(rig.fileRecordCalls.isEmpty && rig.postCalls.isEmpty, "no record PUT, no post PUT")
+        #expect(rig.postCalls.isEmpty, "no post PUT")
         #expect(rig.model.phase == .failed(.cancelled))
         #expect(rig.activity.ended.count == 1)
     }
@@ -1124,7 +1125,7 @@ struct ComposerPhotoPublishTests {
         #expect(rig.activity.ended.count == 1, "the activity ends at once")
         rig.transport.release()
         await publishing.value
-        #expect(rig.fileRecordCalls.isEmpty && rig.postCalls.isEmpty, "nothing more was sent")
+        #expect(rig.postCalls.isEmpty, "nothing more was sent")
         #expect(rig.model.errorMessage == "Could not create post. Try again.", "the generic copy")
         #expect(rig.activity.ended.count == 1, "and is not ended twice")
         #expect(rig.model.attachments.count == 1 && rig.model.canPublish, "the draft stays for a retry")
@@ -1310,14 +1311,13 @@ struct ComposerFileAttachmentTests {
         await rig.model.publish()
 
         #expect(rig.model.phase == .published)
-        let record = try jsonObject(try #require(rig.fileRecordCalls.first).content)
-        #expect(record["name"] as? String == "Report.pdf")
-        #expect(record["content_type"] as? String == "application/pdf")
-        #expect((record["size"] as? NSNumber)?.intValue == bytes.count)
         let post = try jsonObject(try #require(rig.postCalls.first).content)
         #expect(post["kind"] as? String == "file")
+        let attachments = try #require(post["attachments"] as? [[String: Any]])
+        #expect(attachments.first?["name"] as? String == "Report.pdf")
         let put = try #require(rig.transport.putCalls.first)
         #expect(put.upload.contentType == "application/pdf")
+        #expect(put.upload.v1Filename?.hasSuffix(".pdf") == true)
         #expect(try Data(contentsOf: put.upload.fileURL) == bytes, "uploaded byte for byte: a genuine PDF is never sniffed into an image")
         let published = try #require(rig.model.published)
         #expect(published.post.attachments.first?.contentType == "application/pdf")
@@ -1351,11 +1351,11 @@ struct ComposerFileAttachmentTests {
         let uploaded = try Data(contentsOf: put.upload.fileURL)
         #expect(uploaded.range(of: Data("SENTINELMAKE".utf8)) == nil, "the metadata is gone")
         #expect(TestImages.properties(of: put.upload.fileURL)[kCGImagePropertyGPSDictionary] == nil)
-        let record = try jsonObject(try #require(rig.fileRecordCalls.first).content)
-        #expect(record["name"] as? String != "Report.pdf", "a random name, as for a photo")
-        #expect(record["content_type"] as? String == "image/jpeg")
+        #expect(put.upload.v1Filename?.hasSuffix(".jpg") == true)
         let post = try jsonObject(try #require(rig.postCalls.first).content)
         #expect(post["kind"] as? String == "image")
+        let attachments = try #require(post["attachments"] as? [[String: Any]])
+        #expect(attachments.first?["name"] as? String != "Report.pdf", "a random name, as for a photo")
     }
 
     @Test func anSVGUnderAnotherNameNeverReachesTheDraft() async throws {
@@ -1427,7 +1427,7 @@ struct ComposerFileAttachmentTests {
         await rig.model.publish()
         #expect(rig.model.phase == .published)
         #expect(rig.postCalls.count == 2 && rig.postCalls[0].url == rig.postCalls[1].url, "the same post again, not a duplicate")
-        #expect(rig.transport.putCalls.count == 1 && rig.fileRecordCalls.count == 1, "nothing uploaded again")
+        #expect(rig.transport.putCalls.count == 1, "nothing uploaded again")
     }
 
     @Test func aVideoMakesItAVideoPost() async throws {

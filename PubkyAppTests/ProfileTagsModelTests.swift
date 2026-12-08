@@ -18,7 +18,7 @@ struct ProfileTagsModelTests {
     }
 
     private func tagRequests(_ http: FakeHTTPClient) -> [URLRequest] {
-        http.requests.filter { $0.url?.path.hasSuffix("/v0/user/\(pubky)/tags") == true }
+        http.requests.filter { $0.url?.path.hasSuffix("/v1/user/\(pubky)/tags") == true }
     }
 
     /// Answers a tags route by offset: `pages[skip]`, or a failure for an offset it has no page for.
@@ -36,7 +36,7 @@ struct ProfileTagsModelTests {
 
     /// Answers `v0/user/{id}/tags` by offset.
     private func model(_ pages: [Int: Data]) -> (ProfileTagsModel, FakeHTTPClient) {
-        let http = fakeHTTP(answering: "/v0/user/\(pubky)/tags", pages)
+        let http = fakeHTTP(answering: "/v1/user/\(pubky)/tags", pages)
         return (ProfileTagsModel(repository: repository(http), pubky: pubky, viewer: NexusFixtures.author), http)
     }
 
@@ -106,7 +106,7 @@ struct ProfileTagsModelTests {
     @Test func aPostsTagsPageOnThePostsRouteAsTheViewer() async throws {
         let author = NexusFixtures.author
         let id = "0035Q4D3H1SF0"
-        let path = "/v0/post/\(author)/\(id)/tags"
+        let path = "/v1/post/\(author)/\(id)/tags"
         let size = NexusPolicy.postTagsPerPage
         let http = fakeHTTP(answering: path, [
             0: tagsPage((0..<size).map { "a\($0)" }),

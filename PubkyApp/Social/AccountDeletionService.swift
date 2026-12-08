@@ -49,65 +49,74 @@ struct AccountDeletionService: Sendable {
         self.sleep = sleep
     }
 
-    /// `pubky://<owner>/pub/pubky.app/` (specs' `baseUriBuilder`, built by hand like `CustomFeedsRepository.directory`).
+    /// All four capability trees owned by this app (web `listAllTrees`): legacy 0.x plus social v1 public/private and
+    /// app-private settings/read marks.
+    static func deletionTrees(_ owner: String) -> [String] {
+        [
+            "pubky://\(owner)/pub/pubky.app/",
+            "pubky://\(owner)/pub/social/v1/",
+            "pubky://\(owner)/priv/social/v1/",
+            "pubky://\(owner)/priv/app.pubky/v1/",
+        ]
+    }
+
+    /// `pubky://<owner>/pub/pubky.app/` (kept for tests).
     static func appDirectory(_ owner: String) -> String {
         "pubky://\(owner)/pub/pubky.app/"
     }
 
-    /// Every file under the owner's app directory (web `HomeserverService.listAll`): pages of `listPageLimit`, each
-    /// starting after the last URL of the one before, until a page is empty. A missing directory (a 404) is what has been
-    /// listed so far. Nothing is deleted here.
+    /// Every file across all four owned trees via the held authenticated session (web `listAllTrees`).
+    /// Missing directories (404) are treated as empty. Nothing is deleted here.
     func listAll() async throws(AccountDeletionError) -> [String] {
         let owner = writes.pubky
-        let storage: ResolvedStorage
-        do {
-            storage = try await HomeserverStorageResolver(sdk: writes.sdk, transport: transport, policy: policy).storage(for: owner)
-        } catch {
-            throw .storage(error)
-        }
-
-        let directory = Self.appDirectory(owner)
+        let trees = Self.deletionTrees(owner)
         var listed: [String] = []
         var seen = Set<String>()
-        var cursor: String?
-        while true {
+        for tree in trees {
             guard !Task.isCancelled else { throw .cancelled }
-            let page: [String]
+            let entries: [String]
             do {
-                page = try await transport.listPage(owner: owner, cursor: cursor, limit: Self.listPageLimit, at: storage)
-            } catch {
-                if case .http(status: 404, contentType: _, bodyPrefix: _) = error { return listed }
-                if error == .cancelled { throw .cancelled }
-                throw .listing(error)
-            }
-            guard page.allSatisfy({ $0.hasPrefix(directory) && $0.utf8.count > directory.utf8.count }) else { throw .malformedListing }
-            guard let last = page.last else { return listed }
-            var added = false
-            for url in page {
-                if seen.insert(url).inserted {
-                    listed.append(url)
-                    added = true
+                entries = try await writes.holder.perform(owner: owner, epoch: writes.pinnedEpoch) { session in
+                    try await session.listAll(path: tree, limit: UInt16(Self.listPageLimit))
                 }
+            } catch SessionCallError.notSignedIn, SessionCallError.authRejected {
+                throw .notSignedIn
+            } catch SessionCallError.cancelled {
+                throw .cancelled
+            } catch {
+                throw .listing(BlobTransportError(sessionFailure: error))
             }
-            // A homeserver that ignores the cursor would answer the same page for ever.
-            guard added else { throw .malformedListing }
-            cursor = last
+            guard entries.allSatisfy({ $0.hasPrefix(tree) && $0.utf8.count > tree.utf8.count }) else {
+                throw .malformedListing
+            }
+            for url in entries where seen.insert(url).inserted {
+                listed.append(url)
+            }
         }
+        return listed
     }
 
-    /// Lists everything, then deletes it in `deletionOrder` and `profile.json` last. `progress` gets the web's
-    /// percentage after each file and 100 after `profile.json`.
+    /// Lists every tree, deletes all non-profile files in `deletionOrder`, then deletes legacy `/pub/pubky.app/profile.json`
+    /// and `/pub/social/v1/profile.json` last (404 ignored). `progress` reports 0–100%.
     func deleteAll(progress: @MainActor (Int) -> Void) async throws(AccountDeletionError) {
         let listed = try await listAll()
-        let profile = SocialWriteService.profileURI(writes.pubky)
-        let files = Self.deletionOrder(listed, excluding: profile)
-        let total = files.count + 1
-        for (index, url) in files.enumerated() {
+        let legacyProfile = "pubky://\(writes.pubky)/pub/pubky.app/profile.json"
+        let v1Profile = SocialWriteService.profileURI(writes.pubky)
+        let profiles = Set([legacyProfile, v1Profile])
+        let files = Self.deletionOrder(listed, excluding: profiles)
+        let finalProfiles = [legacyProfile, v1Profile].filter { listed.contains($0) || $0 == v1Profile }
+        let total = max(1, files.count + finalProfiles.count)
+        var done = 0
+        for url in files {
             try await deleteFile(url)
-            await progress(Self.percent(index + 1, of: total))
+            done += 1
+            await progress(Self.percent(done, of: total))
         }
-        try await deleteFile(profile)
-        await progress(100)
+        for profile in finalProfiles {
+            try await deleteFile(profile)
+            done += 1
+            await progress(Self.percent(done, of: total))
+        }
     }
 
     /// Web `deleteFile`: up to `deleteAttempts` attempts, `deleteBackoff × attempt` apart; a 404 is done; the last error
@@ -135,7 +144,11 @@ struct AccountDeletionService: Sendable {
     /// is tags, settings, posts (newest id first), mutes, last_read, follows, files, feeds, bookmarks and blobs: a tag
     /// goes before its post and a reply before its parent, so Nexus has nothing left to keep as a `[DELETED]` tombstone.
     static func deletionOrder(_ listed: [String], excluding profile: String) -> [String] {
-        let files = listed.filter { $0 != profile }
+        deletionOrder(listed, excluding: Set([profile]))
+    }
+
+    static func deletionOrder(_ listed: [String], excluding excluded: Set<String>) -> [String] {
+        let files = listed.filter { !excluded.contains($0) }
         return files.sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }.reversed()
     }
 

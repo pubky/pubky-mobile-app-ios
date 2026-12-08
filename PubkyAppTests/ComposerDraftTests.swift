@@ -198,7 +198,7 @@ struct ComposerDraftTests {
 
         await rig.model.publish()
         #expect(rig.model.phase == .published)
-        #expect(rig.fileRecordCalls.count == 1, "the photo path: the file was uploaded with the post")
+        #expect(rig.transport.putCalls.count == 1, "the photo path: the v1 file was uploaded with the post")
         #expect(suite.store.read(pubky: viewer) == nil, "the homeserver accepted it")
     }
 

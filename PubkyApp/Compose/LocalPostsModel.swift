@@ -301,14 +301,15 @@ final class LocalPostsModel {
         }
     }
 
-    /// `FeedKind.kind` is what Nexus filters on: nil for all, else the exact `kind` string.
+    /// `FeedKind.kind` is what Nexus filters on: nil for all, else matching either v1 or legacy 0.x kind spellings.
     private static func matches(_ kind: FeedKind, _ post: TimelinePost) -> Bool {
-        kind.kind == nil || kind.kind == post.details.kind
+        guard let expected = kind.kind else { return true }
+        return PostKind(wireValue: expected) == PostKind(wireValue: post.details.kind)
     }
 
     /// What Nexus will report once it indexes the post: details as specs stored them, no engagement, the
-    /// viewer's own tags (each `relationship: true`, tagger the viewer), the parent link of a reply, and its files
-    /// as Nexus describes them (CDN paths `{owner}/{id}/main|feed|small`; views show the local file meanwhile).
+    /// viewer's own tags (tagger the viewer), the parent link of a reply, and its v1 media files
+    /// (CDN paths `{owner}/{hash}.{ext}/main|feed|small`; views show the local file meanwhile).
     static func synthesize(_ post: PreparedPost, writtenTags: [String], author: NexusUserDetails?, indexedAt: Date, attachments: [UploadedAttachment] = [], original: EmbeddedPost? = nil) -> TimelinePost {
         let milliseconds = NexusTimestamp(indexedAt.timeIntervalSince1970 * 1000)
         let details = NexusPostDetails(
@@ -320,7 +321,21 @@ final class LocalPostsModel {
             uri: post.url,
             attachments: post.attachments.isEmpty ? nil : post.attachments
         )
-        let files = attachments.map { attachment in
+        let files = attachments.map { attachment -> NexusFileDetails in
+            if let v1 = NexusFileDetails.v1Media(uri: attachment.fileURI) {
+                return NexusFileDetails(
+                    id: v1.id,
+                    name: attachment.image.fileName,
+                    src: attachment.fileURI,
+                    contentType: attachment.image.contentType,
+                    size: Int64(attachment.image.byteCount),
+                    createdAt: milliseconds * 1000,
+                    indexedAt: milliseconds,
+                    ownerID: post.authorPubky,
+                    uri: attachment.fileURI,
+                    urls: v1.urls
+                )
+            }
             let id = attachment.fileURI.split(separator: "/").last.map(String.init) ?? ""
             let path = "\(post.authorPubky)/\(id)"
             let isImage = attachment.image.contentType.hasPrefix("image/")
@@ -373,7 +388,12 @@ final class LocalPostsModel {
         typealias Key = NexusRepository.Key
         var keys = [Key.userView(viewer, viewer: viewer)]
 
-        let kinds = FeedKind.allCases.filter { $0.kind == nil || $0.kind == kind }
+        let targetKind = PostKind(wireValue: kind)
+        let kinds = FeedKind.allCases.filter {
+            guard let filterKind = $0.kind else { return true }
+            if filterKind == kind { return true }
+            return targetKind != nil && PostKind(wireValue: filterKind) == targetKind
+        }
         if let parent = parentCompositeID {
             keys.append(Key.post(parent, viewer: viewer))
             keys.append(Key.replies(parent, viewer: viewer))

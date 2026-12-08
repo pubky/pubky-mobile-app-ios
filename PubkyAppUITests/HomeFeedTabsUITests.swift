@@ -15,7 +15,7 @@ final class HomeFeedTabsUITests: XCTestCase {
     func testReturningHomeKeepsTheSelectedFeedAndTheDrawerTab() {
         let app = launch()
         let drawerTab = app.buttons["home.feed.default"]
-        let mining = app.buttons["home.feed.FEED0000000001"]
+        let mining = app.buttons["home.feed.FEED0000000000000000000004"]
         XCTAssertTrue(drawerTab.waitForExistence(timeout: 15))
         XCTAssertTrue(mining.waitForExistence(timeout: 15), "the saved feeds load from the fake homeserver")
         let drawerTitle = drawerTab.label

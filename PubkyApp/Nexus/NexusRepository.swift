@@ -84,12 +84,21 @@ struct NexusRepository: Sendable {
     let cache: NexusCache
     /// Told which users the moderation account flagged, from every user decoded. Nil records nothing.
     let moderatedUsers: ModeratedUsers?
+    /// Lists the viewer's private bookmarks from `/priv/social/v1/bookmarks/` (Nexus `/v1` has no bookmark stream).
+    let bookmarkURIs: (@Sendable (String) async throws -> [String])?
 
-    init(client: NexusClient, endpoints: NexusEndpoints, cache: NexusCache, moderatedUsers: ModeratedUsers? = nil) {
+    init(
+        client: NexusClient,
+        endpoints: NexusEndpoints,
+        cache: NexusCache,
+        moderatedUsers: ModeratedUsers? = nil,
+        bookmarkURIs: (@Sendable (String) async throws -> [String])? = nil
+    ) {
         self.client = client
         self.endpoints = endpoints
         self.cache = cache
         self.moderatedUsers = moderatedUsers
+        self.bookmarkURIs = bookmarkURIs
     }
 
     // MARK: Cache keys
@@ -122,10 +131,15 @@ struct NexusRepository: Sendable {
         return await recordingFiles(read, viewer: viewer, posts: { $0.posts })
     }
 
-    /// First page. For the default following feed a cold cache is filled from `v0/bootstrap`,
-    /// which returns posts, authors and files in one round trip.
+    /// First page. For the default following feed a cold cache is filled from `v1/bootstrap`.
+    /// Bookmark feeds list `/priv/social/v1/bookmarks/` from the viewer's homeserver and hydrate via `v1/stream/posts/by_ids`.
     func fetchTimeline(_ filter: FeedFilter, viewer: String, useBootstrap: Bool) async throws(NexusError) -> TimelinePage {
         let key = Key.timeline(filter, viewer: viewer)
+        if filter.bookmarks, let bookmarkURIs {
+            let page = try await fetchBookmarkedTimeline(filter, viewer: viewer, bookmarkURIs: bookmarkURIs, skip: 0)
+            await cache.write(page, key: key)
+            return page
+        }
         if useBootstrap, filter == FeedFilter(reach: .following), let page = try await bootstrapTimeline(viewer: viewer) {
             await cache.write(page, key: key)
             return page
@@ -139,6 +153,9 @@ struct NexusRepository: Sendable {
     /// Next page: `start = oldest - 1` for timeline sorts, `skip` offset for popularity.
     /// Not cached: the first page is the resumable unit.
     func fetchMoreTimeline(_ filter: FeedFilter, viewer: String, before: NexusTimestamp?, skip: Int) async throws(NexusError) -> [TimelinePost] {
+        if filter.bookmarks, let bookmarkURIs {
+            return try await fetchBookmarkedTimeline(filter, viewer: viewer, bookmarkURIs: bookmarkURIs, skip: skip).posts
+        }
         var query = filter.query(viewer: viewer)
         if filter.pagesByOffset {
             query.skip = skip
@@ -147,6 +164,49 @@ struct NexusRepository: Sendable {
         }
         let posts = try await client.getLossy(NexusPost.self, from: endpoints.postStream(query))
         return try await hydrate(posts, viewer: viewer)
+    }
+
+    /// Reads the viewer's private bookmarks from their homeserver and hydrates matching posts via `v1/stream/posts/by_ids`.
+    private func fetchBookmarkedTimeline(
+        _ filter: FeedFilter,
+        viewer: String,
+        bookmarkURIs: @Sendable (String) async throws -> [String],
+        skip: Int
+    ) async throws(NexusError) -> TimelinePage {
+        let uris: [String]
+        do {
+            uris = try await bookmarkURIs(viewer)
+        } catch {
+            throw .network
+        }
+        let compositeIDs = Self.compositeIDs(fromPostURIs: uris).uniqued(by: \.self)
+        guard !compositeIDs.isEmpty else { return TimelinePage(posts: []) }
+        // Hydrate in batches (up to postsPerPage each), then filter by kind and page.
+        var allPosts: [NexusPost] = []
+        var offset = 0
+        while offset < compositeIDs.count {
+            let chunk = Array(compositeIDs[offset..<min(offset + NexusPolicy.postsPerPage, compositeIDs.count)])
+            offset += NexusPolicy.postsPerPage
+            let batch = try await client.postLossy(
+                NexusPost.self,
+                to: endpoints.postsByIDs,
+                body: NexusPostsByIDsBody(postIDs: chunk, viewerID: viewer, includeAttachmentMetadata: false)
+            )
+            allPosts.append(contentsOf: batch)
+        }
+        let filtered = allPosts.filter { post in
+            if filter.kind == .all { return post.details.kind != "collection" }
+            guard let expected = filter.kind.kind else { return true }
+            return PostKind(wireValue: expected) == PostKind(wireValue: post.details.kind)
+        }
+        .sorted { $0.details.indexedAt > $1.details.indexedAt }
+        let pageSlice: [NexusPost]
+        if skip >= filtered.count {
+            pageSlice = []
+        } else {
+            pageSlice = Array(filtered[skip..<min(skip + NexusPolicy.postsPerPage, filtered.count)])
+        }
+        return TimelinePage(posts: try await hydrate(pageSlice, viewer: viewer))
     }
 
     // MARK: Users

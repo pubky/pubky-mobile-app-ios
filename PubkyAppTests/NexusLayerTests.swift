@@ -96,7 +96,7 @@ struct NexusEndpointsTests {
         query.end = 123
         let url = endpoints.postStream(query)
         let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
-        #expect(url.path == "/v0/stream/posts")
+        #expect(url.path == "/v1/stream/posts")
         #expect(items.map(\.name) == ["source", "observer_id", "viewer_id", "sorting", "limit", "end"])
         var older = PostStreamQuery(source: .all)
         older.start = 999
@@ -119,18 +119,18 @@ struct NexusEndpointsTests {
     }
 
     @Test func postUserAndCDNURLs() {
-        #expect(endpoints.postView(author: "a", postID: "p", viewerID: "v").absoluteString == "https://nexus.pubky.app/v0/post/a/p?viewer_id=v")
-        #expect(endpoints.postView(author: "a", postID: "p", viewerID: nil).absoluteString == "https://nexus.pubky.app/v0/post/a/p")
-        #expect(endpoints.userDetails("u").absoluteString == "https://nexus.pubky.app/v0/user/u/details")
-        #expect(endpoints.bootstrap("u").absoluteString == "https://nexus.pubky.app/v0/bootstrap/u")
-        #expect(endpoints.usersByIDs.absoluteString == "https://nexus.pubky.app/v0/stream/users/by_ids")
+        #expect(endpoints.postView(author: "a", postID: "p", viewerID: "v").absoluteString == "https://nexus.pubky.app/v1/post/a/p?viewer_id=v")
+        #expect(endpoints.postView(author: "a", postID: "p", viewerID: nil).absoluteString == "https://nexus.pubky.app/v1/post/a/p")
+        #expect(endpoints.userDetails("u").absoluteString == "https://nexus.pubky.app/v1/user/u/details")
+        #expect(endpoints.bootstrap("u").absoluteString == "https://nexus.pubky.app/v1/bootstrap/u")
+        #expect(endpoints.usersByIDs.absoluteString == "https://nexus.pubky.app/v1/stream/users/by_ids")
         #expect(endpoints.avatarURL(pubky: "u", indexedAt: 7).absoluteString == "https://nexus.pubky.app/static/avatar/u?v=7")
         #expect(endpoints.fileURL(relativePath: "owner/file/feed").absoluteString == "https://nexus.pubky.app/static/files/owner/file/feed")
     }
 
     @Test func postTagsURLPagesAsTheViewer() {
-        #expect(endpoints.postTags(author: "a", postID: "p", viewerID: "v", skip: 20, limit: 20).absoluteString == "https://nexus.pubky.app/v0/post/a/p/tags?skip_tags=20&limit_tags=20&viewer_id=v")
-        #expect(endpoints.postTags(author: "a", postID: "p", viewerID: nil, skip: 0, limit: 20).absoluteString == "https://nexus.pubky.app/v0/post/a/p/tags?skip_tags=0&limit_tags=20")
+        #expect(endpoints.postTags(author: "a", postID: "p", viewerID: "v", skip: 20, limit: 20).absoluteString == "https://nexus.pubky.app/v1/post/a/p/tags?skip_tags=20&limit_tags=20&viewer_id=v")
+        #expect(endpoints.postTags(author: "a", postID: "p", viewerID: nil, skip: 0, limit: 20).absoluteString == "https://nexus.pubky.app/v1/post/a/p/tags?skip_tags=0&limit_tags=20")
     }
 }
 
@@ -187,8 +187,8 @@ struct NexusRepositoryTests {
         #expect(page.posts[2].author?.name == "Satoshi")
 
         let paths = requestPaths(http)
-        #expect(paths.contains { $0.hasSuffix("/v0/bootstrap/\(SDKFixtures.pubky)") }, "cold following feed tries bootstrap first")
-        #expect(paths.filter { $0.hasSuffix("/v0/stream/users/by_ids") }.count == 1, "authors are hydrated in one batch")
+        #expect(paths.contains { $0.hasSuffix("/v1/bootstrap/\(SDKFixtures.pubky)") }, "cold following feed tries bootstrap first")
+        #expect(paths.filter { $0.hasSuffix("/v1/stream/users/by_ids") }.count == 1, "authors are hydrated in one batch")
         #expect(paths.filter { $0.hasSuffix("/v0/files/by_ids") }.count == 2, "one batch for the page, one for the reposted originals")
 
         guard case .fresh(let cached) = await repo.cachedTimeline(FeedFilter(reach: .following), viewer: SDKFixtures.pubky) else { Issue.record("expected fresh cache"); return }
@@ -245,7 +245,7 @@ struct NexusRepositoryTests {
         let details = try await repo.fetchUserDetails([NexusStubUser.id, NexusFixtures.author], viewer: SDKFixtures.pubky)
         #expect(details[NexusStubUser.id]?.bio == "")
         #expect(details[NexusFixtures.author]?.name == "Fixture Author")
-        #expect(requestPaths(http).contains { $0.hasSuffix("/v0/stream/users/by_ids") })
+        #expect(requestPaths(http).contains { $0.hasSuffix("/v1/stream/users/by_ids") })
     }
 
     @Test func aPostByANexusStubKeepsItsAuthor() async throws {
@@ -253,8 +253,8 @@ struct NexusRepositoryTests {
         let users = Data("[\(NexusStubUser.user)]".utf8)
         let repo = makeRepository(http: FakeHTTPClient { request in
             guard let path = request.url?.path else { return .http(status: 404, body: Data()) }
-            if path.hasSuffix("/v0/stream/posts") { return .http(status: 200, body: posts) }
-            if path.hasSuffix("/v0/stream/users/by_ids") { return .http(status: 200, body: users) }
+            if path.hasSuffix("/v1/stream/posts") { return .http(status: 200, body: posts) }
+            if path.hasSuffix("/v1/stream/users/by_ids") { return .http(status: 200, body: users) }
             return .http(status: 404, body: Data())
         })
 
@@ -305,8 +305,8 @@ struct NexusRepositoryTests {
         let fileBody = NexusFixtures.data([NexusFixtures.fileJSON()])
         let http = FakeHTTPClient { request in
             let path = request.url?.path ?? ""
-            if path.hasSuffix("/v0/bootstrap/\(SDKFixtures.pubky)") { return .http(status: 200, body: bootstrapBody) }
-            if path.hasSuffix("/v0/stream/posts/by_ids") { return .http(status: 200, body: missingOriginalBody) }
+            if path.hasSuffix("/v1/bootstrap/\(SDKFixtures.pubky)") { return .http(status: 200, body: bootstrapBody) }
+            if path.hasSuffix("/v1/stream/posts/by_ids") { return .http(status: 200, body: missingOriginalBody) }
             if path.hasSuffix("/v0/files/by_ids") { return .http(status: 200, body: fileBody) }
             return .http(status: 404, body: Data())
         }
@@ -320,11 +320,11 @@ struct NexusRepositoryTests {
         #expect(page.posts[1].original?.attachments.map(\.uri) == [v1Image])
         #expect(page.posts[2].original?.post.details.id == "0035Q0INB00T0", "repost original present in bootstrap is reused")
 
-        let postRequests = http.requests.filter { $0.url?.path.hasSuffix("/v0/stream/posts/by_ids") == true }
+        let postRequests = http.requests.filter { $0.url?.path.hasSuffix("/v1/stream/posts/by_ids") == true }
         #expect(postRequests.count == 1)
         let sentPostIDs = try JSONSerialization.jsonObject(with: try #require(postRequests.first?.httpBody)) as? [String: Any]
         #expect(sentPostIDs?["post_ids"] as? [String] == ["\(NexusFixtures.author):0035Q0M1SS1NG"], "only the missing original is requested")
-        #expect(!requestPaths(http).contains { $0.hasSuffix("/v0/stream/users/by_ids") }, "bootstrap authors are reused without a user request")
+        #expect(!requestPaths(http).contains { $0.hasSuffix("/v1/stream/users/by_ids") }, "bootstrap authors are reused without a user request")
     }
 
     @Test func bootstrapMakesNoExtraRequestsWhenAllDataIsPresent() async throws {
@@ -412,7 +412,7 @@ struct HomeTimelineModelTests {
         let http = FakeHTTPClient { request in
             let url = request.url!
             let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-            if url.path.hasSuffix("/v0/stream/posts"), query.contains(where: { $0.name == "start" || $0.name == "skip" }) {
+            if url.path.hasSuffix("/v1/stream/posts"), query.contains(where: { $0.name == "start" || $0.name == "skip" }) {
                 // Older page: one duplicate and one new post.
                 return .http(status: 200, body: NexusFixtures.data([
                     NexusFixtures.postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "dup", indexedAt: 1_789_400_000_000),
@@ -430,7 +430,7 @@ struct HomeTimelineModelTests {
         await model.apply(filter: FeedFilter(reach: .friends, sort: .popularity))
         #expect(model.filter.sort == .popularity)
         #expect(model.posts.count == 6)
-        let popularityRequest = http.requests.compactMap { $0.url }.last { $0.path.hasSuffix("/v0/stream/posts") }
+        let popularityRequest = http.requests.compactMap { $0.url }.last { $0.path.hasSuffix("/v1/stream/posts") }
             .flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }
         #expect(popularityRequest?.queryItems?.first { $0.name == "sorting" }?.value == "total_engagement")
     }

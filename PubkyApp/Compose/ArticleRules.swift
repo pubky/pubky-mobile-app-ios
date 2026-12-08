@@ -7,11 +7,11 @@ import PubkyAppSpecsKit
 enum ArticleRules {
     // MARK: Limits
 
-    /// Web `ARTICLE_TITLE_MAX_CHARACTER_LENGTH`. UTF-16, as `<input maxLength>` counts.
-    static let titleMaxLength = 100
+    /// Web `ARTICLE_TITLE_MAX_CHARACTER_LENGTH` (`articleTitleMaxLength`: 100 in `pubky-social-specs`).
+    static let titleMaxLength: Int = ComposeRules.specsLimit("articleTitleMaxLength") ?? 100
 
-    /// Web `ARTICLE_MAX_CHARACTER_LENGTH`: specs' long limit less the title and 22 for the JSON around them.
-    static let bodyMaxLength = ComposeRules.articleContentMaxLength - titleMaxLength - 22
+    /// Web `ARTICLE_MAX_CHARACTER_LENGTH` (`articleBodyMaxLength`: 50 000 in `pubky-social-specs`).
+    static let bodyMaxLength: Int = ComposeRules.specsLimit("articleBodyMaxLength") ?? 50_000
 
     /// The web's `value.length`.
     static func length(_ text: String) -> Int { text.utf16.count }

@@ -50,7 +50,7 @@ struct NexusBootstrapDuplicateTests {
     }
 
     @Test func repeatedUsersFilesAndPostsDoNotTrapAndTheFirstWins() async throws {
-        let (repository, _) = makeRepository { url, _ in url.path.hasSuffix("/v0/bootstrap/\(viewer)") ? bootstrapJSON : nil }
+        let (repository, _) = makeRepository { url, _ in url.path.hasSuffix("/v1/bootstrap/\(viewer)") ? bootstrapJSON : nil }
         let page = try await repository.fetchTimeline(FeedFilter(reach: .following), viewer: viewer, useBootstrap: true)
 
         #expect(page.posts.map(\.id) == [id("P1"), id("P2", by: viewer)], "the stream lists P1 twice; it renders once, in order")
@@ -61,7 +61,7 @@ struct NexusBootstrapDuplicateTests {
     }
 
     @Test func theCachedAuthorsAreTheFirstOnesToo() async throws {
-        let (repository, _) = makeRepository { url, _ in url.path.hasSuffix("/v0/bootstrap/\(viewer)") ? bootstrapJSON : nil }
+        let (repository, _) = makeRepository { url, _ in url.path.hasSuffix("/v1/bootstrap/\(viewer)") ? bootstrapJSON : nil }
         _ = try await repository.fetchTimeline(FeedFilter(reach: .following), viewer: viewer, useBootstrap: true)
         guard case .fresh(let details) = await repository.cache.localFirst(NexusUserDetails.self, key: NexusRepository.Key.user(author), ttl: .seconds(60)) else {
             Issue.record("expected the author cached")
@@ -74,10 +74,10 @@ struct NexusBootstrapDuplicateTests {
 struct NexusDuplicateResponseTests {
     @Test func aSearchThatRepeatsAKeyAnswersOnceEach() async throws {
         let (repository, _) = makeRepository { url, _ in
-            if url.path.hasSuffix("/v0/search/posts/by_content") {
+            if url.path.hasSuffix("/v1/search/posts/by_content") {
                 return NexusFixtures.data([["post_key": id("P1"), "score": 2.0], ["post_key": id("P2"), "score": 1.5], ["post_key": id("P1"), "score": 1.0]])
             }
-            if url.path.hasSuffix("/v0/stream/posts/by_ids") {
+            if url.path.hasSuffix("/v1/stream/posts/by_ids") {
                 return NexusFixtures.data([post("P1", "first"), post("P2", "two"), post("P1", "second")])
             }
             return nil
@@ -89,10 +89,10 @@ struct NexusDuplicateResponseTests {
 
     @Test func peopleSearchesDoNotRepeatAPerson() async throws {
         let (repository, _) = makeRepository { url, _ in
-            if url.path.hasSuffix("/v0/search/users/by_tags") {
+            if url.path.hasSuffix("/v1/search/users/by_tags") {
                 return NexusFixtures.data([["user_id": author, "score": 5], ["user_id": viewer, "score": 4], ["user_id": author, "score": 3]])
             }
-            if url.path.contains("/v0/search/users/by_name/") { return NexusFixtures.data([author, author, viewer]) }
+            if url.path.contains("/v1/search/users/by_name/") { return NexusFixtures.data([author, author, viewer]) }
             return nil
         }
         #expect(try await repository.searchUsers(byTags: ["pubky"], viewer: viewer).map(\.id) == [author, viewer])
@@ -102,14 +102,14 @@ struct NexusDuplicateResponseTests {
 
     @Test func userListsHotTagsAndSuggestionsDoNotRepeat() async throws {
         let (repository, _) = makeRepository { url, query in
-            if url.path.hasSuffix("/v0/stream/users") {
+            if url.path.hasSuffix("/v1/stream/users") {
                 return NexusFixtures.data([
                     NexusFixtures.userJSON(id: author, name: "First"),
                     NexusFixtures.userJSON(id: viewer, name: "Satoshi"),
                     NexusFixtures.userJSON(id: author, name: "Second"),
                 ])
             }
-            if url.path.hasSuffix("/v0/tags/hot") {
+            if url.path.hasSuffix("/v1/tags/hot") {
                 return NexusFixtures.data([
                     ["label": "bitcoin", "taggers_id": [author], "tagged_count": 16, "taggers_count": 4],
                     ["label": "bitcoin", "taggers_id": [author], "tagged_count": 1, "taggers_count": 1],
@@ -170,7 +170,7 @@ struct DuplicateStreamModelTests {
         let firstPage = NexusFixtures.data(first)
         let olderPage = NexusFixtures.data(older)
         return { url, query in
-            guard url.path.hasSuffix("/v0/stream/posts"), query["source"] != "post_replies" else { return nil }
+            guard url.path.hasSuffix("/v1/stream/posts"), query["source"] != "post_replies" else { return nil }
             return query["start"] != nil || query["skip"] != nil ? olderPage : firstPage
         }
     }
@@ -209,8 +209,8 @@ struct DuplicateStreamModelTests {
         let replies = NexusFixtures.data([reply("first"), reply("second"), post("R2", "other", author: viewer)])
         let parentBody = NexusFixtures.data(parent)
         let (repository, _) = makeRepository { url, query in
-            if url.path.hasSuffix("/v0/stream/posts"), query["source"] == "post_replies" { return replies }
-            if url.path.hasSuffix("/v0/post/\(author)/0035Q4D3H1SF0") { return parentBody }
+            if url.path.hasSuffix("/v1/stream/posts"), query["source"] == "post_replies" { return replies }
+            if url.path.hasSuffix("/v1/post/\(author)/0035Q4D3H1SF0") { return parentBody }
             return nil
         }
         let model = PostDetailModel(repository: repository, author: author, postID: "0035Q4D3H1SF0", viewer: viewer)
@@ -222,7 +222,7 @@ struct DuplicateStreamModelTests {
             "pubky://\(author)/pub/pubky.app/posts/P1", "pubky://\(author)/pub/pubky.app/posts/P2", "pubky://\(author)/pub/pubky.app/posts/P1",
         ], coverImage: nil)
         let (collections, _) = makeRepository { url, _ in
-            url.path.hasSuffix("/v0/stream/posts/by_ids") ? NexusFixtures.data([post("P1", "first"), post("P2", "two"), post("P1", "second"), post("P2", "again")]) : nil
+            url.path.hasSuffix("/v1/stream/posts/by_ids") ? NexusFixtures.data([post("P1", "first"), post("P2", "two"), post("P1", "second"), post("P2", "again")]) : nil
         }
         let items = try await collections.fetchCollectionItems(collection, compositeID: id("C"), viewer: viewer)
         #expect(items.posts.map(\.id) == [id("P1"), id("P2")])

@@ -39,33 +39,34 @@ struct PostPreparationTests {
         let post = try makeService(sdk: sdk).prepare(content: "  Hello world  ", replyingTo: nil, explicitTags: [])
 
         #expect(post.id.count == 13, "Crockford base32 timestamp id")
-        #expect(post.path == "/pub/pubky.app/posts/\(post.id)")
-        #expect(post.url == "pubky://\(viewer)/pub/pubky.app/posts/\(post.id)")
+        #expect(post.path == "/pub/social/v1/posts/\(post.id)/\(post.editID).json")
+        #expect(post.url == "pubky://\(viewer)/pub/social/v1/posts/\(post.id)")
+        #expect(post.versionURL == "pubky://\(viewer)/pub/social/v1/posts/\(post.id)/\(post.editID).json")
         #expect(post.compositeID == "\(viewer):\(post.id)")
         #expect(post.authorPubky == viewer)
         #expect(post.content == "Hello world", "as specs stored it: trimmed")
-        #expect(post.kind == .short)
+        #expect(post.kind == .note)
         #expect(post.parentURI == nil && post.parentCompositeID == nil)
         #expect(post.tagLabels.isEmpty)
         #expect(sdk.writeCalls.isEmpty, "preparing writes nothing")
 
         let json = try fields(post.json)
         #expect(json["content"] as? String == "Hello world")
-        #expect(json["kind"] as? String == "short")
+        #expect(json["kind"] as? String == "note")
         #expect(json["parent"] == nil || json["parent"] is NSNull)
-        #expect(json["attachments"] == nil || json["attachments"] is NSNull)
+        #expect(json["attachments"] == nil || (json["attachments"] as? [Any])?.isEmpty == true)
     }
 
     @Test func aReplyCarriesTheParentURI() throws {
         let post = try makeService().prepare(content: "I agree", replyingTo: (parentAuthor, parentID), explicitTags: [])
-        let uri = "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)"
+        let uri = "pubky://\(parentAuthor)/pub/social/v1/posts/\(parentID)"
         #expect(post.parentURI == uri)
         #expect(post.parentCompositeID == "\(parentAuthor):\(parentID)")
         #expect(uri == SocialWriteService.postURI(author: parentAuthor, id: parentID))
         let json = try fields(post.json)
         #expect(json["parent"] as? String == uri)
-        #expect(json["kind"] as? String == "short")
-        #expect(post.url.hasPrefix("pubky://\(viewer)/pub/pubky.app/posts/"), "written to the replier's homeserver")
+        #expect(json["kind"] as? String == "note")
+        #expect(post.url.hasPrefix("pubky://\(viewer)/pub/social/v1/posts/"), "written to the replier's homeserver")
     }
 
     @Test func theKindIsInferredFromTheContent() throws {
@@ -127,14 +128,15 @@ struct PostPreparationTests {
 
     @Test func attachmentsGoIntoThePostInOrderAndDecideItsKind() throws {
         let files = [
-            PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0", contentType: "image/jpeg"),
-            PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF1", contentType: "image/png"),
+            PostAttachment(uri: "pubky://\(viewer)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.jpg", contentType: "image/jpeg"),
+            PostAttachment(uri: "pubky://\(viewer)/pub/social/v1/files/BKSZ57W2RFKHV1EHK007FQQ8TW.png", contentType: "image/png"),
         ]
         let post = try makeService().prepare(content: "Look", replyingTo: nil, explicitTags: [], attachments: files)
         #expect(post.kind == .image)
         #expect(post.attachments == files.map(\.uri))
         let json = try fields(post.json)
-        #expect(json["attachments"] as? [String] == files.map(\.uri))
+        let encoded = try #require(json["attachments"] as? [[String: Any]])
+        #expect(encoded.compactMap { $0["uri"] as? String } == files.map(\.uri))
         #expect(json["kind"] as? String == "image")
 
         let linked = try makeService().prepare(content: "https://example.com", replyingTo: nil, explicitTags: [], attachments: files)
@@ -142,7 +144,7 @@ struct PostPreparationTests {
     }
 
     @Test func anImageOnlyPostNeedsNoText() throws {
-        let file = PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0", contentType: "image/jpeg")
+        let file = PostAttachment(uri: "pubky://\(viewer)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.jpg", contentType: "image/jpeg")
         let post = try makeService().prepare(content: "   ", replyingTo: nil, explicitTags: [], attachments: [file])
         #expect(post.content.isEmpty)
         #expect(post.kind == .image)
@@ -150,7 +152,7 @@ struct PostPreparationTests {
     }
 
     @Test func moreThanTenAttachmentsAreInvalid() {
-        let files = (0..<11).map { PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF\($0)", contentType: "image/jpeg") }
+        let files = (0..<11).map { PostAttachment(uri: "pubky://\(viewer)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.jpg", contentType: "image/jpeg", name: "\($0).jpg") }
         expectInvalid { try makeService().prepare(content: "many", replyingTo: nil, explicitTags: [], attachments: files) }
     }
 
@@ -170,10 +172,10 @@ struct PostPublishingTests {
         #expect(sdk.writeCalls.count == 1)
         let call = try #require(sdk.writeCalls.first)
         #expect(call.method == "PUT")
-        #expect(call.url == "pubky://\(viewer)/pub/pubky.app/posts/\(post.id)")
+        #expect(call.url == "pubky://\(viewer)/pub/social/v1/posts/\(post.id)/\(post.editID).json")
         #expect(call.content == post.json)
         let json = try fields(call.content)
-        #expect(json["content"] as? String == "Hello" && json["kind"] as? String == "short")
+        #expect(json["content"] as? String == "Hello" && json["kind"] as? String == "note")
     }
 
     @Test func aReplyIsPutWithItsParent() async throws {
@@ -183,7 +185,7 @@ struct PostPublishingTests {
         try await service.publish(post)
         let call = try #require(sdk.writeCalls.first)
         let json = try fields(call.content)
-        #expect(json["parent"] as? String == "pubky://\(parentAuthor)/pub/pubky.app/posts/\(parentID)")
+        #expect(json["parent"] as? String == "pubky://\(parentAuthor)/pub/social/v1/posts/\(parentID)")
     }
 
     @Test func aRetryPutsTheSameObjectAgain() async throws {
@@ -201,7 +203,7 @@ struct PostPublishingTests {
         #expect(sdk.writeCalls.count == 2)
         #expect(sdk.writeCalls[0].url == sdk.writeCalls[1].url, "same id: a PUT that landed is overwritten, not duplicated")
         #expect(sdk.writeCalls[0].content == sdk.writeCalls[1].content)
-        #expect(sdk.writeCalls[1].url.hasSuffix("/posts/\(post.id)"))
+        #expect(sdk.writeCalls[1].url == post.versionURL)
         #expect(sdk.writeCalls.allSatisfy { $0.method == "PUT" })
     }
 
@@ -223,7 +225,7 @@ struct PostPublishingTests {
 
 struct PostTagWritingTests {
     private func tagURL(_ label: String, on post: PreparedPost) throws -> String {
-        try createTag(author: viewer, uri: post.url, label: label).url
+        try v1CreateTag(author: viewer, uri: post.url, label: label).url
     }
 
     @Test func tagsAreWrittenAfterThePostOneEach() async throws {
@@ -238,7 +240,7 @@ struct PostTagWritingTests {
         let calls = sdk.writeCalls
         #expect(calls.count == 4)
         #expect(calls.allSatisfy { $0.method == "PUT" })
-        #expect(calls[0].url == post.url, "the post first")
+        #expect(calls[0].url == post.versionURL, "the post first")
         let expectedTagURLs = try post.tagLabels.map { try tagURL($0, on: post) }
         #expect(calls[1...].map(\.url) == expectedTagURLs, "then its tags, in order, at the hash path of uri + label")
         for (call, label) in zip(calls[1...], post.tagLabels) {
@@ -264,7 +266,7 @@ struct PostTagWritingTests {
         sdk.setWriteFailure("Request failed: 500")
         await #expect(throws: SocialWriteError.homeserver("Request failed: 500")) { _ = try await service.publishAndTag(post) }
         #expect(sdk.writeCalls.count == 1, "only the post was attempted")
-        #expect(sdk.writeCalls[0].url == post.url)
+        #expect(sdk.writeCalls[0].url == post.versionURL)
 
         await #expect(throws: SocialWriteError.notSignedIn) { _ = try await makeService(sdk: sdk, store: InMemorySessionStore()).publishAndTag(post) }
         #expect(sdk.writeCalls.count == 1)
@@ -280,7 +282,7 @@ struct PostTagWritingTests {
         let outcome = try await service.publishAndTag(post)
         #expect(outcome.written == ["pubky"])
         let pubkyTagURL = try tagURL("pubky", on: post)
-        #expect(sdk.writeCalls.map(\.url) == [post.url, post.url, pubkyTagURL])
+        #expect(sdk.writeCalls.map(\.url) == [post.versionURL, post.versionURL, pubkyTagURL])
     }
 
     @Test func aFailingTagDoesNotFailThePostOrStopTheOthers() async throws {
@@ -343,15 +345,13 @@ struct RepostPreparationTests {
     @Test func aPlainRepostNeedsNoTextAndEmbedsTheOriginal() throws {
         let post = try makeService().prepare(content: "  ", replyingTo: nil, reposting: original, explicitTags: [])
         #expect(post.content == "")
-        #expect(post.kind == .short)
+        #expect(post.kind == .note)
         #expect(post.repostedURI == originalURI)
         #expect(post.isPlainRepost)
         #expect(post.parentURI == nil)
 
         let json = try fields(post.json)
-        let embed = try #require(json["embed"] as? [String: Any])
-        #expect(embed["uri"] as? String == originalURI)
-        #expect(embed["kind"] as? String == "short")
+        #expect(json["embed"] as? String == originalURI)
     }
 
     @Test func aQuoteKeepsItsText() throws {
@@ -360,8 +360,7 @@ struct RepostPreparationTests {
         #expect(post.repostedURI == originalURI)
         #expect(!post.isPlainRepost)
         #expect(post.tagTargetURI == post.url)
-        let embed = try #require(try fields(post.json)["embed"] as? [String: Any])
-        #expect(embed["uri"] as? String == originalURI)
+        #expect(try fields(post.json)["embed"] as? String == originalURI)
     }
 
     @Test func aPostThatIsNotARepostHasNoEmbed() throws {
@@ -381,26 +380,24 @@ struct RepostPreparationTests {
         #expect(tag["uri"] as? String == originalURI)
     }
 
-    @Test func theEmbedCarriesTheOriginalsKindNotTheNewPosts() throws {
-        let article = RepostTarget(author: parentAuthor, id: parentID, kind: "long")
+    @Test func theEmbedCarriesTheOriginalsURI() throws {
+        let article = RepostTarget(author: parentAuthor, id: parentID, kind: "article")
         let post = try makeService().prepare(content: "Worth a read", replyingTo: nil, reposting: article, explicitTags: [])
-        #expect(post.kind == .short, "the quote's own kind")
+        #expect(post.kind == .note, "the quote's own kind")
         let json = try fields(post.json)
-        #expect(json["kind"] as? String == "short")
-        let embed = try #require(json["embed"] as? [String: Any])
-        #expect(embed["kind"] as? String == "long", "the original's")
+        #expect(json["kind"] as? String == "note")
+        #expect(json["embed"] as? String == originalURI)
     }
 
     @Test func aRepostWithAPhotoAndNoTextIsNotPlain() async throws {
         let sdk = FakePubkySDKClient()
         let service = makeService(sdk: sdk)
-        let photo = PostAttachment(uri: "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SF0", contentType: "image/jpeg")
+        let photo = PostAttachment(uri: "pubky://\(viewer)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.jpg", contentType: "image/jpeg")
         let post = try service.prepare(content: "", replyingTo: nil, reposting: original, explicitTags: ["art"], attachments: [photo])
         #expect(!post.isPlainRepost, "it has something of its own")
         #expect(post.kind == .image)
         #expect(post.tagTargetURI == post.url)
-        let embed = try #require(try fields(post.json)["embed"] as? [String: Any])
-        #expect(embed["kind"] as? String == "short", "the original's kind, not the new post's image")
+        #expect(try fields(post.json)["embed"] as? String == originalURI)
 
         _ = try await service.publishAndTag(post)
         let tag = try fields(try #require(sdk.writeCalls.last).content)

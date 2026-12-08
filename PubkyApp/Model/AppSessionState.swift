@@ -16,9 +16,6 @@ enum SignInNotice: Equatable, Sendable {
     case persistenceFailed
     /// A well-formed callback arrived for an attempt that is no longer live.
     case staleCallback
-    /// The account moved to the social v1 data layout on pubky.app, which this build cannot write: it was signed out
-    /// (`AppSessionModel.signOutMigrated`).
-    case migratedOnWeb
     /// A saved grant restored without the capabilities this build requires (e.g. a pre-social-v1 grant from an earlier
     /// build): it was cleared and revoked so the user can sign in again and approve the updated scopes.
     case permissionsUpgradeRequired
@@ -28,8 +25,6 @@ enum SignInNotice: Equatable, Sendable {
 }
 
 extension SignInNotice {
-    /// Adapted from the web's `SIGNING_OUT_COPY` (`SocialMigration.tsx`).
-    static let migratedOnWebMessage = "Pubky.app moved to a new data format that this app does not support yet, so you were signed out. Your account and posts are safe; keep using them on pubky.app until the next app update."
     static let permissionsUpgradeMessage = "Pubky needs updated permissions for the new data format, so you were signed out. Sign in again to approve them."
     static let insufficientPermissionsMessage = "Pubky needs all requested permissions to sign in. Make sure Pubky Ring or Bitkit is up to date and approve all permissions when you try again."
 }

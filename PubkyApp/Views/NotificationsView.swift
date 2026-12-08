@@ -9,11 +9,11 @@ struct NotificationPresentation {
     init(_ notification: NexusNotification, actorName: String?, viewer: String) {
         let body = notification.body
         let name = actorName?.isEmpty == false ? actorName! : (notification.actor?.shortPubky.uppercased() ?? "Someone")
-        let kind = body.postKind ?? "short"
+        let kind = PostKind(wireValue: body.postKind ?? "note")
         func subject(_ plain: String, collection: String, article: String) -> String {
             switch kind {
-            case "collection": return collection
-            case "long": return article
+            case .collection: return collection
+            case .article: return article
             default: return plain
             }
         }

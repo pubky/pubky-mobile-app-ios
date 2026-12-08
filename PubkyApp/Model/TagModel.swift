@@ -31,7 +31,8 @@ final class TagModel {
     /// adjusted, and labels the viewer just added appended as new chips.
     func tags(for uri: String, nexus: [NexusTag]) -> [NexusTag] {
         var result = nexus.map { tag -> NexusTag in
-            guard let mine = overrides[Key(uri: uri, label: tag.label)], mine != tag.relationship else { return tag }
+            let current = tag.isTagged(by: pubky)
+            guard let mine = overrides[Key(uri: uri, label: tag.label)], mine != current else { return tag }
             let taggers = mine ? tag.taggers + [pubky] : tag.taggers.filter { $0 != pubky }
             return NexusTag(label: tag.label, taggers: taggers, taggersCount: max(0, tag.taggersCount + (mine ? 1 : -1)), relationship: mine)
         }

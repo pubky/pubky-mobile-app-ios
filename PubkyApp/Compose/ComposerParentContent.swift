@@ -43,14 +43,14 @@ struct ComposerParentContent: Equatable {
             (visuals, files, unresolvedAttachmentCount, link) = ([], [], 0, nil)
             return
         }
-        switch post.details.kind {
-        case "long":
+        switch PostKind(wireValue: post.details.kind) {
+        case .article:
             if let article = ArticleContent.parse(content) {
                 body = .article(title: article.title, excerpt: article.excerpt)
                 (visuals, files, unresolvedAttachmentCount, link) = ([], [], 0, nil)
                 return
             }
-        case "collection":
+        case .collection:
             if let collection = CollectionContent.parse(content) {
                 body = .collection(name: collection.name)
                 (visuals, files, unresolvedAttachmentCount, link) = ([], [], 0, nil)

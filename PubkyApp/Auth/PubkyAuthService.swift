@@ -389,28 +389,18 @@ final class PubkyAuthService {
         try? await client.revokeLegacyCookie(secret: cookie.sessionSecret)
     }
 
-    /// A public read of `profile.json`. A file is `.exists` (one read). A 404 asks `SocialEpochProbe`: a migrated account
-    /// is `.exists`, an unmigrated one `.missing`, no answer `.unknown`. Any other failure is `.unknown`. The body is not
-    /// decoded: a file that is there is a profile.
+    /// A public read of `/pub/social/v1/profile.json`. A file is `.exists` (one read), a 404 is `.missing`, and any
+    /// other failure is `.unknown`. The body is not decoded: a file that is there is a profile.
     func profilePresence(pubky: String) async -> ProfilePresence {
         do throws(PublicReadError) {
             _ = try await sdk.getPublic(url: SocialWriteService.profileURI(pubky))
             return .exists
         } catch .notFound {
-            // No 0.x profile: a new account, or one made on the web since 2026-12-01, which has only the v1 tree. A
-            // migrated account exists (MainView then signs it out); onboarding it would write a second, 0.x profile.
-            switch await socialEpochProbe.isMigrated(pubky: pubky) {
-            case true?: return .exists
-            case false?: return .missing
-            case nil: return .unknown
-            }
+            return .missing
         } catch {
             return .unknown
         }
     }
-
-    /// Whether an account has moved to the social v1 layout (`SocialEpochProbe`).
-    var socialEpochProbe: SocialEpochProbe { SocialEpochProbe(sdk: sdk) }
 
     /// The grant was refused: the session is already gone, the stored record goes with it. Account data stays.
     func forgetRejectedSession() {

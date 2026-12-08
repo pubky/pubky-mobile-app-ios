@@ -64,7 +64,6 @@ enum FeatureFlags {
     /// collections not deletable.
     static let collectionWrites = true
 
-    /// Blocking social v1 account migration gate on sign-in and restore (ADR-0026, Phase 2 P2.3). Stays `false`
-    /// until P2.4 (v1 writes) and P2.5 (Nexus `/v1` reads) land; `-uiMigrationGate` turns it on in Debug fixtures.
-    static let socialV1Migration = false
+    /// Blocking social v1 account migration gate on sign-in and restore (ADR-0026).
+    static let socialV1Migration = true
 }

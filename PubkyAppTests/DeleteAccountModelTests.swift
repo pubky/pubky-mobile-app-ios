@@ -146,6 +146,9 @@ private final class Rig {
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         sdk.setPublicFile(SDKFixtures.profileJSON, at: profile)
         sdk.storeWrites(toURLsContaining: "/profile.json")
+        for file in files {
+            sdk.setPublicFile("{}", at: directory + file)
+        }
         transport.setListing(files.map { directory + $0 })
         model = DeleteAccountModel(
             viewer: owner,
@@ -158,8 +161,7 @@ private final class Rig {
             onDeleted: {
                 events.deleted += 1
                 events.progressAtDeletion.append(events.probe())
-            },
-            onMigrated: { events.migrated += 1 }
+            }
         )
         events.probe = { [model] in model.progress }
     }
@@ -190,38 +192,22 @@ struct DeleteAccountModelTests {
         #expect(rig.activity.begun == ["app.pubky.mobile.account-deletion"] && rig.activity.ended.count == 1)
     }
 
-    @Test func aMigratedAccountDeletesNothingAndSignsOut() async {
+    @Test func deleteAccountDeletesFilesAcrossLegacyAndV1Trees() async {
         let rig = Rig()
-        rig.sdk.setPublicFile("{}", at: SocialEpochProbe.profileURL(owner))
+        let v1Post = "pubky://\(owner)/pub/social/v1/posts/0035Q4D3H1SF0/0035Q4D3H1SF0.json"
+        let privMute = "pubky://\(owner)/priv/social/v1/mutes/\(NexusFixtures.author).json"
+        let privSettings = "pubky://\(owner)/priv/app.pubky/v1/settings.json"
+        rig.sdk.setPublicFile("{}", at: v1Post)
+        rig.sdk.setPublicFile("{}", at: privMute)
+        rig.sdk.setPublicFile("{}", at: privSettings)
+
         await rig.model.delete()?.value
 
-        #expect(rig.events.migrated == 1, "signed out with the explanation")
-        #expect(rig.events.deleted == 0)
-        #expect(!rig.model.isDeleting, "never left busy if sign-out did not dismiss the dialog")
-        #expect(rig.localData.all.isEmpty, "the local copy stays: the probe runs before the wipe")
-        #expect(rig.deletes.isEmpty && rig.puts.isEmpty, "nothing is deleted: the v1 account would stay live")
-        #expect(rig.transport.listCalls.isEmpty)
-        #expect(rig.sdk.publicReadCalls == [SocialEpochProbe.profileURL(owner)], "the probe is the first thing")
-        #expect(rig.activity.ended.count == 1)
-    }
-
-    @Test(.timeLimit(.minutes(1))) func backgroundExpiryDuringTheProbeStopsBeforeWipingLocalData() async {
-        let rig = Rig()
-        rig.sdk.holdReads()
-        let deleting = rig.model.delete()
-        await rig.sdk.waitUntilReadsHeld(1)
-
-        rig.activity.expire()
-        rig.sdk.releaseReads()
-        await deleting?.value
-
-        #expect(rig.localData.all.isEmpty, "the local copy is untouched when background time ran out during the probe")
-        #expect(rig.deletes.isEmpty && rig.puts.isEmpty)
-        #expect(rig.transport.listCalls.isEmpty)
-        #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
-        #expect(!rig.model.isDeleting && rig.model.progress == 0)
-        #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
-        #expect(rig.activity.ended.count == 1, "ended once, by the expiry")
+        #expect(rig.events.deleted == 1)
+        #expect(rig.deletes.contains(v1Post))
+        #expect(rig.deletes.contains(privMute))
+        #expect(rig.deletes.contains(privSettings))
+        #expect(rig.deletes.last == profile, "v1 profile.json is deleted last")
     }
 
     @Test(.timeLimit(.minutes(1))) func backgroundExpiryWhileWaitingForTheProfileLockStopsBeforeWipingLocalData() async {
@@ -234,7 +220,6 @@ struct DeleteAccountModelTests {
 
         let deleting = rig.model.delete()
         await settle()
-        #expect(rig.sdk.publicReadCalls == [SocialEpochProbe.profileURL(owner)], "the probe finished; deletion is waiting for the lock")
         #expect(rig.localData.all.isEmpty && rig.transport.listCalls.isEmpty)
 
         rig.activity.expire()
@@ -249,18 +234,6 @@ struct DeleteAccountModelTests {
         #expect(!rig.model.isDeleting && rig.model.progress == 0)
         #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
         #expect(rig.activity.ended.count == 1, "ended once, by the expiry")
-    }
-
-    @Test func noAnswerFromTheProbeFailsWithNothingDeleted() async {
-        let rig = Rig()
-        rig.sdk.setReadFailure(.unreachable, forURLsContaining: "/pub/social/v1/")
-        await rig.model.delete()?.value
-
-        #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
-        #expect(!rig.model.isDeleting && rig.model.progress == 0)
-        #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
-        #expect(rig.localData.all.isEmpty && rig.deletes.isEmpty)
-        #expect(rig.activity.ended.count == 1)
     }
 
     @Test(.timeLimit(.minutes(1))) func theButtonReadsTheWebsProgress() async {

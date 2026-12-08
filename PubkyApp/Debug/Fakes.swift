@@ -1,6 +1,7 @@
 #if DEBUG
 import Foundation
 import os
+import PubkyAppSpecsKit
 
 /// What a fake's scripted failure throws, with its message for `String(describing:)`: a script keeps the text it set.
 struct FakeSessionFailure: Error, Equatable, Sendable, CustomStringConvertible {
@@ -111,7 +112,7 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         var homeserverCalls: [String] = []
         var httpsCalls: [String] = []
         /// Social v1 migration scripting for unit/UI tests and `-uiMigrationGate`.
-        var migrationFlagResult: Result<UInt32?, SessionCallError> = .success(nil)
+        var migrationFlagResult: Result<UInt32?, SessionCallError> = .success(SocialMigrationConstants.transformRev)
         var legacySocialDataResult: Result<Bool, SessionCallError> = .success(false)
         var migrationRunQueue: [Result<SocialMigrationReport, SessionCallError>] = []
         var migrationProgressSteps: [SocialMigrationProgress] = []
@@ -648,6 +649,93 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         return try next.get()
     }
 
+    fileprivate func sessionGetText(url: String) async throws -> String? {
+        state.withLock { $0.publicReadCalls.append(url) }
+        await waitWhileReadsHeld()
+        if let scripted = state.withLock({ $0.callErrors.isEmpty ? nil : $0.callErrors.removeFirst() }) {
+            throw scripted
+        }
+        let (content, failure) = state.withLock { state -> (String?, PublicReadError?) in
+            let fails = state.readFailure != nil && (state.readFailureFragment.map { url.contains($0) } ?? true)
+            return (state.publicFiles[url], fails ? state.readFailure : nil)
+        }
+        if let failure {
+            switch failure {
+            case .notFound: return nil
+            case .unreachable, .invalid: throw SessionCallError.network
+            case .status(let code): throw SessionCallError.server(status: code)
+            }
+        }
+        return content
+    }
+
+    fileprivate func sessionList(
+        prefix: String,
+        cursor: String?,
+        limit: UInt16?,
+        reverse: Bool,
+        shallow: Bool
+    ) async throws -> [String] {
+        state.withLock { $0.publicReadCalls.append(prefix) }
+        await waitWhileReadsHeld()
+        if let scripted = state.withLock({ $0.callErrors.isEmpty ? nil : $0.callErrors.removeFirst() }) {
+            throw scripted
+        }
+        let key = prefix.hasSuffix("/") ? prefix : prefix + "/"
+        let (entries, failure) = state.withLock { state -> ([String], PublicReadError?) in
+            let fails = state.readFailure != nil && (state.readFailureFragment.map { key.contains($0) } ?? true)
+            var found: Set<String> = []
+            for (dir, children) in state.publicDirectories where dir.hasPrefix(key) {
+                for child in children where child.hasPrefix(key) {
+                    found.insert(child)
+                }
+            }
+            for file in state.publicFiles.keys where file.hasPrefix(key) {
+                found.insert(file)
+            }
+            return (Array(found), fails ? state.readFailure : nil)
+        }
+        if let failure {
+            switch failure {
+            case .notFound: return []
+            case .unreachable, .invalid: throw SessionCallError.network
+            case .status(let code): throw SessionCallError.server(status: code)
+            }
+        }
+        var items: [String]
+        if shallow {
+            var shallowSet: Set<String> = []
+            for entry in entries {
+                let tail = String(entry.dropFirst(key.count))
+                if let slash = tail.firstIndex(of: "/") {
+                    shallowSet.insert(key + String(tail[...slash]))
+                } else if !tail.isEmpty {
+                    shallowSet.insert(entry)
+                }
+            }
+            items = Array(shallowSet)
+        } else {
+            items = entries
+        }
+        items.sort()
+        if reverse { items.reverse() }
+        if let cursor {
+            if reverse {
+                items = items.filter { $0 < cursor }
+            } else {
+                items = items.filter { $0 > cursor }
+            }
+        }
+        if let limit {
+            items = Array(items.prefix(Int(limit)))
+        }
+        return items
+    }
+
+    fileprivate func sessionExists(url: String) async throws -> Bool {
+        try await sessionGetText(url: url) != nil
+    }
+
     /// Waits until `count` awaits are blocked, or times out.
     func waitForPendingAwaits(_ count: Int, timeout: Duration = .seconds(2)) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: timeout)
@@ -679,9 +767,18 @@ final class FakeAppSession: AuthenticatedSession {
         return secret
     }
 
-    func putText(path: String, text: String) async throws { try await sdk.put(url: path, content: text) }
-    func putFile(path: String, fileURL: URL) async throws { try await sdk.putFile(url: path, fileURL: fileURL) }
-    func delete(path: String) async throws { try await sdk.delete(url: path) }
+    private func fullURL(_ path: String) -> String {
+        path.hasPrefix("pubky://") ? path : "pubky://\(pubky)\(path.hasPrefix("/") ? path : "/\(path)")"
+    }
+
+    func putText(path: String, text: String) async throws { try await sdk.put(url: fullURL(path), content: text) }
+    func getText(path: String) async throws -> String? { try await sdk.sessionGetText(url: fullURL(path)) }
+    func list(path: String, cursor: String?, limit: UInt16?, reverse: Bool, shallow: Bool) async throws -> [String] {
+        try await sdk.sessionList(prefix: fullURL(path), cursor: cursor, limit: limit, reverse: reverse, shallow: shallow)
+    }
+    func exists(path: String) async throws -> Bool { try await sdk.sessionExists(url: fullURL(path)) }
+    func putFile(path: String, fileURL: URL) async throws { try await sdk.putFile(url: fullURL(path), fileURL: fileURL) }
+    func delete(path: String) async throws { try await sdk.delete(url: fullURL(path)) }
     func signOut() async throws { try sdk.recordSignOut(secret: secret) }
     func readMigrationFlag() async throws -> UInt32? { try sdk.readMigrationFlag() }
     func hasLegacySocialData() async throws -> Bool { try sdk.hasLegacySocialData() }
@@ -983,7 +1080,7 @@ enum NexusFixtures {
         author: String = author,
         content: String,
         indexedAt: Int64,
-        kind: String = "short",
+        kind: String = "note",
         attachments: [String] = [],
         replies: Int = 0,
         tags: [(String, Int)] = [],
@@ -995,14 +1092,14 @@ enum NexusFixtures {
     ) -> [String: Any] {
         var details: [String: Any] = [
             "id": id, "content": content, "indexed_at": indexedAt, "author": author, "kind": kind,
-            "uri": uri ?? "pubky://\(author)/pub/pubky.app/posts/\(id)", "attachments": attachments,
+            "uri": uri ?? "pubky://\(author)/pub/social/v1/posts/\(id)", "attachments": attachments,
         ]
         // Nexus's tombstone flag, sent only on a deleted post, as Nexus does.
         if deleted { details["deleted"] = true }
         return [
             "details": details,
             "counts": ["tags": tags.reduce(0) { $0 + $1.1 }, "unique_tags": tags.count, "replies": replies, "reposts": 0],
-            "tags": tags.map { ["label": $0.0, "taggers": [SDKFixtures.pubky], "taggers_count": $0.1, "relationship": false] },
+            "tags": tags.map { ["label": $0.0, "taggers": [author], "taggers_count": $0.1, "relationship": false] },
             "relationships": ["replied": (replied as Any?) ?? NSNull(), "reposted": (reposted as Any?) ?? NSNull(), "mentioned": []],
             "bookmark": bookmarked ? ["id": "2GN0JCHX9NYXPECQDS8KSMSE7M", "indexed_at": indexedAt] as [String: Any] : NSNull(),
         ]
@@ -1053,9 +1150,9 @@ enum NexusFixtures {
             postJSON(id: "0035Q4D3H1SF0", content: "Hello from the fixture feed. Read https://pubky.app/about and follow #pubky and pk:\(SDKFixtures.pubky)", indexedAt: 1_789_530_927_344, replies: 2, tags: [("pubky", 3), ("bitcoin", 21)]),
             postJSON(id: "0035Q2WK2N3QG", content: "A picture is worth a thousand words.", indexedAt: 1_789_504_888_072, kind: "image", attachments: [fileURI], bookmarked: true),
             postJSON(id: "0035Q1AAAAAAA", author: SDKFixtures.pubky, content: "Second author checking in.", indexedAt: 1_789_400_000_000),
-            postJSON(id: "0035Q0ART1CLE", content: articleContent, indexedAt: 1_789_300_000_000, kind: "long", attachments: [fileURI], tags: [("pubky-weekly", 1)]),
+            postJSON(id: "0035Q0ART1CLE", content: articleContent, indexedAt: 1_789_300_000_000, kind: "article", attachments: [fileURI], tags: [("pubky-weekly", 1)]),
             postJSON(id: "0035Q0C0LLECT", content: collectionContent, indexedAt: 1_789_200_000_000, kind: "collection", tags: [("bitcoin", 4)], bookmarked: true),
-            postJSON(id: "0035Q0REP0ST0", author: SDKFixtures.pubky, content: "", indexedAt: 1_789_100_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/0035Q2WK2N3QG"),
+            postJSON(id: "0035Q0REP0ST0", author: SDKFixtures.pubky, content: "", indexedAt: 1_789_100_000_000, reposted: "pubky://\(author)/pub/social/v1/posts/0035Q2WK2N3QG"),
         ]
     }
 
@@ -1089,17 +1186,16 @@ enum NexusFixtures {
     static var replyPosts: [[String: Any]] {
         [
             postJSON(id: "0035Q4E00R3P0", author: SDKFixtures.pubky, content: "First reply.", indexedAt: 1_789_531_000_000, replied: "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"),
-            postJSON(id: "0035Q4E00R3P1", author: SDKFixtures.pubky, content: "Second reply.", indexedAt: 1_789_531_100_000, replied: "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"),
+            postJSON(id: "0035Q4E00R3P2", author: SDKFixtures.pubky, content: "Second reply.", indexedAt: 1_789_531_100_000, replied: "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"),
         ]
     }
 
     /// The viewer's own collection for the collection journeys (`-uiCollectionFixtures`): "Reading list", holding the
-    /// feed's first post.
-    static let readingListID = "0035QCOLL0001"
+    /// feed's first post (valid 13-char Crockford timestamp id for v1 edits).
+    static let readingListID = "0035QC0000000"
     static let readingListContent: String = String(decoding: try! JSONSerialization.data(withJSONObject: [
         "name": "Reading list",
-        "description": "",
-        "items": ["pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0"],
+        "items": [["uri": "pubky://\(author)/pub/social/v1/posts/0035Q4D3H1SF0"]],
         "layout": "grid",
     ] as [String: Any]), as: UTF8.self)
 
@@ -1108,20 +1204,42 @@ enum NexusFixtures {
         [postJSON(id: readingListID, author: SDKFixtures.pubky, content: readingListContent, indexedAt: 1_789_700_000_000, kind: "collection")]
     }
 
-    /// The same post as the viewer's homeserver stores it, which a membership write reads back.
+    /// The same post as the viewer's homeserver stores it in social v1, which a membership write reads back.
     static var readingListStoredJSON: String {
         String(decoding: try! JSONSerialization.data(withJSONObject: [
-            "content": readingListContent, "kind": "collection", "parent": NSNull(), "embed": NSNull(), "attachments": NSNull(),
+            "content": readingListContent, "kind": "collection",
         ] as [String: Any]), as: UTF8.self)
+    }
+
+    /// Private v1 bookmark files matching the two bookmarked fixture items (`0035Q2WK2N3QG` and `0035Q0C0LLECT`).
+    static func bookmarkFiles(for owner: String) -> [String: String] {
+        var files: [String: String] = [:]
+        for target in [v1PostURI("0035Q2WK2N3QG"), v1PostURI("0035Q0C0LLECT")] {
+            if let obj = try? v1CreateBookmark(author: owner, target: target) {
+                files[obj.url] = obj.json
+            }
+        }
+        return files
+    }
+
+    /// Stored v1 post versions for `-uiEditFixtures` so `publishedPostVersion` finds the head version.
+    static func editStoredFiles(for owner: String) -> [String: String] {
+        let article = String(decoding: try! JSONSerialization.data(withJSONObject: ["title": "An article I will edit", "body": "The first paragraph."]), as: UTF8.self)
+        let noteJSON = String(decoding: try! JSONSerialization.data(withJSONObject: ["content": "A post I will edit", "kind": "note"]), as: UTF8.self)
+        let articleJSON = String(decoding: try! JSONSerialization.data(withJSONObject: ["content": article, "kind": "article"]), as: UTF8.self)
+        return [
+            "pubky://\(owner)/pub/social/v1/posts/\(editablePostID)/\(editablePostID).json": noteJSON,
+            "pubky://\(owner)/pub/social/v1/posts/\(editableArticleID)/\(editableArticleID).json": articleJSON,
+        ]
     }
 
     /// Posts for the deleting and tombstone journeys (`-uiDeletionFixtures`), listed before the regular feed: one of
     /// the viewer's own that nothing points at (deleted for good), one of the viewer's own with a tag (Nexus keeps it
     /// as a tombstone), somebody else's tombstone with a reply under it, and a repost of that tombstone.
-    static let deletablePostID = "0035QDEL00001"
-    static let taggedOwnPostID = "0035QDEL00002"
-    static let tombstonePostID = "0035QDEL00003"
-    static let repostOfTombstoneID = "0035QDEL00005"
+    static let deletablePostID = "0035QDE000002"
+    static let taggedOwnPostID = "0035QDE000004"
+    static let tombstonePostID = "0035QDE000006"
+    static let repostOfTombstoneID = "0035QDE000008"
 
     static var deletionPosts: [[String: Any]] {
         [
@@ -1129,12 +1247,12 @@ enum NexusFixtures {
             postJSON(id: taggedOwnPostID, author: SDKFixtures.pubky, content: "A tagged post of mine", indexedAt: 1_789_599_000_000, tags: [("keeper", 1)]),
             // How Nexus sends a tombstone since 2026-12: the flag and empty content (`[DELETED]` is the older form).
             postJSON(id: tombstonePostID, content: "", indexedAt: 1_789_598_000_000, replies: 1, deleted: true),
-            postJSON(id: repostOfTombstoneID, content: "", indexedAt: 1_789_597_000_000, reposted: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)"),
+            postJSON(id: repostOfTombstoneID, content: "", indexedAt: 1_789_597_000_000, reposted: "pubky://\(author)/pub/social/v1/posts/\(tombstonePostID)"),
         ]
     }
 
     static var deletionReplies: [[String: Any]] {
-        [postJSON(id: "0035QDEL00004", content: "A reply under the deleted post", indexedAt: 1_789_598_500_000, replied: "pubky://\(author)/pub/pubky.app/posts/\(tombstonePostID)")]
+        [postJSON(id: "0035QDE00000A", content: "A reply under the deleted post", indexedAt: 1_789_598_500_000, replied: "pubky://\(author)/pub/social/v1/posts/\(tombstonePostID)")]
     }
 
     // MARK: Social v1 (`-uiV1Fixtures`)
@@ -1186,26 +1304,26 @@ enum NexusFixtures {
         let article = String(decoding: try! JSONSerialization.data(withJSONObject: ["title": "An article I will edit", "body": "The first paragraph."]), as: UTF8.self)
         return [
             postJSON(id: editablePostID, author: SDKFixtures.pubky, content: "A post I will edit", indexedAt: 1_789_700_000_000),
-            postJSON(id: editableArticleID, author: SDKFixtures.pubky, content: article, indexedAt: 1_789_699_000_000, kind: "long"),
+            postJSON(id: editableArticleID, author: SDKFixtures.pubky, content: article, indexedAt: 1_789_699_000_000, kind: "article"),
         ]
     }
 
-    /// Two saved feeds on the fixture user's homeserver.
+    /// Two saved feeds on the fixture user's homeserver (`/priv/social/v1/feeds/*.json`).
     static var customFeedFiles: [String: String] {
         let dir = CustomFeedsRepository.directory(for: SDKFixtures.pubky)
         func file(_ id: String, _ object: [String: Any]) -> (String, String) {
-            (dir + id, String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self))
+            (dir + id + ".json", String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self))
         }
         return Dictionary(uniqueKeysWithValues: [
-            file("FEED0000000001", ["name": "Mining", "icon": "pickaxe", "created_at": 1_789_000_000_000, "feed": ["tags": ["mining"], "reach": "all", "sort": "recent", "layout": "columns", "content": NSNull()]]),
-            file("FEED0000000002", ["name": "Bitcoin", "icon": "bitcoin", "created_at": 1_789_100_000_000, "feed": ["tags": ["bitcoin"], "reach": "following", "sort": "popularity", "layout": "columns", "content": "image"]]),
+            file("FEED0000000000000000000004", ["name": "Mining", "icon": "pickaxe", "created_at": 1_789_000_000_000, "feed": ["tags": ["mining"], "reach": "all", "sort": "recent", "layout": "columns", "content": NSNull()]]),
+            file("FEED0000000000000000000008", ["name": "Bitcoin", "icon": "bitcoin", "created_at": 1_789_100_000_000, "feed": ["tags": ["bitcoin"], "reach": "following", "sort": "popularity", "layout": "columns", "content": "image"]]),
         ])
     }
 
     static var notificationsJSON: [[String: Any]] {
         [
             ["timestamp": 1_789_600_000_000, "body": ["type": "follow", "followed_by": author]],
-            ["timestamp": 1_789_590_000_000, "body": ["type": "mention", "mentioned_by": author, "post_uri": "pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0", "post_kind": "short"]],
+            ["timestamp": 1_789_590_000_000, "body": ["type": "mention", "mentioned_by": author, "post_uri": "pubky://\(author)/pub/social/v1/posts/0035Q4D3H1SF0", "post_kind": "note"]],
             ["timestamp": 1_789_580_000_000, "body": ["type": "tag_profile", "tagged_by": author, "tag_label": "seems-human"]],
         ]
     }
@@ -1248,34 +1366,38 @@ enum NexusFixtures {
                 return .http(status: 200, body: data(ogMetadata(for: param("url") ?? "")))
             }
             // Asking Nexus to index a pubky it does not know; answered, with nothing to read.
-            if request.httpMethod == "PUT", path.contains("/v0/ingest/") {
+            if request.httpMethod == "PUT", path.contains("/v1/ingest/") {
                 return .http(status: 204, body: Data())
             }
             if path.hasSuffix("/details") {
                 return newAccount ? .http(status: 404, body: Data()) : .http(status: 200, body: profileDetails)
             }
-            if path.hasSuffix("/v0/bootstrap/\(SDKFixtures.pubky)") {
+            if path.hasSuffix("/v1/bootstrap/\(SDKFixtures.pubky)") {
                 return .http(status: 404, body: Data())
             }
-            if path.hasSuffix("/v0/stream/posts") {
+            if path.hasSuffix("/v1/stream/posts") {
                 if param("source") == "post_replies" {
                     // Only the first post has replies; a new reply to another one comes back from Nexus never.
                     if param("post_id") == tombstonePostID { return .http(status: 200, body: data(deletionReplies)) }
                     return .http(status: 200, body: data(param("post_id") == nil || param("post_id") == "0035Q4D3H1SF0" ? Self.replyPosts : []))
                 }
                 if param("source") == "bookmarks" {
-                    // The viewer's bookmarks: the picture post and the collections of other people (not the viewer's own "Reading list").
+                    // Legacy fallback for tests without a homeserver bookmark provider.
                     func detail(_ post: [String: Any], _ key: String) -> String? { (post["details"] as? [String: Any])?[key] as? String }
                     let saved = timelinePosts.filter { detail($0, "id") == "0035Q2WK2N3QG" || (detail($0, "kind") == "collection" && detail($0, "id") != readingListID) }
                     return .http(status: 200, body: data(param("kind") == nil ? saved : saved.filter { detail($0, "kind") == param("kind") }))
                 }
                 if param("start") != nil || param("skip") != nil { return .http(status: 200, body: data([])) }
                 if let kind = param("kind") {
-                    return .http(status: 200, body: data(timelinePosts.filter { ($0["details"] as? [String: Any])?["kind"] as? String == kind }))
+                    let expected = PostKind(wireValue: kind)
+                    return .http(status: 200, body: data(timelinePosts.filter { post in
+                        guard let raw = (post["details"] as? [String: Any])?["kind"] as? String else { return false }
+                        return expected != nil ? PostKind(wireValue: raw) == expected : raw == kind
+                    }))
                 }
                 return .http(status: 200, body: data(timelinePosts))
             }
-            if path.hasSuffix("/v0/stream/users") {
+            if path.hasSuffix("/v1/stream/users") {
                 if param("skip") != nil { return .http(status: 200, body: data([])) }
                 switch param("source") {
                 case "followers": return .http(status: 200, body: data([userJSON(id: "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy", name: "Metamick")]))
@@ -1290,54 +1412,54 @@ enum NexusFixtures {
                 ]))
             }
             // The starter pack: the people to follow for the interests picked.
-            if path.hasSuffix("/v0/stream/users/ids") {
+            if path.hasSuffix("/v1/stream/users/ids") {
                 return .http(status: 200, body: data([author, "zm5a38z6ijwqhwmhgbnt91a8bb5hg9fir39rqmxmi1jc5uitezxy"]))
             }
             if path.hasSuffix("/notifications") {
                 if param("end") != nil { return .http(status: 200, body: data([])) }
                 return .http(status: 200, body: data(notificationsJSON))
             }
-            if path.contains("/v0/search/tags/by_prefix/") {
+            if path.contains("/v1/search/tags/by_prefix/") {
                 let prefix = path.split(separator: "/").last.map(String.init) ?? ""
                 return .http(status: 200, body: data(["bitcoin", "pubky", "seems-human"].filter { $0.hasPrefix(prefix.lowercased()) }))
             }
-            if path.contains("/v0/search/users/by_name/") {
+            if path.contains("/v1/search/users/by_name/") {
                 return .http(status: 200, body: data([author]))
             }
-            if path.contains("/v0/search/users/by_id/") {
+            if path.contains("/v1/search/users/by_id/") {
                 let prefix = path.split(separator: "/").last.map(String.init) ?? ""
                 return .http(status: 200, body: data([author, SDKFixtures.pubky].filter { $0.hasPrefix(prefix.lowercased()) }))
             }
-            if path.hasSuffix("/v0/search/users/by_tags") {
+            if path.hasSuffix("/v1/search/users/by_tags") {
                 return .http(status: 200, body: data([["user_id": author, "score": 5]]))
             }
-            if path.hasSuffix("/v0/search/posts/by_content") {
+            if path.hasSuffix("/v1/search/posts/by_content") {
                 // With the deleting fixtures the viewer's own deletable post matches too, so a journey can search
                 // for a post it just deleted (Nexus keeps returning it for a while).
                 var hits: [[String: Any]] = [["post_key": "\(author):0035Q4D3H1SF0", "score": 1.0]]
                 if deletionFixtures { hits.append(["post_key": "\(SDKFixtures.pubky):\(deletablePostID)", "score": 0.9]) }
                 return .http(status: 200, body: data(hits))
             }
-            if path.hasSuffix("/v0/tags/hot") {
+            if path.hasSuffix("/v1/tags/hot") {
                 return .http(status: 200, body: data([
                     ["label": "bitcoin", "taggers_id": [author], "tagged_count": 16, "taggers_count": 4],
                     ["label": "keys", "taggers_id": [author], "tagged_count": 176, "taggers_count": 40],
                     ["label": "pubky", "taggers_id": [author], "tagged_count": 149, "taggers_count": 30],
                 ]))
             }
-            if newAccount, path.hasSuffix("/v0/user/\(SDKFixtures.pubky)") {
+            if newAccount, path.hasSuffix("/v1/user/\(SDKFixtures.pubky)") {
                 return .http(status: 404, body: Data())
             }
-            if path.contains("/v0/user/"), path.hasSuffix("/tags") {
+            if path.contains("/v1/user/"), path.hasSuffix("/tags") {
                 // Every user's tags are the one their user view carries (`userJSON`), on the first page only.
                 let skip = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "skip_tags" }?.value
                 return .http(status: 200, body: data(skip == nil || skip == "0" ? userJSON(id: author, name: "Fixture Author")["tags"] ?? [] : []))
             }
-            if path.contains("/v0/user/"), !path.hasSuffix("/details") {
+            if path.contains("/v1/user/"), !path.hasSuffix("/details") {
                 let pubky = path.split(separator: "/").last.map(String.init) ?? ""
                 return .http(status: 200, body: data(userJSON(id: pubky, name: pubky == author ? "Fixture Author" : "Satoshi")))
             }
-            if path.hasSuffix("/v0/stream/posts/by_ids") {
+            if path.hasSuffix("/v1/stream/posts/by_ids") {
                 let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 let ids = Set(body?["post_ids"] as? [String] ?? [])
                 let posts = (timelinePosts + replyPosts).filter { post in
@@ -1346,7 +1468,7 @@ enum NexusFixtures {
                 }
                 return .http(status: 200, body: data(posts))
             }
-            if path.hasSuffix("/v0/stream/users/by_ids") {
+            if path.hasSuffix("/v1/stream/users/by_ids") {
                 if newAccount { return .http(status: 200, body: data(suggestedUsers())) }
                 return .http(status: 200, body: data([
                     userJSON(id: author, name: "Fixture Author"),
@@ -1356,7 +1478,7 @@ enum NexusFixtures {
             if path.hasSuffix("/v0/files/by_ids") {
                 return .http(status: 200, body: data([fileJSON()]))
             }
-            if path.contains("/v0/post/"), path.hasSuffix("/tags") {
+            if path.contains("/v1/post/"), path.hasSuffix("/tags") {
                 // A post's tags are the ones its view carries, on the first page only.
                 let id = path.split(separator: "/").dropLast().last.map(String.init) ?? ""
                 guard let post = (timelinePosts + replyPosts).first(where: { ($0["details"] as? [String: Any])?["id"] as? String == id }) else {
@@ -1364,7 +1486,7 @@ enum NexusFixtures {
                 }
                 return .http(status: 200, body: data(param("skip_tags") == nil || param("skip_tags") == "0" ? post["tags"] ?? [] : []))
             }
-            if path.contains("/v0/post/") {
+            if path.contains("/v1/post/") {
                 let parts = path.split(separator: "/")
                 if let id = parts.last, let post = (timelinePosts + replyPosts).first(where: { ($0["details"] as? [String: Any])?["id"] as? String == String(id) }) {
                     return .http(status: 200, body: data(post))

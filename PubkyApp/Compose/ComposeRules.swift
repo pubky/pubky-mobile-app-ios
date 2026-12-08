@@ -1,12 +1,12 @@
 import Foundation
 import PubkyAppSpecsKit
 
-/// The kind of a post, as `pubky-app-specs` stores it in `kind`. An article (`long`) is never inferred: the article
-/// composer sets it.
+/// The kind of a post, as social v1 (`pubky-social-specs`) stores it in `kind`. An article is never inferred: the
+/// article composer sets it. `init?(wireValue:)` also accepts legacy 0.x `"short"` / `"long"` spellings.
 enum PostKind: String, Equatable, Sendable {
-    case short
+    case note
     /// An article; never inferred, the article composer sets it.
-    case long
+    case article
     case link
     case video
     /// An image attachment and no link in the text.
@@ -15,6 +15,18 @@ enum PostKind: String, Equatable, Sendable {
     case file
     /// A collection: its content is the JSON envelope of `CollectionRules`, never inferred from text.
     case collection
+
+    static let short: PostKind = .note
+    static let long: PostKind = .article
+
+    /// Accepts both v1 (`note`, `article`) and legacy 0.x (`short`, `long`) wire values.
+    init?(wireValue: String) {
+        switch wireValue.lowercased() {
+        case "short", "note": self = .note
+        case "long", "article": self = .article
+        default: self.init(rawValue: wireValue.lowercased())
+        }
+    }
 }
 
 /// The rules of writing a post, ported from the web app (`post.kind.ts`, `videoUrl.ts`, `hashtags.ts`,
@@ -23,13 +35,12 @@ enum PostKind: String, Equatable, Sendable {
 enum ComposeRules {
     // MARK: Limits
 
-    /// `postShortContentMaxLength` from `pubky-app-specs` (2000 today), read once so a specs bump follows.
+    /// `postNoteContentMaxLength` from `pubky-social-specs` (2000 today), read once so a specs bump follows.
     /// Also the limit of `link` and `video` posts.
-    static let postMaxLength: Int = specsLimit("postShortContentMaxLength") ?? 2000
+    static let postMaxLength: Int = specsLimit("postNoteContentMaxLength") ?? specsLimit("postShortContentMaxLength") ?? 2000
 
-    /// `postLongContentMaxLength`: the most an article's whole `content` JSON may hold (50 000 today). Also the limit
-    /// of any `long` post.
-    static let articleContentMaxLength: Int = specsLimit("postLongContentMaxLength") ?? 50_000
+    /// `articleContentMaxLength` / `postLongContentMaxLength`: the most an article's whole `content` JSON may hold (50 000 today).
+    static let articleContentMaxLength: Int = specsLimit("articleContentMaxLength") ?? specsLimit("postLongContentMaxLength") ?? 50_000
 
     /// `feedTagsMaxCount` (web `POST_MAX_TAGS`): explicit plus hashtag-derived tags on one post.
     static let maxTags: Int = specsLimit("feedTagsMaxCount") ?? 5
@@ -149,21 +160,24 @@ enum ComposeRules {
         return merged
     }
 
-    /// Web `canonicalizeTagLabel`.
+    /// Web `canonicalizeTagLabel` (v1 frozen-trim + ASCII lowercase via `pubky-social-specs`).
     static func canonicalLabel(_ label: String) -> String {
-        label.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        v1SanitizeTagLabel(label: label)
     }
 
     // MARK: Internals
 
-    /// A positive limit from the specs' `validationLimitsJson` (camelCase keys), nil when absent. Also read by
-    /// `ProfileFormRules`.
+    /// A positive limit from `pubky-social-specs` `v1ValidationLimitsJson` (falling back to 0.x `validationLimitsJson`),
+    /// nil when absent. Also read by `ProfileFormRules` and `CollectionRules`.
     static func specsLimit(_ key: String) -> Int? {
-        guard let data = validationLimitsJson().data(using: .utf8),
-              let limits = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let value = limits[key] as? Int, value > 0
-        else { return nil }
-        return value
+        for raw in [v1ValidationLimitsJson(), validationLimitsJson()] {
+            if let data = raw.data(using: .utf8),
+               let limits = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let value = limits[key] as? Int, value > 0 {
+                return value
+            }
+        }
+        return nil
     }
 
     private static func regex(_ pattern: String, caseInsensitive: Bool = false) -> NSRegularExpression {

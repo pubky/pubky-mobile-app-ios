@@ -142,7 +142,7 @@ struct SocialMigrationRecordStore: Sendable {
     }
 
     private static func key(for pubky: String) -> String {
-        "socialMigration.record.\(pubky)"
+        AccountDefaults.socialMigrationRecordKey(pubky)
     }
 
     func read(pubky: String) -> SocialMigrationRecord {

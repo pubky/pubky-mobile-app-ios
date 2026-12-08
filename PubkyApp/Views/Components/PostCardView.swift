@@ -35,9 +35,9 @@ struct PostCardView: View {
     /// `loaded`, with the text of an edit the homeserver accepted while Nexus has not indexed it yet.
     private var post: TimelinePost { editedPosts?.shown(loaded) ?? loaded }
 
-    /// Parsed `{title, body}` for `kind: long` posts; nil renders the content as a regular post.
+    /// Parsed `{title, body}` for `article` / legacy `long` posts; nil renders the content as a regular post.
     private var article: ArticleContent? {
-        guard post.details.kind == "long" else { return nil }
+        guard PostKind(wireValue: post.details.kind) == .article else { return nil }
         return PostRenderCache.shared.article(post.details.content)
     }
 
@@ -118,9 +118,9 @@ struct PostCardView: View {
                 }
             } else if let article {
                 if isExpanded {
-                    ArticleDetailView(article: article, attachments: files, endpoints: endpoints)
+                    ArticleDetailView(article: article, attachments: files, attachmentURIs: post.details.attachments, endpoints: endpoints)
                 } else {
-                    ArticleCardView(article: article, attachments: files, endpoints: endpoints)
+                    ArticleCardView(article: article, attachments: files, attachmentURIs: post.details.attachments, endpoints: endpoints)
                 }
             } else {
                 if !post.details.content.isEmpty {
@@ -445,8 +445,8 @@ struct RepostPreviewCard: View {
                         ModeratedContentView(kind: ModeratedContentView.Kind(postKind: post.details.kind)) { moderation?.unblur(post.id) }
                     } else if post.details.kind == "collection", let collection = PostRenderCache.shared.collection(post.details.content) {
                         CollectionCardView(collection: collection, post: post, endpoints: endpoints)
-                    } else if post.details.kind == "long", let article = PostRenderCache.shared.article(post.details.content) {
-                        ArticleCardView(article: article, attachments: post.attachments, endpoints: endpoints)
+                    } else if PostKind(wireValue: post.details.kind) == .article, let article = PostRenderCache.shared.article(post.details.content) {
+                        ArticleCardView(article: article, attachments: post.attachments, attachmentURIs: post.details.attachments, endpoints: endpoints)
                     } else {
                         if !post.details.content.isEmpty {
                             PostTextView(content: post.details.content, lineLimit: 8)
