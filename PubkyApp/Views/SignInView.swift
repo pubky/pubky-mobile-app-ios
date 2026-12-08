@@ -196,6 +196,8 @@ struct SignInView: View {
             case .sdkFailed: return "Sign-in failed"
             case .persistenceFailed: return "Couldn't save your session"
             case .migratedOnWeb: return "Your account needs an update"
+            case .permissionsUpgradeRequired: return "Update your permissions"
+            case .insufficientPermissions: return "Permissions not granted"
             }
         }
 
@@ -219,6 +221,10 @@ struct SignInView: View {
                 return "Your approval was received but the session couldn't be stored securely, so it was revoked. Try again."
             case .migratedOnWeb:
                 return SignInNotice.migratedOnWebMessage
+            case .permissionsUpgradeRequired:
+                return SignInNotice.permissionsUpgradeMessage
+            case .insufficientPermissions:
+                return SignInNotice.insufficientPermissionsMessage
             }
         }
     }

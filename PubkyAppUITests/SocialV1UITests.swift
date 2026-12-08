@@ -72,4 +72,34 @@ final class SocialV1UITests: XCTestCase {
         XCTAssertTrue(notice.staticTexts["signIn.notice.detail"].label.contains("new data format that this app does not support yet"))
         screenshot(app, "migrated notice")
     }
+
+    func testALegacyGrantAsksForUpdatedPermissionsAndSignInUpgradesToHome() {
+        let app = launch(["-uiLegacyGrant"])
+        let notice = element(app, "signIn.notice")
+        XCTAssertTrue(notice.waitForExistence(timeout: 15), "legacy grant signed out for permission upgrade")
+        XCTAssertTrue(element(app, "screen.signIn").exists)
+        XCTAssertEqual(notice.staticTexts["signIn.notice.title"].label, "Update your permissions")
+        XCTAssertTrue(notice.staticTexts["signIn.notice.detail"].label.contains("Sign in again to approve them"))
+        screenshot(app, "legacy grant notice")
+
+        app.buttons["signIn.button"].tap()
+        XCTAssertTrue(element(app, "post.card").waitForExistence(timeout: 15), "upgraded grant reaches Home")
+    }
+
+    func testATrimmedGrantIsRefusedWithInsufficientPermissionsNotice() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-uiFixture", "authenticated", "-uiTrimmedGrant"]
+        app.launch()
+
+        let signIn = app.buttons["signIn.button"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 15))
+        signIn.tap()
+
+        let notice = element(app, "signIn.notice")
+        XCTAssertTrue(notice.waitForExistence(timeout: 15), "trimmed grant refused with notice")
+        XCTAssertEqual(notice.staticTexts["signIn.notice.title"].label, "Permissions not granted")
+        XCTAssertTrue(notice.staticTexts["signIn.notice.detail"].label.contains("Pubky needs all requested permissions"))
+        screenshot(app, "trimmed grant notice")
+    }
 }

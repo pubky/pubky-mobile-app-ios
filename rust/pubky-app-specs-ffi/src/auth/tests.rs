@@ -877,3 +877,117 @@ async fn flow_listener_connection_closes_on_cancel() {
         server.await.unwrap();
     }
 }
+
+#[test]
+fn has_capabilities_matches_web_and_pubky_common_semantics() {
+    let social_v1 =
+        "/pub/pubky.app/:rw,/pub/social/v1/:rw,/priv/social/v1/:rw,/priv/app.pubky/v1/:rw";
+    assert!(has_capabilities(
+        vec![
+            "/pub/pubky.app/:rw".into(),
+            "/pub/social/v1/:rw".into(),
+            "/priv/social/v1/:rw".into(),
+            "/priv/app.pubky/v1/:rw".into(),
+        ],
+        social_v1.into(),
+    ));
+    assert!(has_capabilities(vec!["/:rw".into()], social_v1.into()));
+    assert!(has_capabilities(vec!["/:rwe".into()], social_v1.into()));
+    assert!(has_capabilities(
+        vec!["/pub/:rw".into(), "/priv/:rw".into()],
+        social_v1.into(),
+    ));
+    // Pre-v1 build 9 session does not cover v1 scopes.
+    assert!(!has_capabilities(
+        vec!["/pub/pubky.app/:rw".into()],
+        social_v1.into(),
+    ));
+    // Encryption key alone does not grant storage read/write.
+    assert!(!has_capabilities(
+        vec!["/:e".into()],
+        "/pub/pubky.app/:rw".into(),
+    ));
+    assert!(!has_capabilities(
+        vec!["/pub/pubky.app/:e".into()],
+        "/pub/pubky.app/:rw".into(),
+    ));
+    // Directory vs file scope and prefix boundaries.
+    assert!(has_capabilities(
+        vec!["/priv/social/:rw".into()],
+        "/priv/social/item:r".into(),
+    ));
+    assert!(!has_capabilities(
+        vec!["/priv/social/:r".into()],
+        "/priv/social/:rw".into(),
+    ));
+    assert!(!has_capabilities(
+        vec!["/priv/social:r".into()],
+        "/priv/social/item:r".into(),
+    ));
+    assert!(has_capabilities(
+        vec!["/priv/social:r".into()],
+        "/priv/social:r".into(),
+    ));
+    assert!(!has_capabilities(
+        vec!["/priv/social/:r".into()],
+        "/priv/social:r".into(),
+    ));
+    assert!(!has_capabilities(
+        vec!["/priv/social/:r".into()],
+        "/priv/social-evil/item:r".into(),
+    ));
+    // Split actions across distinct capabilities and action order.
+    assert!(has_capabilities(
+        vec!["/priv/:r".into(), "/priv/social/:w".into()],
+        "/priv/social/:rw".into(),
+    ));
+    assert!(has_capabilities(
+        vec!["/priv/social/:wr".into()],
+        "/priv/social/:rw".into(),
+    ));
+    // Empty and whitespace.
+    assert!(!has_capabilities(vec![], "/priv/social/:r".into()));
+    assert!(has_capabilities(vec![], "".into()));
+    assert!(has_capabilities(
+        vec!["/:rw".into()],
+        "/pub/:rw, /priv/:r".into(),
+    ));
+    // Malformed capabilities always return false.
+    for invalid in [
+        "/priv/social/:x",
+        "/priv/social/:",
+        "/priv/social/",
+        "priv/social/:rw",
+        "/priv//social/:rw",
+        "/priv/social/../:rw",
+        "",
+    ] {
+        assert!(
+            !has_capabilities(vec![invalid.into()], "/priv/social/:r".into()),
+            "granted={invalid:?}"
+        );
+        if !invalid.is_empty() {
+            assert!(
+                !has_capabilities(vec!["/:rw".into()], invalid.into()),
+                "required={invalid:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn owned_path_accepts_private_social_v1_paths() {
+    let owner = pubky::Keypair::random().public_key();
+    assert_eq!(
+        owned_path(&owner, "/priv/social/v1/_migrated.json").unwrap(),
+        "/priv/social/v1/_migrated.json"
+    );
+    assert_eq!(
+        owned_path(
+            &owner,
+            &format!("pubky://{}/priv/app.pubky/v1/settings.json", owner.z32()),
+        )
+        .unwrap(),
+        "/priv/app.pubky/v1/settings.json"
+    );
+}

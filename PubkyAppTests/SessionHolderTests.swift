@@ -8,6 +8,7 @@ private let viewer = SDKFixtures.pubky
 /// A session whose calls answer from a script, ignoring `FakePubkySDKClient`'s bookkeeping.
 private final class ScriptedSession: AuthenticatedSession {
     let pubky: String
+    let capabilities = SDKFixtures.defaultCapabilities
     private let outcomes: OSAllocatedUnfairLock<[SessionCallError?]>
     private let calls = OSAllocatedUnfairLock(initialState: 0)
 
@@ -227,6 +228,7 @@ private final class HeldSession: AuthenticatedSession {
     }
 
     let pubky = viewer
+    let capabilities = SDKFixtures.defaultCapabilities
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     func waitUntilHeld(_ count: Int = 1) async {

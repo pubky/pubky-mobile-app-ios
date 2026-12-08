@@ -887,6 +887,44 @@ struct AppSessionModelTests {
         #expect(SignInNotice.migratedOnWebMessage == "Pubky.app moved to a new data format that this app does not support yet, so you were signed out. Your account and posts are safe; keep using them on pubky.app until the next app update.")
     }
 
+    @Test func restoreOfALegacyGrantSignsOutWithPermissionsUpgradeNoticeAndKeepsAccountDefaults() async {
+        let (defaults, suite) = makeDefaults()
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(true, forKey: Self.markKey)
+
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(
+            SDKFixtures.sessionResponse(sessionSecret: "pre-v1", capabilities: ["/pub/pubky.app/:rw"])
+        ))
+        let h = Harness(
+            sdk: sdk,
+            store: InMemorySessionStore(initial: StoredSession(pubky: SDKFixtures.pubky, sessionSecret: "pre-v1")),
+            accountDefaults: defaults
+        )
+        await h.model.start()
+
+        #expect(h.model.state == .signedOut(notice: .permissionsUpgradeRequired))
+        #expect(!h.store.hasRecord)
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) == nil)
+        #expect(h.sdk.signOutCalls == ["pre-v1"])
+        #expect(defaults.bool(forKey: Self.markKey), "account data is kept for the immediate re-sign-in")
+    }
+
+    @Test func freshApprovalMissingCapabilitiesIsRevokedAndShowsInsufficientPermissionsNotice() async {
+        let h = Harness()
+        await h.model.start()
+        await h.model.signIn()
+        guard case .waitingForRing(let attempt, _) = h.model.state else {
+            Issue.record("expected waitingForRing, got \(h.model.state)")
+            return
+        }
+        await h.approve(attempt, with: SDKFixtures.sessionResponse(sessionSecret: "trimmed", capabilities: ["/pub/pubky.app/:rw"]))
+
+        #expect(h.model.state == .signedOut(notice: .insufficientPermissions))
+        #expect(!h.store.hasRecord)
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) == nil)
+        #expect(h.sdk.signOutCalls == ["trimmed"])
+    }
+
     @Test func signOutForgetsTheKnownProfile() async {
         let (defaults, suite) = makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }

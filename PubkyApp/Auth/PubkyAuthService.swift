@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import PubkyAppSpecsKit
 
 enum AuthServiceError: Error, Equatable, Sendable {
     /// Another attempt is live.
@@ -31,6 +32,9 @@ enum RestoreOutcome: Equatable, Sendable {
     case restored(pubky: String)
     /// The grant was refused, or the record belonged to a different pubky. Cleared.
     case invalidated
+    /// The stored grant lacks capabilities this build requires (e.g. a pre-social-v1 grant). Cleared and revoked
+    /// best-effort; the user signs in again to approve the updated permissions.
+    case insufficientCapabilities
     /// Credentials kept; the user may retry or sign out.
     case failed(message: String)
     /// Keychain locked. Retry when the scene becomes active; do not show the signed-out screen.
@@ -282,6 +286,11 @@ final class PubkyAuthService {
         try? await session.signOut()
     }
 
+    /// Whether `granted` capabilities cover every scope and action in `policy.capabilities` (web `hasRequiredCapabilities`).
+    func hasRequiredCapabilities(_ granted: [String]) -> Bool {
+        hasCapabilities(granted: granted, required: policy.capabilities)
+    }
+
     // MARK: Restore and sign-out
 
     func restore() async -> RestoreOutcome {
@@ -315,6 +324,11 @@ final class PubkyAuthService {
             guard session.pubky == stored.pubky else {
                 try? store.delete()
                 return .invalidated
+            }
+            guard hasRequiredCapabilities(session.capabilities) else {
+                try? store.delete()
+                try? await session.signOut()
+                return .insufficientCapabilities
             }
             await holder.install(session)
             if let secret = try? await session.exportSecret(), secret != stored.sessionSecret {

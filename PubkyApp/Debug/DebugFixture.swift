@@ -63,6 +63,15 @@ enum DebugFixture: String, CaseIterable {
     /// account pubky.app migrated, so the app signs it out with the `.migratedOnWeb` notice.
     static let accountMigratedArgument = "-uiAccountMigrated"
 
+    /// `-uiLegacyGrant` with `restored`: the stored session restores with only `/pub/pubky.app/:rw` (a pre-social-v1
+    /// grant), so launch clears it and shows `.permissionsUpgradeRequired`; signing in again then approves the full
+    /// social v1 capabilities through to Home.
+    static let legacyGrantArgument = "-uiLegacyGrant"
+
+    /// `-uiTrimmedGrant` with `authenticated`: fake Ring approves with only `/pub/pubky.app/:rw` (missing the social v1
+    /// scopes), so the app refuses adoption, revokes it, and lands on `.insufficientPermissions`.
+    static let trimmedGrantArgument = "-uiTrimmedGrant"
+
     /// `-uiReplyParent <image|link>`: a post with only that kind of media is the first card of the feed, for
     /// journeys that reply to it (`NexusFixtures.replyParent(named:)`).
     static let replyParentArgument = "-uiReplyParent"
@@ -207,7 +216,8 @@ enum DebugFixture: String, CaseIterable {
         case .restored:
             let viewer = liveViewer ?? SDKFixtures.pubky
             let secret = SDKFixtures.wellFormedSecret(for: viewer)
-            sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.sessionResponse(pubky: viewer, sessionSecret: secret)))
+            let caps = arguments.contains(Self.legacyGrantArgument) ? [AuthPolicy.appCapabilities] : SDKFixtures.defaultCapabilities
+            sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.sessionResponse(pubky: viewer, sessionSecret: secret, capabilities: caps)))
             store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: secret))
         }
         // Photo posts resolve the viewer's homeserver (homeserver.pubky.app's records); the blobs go to a
@@ -229,10 +239,11 @@ enum DebugFixture: String, CaseIterable {
             mediaScratch: .app
         )
 
-        if case .authenticated = self {
+        if self == .authenticated || (self == .restored && arguments.contains(Self.legacyGrantArgument)) {
             // Simulate Ring: open the x-success callback back into the app, then the approval arrives on the relay. Real Bitkit
             // never calls back, so a `bitkit://` link only gets the approval.
             let withoutPubky = arguments.contains(Self.ringWithoutPubkyArgument)
+            let approvedCaps = arguments.contains(Self.trimmedGrantArgument) ? [AuthPolicy.appCapabilities] : SDKFixtures.defaultCapabilities
             opener.onOpen = { url in
                 if withoutPubky, !url.absoluteString.hasPrefix("pubkyauth://signup_grant") { return }
                 guard let callback = FakeURLOpener.callbackURL(in: url, key: "x-success") else { return }
@@ -240,7 +251,7 @@ enum DebugFixture: String, CaseIterable {
                 Task { @MainActor in
                     try? await Task.sleep(for: .milliseconds(300))
                     if callsBack { await model.handle(url: callback) }
-                    sdk.resolveNextAwait(with: SDKFixtures.sessionResponse(sessionSecret: SDKFixtures.wellFormedSessionSecret))
+                    sdk.resolveNextAwait(with: SDKFixtures.sessionResponse(sessionSecret: SDKFixtures.wellFormedSessionSecret, capabilities: approvedCaps))
                 }
             }
         }

@@ -125,10 +125,12 @@ private final class LiveGrantFlow: GrantFlowHandle, @unchecked Sendable {
 private final class LiveAuthenticatedSession: AuthenticatedSession, @unchecked Sendable {
     private let session: AppSession
     let pubky: String
+    let capabilities: [String]
 
     init(_ session: AppSession) {
         self.session = session
         pubky = session.pubky()
+        capabilities = session.capabilities()
     }
 
     func exportSecret() async throws -> String {

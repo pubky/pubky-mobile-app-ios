@@ -436,7 +436,7 @@ async fn confirm_write_url(
     check_final_url(&again, response)
 }
 
-/// A path of the session's own user: `/pub/…`, or an address whose owner is that user (pubky-core-ffi `session_path`).
+/// A path of the session's own user: `/pub/…` or `/priv/…`, or an address whose owner is that user (pubky-core-ffi `session_path`).
 fn owned_path(owner: &pubky::PublicKey, input: &str) -> Result<String> {
     if input.starts_with('/') {
         return pubky::ResourcePath::parse(input)
@@ -955,7 +955,8 @@ async fn restore_flow_with_client(
     .await
 }
 
-/// Starts a sign-in or sign-up. `capabilities` as `/pub/pubky.app/:rw`.
+/// Starts a sign-in or sign-up. `capabilities` is a comma-separated capability list (e.g.
+/// `/pub/pubky.app/:rw,/pub/social/v1/:rw,/priv/social/v1/:rw,/priv/app.pubky/v1/:rw`).
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn start_grant_flow(
     capabilities: String,
@@ -966,6 +967,39 @@ pub async fn start_grant_flow(
 ) -> Result<Arc<GrantAuthFlow>> {
     let client = work(CancelToken::new(), async { http_client() }).await?;
     start_with_client(capabilities, kind, client_id, relay, x_callback, client).await
+}
+
+/// Whether `granted` capabilities cover every scope and action in `required` (comma-separated,
+/// parsed with `pubky::Capability` and matched via `scope_covers_path`, matching web
+/// `hasCapabilities` and `pubky-common`). Malformed input in either list returns `false`.
+#[uniffi::export]
+pub fn has_capabilities(granted: Vec<String>, required: String) -> bool {
+    let Ok(available) = granted
+        .iter()
+        .map(|entry| entry.trim().parse::<pubky::Capability>())
+        .collect::<std::result::Result<Vec<_>, _>>()
+    else {
+        return false;
+    };
+    let needed = if required.trim().is_empty() {
+        Vec::new()
+    } else {
+        let Ok(parsed) = required
+            .split(',')
+            .map(|entry| entry.trim().parse::<pubky::Capability>())
+            .collect::<std::result::Result<Vec<_>, _>>()
+        else {
+            return false;
+        };
+        parsed
+    };
+    needed.iter().all(|req| {
+        req.actions().iter().all(|action| {
+            available.iter().any(|cap| {
+                cap.actions().contains(action) && cap.scope_covers_path(req.scope())
+            })
+        })
+    })
 }
 
 /// Continues a flow from `GrantAuthFlow::save`, after the app was killed while Ring had it. Polls the relay from the

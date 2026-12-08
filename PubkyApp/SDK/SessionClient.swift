@@ -24,6 +24,8 @@ enum SessionCallError: Error, Equatable, Sendable {
 protocol AuthenticatedSession: Sendable {
     /// The signed-in user (bare z-base32).
     var pubky: String { get }
+    /// The capability entries granted to this session (e.g. `["/pub/pubky.app/:rw", ...]`).
+    var capabilities: [String] { get }
     /// What `GrantAuthClient.restoreSession` takes back. A bearer-equivalent secret: Keychain only.
     func exportSecret() async throws -> String
     /// PUT of UTF-8 content at a `pubky://…/pub/…` URL or `/pub/…` path of the session's own user.

@@ -112,6 +112,9 @@ final class AppSessionModel {
         case .noSession, .invalidated:
             endProfileCheck()
             await resumeAttemptOrSignOut()
+        case .insufficientCapabilities:
+            endProfileCheck()
+            state = .signedOut(notice: .permissionsUpgradeRequired)
         case .restored(let pubky):
             await becomeAuthenticated(pubky: pubky)
         case .failed(let message):
@@ -274,6 +277,14 @@ final class AppSessionModel {
         case .session(let session):
             guard isAwaitingState(attempt) else {
                 await auth.discard(session)
+                return
+            }
+            guard auth.hasRequiredCapabilities(session.capabilities) else {
+                await auth.discard(session)
+                guard isAwaitingState(attempt) else { return }
+                deferredCallback = nil
+                endAttemptBookkeeping()
+                state = .signedOut(notice: .insufficientPermissions)
                 return
             }
             let login: SessionLogin?

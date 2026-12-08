@@ -127,10 +127,12 @@ The flow's `approve` starts at once and waits, so a callback from Ring means the
 arrived. Ring returned by itself about 4 s before the approval landed on a real iPhone, on the same `approve` call that was
 waiting while iOS had the app suspended. A callback or a manual return from Ring only moves the screen to "Finishing sign-in…".
 
-Client id `pubky.app` and the relay (`AppConfiguration.authClientID`, `authRelay`), capabilities `/pub/pubky.app/:rw`,
-`x-source` `Pubky App` and the `pubkyapp://auth/<kind>?attempt=<uuid>` callbacks, which the SDK puts on the link with
-`encodeURIComponent` semantics. Callback URLs carry exactly one query parameter and no `&`, so they survive Ring's repeated
-whole-URL decoding and Ring's own `appendParams` on the error callback.
+Client id `pubky.app` and the relay (`AppConfiguration.authClientID`, `authRelay`), capabilities
+`/pub/pubky.app/:rw,/pub/social/v1/:rw,/priv/social/v1/:rw,/priv/app.pubky/v1/:rw` (`AuthPolicy.defaultCapabilities`,
+matching the web's `APP_CAPABILITIES` + `SOCIAL_V1_APP_CAPABILITIES`), `x-source` `Pubky App` and the
+`pubkyapp://auth/<kind>?attempt=<uuid>` callbacks, which the SDK puts on the link with `encodeURIComponent` semantics.
+Callback URLs carry exactly one query parameter and no `&`, so they survive Ring's repeated whole-URL decoding and Ring's
+own `appendParams` on the error callback.
 
 Rules:
 
@@ -138,6 +140,11 @@ Rules:
 - Callbacks only navigate or cancel, and only Ring sends them. **Only the flow's approval establishes identity.**
   `errorCode` (`AUTH_FAILED`, `AUTH_ERROR`) maps to static copy; `errorMessage` is never rendered.
 - The deadline is measured with `ContinuousClock`, so time spent suspended counts.
+- Capability check before persist/install (`hasCapabilities`, parsed with `pubky::Capability` and matched via
+  `scope_covers_path` in the crate): a restored grant missing any required scope (such as a pre-social-v1 grant from an
+  earlier build) is cleared, revoked best-effort, and returns `.permissionsUpgradeRequired` (keeping local account data);
+  a fresh approval missing any requested scope (trimmed scopes or an outdated signer) is revoked without persisting and
+  returns `.insufficientPermissions`.
 - Persist before publish: the Keychain record is written before the model becomes `authenticated`; if the write
   fails the fresh grant is revoked and an error is shown.
 - A session that arrives for an attempt that already ended is discarded, never persisted or logged, and revoked best-effort.
@@ -323,8 +330,9 @@ that code and goes straight to Authorize.
 the sign-in screen's style, with "Pubky Ring isn't available" and its link when Ring is missing. A cancel says nothing on
 Install, as the web's cancels and timeouts are silent, and "No changes were made" would be wrong once Ring has made the
 pubky. The notice leaves with Install's Back and with Back out of Fair Access, so it reaches neither the sign-in screen nor
-the next code's Install. The capabilities stay `/pub/pubky.app/:rw`, as for sign-in; the web's sign-up adds Locks and Shop
-scopes that iOS has no use for. The app never creates or holds a secret key: Ring makes the pubky.
+the next code's Install. The capabilities stay `AuthPolicy.defaultCapabilities` (the four social v0/v1 scopes), as for
+sign-in; the web's sign-up adds Locks and Shop scopes that iOS has no use for. The app never creates or holds a secret key:
+Ring makes the pubky.
 
 ### A pubky without a profile
 
@@ -397,8 +405,8 @@ profile that was just saved: Nexus does not know the account for a few seconds, 
   and its step), no Dev Mode. Selection's subtitle is cut down to "Verify quickly using your phone number.". No Passport,
   browser keys or recovery backup. No `/invite/<code>` links: the app does not claim pubky.app's universal links, so they
   open the web, and Ring takes the code directly.
-- **The sign-up link carries the x-callbacks** (the web sends none and relies on the relay) and asks for `/pub/pubky.app/:rw`
-  (not the web's app, Locks and Shop).
+- **The sign-up link carries the x-callbacks** (the web sends none and relies on the relay) and asks for the four social
+  v0/v1 scopes (`AuthPolicy.defaultCapabilities`, not the web's Locks and Shop scopes).
 - **The invite code is kept in `UserDefaults` for at most seven days**; the web keeps it in localStorage with no limit.
   As on the web it survives a failed or cancelled attempt and an app kill, and goes at Install's Back and when a session
   starts. Unlike the web, "New here?" with a saved code opens Install directly: the web's "Join" goes to Fair Access,
