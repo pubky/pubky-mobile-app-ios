@@ -450,4 +450,20 @@ struct PubkyAppSpecsKitContractTests {
         #expect(v1StableKey(ownerRelativePath: v0FilePath) == .needsDeref(tsid: "0035Q4D3H1SF0"))
         #expect(v1LegacyMediaKey(v0FileSrc: v0Blob) == "files/\(hash)")
     }
+
+    @Test func hasCapabilitiesMatchesPubkyCommonAndWebVectors() {
+        let socialV1 = "/pub/pubky.app/:rw,/pub/social/v1/:rw,/priv/social/v1/:rw,/priv/app.pubky/v1/:rw"
+        #expect(hasCapabilities(granted: ["/:rw"], required: socialV1))
+        #expect(hasCapabilities(granted: ["/:rwe"], required: socialV1))
+        #expect(hasCapabilities(
+            granted: ["/pub/pubky.app/:rw", "/pub/social/v1/:rw", "/priv/social/v1/:rw", "/priv/app.pubky/v1/:rw"],
+            required: socialV1
+        ))
+        #expect(!hasCapabilities(granted: ["/pub/pubky.app/:rw"], required: socialV1))
+        #expect(!hasCapabilities(granted: ["/:e"], required: "/pub/pubky.app/:rw"))
+        #expect(hasCapabilities(granted: ["/priv/:r", "/priv/social/:w"], required: "/priv/social/:rw"))
+        #expect(!hasCapabilities(granted: ["/priv/social:r"], required: "/priv/social/item:r"))
+        #expect(!hasCapabilities(granted: ["/priv/social/:x"], required: "/priv/social/:r"))
+        #expect(!hasCapabilities(granted: ["/:rw"], required: "/priv/social/../:rw"))
+    }
 }

@@ -179,7 +179,8 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
               let object = try? JSONSerialization.jsonObject(with: Data(response[1].utf8)) as? [String: Any],
               let pubky = object["pubky"] as? String, let secret = object["session_secret"] as? String
         else { throw Self.approvalError(response) }
-        return FakeAppSession(pubky: pubky, secret: secret, sdk: self)
+        let capabilities = object["capabilities"] as? [String] ?? SDKFixtures.defaultCapabilities
+        return FakeAppSession(pubky: pubky, secret: secret, capabilities: capabilities, sdk: self)
     }
 
     /// A fixture's `["true", message]`: the invalidated message is the refused grant, "Cancelled" a cancellation, others a
@@ -599,11 +600,13 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
 final class FakeAppSession: AuthenticatedSession {
     let pubky: String
     let secret: String
+    let capabilities: [String]
     private let sdk: FakePubkySDKClient
 
-    init(pubky: String, secret: String, sdk: FakePubkySDKClient) {
+    init(pubky: String, secret: String, capabilities: [String] = SDKFixtures.defaultCapabilities, sdk: FakePubkySDKClient) {
         self.pubky = pubky
         self.secret = secret
+        self.capabilities = capabilities
         self.sdk = sdk
     }
 
@@ -710,8 +713,10 @@ enum SDKFixtures {
         "pubky-grant-credential-v1:\(pubky):fixture"
     }
 
+    static let defaultCapabilities = [AuthPolicy.appCapabilities] + AuthPolicy.socialV1Capabilities
+
     static let authorizationURL =
-        "pubkyauth://signin_grant?caps=/pub/pubky.app/:rw&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8&relay=https://httprelay.pubky.app/inbox&cid=pubky.app&cpk=fixture"
+        "pubkyauth://signin_grant?caps=\(AuthPolicy.defaultCapabilities)&secret=kqnceEMgrNQM_xi06oQXjA3cJHX_RQmw1BY6JE1bse8&relay=https://httprelay.pubky.app/inbox&cid=pubky.app&cpk=fixture"
     /// What a fake flow saves.
     static let flowState = "fixture-flow-state"
     /// A response that means the grant was refused (`SessionCallError.authRejected`).
@@ -723,8 +728,13 @@ enum SDKFixtures {
         ["false", url]
     }
 
-    static func sessionResponse(pubky: String = pubky, sessionSecret: String = sessionSecret) -> [String] {
-        ["false", "{\"pubky\":\"\(pubky)\",\"capabilities\":[\"/pub/pubky.app/:rw\"],\"session_secret\":\"\(sessionSecret)\"}"]
+    static func sessionResponse(
+        pubky: String = pubky,
+        sessionSecret: String = sessionSecret,
+        capabilities: [String] = defaultCapabilities
+    ) -> [String] {
+        let encodedCaps = capabilities.map { "\"\($0)\"" }.joined(separator: ",")
+        return ["false", "{\"pubky\":\"\(pubky)\",\"capabilities\":[\(encodedCaps)],\"session_secret\":\"\(sessionSecret)\"}"]
     }
 
     static func errorResponse(_ message: String) -> [String] {

@@ -57,7 +57,8 @@ struct PubkyAuthServiceTests {
         let h = Harness()
         let attempt = try await h.service.beginAttempt()
 
-        #expect(h.sdk.startCalls == ["/pub/pubky.app/:rw"])
+        #expect(h.sdk.startCalls == [AuthPolicy.defaultCapabilities])
+        #expect(AuthPolicy.defaultCapabilities == "/pub/pubky.app/:rw,/pub/social/v1/:rw,/priv/social/v1/:rw,/priv/app.pubky/v1/:rw")
         #expect(h.sdk.flowStarts == [FakePubkySDKClient.FlowStart(kind: .signIn, clientID: "pubky.app", relay: "https://httprelay.pubky.app/inbox")])
         #expect(h.service.liveAttempt == attempt)
         #expect(attempt.authorizationURL.absoluteString.contains("x-success=pubkyapp%3A%2F%2Fauth%2Fsuccess%3Fattempt%3D\(attempt.id.uuidString.lowercased())"))
@@ -124,6 +125,7 @@ struct PubkyAuthServiceTests {
         #expect(url.hasPrefix("pubkyauth://signup_grant?"))
         #expect(url.contains("&hs=\(AppConfiguration.production.homeserver)&st=TEST-0000-0000&x-source=Pubky%20App&x-success="))
         #expect(attempt.isSignUp)
+        #expect(h.sdk.startCalls == [AuthPolicy.defaultCapabilities])
         #expect(h.sdk.flowStarts.first?.kind == .signUp(signup))
         #expect(h.service.liveAttempt == attempt)
 
@@ -384,6 +386,26 @@ struct PubkyAuthServiceTests {
         let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored()))
         #expect(await h.service.restore() == .invalidated)
         #expect(!h.store.hasRecord)
+    }
+
+    @Test func restoreClearsAndRevokesAGrantMissingSocialV1Capabilities() async {
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(
+            SDKFixtures.sessionResponse(sessionSecret: "legacy-secret", capabilities: ["/pub/pubky.app/:rw"])
+        ))
+        let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored("legacy-secret")))
+        #expect(await h.service.restore() == .insufficientCapabilities)
+        #expect(!h.store.hasRecord)
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) == nil, "never installed")
+        #expect(h.sdk.signOutCalls == ["legacy-secret"], "old grant revoked best-effort")
+    }
+
+    @Test func restoreAcceptsARootGrant() async {
+        let sdk = FakePubkySDKClient(revalidateBehavior: .respond(
+            SDKFixtures.sessionResponse(capabilities: ["/:rw"])
+        ))
+        let h = Harness(sdk: sdk, store: InMemorySessionStore(initial: stored()))
+        #expect(await h.service.restore() == .restored(pubky: SDKFixtures.pubky))
+        #expect(await h.holder.login(owner: SDKFixtures.pubky) != nil)
     }
 
     @Test func restoreMapsKeychainErrors() async {
