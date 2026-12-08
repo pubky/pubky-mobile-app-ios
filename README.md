@@ -142,8 +142,8 @@ builds unless `Config/Local.xcconfig` sets `SENTRY_DSN`. Unit test runs and the 
 report. On the Mac that archives for TestFlight, set up the dSYM upload once so crash reports are readable:
 `brew install getsentry/tools/sentry-cli && sentry-cli login` (see `scripts/upload-dsyms-to-sentry.sh`).
 
-`PubkyAppSpecsKit` (write-object builders and URI helpers from the `pubky-app-specs` crate, the v1 media helpers from
-`pubky-social-specs`, and the grant sessions, owned
+`PubkyAppSpecsKit` (write-object builders and URI helpers from `pubky-app-specs`, the social v1 builders, URI helpers
+and migration transforms from `pubky-social-specs`, and the grant sessions, owned
 homeserver requests and public reads over the `pubky` SDK) is built by `bootstrap.sh` from `rust/pubky-app-specs-ffi/` and
 vendored into the ignored `Packages/PubkyAppSpecsKit/Vendor/`. Until it has run, the package cannot resolve and the project
 does not build. It needs Rust and takes a couple of minutes the first time. To add a builder, add a
@@ -205,7 +205,7 @@ scripts/bootstrap.sh        Builds PubkyAppSpecsKit (a cargo check, then rust/pu
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
 scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
 scripts/upload-dsyms-to-sentry.sh  Release build phase: uploads dSYMs to Sentry (skips with a warning without a token)
-rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs, pubky-social-specs (v1 reads) and pubky (grant sessions, public reads); build_ios.sh produces PubkyAppSpecsKit's framework
+rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs, pubky-social-specs (v1 helpers, builders and migrator transforms) and pubky (grant sessions, public reads); build_ios.sh produces PubkyAppSpecsKit's framework
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)
   App/                      @main, AppDependencies (live wiring; fixtures in Debug)

@@ -82,14 +82,19 @@ struct ArticleRulesTests {
 
     @Test func anOwnFileBlocksPublishingAsForeign() {
         #expect(blocker("![x](pubky://\(author)/pub/pubky.app/files/0035Q4D3H1SF0)") == .foreignFile)
+        #expect(blocker("![x](pubky://\(author)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.png)") == .foreignFile)
         #expect(ArticleRules.Blocker.foreignFile.message
             == "Some attachments reference files from outside this article. Remove them, or insert the files again so they upload fresh.")
     }
 
     @Test func anotherUsersFileAndWebImagesAreFine() {
         #expect(blocker("![x](pubky://\(other)/pub/pubky.app/files/0035Q4D3H1SF0)") == nil)
+        #expect(blocker("![x](pubky://\(other)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.png)") == nil)
+        #expect(blocker("![x](pubky://\(author)/priv/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.png)") == nil, "private v1 URI is not a public file")
+        #expect(blocker("![x](pubky://\(author)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW)") == nil, "v1 file URI needs an extension")
         #expect(blocker("![x](https://example.com/a.png) ![y](http://example.com/b.png)") == nil)
         #expect(blocker("[own file](pubky://\(author)/pub/pubky.app/files/0035Q4D3H1SF0)") == nil, "a link is not an image")
+        #expect(blocker("[own v1 file](pubky://\(author)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.png)") == nil, "a link is not an image")
         #expect(blocker("![x](pubky://\(author)/pub/pubky.app/posts/0035Q4D3H1SF0)") == nil)
         #expect(blocker("![x](pubky://\(author)/pub/pubky.app/files/)") == nil, "not a file URI: no id")
         #expect(blocker("![x](pubky://\(author)/pub/pubky.app/files/0035Q4D3H1SF0/extra)") == nil, "nor one with more path")

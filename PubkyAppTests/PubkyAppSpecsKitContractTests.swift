@@ -226,4 +226,228 @@ struct PubkyAppSpecsKitContractTests {
         }
         #expect(mediaTypeForFilename(filename: "AKSZ57W2RFKHV1EHK007FQQ8TW.heic") == "application/octet-stream")
     }
+
+    // MARK: Social v1 builders, editors, deletion planners and migrator transforms
+
+    @Test func v1URIBuildersParserAndLimits() throws {
+        let postId = "0035Q4D3H1SF0"
+        let editId = "0035Q4D3H1SF2"
+        #expect(v1UserUri(userId: author) == "pubky://\(author)/pub/social/v1/profile.json")
+        #expect(v1PostUri(author: author, postId: postId) == "pubky://\(author)/pub/social/v1/posts/\(postId)")
+        #expect(v1FollowUri(author: author, followee: followee) == "pubky://\(author)/pub/social/v1/follows/\(followee).json")
+        #expect(v1MuteUri(author: author, mutee: followee) == "pubky://\(author)/priv/social/v1/mutes/\(followee).json")
+        #expect(v1TagUri(author: author, tagId: "8Q3MK6KBDZDWXGH4HD1MY10EC8") == "pubky://\(author)/pub/social/v1/tags/8Q3MK6KBDZDWXGH4HD1MY10EC8.json")
+        #expect(v1FileUri(author: author, filename: "PZBQ010FF079VVZPQG1RNFN6DR.png") == "pubky://\(author)/pub/social/v1/files/PZBQ010FF079VVZPQG1RNFN6DR.png")
+        #expect(v1FeedUri(author: author, feedId: "8Q3MK6KBDZDWXGH4HD1MY10EC8") == "pubky://\(author)/priv/social/v1/feeds/8Q3MK6KBDZDWXGH4HD1MY10EC8.json")
+        #expect(v1ListPrefix(userId: author) == "pubky://\(author)/pub/social/v1/")
+        #expect(v1PrivateListPrefix(userId: author) == "pubky://\(author)/priv/social/v1/")
+        #expect(v1SanitizeTagLabel(label: "  Pubky  ") == "pubky")
+
+        let parsed = try v1ParseUri(uri: "pubky://\(author)/pub/social/v1/posts/\(postId)/\(editId).json")
+        #expect(parsed.userId == author)
+        #expect(parsed.visibility == "pub")
+        #expect(parsed.resource == "posts")
+        #expect(parsed.resourceId == postId)
+        #expect(parsed.editId == editId)
+
+        let limits = try JSONSerialization.jsonObject(with: Data(v1ValidationLimitsJson().utf8)) as? [String: Any]
+        #expect(limits?.isEmpty == false)
+    }
+
+    @Test func v1SimpleObjectsFollowMuteTagBookmarkFileAndUser() throws {
+        let follow = try v1CreateFollow(author: author, followee: followee)
+        #expect(follow.id == followee)
+        #expect(follow.path == "/pub/social/v1/follows/\(followee).json")
+        #expect(follow.url == v1FollowUri(author: author, followee: followee))
+        #expect(v1ReadsObject(url: follow.url, bytes: Data(follow.json.utf8)))
+
+        let mute = try v1CreateMute(author: author, mutee: followee)
+        #expect(mute.id == followee)
+        #expect(mute.path == "/priv/social/v1/mutes/\(followee).json")
+        #expect(mute.url == v1MuteUri(author: author, mutee: followee))
+        #expect(v1ReadsObject(url: mute.url, bytes: Data(mute.json.utf8)))
+
+        let postTarget = v1PostUri(author: followee, postId: "0035Q4D3H1SF0")
+        let tag = try v1CreateTag(author: author, uri: postTarget, label: "  Pubky ")
+        #expect(tag.path == "/pub/social/v1/tags/\(tag.id).json")
+        #expect(tag.json.contains("\"label\":\"pubky\""))
+        #expect(v1ReadsObject(url: tag.url, bytes: Data(tag.json.utf8)))
+
+        let bookmark = try v1CreateBookmark(author: author, target: postTarget)
+        let expectedFilename = try v1BookmarkFilename(target: postTarget)
+        #expect(bookmark.id == expectedFilename)
+        #expect(bookmark.path == "/priv/social/v1/bookmarks/\(expectedFilename).json")
+        #expect(bookmark.url == v1BookmarkUri(author: author, filename: expectedFilename))
+        #expect(try v1BookmarkTarget(filename: expectedFilename, json: bookmark.json) == postTarget)
+
+        let media = try v1CreateFile(author: author, data: Data([1, 2]), contentType: "image/png")
+        #expect(media.id == "PZBQ010FF079VVZPQG1RNFN6DR", "matches pubky-social-specs BLAKE3 KAT")
+        #expect(media.filename == "PZBQ010FF079VVZPQG1RNFN6DR.png")
+        #expect(media.path == "/pub/social/v1/files/PZBQ010FF079VVZPQG1RNFN6DR.png")
+        #expect(media.url == v1FileUri(author: author, filename: media.filename))
+        #expect(media.size == 2)
+        #expect(media.contentHash == "t9dwBA94Dp3v9rwDir6mbhCLiNCY0W0kzXSG62cQYLI=")
+        #expect(v1HashBytes(bytes: Data([1, 2])) == media.id)
+        #expect(throws: SpecsError.self) { try v1CreateFile(author: author, data: Data(), contentType: "image/png") }
+
+        let existingProfile = #"{"name":"Old","future_field":{"nested":true}}"#
+        let user = try v1CreateUser(
+            author: author, name: "Alice", bio: "hello", image: media.url,
+            links: [SpecsUserLink(title: "web", url: "https://pubky.app/")], status: "online",
+            existingJson: existingProfile
+        )
+        #expect(user.path == "/pub/social/v1/profile.json")
+        #expect(user.url == v1UserUri(userId: author))
+        let userJSON = try #require(try JSONSerialization.jsonObject(with: Data(user.json.utf8)) as? [String: Any])
+        #expect(userJSON["name"] as? String == "Alice")
+        #expect(userJSON["image"] as? String == media.url)
+        #expect((userJSON["future_field"] as? [String: Any])?["nested"] as? Bool == true, "unknown fields survive edits")
+    }
+
+    @Test func v1VersionedPostsArticlesCollectionsAndFeedsPreserveUnknownFields() throws {
+        let media = try v1CreateFile(author: author, data: Data([1, 2]), contentType: "image/png")
+        let created = try v1CreatePost(
+            author: author, content: "  hello v1  ", kind: "image", parent: nil, embed: nil,
+            attachments: [V1Attachment(uri: media.url, alt: "preview", name: "a.png")], lock: nil
+        )
+        #expect(created.id == created.editId)
+        #expect(created.path == "/pub/social/v1/posts/\(created.id)/\(created.editId).json")
+        #expect(created.url == v1PostUri(author: author, postId: created.id))
+        #expect(created.versionUrl == "pubky://\(author)\(created.path)")
+        #expect(v1ReadsObject(url: created.versionUrl, bytes: Data(created.json.utf8)))
+
+        var storedPost = try #require(try JSONSerialization.jsonObject(with: Data(created.json.utf8)) as? [String: Any])
+        storedPost["client_ext"] = "keep-me"
+        let storedPostJSON = String(decoding: try JSONSerialization.data(withJSONObject: storedPost), as: UTF8.self)
+        let editedPost = try v1EditPost(
+            author: author, postId: created.id, headEditId: created.editId,
+            existingJson: storedPostJSON, content: "edited v1"
+        )
+        #expect(editedPost.id == created.id)
+        #expect(editedPost.editId > created.editId)
+        let editedPostJSON = try #require(try JSONSerialization.jsonObject(with: Data(editedPost.json.utf8)) as? [String: Any])
+        #expect(editedPostJSON["content"] as? String == "edited v1")
+        #expect(editedPostJSON["client_ext"] as? String == "keep-me")
+
+        let article = try v1CreateArticle(
+            author: author, title: "Title", body: "Body", coverImage: media.url,
+            attachments: [V1Attachment(uri: media.url, alt: nil, name: nil)], lock: nil
+        )
+        let editedArticle = try v1EditArticle(
+            author: author, postId: article.id, headEditId: article.editId,
+            existingJson: article.json, title: "New Title", body: "New Body", coverImage: nil
+        )
+        #expect(editedArticle.id == article.id)
+        #expect(editedArticle.editId > article.editId)
+        let editedArticleOuter = try #require(try JSONSerialization.jsonObject(with: Data(editedArticle.json.utf8)) as? [String: Any])
+        let editedArticleContentStr = try #require(editedArticleOuter["content"] as? String)
+        let editedArticleContent = try #require(try JSONSerialization.jsonObject(with: Data(editedArticleContentStr.utf8)) as? [String: Any])
+        #expect(editedArticleContent["title"] as? String == "New Title")
+        #expect(editedArticleContent["body"] as? String == "New Body")
+        #expect(editedArticleContent["cover_image"] == nil)
+
+        let collection = try v1CreateCollection(
+            author: author, name: "Saved", description: "desc",
+            items: [V1CollectionItem(uri: created.url, note: "great")],
+            coverImage: media.url, layout: "grid"
+        )
+        let editedCollection = try v1EditCollection(
+            author: author, postId: collection.id, headEditId: collection.editId,
+            existingJson: collection.json, name: "Saved 2", description: nil,
+            items: [V1CollectionItem(uri: created.url, note: "updated")],
+            coverImage: nil, layout: "list"
+        )
+        #expect(editedCollection.id == collection.id)
+        #expect(editedCollection.editId > collection.editId)
+        let editedCollectionOuter = try #require(try JSONSerialization.jsonObject(with: Data(editedCollection.json.utf8)) as? [String: Any])
+        let editedCollectionContentStr = try #require(editedCollectionOuter["content"] as? String)
+        let editedCollectionContent = try #require(try JSONSerialization.jsonObject(with: Data(editedCollectionContentStr.utf8)) as? [String: Any])
+        let editedItems = try #require(editedCollectionContent["items"] as? [[String: Any]])
+        #expect(editedItems.first?["note"] as? String == "updated")
+
+        let feed = try v1CreateFeed(
+            author: author, name: "Mining", icon: "activity",
+            config: V1FeedConfig(tags: ["bitcoin"], domainTags: nil, reach: "all", layout: "cards", sort: "recent", content: nil)
+        )
+        #expect(feed.path == "/priv/social/v1/feeds/\(feed.id).json")
+        #expect(feed.url == v1FeedUri(author: author, feedId: feed.id))
+        #expect(v1ReadsObject(url: feed.url, bytes: Data(feed.json.utf8)))
+    }
+
+    @Test func v1DeletionPlannersOrderLegacyBeforeV1AndSurfaceMediaGCCandidates() throws {
+        let followPaths = try v1DeletionPaths(kind: "follow", id: followee, listings: [])
+        #expect(followPaths == ["/pub/pubky.app/follows/\(followee)", "/pub/social/v1/follows/\(followee).json"])
+
+        let media = try v1CreateFile(author: author, data: Data([1, 2]), contentType: "image/png")
+        let post = try v1CreatePost(
+            author: author, content: "with media", kind: "image", parent: nil, embed: nil,
+            attachments: [V1Attachment(uri: media.url, alt: nil, name: nil)], lock: nil
+        )
+        let legacyPost = "/pub/pubky.app/posts/\(post.id)"
+        let plan = try v1PlanPostDelete(
+            owner: author, postId: post.id,
+            legacyPaths: [legacyPost], v1PublicPaths: [post.path], v1PrivatePaths: [],
+            versionJsons: [post.json]
+        )
+        #expect(plan.deletes == [legacyPost, post.path])
+        #expect(plan.mediaGcCandidates == [media.path])
+
+        let v0FilePath = "/pub/pubky.app/files/0035Q4D3H1SF0"
+        let v0BlobSrc = "pubky://\(author)/pub/pubky.app/blobs/\(media.id)"
+        let filePaths = try v1DeletionPaths(kind: "file", id: media.id, listings: [
+            .v0File(path: v0FilePath, src: v0BlobSrc),
+            .path(path: media.path),
+        ])
+        #expect(filePaths == [
+            v0FilePath,
+            "/pub/pubky.app/blobs/\(media.id)",
+            media.path,
+            "/priv/social/v1/files/\(media.filename)",
+        ])
+    }
+
+    @Test func v1MigrationTransformsV0ObjectsAndBlobsEndToEnd() throws {
+        #expect(v1TransformRev() == 4)
+
+        let migration = try v1CreateMigration(owner: author)
+        let bytes = Data([1, 2])
+        let hash = v1HashBytes(bytes: bytes)
+        let v0Blob = "pubky://\(author)/pub/pubky.app/blobs/\(hash)"
+        let v0FilePath = "/pub/pubky.app/files/0035Q4D3H1SF0"
+        let v0FileJSON = #"{"name":"pic.png","src":"\#(v0Blob)","content_type":"image/png","size":2,"created_at":1700000000000}"#
+
+        let fileOutcome = migration.migrateObject(v0Path: v0FilePath, bytes: Data(v0FileJSON.utf8))
+        #expect(fileOutcome == .migrated(writes: [], dropped: []))
+
+        let blobOutcome = migration.migrateBlobDestination(
+            v0Path: "/pub/pubky.app/blobs/\(hash)", size: UInt64(bytes.count), hash: hash
+        )
+        let expectedMediaPath = "/pub/social/v1/files/\(hash).png"
+        #expect(blobOutcome == .migrated(
+            writes: [V1MigrationWrite(path: expectedMediaPath, url: "pubky://\(author)\(expectedMediaPath)", bytes: Data())],
+            dropped: []
+        ))
+
+        let v0PostJSON = #"{"content":"hello","kind":"image","attachments":["pubky://\#(author)\#(v0FilePath)"]}"#
+        let postOutcome = migration.migrateObject(v0Path: "/pub/pubky.app/posts/0035Q4D3H1SF0", bytes: Data(v0PostJSON.utf8))
+        if case .migrated(let writes, let dropped) = postOutcome {
+            #expect(writes.count == 1)
+            #expect(dropped.isEmpty)
+            #expect(writes[0].path == "/pub/social/v1/posts/0035Q4D3H1SF0/0035Q4D3H1SF0.json")
+            #expect(v1ReadsObject(url: writes[0].url, bytes: writes[0].bytes))
+        } else {
+            Issue.record("Expected migrated post outcome, got \(postOutcome)")
+        }
+
+        let malformed = migration.migrateObject(v0Path: "/pub/pubky.app/follows/\(followee)", bytes: Data("{".utf8))
+        if case .skipped(let category, _) = malformed {
+            #expect(!category.isEmpty)
+        } else {
+            Issue.record("Expected skipped outcome for malformed JSON, got \(malformed)")
+        }
+
+        #expect(v1StableKey(ownerRelativePath: "/pub/pubky.app/posts/0035Q4D3H1SF0") == .key(key: "posts/0035Q4D3H1SF0"))
+        #expect(v1StableKey(ownerRelativePath: v0FilePath) == .needsDeref(tsid: "0035Q4D3H1SF0"))
+        #expect(v1LegacyMediaKey(v0FileSrc: v0Blob) == "files/\(hash)")
+    }
 }
