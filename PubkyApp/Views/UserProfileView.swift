@@ -818,10 +818,10 @@ struct TaggedTabView: View {
                                 taggers: taggers,
                                 endpoints: endpoints
                             )
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                                .listRowInsets(EdgeInsets(top: Spacing.s1, leading: Spacing.s4, bottom: Spacing.s1, trailing: Spacing.s4))
-                                .task { await tags.loadMoreIfNeeded(currentLabel: tag.label) }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: Spacing.s1, leading: Spacing.s4, bottom: Spacing.s1, trailing: Spacing.s4))
+                            .task { await tags.loadMoreIfNeeded(currentLabel: tag.label) }
                         }
                         if tags.isLoadingMore && tags.hasLoaded {
                             HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }

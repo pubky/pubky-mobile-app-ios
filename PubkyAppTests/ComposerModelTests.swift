@@ -97,6 +97,7 @@ private struct Rig {
     var uploadedFileURIs: [String] {
         transport.putCalls.compactMap(\.upload.v1Filename).map { "pubky://\(viewer)/pub/social/v1/files/\($0)" }
     }
+
     var deleteCalls: [(method: String, url: String, content: String)] { sdk.writeCalls.filter { $0.method == "DELETE" } }
 }
 

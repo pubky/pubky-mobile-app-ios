@@ -776,6 +776,7 @@ final class FakeAppSession: AuthenticatedSession {
     func list(path: String, cursor: String?, limit: UInt16?, reverse: Bool, shallow: Bool) async throws -> [String] {
         try await sdk.sessionList(prefix: fullURL(path), cursor: cursor, limit: limit, reverse: reverse, shallow: shallow)
     }
+
     func exists(path: String) async throws -> Bool { try await sdk.sessionExists(url: fullURL(path)) }
     func putFile(path: String, fileURL: URL) async throws { try await sdk.putFile(url: fullURL(path), fileURL: fileURL) }
     func delete(path: String) async throws { try await sdk.delete(url: fullURL(path)) }

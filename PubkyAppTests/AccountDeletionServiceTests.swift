@@ -81,6 +81,7 @@ private final class ScriptedListSession: AuthenticatedSession {
     func runSocialV1Migration(stopOnLegacyData: Bool, onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void) async throws -> SocialMigrationReport {
         .done()
     }
+
     func list(path: String, cursor: String?, limit: UInt16?, reverse: Bool, shallow: Bool) async throws -> [String] {
         try await handler(path, cursor, limit)
     }
