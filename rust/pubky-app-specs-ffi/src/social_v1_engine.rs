@@ -107,6 +107,8 @@ pub(crate) enum PortError {
     Unauthorized,
     RateLimited,
     Network(String),
+    /// Homeserver refused a write with a definitive client error (4xx other than 401/403/404/405/413/429).
+    Rejected(u16),
     Other(String),
 }
 
@@ -119,6 +121,7 @@ impl PortError {
             PortError::Quota => "Homeserver storage quota exceeded".into(),
             PortError::Unauthorized => "Session expired".into(),
             PortError::RateLimited => "Rate limited".into(),
+            PortError::Rejected(status) => format!("Homeserver rejected request (status {status})"),
             PortError::Network(m) | PortError::Other(m) => m.clone(),
         }
     }
@@ -157,6 +160,7 @@ fn app_error_to_port(err: AppError) -> PortError {
         AppError::Forbidden => PortError::Unsupported,
         AppError::Server { status: 405 | 501 } => PortError::Unsupported,
         AppError::Server { status: 413 | 507 } => PortError::Quota,
+        AppError::Server { status } if (400..500).contains(&status) => PortError::Rejected(status),
         AppError::Server { status } => PortError::Other(format!("Server status {status}")),
         AppError::Network => PortError::Network("Network failure".into()),
         AppError::Cancelled => PortError::Other("Cancelled".into()),
@@ -335,6 +339,7 @@ pub(crate) async fn read_flag_with_timeout(session: &AppSession) -> Result<Optio
             Err(PortError::RateLimited) => Err(AppError::RateLimited),
             Err(PortError::Network(_)) => Err(AppError::Network),
             Err(PortError::Quota) => Err(AppError::Server { status: 507 }),
+            Err(PortError::Rejected(status)) => Err(AppError::Server { status }),
             Err(PortError::Other(_)) => Err(AppError::Network),
         }
     };
@@ -354,6 +359,7 @@ pub(crate) async fn has_legacy_data_with_timeout(session: &AppSession) -> Result
             Err(PortError::Unauthorized) => Err(AppError::AuthRejected),
             Err(PortError::Unsupported) => Err(AppError::Forbidden),
             Err(PortError::RateLimited) => Err(AppError::RateLimited),
+            Err(PortError::Rejected(status)) => Err(AppError::Server { status }),
             Err(PortError::Network(_)) | Err(PortError::Other(_)) | Err(PortError::TooLarge) => {
                 Err(AppError::Network)
             }
@@ -1047,13 +1053,17 @@ async fn migrate_one<P: MigrationPort>(
                     state.pending_blobs.remove(&dedup_key(rel_path));
                     return Ok(());
                 }
-                match attempt(state, cancel, || port.put(&dest_path, bytes.clone())).await? {
-                    Ok(()) => {
+                match put_or_verify(port, state, &dest_path, bytes, cancel).await? {
+                    PutOutcome::Wrote => {
                         state.claims.insert(dest_path);
                         state.migrated.push(rel_path.to_string());
                         state.pending_blobs.remove(&dedup_key(rel_path));
                     }
-                    Err(_) => {
+                    PutOutcome::Rejected => {
+                        state.record_skip("put_rejected", rel_path);
+                        state.pending_blobs.remove(&dedup_key(rel_path));
+                    }
+                    PutOutcome::IoError => {
                         state.record_skip("io_error", rel_path);
                     }
                 }
@@ -1083,20 +1093,16 @@ async fn migrate_one<P: MigrationPort>(
                     continue;
                 }
                 had_pending = true;
-                match attempt(state, cancel, || port.put(&dest_path, dest_bytes.clone())).await? {
-                    Ok(()) => {
+                match put_or_verify(port, state, &dest_path, dest_bytes, cancel).await? {
+                    PutOutcome::Wrote => {
                         state.claims.insert(key);
                         wrote_any = true;
                     }
-                    Err(PortError::Unsupported) if dest_path.starts_with(PRIVATE_V1_PREFIX) => {
-                        return Err(Stop {
-                            code: "PRIV_UNSUPPORTED",
-                            message: "This homeserver does not support private storage yet.".into(),
-                            need_bytes: None,
-                        }
-                        .into());
+                    PutOutcome::Rejected => {
+                        state.record_skip("put_rejected", rel_path);
+                        return Ok(());
                     }
-                    Err(_) => {
+                    PutOutcome::IoError => {
                         state.record_skip("io_error", rel_path);
                         return Ok(());
                     }
@@ -1114,6 +1120,50 @@ async fn migrate_one<P: MigrationPort>(
         }
     }
     Ok(())
+}
+
+enum PutOutcome {
+    Wrote,
+    Rejected,
+    IoError,
+}
+
+fn is_definitive_put_refusal(err: &PortError, dest_path: &str) -> bool {
+    match err {
+        PortError::Rejected(_) => true,
+        // On `/pub/social/v1/`, 403/405 (e.g. homeserver `allowed_write_paths` rejection) is a
+        // definitive refusal for that object rather than missing private-storage support.
+        PortError::Unsupported => !dest_path.starts_with(PRIVATE_V1_PREFIX),
+        _ => false,
+    }
+}
+
+async fn put_or_verify<P: MigrationPort>(
+    port: &P,
+    state: &EngineState,
+    dest_path: &str,
+    bytes: Vec<u8>,
+    cancel: &CancelToken,
+) -> std::result::Result<PutOutcome, EngineExit> {
+    match attempt(state, cancel, || port.put(dest_path, bytes.clone())).await? {
+        Ok(()) => Ok(PutOutcome::Wrote),
+        Err(PortError::Unsupported) if dest_path.starts_with(PRIVATE_V1_PREFIX) => Err(Stop {
+            code: "PRIV_UNSUPPORTED",
+            message: "This homeserver does not support private storage yet.".into(),
+            need_bytes: None,
+        }
+        .into()),
+        Err(err) if is_definitive_put_refusal(&err, dest_path) => {
+            // Mirror `pubky-social-migrator` `#copy`: check whether the write actually landed before
+            // skipping as `put_rejected` so a definitively refused PUT never blocks the account forever.
+            match attempt(state, cancel, || port.exists(dest_path)).await? {
+                Ok(true) => Ok(PutOutcome::Wrote),
+                Ok(false) | Err(PortError::NotFound) => Ok(PutOutcome::Rejected),
+                Err(_) => Ok(PutOutcome::IoError),
+            }
+        }
+        Err(_) => Ok(PutOutcome::IoError),
+    }
 }
 
 /// Write fence: only `/pub/social/v1/` and `/priv/social/v1/` may ever be written by the migration engine.
@@ -1422,5 +1472,53 @@ mod tests {
         let r = run_migration(&incomplete, false, CancelToken::new(), 0, |_| {}).await;
         assert_eq!(r.status, "incomplete");
         assert!(incomplete.get_stored(MIGRATION_FLAG_PATH).is_none());
+    }
+
+    #[tokio::test]
+    async fn put_refusal_records_put_rejected_or_recovers_if_landed() {
+        // Definitive 403/400 refusal on a /pub/social/v1/ object skips as `put_rejected` and still finishes.
+        let mut refused = MemoryPort::new();
+        refused.seed(
+            &format!("/pub/pubky.app/follows/{OTHER}"),
+            br#"{"created_at":1700000000000}"#.to_vec(),
+        );
+        refused.seed("/pub/pubky.app/profile.json", br#"{"name":"Alice"}"#.to_vec());
+        refused.fail_put_path = Some((
+            format!("/pub/social/v1/follows/{OTHER}.json"),
+            PortError::Unsupported,
+        ));
+        let r = run_migration(&refused, false, CancelToken::new(), 0, |_| {}).await;
+        assert_eq!(r.status, "done");
+        assert_eq!(r.skipped_count, 1);
+        let flag = refused
+            .get_stored(MIGRATION_FLAG_PATH)
+            .expect("flag written despite put_rejected");
+        let parsed = parse_flag_full(&flag);
+        assert_eq!(
+            parsed.skipped.get("put_rejected").map(Vec::as_slice),
+            Some([format!("pub/pubky.app/follows/{OTHER}")].as_slice())
+        );
+
+        // Definitive 400 refusal on a blob skips as `put_rejected` too, not `incomplete`.
+        let mut refused_blob = MemoryPort::new();
+        let blob_bytes = vec![7u8, 8, 9];
+        let hash = PubkySocialFile(blob_bytes.clone()).create_id();
+        let v0_blob = format!("pubky://{OWNER}/pub/pubky.app/blobs/{hash}");
+        refused_blob.seed(
+            "/pub/pubky.app/files/0035Q4D3H1SF0",
+            format!(
+                r#"{{"name":"pic.png","src":"{v0_blob}","content_type":"image/png","size":3,"created_at":1700000000000}}"#
+            )
+            .into_bytes(),
+        );
+        refused_blob.seed(&format!("/pub/pubky.app/blobs/{hash}"), blob_bytes);
+        refused_blob.fail_put_path = Some((
+            format!("/pub/social/v1/files/{hash}.png"),
+            PortError::Rejected(400),
+        ));
+        let r = run_migration(&refused_blob, false, CancelToken::new(), 0, |_| {}).await;
+        assert_eq!(r.status, "done");
+        assert_eq!(r.skipped_count, 1);
+        assert!(refused_blob.get_stored(MIGRATION_FLAG_PATH).is_some());
     }
 }
