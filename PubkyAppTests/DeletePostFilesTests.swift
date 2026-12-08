@@ -387,6 +387,19 @@ struct FileDeletionServiceTests {
         #expect(rig.deletes == [blobURI(blobA), a.uri])
     }
 
+    @Test func v1ContentAddressedMediaIsKeptOnPostDelete() async {
+        let rig = Rig()
+        let v1URI = v1FileUri(author: viewer, filename: "AKSZ57W2RFKHV1EHK007FQQ8TW.png")
+        let v1Details = NexusFileDetails.v1Media(uri: v1URI)!
+        await rig.cache.recordFiles([v1Details], blobsOf: viewer)
+
+        await rig.deleteFiles([v1URI], known: [v1Details])
+        #expect(rig.deletes.isEmpty, "v1 media is content-addressed and shared across posts, covers, and avatars")
+        #expect(rig.sdk.publicReadCalls.isEmpty)
+        let stillRecorded = await rig.cache.fileSource(v1URI)
+        #expect(stillRecorded == v1URI)
+    }
+
     @Test func specsNamesFileAndBlobURIs() throws {
         let parsedFile = try parseUri(uri: fileUri(author: viewer, fileId: fileA))
         #expect(parsedFile.userId == viewer && parsedFile.resource == "files" && parsedFile.resourceId == fileA)

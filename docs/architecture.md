@@ -704,7 +704,10 @@ environment) is the optimistic layer over that, in the shape of `FollowModel` an
   emptied at sign-out and on an account switch, which also stops a cleanup under way before its next file (the cleanup
   reads the table's generation before the post DELETE, so a sign-out while that is in flight starts none), and kept on a
   memory warning: a forgotten record could let a blob another post still shows be deleted.
-- **Left alone.** Tags on the post, and a deleted collection's cover file (the web deletes it).
+- **Left alone.** Tags on the post, a deleted collection's cover file (the web deletes it), and social v1
+  content-addressed media files (`/pub/social/v1/files/{hash}.{ext}`), which are shared across posts, covers and avatars
+  with identical bytes and are skipped on post delete until the web's fresh `profile.json` + posts-LIST reference check
+  is ported (account deletion still deletes all v1 files).
 
 Differences from the web that stay: the file table is in memory (the web's is IndexedDB until sign-out), so a record
 seen only in an earlier launch does not protect its blob (cache hits narrow that); the detail pops as soon as the delete

@@ -41,17 +41,9 @@ struct FileDeletionService: Sendable {
         for uri in fileURIs.uniqued(by: \.self) {
             guard !Task.isCancelled else { return }
             if Self.isOwnV1File(uri, of: owner) {
-                guard let shared = await files.isBlob(uri, usedOutside: batch, since: generation) else {
-                    Self.logger.notice("Stopped deleting files: the account's data was cleared")
-                    return
-                }
-                if !shared {
-                    guard await MediaWriteService.deleteIdempotent(uri, writes: writes, sleep: sleep) else { continue }
-                    if let hash = Self.v1FileHash(uri) {
-                        _ = await MediaWriteService.deleteIdempotent(blobUri(author: owner, blobId: hash), writes: writes, sleep: sleep)
-                    }
-                    await files.forgetFile(uri)
-                }
+                // Social v1 media is content-addressed (`/pub/social/v1/files/{hash}.{ext}`), so one URI is shared across
+                // every post, article cover, collection cover, and avatar with identical bytes. Never delete it on a post
+                // delete until the web's fresh `profile.json` + posts-LIST reference check is ported.
                 continue
             }
             guard Self.isOwn(uri, .file, of: owner) else {
@@ -95,14 +87,8 @@ struct FileDeletionService: Sendable {
         return v1FileUri(author: owner, filename: filename) == uri
     }
 
-    private static func v1FileHash(_ uri: String) -> String? {
-        guard let filename = v1MediaFilename(uri: uri) else { return nil }
-        return filename.split(separator: ".", maxSplits: 1).first.map(String.init)
-    }
-
-    /// Whether `uri` is `owner`'s v1 file or legacy `files/<id>` / `blobs/<id>` URI.
+    /// Whether `uri` is `owner`'s legacy 0.x `files/<id>` or `blobs/<id>` URI.
     static func isOwn(_ uri: String, _ kind: Kind, of owner: String) -> Bool {
-        if kind == .file, isOwnV1File(uri, of: owner) { return true }
         guard let parsed = try? parseUri(uri: uri), parsed.userId == owner, let id = parsed.resourceId, !id.isEmpty else { return false }
         switch kind {
         case .file: return parsed.resource == "files" && fileUri(author: owner, fileId: id) == uri
