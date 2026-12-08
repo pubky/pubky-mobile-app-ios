@@ -38,6 +38,32 @@ struct ArticleContentTests {
         #expect(ArticleContent(title: "t", body: body).excerpt == "First paragraph spans lines.")
         #expect(ArticleContent(title: "t", body: "").excerpt == "")
     }
+
+    @Test func v1CoverImageResolvesAndTakesPrecedenceOverSlotZero() throws {
+        let endpoints = NexusEndpoints(configuration: .production)
+        let owner = NexusFixtures.author
+        let hash = "AKSZ57W2RFKHV1EHK007FQQ8TW"
+        let coverURI = "pubky://\(owner)/pub/social/v1/files/\(hash).png"
+        let raw = #"{"title":"High Time Preference","body":"![inline](attachment:0)\n\nParagraph.","cover_image":"\#(coverURI)"}"#
+        let article = try #require(ArticleContent.parse(raw))
+        #expect(article.coverImage == coverURI)
+
+        let feed = ArticleCardView.coverURL(attachments: [], article: article, path: { $0.feedOrMain }, endpoints: endpoints, localFile: { _ in nil })
+        let main = ArticleCardView.coverURL(attachments: [], article: article, path: { $0.main }, endpoints: endpoints, localFile: { _ in nil })
+        #expect(feed?.absoluteString == "https://nexus.pubky.app/v1/static/files/\(owner)/\(hash).png/feed")
+        #expect(main?.absoluteString == "https://nexus.pubky.app/v1/static/files/\(owner)/\(hash).png/main")
+
+        let local = URL(fileURLWithPath: "/tmp/cover.png")
+        let fromLocal = ArticleCardView.coverURL(attachments: [], article: article, path: { $0.main }, endpoints: endpoints, localFile: { $0 == coverURI ? local : nil })
+        #expect(fromLocal == local)
+
+        // A non-image or private cover_image renders no cover and does not fall back to attachments[0].
+        let slotZero = try JSONDecoder().decode(NexusFileDetails.self, from: NexusFixtures.data(NexusFixtures.fileJSON()))
+        for invalid in ["pubky://\(owner)/priv/social/v1/files/\(hash).png", "pubky://\(owner)/pub/social/v1/files/\(hash).pdf", "not-a-uri"] {
+            let bad = ArticleContent(title: "t", body: "body", coverImage: invalid)
+            #expect(ArticleCardView.coverURL(attachments: [slotZero], article: bad, path: { $0.feedOrMain }, endpoints: endpoints, localFile: { _ in nil }) == nil)
+        }
+    }
 }
 
 struct MarkdownBlockParserTests {

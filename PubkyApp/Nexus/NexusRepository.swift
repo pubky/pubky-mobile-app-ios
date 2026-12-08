@@ -252,9 +252,7 @@ struct NexusRepository: Sendable {
         await remember(bootstrap.users.uniqued(by: \.details.id))
         let postsByID = Dictionary(bootstrap.posts.map { ($0.details.compositeID, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = bootstrap.ids.stream.uniqued(by: \.self).compactMap { postsByID[$0] }
-        let posts = ordered.map { post in
-            TimelinePost(post: post, author: usersByID[post.details.author], attachments: Self.attachments(of: post, in: filesByURI))
-        }
+        let posts = try await hydrate(ordered, viewer: viewer, knownUsers: usersByID, knownFiles: filesByURI, knownPosts: postsByID)
         return TimelinePage(posts: posts)
     }
 
@@ -411,20 +409,38 @@ struct NexusRepository: Sendable {
 
     // MARK: Hydration
 
-    /// Attaches author details and attachment metadata. Users come from the cache when fresh,
-    /// otherwise from one `users/by_ids` call; files from one `files/by_ids` call.
-    func hydrate(_ posts: [NexusPost], viewer: String?) async throws(NexusError) -> [TimelinePost] {
+    /// Attaches author details, attachment metadata and repost originals. Entries already in `knownUsers`, `knownFiles`
+    /// or `knownPosts` (e.g. from `v0/bootstrap`) are reused without extra requests; missing users come from the cache
+    /// when fresh or one `users/by_ids` call, missing 0.x files from `files/by_ids`, and missing repost originals from
+    /// `posts/by_ids`.
+    func hydrate(
+        _ posts: [NexusPost],
+        viewer: String?,
+        knownUsers: [String: NexusUserDetails] = [:],
+        knownFiles: [String: NexusFileDetails] = [:],
+        knownPosts: [String: NexusPost] = [:]
+    ) async throws(NexusError) -> [TimelinePost] {
         let posts = posts.uniqued(by: \.details.compositeID)
-        var hydrated = try await hydrateShallow(posts, viewer: viewer)
+        var hydrated = try await hydrateShallow(posts, viewer: viewer, knownUsers: knownUsers, knownFiles: knownFiles)
         let originalIDs = Self.compositeIDs(fromPostURIs: posts.compactMap(\.relationships.reposted))
         guard !originalIDs.isEmpty else { return hydrated }
 
-        var originals: [String: EmbeddedPost] = [:]
-        for chunk in stride(from: 0, to: originalIDs.count, by: NexusPolicy.byIDsChunk).map({ Array(originalIDs[$0..<min($0 + NexusPolicy.byIDsChunk, originalIDs.count)]) }) {
-            let fetched = try await client.postLossy(NexusPost.self, to: endpoints.postsByIDs, body: NexusPostsByIDsBody(postIDs: chunk, viewerID: viewer, includeAttachmentMetadata: false))
-            for item in try await hydrateShallow(fetched.uniqued(by: \.details.compositeID), viewer: viewer) {
-                originals[item.id] = EmbeddedPost(post: item.post, author: item.author, attachments: item.attachments)
+        var originalPosts: [NexusPost] = []
+        var missingOriginalIDs: [String] = []
+        for id in originalIDs {
+            if let known = knownPosts[id] {
+                originalPosts.append(known)
+            } else {
+                missingOriginalIDs.append(id)
             }
+        }
+        for chunk in stride(from: 0, to: missingOriginalIDs.count, by: NexusPolicy.byIDsChunk).map({ Array(missingOriginalIDs[$0..<min($0 + NexusPolicy.byIDsChunk, missingOriginalIDs.count)]) }) {
+            let fetched = try await client.postLossy(NexusPost.self, to: endpoints.postsByIDs, body: NexusPostsByIDsBody(postIDs: chunk, viewerID: viewer, includeAttachmentMetadata: false))
+            originalPosts.append(contentsOf: fetched)
+        }
+        var originals: [String: EmbeddedPost] = [:]
+        for item in try await hydrateShallow(originalPosts.uniqued(by: \.details.compositeID), viewer: viewer, knownUsers: knownUsers, knownFiles: knownFiles) {
+            originals[item.id] = EmbeddedPost(post: item.post, author: item.author, attachments: item.attachments)
         }
         for index in hydrated.indices {
             guard let uri = hydrated[index].post.relationships.reposted, let id = Self.compositeIDs(fromPostURIs: [uri]).first else { continue }
@@ -434,13 +450,20 @@ struct NexusRepository: Sendable {
     }
 
     /// Authors and attachments only; no nested originals.
-    private func hydrateShallow(_ posts: [NexusPost], viewer: String?) async throws(NexusError) -> [TimelinePost] {
+    private func hydrateShallow(
+        _ posts: [NexusPost],
+        viewer: String?,
+        knownUsers: [String: NexusUserDetails] = [:],
+        knownFiles: [String: NexusFileDetails] = [:]
+    ) async throws(NexusError) -> [TimelinePost] {
         guard !posts.isEmpty else { return [] }
 
         var authors: [String: NexusUserDetails] = [:]
         var missingAuthors: [String] = []
         for pubky in Set(posts.map(\.details.author)) {
-            if case .fresh(let details) = await cache.localFirst(NexusUserDetails.self, key: Key.user(pubky), ttl: NexusPolicy.userTTL) {
+            if let known = knownUsers[pubky] {
+                authors[pubky] = known
+            } else if case .fresh(let details) = await cache.localFirst(NexusUserDetails.self, key: Key.user(pubky), ttl: NexusPolicy.userTTL) {
                 authors[pubky] = details
             } else {
                 missingAuthors.append(pubky)
@@ -457,13 +480,15 @@ struct NexusRepository: Sendable {
         }
 
         // v1 media has no metadata node in Nexus (`files/by_ids` answers nothing for it): `attachments(of:in:)` builds
-        // its row from the URI, so only the 0.x URIs are asked for.
-        let uris = Array(Set(posts.flatMap { $0.details.attachments ?? [] })).filter { !SocialURI.isV1Address($0) }.sorted()
-        var files: [String: NexusFileDetails] = [:]
+        // its row from the URI, so only the 0.x URIs not already provided (e.g. by bootstrap) are asked for.
+        let uris = Array(Set(posts.flatMap { $0.details.attachments ?? [] }))
+            .filter { !SocialURI.isV1Address($0) && knownFiles[$0] == nil }
+            .sorted()
+        var files = knownFiles
         if !uris.isEmpty {
-            let fetched = try await client.postLossy(NexusFileDetails.self, to: endpoints.filesByIDs, body: NexusFilesByIDsBody(uris: uris))
-            for file in fetched.uniqued(by: \.uri) { files[file.uri] = file }
-            await cache.recordFiles(Array(files.values), blobsOf: viewer)
+            let fetched = try await client.postLossy(NexusFileDetails.self, to: endpoints.filesByIDs, body: NexusFilesByIDsBody(uris: uris)).uniqued(by: \.uri)
+            for file in fetched { files[file.uri] = file }
+            await cache.recordFiles(fetched, blobsOf: viewer)
         }
 
         return posts.map { post in

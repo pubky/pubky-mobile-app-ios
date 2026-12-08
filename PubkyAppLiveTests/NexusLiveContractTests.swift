@@ -63,6 +63,18 @@ struct NexusLiveContractTests {
         }
     }
 
+    @Test func bootstrapHydratesRepostsAndAttachments() async throws {
+        let page = try await repository.fetchTimeline(FeedFilter(reach: .following), viewer: Self.account, useBootstrap: true)
+        #expect(!page.posts.isEmpty, "the account's following bootstrap stream is empty")
+        #expect(page.posts.allSatisfy { $0.author != nil }, "every bootstrap author should be indexed")
+        for post in page.posts where !(post.details.attachments ?? []).isEmpty {
+            #expect(!post.attachments.isEmpty, "attachments listed on \(post.id) but bootstrap left them empty")
+        }
+        for post in page.posts where post.post.relationships.reposted != nil {
+            #expect(post.original != nil, "bootstrap repost \(post.id) has no hydrated original")
+        }
+    }
+
     /// Migrated users' media (`/pub/social/v1/files/{hash}.{ext}`), which Nexus keeps no metadata for: the rows are
     /// synthesised from the URI and every variant they name answers 200 on the v1 static route. The author of such a post
     /// is migrated, and `PUBKY_LIVE_ACCOUNT` is not (it must stay off pubky.app until the app writes v1: a web sign-in

@@ -271,6 +271,88 @@ struct NexusRepositoryTests {
         let page = try await repo.fetchTimeline(FeedFilter(reach: .following), viewer: SDKFixtures.pubky, useBootstrap: true)
         #expect(page.posts.first?.author?.id == NexusStubUser.id)
     }
+
+    @Test func bootstrapHydratesRepostOriginalsAndMissingZeroXFiles() async throws {
+        let hash = "AKSZ57W2RFKHV1EHK007FQQ8TW"
+        let v1Image = "pubky://\(NexusFixtures.author)/pub/social/v1/files/\(hash).png"
+        let inBootstrapOriginal = NexusFixtures.postJSON(id: "0035Q0INB00T0", content: "In bootstrap", indexedAt: 10)
+        let missingOriginal = NexusFixtures.postJSON(id: "0035Q0M1SS1NG", content: "Fetched original", indexedAt: 20, kind: "image", attachments: [v1Image])
+        let repostOfInBootstrap = NexusFixtures.postJSON(id: "0035Q0REP0ST1", author: SDKFixtures.pubky, content: "", indexedAt: 30, reposted: "pubky://\(NexusFixtures.author)/pub/pubky.app/posts/0035Q0INB00T0")
+        let repostOfMissing = NexusFixtures.postJSON(id: "0035Q0REP0ST2", author: SDKFixtures.pubky, content: "", indexedAt: 40, reposted: "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q0M1SS1NG")
+        let zeroXImagePost = NexusFixtures.postJSON(id: "0035Q0Z3R0X00", content: "0.x photo", indexedAt: 50, kind: "image", attachments: [NexusFixtures.fileURI])
+
+        let bootstrapBody = NexusFixtures.data([
+            "users": [
+                NexusFixtures.userJSON(id: NexusFixtures.author, name: "Fixture Author"),
+                NexusFixtures.userJSON(id: SDKFixtures.pubky, name: "Satoshi"),
+            ],
+            "posts": [zeroXImagePost, repostOfMissing, repostOfInBootstrap, inBootstrapOriginal],
+            "files": [],
+            "ids": [
+                "stream": [
+                    "\(NexusFixtures.author):0035Q0Z3R0X00",
+                    "\(SDKFixtures.pubky):0035Q0REP0ST2",
+                    "\(SDKFixtures.pubky):0035Q0REP0ST1",
+                ],
+                "influencers": [],
+                "recommended": [],
+                "hot_tags": [],
+            ],
+            "indexed": true,
+        ])
+
+        let missingOriginalBody = NexusFixtures.data([missingOriginal])
+        let fileBody = NexusFixtures.data([NexusFixtures.fileJSON()])
+        let http = FakeHTTPClient { request in
+            let path = request.url?.path ?? ""
+            if path.hasSuffix("/v0/bootstrap/\(SDKFixtures.pubky)") { return .http(status: 200, body: bootstrapBody) }
+            if path.hasSuffix("/v0/stream/posts/by_ids") { return .http(status: 200, body: missingOriginalBody) }
+            if path.hasSuffix("/v0/files/by_ids") { return .http(status: 200, body: fileBody) }
+            return .http(status: 404, body: Data())
+        }
+        let repo = makeRepository(http: http)
+
+        let page = try await repo.fetchTimeline(FeedFilter(reach: .following), viewer: SDKFixtures.pubky, useBootstrap: true)
+        #expect(page.posts.count == 3)
+        #expect(page.posts[0].attachments.map(\.uri) == [NexusFixtures.fileURI], "missing 0.x file is fetched via files/by_ids")
+        #expect(page.posts[1].original?.post.details.id == "0035Q0M1SS1NG", "v1 repost original missing from bootstrap is fetched")
+        #expect(page.posts[1].original?.author?.name == "Fixture Author")
+        #expect(page.posts[1].original?.attachments.map(\.uri) == [v1Image])
+        #expect(page.posts[2].original?.post.details.id == "0035Q0INB00T0", "repost original present in bootstrap is reused")
+
+        let postRequests = http.requests.filter { $0.url?.path.hasSuffix("/v0/stream/posts/by_ids") == true }
+        #expect(postRequests.count == 1)
+        let sentPostIDs = try JSONSerialization.jsonObject(with: try #require(postRequests.first?.httpBody)) as? [String: Any]
+        #expect(sentPostIDs?["post_ids"] as? [String] == ["\(NexusFixtures.author):0035Q0M1SS1NG"], "only the missing original is requested")
+        #expect(!requestPaths(http).contains { $0.hasSuffix("/v0/stream/users/by_ids") }, "bootstrap authors are reused without a user request")
+    }
+
+    @Test func bootstrapMakesNoExtraRequestsWhenAllDataIsPresent() async throws {
+        let hash = "AKSZ57W2RFKHV1EHK007FQQ8TW"
+        let v1Image = "pubky://\(NexusFixtures.author)/pub/social/v1/files/\(hash).jpg"
+        let zeroXPost = NexusFixtures.postJSON(id: "0035Q0Z3R0X00", content: "0.x", indexedAt: 2, kind: "image", attachments: [NexusFixtures.fileURI])
+        let v1Post = NexusFixtures.postJSON(id: "0035Q0V1P0ST0", content: "v1", indexedAt: 1, kind: "image", attachments: [v1Image])
+        let bootstrapBody = NexusFixtures.data([
+            "users": [NexusFixtures.userJSON(id: NexusFixtures.author, name: "Fixture Author")],
+            "posts": [zeroXPost, v1Post],
+            "files": [NexusFixtures.fileJSON()],
+            "ids": [
+                "stream": ["\(NexusFixtures.author):0035Q0Z3R0X00", "\(NexusFixtures.author):0035Q0V1P0ST0"],
+                "influencers": [],
+                "recommended": [],
+                "hot_tags": [],
+            ],
+            "indexed": true,
+        ])
+        let http = FakeHTTPClient(status: 200, body: bootstrapBody)
+        let repo = makeRepository(http: http)
+
+        let page = try await repo.fetchTimeline(FeedFilter(reach: .following), viewer: SDKFixtures.pubky, useBootstrap: true)
+        #expect(page.posts.count == 2)
+        #expect(page.posts[0].attachments.map(\.uri) == [NexusFixtures.fileURI])
+        #expect(page.posts[1].attachments.map(\.uri) == [v1Image])
+        #expect(http.requests.count == 1, "one bootstrap request and no extra hydration round trips")
+    }
 }
 
 @MainActor

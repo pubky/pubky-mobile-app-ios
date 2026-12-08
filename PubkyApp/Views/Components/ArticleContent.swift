@@ -5,6 +5,8 @@ import Foundation
 struct ArticleContent: Equatable, Sendable {
     let title: String
     let body: String
+    /// Cover image URI from the v1 article envelope (`cover_image`), or nil for 0.x articles / articles with none.
+    let coverImage: String?
     /// Slot-0 cover rule (web `articleHasInlineSlotZero`): `attachments[0]` is the cover unless the
     /// body uses it as an inline image, in which case the article has no cover.
     let referencesSlotZero: Bool
@@ -12,9 +14,10 @@ struct ArticleContent: Equatable, Sendable {
     let excerpt: String
 
     /// What the card reads is worked out here, once per parse, not by the view on every pass.
-    init(title: String, body: String) {
+    init(title: String, body: String, coverImage: String? = nil) {
         self.title = title
         self.body = body
+        self.coverImage = coverImage
         referencesSlotZero = Self.attachmentReferences(in: body).contains(0)
         excerpt = Self.firstParagraph(of: body)
     }
@@ -25,7 +28,8 @@ struct ArticleContent: Equatable, Sendable {
               let title = object["title"] as? String,
               let body = object["body"] as? String
         else { return nil }
-        return ArticleContent(title: title, body: body)
+        let cover = (object["cover_image"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ArticleContent(title: title, body: body, coverImage: cover?.isEmpty == false ? cover : nil)
     }
 
     /// The destination of every image in `body`, in order, as the markdown parser the reader renders with sees them:
