@@ -44,7 +44,7 @@ final class DynamicTypeUITests: XCTestCase {
         // Home: the feed tabs and the first card.
         let drawerTab = app.buttons["home.feed.default"]
         XCTAssertTrue(drawerTab.waitForExistence(timeout: 15), "the feed tabs")
-        XCTAssertTrue(app.buttons["home.feed.FEED0000000001"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.buttons["home.feed.FEED0000000000000000000004"].waitForExistence(timeout: 15))
         assertHeight(drawerTab, "the drawer tab", design: 48, largest: largest)
         let card = app.descendants(matching: .any).matching(identifier: "post.card").firstMatch
         XCTAssertTrue(card.waitForExistence(timeout: 15))

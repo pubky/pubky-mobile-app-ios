@@ -247,7 +247,7 @@ final class SearchModel {
         // A search that was replaced must not clear the flag of the one that replaced it.
         defer { if generation == searchGeneration { isSearching = false } }
         let prefix = text.hasPrefix("#") ? String(text.dropFirst()) : text
-        async let tags = repository.searchTags(prefix: prefix.lowercased())
+        async let tags = repository.searchTags(prefix: ComposeRules.canonicalLabel(prefix))
         async let people = repository.searchUsers(prefix: prefix, viewer: viewer)
         async let posts = repository.searchPosts(query: text, viewer: viewer)
         var next = Results(query: text)
@@ -268,15 +268,15 @@ final class SearchModel {
     // MARK: Tag mode
 
     private func suggestTags(_ text: String) async {
-        let prefix = (text.hasPrefix("#") ? String(text.dropFirst()) : text).lowercased()
+        let prefix = ComposeRules.canonicalLabel(text.hasPrefix("#") ? String(text.dropFirst()) : text)
         let found = (try? await repository.searchTags(prefix: prefix)) ?? []
         guard !Task.isCancelled, query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
         tagSuggestions = found.filter { !selectedTags.contains($0) }
     }
 
-    /// Adds a chip (normalised like the web: lower-case, no `#`), clears the field and reloads.
+    /// Adds a chip (normalised with v1 label fold, no `#`), clears the field and reloads.
     func addTag(_ raw: String) async {
-        let label = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().replacingOccurrences(of: "#", with: "")
+        let label = ComposeRules.canonicalLabel(raw.replacingOccurrences(of: "#", with: ""))
         guard !label.isEmpty else { return }
         query = ""
         results = nil

@@ -12,7 +12,7 @@ struct ProfileServiceTests {
 
     @Test func buildsNexusAndAvatarURLs() {
         let s = service(FakeHTTPClient(status: 200, body: Data()))
-        #expect(s.detailsURL(pubky: pubky).absoluteString == "https://nexus.pubky.app/v0/user/\(pubky)/details")
+        #expect(s.detailsURL(pubky: pubky).absoluteString == "https://nexus.pubky.app/v1/user/\(pubky)/details")
         #expect(s.avatarURL(pubky: pubky, indexedAt: 1_757_000_000_000).absoluteString == "https://nexus.pubky.app/static/avatar/\(pubky)?v=1757000000000")
     }
 
@@ -24,7 +24,7 @@ struct ProfileServiceTests {
             name: "Satoshi",
             avatarURL: URL(string: "https://nexus.pubky.app/static/avatar/\(pubky)?v=42")
         )))
-        #expect(http.requests.first?.url?.absoluteString == "https://nexus.pubky.app/v0/user/\(pubky)/details")
+        #expect(http.requests.first?.url?.absoluteString == "https://nexus.pubky.app/v1/user/\(pubky)/details")
     }
 
     @Test func noImageMeansNoAvatarURL() async {

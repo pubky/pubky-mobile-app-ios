@@ -57,7 +57,8 @@ struct TagsEditor: View {
     @ViewBuilder
     private var chipItems: some View {
         ForEach(visible, id: \.label) { tag in
-            TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship) {
+            let tagged = isTaggedByViewer(tag)
+            TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tagged) {
                 if let tags {
                     Task { await tags.toggle(uri: uri, label: tag.label, nexusRelationship: nexusRelationship(tag.label)) }
                 } else {
@@ -66,7 +67,7 @@ struct TagsEditor: View {
             }
             .opacity(tags?.isPending(uri: uri, label: tag.label) == true ? 0.5 : 1)
             .accessibilityIdentifier(AccessibilityID.tagChip(tag.label))
-            .accessibilityHint(tags == nil ? "Opens the tag feed" : (tag.relationship ? "Double tap to remove your tag" : "Double tap to add your tag"))
+            .accessibilityHint(tags == nil ? "Opens the tag feed" : (tagged ? "Double tap to remove your tag" : "Double tap to add your tag"))
         }
         if let limit, merged.count > limit {
             Text("+\(merged.count - limit)")
@@ -112,7 +113,7 @@ struct TagsEditor: View {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: Spacing.s2) {
                             ForEach(shown, id: \.label) { tag in
-                                TaggedTagRow(tag: tag, toggle: { Task { await tags?.toggle(uri: uri, label: tag.label, nexusRelationship: nexus.first { $0.label == tag.label }?.relationship ?? false) } }, taggers: panel.taggers, endpoints: panel.endpoints)
+                                TaggedTagRow(tag: tag, toggle: { Task { await tags?.toggle(uri: uri, label: tag.label, nexusRelationship: nexus.first { $0.label == tag.label }.map(isTaggedByViewer) ?? false) } }, taggers: panel.taggers, endpoints: panel.endpoints)
                                     .task { await panel.tags.loadMoreIfNeeded(currentLabel: tag.label) }
                             }
                             if panel.tags.isLoadingMore && panel.tags.hasLoaded {
@@ -140,8 +141,13 @@ struct TagsEditor: View {
         return Array(merged.prefix(limit))
     }
 
+    private func isTaggedByViewer(_ tag: NexusTag) -> Bool {
+        if let viewer = tags?.pubky { return tag.isTagged(by: viewer) }
+        return tag.relationship
+    }
+
     private func nexusRelationship(_ label: String) -> Bool {
-        nexusTags.first { $0.label == label }?.relationship ?? false
+        nexusTags.first { $0.label == label }.map(isTaggedByViewer) ?? false
     }
 
     /// Figma "Pubky / Post / Tags / New Tag": 32pt bordered field, Return commits, up to 20 chars.

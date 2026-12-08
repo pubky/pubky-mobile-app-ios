@@ -254,11 +254,17 @@ final class PubkyAuthService {
         liveFlow = nil
     }
 
-    /// Persist-before-publish. On failure the fresh grant is revoked best-effort and the error is rethrown so the caller
-    /// never shows authenticated content without a stored record. Then the session becomes the signed-in user's, and the
-    /// login it became is returned. `isCurrent` says whether its attempt is still the one being signed in: once that has
-    /// ended a newer login may be in place, so nothing is written or installed, the session is revoked and the result is nil.
-    func persist(_ session: any AuthenticatedSession, isCurrent: () -> Bool) async throws(SessionStoreError) -> SessionLogin? {
+    /// Result of restoring a session when the caller runs a blocking gate (such as social v1 migration) BEFORE
+    /// installing the session into `SessionHolder`.
+    enum GatedRestoreOutcome: Sendable {
+        case outcome(RestoreOutcome)
+        /// Validated session with required capabilities, NOT yet installed in `SessionHolder`.
+        case readyForGate(session: any AuthenticatedSession, storedSecret: String)
+    }
+
+    /// Writes the session record to Keychain without installing it in `SessionHolder` (used when the migration gate
+    /// runs before the session becomes active). Returns `false` if `isCurrent()` became false (revoking the session).
+    func persistRecord(_ session: any AuthenticatedSession, isCurrent: () -> Bool) async throws(SessionStoreError) -> Bool {
         let secret: String
         do {
             secret = try await session.exportSecret()
@@ -268,7 +274,7 @@ final class PubkyAuthService {
         }
         guard isCurrent() else {
             try? await session.signOut()
-            return nil
+            return false
         }
         do {
             try store.write(StoredSession(pubky: session.pubky, sessionSecret: secret))
@@ -276,6 +282,29 @@ final class PubkyAuthService {
             try? await session.signOut()
             throw error
         }
+        return true
+    }
+
+    /// Installs an already-persisted session into `SessionHolder` once any blocking gate has passed.
+    @discardableResult
+    func install(_ session: any AuthenticatedSession) async -> SessionLogin {
+        await holder.install(session)
+    }
+
+    /// Completes a gated restore after the migration gate passed: installs the session and re-persists if its secret rotated.
+    func finishGatedRestore(_ session: any AuthenticatedSession, storedSecret: String) async {
+        await holder.install(session)
+        if let secret = try? await session.exportSecret(), secret != storedSecret {
+            try? store.write(StoredSession(pubky: session.pubky, sessionSecret: secret))
+        }
+    }
+
+    /// Persist-before-publish. On failure the fresh grant is revoked best-effort and the error is rethrown so the caller
+    /// never shows authenticated content without a stored record. Then the session becomes the signed-in user's, and the
+    /// login it became is returned. `isCurrent` says whether its attempt is still the one being signed in: once that has
+    /// ended a newer login may be in place, so nothing is written or installed, the session is revoked and the result is nil.
+    func persist(_ session: any AuthenticatedSession, isCurrent: () -> Bool) async throws(SessionStoreError) -> SessionLogin? {
+        guard try await persistRecord(session, isCurrent: isCurrent) else { return nil }
         return await holder.install(session)
     }
 
@@ -294,54 +323,62 @@ final class PubkyAuthService {
     // MARK: Restore and sign-out
 
     func restore() async -> RestoreOutcome {
+        switch await restoreForGate() {
+        case .outcome(let outcome):
+            return outcome
+        case .readyForGate(let session, let storedSecret):
+            await finishGatedRestore(session, storedSecret: storedSecret)
+            return .restored(pubky: session.pubky)
+        }
+    }
+
+    /// Restores and validates the stored grant without installing it in `SessionHolder` so a blocking migration gate
+    /// can run before any service sees an active login (ADR-0026).
+    func restoreForGate() async -> GatedRestoreOutcome {
         let record: SessionRecord?
         do {
             record = try store.read()
         } catch {
             switch error {
-            case .interactionNotAllowed: return .keychainLocked
-            case .unavailable(let status): return .keychainUnavailable(status: status)
-            case .encodingFailed: return .keychainUnavailable(status: -1)
+            case .interactionNotAllowed: return .outcome(.keychainLocked)
+            case .unavailable(let status): return .outcome(.keychainUnavailable(status: status))
+            case .encodingFailed: return .outcome(.keychainUnavailable(status: -1))
             }
         }
 
-        guard let record else { return .noSession }
+        guard let record else { return .outcome(.noSession) }
         let stored: StoredSession
         switch record {
         case .supported(let value): stored = value
         case .legacyCookie(let cookie):
             await migrateLegacyCookie(cookie)
-            return .noSession
-        case .unsupported(let schema, let strategy): return .unsupportedRecord(schema: schema, strategy: strategy)
+            return .outcome(.noSession)
+        case .unsupported(let schema, let strategy): return .outcome(.unsupportedRecord(schema: schema, strategy: strategy))
         }
 
         try? pendingFlows.delete()
         // Already held: a Retry after the profile check, not a new launch.
-        if await holder.login(owner: stored.pubky) != nil { return .restored(pubky: stored.pubky) }
+        if await holder.login(owner: stored.pubky) != nil { return .outcome(.restored(pubky: stored.pubky)) }
 
         do {
             let session = try await client.restoreSession(secret: stored.sessionSecret)
             guard session.pubky == stored.pubky else {
                 try? store.delete()
-                return .invalidated
+                return .outcome(.invalidated)
             }
             guard hasRequiredCapabilities(session.capabilities) else {
                 try? store.delete()
                 try? await session.signOut()
-                return .insufficientCapabilities
+                return .outcome(.insufficientCapabilities)
             }
-            await holder.install(session)
-            if let secret = try? await session.exportSecret(), secret != stored.sessionSecret {
-                try? store.write(StoredSession(pubky: stored.pubky, sessionSecret: secret))
-            }
-            return .restored(pubky: stored.pubky)
+            return .readyForGate(session: session, storedSecret: stored.sessionSecret)
         } catch SessionCallError.authRejected {
             try? store.delete()
-            return .invalidated
+            return .outcome(.invalidated)
         } catch SessionCallError.network {
-            return .failed(message: "Couldn't reach your homeserver to check the saved session.")
+            return .outcome(.failed(message: "Couldn't reach your homeserver to check the saved session."))
         } catch {
-            return .failed(message: "The saved session couldn't be checked.")
+            return .outcome(.failed(message: "The saved session couldn't be checked."))
         }
     }
 
@@ -352,28 +389,18 @@ final class PubkyAuthService {
         try? await client.revokeLegacyCookie(secret: cookie.sessionSecret)
     }
 
-    /// A public read of `profile.json`. A file is `.exists` (one read). A 404 asks `SocialEpochProbe`: a migrated account
-    /// is `.exists`, an unmigrated one `.missing`, no answer `.unknown`. Any other failure is `.unknown`. The body is not
-    /// decoded: a file that is there is a profile.
+    /// A public read of `/pub/social/v1/profile.json`. A file is `.exists` (one read), a 404 is `.missing`, and any
+    /// other failure is `.unknown`. The body is not decoded: a file that is there is a profile.
     func profilePresence(pubky: String) async -> ProfilePresence {
         do throws(PublicReadError) {
             _ = try await sdk.getPublic(url: SocialWriteService.profileURI(pubky))
             return .exists
         } catch .notFound {
-            // No 0.x profile: a new account, or one made on the web since 2026-12-01, which has only the v1 tree. A
-            // migrated account exists (MainView then signs it out); onboarding it would write a second, 0.x profile.
-            switch await socialEpochProbe.isMigrated(pubky: pubky) {
-            case true?: return .exists
-            case false?: return .missing
-            case nil: return .unknown
-            }
+            return .missing
         } catch {
             return .unknown
         }
     }
-
-    /// Whether an account has moved to the social v1 layout (`SocialEpochProbe`).
-    var socialEpochProbe: SocialEpochProbe { SocialEpochProbe(sdk: sdk) }
 
     /// The grant was refused: the session is already gone, the stored record goes with it. Account data stays.
     func forgetRejectedSession() {

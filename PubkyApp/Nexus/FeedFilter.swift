@@ -79,13 +79,13 @@ enum FeedKind: String, CaseIterable, Identifiable, Sendable, Codable {
         }
     }
 
-    /// Nexus `kind` query value; `nil` means no filter.
+    /// Nexus `/v1` `kind` query value; `nil` means no filter.
     var kind: String? {
         switch self {
         case .all: return nil
-        case .posts: return "short"
+        case .posts: return "note"
         case .collections: return "collection"
-        case .articles: return "long"
+        case .articles: return "article"
         case .images: return "image"
         case .videos: return "video"
         case .links: return "link"

@@ -61,12 +61,12 @@ enum CustomFeedRules {
     /// Reaches that take profile tags (web `PROFILE_TAG_SUPPORTED_REACHES`; `network` is Home's name for `wot`).
     static let profileTagReaches: Set<String> = ["network", "wot", "following", "friends", "me"]
 
-    /// Web `normalizeTagList`: trimmed and lower-cased, empty ones dropped, repeats dropped (the first stays), in order.
+    /// Web `normalizeTagList`: v1 frozen-trim + ASCII lowercase, empty ones dropped, repeats dropped (the first stays), in order.
     static func normalizedTags(_ tags: [String]) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
         for tag in tags {
-            let normalized = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let normalized = ComposeRules.canonicalLabel(tag)
             if !normalized.isEmpty, seen.insert(normalized).inserted { result.append(normalized) }
         }
         return result
@@ -106,20 +106,24 @@ enum CustomFeedRules {
         if !domainTags.isEmpty, !profileTagReaches.contains(draft.reach) { throw .profileTagsReach }
     }
 
-    /// What specs gets (web `FeedNormalizer.to`): tags always an array, profile tags sorted and nil when there are none,
-    /// the name trimmed, the icon sanitised.
-    static func specsInput(_ draft: CustomFeedDraft) -> (name: String, icon: String, tags: [String], domainTags: [String]?, reach: String, layout: String, sort: String, content: String?) {
+    /// What specs gets (web `FeedNormalizer.to`): tags and profile tags nil when empty (v1 rejects `[]`), profile tags
+    /// sorted, the name trimmed, the icon sanitised, and content mapped to v1 post kind names (`note`, `article`, …).
+    static func specsInput(_ draft: CustomFeedDraft) -> (name: String, icon: String, tags: [String]?, domainTags: [String]?, reach: String, layout: String, sort: String, content: String?) {
+        let tags = normalizedTags(draft.tags)
         // JavaScript's default `sort()` orders by UTF-16 code unit, which the web's `normalizedDomainTags.sort()` relies on.
         let domainTags = normalizedTags(draft.domainTags).sorted { $0.utf16.lexicographicallyPrecedes($1.utf16) }
+        let content = draft.content.map { raw in
+            PostKind(wireValue: raw)?.rawValue ?? raw
+        }
         return (
             name: draft.name.trimmingCharacters(in: .whitespacesAndNewlines),
             icon: sanitizeIcon(draft.icon),
-            tags: normalizedTags(draft.tags),
+            tags: tags.isEmpty ? nil : tags,
             domainTags: domainTags.isEmpty ? nil : domainTags,
             reach: draft.reach,
             layout: draft.layout,
             sort: draft.sort,
-            content: draft.content
+            content: content
         )
     }
 

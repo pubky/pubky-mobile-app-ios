@@ -3,7 +3,7 @@ import Testing
 @testable import PubkyApp
 
 private let viewer = SDKFixtures.pubky
-private let profileURI = "pubky://\(viewer)/pub/pubky.app/profile.json"
+private let profileURI = SocialWriteService.profileURI(viewer)
 
 private func ffiError(_ status: String) -> String {
     "Failed to put: Request failed: Server responded with an error: \(status) - x"

@@ -228,9 +228,9 @@ final class SignInJourneyUITests: XCTestCase {
         XCTAssertTrue(element(app, "screen.home").waitForExistence(timeout: 15))
 
         // Custom feeds from the homeserver appear as tabs and apply their filter.
-        XCTAssertTrue(element(app, "home.feed.FEED0000000001").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "home.feed.FEED0000000000000000000004").waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Mining"].exists)
-        element(app, "home.feed.FEED0000000001").tap()
+        element(app, "home.feed.FEED0000000000000000000004").tap()
         XCTAssertTrue(app.staticTexts["Fixture Author"].waitForExistence(timeout: 10))
 
         // Hot: featured cards, then the users tab.

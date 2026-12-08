@@ -8,8 +8,8 @@ import UniformTypeIdentifiers
 
 private let viewer = SDKFixtures.pubky
 private let author = NexusFixtures.author
-private let collectionID = "0035QCOLL0001"
-private let otherCollectionID = "0035QCOLL0002"
+private let collectionID = "0035QC0100010"
+private let otherCollectionID = "0035QC0100012"
 private let itemA = "0035Q4D3H1SF0"
 private let itemB = "0035Q2WK2N3QG"
 private let itemC = "0035Q1AAAAAAA"
@@ -21,22 +21,24 @@ private final class TestClock: Sendable {
     func advance(_ seconds: TimeInterval) { time.withLock { $0 = $0.addingTimeInterval(seconds) } }
 }
 
-private func uri(_ id: String, by owner: String = author) -> String { postURI(id, author: owner) }
+private func uri(_ id: String, by owner: String = author) -> String { SocialWriteService.postURI(author: owner, id: id) }
 
-private func postURL(_ id: String) -> String { "pubky://\(viewer)/pub/pubky.app/posts/\(id)" }
+private func postDir(_ id: String) -> String { "pubky://\(viewer)/pub/social/v1/posts/\(id)/" }
+private func postURL(_ id: String) -> String { "pubky://\(viewer)/pub/social/v1/posts/\(id)/\(id).json" }
 
-/// A collection's `content`, with the members in the order given.
+/// A v1 collection's `content`, with the members in the order given (`[{uri}]`).
 private func content(name: String = "Reading list", description: String = "", items: [String] = [], cover: String? = nil, layout: String = "grid") -> String {
-    var object: [String: Any] = ["name": name, "description": description, "items": items, "layout": layout]
+    var object: [String: Any] = ["name": name, "items": items.map { ["uri": $0] }, "layout": layout]
+    if !description.isEmpty { object["description"] = description }
     if let cover { object["cover_image"] = cover }
-    return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    return String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
 }
 
-/// A collection post as the viewer's homeserver stores it.
+/// A v1 collection post as the viewer's homeserver stores it.
 private func storedJSON(_ content: String, lock: String? = nil) -> String {
-    var object: [String: Any] = ["content": content, "kind": "collection", "parent": NSNull(), "embed": NSNull(), "attachments": NSNull()]
+    var object: [String: Any] = ["content": content, "kind": "collection"]
     if let lock { object["lock"] = lock }
-    return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    return String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
 }
 
 /// A post's v1 URI (`/pub/social/v1/posts/{id}`), as a migrated user's envelope holds it.
@@ -44,8 +46,8 @@ private func v1URI(_ id: String, by owner: String = author) -> String { "pubky:/
 
 /// A collection's `content` with items of any shape: v1 `{uri, note}` objects, strings, or junk.
 private func v1Content(name: String = "Reading list", items: [Any]) -> String {
-    let object: [String: Any] = ["name": name, "description": "", "items": items, "cover_image": NSNull(), "layout": "grid"]
-    return String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+    let object: [String: Any] = ["name": name, "items": items, "layout": "grid"]
+    return String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
 }
 
 private func decoded(_ json: String) throws -> [String: Any] {
@@ -83,7 +85,7 @@ private func responder(listing listed: [TimelinePost], failing failures: Int = 0
     let fixtures = NexusFixtures.responder()
     let failed = OSAllocatedUnfairLock(initialState: 0)
     return { request in
-        if request.url?.path.hasSuffix("/v0/stream/posts") == true {
+        if request.url?.path.hasSuffix("/v1/stream/posts") == true {
             let fails = failed.withLock { count in
                 defer { count += 1 }
                 return count < failures
@@ -122,7 +124,7 @@ private struct Rig {
         let ownList = HomeTimelineModel(repository: repository, viewer: viewer, filter: feed)
         sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
-        sdk.storeWrites(toURLsContaining: "/pub/pubky.app/posts/")
+        sdk.storeWrites(toURLsContaining: "/pub/social/v1/posts/")
         let media = MediaWriteService(writes: writes, transport: transport, preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)), sleep: { _ in })
         self.http = http
         self.repository = repository
@@ -136,7 +138,7 @@ private struct Rig {
     func load() async { await ownList.onAppear() }
 
     /// How many times the viewer's collections feed was asked for.
-    var streamRequests: Int { http.requests.filter { $0.url?.path.hasSuffix("/v0/stream/posts") == true }.count }
+    var streamRequests: Int { http.requests.filter { $0.url?.path.hasSuffix("/v1/stream/posts") == true }.count }
 
     /// What the viewer's homeserver has for a collection.
     func serve(_ content: String, id: String = collectionID, lock: String? = nil) {
@@ -172,9 +174,9 @@ struct LocalCollectionsModelTests {
         let outcome = await rig.model.toggle(item, in: snapshot)
 
         #expect(outcome == .added("Post added to collection."))
-        #expect(rig.sdk.publicReadCalls == [postURL(collectionID)], "the homeserver's copy, not Nexus's")
+        #expect(rig.sdk.publicReadCalls == [postDir(collectionID), postURL(collectionID)], "the homeserver's copy, not Nexus's")
         let put = try #require(rig.sdk.writeCalls.last)
-        #expect(put.method == "PUT" && put.url == postURL(collectionID), "the same post, under its id")
+        #expect(put.method == "PUT" && put.url.hasPrefix(postDir(collectionID)) && put.url.hasSuffix(".json"), "a new version leaf under the same post id")
         #expect(try written(put).items == [uri(itemA), uri(itemB)], "the new member first, the rest as the homeserver had them")
         #expect(try decoded(put.content)["lock"] as? String == lock, "the lock stays")
         #expect(try decoded(put.content)["kind"] as? String == "collection")
@@ -233,14 +235,16 @@ struct LocalCollectionsModelTests {
         #expect(rig.sdk.writeCalls.isEmpty)
     }
 
-    @Test func aV1EnvelopeWithAnObjectItemIsRefusedWithNoPUT() async {
+    @Test func aV1EnvelopePreservesCuratorNotesWhenAdding() async throws {
         let rig = Rig()
-        // What the web writes for a migrated account: v1 `{uri, note}` items. A 0.x write would drop the note.
         rig.serve(v1Content(items: [["uri": v1URI(itemB), "note": "keep me"]]))
-        #expect(await rig.model.toggle(post(itemA), in: collection()) == .failed("Collection content is invalid"))
-        rig.serve(v1Content(items: [uri(itemB), ["uri": v1URI(itemC), "note": ""]]))
-        #expect(await rig.model.toggle(post(itemA), in: collection()) == .failed("Collection content is invalid"), "mixed")
-        #expect(rig.sdk.writeCalls.isEmpty)
+        let outcome = await rig.model.toggle(post(itemA), in: collection())
+        #expect(outcome == .added("Post added to collection."))
+        let envelope = try written(rig.sdk.writeCalls.last)
+        #expect(envelope.entries == [
+            CollectionRules.Item(uri: v1URI(itemA), note: nil),
+            CollectionRules.Item(uri: v1URI(itemB), note: "keep me"),
+        ], "existing curator notes survive adding a new item")
     }
 
     // MARK: Reading v1 envelopes
@@ -254,7 +258,7 @@ struct LocalCollectionsModelTests {
         #expect(rig.model.items(of: snapshot, loaded: [post(itemB), post(itemA)]).map(\.details.id) == [itemA, itemB], "in envelope order")
     }
 
-    @Test func removingDropsAV1StringOrNonCanonicalV0Member() async throws {
+    @Test func removingDropsAV1OrLegacyMember() async throws {
         let rig = Rig()
         let v1Envelope = content(items: [v1URI(itemA), uri(itemB)])
         rig.serve(v1Envelope)
@@ -265,15 +269,15 @@ struct LocalCollectionsModelTests {
         #expect(try written(rig.sdk.writeCalls.last).items == [uri(itemB)])
         #expect(!rig.model.contains(post(itemA), in: v1Snapshot))
 
-        let nonCanonicalV0 = "PUBKY://\(author)/pub/pubky.app/posts/\(itemA)?ref=web"
-        let nonCanonicalEnvelope = content(items: [nonCanonicalV0, uri(itemB)])
-        rig.serve(nonCanonicalEnvelope, id: otherCollectionID)
-        let nonCanonicalSnapshot = collection(otherCollectionID, content: nonCanonicalEnvelope)
+        let legacyV0 = "pubky://\(author)/pub/pubky.app/posts/\(itemA)"
+        let legacyEnvelope = content(items: [legacyV0, uri(itemB)])
+        rig.serve(legacyEnvelope, id: otherCollectionID)
+        let legacySnapshot = collection(otherCollectionID, content: legacyEnvelope)
 
-        let nonCanonicalOutcome = await rig.model.toggle(post(itemA), in: nonCanonicalSnapshot)
-        #expect(nonCanonicalOutcome == .removed("Post removed from collection."))
+        let legacyOutcome = await rig.model.toggle(post(itemA), in: legacySnapshot)
+        #expect(legacyOutcome == .removed("Post removed from collection."))
         #expect(try written(rig.sdk.writeCalls.last).items == [uri(itemB)])
-        #expect(!rig.model.contains(post(itemA), in: nonCanonicalSnapshot))
+        #expect(!rig.model.contains(post(itemA), in: legacySnapshot))
     }
 
     @Test func aRefusedPUTChangesNothing() async {
@@ -323,7 +327,7 @@ struct LocalCollectionsModelTests {
         // The second toggle must not read the collection while the first write is in flight: it waits for the lock. This
         // gives it every chance to (a bounded number of turns, so a correct model never depends on it).
         for _ in 0..<200 { await Task.yield() }
-        #expect(rig.sdk.publicReadCalls == [postURL(collectionID)], "only the first toggle has read the collection so far")
+        #expect(rig.sdk.publicReadCalls == [postDir(collectionID), postURL(collectionID)], "only the first toggle has read the collection so far")
         rig.sdk.releaseWrites()
         _ = await first.value
         _ = await second.value
@@ -502,7 +506,7 @@ struct LocalCollectionsModelTests {
     }
 
     @Test func onlyTheViewersCollectionsAreListedAndNewOnesComeFirst() async throws {
-        let theirs = post("0035QCOLL0009", by: author, kind: "collection", content: content(name: "Theirs"))
+        let theirs = post("0035QC0100018", by: author, kind: "collection", content: content(name: "Theirs"))
         let rig = Rig(listed: [collection(), theirs])
         await rig.load()
         #expect(rig.ownList.posts.count == 2, "the fake lists everything whoever wrote it")
@@ -520,12 +524,13 @@ struct LocalCollectionsModelTests {
         let result = await rig.model.create(name: "Pictures", description: "", layout: .grid, cover: cover, with: [])
         let created = try #require(result.post)
 
-        #expect(rig.transport.putCalls.count == 1, "the cover's blob")
-        #expect(rig.sdk.writeCalls.map { $0.url.contains("/files/") ? "file" : "post" } == ["file", "post"], "the cover's file record, then the post")
+        #expect(rig.transport.putCalls.count == 1, "the cover's v1 file upload")
+        #expect(rig.sdk.writeCalls.map(\.method) == ["PUT"], "only the collection post PUT goes through sdk.writeCalls in v1")
         let envelope = try #require(CollectionRules.parse(created.details.content))
         let coverURI = try #require(envelope.coverImage)
-        #expect(coverURI.hasPrefix("pubky://\(viewer)/pub/pubky.app/files/"), "the file record's URI")
-        #expect(rig.sdk.writeCalls.first?.url == coverURI)
+        #expect(coverURI.hasPrefix("pubky://\(viewer)/pub/social/v1/files/"), "the v1 file URI")
+        let uploadedFilename = try #require(rig.transport.putCalls.first?.upload.v1Filename)
+        #expect(coverURI == "pubky://\(viewer)/pub/social/v1/files/\(uploadedFilename)")
         let localCover = try #require(rig.localPosts.localFileURL(for: coverURI), "cards draw the uploaded file for a while")
         #expect(FileManager.default.fileExists(atPath: localCover.path))
     }
@@ -572,7 +577,7 @@ struct LocalCollectionsModelTests {
         // Only the session's request is held: the sheet's own goes through.
         let first = OSAllocatedUnfairLock(initialState: true)
         rig.http.hold { request in
-            request.url?.path.hasSuffix("/v0/stream/posts") == true && first.withLock { isFirst in
+            request.url?.path.hasSuffix("/v1/stream/posts") == true && first.withLock { isFirst in
                 defer { isFirst = false }
                 return isFirst
             }
@@ -744,8 +749,9 @@ struct LocalCollectionsModelTests {
         _ = await toggling.value
         await deleting.value
 
-        #expect(rig.sdk.writeCalls.map(\.method) == ["PUT", "DELETE"], "the DELETE came after the PUT, so a late PUT cannot bring the collection back")
-        #expect(rig.sdk.writeCalls.allSatisfy { $0.url == postURL(collectionID) })
+        #expect(rig.sdk.writeCalls.first?.method == "PUT", "the toggle's PUT came before the DELETEs")
+        #expect(rig.sdk.writeCalls.dropFirst().allSatisfy { $0.method == "DELETE" }, "the DELETEs came after the PUT, so a late PUT cannot bring the collection back")
+        #expect(rig.sdk.writeCalls.contains { $0.method == "DELETE" && $0.url == postURL(collectionID) })
         #expect(await rig.model.toggle(post(itemB), in: listed) == .failed("Collection not found"), "a membership write queued behind the delete reads a 404")
     }
 }

@@ -42,29 +42,30 @@ struct SettingsDocument: Codable, Equatable, Sendable {
     private static let lenient = JSONDecoder()
 }
 
-/// Reads and writes the signed-in user's settings document, mute objects and notifications read mark on their
-/// homeserver. Reads go through the SDK's public storage (no session); writes go through the held session.
+/// Reads and writes the signed-in user's private settings document, mute objects and notifications read mark on their
+/// homeserver through the held session (`/priv/app.pubky/v1/settings.json`, `/priv/app.pubky/v1/last_read.json`,
+/// `/priv/social/v1/mutes/`).
 struct PreferencesSyncService: Sendable {
     let sdk: any PubkySDKClient
     let holder: SessionHolder
     let pubky: String
 
-    var settingsURL: String { "pubky://\(pubky)/pub/pubky.app/settings.json" }
-    var mutesDirectory: String { "pubky://\(pubky)/pub/pubky.app/mutes/" }
-    /// `PubkyAppLastRead`: until when the notifications have been read, in Unix ms, shared with the web and every
-    /// other device. pubky-app #2990 moves it to `/priv/app.pubky/v1/last_read.json` with social v1.
-    var lastReadURL: String { "pubky://\(pubky)/pub/pubky.app/last_read" }
+    var settingsURL: String { "pubky://\(pubky)/priv/app.pubky/v1/settings.json" }
+    var legacySettingsURL: String { "pubky://\(pubky)/pub/pubky.app/settings.json" }
+    var mutesDirectory: String { "pubky://\(pubky)/priv/social/v1/mutes/" }
+    /// `PubkyAppLastRead`: until when the notifications have been read, in Unix ms, under `/priv/app.pubky/v1/last_read.json`.
+    var lastReadURL: String { "pubky://\(pubky)/priv/app.pubky/v1/last_read.json" }
+    var legacyLastReadURL: String { "pubky://\(pubky)/pub/pubky.app/last_read" }
 
-    /// `nil` when the file does not exist yet.
+    /// `nil` when neither the v1 private settings file nor a legacy 0.x copy exists yet.
     func fetchSettings() async throws(SocialWriteError) -> SettingsDocument? {
-        let json: String
-        do throws(PublicReadError) {
-            json = try await sdk.getPublic(url: settingsURL)
-        } catch .notFound {
-            return nil
-        } catch {
-            throw SocialWriteError(publicRead: error)
+        let json: String?
+        if let v1 = try await getText(url: settingsURL) {
+            json = v1
+        } else {
+            json = try? await sdk.getPublic(url: legacySettingsURL)
         }
+        guard let json else { return nil }
         guard let document = SettingsDocument.parse(json) else { throw .homeserver("malformed settings.json") }
         return document
     }
@@ -75,16 +76,15 @@ struct PreferencesSyncService: Sendable {
         try await put(url: settingsURL, content: String(decoding: data, as: UTF8.self))
     }
 
-    /// `nil` when the file does not exist yet (the web writes it on its first sign-in).
+    /// `nil` when neither `/priv/app.pubky/v1/last_read.json` nor a legacy `/pub/pubky.app/last_read` exists yet.
     func fetchLastRead() async throws(SocialWriteError) -> NexusTimestamp? {
-        let json: String
-        do throws(PublicReadError) {
-            json = try await sdk.getPublic(url: lastReadURL)
-        } catch .notFound {
-            return nil
-        } catch {
-            throw SocialWriteError(publicRead: error)
+        let json: String?
+        if let v1 = try await getText(url: lastReadURL) {
+            json = v1
+        } else {
+            json = try? await sdk.getPublic(url: legacyLastReadURL)
         }
+        guard let json else { return nil }
         guard let data = json.data(using: .utf8),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let timestamp = (object["timestamp"] as? NSNumber)?.int64Value
@@ -92,37 +92,62 @@ struct PreferencesSyncService: Sendable {
         return timestamp
     }
 
-    /// `PUT /pub/pubky.app/last_read` (web `NotificationController.markAllAsRead`).
+    /// `PUT /priv/app.pubky/v1/last_read.json` (web `NotificationController.markAllAsRead`).
     func pushLastRead(_ timestamp: NexusTimestamp) async throws(SocialWriteError) {
         guard timestamp > 0 else { throw .invalid("last_read") }
         try await put(url: lastReadURL, content: #"{"timestamp":\#(timestamp)}"#)
     }
 
-    /// Mutee pubkys from the `mutes/` directory listing; a missing directory is an empty list.
+    /// Mutee pubkys from `/priv/social/v1/mutes/`; a missing directory is an empty list.
     func fetchMutes() async throws(SocialWriteError) -> [String] {
         let urls: [String]
-        do throws(PublicReadError) {
-            urls = try await sdk.listPublic(url: mutesDirectory)
-        } catch .notFound {
-            return []
+        do {
+            urls = try await holder.perform(owner: pubky) { session in
+                try await session.listAll(path: mutesDirectory)
+            }
         } catch {
-            throw SocialWriteError(publicRead: error)
+            throw SocialWriteError(sessionFailure: error)
         }
-        return urls.compactMap { $0.split(separator: "/").last.map(String.init) }.filter { !$0.isEmpty }
+        return urls.compactMap { url -> String? in
+            if let parsed = try? v1ParseUri(uri: url), parsed.resource == "mutes", let id = parsed.resourceId, !id.isEmpty {
+                return id
+            }
+            guard let leaf = url.split(separator: "/").last.map(String.init), !leaf.isEmpty else { return nil }
+            return leaf.hasSuffix(".json") ? String(leaf.dropLast(5)) : leaf
+        }
     }
 
-    /// `PUT /pub/pubky.app/mutes/{target}`.
+    /// `PUT /priv/social/v1/mutes/{target}.json`.
     func mute(_ target: String) async throws(SocialWriteError) {
         let object: SpecsObject
-        do { object = try createMute(author: pubky, mutee: target) } catch { throw .invalid(String(describing: error)) }
+        do { object = try v1CreateMute(author: pubky, mutee: target) } catch { throw .invalid(String(describing: error)) }
         try await put(url: object.url, content: object.json)
     }
 
-    /// `DELETE /pub/pubky.app/mutes/{target}`.
+    /// Cross-epoch `DELETE` of a mute: legacy `/pub/pubky.app/mutes/{target}` first (404 ignored), then
+    /// `/priv/social/v1/mutes/{target}.json`.
     func unmute(_ target: String) async throws(SocialWriteError) {
-        let object: SpecsObject
-        do { object = try createMute(author: pubky, mutee: target) } catch { throw .invalid(String(describing: error)) }
-        try await delete(url: object.url)
+        let paths: [String]
+        do { paths = try v1DeletionPaths(kind: "mute", id: target, listings: []) } catch { throw .invalid(String(describing: error)) }
+        for raw in paths {
+            let url = raw.hasPrefix("pubky://") ? raw : "pubky://\(pubky)\(raw.hasPrefix("/") ? raw : "/\(raw)")"
+            do {
+                try await delete(url: url)
+            } catch {
+                if error.httpStatus == 404 { continue }
+                throw error
+            }
+        }
+    }
+
+    private func getText(url: String) async throws(SocialWriteError) -> String? {
+        do {
+            return try await holder.perform(owner: pubky) { session in
+                try await session.getText(path: url)
+            }
+        } catch {
+            throw SocialWriteError(sessionFailure: error)
+        }
     }
 
     private func delete(url: String) async throws(SocialWriteError) {

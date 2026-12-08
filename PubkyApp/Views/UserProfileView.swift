@@ -573,9 +573,12 @@ private struct TagSearchRow: View {
     var toggle: (() -> Void)? = nil
     let open: () -> Void
 
+    @Environment(TagModel.self) private var tagModel: TagModel?
+
     var body: some View {
+        let highlighted = tagModel.map { tag.isTagged(by: $0.pubky) } ?? tag.relationship
         HStack(spacing: Spacing.s2) {
-            TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: tag.relationship, onTap: toggle ?? open)
+            TagChipView(label: tag.label, count: tag.taggersCount, isHighlighted: highlighted, onTap: toggle ?? open)
                 .accessibilityIdentifier(AccessibilityID.tagChip(tag.label))
             Button(action: open) {
                 Image(.iconSearch)
@@ -804,11 +807,21 @@ struct TaggedTabView: View {
                 } else {
                     List {
                         ForEach(mergedTags(user), id: \.label) { tag in
-                            TaggedTagRow(tag: tag, toggle: tagModel == nil ? nil : { Task { await tagModel?.toggle(uri: SocialWriteService.profileURI(user.details.id), label: tag.label, nexusRelationship: nexusTags(user).first { $0.label == tag.label }?.relationship ?? false) } }, taggers: taggers, endpoints: endpoints)
-                                .listRowBackground(Color.clear)
-                                .listRowSeparator(.hidden)
-                                .listRowInsets(EdgeInsets(top: Spacing.s1, leading: Spacing.s4, bottom: Spacing.s1, trailing: Spacing.s4))
-                                .task { await tags.loadMoreIfNeeded(currentLabel: tag.label) }
+                            TaggedTagRow(
+                                tag: tag,
+                                toggle: tagModel == nil ? nil : {
+                                    let viewerRel = tagModel.flatMap { tm in
+                                        nexusTags(user).first { $0.label == tag.label }?.isTagged(by: tm.pubky)
+                                    } ?? false
+                                    Task { await tagModel?.toggle(uri: SocialWriteService.profileURI(user.details.id), label: tag.label, nexusRelationship: viewerRel) }
+                                },
+                                taggers: taggers,
+                                endpoints: endpoints
+                            )
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                            .listRowInsets(EdgeInsets(top: Spacing.s1, leading: Spacing.s4, bottom: Spacing.s1, trailing: Spacing.s4))
+                            .task { await tags.loadMoreIfNeeded(currentLabel: tag.label) }
                         }
                         if tags.isLoadingMore && tags.hasLoaded {
                             HStack { Spacer(); ProgressView().tint(Color.baseBrand); Spacer() }

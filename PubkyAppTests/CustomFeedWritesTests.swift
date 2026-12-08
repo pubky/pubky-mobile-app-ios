@@ -4,7 +4,8 @@ import Testing
 @testable import PubkyApp
 
 private let viewer = SDKFixtures.pubky
-private let miningID = "FEED0000000001"
+private let miningID = "FEED0000000000000000000004"
+private let bitcoinID = "FEED0000000000000000000008"
 
 /// A new feed's draft: the form's defaults with a name and tags.
 private func draft(_ name: String = "Bitcoin news", tags: [String] = ["bitcoin"], change: (inout CustomFeedDraft) -> Void = { _ in }) -> CustomFeedDraft {
@@ -15,7 +16,8 @@ private func draft(_ name: String = "Bitcoin news", tags: [String] = ["bitcoin"]
     return draft
 }
 
-private func feedURL(_ id: String) -> String { "pubky://\(viewer)/pub/pubky.app/feeds/\(id)" }
+private func feedURL(_ id: String) -> String { "pubky://\(viewer)/priv/social/v1/feeds/\(id).json" }
+private func publicFeedURL(_ id: String) -> String { "pubky://\(viewer)/pub/social/v1/feeds/\(id).json" }
 
 private func object(_ json: String) throws -> [String: Any] {
     try #require(try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
@@ -57,7 +59,7 @@ struct CustomFeedWritesTests {
         let feed = try result.get()
 
         let call = try #require(rig.sdk.writeCalls.last)
-        let expected = try createFeed(author: viewer, name: "Bitcoin news", icon: "activity", config: SpecsFeedConfig(tags: ["bitcoin"], domainTags: nil, reach: "all", layout: "columns", sort: "recent", content: nil))
+        let expected = try v1CreateFeed(author: viewer, name: "Bitcoin news", icon: "activity", config: V1FeedConfig(tags: ["bitcoin"], domainTags: nil, reach: "all", layout: "columns", sort: "recent", content: nil))
         #expect(call.method == "PUT")
         #expect(call.url == expected.url, "the id hashes the config")
         #expect(call.url == feedURL(feed.id))
@@ -75,7 +77,7 @@ struct CustomFeedWritesTests {
 
         #expect(feed.name == "Bitcoin news")
         #expect(feed.config.tags == ["bitcoin"])
-        #expect(rig.model.feeds.map(\.id) == [miningID, "FEED0000000002", feed.id], "the new tab comes last")
+        #expect(rig.model.feeds.map(\.id) == [miningID, bitcoinID, feed.id], "the new tab comes last")
     }
 
     @Test func theDraftIsNormalizedLikeTheWeb() throws {
@@ -97,7 +99,7 @@ struct CustomFeedWritesTests {
         bare.reach = "wot"
         let prepared = try SocialWriteService(sdk: FakePubkySDKClient(), store: InMemorySessionStore(), pubky: viewer).feedObject(bare)
         let stored = try #require(try object(prepared.json)["feed"] as? [String: Any])
-        #expect(stored["tags"] as? [String] == [], "tags is always an array")
+        #expect(stored["tags"] == nil || stored["tags"] is NSNull, "v1 omits or nulls empty tags")
         #expect(stored["domain_tags"] as? [String] == ["pubky"])
         #expect(CustomFeedRules.specsInput(CustomFeedDraft.defaults).domainTags == nil, "no profile tags: the key is left out")
 
@@ -165,11 +167,13 @@ struct CustomFeedWritesTests {
 
         #expect(updated.id != miningID, "a changed config is a new file")
         let calls = rig.sdk.writeCalls
-        #expect(calls.map(\.method) == ["PUT", "DELETE"], "the new file first, then the old one")
+        #expect(calls.map(\.method) == ["PUT", "DELETE", "DELETE"], "the new file first, then old public and private copies")
+        try #require(calls.count == 3)
         #expect(calls[0].url == feedURL(updated.id))
-        #expect(calls[1].url == feedURL(miningID))
-        #expect(rig.model.feeds.map(\.id) == ["FEED0000000002", updated.id], "the old tab is gone and the new one is last")
-        #expect(rig.model.feeds.last?.config.tags == ["mining", "hashrate"])
+        #expect(calls[1].url == publicFeedURL(miningID))
+        #expect(calls[2].url == feedURL(miningID))
+        #expect(rig.model.feeds.map(\.id) == [bitcoinID, updated.id], "the old tab is gone and the new one is last")
+        #expect(rig.model.feeds.last?.config.tags == ["hashrate", "mining"], "v1 feed specs sort tags")
     }
 
     @Test func aFailedDeleteOfTheOldFileStillSucceeds() async throws {
@@ -184,7 +188,7 @@ struct CustomFeedWritesTests {
 
         let updated = try result.get()
         #expect(rig.sdk.writeCalls.map(\.method) == ["PUT", "DELETE"], "the DELETE was tried")
-        #expect(rig.model.feeds.map(\.id) == ["FEED0000000002", updated.id], "and its failure is only logged")
+        #expect(rig.model.feeds.map(\.id) == [bitcoinID, updated.id], "and its failure is only logged")
     }
 
     @Test func aRefusedPUTChangesNothing() async throws {
@@ -216,15 +220,15 @@ struct CustomFeedWritesTests {
         let refused = await rig.model.delete(mining)
         guard case .failure(let error) = refused else { Issue.record("expected the delete to be refused"); return }
         #expect(error == .write(.homeserver("Request failed: 500")))
-        #expect(rig.model.feeds.map(\.id) == [miningID, "FEED0000000002"], "still there")
+        #expect(rig.model.feeds.map(\.id) == [miningID, bitcoinID], "still there")
 
         rig.sdk.setWriteFailure(nil)
         let deleted = await rig.model.delete(mining)
         guard case .success = deleted else { Issue.record("expected the delete to work"); return }
-        #expect(rig.model.feeds.map(\.id) == ["FEED0000000002"])
+        #expect(rig.model.feeds.map(\.id) == [bitcoinID])
         #expect(rig.sdk.writeCalls.last?.method == "DELETE")
         #expect(rig.sdk.writeCalls.last?.url == feedURL(miningID))
-        #expect(await rig.cached()?.map(\.id) == ["FEED0000000002"])
+        #expect(await rig.cached()?.map(\.id) == [bitcoinID])
     }
 
     // MARK: A listing that started before a write
@@ -271,7 +275,7 @@ struct CustomFeedWritesTests {
         let rig = Rig()
         await rig.model.onAppear()
         let created = try await rig.model.create(draft()).get()
-        #expect(await rig.cached()?.map(\.id) == [miningID, "FEED0000000002", created.id])
+        #expect(await rig.cached()?.map(\.id) == [miningID, bitcoinID, created.id])
         guard case .fresh(let cached) = await rig.repository.cached(viewer) else { Issue.record("expected the written list"); return }
         #expect(cached == rig.model.feeds)
     }
@@ -301,7 +305,7 @@ struct CustomFeedWritesTests {
         #expect(landed.id == a.id, "the edit hashes to A's file")
         #expect(rig.model.feeds.map(\.id) == [a.id], "B's old row is gone and there is one row under the new id")
         #expect(rig.model.feeds.first?.name == "B as A", "the row is the feed as written")
-        #expect(rig.sdk.writeCalls.map(\.method) == ["PUT", "PUT", "PUT", "DELETE"])
+        #expect(rig.sdk.writeCalls.map(\.method) == ["PUT", "PUT", "PUT", "DELETE", "DELETE"], "one PUT for the edit and public+private DELETEs for the old feed")
     }
 
     @Test func withoutAWriterNothingIsWritten() async {

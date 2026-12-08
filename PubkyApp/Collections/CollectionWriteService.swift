@@ -94,32 +94,27 @@ struct CollectionWriteService: Sendable {
         }
         do throws(SocialWriteError) {
             let post = try pinned.collectionObject(envelope)
-            try await pinned.put(url: post.url, json: post.json)
+            try await pinned.put(url: post.versionURL, json: post.json)
             return (post, uploaded)
         } catch {
             throw .write(error)
         }
     }
 
-    /// Adds `itemURI` to the collection `id`, or removes it. Reads the collection fresh from the homeserver (the iOS
-    /// stand-in for the web's local row: Nexus lags, so a second add read from there would drop the first, and the
-    /// homeserver's copy keeps the lock and anything else on the post), changes its members and PUTs it back under the same
-    /// id. When the fresh read already has the change (an add of a member that is there, a remove of one that is not)
-    /// nothing is sent (web `commitUpdateCollectionItem`).
+    /// Adds `itemURI` to the collection `id`, or removes it. Reads the latest version fresh from `/pub/social/v1/posts/{id}/`,
+    /// changes its members (preserving curator notes and `$unknown` members), and PUTs a new version leaf.
     func setMembership(of itemURI: String, inCollection id: String, add: Bool) async throws(CollectionWriteError) -> CollectionMembershipWrite {
         let pinned = try await pinnedService()
-        let json: String
+        let version: PublishedPostVersion
         do throws(SocialWriteError) {
-            json = try await pinned.publishedPost(id: id)
+            version = try await pinned.publishedPostVersion(id: id)
         } catch {
             if error.httpStatus == 404 { throw .notFound }
             throw .write(error)
         }
-        guard let content = Self.content(ofPostJSON: json) else { throw .invalidContent }
+        guard let content = Self.content(ofPostJSON: version.json) else { throw .invalidContent }
         // A deleted collection that Nexus keeps (replies, tags): the homeserver has nothing, but a stale copy could say so.
         guard content != PostTombstone.content else { throw .notFound }
-        // Strict on purpose: an envelope with a non-string item (a v1 `{uri, note}`) is refused before any PUT, so a 0.x
-        // write never drops a note. The readers use the lenient `CollectionContent.parse`.
         guard let current = CollectionRules.parse(content) else { throw .invalidContent }
         let next: CollectionRules.Envelope
         do throws(CollectionRules.Failure) {
@@ -127,10 +122,10 @@ struct CollectionWriteService: Sendable {
         } catch {
             throw .rules(error)
         }
-        guard next.items != current.items else { return CollectionMembershipWrite(content: content, changed: false) }
+        guard next.entries != current.entries else { return CollectionMembershipWrite(content: content, changed: false) }
         do throws(SocialWriteError) {
-            let edited = try pinned.editedCollectionObject(id: id, postJSON: json, envelope: next)
-            try await pinned.put(url: edited.url, json: edited.json)
+            let edited = try pinned.editedCollectionObject(id: id, headEditID: version.headEditID, postJSON: version.json, envelope: next)
+            try await pinned.put(url: edited.versionURL, json: edited.json)
             return CollectionMembershipWrite(content: edited.content, changed: true)
         } catch {
             throw .write(error)

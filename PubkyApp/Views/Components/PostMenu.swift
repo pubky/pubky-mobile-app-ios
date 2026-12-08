@@ -25,13 +25,14 @@ struct PostMenuActions: Equatable {
     init(post: TimelinePost, viewer: String?, isDeleted: Bool = false, editingEnabled: Bool = FeatureFlags.postEditing, webURL: URL) {
         let details = post.details
         link = webURL.appendingPathComponent("post").appendingPathComponent(details.author).appendingPathComponent(details.id).absoluteString
-        let isEnvelope = details.kind == "collection" || (details.kind == "long" && PostRenderCache.shared.article(details.content) != nil)
+        let postKind = PostKind(wireValue: details.kind)
+        let isEnvelope = postKind == .collection || (postKind == .article && PostRenderCache.shared.article(details.content) != nil)
         let hasText = !details.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         text = isEnvelope || !hasText || isDeleted ? nil : details.content
-        canDelete = !isDeleted && details.kind != "collection" && viewer != nil && viewer == details.author
+        canDelete = !isDeleted && postKind != .collection && viewer != nil && viewer == details.author
         let isOwn = viewer != nil && viewer == details.author
         // A kind the composer writes: `PostKind` knows a collection too, which has its own editor on the web.
-        let composerWritesKind = PostKind(rawValue: details.kind).map { $0 != .collection } ?? false
+        let composerWritesKind = postKind.map { $0 != .collection } ?? false
         let embedIsLoaded = post.post.relationships.reposted == nil || post.original != nil
         canEdit = editingEnabled && !isDeleted && isOwn && composerWritesKind && details.lock == nil && embedIsLoaded
         canReport = !isDeleted && viewer != nil && viewer != details.author

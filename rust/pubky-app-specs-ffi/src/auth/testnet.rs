@@ -913,3 +913,100 @@ async fn public_read_https_records() {
         Err(AppError::Network)
     );
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[pubky_testnet::test]
+async fn social_v1_migration_end_to_end() {
+    struct NoopProgress;
+    impl crate::social_v1_engine::V1MigrationProgressCallback for NoopProgress {
+        fn on_progress(&self, _progress: crate::social_v1_engine::V1MigrationProgress) {}
+    }
+
+    let net = testnet().await;
+    let sdk = net.sdk().unwrap();
+    let signer = sdk.signer(Keypair::random());
+    let _root = signer
+        .signup(&net.homeserver_app().public_key(), None)
+        .await
+        .unwrap();
+    let session = AppSession::from_sdk(
+        signer
+            .signin(ClientId::new("pubky.app").unwrap())
+            .await
+            .unwrap(),
+    );
+    let owner = session.pubky();
+
+    assert_eq!(
+        session
+            .clone()
+            .read_migration_flag(CancelToken::new())
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(!session
+        .clone()
+        .has_legacy_social_data(CancelToken::new())
+        .await
+        .unwrap());
+
+    session
+        .clone()
+        .put_text(
+            "/pub/pubky.app/posts/0035Q4D3H1SF0".into(),
+            r#"{"content":"hello testnet","kind":"short"}"#.into(),
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+    session
+        .clone()
+        .put_text(
+            "/pub/pubky.app/profile.json".into(),
+            r#"{"name":"Testnet User"}"#.into(),
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+    assert!(session
+        .clone()
+        .has_legacy_social_data(CancelToken::new())
+        .await
+        .unwrap());
+
+    let report = session
+        .clone()
+        .run_social_v1_migration(false, Box::new(NoopProgress), CancelToken::new())
+        .await
+        .unwrap();
+    assert_eq!(report.status, "done");
+    assert_eq!(report.transform_rev, 4);
+    assert_eq!(report.done, 2);
+    assert_eq!(report.total, 2);
+    assert_eq!(
+        session
+            .clone()
+            .read_migration_flag(CancelToken::new())
+            .await
+            .unwrap(),
+        Some(4)
+    );
+    let v1_profile = session
+        .sdk_session()
+        .storage()
+        .get("/pub/social/v1/profile.json")
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(v1_profile.contains("Testnet User"));
+    assert_eq!(owner, session.pubky());
+
+    let second = session
+        .run_social_v1_migration(false, Box::new(NoopProgress), CancelToken::new())
+        .await
+        .unwrap();
+    assert_eq!(second.status, "already_migrated");
+}

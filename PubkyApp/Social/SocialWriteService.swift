@@ -44,9 +44,15 @@ enum SocialWriteError: Error, Equatable, Sendable {
     }
 }
 
-/// Writes social objects to the signed-in user's homeserver: the object is built and validated by
-/// `pubky-app-specs` (`PubkyAppSpecsKit`), then PUT/DELETEd through the held session (`SessionHolder`). `sdk` is for the
-/// public reads.
+/// One stored version of a v1 post on the homeserver (`/pub/social/v1/posts/{id}/{editId}.json`).
+struct PublishedPostVersion: Equatable, Sendable {
+    let headEditID: String
+    let url: String
+    let json: String
+}
+
+/// Writes social v1 objects to the signed-in user's homeserver: the object is built and validated by
+/// `pubky-social-specs` (`PubkyAppSpecsKit`), then PUT/DELETEd through the held session (`SessionHolder`).
 struct SocialWriteService: Sendable {
     let sdk: any PubkySDKClient
     let holder: SessionHolder
@@ -54,75 +60,123 @@ struct SocialWriteService: Sendable {
     /// Set by `pinned()`: every call must run in this login.
     var pinnedEpoch: UInt64?
 
-    /// `PUT /pub/pubky.app/follows/{target}`.
+    /// `PUT /pub/social/v1/follows/{target}.json`.
     func follow(_ target: String) async throws(SocialWriteError) -> Void {
         let object: SpecsObject
         do {
-            object = try createFollow(author: pubky, followee: target)
+            object = try v1CreateFollow(author: pubky, followee: target)
         } catch {
             throw .invalid(String(describing: error))
         }
         try await put(url: object.url, json: object.json)
     }
 
-    /// `DELETE /pub/pubky.app/follows/{target}`.
+    /// Cross-epoch `DELETE` of a follow: legacy `/pub/pubky.app/follows/{target}` first (404 ignored), then
+    /// `/pub/social/v1/follows/{target}.json` (`v1DeletionPaths`).
     func unfollow(_ target: String) async throws(SocialWriteError) -> Void {
-        let object: SpecsObject
+        let paths: [String]
         do {
-            object = try createFollow(author: pubky, followee: target)
+            paths = try v1DeletionPaths(kind: "follow", id: target, listings: [])
         } catch {
             throw .invalid(String(describing: error))
         }
-        try await delete(url: object.url)
+        try await deletePaths(paths)
     }
 
-    /// `PUT /pub/pubky.app/tags/{hash(uri + label)}`. Returns the sanitized label specs will index.
+    /// `PUT /pub/social/v1/tags/{hash(uri + label)}.json`. Returns the sanitized label specs will index.
     @discardableResult
     func tag(uri: String, label: String) async throws(SocialWriteError) -> String {
-        let object = try Self.tagObject(author: pubky, uri: uri, label: label)
+        let object = try Self.tagObject(author: pubky, uri: Self.canonicalTargetURI(uri), label: label)
         try await put(url: object.url, json: object.json)
         return Self.label(in: object.json) ?? label
     }
 
-    /// `DELETE` of the same object: the id is a hash of `uri + label`, so it can be rebuilt.
+    /// Cross-epoch `DELETE` of a tag: removes any legacy 0.x copy first (ignoring 404), then `/pub/social/v1/tags/{id}.json`.
     func untag(uri: String, label: String) async throws(SocialWriteError) {
-        let object = try Self.tagObject(author: pubky, uri: uri, label: label)
-        try await delete(url: object.url)
-    }
-
-    /// A post, reply or repost object from `pubky-app-specs`: trims the content, mints a new timestamp id and
-    /// validates. Nothing is written; `put(url:json:)` sends it, and may send it again. `attachments` are file
-    /// URIs (`pubky://…/files/{id}`) in the order added; `nil` or empty writes none.
-    func postObject(content: String, kind: String, parent: String?, embed: SpecsPostEmbed? = nil, attachments: [String]? = nil) throws(SocialWriteError) -> SpecsObject {
-        do {
-            return try createPost(author: pubky, content: content, kind: kind, parent: parent, embed: embed, attachments: attachments?.isEmpty == true ? nil : attachments)
-        } catch {
-            throw .invalid(String(describing: error))
+        let canonical = Self.canonicalTargetURI(uri)
+        let v1 = try Self.tagObject(author: pubky, uri: canonical, label: label)
+        var paths: [String] = []
+        for legacyURI in Self.legacyTargetSpellings(uri) {
+            if let legacy = try? createTag(author: pubky, uri: legacyURI, label: label), !paths.contains(legacy.path) {
+                paths.append(legacy.path)
+            }
         }
+        paths.append(v1.path)
+        try await deletePaths(paths)
     }
 
-    /// `profile.json` from `pubky-app-specs` (web `createUser` over `user.normalizer.ts`): specs trims the name, bio
-    /// and link titles and normalises the URLs. Pass what the web passes: `bio` always (`""` writes `"bio":""`),
-    /// `links` as an array (`[]` writes `"links":[]`; nil would leave the key out). An empty `status` is left out, as
-    /// the web's `status || undefined`. An empty `image` is left out too; the web passes it to specs, which refuses
-    /// an empty URI, so its save fails. Nothing is written: `put(url:json:)` sends it to `Self.profileURI(pubky)`.
-    func profileObject(name: String, bio: String, image: String?, links: [SpecsUserLink]?, status: String?) throws(SocialWriteError) -> SpecsObject {
+    /// A v1 post, reply or repost object from `pubky-social-specs`: trims content, mints a timestamp id and validates.
+    /// Nothing is written; `put(url: object.versionUrl, json: object.json)` sends it.
+    func postObject(
+        content: String,
+        kind: String,
+        parent: String?,
+        embed: String? = nil,
+        attachments: [V1Attachment]? = nil
+    ) throws(SocialWriteError) -> V1PostObject {
         do {
-            return try createUser(
+            return try v1CreatePost(
                 author: pubky,
-                name: name,
-                bio: bio,
-                image: image?.isEmpty == true ? nil : image,
-                links: links,
-                status: status?.isEmpty == true ? nil : status
+                content: content,
+                kind: kind,
+                parent: parent,
+                embed: embed,
+                attachments: attachments ?? [],
+                lock: nil
             )
         } catch {
             throw .invalid(String(describing: error))
         }
     }
 
-    /// The user's `profile.json` as their homeserver has it now (web `HomeserverService.getFreshJson`): a public read,
-    /// no session. A missing file is a `.homeserver` error whose `httpStatus` is 404.
+    /// A v1 article object from `pubky-social-specs` with `{title, body, cover_image?}` envelope.
+    func articleObject(
+        title: String,
+        body: String,
+        coverImage: String?,
+        attachments: [V1Attachment]? = nil
+    ) throws(SocialWriteError) -> V1PostObject {
+        do {
+            return try v1CreateArticle(
+                author: pubky,
+                title: title,
+                body: body,
+                coverImage: coverImage?.isEmpty == true ? nil : coverImage,
+                attachments: attachments ?? [],
+                lock: nil
+            )
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
+    /// `/pub/social/v1/profile.json` from `pubky-social-specs`. When `existingJSON` is passed, unknown `$unknown`
+    /// (`extra`) members survive the rewrite (ADR-0027).
+    func profileObject(
+        name: String,
+        bio: String,
+        image: String?,
+        links: [SpecsUserLink]?,
+        status: String?,
+        existingJSON: String? = nil
+    ) throws(SocialWriteError) -> SpecsObject {
+        do {
+            return try v1CreateUser(
+                author: pubky,
+                name: name,
+                bio: bio,
+                image: image?.isEmpty == true ? nil : image,
+                links: links,
+                status: status?.isEmpty == true ? nil : status,
+                existingJson: existingJSON
+            )
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
+    /// The user's `/pub/social/v1/profile.json` as their homeserver has it now (public read, no session).
+    /// A missing file is a `.homeserver` error whose `httpStatus` is 404.
     func publishedProfile() async throws(SocialWriteError) -> String {
         do throws(PublicReadError) {
             return try await sdk.getPublic(url: Self.profileURI(pubky))
@@ -133,25 +187,92 @@ struct SocialWriteService: Sendable {
 
     // MARK: Articles and edits
 
-    /// An article's `content` (web `buildArticleContent`): `{"title":…,"body":…}`, each trimmed as JavaScript trims,
-    /// serialized as `JSON.stringify` does. Built by the specs kit, so the bytes match. Named `articleJSON` because a
-    /// static `articleContent` would shadow the kit's function of that name and call itself.
+    /// Legacy envelope helper kept for local previews; article writes go through `articleObject` / `editedArticleObject`.
     static func articleJSON(title: String, body: String) -> String { articleContent(title: title, body: body) }
 
-    /// The post `id` rebuilt with `content` under its own id and URL (web `PostNormalizer.toEdit` → specs `editPost`):
-    /// the other fields are the stored post's, sanitized and validated again. Nothing is written; `put(url:json:)` sends
-    /// it.
-    func editedPostObject(id: String, content: String, kind: String, parent: String?, embed: SpecsPostEmbed?, attachments: [String]?, lock: String?) throws(SocialWriteError) -> SpecsObject {
+    /// A versioned v1 edit of `id`, preserving `kind`, `parent`, `embed`, `attachments`, `lock` and `$unknown` members.
+    func editedPostObject(
+        id: String,
+        headEditID: String,
+        existingJSON: String,
+        content: String
+    ) throws(SocialWriteError) -> V1PostObject {
         do {
-            return try editPost(author: pubky, postId: id, content: content, kind: kind, parent: parent, embed: embed, attachments: attachments?.isEmpty == true ? nil : attachments, lock: lock)
+            return try v1EditPost(
+                author: pubky,
+                postId: id,
+                headEditId: headEditID,
+                existingJson: existingJSON,
+                content: content
+            )
         } catch {
             throw .invalid(String(describing: error))
         }
     }
 
+    /// A versioned v1 edit of an article, preserving post-level and envelope-level unknown members.
+    func editedArticleObject(
+        id: String,
+        headEditID: String,
+        existingJSON: String,
+        title: String,
+        body: String,
+        coverImage: String?
+    ) throws(SocialWriteError) -> V1PostObject {
+        do {
+            return try v1EditArticle(
+                author: pubky,
+                postId: id,
+                headEditId: headEditID,
+                existingJson: existingJSON,
+                title: title,
+                body: body,
+                coverImage: coverImage?.isEmpty == true ? nil : coverImage
+            )
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
+    /// Lists `/pub/social/v1/posts/{id}/` and reads the latest version leaf (`headEditID`, `url`, `json`).
+    /// Throws `.homeserver` with `httpStatus == 404` when no version exists.
+    func publishedPostVersion(id: String) async throws(SocialWriteError) -> PublishedPostVersion {
+        let dir = "/pub/social/v1/posts/\(id)/"
+        let entries: [String]
+        do {
+            entries = try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
+                try await session.listAll(path: dir)
+            }
+        } catch {
+            throw SocialWriteError(sessionFailure: error)
+        }
+        let versions: [(editID: String, url: String)] = entries.compactMap { url in
+            guard let parsed = try? v1ParseUri(uri: url),
+                  parsed.resource == "posts",
+                  parsed.resourceId == id,
+                  let editID = parsed.editId,
+                  !editID.isEmpty
+            else { return nil }
+            return (editID, url)
+        }
+        guard let latest = versions.max(by: { $0.editID < $1.editID }) else {
+            throw .homeserver("\(FFIHTTPStatus.marker)404")
+        }
+        let json: String?
+        do {
+            json = try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
+                try await session.getText(path: latest.url)
+            }
+        } catch {
+            throw SocialWriteError(sessionFailure: error)
+        }
+        guard let json else { throw .homeserver("\(FFIHTTPStatus.marker)404") }
+        return PublishedPostVersion(headEditID: latest.editID, url: latest.url, json: json)
+    }
+
     // MARK: Media
 
-    /// A copy of this service tied to the current login: every later write of one publish (file records, the post, its
+    /// A copy of this service tied to the current login: every later write of one publish (media files, the post, its
     /// tags, rollback DELETEs) stops with `.notSignedIn` once that login ends, even if the same pubky signs in again.
     /// Credential recovery is not a new login, and a locked phone does not matter: the session is in memory.
     /// `.notSignedIn` when there is no session for `pubky`.
@@ -162,10 +283,48 @@ struct SocialWriteService: Sendable {
         return pinned
     }
 
-    /// The blob's bytes, streamed from `upload.fileURL` through the held session: the crate has the watchdog and the retries.
-    /// `.accepted`: the session reports success without the status.
+    /// Streams raw bytes for a v1 media file directly to `/pub/social/v1/files/{hash}.{ext}`.
+    func putMediaFile(url: String, fileURL: URL) async throws(BlobTransportError) -> PutOutcome {
+        do {
+            try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
+                try await session.putFile(path: url, fileURL: fileURL)
+            }
+            return .accepted(status: 200)
+        } catch {
+            throw BlobTransportError(sessionFailure: error)
+        }
+    }
+
+    /// Authenticated `HEAD` check for whether a v1 media file already exists at `url`.
+    func mediaFileExists(url: String) async -> Bool {
+        do {
+            return try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
+                try await session.exists(path: url)
+            }
+        } catch {
+            // Anything other than a clean false counts as "may already exist" so rollback never deletes shared media.
+            return true
+        }
+    }
+
+    /// A v1 content-addressed media file descriptor (`/pub/social/v1/files/{hash}.{ext}`).
+    func v1FileObject(data: Data, contentType: String) throws(SocialWriteError) -> V1MediaFile {
+        do {
+            return try v1CreateFile(author: pubky, data: data, contentType: contentType)
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+    }
+
+    /// Streams raw bytes for a media upload through the held session: v1 `/pub/social/v1/files/{v1Filename}` when
+    /// `v1Filename` is set, else legacy `/pub/pubky.app/blobs/{blobID}`.
     func putBlob(_ upload: BlobUpload) async throws(BlobTransportError) -> PutOutcome {
-        let path = blobUri(author: upload.owner, blobId: upload.blobID)
+        let path: String
+        if let filename = upload.v1Filename {
+            path = v1FileUri(author: upload.owner, filename: filename)
+        } else {
+            path = blobUri(author: upload.owner, blobId: upload.blobID)
+        }
         do {
             try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
                 try await session.putFile(path: path, fileURL: upload.fileURL)
@@ -176,27 +335,7 @@ struct SocialWriteService: Sendable {
         }
     }
 
-    /// A blob from `pubky-app-specs` (web `createBlob`): its content-hash id, path, `pubky://` URL and the ETag the
-    /// homeserver will report. Nothing is written; the bytes go out through the blob transport.
-    func blobObject(data: Data) throws(SocialWriteError) -> SpecsBlob {
-        do {
-            return try createBlob(author: pubky, data: data)
-        } catch {
-            throw .invalid(String(describing: error))
-        }
-    }
-
-    /// A file record from `pubky-app-specs` (web `createFile(name, src, content_type, size)`): `src` is the blob URL,
-    /// `size` the bytes uploaded. Mints a new timestamp id; nothing is written.
-    func fileObject(name: String, src: String, contentType: String, size: Int) throws(SocialWriteError) -> SpecsObject {
-        do {
-            return try createFile(author: pubky, name: name, src: src, contentType: contentType, size: UInt64(max(size, 0)))
-        } catch {
-            throw .invalid(String(describing: error))
-        }
-    }
-
-    /// `DELETE`s one of the signed-in user's own `pubky://…/pub/…` URLs (a blob or a file record).
+    /// `DELETE`s one of the signed-in user's own `pubky://` URLs or `/pub/…` / `/priv/…` paths.
     func delete(url: String) async throws(SocialWriteError) {
         do {
             try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
@@ -204,6 +343,19 @@ struct SocialWriteService: Sendable {
             }
         } catch {
             throw SocialWriteError(sessionFailure: error)
+        }
+    }
+
+    /// Deletes each path in order, treating 404 as already gone (cross-epoch deletion helper).
+    func deletePaths(_ paths: [String]) async throws(SocialWriteError) {
+        for raw in paths {
+            let url = raw.hasPrefix("pubky://") ? raw : "pubky://\(pubky)\(raw.hasPrefix("/") ? raw : "/\(raw)")"
+            do {
+                try await delete(url: url)
+            } catch {
+                if error.httpStatus == 404 { continue }
+                throw error
+            }
         }
     }
 
@@ -219,29 +371,87 @@ struct SocialWriteService: Sendable {
         }
     }
 
-    /// `DELETE /pub/pubky.app/posts/{id}` of one of the signed-in user's own posts (web `commitDelete`). Always
-    /// sent: Nexus decides whether the post disappears or stays as a `[DELETED]` tombstone because replies,
-    /// reposts or tags still point at it. This request leaves the post's tags and files alone: `DeletedPostsModel`
-    /// deletes the files afterwards when nothing points at the post (`FeatureFlags.deletePostFiles`).
+    /// Cross-epoch delete of one of the signed-in user's posts: lists v1 public and private version dirs, plans
+    /// ordered deletions (`v1PlanPostDelete`: legacy first, then versions oldest-first, pub before priv), and deletes each.
     func deletePost(id: String) async throws(SocialWriteError) {
-        try await delete(url: Self.postURI(author: pubky, id: id))
+        let pubPrefix = "/pub/social/v1/posts/\(id)/"
+        let privPrefix = "/priv/social/v1/posts/\(id)/"
+        let (pubEntries, privEntries): ([String], [String])
+        do {
+            (pubEntries, privEntries) = try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
+                let pub = try await session.listAll(path: pubPrefix)
+                let priv = try await session.listAll(path: privPrefix)
+                return (pub, priv)
+            }
+        } catch {
+            throw SocialWriteError(sessionFailure: error)
+        }
+        let stripHost: (String) -> String = { url in
+            SocialURI.parse(url)?.path ?? url
+        }
+        let pubPaths = pubEntries.map(stripHost)
+        let privPaths = privEntries.map(stripHost)
+        let plan: V1PostDeletePlan
+        do {
+            plan = try v1PlanPostDelete(
+                owner: pubky,
+                postId: id,
+                legacyPaths: ["/pub/pubky.app/posts/\(id)"],
+                v1PublicPaths: pubPaths,
+                v1PrivatePaths: privPaths,
+                versionJsons: []
+            )
+        } catch {
+            throw .invalid(String(describing: error))
+        }
+        try await deletePaths(plan.deletes)
     }
 
-    /// The URI a tag on a profile points at (`pubky://…/pub/pubky.app/profile.json`).
-    static func profileURI(_ pubky: String) -> String { userUri(userId: pubky) }
+    /// The canonical v1 profile URI (`pubky://{pubky}/pub/social/v1/profile.json`).
+    static func profileURI(_ pubky: String) -> String { v1UserUri(userId: pubky) }
 
-    /// The URI a tag on a post points at.
-    static func postURI(author: String, id: String) -> String { postUri(author: author, postId: id) }
+    /// The canonical versionless v1 post URI (`pubky://{author}/pub/social/v1/posts/{id}`).
+    static func postURI(author: String, id: String) -> String { v1PostUri(author: author, postId: id) }
 
-    /// What `pubky-app-specs` will store for `label` (trimmed, lower-cased), or nil when invalid.
+    /// Canonicalizes any 0.x or versioned v1 social post/profile URI to its canonical v1 reference spelling.
+    /// Foreign namespaces (e.g. `/pub/eventky.app/posts/…`) and non-pubky URLs are left unchanged.
+    static func canonicalTargetURI(_ uri: String) -> String {
+        guard let parts = SocialURI.parse(uri) else { return uri }
+        if isSocialPostPath(parts.path), let post = SocialURI.post(uri) {
+            return v1PostUri(author: post.author, postId: post.id)
+        }
+        if SocialURI.isProfilePath(parts.path) {
+            return v1UserUri(userId: parts.authority)
+        }
+        return uri
+    }
+
+    /// Legacy 0.x target spellings corresponding to `uri` (used by `untag` to delete migrated tags too).
+    static func legacyTargetSpellings(_ uri: String) -> [String] {
+        guard let parts = SocialURI.parse(uri) else { return [uri] }
+        if isSocialPostPath(parts.path), let post = SocialURI.post(uri) {
+            return [postUri(author: post.author, postId: post.id), v1PostUri(author: post.author, postId: post.id)]
+        }
+        if SocialURI.isProfilePath(parts.path) {
+            return [userUri(userId: parts.authority), v1UserUri(userId: parts.authority)]
+        }
+        return [uri]
+    }
+
+    private static func isSocialPostPath(_ path: String) -> Bool {
+        path.hasPrefix("/pub/pubky.app/posts/")
+            || path.hasPrefix("/pub/social/v1/posts/")
+            || path.hasPrefix("/priv/social/v1/posts/")
+    }
+
+    /// What `pubky-social-specs` stores for `label` (frozen-trim + ASCII lowercase), or nil when invalid.
     static func sanitizedLabel(_ label: String) -> String? {
-        guard let object = try? createTag(author: "8pinxxgqs41n4aididenw5apqp1urfmzdztr8jt4abrkdn435ewo", uri: "pubky://x", label: label) else { return nil }
-        return Self.label(in: object.json)
+        try? v1ValidateTagLabel(label: label)
     }
 
     private static func tagObject(author: String, uri: String, label: String) throws(SocialWriteError) -> SpecsObject {
         do {
-            return try createTag(author: author, uri: uri, label: label)
+            return try v1CreateTag(author: author, uri: uri, label: label)
         } catch {
             throw .invalid(String(describing: error))
         }

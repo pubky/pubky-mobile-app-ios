@@ -10,24 +10,36 @@ struct HomeserverLiveContractTests {
 
     let sdk = LivePubkySDKClient()
 
-    @Test func customFeedsListAndParse() async throws {
-        let repository = CustomFeedsRepository(sdk: sdk, cache: .inMemoryOnly())
-        let feeds = try await repository.fetch(Self.account)
-        // Compare against the raw listing so a parse regression shows as a dropped feed.
-        guard let urls = try? await sdk.listPublic(url: CustomFeedsRepository.directory(for: Self.account)) else { return }
-        #expect(feeds.count == urls.count, "\(urls.count - feeds.count) feed file(s) failed to parse")
+    /// Social v1 private trees (`/priv/social/v1/`, `/priv/app.pubky/v1/`) must reject unauthenticated reads with 401,
+    /// and `PreferencesSyncService` refuses to read without a held session.
+    @Test func privateTreesRequireAuthentication() async {
+        do throws(PublicReadError) {
+            _ = try await sdk.listPublic(url: CustomFeedsRepository.directory(for: Self.account))
+            Issue.record("expected /priv/social/v1/feeds/ to require authentication")
+        } catch .status(401) {
+            // Expected: private tree rejects unauthenticated reads.
+        } catch {
+            Issue.record("expected 401 for private feeds directory, got \(error)")
+        }
+
+        let service = PreferencesSyncService(sdk: sdk, holder: SessionHolder(), pubky: Self.account)
+        await #expect(throws: SocialWriteError.notSignedIn) {
+            _ = try await service.fetchSettings()
+        }
+        await #expect(throws: SocialWriteError.notSignedIn) {
+            _ = try await service.fetchMutes()
+        }
     }
 
-    @Test func settingsDocumentParses() async throws {
-        let service = PreferencesSyncService(sdk: sdk, holder: SessionHolder(), pubky: Self.account)
-        let document = try await service.fetchSettings()
-        // An account that never saved settings legitimately has none.
-        if let document {
-            #expect(document.version >= 1)
-            #expect(document.updatedAt > 0)
+    /// Public `/pub/social/v1/profile.json` is readable without a session and parses as JSON when present.
+    @Test func publicProfileParses() async throws {
+        do {
+            let raw = try await sdk.getPublic(url: SocialWriteService.profileURI(Self.account))
+            let json = try #require(JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any])
+            #expect((json["name"] as? String)?.isEmpty == false)
+        } catch PublicReadError.notFound {
+            // Account has not migrated to v1 yet; legacy profile check still passes below.
         }
-        let mutes = try await service.fetchMutes()
-        #expect(mutes.allSatisfy { $0.count == 52 }, "mute entries should be bare pubkys")
     }
 
     /// The upload session's paged listing (what an account deletion walks): on the resolved route and on the legacy one

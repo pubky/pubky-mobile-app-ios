@@ -119,13 +119,13 @@ struct HotAndSearchModelTests {
         #expect(model.usersPhase == .loaded)
         #expect(model.users.count == 2)
         #expect(model.posts.filter.sort == .popularity)
-        let hot = http.requests.compactMap(\.url).first { $0.path.hasSuffix("/v0/tags/hot") }
+        let hot = http.requests.compactMap(\.url).first { $0.path.hasSuffix("/v1/tags/hot") }
         let items = hot.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
         #expect(items.contains(URLQueryItem(name: "timeframe", value: "this_month")))
         #expect(!items.contains { $0.name == "reach" }, "reach=all omits the parameter")
 
         await model.apply(filter: HotFilter(reach: .friends, timeframe: .today))
-        let latest = http.requests.compactMap(\.url).last { $0.path.hasSuffix("/v0/tags/hot") }
+        let latest = http.requests.compactMap(\.url).last { $0.path.hasSuffix("/v1/tags/hot") }
         let latestItems = latest.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
         #expect(latestItems.contains(URLQueryItem(name: "reach", value: "friends")))
         #expect(latestItems.contains(URLQueryItem(name: "timeframe", value: "today")))
@@ -136,10 +136,10 @@ struct HotAndSearchModelTests {
         FakeHTTPClient { request in
             guard let url = request.url else { return .http(status: 404, body: Data()) }
             let timeframe = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "timeframe" }?.value ?? ""
-            if url.path.hasSuffix("/v0/tags/hot") {
+            if url.path.hasSuffix("/v1/tags/hot") {
                 return .http(status: 200, body: NexusFixtures.data([["label": "tag-\(timeframe)", "taggers_id": [], "tagged_count": 1, "taggers_count": 1]]))
             }
-            if url.path.hasSuffix("/v0/stream/users"), url.query?.contains("influencers") == true {
+            if url.path.hasSuffix("/v1/stream/users"), url.query?.contains("influencers") == true {
                 return .http(status: 200, body: NexusFixtures.data([NexusFixtures.userJSON(id: NexusFixtures.author, name: "user-\(timeframe)")]))
             }
             return NexusFixtures.responder()(request)
@@ -202,14 +202,14 @@ struct HotAndSearchModelTests {
         #expect(model.tagPeople.map(\.name) == ["Fixture Author"])
         #expect(model.tagCollections.map(\.details.kind) == ["collection"])
         #expect(model.tagPosts?.phase == .loaded)
-        let stream = http.requests.compactMap(\.url).last { $0.path.hasSuffix("/v0/stream/posts") && URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "kind" } == false }
+        let stream = http.requests.compactMap(\.url).last { $0.path.hasSuffix("/v1/stream/posts") && URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "kind" } == false }
         #expect(URLComponents(url: stream!, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "tags", value: "bitcoin")) == true)
         #expect(model.recent == ["#bitcoin"])
 
         model.query = "keys"
         await model.submit()
         #expect(model.selectedTags == ["bitcoin", "keys"], "in tag mode, Return adds another chip")
-        let combined = http.requests.compactMap(\.url).last { $0.path.hasSuffix("/v0/search/users/by_tags") }
+        let combined = http.requests.compactMap(\.url).last { $0.path.hasSuffix("/v1/search/users/by_tags") }
         #expect(URLComponents(url: combined!, resolvingAgainstBaseURL: false)?.queryItems?.contains(URLQueryItem(name: "tags", value: "bitcoin,keys")) == true)
 
         await model.addTag("bitcoin")
@@ -221,8 +221,8 @@ struct HotAndSearchModelTests {
     }
 }
 
-private func isPostSearch(_ request: URLRequest) -> Bool { request.url?.path.hasSuffix("/v0/search/posts/by_content") == true }
-private func isAnySearch(_ request: URLRequest) -> Bool { request.url?.path.contains("/v0/search/") == true }
+private func isPostSearch(_ request: URLRequest) -> Bool { request.url?.path.hasSuffix("/v1/search/posts/by_content") == true }
+private func isAnySearch(_ request: URLRequest) -> Bool { request.url?.path.contains("/v1/search/") == true }
 
 @MainActor
 struct SearchModelTests {

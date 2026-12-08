@@ -45,13 +45,13 @@ struct ModeratedUsersTests {
                 return json
             }
             let post = NexusFixtures.postJSON(id: "0035QMU000001", author: author, content: "A post", indexedAt: 1_789_620_000_000)
-            if path.hasSuffix("/v0/stream/users/by_ids") {
+            if path.hasSuffix("/v1/stream/users/by_ids") {
                 let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
                 return .http(status: 200, body: NexusFixtures.data((body?["user_ids"] as? [String] ?? []).map(user)))
             }
-            if path.hasSuffix("/v0/stream/posts") { return .http(status: 200, body: NexusFixtures.data([post])) }
-            if path.contains("/v0/post/") { return .http(status: 200, body: NexusFixtures.data(post)) }
-            if path.contains("/v0/user/") { return .http(status: 200, body: NexusFixtures.data(user(path.split(separator: "/").last.map(String.init) ?? ""))) }
+            if path.hasSuffix("/v1/stream/posts") { return .http(status: 200, body: NexusFixtures.data([post])) }
+            if path.contains("/v1/post/") { return .http(status: 200, body: NexusFixtures.data(post)) }
+            if path.contains("/v1/user/") { return .http(status: 200, body: NexusFixtures.data(user(path.split(separator: "/").last.map(String.init) ?? ""))) }
             return .http(status: 404, body: Data())
         }
     }
@@ -193,7 +193,7 @@ struct ModeratedUsersTests {
         let defaults = try makeDefaults()
         defer { defaults.removePersistentDomain(forName: suite) }
         let http = nexus(flagged: flags(Self.flagged, Self.another))
-        let heldPath = "/v0/user/\(Self.flagged)"
+        let heldPath = "/v1/user/\(Self.flagged)"
         http.hold { $0.url?.path.hasSuffix(heldPath) == true }
         let (repository, users) = launch(http, cache: .inMemoryOnly(), defaults: defaults)
 

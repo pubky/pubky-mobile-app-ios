@@ -146,12 +146,12 @@ struct NexusEndpoints: Sendable {
     // MARK: Streams
 
     func postStream(_ query: PostStreamQuery) -> URL {
-        nexus("v0/stream/posts", query: query.queryItems)
+        nexus("v1/stream/posts", query: query.queryItems)
     }
 
-    var postsByIDs: URL { nexus("v0/stream/posts/by_ids") }
+    var postsByIDs: URL { nexus("v1/stream/posts/by_ids") }
 
-    /// `v0/stream/users?source=…&user_id=…` (recommended, influencers, followers, …). `reach` and
+    /// `v1/stream/users?source=…&user_id=…` (recommended, influencers, followers, …). `reach` and
     /// `timeframe` scope the influencers source; `reach` needs `user_id`.
     func userStream(source: UserStreamSource, userID: String?, viewerID: String?, limit: Int, skip: Int? = nil, reach: String? = nil, timeframe: HotTimeframe? = nil) -> URL {
         var items = [URLQueryItem(name: "source", value: source.rawValue)]
@@ -161,10 +161,10 @@ struct NexusEndpoints: Sendable {
         if let timeframe { items.append(URLQueryItem(name: "timeframe", value: timeframe.rawValue)) }
         items.append(URLQueryItem(name: "limit", value: String(limit)))
         if let skip { items.append(URLQueryItem(name: "skip", value: String(skip))) }
-        return nexus("v0/stream/users", query: items)
+        return nexus("v1/stream/users", query: items)
     }
 
-    /// `v0/tags/hot?limit=…&taggers_limit=…&timeframe=…&reach=…&user_id=…`.
+    /// `v1/tags/hot?limit=…&taggers_limit=…&timeframe=…&reach=…&user_id=…`.
     func hotTags(limit: Int, taggersLimit: Int? = nil, timeframe: HotTimeframe? = nil, reach: String? = nil, userID: String? = nil) -> URL {
         var items = [URLQueryItem(name: "limit", value: String(limit))]
         if let taggersLimit { items.append(URLQueryItem(name: "taggers_limit", value: String(taggersLimit))) }
@@ -173,90 +173,91 @@ struct NexusEndpoints: Sendable {
             items.append(URLQueryItem(name: "reach", value: reach))
             items.append(URLQueryItem(name: "user_id", value: userID))
         }
-        return nexus("v0/tags/hot", query: items)
+        return nexus("v1/tags/hot", query: items)
     }
 
     // MARK: Search (web `search.api.ts`)
 
-    /// `v0/search/tags/by_prefix/{prefix}` → labels.
+    /// `v1/search/tags/by_prefix/{prefix}` → labels.
     func searchTags(prefix: String, limit: Int) -> URL {
-        nexus("v0/search/tags/by_prefix", segment: prefix, query: [URLQueryItem(name: "limit", value: String(limit))])
+        nexus("v1/search/tags/by_prefix", segment: prefix, query: [URLQueryItem(name: "limit", value: String(limit))])
     }
 
-    /// `v0/search/users/by_name/{prefix}` → user ids. Display names hold spaces and non-ASCII, so
+    /// `v1/search/users/by_name/{prefix}` → user ids. Display names hold spaces and non-ASCII, so
     /// the prefix is one percent-encoded path segment.
     func searchUsers(prefix: String, limit: Int) -> URL {
-        nexus("v0/search/users/by_name", segment: prefix, query: [URLQueryItem(name: "limit", value: String(limit))])
+        nexus("v1/search/users/by_name", segment: prefix, query: [URLQueryItem(name: "limit", value: String(limit))])
     }
 
-    /// `v0/search/users/by_id/{prefix}` → user ids starting with `prefix` (web `searchApi.byUser`).
+    /// `v1/search/users/by_id/{prefix}` → user ids starting with `prefix` (web `searchApi.byUser`).
     func searchUsers(byID prefix: String, limit: Int) -> URL {
-        nexus("v0/search/users/by_id", segment: prefix, query: [URLQueryItem(name: "limit", value: String(limit))])
+        nexus("v1/search/users/by_id", segment: prefix, query: [URLQueryItem(name: "limit", value: String(limit))])
     }
 
-    /// `v0/search/users/by_tags?tags=a,b` → `{user_id, score}` hits, people tagged with those labels.
+    /// `v1/search/users/by_tags?tags=a,b` → `{user_id, score}` hits, people tagged with those labels.
     func searchUsers(byTags tags: [String], limit: Int) -> URL {
-        nexus("v0/search/users/by_tags", query: [URLQueryItem(name: "tags", value: tags.joined(separator: ",")), URLQueryItem(name: "limit", value: String(limit))])
+        nexus("v1/search/users/by_tags", query: [URLQueryItem(name: "tags", value: tags.joined(separator: ",")), URLQueryItem(name: "limit", value: String(limit))])
     }
 
-    /// `v0/search/posts/by_content?q=…` → `{post_key, score}` hits.
+    /// `v1/search/posts/by_content?q=…` → `{post_key, score}` hits.
     func searchPosts(query: String, limit: Int, skip: Int? = nil) -> URL {
         var items = [URLQueryItem(name: "q", value: query), URLQueryItem(name: "limit", value: String(limit))]
         if let skip { items.append(URLQueryItem(name: "skip", value: String(skip))) }
-        return nexus("v0/search/posts/by_content", query: items)
+        return nexus("v1/search/posts/by_content", query: items)
     }
 
     // MARK: Notifications
 
-    /// `v0/user/{id}/notifications?limit=…&end=…` (descending by timestamp; `end` pages older).
+    /// `v1/user/{id}/notifications?limit=…&end=…` (descending by timestamp; `end` pages older).
     func notifications(_ pubky: String, limit: Int, end: NexusTimestamp? = nil) -> URL {
         var items = [URLQueryItem(name: "limit", value: String(limit))]
         if let end { items.append(URLQueryItem(name: "end", value: String(end))) }
-        return nexus("v0/user/\(pubky)/notifications", query: items)
+        return nexus("v1/user/\(pubky)/notifications", query: items)
     }
 
-    var usersByIDs: URL { nexus("v0/stream/users/by_ids") }
+    var usersByIDs: URL { nexus("v1/stream/users/by_ids") }
+    /// Kept on `/v0/` for legacy 0.x files; v1 media URIs resolve directly to `/v1/static/files/`.
     var filesByIDs: URL { nexus("v0/files/by_ids") }
 
     // MARK: Posts
 
     func postView(author: String, postID: String, viewerID: String?) -> URL {
-        nexus("v0/post/\(author)/\(postID)", query: viewerQuery(viewerID))
+        nexus("v1/post/\(author)/\(postID)", query: viewerQuery(viewerID))
     }
 
-    /// `v0/post/{author}/{id}/tags?skip_tags=…&limit_tags=…&viewer_id=…`: the post's tags. The post view only carries
+    /// `v1/post/{author}/{id}/tags?skip_tags=…&limit_tags=…&viewer_id=…`: the post's tags. The post view only carries
     /// the first five (web `NexusPostService.getPostTags`).
     func postTags(author: String, postID: String, viewerID: String?, skip: Int, limit: Int) -> URL {
-        nexus("v0/post/\(author)/\(postID)/tags", query: [URLQueryItem(name: "skip_tags", value: String(skip)), URLQueryItem(name: "limit_tags", value: String(limit))] + viewerQuery(viewerID))
+        nexus("v1/post/\(author)/\(postID)/tags", query: [URLQueryItem(name: "skip_tags", value: String(skip)), URLQueryItem(name: "limit_tags", value: String(limit))] + viewerQuery(viewerID))
     }
 
     // MARK: Users
 
     func userView(_ pubky: String, viewerID: String?) -> URL {
-        nexus("v0/user/\(pubky)", query: viewerQuery(viewerID))
+        nexus("v1/user/\(pubky)", query: viewerQuery(viewerID))
     }
 
     func userDetails(_ pubky: String) -> URL {
-        nexus("v0/user/\(pubky)/details")
+        nexus("v1/user/\(pubky)/details")
     }
 
-    /// `v0/user/{id}/tags?skip_tags=…&limit_tags=…&viewer_id=…`: the profile's tags, most tagged first. The user
+    /// `v1/user/{id}/tags?skip_tags=…&limit_tags=…&viewer_id=…`: the profile's tags, most tagged first. The user
     /// view only carries the first five (web `NexusUserService.tags`).
     func userTags(_ pubky: String, viewerID: String?, skip: Int, limit: Int) -> URL {
-        nexus("v0/user/\(pubky)/tags", query: [URLQueryItem(name: "skip_tags", value: String(skip)), URLQueryItem(name: "limit_tags", value: String(limit))] + viewerQuery(viewerID))
+        nexus("v1/user/\(pubky)/tags", query: [URLQueryItem(name: "skip_tags", value: String(skip)), URLQueryItem(name: "limit_tags", value: String(limit))] + viewerQuery(viewerID))
     }
 
     func bootstrap(_ pubky: String) -> URL {
-        nexus("v0/bootstrap/\(pubky)")
+        nexus("v1/bootstrap/\(pubky)")
     }
 
     // MARK: Onboarding
 
-    /// `v0/stream/users/ids?source=starter_pack&tags=a,b&viewer_id=…&limit=…`: the ids of people to follow for these
+    /// `v1/stream/users/ids?source=starter_pack&tags=a,b&viewer_id=…&limit=…`: the ids of people to follow for these
     /// interests, in the order the tags were picked (web `userStreamApi.starterPack`). Nexus leaves out `viewerID` and
     /// everyone they follow.
     func starterPackUserIDs(tags: [String], viewerID: String, limit: Int) -> URL {
-        nexus("v0/stream/users/ids", query: [
+        nexus("v1/stream/users/ids", query: [
             URLQueryItem(name: "source", value: "starter_pack"),
             URLQueryItem(name: "tags", value: tags.joined(separator: ",")),
             URLQueryItem(name: "viewer_id", value: viewerID),
@@ -264,10 +265,10 @@ struct NexusEndpoints: Sendable {
         ])
     }
 
-    /// `v0/ingest/{pubky}` (PUT), which asks Nexus to index a pubky it does not know (web `bootstrapApi.ingest`). The
+    /// `v1/ingest/{pubky}` (PUT), which asks Nexus to index a pubky it does not know (web `bootstrapApi.ingest`). The
     /// pubky is one encoded path segment.
     func ingest(_ pubky: String) -> URL {
-        nexus("v0/ingest", segment: pubky)
+        nexus("v1/ingest", segment: pubky)
     }
 
     // MARK: CDN

@@ -156,7 +156,7 @@ private struct Rig {
         )
     }
 
-    static let profileURI = "pubky://\(viewer)/pub/pubky.app/profile.json"
+    static let profileURI = SocialWriteService.profileURI(viewer)
 
     var profilePuts: [(method: String, url: String, content: String)] {
         sdk.writeCalls.filter { $0.method == "PUT" && $0.url == Self.profileURI }
@@ -176,8 +176,8 @@ private struct Rig {
         sdk.setPublicFile(String(decoding: NexusFixtures.data(object), as: UTF8.self), at: Self.profileURI)
     }
 
-    var fileRecordPuts: [(method: String, url: String, content: String)] {
-        sdk.writeCalls.filter { $0.method == "PUT" && $0.url.contains("/files/") }
+    var uploadedFileURIs: [String] {
+        transport.putCalls.compactMap(\.upload.v1Filename).map { "pubky://\(viewer)/pub/social/v1/files/\($0)" }
     }
 
     /// The body of the last profile PUT.
@@ -221,11 +221,11 @@ private struct Rig {
         await repository.cache.write(user, key: NexusRepository.Key.userView(viewer, viewer: viewer))
     }
 
-    var userRequests: Int { http.requests.filter { $0.url?.path.contains("/v0/user/") == true }.count }
+    var userRequests: Int { http.requests.filter { $0.url?.path.contains("/v1/user/") == true }.count }
 
-    /// The `PUT …/v0/ingest/<viewer>` requests Nexus saw.
+    /// The `PUT …/v1/ingest/<viewer>` requests Nexus saw.
     var ingestRequests: [URLRequest] {
-        http.requests.filter { $0.httpMethod == "PUT" && $0.url?.path.hasSuffix("/v0/ingest/\(viewer)") == true }
+        http.requests.filter { $0.httpMethod == "PUT" && $0.url?.path.hasSuffix("/v1/ingest/\(viewer)") == true }
     }
 }
 
@@ -564,12 +564,12 @@ struct EditProfileModelTests {
         #expect(rig.sdk.writeCalls.count == 1, "nothing else: no file")
         let json = try rig.lastProfileJSON()
         #expect(json["name"] as? String == "Satoshi")
-        #expect(json["bio"] as? String == "", "bio is always written")
+        #expect((json["bio"] as? String ?? "").isEmpty, "empty bio is omitted or empty in v1")
         #expect(json["status"] as? String == "🌴 Vacationing", "the published status is kept")
-        #expect(json["image"] == nil, "no avatar, none written")
+        #expect(json["image"] == nil || json["image"] is NSNull, "no avatar")
         let links = try #require(json["links"] as? [[String: String]])
         #expect(links == [
-            ["title": "BITCOIN.ORG", "url": "https://bitcoin.org/"],
+            ["title": "BITCOIN.ORG", "url": "https://bitcoin.org"],
             ["title": "Twitter", "url": "https://x.com/satoshi"],
         ], "loaded titles upper-cased, the handle normalised, specs' URLs")
     }
@@ -582,7 +582,8 @@ struct EditProfileModelTests {
         rig.model.bio = "Edited"
         await rig.model.save()?.value
         #expect(rig.outcomes.list == [.saved])
-        #expect(try rig.lastProfileJSON()["status"] == nil)
+        let statusValue = try rig.lastProfileJSON()["status"]
+        #expect(statusValue == nil || statusValue is NSNull)
     }
 
     @Test func clearingEveryLinkWritesAnEmptyArray() async throws {
@@ -735,7 +736,7 @@ struct EditProfileModelTests {
         await rig.model.load()
         await rig.pickAndCrop(try rig.pickedJPEG())
         await rig.model.save()?.value
-        let uploaded = try #require(rig.fileRecordPuts.first?.url)
+        let uploaded = try #require(rig.uploadedFileURIs.first)
         #expect(rig.localProfile.entry?.image == uploaded)
 
         // The picture is changed on another client; Nexus has not caught up, so the next form seeds from this
@@ -788,7 +789,7 @@ struct EditProfileModelTests {
         await rig.model.load()
         rig.model.deleteAvatar()
         await rig.model.save()?.value
-        #expect(try rig.lastProfileJSON()["image"] == nil)
+        #expect(try rig.lastProfileJSON()["image"] == nil || rig.lastProfileJSON()["image"] is NSNull)
         #expect(rig.localProfile.entry?.avatar == .deleted)
         #expect(rig.sdk.writeCalls.allSatisfy { $0.method == "PUT" }, "the old avatar is not deleted")
     }
@@ -805,10 +806,10 @@ struct EditProfileModelTests {
         #expect(!Self.exists(crop), "the crop is not needed once uploaded")
 
         #expect(rig.outcomes.list == [.saved])
-        #expect(rig.transport.putCalls.count == 1, "one blob")
-        let record = try #require(rig.fileRecordPuts.first)
-        #expect(try rig.lastProfileJSON()["image"] as? String == record.url, "the new file URI")
-        #expect(rig.sdk.writeCalls.map(\.url).last == "pubky://\(viewer)/pub/pubky.app/profile.json", "the record, then the profile")
+        #expect(rig.transport.putCalls.count == 1, "one v1 file upload")
+        let uploaded = try #require(rig.uploadedFileURIs.first)
+        #expect(try rig.lastProfileJSON()["image"] as? String == uploaded, "the new v1 file URI")
+        #expect(rig.sdk.writeCalls.map(\.url) == [Rig.profileURI], "the profile PUT")
         guard case .replaced(let local)? = rig.localProfile.entry?.avatar else {
             Issue.record("expected the uploaded file as the local avatar")
             return
@@ -832,9 +833,6 @@ struct EditProfileModelTests {
         #expect(rig.model.submitText == .uploadingAvatar)
         rig.transport.release()
         await rig.sdk.waitUntilWritesHeld(1)
-        #expect(rig.model.submitText == .uploadingAvatar, "the file record is part of the upload")
-        rig.sdk.releaseNextWrite()
-        #expect(await rig.sdk.waitForHeldWrites(1))
         #expect(rig.model.submitText == .savingProfile)
         rig.sdk.releaseWrites()
         await saving.value
@@ -923,20 +921,19 @@ struct EditProfileModelTests {
         #expect(rig.outcomes.list == [.saved])
         #expect(!rig.sdk.writeCalls.contains { $0.method == "DELETE" }, "the old avatar's blob and file stay, as on the web")
         let image = try #require(try rig.lastProfileJSON()["image"] as? String)
-        #expect(image != old && image == rig.fileRecordPuts.first?.url, "the new file is written")
+        #expect(image != old && image == rig.uploadedFileURIs.first, "the new file is written")
     }
 
-    @Test(.timeLimit(.minutes(1))) func backgroundTimeRunningOutDuringTheFileRecordSendsNoProfile() async throws {
+    @Test(.timeLimit(.minutes(1))) func backgroundTimeRunningOutDuringTheProfileReadSendsNoProfile() async throws {
         let rig = Rig()
         await rig.model.load()
         await rig.pickAndCrop(try rig.pickedJPEG())
-        rig.sdk.holdWrites()
+        rig.sdk.holdReads()
         let saving = try #require(rig.model.save())
-        await rig.sdk.waitUntilWritesHeld(1)
-        #expect(rig.fileRecordPuts.count == 1, "the file record PUT is held")
+        await rig.sdk.waitUntilReadsHeld(1)
 
         rig.activity.expire()
-        rig.sdk.releaseWrites()  // a write the fake already held still lands
+        rig.sdk.releaseReads()
         await saving.value
         #expect(rig.profilePuts.isEmpty, "the check before the profile PUT stops it")
         #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
@@ -952,16 +949,16 @@ struct EditProfileModelTests {
         await rig.model.save()?.value
 
         #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
-        #expect(rig.transport.putCalls.count == 1 && rig.fileRecordPuts.count == 1, "the blob and its record went up")
-        #expect(!rig.sdk.writeCalls.contains { $0.method == "DELETE" }, "and stay: no rollback")
+        #expect(rig.transport.putCalls.count == 1, "the v1 file went up")
+        #expect(!rig.sdk.writeCalls.contains { $0.method == "DELETE" }, "and stays: no rollback")
         #expect(rig.localProfile.entry == nil)
 
         rig.sdk.setWriteFailure(nil)
         await rig.model.save()?.value
         #expect(rig.outcomes.list.last == .saved)
         #expect(rig.transport.putCalls.count == 2, "uploaded again")
-        #expect(rig.fileRecordPuts.count == 2 && rig.fileRecordPuts[0].url != rig.fileRecordPuts[1].url, "with a new file id")
-        #expect(try rig.lastProfileJSON()["image"] as? String == rig.fileRecordPuts[1].url)
+        #expect(rig.uploadedFileURIs.count == 2 && rig.uploadedFileURIs[0] == rig.uploadedFileURIs[1], "content-addressed v1 URI is deterministic")
+        #expect(try rig.lastProfileJSON()["image"] as? String == rig.uploadedFileURIs[1])
     }
 
     @Test(.timeLimit(.minutes(1))) func backgroundTimeRunningOutDuringTheUploadSendsNoProfile() async throws {
@@ -976,7 +973,7 @@ struct EditProfileModelTests {
         #expect(rig.activity.ended.count == 1, "the activity ends at once")
         rig.transport.release()
         await saving.value
-        #expect(rig.profilePuts.isEmpty && rig.fileRecordPuts.isEmpty, "nothing more was sent")
+        #expect(rig.profilePuts.isEmpty, "nothing more was sent")
         #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
         #expect(rig.activity.begun == ["app.pubky.mobile.profile-save"] && rig.activity.ended.count == 1, "ended once")
     }
@@ -994,7 +991,7 @@ struct EditProfileModelTests {
         let next = rig.makeModel()
         await next.load()
         #expect(next.name == "New Name" && next.bio == "Fresh")
-        #expect(next.links == [ProfileFormRules.Link(label: "BITCOIN.ORG", url: "https://bitcoin.org/")], "what specs wrote")
+        #expect(next.links == [ProfileFormRules.Link(label: "BITCOIN.ORG", url: "https://bitcoin.org")], "what specs wrote")
     }
 
     // MARK: Review fixes
@@ -1010,7 +1007,7 @@ struct EditProfileModelTests {
 
     @Test(.timeLimit(.minutes(1))) func leavingTheScreenMidFetchDoesNotStopTheSeed() async throws {
         let rig = Rig()
-        rig.http.hold(matching: { $0.url?.path.contains("/v0/user/") == true })
+        rig.http.hold(matching: { $0.url?.path.contains("/v1/user/") == true })
         let leaving = Task { await rig.model.load() }
         await rig.http.waitUntilHeld(1)
         #expect(rig.model.phase == .loading)
@@ -1033,7 +1030,7 @@ struct EditProfileModelTests {
         #expect(rig.model.avatar == .unchanged(nil) && !rig.model.hasAvatarPreview)
         await rig.model.save()?.value
         #expect(rig.outcomes.list == [.saved], "specs refuses an empty image URI: none is written")
-        #expect(try rig.lastProfileJSON()["image"] == nil)
+        #expect(try rig.lastProfileJSON()["image"] == nil || rig.lastProfileJSON()["image"] is NSNull)
     }
 
     @Test(.timeLimit(.minutes(1))) func aPickStillLoadingHoldsSave() async throws {
@@ -1130,10 +1127,10 @@ struct EditProfileModelTests {
         #expect(rig.profilePuts.count == 1 && rig.sdk.writeCalls.count == 1, "one PUT, nothing else")
         let json = try rig.lastProfileJSON()
         #expect(json["name"] as? String == "Satoshi")
-        #expect(json["bio"] as? String == "", "bio is always written")
-        #expect(json["links"] as? [[String: String]] == [["title": "WEBSITE", "url": "https://bitcoin.org/"]], "the empty X row is dropped, the title upper-case")
-        #expect(json["image"] == nil, "no avatar, none written")
-        #expect(json["status"] == nil, "a new profile has no status")
+        #expect((json["bio"] as? String ?? "").isEmpty, "empty bio is omitted or empty in v1")
+        #expect(json["links"] as? [[String: String]] == [["title": "WEBSITE", "url": "https://bitcoin.org"]], "the empty X row is dropped, the title upper-case")
+        #expect(json["image"] == nil || json["image"] is NSNull, "no avatar")
+        #expect(json["status"] == nil || json["status"] is NSNull, "a new profile has no status")
         #expect(rig.localProfile.entry?.name == "Satoshi")
     }
 
@@ -1148,10 +1145,10 @@ struct EditProfileModelTests {
         await rig.model.save()?.value
 
         #expect(rig.outcomes.list == [.saved])
-        #expect(rig.transport.putCalls.count == 1, "one blob")
-        let record = try #require(rig.fileRecordPuts.first)
-        #expect(try rig.lastProfileJSON()["image"] as? String == record.url, "the new file URI")
-        #expect(rig.sdk.writeCalls.map(\.url).last == Rig.profileURI, "the record, then the profile")
+        #expect(rig.transport.putCalls.count == 1, "one v1 file upload")
+        let uploaded = try #require(rig.uploadedFileURIs.first)
+        #expect(try rig.lastProfileJSON()["image"] as? String == uploaded, "the new v1 file URI")
+        #expect(rig.sdk.writeCalls.map(\.url).last == Rig.profileURI, "the profile PUT")
         #expect(rig.sdk.publicReadCalls.isEmpty, "still no read")
         #expect(!Self.exists(crop), "the crop is not needed once uploaded")
         guard case .replaced(let local)? = rig.localProfile.entry?.avatar else {
@@ -1175,9 +1172,6 @@ struct EditProfileModelTests {
         await rig.transport.waitUntilPutsHeld(1)
         #expect(rig.model.submitText == .uploadingAvatar)
         rig.transport.release()
-        await rig.sdk.waitUntilWritesHeld(1)
-        #expect(rig.model.submitText == .uploadingAvatar, "the file record is part of the upload")
-        rig.sdk.releaseNextWrite()
         await rig.sdk.waitUntilWritesHeld(1)
         #expect(rig.model.submitText == .savingProfile)
         rig.sdk.releaseWrites()
@@ -1219,13 +1213,13 @@ struct EditProfileModelTests {
 
     @Test(.timeLimit(.minutes(1))) func aCreateRecordsTheLocalProfileAndAsksNexusToIngest() async throws {
         let rig = Rig(mode: .create, profileJSON: nil)
-        rig.http.hold(matching: { $0.httpMethod == "PUT" && $0.url?.path.hasSuffix("/v0/ingest/\(viewer)") == true })
+        rig.http.hold(matching: { $0.httpMethod == "PUT" && $0.url?.path.hasSuffix("/v1/ingest/\(viewer)") == true })
         await rig.model.load()
         rig.model.name = "Satoshi"
         await rig.model.save()?.value
         await rig.http.waitUntilHeld(1)
 
-        #expect(rig.ingestRequests.count == 1, "PUT /v0/ingest/<viewer>, held")
+        #expect(rig.ingestRequests.count == 1, "PUT /v1/ingest/<viewer>, held")
         #expect(rig.ingestRequests.first?.httpBody == nil)
         #expect(rig.localProfile.entry?.name == "Satoshi", "what was sent, shown at once")
         #expect(rig.outcomes.list == [.saved], "the save does not wait for Nexus")
@@ -1290,7 +1284,7 @@ struct EditProfileModelTests {
         #expect(rig.model.isDirty)
         await rig.model.save()?.value
         #expect(rig.model.avatar == .unchanged(nil) && !rig.model.isDirty, "a deleted picture is none now, not a pending change")
-        #expect(try rig.lastProfileJSON()["image"] == nil)
+        #expect(try rig.lastProfileJSON()["image"] == nil || rig.lastProfileJSON()["image"] is NSNull)
     }
 
     @Test func aRevisitBackToTheFirstNameIsDirtyAndSavesIt() async throws {
@@ -1338,5 +1332,20 @@ struct EditProfileModelTests {
         #expect(ComposeFailure.write(.notSignedIn).profileCreateMessage == "Session expired. Please sign in.")
         #expect(ComposeFailure.media(.preparation(.tooLarge)).profileCreateMessage == ComposeFailure.rawSizeLimitMessage)
         #expect(ComposeFailure.cancelled.profileMessage == "Could not update profile", "an edit keeps its own fallback")
+    }
+
+    @Test func editPreservesUnknownProfileMembers() async throws {
+        let rig = Rig()
+        let withExtra = #"{"name":"Satoshi","bio":"Old","links":[],"status":"working","custom_ext":{"k":42}}"#
+        rig.sdk.setPublicFile(withExtra, at: Rig.profileURI)
+        await rig.model.load()
+        rig.model.bio = "Updated bio"
+        await rig.model.save()?.value
+
+        #expect(rig.outcomes.list == [.saved])
+        let written = try rig.lastProfileJSON()
+        #expect(written["bio"] as? String == "Updated bio")
+        let extra = try #require(written["custom_ext"] as? [String: Any])
+        #expect(extra["k"] as? Int == 42, "ADR-0027: unknown top-level profile fields survive edits")
     }
 }

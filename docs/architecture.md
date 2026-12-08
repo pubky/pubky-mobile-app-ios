@@ -30,11 +30,12 @@ Sign-up: HomegateService ──▶ HTTPClient (URLSession) ──▶ homegate.pu
   whose four fixed cases are all that its callers tell apart (see "Execution").
 - **SessionStore** persists `{ schema: 1, strategy: "grant", pubky, sessionSecret }` in the Keychain
   (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`); a `"cookie"` record is from an older build and is only ever migrated.
-- **ProfileService** reads `GET {nexus}/v0/user/{pubky}/details` and builds `{cdn}/avatar/{pubky}?v={indexed_at}`
+- **ProfileService** reads `GET {nexus}/v1/user/{pubky}/details` and builds `{cdn}/avatar/{pubky}?v={indexed_at}`
   only when `image` is non-null.
-- **SocialWriteService** builds the objects with `pubky-app-specs` and writes them through the held session, all but
-  `settings.json`, the mutes and `last_read`, which **PreferencesSyncService** writes; **MediaWriteService** adds the attachment
-  uploads (see "Binary uploads"). Bookmarks, saved feeds and collections add
+- **SocialWriteService** builds social v1 objects with `pubky-social-specs` and writes them through the held session,
+  all but `settings.json`, the mutes and `last_read.json`, which **PreferencesSyncService** writes under
+  `/priv/app.pubky/v1/` and `/priv/social/v1/mutes/`; **MediaWriteService** adds the single-step v1 file uploads under
+  `/pub/social/v1/files/{hash}.{ext}` (see "Binary uploads"). Bookmarks, saved feeds and collections add
   their writes as extensions of it in files of their own (`SocialWriteService+Bookmarks`, `+Feeds`, `+Collections`),
   with **FeedWriteService** and **CollectionWriteService** over them.
 - **SupportService** posts a report or feedback to the web app's own routes; it is not a homeserver write and holds no
@@ -337,9 +338,8 @@ Ring makes the pubky.
 ### A pubky without a profile
 
 After a sign-in or a restore, `AppSessionModel` asks whether the pubky has a profile (web `userIsSignedUp`):
-`PubkyAuthService.profilePresence` reads `pubky://<pubky>/pub/pubky.app/profile.json`. A file is `exists`, a 404 is
-`missing` unless the account has a social v1 profile (then `exists`, and `MainView` signs it out: see "Social v1 data"),
-and anything else is `unknown`.
+`PubkyAuthService.profilePresence` checks `/pub/social/v1/profile.json` and falls back to `/pub/pubky.app/profile.json`
+when 404 (unmigrated legacy accounts). A file is `exists`, both 404 is `missing`, and anything else is `unknown`.
 
 - `exists` is remembered per account (`profile.exists.<pubky>`, `AccountDefaults`, as the web persists `hasProfile`), so
   it is not read again. The mark goes with the rest on sign-out and at a launch with no session.
@@ -357,7 +357,7 @@ that finds no session or a rejected one) and writes no mark; the next sign-in re
 itself when a late answer arrives; here the next Retry reads the finished answer with no second request, unless that
 read failed, which Retry does again.
 
-Nexus learns of a new account from `PUT {nexus}/v0/ingest/{pubky}` (web `NexusBootstrapService.ingest`, best-effort: a
+Nexus learns of a new account from `PUT {nexus}/v1/ingest/{pubky}` (web `NexusBootstrapService.ingest`, best-effort: a
 Nexus that is down holds up nothing). It is sent when the profile is created, and again whenever a session starts and
 Nexus has no details for the account (the web's bootstrap does the same), so a first ingest that failed is repaired. With
 the flag on, a signed-in account has a `profile.json`, so a 404 from Nexus means it has not indexed the account yet.
@@ -447,7 +447,7 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
 
 - `NexusModels`: `Codable` mirrors of the web app's `nexus.types.ts` with explicit snake_case keys. `NexusFileDetails.urls`
   accepts both the JSON-string and object encodings Nexus has shipped.
-- `NexusEndpoints`: URL builders for streams (`v0/stream/posts` with `PostStreamQuery`), post view, user details,
+- `NexusEndpoints`: URL builders for streams (`v1/stream/posts` with `PostStreamQuery`), post view, user details,
   `bootstrap`, the `by_ids` batch endpoints and the CDN (`avatar/{pubky}?v=`, `files/{owner}/{id}/{variant}`, and
   `v1/static/files/{owner}/{hash}.{ext}/{variant}` for v1 media: see "Social v1 data").
 - `NexusClient`: typed GET/POST over `HTTPClient` with `NexusError` (`network`, `notFound`, `badStatus`, `decoding`).
@@ -457,9 +457,10 @@ Nexus is a public, unauthenticated JSON API, so the read side needs no FFI at al
   (see Deleting).
 - `NexusRepository`: local-first reads that hydrate posts with author details (cached per user, otherwise one
   `users/by_ids` call), attachment metadata (one `files/by_ids` call for 0.x URIs; v1 media synthesised from the URI)
-  and reposted originals (one `posts/by_ids` batch). A cold following feed is filled from `v0/bootstrap/{pubky}`,
-  reusing the returned posts, authors and files and fetching only missing repost originals, 0.x files or authors. Older
-  pages use `end=<oldest indexed_at>` and are deduplicated by composite id.
+  and reposted originals (one `posts/by_ids` batch). A cold following feed is filled from `v1/bootstrap/{pubky}`,
+  reusing the returned posts, authors and files and fetching only missing repost originals, 0.x files or authors. Bookmarks
+  and followed collections are read from the viewer's private homeserver `/priv/social/v1/bookmarks/` directory and
+  hydrated via `v1/stream/posts/by_ids`. Older pages use `end=<oldest indexed_at>` and are deduplicated by composite id.
   Only a short page from Nexus ends a list (posts, users, notifications). A failed request keeps it pageable (the next
   row that asks asks again, and post lists, search tag posts, user lists and notifications show a "Try again" row) and so does a full page that repeats what is listed; offset paging
   (popularity feeds, user lists) skips by what Nexus has returned, repeats included, and a filtered notifications list
@@ -473,61 +474,46 @@ Models (`HomeTimelineModel`, `PostDetailModel`) own phase/refresh/paging state; 
 Since 2026-12-01 the web (pubky.app 1.15.x) migrates every user to the "social v1" layout at sign-in
 (`pubky-social-migrator` 1.0.0-rc.2): the data is copied to `/pub/social/v1/` (and private parts to `/priv/social/v1/`,
 `/priv/app.pubky/v1/`), `/pub/social/v1/profile.json` is written last, and the 0.x copies stay. Nexus keeps an `epoch` per
-user and flips it to `v1` on that `profile.json` PUT; for a `v1` user it ignores every `pubky.app` event. Nexus `/v0`
-serves a migrated user's posts, attachments, reposts and reply parents with `/pub/social/v1/` URIs. This build reads that
-data and does not write it (Phase 1; writing v1 is Phase 2):
+user and flips it to `v1` on that `profile.json` PUT; for a `v1` user it ignores every `pubky.app` event. This app reads
+Nexus `/v1/`, writes social v1 natively, and runs the blocking in-app migration gate (`FeatureFlags.socialV1Migration = true`)
+for unmigrated accounts:
 
 - **URIs** (`SocialURI`, a port of the web's `parsePubkyUri`, `buildCompositeIdFromPubkyUri` and `isV1Address`). A post
   reference of either layout, a v1 version `posts/{id}/{editId}.json` included, is `author:id`
   (`NexusRepository.compositeIDs(fromPostURIs:)`), so repost originals, reply parents, tags, collections and
-  notifications find their post whichever spelling Nexus sends; Nexus links both spellings to one node. In-app links open
-  a v1 post or profile. An edit of a 0.x post rebuilds `parent` and `embed.uri` in the `pubky.app` spelling
-  (`PostWriteService.zeroXPostURI`): specs 0.8.1 checks those with `Url::parse` only and would write a v1 reference
-  unchecked. `FileDeletionService` stays on the crate's v0 `parse_uri`, so it never deletes a v1 file.
-- **Media.** A v1 file is `files/{hash}.{ext}` with no metadata node: `files/by_ids` answers nothing for it, so
-  `NexusRepository` asks it for 0.x URIs only (no request when none are left) and synthesises the row of a v1 URI from the
-  URI (`NexusFileDetails.v1Media`, web `toV1FileDetails`): `v1MediaFilename` (the crate, over `pubky-social-specs`'
-  parser) must accept it as public media, the type comes from its extension (`mediaTypeForFilename`, a first-wins reverse
-  of the specs' table, else `application/octet-stream`), the name is the filename, size and timestamps are 0, and the
-  variants are `main`, plus `feed` and `small` for images (v1 video and audio have no others). A v1 URI the crate refuses,
-  a private one included, is dropped like any URI without details. `NexusEndpoints.fileURL` serves a file id with a dot
-  from `{cdn without /static}/v1/static/files/…` (web `getFileUrl`; the bare hash, or the 0.x route, answers 400). A file
-  row with size 0 shows no size. `NexusCache.format` 3 drops the pages build 8 cached without that media, once.
-- **Collections.** Content written on the web 1.15+ for a migrated user is stored as written: `items` are `{uri, note}`
-  objects. Every reader goes through `CollectionContent.parse` (web `parseCollectionContent`: strings and the `uri` of
-  objects, notes dropped, anything else skipped) and compares members by composite id (`CollectionContent.memberIDs`).
-  `CollectionRules.parse`, read only by the membership write, stays strict: an envelope with a non-string item is
-  "Collection content is invalid" with no PUT, so a 0.x write never drops a note. Accepted deviation: the web's picker
-  reads a normalising parser, so an envelope that fails normalisation (only a non-web writer makes one) is a Save post
-  row here whose toggle fails with that message. A v1 public file cover goes through the v1 route.
-- **Tombstones.** Nexus now sends a deleted post as `deleted: true` with empty content. `NexusPostDetails.deleted` is
+  notifications find their post whichever spelling Nexus sends. In-app links open a v1 or 0.x post or profile. Every
+  new write canonicalizes social post/profile targets to `/pub/social/v1/` URIs while leaving foreign namespaces untouched.
+- **Media.** A v1 file is `/pub/social/v1/files/{hash}.{ext}` with no separate metadata node: `files/by_ids` answers
+  nothing for it, so `NexusRepository` asks it for 0.x URIs only (no request when none are left) and synthesises the row
+  of a v1 URI from the URI (`NexusFileDetails.v1Media`, web `toV1FileDetails`): `v1MediaFilename` (the crate, over
+  `pubky-social-specs`' parser) must accept it as public media, the type comes from its extension (`mediaTypeForFilename`,
+  a first-wins reverse of the specs' table, else `application/octet-stream`), the name is the filename, size and timestamps
+  are 0, and the variants are `main`, plus `feed` and `small` for images (v1 video and audio have no others). A v1 URI the
+  crate refuses, a private one included, is dropped like any URI without details. `NexusEndpoints.fileURL` serves a file
+  id with a dot from `{cdn without /static}/v1/static/files/…` (web `getFileUrl`). Uploads write bytes directly to
+  `/pub/social/v1/files/{hash}.{ext}` in one step (no separate blob/file-record split).
+- **Collections.** Content is stored as a v1 collection post (`kind: collection`, `{name, description, items: [{uri, note?}],
+  cover_image, layout}`). Every reader goes through `CollectionContent.parse` (accepting both `{uri, note}` objects and
+  legacy strings) and compares members by composite id (`CollectionContent.memberIDs`). Edits write a new immutable version
+  file under `/pub/social/v1/posts/{id}/{editId}.json` via `v1EditCollectionPost`, preserving per-item notes and tri-state
+  `cover_image`.
+- **Tombstones.** Nexus sends a deleted post as `deleted: true` with empty content. `NexusPostDetails.deleted` is
   optional (cached rows decode), and `isTombstone` is the flag or the older `[DELETED]` (web `isPostDeleted`). A deleted
   plain repost is its own action target: it shows the placeholder and opens itself (web `isContentlessRepost`).
-- **Articles.** `ArticleContent.parse` reads `cover_image` from the v1 article envelope (web `parseArticleContent`), and
-  `ArticleCardView.coverURL` resolves it first (web `resolveArticleCover` rule A: a v1 public image through the v1
-  route, or a hydrated attachment; a private or non-image `cover_image` renders no cover and does not fall back to slot
-  0). Articles without `cover_image` keep the 0.x slot-0 rule. Writing v1 articles stays Phase 2.
-- **A migrated account is signed out** (web precedent: ADR-0026, `SocialMigration.tsx`; read-only mode was rejected as
-  more code and a UI state the web does not have). `SocialEpochProbe.isMigrated` is one public read of
-  `pubky://{pubky}/pub/social/v1/profile.json`: 200 true, 404 false, anything else nil. That file is the flip itself, and
-  Nexus lags it, so Nexus details are not asked. Nothing is kept.
-  - `MainView` (mounted only while `.authenticated`, `.id(pubky)`, so restore, sign-in and the onboarding's Finish all
-    pass here, and the check dies with the screen) probes first in its mount task: migrated →
-    `AppSessionModel.signOutMigrated(pubky:)`; otherwise `preferences.syncFromHomeserver()` as before, so the launch's
-    settings PUT and mute replacement never run for a migrated account. A return to the foreground probes again.
-  - `signOutMigrated` acts only while that pubky is `.authenticated` (a late answer for another account does nothing),
-    then runs the normal sign-out with `SignInNotice.migratedOnWeb`: "Your account needs an update" and "Pubky.app moved
-    to a new data format that this app does not support yet, so you were signed out. Your account and posts are safe;
-    keep using them on pubky.app until the next app update."
-  - `profilePresence`: a 0.x `profile.json` is `.exists` after one read; on its 404 the probe decides (migrated `.exists`,
-    so `MainView` signs it out instead of the onboarding writing a second profile; unmigrated `.missing`; no answer
-    `.unknown`). A web account made since 2026-12-01 has only the v1 tree.
-  - Delete Account probes before anything else: migrated → signed out the same way and nothing deleted (deleting only the
-    0.x copy would leave the v1 account live while the user believes it gone); no answer → the usual failure.
-  - Accepted, as the window is one public read: a write started between launch (or a return) and the probe's answer can
-    still go to the 0.x tree and be ignored by Nexus.
-- **Live checks.** `NexusLiveContractTests.hydrationSynthesisesV1MediaThatNexusServes` needs `PUBKY_LIVE_ACCOUNT` to stay
-  unmigrated: never sign that account in on pubky.app until the app writes v1, or the web migrates it.
+- **Articles.** Articles write `kind: article` with `{title, body, cover_image}` via `v1ArticleContent` (title max 100,
+  body max 50,000, envelope max 104,000). `ArticleContent.parse` reads `cover_image` from the v1 article envelope, and
+  `ArticleCardView.coverURL` resolves it first (a v1 public image through the v1 route, or a hydrated attachment; a private
+  or non-image `cover_image` renders no cover and does not fall back to slot 0). Legacy `kind: long` articles without
+  `cover_image` keep the slot-0 rule.
+- **Migration gate** (`AppSessionModel`, `SocialMigrationView`, `rust/pubky-app-specs-ffi/src/social_v1_engine.rs`).
+  After sign-in or restore (once profile presence is confirmed), `AppSessionModel` checks the local migration record
+  (`AccountDefaults.socialMigrationRecordKey`) and the homeserver migration flag (`/priv/social/v1/_migrated.json`,
+  `transform_rev`). Accounts that already hold the current flag or have no legacy `/pub/pubky.app/` data proceed directly
+  to Home. Unmigrated accounts with legacy data enter the blocking migration gate (confirm → progress with auto-retry on
+  transient failures → summary → Home), refusing to open Home until migration completes or the user signs out.
+  Definitively refused PUTs (HTTP 400/422) are counted as `put_rejected` skips rather than aborting the whole migration.
+- **Live checks.** `PubkyAppLiveTests` exercises read-only contracts against real Nexus `/v1/` and homeserver endpoints
+  (public `/pub/social/v1/profile.json` and 401 auth enforcement on `/priv/social/v1/` and `/priv/app.pubky/v1/`).
 
 ## Links in posts
 
@@ -583,22 +569,24 @@ lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the pu
 (no code is copied), so following a specs release is a version bump plus `bootstrap.sh`. It also links
 `pubky-social-specs` (`=1.0.0-rc.2`, the web's exact pin, with the `migrator` feature, which adds no crates) for social
 v1 media/URI helpers, v1 object builders, versioned post/article/collection editors and deletion planners
-(`src/social_v1.rs`), and the pure 0.x → v1 migration transforms (`src/social_v1_migrate.rs`, `V1Migration`,
-`v1TransformRev`, `v1HashBytes`, `v1ReadsObject`, `v1StableKey`, `v1LegacyMediaKey`). Live app writes remain on 0.x
-until the Phase 2 migration gate and write services land. That crate turns on serde_json's `float_roundtrip` for the
-whole graph; nothing the crate builds carries a float. The crate pins Rust 1.99.1 (`rust-toolchain.toml`): Rust 1.91
-builds a device dylib Xcode 27 will not link.
+(`src/social_v1.rs`), the pure 0.x → v1 migration transforms (`src/social_v1_migrate.rs`, `V1Migration`,
+`v1TransformRev`, `v1HashBytes`, `v1ReadsObject`, `v1StableKey`, `v1LegacyMediaKey`), and the migration I/O engine over
+`AppSession` (`src/social_v1_engine.rs`: `readMigrationFlag`, `hasLegacySocialData`, `runSocialV1Migration`). Live app
+writes use social v1 (`pubky-social-specs`), Nexus reads use `/v1/`, and `FeatureFlags.socialV1Migration` is `true`.
+That crate turns on serde_json's `float_roundtrip` for the whole graph; nothing the crate builds
+carries a float. The crate pins Rust 1.99.1 (`rust-toolchain.toml`): Rust 1.91 builds a device dylib Xcode 27 will not
+link.
 
 ### Composing
 
 `PostWriteService` (`PubkyApp/Compose/`) is the post flow over `SocialWriteService`:
 
-1. `prepare` builds the object with specs `createPost`: the trimmed text, the kind inferred like the web
+1. `prepare` builds the social v1 post with `v1CreatePost`: the trimmed text, the kind inferred like the web
    (`ComposeRules.inferKind`: a video URL in the text is `video`, any other link `link`; then by the attachments' types,
-   `video`, `image` or `file`; else `short`. With `postFileAttachments` off the composer attaches only images, so
-   `image`), the parent URI for a reply, the embed for a repost and the file URIs of its attachments. Ids
-   are timestamps, so this happens once per attempt. An article is `long`, set by the article composer, never inferred
-   (see "Articles"), and an edit keeps its post's id and kind (see "Editing").
+   `video`, `image` or `file`; else `note`), the canonical parent URI for a reply, the canonical embed URI for a repost
+   and the v1 attachment objects (`{uri, alt?, name?}`). Ids are timestamps, so this happens once per attempt. An article
+   is `article`, set by the article composer, never inferred (see "Articles"), and an edit writes a new immutable version
+   file under `/pub/social/v1/posts/{id}/{editId}.json` keeping the post's id and kind (see "Editing").
 2. `publish` PUTs the JSON at its URL. A failure keeps the `PreparedPost` and tapping Post again re-sends the same
    object (same id, same JSON), so a PUT that landed but whose response was lost is overwritten, not duplicated.
    Any edit to the text, the tags or the attachments drops it and the next attempt prepares a new one. A post with
@@ -665,11 +653,12 @@ count until Nexus catches up, where the web takes it off at once.
 
 ### Deleting
 
-`SocialWriteService.deletePost(id:)` is one `DELETE pubky://<viewer>/pub/pubky.app/posts/<id>`, sent whatever the post
-is linked to, like the web's `PostApplication.commitDelete`: Nexus decides whether the post is dropped or kept as a
-tombstone (`deleted: true` with empty content; `[DELETED]` in older data) because replies, reposts or tags point at it
-(`isPostLinked`). `DeletedPostsModel` (one per session,
-in the environment) is the optimistic layer over that, in the shape of `FollowModel` and `LocalPostsModel`:
+`SocialWriteService.deletePost(id:)` performs a cross-epoch delete: it lists `/pub/social/v1/posts/<id>/` and
+`/priv/social/v1/posts/<id>/` through the held session, plans the ordered deletions with `v1PlanPostDelete` (legacy
+`/pub/pubky.app/posts/<id>` first, then v1 versions oldest-first, public before private), and deletes each path. Nexus
+decides whether the post is dropped or kept as a tombstone (`deleted: true` with empty content; `[DELETED]` in older
+data) because replies, reposts or tags point at it (`isPostLinked`). `DeletedPostsModel` (one per session, in the
+environment) is the optimistic layer over that, in the shape of `FollowModel` and `LocalPostsModel`:
 
 - **Prediction.** From the counts the viewer's cards show (the viewer's own replies, reposts and tags Nexus has not
   indexed yet included, as the web's local counts): linked posts become a `tombstone` entry (cards show the
@@ -715,7 +704,10 @@ in the environment) is the optimistic layer over that, in the shape of `FollowMo
   emptied at sign-out and on an account switch, which also stops a cleanup under way before its next file (the cleanup
   reads the table's generation before the post DELETE, so a sign-out while that is in flight starts none), and kept on a
   memory warning: a forgotten record could let a blob another post still shows be deleted.
-- **Left alone.** Tags on the post, and a deleted collection's cover file (the web deletes it).
+- **Left alone.** Tags on the post, a deleted collection's cover file (the web deletes it), and social v1
+  content-addressed media files (`/pub/social/v1/files/{hash}.{ext}`), which are shared across posts, covers and avatars
+  with identical bytes and are skipped on post delete until the web's fresh `profile.json` + posts-LIST reference check
+  is ported (account deletion still deletes all v1 files).
 
 Differences from the web that stay: the file table is in memory (the web's is IndexedDB until sign-out), so a record
 seen only in an earlier launch does not protect its blob (cache hits narrow that); the detail pops as soon as the delete
@@ -741,10 +733,10 @@ body, attachments are dropped with the web's "Articles support one cover image",
   the web's cover input takes images only) and Preview, one at a time behind a segmented control pinned under the
   navigation bar, the web's phone tabs. The preview is the reader's own renderer
   (`MarkdownBlocksView`) with the card's slot-0 rule for the cover, and its links do nothing.
-- **Limits** (`ArticleRules`). A title of 100 UTF-16 units, refused when it grows past that (the web refuses the
-  keystroke); a body of 49 878 (`postLongContentMaxLength` less the title's 100 and 22 for the JSON), counted in UTF-16 as
-  the web counts. Under 100 left a muted notice says the limit is near, at 0 it says it is reached. Publish Article needs a
-  title and a body that are not blank once JavaScript has trimmed them.
+- **Limits** (`ArticleRules`). A title of 100 (`articleTitleMaxLength`), refused when it grows past that (the web refuses
+  the keystroke); a body of 50 000 (`articleBodyMaxLength`), counted in UTF-16 as the web counts. Under 100 left a muted
+  notice says the limit is near, at 0 it says it is reached. Publish Article needs a title and a body that are not blank
+  once JavaScript has trimmed them.
 - **Blockers.** Before anything is written, an image whose destination is an `attachment:` reference typed by hand, a
   `blob:` URL or a blobs URI, or the author's own file URI that was not uploaded with this article, stops the publish with
   the web's message in the composer's message line. They are read from the parsed markdown (Foundation's, the reader's
@@ -787,10 +779,10 @@ locked post lingers), a deleted post, or a repost whose original is not loaded (
 
 The composer opens on the post's text, or an article's title and body ("Edit Post" / "Edit Article", the button "Edit" or
 "Publish Article", "Discard changes?", which also asks when nothing changed, as the web does). An edit is content-only,
-like the web's path without attachment changes: `SocialWriteService.editedPostObject` calls the kit's `editPost`, the
-counterpart of the WASM `editPost`, which rebuilds the post with the new content under its own id, sanitizes and
+like the web's path without attachment changes: `SocialWriteService.editedPostObject` reads the latest version and calls
+`v1EditPost`, which writes a new immutable version file under `/pub/social/v1/posts/{id}/{editId}.json`, sanitizes and
 validates it, and keeps the stored kind (a link in the new text does not change it), parent, attachments, lock and a
-repost's embed with its original's kind. It is PUT at the post's own URL and writes no tags, so the tag row and the photo
+repost's embed URI. It writes no tags, so the tag row and the photo
 and Add article buttons are not offered. The post's files show read-only under its text; an article's Preview shows its
 kept cover and `attachment:n` images. It needs text or files the post keeps, not a difference from the post.
 
@@ -838,13 +830,14 @@ leaves them out of the document (`SettingsNormalizer.to`), so a mute never touch
 with stale toggles look newer than the one that just changed them, and the next sync would push the stale ones back.
 The sync takes the `mutes/` listing as the truth except for the targets the viewer muted or unmuted since it started
 reading it, in flight or already written: the listing predates those, and their own write confirms or rolls them back.
-The notifications read mark is shared the same way: `/pub/pubky.app/last_read` (`PubkyAppLastRead`, Unix ms) is
+The notifications read mark is shared the same way: `/priv/app.pubky/v1/last_read.json` (`PubkyAppLastRead`, Unix ms) is
 what the web's `markAllAsRead` writes and its bootstrap reads. `NotificationsModel` reads it when it loads, on refresh
 and when the app comes back to the foreground, and keeps whichever mark is later, its own (`UserDefaults`) or the
 homeserver's. Opening the list writes the newest notification's timestamp, unless the homeserver's mark is already
 later or cannot be read; a failed read or write keeps this device's mark for the next one to carry. The web only reads
-the mark when it starts, so a list cleared here clears there on its next load. pubky-app #2990 moves the file to
-`/priv/app.pubky/v1/last_read.json` with social v1; `PreferencesSyncService.lastReadURL` is the one place to change.
+the mark when it starts, so a list cleared here clears there on its next load. `settings.json` lives at
+`/priv/app.pubky/v1/settings.json` and mutes at `/priv/social/v1/mutes/{userId}.json`, read and written through the
+authenticated session.
 Signing out (and launching with no session, or one the homeserver rejected) removes every account's preferences, recent
 searches, notification marks, profile marks and saved composer draft, and the saved flagged users, from `UserDefaults`
 (`AccountDefaults` names the keys), next to the Nexus cache, and empties the scratch directory of photos (`MediaScratch`,
@@ -933,24 +926,18 @@ confirm and Cancel. Behind `FeatureFlags.accountDeletion`; with it off the row s
 It deletes the app's data on the homeserver; like the web it deletes neither the homeserver account nor the key, and
 then signs out.
 
-- **A migrated account.** Before anything else the deletion asks `SocialEpochProbe` whether the account is on the
-  social v1 layout: if so nothing is deleted and the account is signed out with the `.migratedOnWeb` notice; with no
-  answer it fails with the usual message (see "Social v1 data").
 - **Lock and cache.** `DeleteAccountModel` runs the deletion in a task it keeps, inside a background activity, holding
   the session's profile lock from start to end: a status write or profile save already in flight finishes first, and one
   made during the deletion waits, then reads a 404 and is refused (nothing recreates `profile.json`). Inside the lock the
   Nexus cache is wiped first (the web's `LocalProfileService.deleteAll()`), then the files go. One session read.
-- **Listing** (`AccountDeletionService.listAll`, web `HomeserverService.listAll`). Every file under
-  `pubky://<owner>/pub/pubky.app/`, 500 at a time, deep and oldest first, each page starting after the last URL of the
-  one before, over the upload session (`BlobTransport.listPage`, see "Binary uploads"). The public `list` sends no
-  `limit` or `cursor`, so it sees the homeserver's default page of 100 and cannot ask for the next. A 404 is an empty
-  directory. A URL outside the owner's app directory, or a non-empty page with nothing new in it, stops the deletion
-  before the first DELETE.
-- **Order** (`deletionOrder`). Drop `profile.json`, sort the rest by UTF-16 code units (JavaScript's `sort()`, not Swift's
-  scalar order) and reverse it. At the top level that is tags, `settings.json`, posts (newest id first), mutes,
-  `last_read`, follows, files, feeds, bookmarks and blobs, then `profile.json`. Tags go before posts and newer posts
-  (replies) before older ones (their parents), because Nexus keeps a deleted post that something still points at as a
-  `[DELETED]` tombstone.
+- **Listing** (`AccountDeletionService.listAll`). Every file across all four app trees (`/pub/pubky.app/`,
+  `/pub/social/v1/`, `/priv/social/v1/`, `/priv/app.pubky/v1/`) is listed through the authenticated session (`session.listAll`),
+  paginating 500 entries at a time so private trees are included too. A 404 is an empty directory. A URL outside the
+  owner's app trees stops the deletion before the first DELETE.
+- **Order** (`deletionOrder`). Drop both `/pub/social/v1/profile.json` and `/pub/pubky.app/profile.json` to the very end
+  (deleting `/pub/pubky.app/profile.json` before `/pub/social/v1/profile.json`), sort the rest by UTF-16 code units
+  (JavaScript's `sort()`, not Swift's scalar order) and reverse it. Tags go before posts and newer posts (replies) before
+  older ones (their parents), because Nexus keeps a deleted post that something still points at as a tombstone.
 - **Deleting.** One DELETE per file through the held session, up to 3 attempts 500 ms × attempt apart, a 404 counting as done; the
   last error stops the deletion. Progress is the web's `Math.round(done / total * 100)` with `profile.json` in the
   total, and the confirm reads "Deleting... N%" with both buttons off and the sheet undismissable while it runs.
@@ -1059,11 +1046,14 @@ bar's room under its last post.
 
 ### Bookmarks
 
-A bookmark is one object per bookmarked post, `PUT /pub/pubky.app/bookmarks/{hash(uri)}`, built by specs
-`createBookmark` (the id is the hash of the post's URI, so the same call rebuilds the URL to DELETE). The save pill on
-every non-collection card opens the web's "Save post" sheet, whose first row is Bookmarks; following a collection is
-bookmarking it, so the collection page's Follow / Unfollow is the same toggle with other copy ("You are now following
-this collection."). The pill acts on the card's own post, not the displayed original of a flattened repost.
+A bookmark is one private object per bookmarked post, `PUT /priv/social/v1/bookmarks/{hash(uri)}.json`, built by
+`v1CreateBookmark` (the id is the hash of the canonical v1 post URI; deleting cleans up both v1 and legacy bookmark
+paths via `v1DeletionPaths`). Because bookmarks are private in social v1, Nexus no longer indexes them: `NexusRepository`
+lists `/priv/social/v1/bookmarks/` through the authenticated session, extracts target URIs, and hydrates the posts via
+`v1/stream/posts/by_ids`. The save pill on every non-collection card opens the web's "Save post" sheet, whose first row
+is Bookmarks; following a collection is bookmarking it, so the collection page's Follow / Unfollow is the same toggle
+with other copy ("You are now following this collection."). The pill acts on the card's own post, not the displayed
+original of a flattened repost.
 
 `BookmarkModel` (one per session, in the environment) lays the viewer's choices over Nexus:
 
@@ -1085,7 +1075,9 @@ where the web's toasts float over its dialogs, clear of the sheet's Close button
 
 ### Saved feeds
 
-A saved feed is `/pub/pubky.app/feeds/{hash(config)}`, built by specs `createFeed`. The id hashes the feed's config
+A saved feed is `/priv/social/v1/feeds/{hash(config)}.json`, built by `v1CreateFeed` and read/deleted through the
+authenticated session (delete removes both `/pub/social/v1/feeds/{id}.json` and `/priv/social/v1/feeds/{id}.json` via
+`v1DeletionPaths`). The id hashes the feed's config
 only, so a new name or icon keeps the file and a changed config is a new one. `CustomFeed` keeps its config exactly as
 the homeserver has it (`CustomFeedConfig`: raw reach, layout, sort, content, post and profile tags), and the tab filter
 is derived from it with the same lenient mapping as before; the cache holds the config, and an entry cached before it did
@@ -1172,9 +1164,9 @@ applies to collection cards and to the repost preview (which opens the original)
 ## Binary uploads
 
 Photos (and, behind `postFileAttachments`, videos, audio and files) on posts, replies and reposts, the avatar and a
-collection's background are blobs on the user's homeserver, written in the web's order: the blob, then a file record
-pointing at it, then the post or `profile.json` pointing at the file. Everything goes through the held session, the
-blob's bytes streamed from disk.
+collection's background are single-step social v1 files on the user's homeserver under `/pub/social/v1/files/{hash}.{ext}`
+(content-addressed with BLAKE3 via `v1CreateMedia`, no separate blob/file-record split), written before the post or
+`profile.json` that references them. Everything goes through the held session, the file's bytes streamed from disk.
 
 **The PUT.** One `put_file` call per blob (`SocialWriteService.putBlob`, the web's `putBlob`), with the crate's retries inside
 it. The file is streamed from disk, so a 100 MiB upload never sits in memory (about 9 MiB of growth, measured), and it is
@@ -1198,8 +1190,8 @@ the owner's homeserver key and `resolveHttps` its signed HTTPS records.
 name, lowest priority first; the direct (PubkyTLS) record skipped; a port that is absent, 0 or 443 is the default and
 any other in range is used as given; an alias target is followed at most 3 hops (the SDK allows 7), with cycles refused.
 Then `GET /info`, with a 5 s timeout: when its features list `path-addressed-storage` the HEAD goes to
-`/storage/<owner>/pub/pubky.app/blobs/<id>`, otherwise (a failed `/info` included, as in the SDK) to the legacy
-`/pub/pubky.app/blobs/<id>` with `pubky-host: <owner>`. The PUT addresses the same path through the SDK.
+`/storage/<owner>/pub/social/v1/files/<hash>.<ext>`, otherwise (a failed `/info` included, as in the SDK) to the legacy
+`/pub/social/v1/files/<hash>.<ext>` with `pubky-host: <owner>`. The PUT addresses the same path through the SDK.
 
 **Which hosts.** `HostPolicy` accepts a plain public DNS name (ASCII labels of `[a-z0-9-]`, at least one dot, a last
 label that is not all digits, no special-use suffix such as `local`, `internal`, `onion` or `test`) or a public

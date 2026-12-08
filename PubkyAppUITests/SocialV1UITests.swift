@@ -1,10 +1,7 @@
 import XCTest
 
-/// Data in the social v1 layout, which Nexus serves for accounts pubky.app migrated since 2026-12-01. With
-/// `-uiV1Fixtures` a migrated user's posts top the `restored` feed: a picture and a video with no file metadata, a repost
-/// of the picture post, a reply to it, a v1 collection and a deleted post. With `-uiAccountMigrated` the viewer's own
-/// account has a v1 profile, and the app signs it out with an explanation. Never taps Play: AVPlayer bypasses the fake
-/// client.
+/// Data in the social v1 layout, plus capability upgrade and migration gate journeys. Never taps Play: AVPlayer
+/// bypasses the fake client.
 @MainActor
 final class SocialV1UITests: XCTestCase {
     private func launch(_ extra: [String]) -> XCUIApplication {
@@ -63,16 +60,6 @@ final class SocialV1UITests: XCTestCase {
         XCTAssertEqual(tombstone.label, "This post has been deleted by its author.")
     }
 
-    func testAMigratedAccountLandsSignedOutWithTheNotice() {
-        let app = launch(["-uiAccountMigrated"])
-        let notice = element(app, "signIn.notice")
-        XCTAssertTrue(notice.waitForExistence(timeout: 15), "signed out by the social v1 check")
-        XCTAssertTrue(element(app, "screen.signIn").exists)
-        XCTAssertEqual(notice.staticTexts["signIn.notice.title"].label, "Your account needs an update")
-        XCTAssertTrue(notice.staticTexts["signIn.notice.detail"].label.contains("new data format that this app does not support yet"))
-        screenshot(app, "migrated notice")
-    }
-
     func testALegacyGrantAsksForUpdatedPermissionsAndSignInUpgradesToHome() {
         let app = launch(["-uiLegacyGrant"])
         let notice = element(app, "signIn.notice")
@@ -101,5 +88,41 @@ final class SocialV1UITests: XCTestCase {
         XCTAssertEqual(notice.staticTexts["signIn.notice.title"].label, "Permissions not granted")
         XCTAssertTrue(notice.staticTexts["signIn.notice.detail"].label.contains("Pubky needs all requested permissions"))
         screenshot(app, "trimmed grant notice")
+    }
+
+    func testMigrationGateRunsConfirmProgressSummaryToHome() {
+        let app = launch(["-uiMigrationGate"])
+        XCTAssertTrue(element(app, "screen.migration").waitForExistence(timeout: 15))
+        XCTAssertEqual(app.staticTexts["migration.title"].label, "Ready to update your account.")
+        screenshot(app, "migration confirm")
+
+        app.buttons["migration.start"].tap()
+
+        let continueButton = app.buttons["migration.continue"]
+        XCTAssertTrue(continueButton.waitForExistence(timeout: 15), "migration finishes on summary screen")
+        XCTAssertEqual(app.staticTexts["migration.title"].label, "Your account is up to date")
+        XCTAssertTrue(app.staticTexts["migration.subtitle"].label.contains("1 skipped"))
+        screenshot(app, "migration summary")
+
+        continueButton.tap()
+        XCTAssertTrue(element(app, "post.card").waitForExistence(timeout: 15), "lands on Home after acknowledging summary")
+    }
+
+    func testMigrationGateRecoversFromBlockedQuotaOnRetry() {
+        let app = launch(["-uiMigrationGate", "-uiMigrationFail", "quota"])
+        XCTAssertTrue(element(app, "screen.migration").waitForExistence(timeout: 15))
+        app.buttons["migration.start"].tap()
+
+        let retry = app.buttons["migration.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), "quota block shows Retry")
+        XCTAssertEqual(app.staticTexts["migration.title"].label, "Your homeserver is out of space")
+        XCTAssertTrue(app.staticTexts["migration.subtitle"].label.contains("2.5 MB"))
+        screenshot(app, "migration quota blocked")
+
+        retry.tap()
+        let continueButton = app.buttons["migration.continue"]
+        XCTAssertTrue(continueButton.waitForExistence(timeout: 15))
+        continueButton.tap()
+        XCTAssertTrue(element(app, "post.card").waitForExistence(timeout: 15))
     }
 }

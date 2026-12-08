@@ -12,6 +12,8 @@ struct BlobUpload: Equatable, Sendable {
     let byteCount: Int64
     /// The file record's MIME type. The homeserver sniffs the bytes; the file record carries the type.
     let contentType: String
+    /// When set, uploads to social v1 `/pub/social/v1/files/{v1Filename}` instead of legacy `/pub/pubky.app/blobs/{blobID}`.
+    var v1Filename: String? = nil
 }
 
 /// A blob's bytes, mapped from its file rather than read: the hash holds no copy of a file of up to 100 MiB (specs

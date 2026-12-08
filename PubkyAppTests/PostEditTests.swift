@@ -5,9 +5,19 @@ import Testing
 /// The composer editing one of the viewer's own posts (web `DialogEditPost` and `usePost.edit`).
 @MainActor
 struct PostEditTests {
-    private let file = "pubky://\(ComposerTestRig.viewer)/pub/pubky.app/files/0035Q4D3H1SG1"
+    private let file = "pubky://\(ComposerTestRig.viewer)/pub/social/v1/files/AKSZ57W2RFKHV1EHK007FQQ8TW.jpg"
 
     private func fields(_ json: String) throws -> [String: Any] { try ComposerTestRig.fields(json) }
+
+    /// Seeds a v1 post version under `/pub/social/v1/posts/{id}/{id}.json` so `prepareEdit` can read its head.
+    private func seedV1(_ rig: ComposerTestRig, id: String = "0035Q4D3H1SF0", content: String = "Original text", kind: String = "note", attachments: [String] = []) {
+        var object: [String: Any] = ["content": content, "kind": kind]
+        if !attachments.isEmpty {
+            object["attachments"] = attachments.map { ["uri": $0] }
+        }
+        let json = String(decoding: try! JSONSerialization.data(withJSONObject: object), as: UTF8.self)
+        rig.sdk.setPublicFile(json, at: "pubky://\(ComposerTestRig.viewer)/pub/social/v1/posts/\(id)/\(id).json")
+    }
 
     // MARK: Opening
 
@@ -70,16 +80,17 @@ struct PostEditTests {
     @Test func anEditPutsTheSamePostWithTheNewTextAndNoTags() async throws {
         let original = try ComposerTestRig.ownPost(id: "0035Q4D3H1SF0", content: "Original text")
         let rig = ComposerTestRig(context: .edit(original))
+        seedV1(rig, id: "0035Q4D3H1SF0", content: "Original text")
         rig.type("New text #hashtag")
         await rig.model.publish()
 
         #expect(rig.model.phase == .published)
         #expect(rig.putCalls.count == 1, "one PUT, and no tags")
         let put = try #require(rig.putCalls.first)
-        #expect(put.url == "pubky://\(ComposerTestRig.viewer)/pub/pubky.app/posts/0035Q4D3H1SF0", "the original's own URL")
+        #expect(put.url.hasPrefix("pubky://\(ComposerTestRig.viewer)/pub/social/v1/posts/0035Q4D3H1SF0/") && put.url.hasSuffix(".json"), "a new version leaf under the original post id")
         let json = try fields(put.content)
         #expect(json["content"] as? String == "New text #hashtag")
-        #expect(json["kind"] as? String == "short")
+        #expect(json["kind"] as? String == "note")
         #expect(rig.tagCalls.isEmpty)
         #expect(rig.deleteCalls.isEmpty)
         #expect(rig.localPosts.entries.isEmpty, "an edit is not a new post")
@@ -88,6 +99,7 @@ struct PostEditTests {
     @Test func anAcceptedEditShowsEverywhereAndSaysPostUpdated() async throws {
         let original = try ComposerTestRig.ownPost(content: "Original text")
         let rig = ComposerTestRig(context: .edit(original))
+        seedV1(rig, id: original.details.id, content: "Original text")
         rig.type("New text")
         await rig.model.publish()
 
@@ -102,7 +114,9 @@ struct PostEditTests {
     }
 
     @Test func aFailedEditSaysCouldNotUpdatePost() async throws {
-        let rig = ComposerTestRig(context: .edit(try ComposerTestRig.ownPost()))
+        let original = try ComposerTestRig.ownPost()
+        let rig = ComposerTestRig(context: .edit(original))
+        seedV1(rig, id: original.details.id, content: original.details.content)
         rig.sdk.setWriteFailure(ComposerTestRig.ffiError("503"))
         rig.type("New text")
         await rig.model.publish()
@@ -118,7 +132,9 @@ struct PostEditTests {
     }
 
     @Test func aRetryResendsTheSameEdit() async throws {
-        let rig = ComposerTestRig(context: .edit(try ComposerTestRig.ownPost()))
+        let original = try ComposerTestRig.ownPost()
+        let rig = ComposerTestRig(context: .edit(original))
+        seedV1(rig, id: original.details.id, content: original.details.content)
         rig.sdk.setWriteFailure(ComposerTestRig.ffiError("503"))
         rig.type("New text")
         await rig.model.publish()
@@ -133,7 +149,9 @@ struct PostEditTests {
     }
 
     @Test func aLostSessionSaysSignInAgain() async throws {
-        let rig = ComposerTestRig(context: .edit(try ComposerTestRig.ownPost()))
+        let original = try ComposerTestRig.ownPost()
+        let rig = ComposerTestRig(context: .edit(original))
+        seedV1(rig, id: original.details.id, content: original.details.content)
         rig.sdk.setWriteFailure(ComposerTestRig.ffiError("401"))
         rig.type("New text")
         await rig.model.publish()
@@ -146,14 +164,17 @@ struct PostEditTests {
         #expect(!text.model.canPublish)
         #expect(text.model.startPublish() == nil)
 
-        let photo = ComposerTestRig(context: .edit(try ComposerTestRig.ownPost(content: "A caption", kind: "image", attachments: [file])))
+        let photoOriginal = try ComposerTestRig.ownPost(content: "A caption", kind: "image", attachments: [file])
+        let photo = ComposerTestRig(context: .edit(photoOriginal))
+        seedV1(photo, id: photoOriginal.details.id, content: "A caption", kind: "image", attachments: [file])
         photo.type("")
         #expect(photo.model.canPublish, "the files remain: no text is needed")
         await photo.model.publish()
         #expect(photo.model.phase == .published)
         let json = try fields(try #require(photo.putCalls.first).content)
         #expect(json["content"] as? String == "")
-        #expect(json["attachments"] as? [String] == [file])
+        let attachments = try #require(json["attachments"] as? [[String: Any]])
+        #expect(attachments.compactMap { $0["uri"] as? String } == [file])
         #expect(json["kind"] as? String == "image")
     }
 
@@ -168,16 +189,21 @@ struct PostEditTests {
 
     @Test func anArticleEditKeepsItsAttachmentReferences() async throws {
         let envelope = SocialWriteService.articleJSON(title: "Title", body: "Intro\n\n![one](attachment:0)")
-        let rig = ComposerTestRig(context: .edit(try ComposerTestRig.ownPost(content: envelope, kind: "long", attachments: [file])))
+        let original = try ComposerTestRig.ownPost(content: envelope, kind: "article", attachments: [file])
+        let rig = ComposerTestRig(context: .edit(original))
+        seedV1(rig, id: original.details.id, content: envelope, kind: "article", attachments: [file])
         rig.type("Intro, edited\n\n![one](attachment:0)")
         let task = rig.model.startPublish()
         #expect(task != nil, "its own slot is not a hand-typed reference")
         await task?.value
         #expect(rig.model.phase == .published)
         let json = try fields(try #require(rig.postCalls.first).content)
-        #expect(json["attachments"] as? [String] == [file], "the files stay")
-        #expect(json["kind"] as? String == "long")
-        #expect(json["content"] as? String == SocialWriteService.articleJSON(title: "Title", body: "Intro, edited\n\n![one](attachment:0)"))
+        let attachments = try #require(json["attachments"] as? [[String: Any]])
+        #expect(attachments.compactMap { $0["uri"] as? String } == [file], "the files stay")
+        #expect(json["kind"] as? String == "article")
+        let editedContent = try #require(json["content"] as? String)
+        let parsed = try #require(ArticleContent.parse(editedContent))
+        #expect(parsed.title == "Title" && parsed.body == "Intro, edited\n\n![one](attachment:0)")
 
         let beyond = ComposerTestRig(context: .edit(try ComposerTestRig.ownPost(content: envelope, kind: "long", attachments: [file])))
         beyond.type("Intro\n\n![two](attachment:1)")

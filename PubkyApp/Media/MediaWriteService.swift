@@ -20,7 +20,7 @@ struct UploadedAttachment: Equatable, Sendable {
     /// a rollback never deletes it.
     let blobExistedBefore: Bool
 
-    var postAttachment: PostAttachment { PostAttachment(uri: fileURI, contentType: image.contentType) }
+    var postAttachment: PostAttachment { PostAttachment(uri: fileURI, contentType: image.contentType, name: image.fileName) }
 }
 
 /// A post that landed with its attachments.
@@ -213,22 +213,19 @@ struct MediaWriteService: Sendable {
 
     // MARK: Steps
 
-    /// One attachment, ready to upload: plain values only (the specs records are not `Sendable`).
+    /// One v1 media attachment, ready to upload directly to `/pub/social/v1/files/{hash}.{ext}`.
     private struct MintedFile: Sendable {
         let image: PreparedImage
         let blobID: String
-        let blobURI: String
+        let filename: String
         let contentHash: String
         let fileURI: String
-        let fileID: String
-        let fileJSON: String
 
-        var postAttachment: PostAttachment { PostAttachment(uri: fileURI, contentType: image.contentType) }
+        var postAttachment: PostAttachment { PostAttachment(uri: fileURI, contentType: image.contentType, name: image.fileName) }
     }
 
-    /// Mints the blob (content hash of the sanitized bytes) and the file record (web `createFile(name, src,
-    /// content_type, size)`). File ids are microsecond timestamps: one equal to an earlier file's is minted again.
-    private func mint(_ image: PreparedImage, with writes: SocialWriteService, after earlier: [MintedFile]) throws(MediaPublishError) -> MintedFile {
+    /// Mints the content-addressed v1 file descriptor (`v1CreateFile`: `/pub/social/v1/files/{hash}.{ext}`).
+    private func mint(_ image: PreparedImage, with writes: SocialWriteService, after _: [MintedFile]) throws(MediaPublishError) -> MintedFile {
         let data: Data
         do {
             data = try BlobFile.contents(of: image.fileURL)
@@ -236,12 +233,8 @@ struct MediaWriteService: Sendable {
             throw .failed(.media(.preparation(.unreadable)))
         }
         do {
-            let blob = try writes.blobObject(data: data)
-            var file = try writes.fileObject(name: image.fileName, src: blob.url, contentType: image.contentType, size: data.count)
-            while earlier.contains(where: { $0.fileID == file.id }) {
-                file = try writes.fileObject(name: image.fileName, src: blob.url, contentType: image.contentType, size: data.count)
-            }
-            return MintedFile(image: image, blobID: blob.id, blobURI: blob.url, contentHash: blob.contentHash, fileURI: file.url, fileID: file.id, fileJSON: file.json)
+            let file = try writes.v1FileObject(data: data, contentType: image.contentType)
+            return MintedFile(image: image, blobID: file.id, filename: file.filename, contentHash: file.contentHash, fileURI: file.url)
         } catch {
             throw .failed(.write(error))
         }
@@ -298,13 +291,19 @@ struct MediaWriteService: Sendable {
         return uploaded
     }
 
-    /// HEAD (unauthenticated), blob PUT (one unconditional call, as the web's `putBlob`; `.accepted` counts as stored),
-    /// then the file record PUT.
+    /// HEAD (unauthenticated), then raw v1 media PUT to `/pub/social/v1/files/{hash}.{ext}` (no separate metadata JSON).
     private func uploadOne(_ file: MintedFile, storage: ResolvedStorage, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        let upload = BlobUpload(owner: writes.pubky, blobID: file.blobID, contentHash: file.contentHash, fileURL: file.image.fileURL, byteCount: Int64(file.image.byteCount), contentType: file.image.contentType)
-        // Anything but a 404 counts as "was there before": a rollback must never delete someone else's (or an older
-        // post's) blob. The PUT happens either way.
+        let upload = BlobUpload(
+            owner: writes.pubky,
+            blobID: file.blobID,
+            contentHash: file.contentHash,
+            fileURL: file.image.fileURL,
+            byteCount: Int64(file.image.byteCount),
+            contentType: file.image.contentType,
+            v1Filename: file.filename
+        )
+        // Anything but a 404 counts as "was there before": a rollback must never delete an older post's shared file.
         let existedBefore = await transport.presence(of: upload, at: storage) != .absent
         guard !Task.isCancelled else { return .failure(.cancelled) }
         do {
@@ -312,15 +311,9 @@ struct MediaWriteService: Sendable {
         } catch {
             return .failure(error == .cancelled ? .cancelled : .failed(.media(.upload(error))))
         }
-        guard !Task.isCancelled else { return .failure(.cancelled) }
-        do {
-            try await writes.put(url: file.fileURI, json: file.fileJSON)
-        } catch {
-            return .failure(.failed(.write(error)))
-        }
-        // Known before the post PUT, as on the web: a post whose outcome is unknown, or still in flight, protects its blob.
-        await files?.recordFile(file.fileURI, source: file.blobURI, blobsOf: writes.pubky)
-        return .success(UploadedAttachment(image: file.image, blobURI: file.blobURI, fileURI: file.fileURI, blobExistedBefore: existedBefore))
+        // Known before the post PUT, as on the web: a post whose outcome is unknown, or still in flight, protects its file.
+        await files?.recordFile(file.fileURI, source: file.fileURI, blobsOf: writes.pubky)
+        return .success(UploadedAttachment(image: file.image, blobURI: file.fileURI, fileURI: file.fileURI, blobExistedBefore: existedBefore))
     }
 
     /// The post PUT and its tags, or the rollback of a definite rejection of a first attempt (`mayRollBack`).
@@ -338,13 +331,10 @@ struct MediaWriteService: Sendable {
         }
     }
 
-    /// Web `commitDeleteUploaded`, best effort: per attachment the blob (skipped when it was there before), then the
-    /// record; a record whose blob DELETE failed is kept (web `file.ts`). Errors are only logged.
+    /// Best-effort rollback of freshly uploaded v1 media files (skipped when the content-addressed file already existed).
     private func rollback(_ attachments: [UploadedAttachment], writes: SocialWriteService) async {
         for attachment in attachments {
-            if !attachment.blobExistedBefore {
-                guard await Self.deleteIdempotent(attachment.blobURI, writes: writes, sleep: sleep) else { continue }
-            }
+            guard !attachment.blobExistedBefore else { continue }
             if await Self.deleteIdempotent(attachment.fileURI, writes: writes, sleep: sleep) {
                 await files?.forgetFile(attachment.fileURI)
             }

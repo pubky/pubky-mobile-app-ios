@@ -102,13 +102,14 @@ final class ProfileStatusModel {
                 bio: published.bio ?? "",
                 image: published.image,
                 links: (published.links ?? []).map { SpecsUserLink(title: $0.title, url: $0.url) },
-                status: status
+                status: status,
+                existingJSON: json
             )
         } catch {
             return Self.failedMessage
         }
         do {
-            try await pinned.put(url: SocialWriteService.profileURI(viewer), json: object.json)
+            try await pinned.put(url: object.url, json: object.json)
         } catch {
             return Self.failedMessage
         }

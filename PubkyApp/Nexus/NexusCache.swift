@@ -31,7 +31,7 @@ actor NexusCache {
     /// 0.x files (build 9 cached bootstrap pages without repost originals). Bump it when a cached type gains a field
     /// that an edit writes back, or cached pages lack what a fix now reads: `activate(pubky:)` then wipes the files an
     /// older build wrote, once.
-    static let format = 4
+    static let format = 5
 
     private struct MemoryEntry {
         let data: Data

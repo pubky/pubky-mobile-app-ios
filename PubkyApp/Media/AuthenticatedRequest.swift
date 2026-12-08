@@ -71,17 +71,29 @@ struct StorageRequestBuilder: Sendable {
         }
     }
 
-    /// The path of `upload` on `route`: `/storage/<owner>/pub/pubky.app/blobs/<id>` or `/pub/pubky.app/blobs/<id>`.
-    static func blobPath(owner: String, blobID: String, route: StorageRoute) -> String {
+    /// The path of `upload` on `route`: `/pub/social/v1/files/<filename>` for v1 uploads, or `/pub/pubky.app/blobs/<id>` for legacy.
+    static func blobPath(owner: String, blobID: String, v1Filename: String? = nil, route: StorageRoute) -> String {
+        let leaf: String
+        if let v1Filename {
+            leaf = "/pub/social/v1/files/\(v1Filename)"
+        } else {
+            leaf = "/pub/pubky.app/blobs/\(blobID)"
+        }
         switch route {
-        case .pathAddressed: return "/storage/\(owner)/pub/pubky.app/blobs/\(blobID)"
-        case .legacy: return "/pub/pubky.app/blobs/\(blobID)"
+        case .pathAddressed: return "/storage/\(owner)\(leaf)"
+        case .legacy: return leaf
         }
     }
 
     /// 26 upper-case Crockford base32 characters (no I, L, O, U): a specs blob id, which never needs escaping.
     static func isBlobID(_ id: String) -> Bool {
         id.utf8.count == 26 && id.utf8.allSatisfy { crockford.contains($0) }
+    }
+
+    private static func isV1Filename(_ filename: String) -> Bool {
+        guard !filename.isEmpty, !filename.contains("/"), !filename.contains("..") else { return false }
+        let stem = filename.split(separator: ".", maxSplits: 1).first.map(String.init) ?? filename
+        return isBlobID(stem)
     }
 
     private static let crockford = Set("0123456789ABCDEFGHJKMNPQRSTVWXYZ".utf8)
@@ -92,9 +104,13 @@ struct StorageRequestBuilder: Sendable {
 
     private func blobRequest(method: String, upload: BlobUpload, storage: ResolvedStorage) throws(BlobTransportError) -> URLRequest {
         guard Z32PublicKey.isValid(upload.owner) else { throw .invalidRequest(.ownerMismatch) }
-        guard Self.isBlobID(upload.blobID) else { throw .invalidRequest(.badBlobID) }
+        if let filename = upload.v1Filename {
+            guard Self.isV1Filename(filename) else { throw .invalidRequest(.badBlobID) }
+        } else {
+            guard Self.isBlobID(upload.blobID) else { throw .invalidRequest(.badBlobID) }
+        }
         guard policy.allows(storage.endpoint) else { throw .invalidRequest(.schemeNotAllowed) }
-        let path = Self.blobPath(owner: upload.owner, blobID: upload.blobID, route: storage.route)
+        let path = Self.blobPath(owner: upload.owner, blobID: upload.blobID, v1Filename: upload.v1Filename, route: storage.route)
         guard let url = storage.endpoint.url(path: path), Self.matches(url, storage.endpoint) else { throw .invalidRequest(.hostMismatch) }
         guard url.path(percentEncoded: true) == path else { throw .invalidRequest(.pathMismatch) }
         var request = Self.baseRequest(url: url, method: method)

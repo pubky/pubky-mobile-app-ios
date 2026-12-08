@@ -187,6 +187,7 @@ struct NewCollectionModelTests {
         model.description = "About"
         let cover = try rig.pickedJPEG()
         await model.pickCover { cover }
+        rig.transport.scriptPuts([.failure(.http(status: 500, contentType: nil, bodyPrefix: ""))])
         rig.sdk.setWriteFailure("Request failed: 500")
 
         #expect(await model.save() == nil)

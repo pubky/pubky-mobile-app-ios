@@ -63,4 +63,7 @@ enum FeatureFlags {
     /// `false` keeps New Collection as the disabled "coming soon" card, Save post with Bookmarks only, and
     /// collections not deletable.
     static let collectionWrites = true
+
+    /// Blocking social v1 account migration gate on sign-in and restore (ADR-0026).
+    static let socialV1Migration = true
 }

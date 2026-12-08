@@ -97,10 +97,6 @@ struct NexusLiveContractTests {
                 #expect((response as? HTTPURLResponse)?.statusCode == 200, "\(url)")
             }
         }
-
-        let probe = SocialEpochProbe(sdk: LivePubkySDKClient())
-        #expect(await probe.isMigrated(pubky: Self.account) == false, "the live account must stay unmigrated (keep it off pubky.app)")
-        #expect(await probe.isMigrated(pubky: v1Post.details.author) == true, "the author of v1 media has a v1 profile")
     }
 
     @Test func byIDsAcceptsOurBatchSizes() async throws {

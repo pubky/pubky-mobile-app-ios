@@ -136,8 +136,9 @@ struct PreferencesSyncCancellationTests {
     @Test(.timeLimit(.minutes(1))) func cancelledWhileListingMutesItDoesNotReplaceTheLocalList() async {
         let sdk = FakePubkySDKClient()
         let service = syncService(sdk)
-        // No settings file yet: the sync pushes the defaults, then lists the mutes.
-        sdk.seedPublic(directory: service.mutesDirectory, files: [service.mutesDirectory + NexusFixtures.author: "{}"])
+        // Seed private settings so the sync reads it once, then lists the mutes directory.
+        sdk.setPublicFile(remoteSettings, at: service.settingsURL)
+        sdk.seedPublic(directory: service.mutesDirectory, files: [service.mutesDirectory + NexusFixtures.author + ".json": "{}"])
         let model = PreferencesModel(store: InMemoryPreferencesStore(), pubky: viewer, sync: service)
         sdk.holdReads(afterCalls: 1)
 

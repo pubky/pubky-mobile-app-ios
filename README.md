@@ -21,13 +21,13 @@ and file bytes (photos, videos, audio and other files), through the app's own Ru
 **Reading (Nexus, local-first with a TTL cache)**
 
 - Home feed with the web's filters (reach, sort, content kind), infinite scroll, pull to refresh, and the user's
-  saved custom feeds as tabs (read from the homeserver `feeds/` directory).
+  saved custom feeds as tabs (read from the homeserver `/priv/social/v1/feeds/` directory).
 - Posts: rich text with links, hashtags and mentions routed in-app; link previews; images, video, audio and file
-  attachments, laid out like the web's, with pictures opening full screen to swipe through and zoom; articles (`kind: long`) with a markdown body; collections with their member posts; reposts with the
+  attachments, laid out like the web's, with pictures opening full screen to swipe through and zoom; articles (`kind: article`, legacy `long`) with a markdown body; collections with their member posts; reposts with the
   embedded original; replies.
 - Profiles for everyone (the signed-in user's included): overview with "Tagged as" and links, posts, replies,
   followers, following, friends, tagged, collections, and notifications on your own profile with an unread badge
-  that clears on the web too (`last_read` on the homeserver). Tapping a profile's picture enlarges it, as on the web.
+  that clears on the web too (`/priv/app.pubky/v1/last_read.json` on the homeserver). Tapping a profile's picture enlarges it, as on the web.
 - Hot (tags, active users, trending posts with reach and timeframe filters), Search (full text, or multi-tag with
   chips), Collections (bookmarks, yours, followed, discover), tag feeds.
 - Settings to the web's layout: account, notification and privacy toggles, muted users, FAQ, legal.
@@ -70,9 +70,10 @@ and file bytes (photos, videos, audio and other files), through the app's own Ru
 - A status from your profile: the web's eight statuses or a custom one, with the keyboard's own emoji. Only `status`
   changes in your `profile.json`, merged into the copy your homeserver has. Every profile shows a status the way the
   web reads it ("🕓 Away" for `away`).
-- Delete Account, from Settings ▸ Account: asks first, then deletes every file of the app on your homeserver in the
-  web's order with `profile.json` last (tags before posts, replies before their parents), shows the web's progress, and
-  signs out. The homeserver account and your key stay, as on the web.
+- Delete Account, from Settings ▸ Account: asks first, then deletes every file of the app across all four homeserver
+  trees (`/pub/pubky.app/`, `/pub/social/v1/`, `/priv/social/v1/`, `/priv/app.pubky/v1/`) in the web's order with
+  `profile.json` last (tags before posts, replies before their parents), shows the web's progress, and signs out. The
+  homeserver account and your key stay, as on the web.
 - Your new post, reply or repost appears at once in the feed, on your profile and in its thread while Nexus catches
   up, with a "Post published" (or "Reply published", "Reposted") banner that opens it, or a plain repost's original.
 - The "More" menu of a post: copy its link, copy its text (not for articles and collections, whose content is
@@ -98,16 +99,16 @@ Follows, tags, mutes, settings and deletes are optimistic, rolled back with a no
 Posts and replies are shown once the homeserver accepted them. Either way the affected Nexus caches are invalidated
 because Nexus indexes the homeserver with a lag.
 
-**Accounts pubky.app moved to the social v1 data format** (pubky.app 1.15+ migrates every account at sign-in since
-2026-12-01)
+**Social v1 format and account migration**
 
-- Their posts read like everyone else's: pictures, videos and files under `/pub/social/v1/files/` (Nexus keeps no
-  metadata for them, so a file shows its name and no size), reposts and reply parents, links to their posts and
-  profiles, and collections written on the web with `{uri, note}` items and a v1 cover.
-- Signing in with such an account, or coming back to the app after it was migrated, signs it out with "Pubky.app moved
-  to a new data format that this app does not support yet…": this build writes only the 0.x format, which Nexus ignores
-  for a migrated account. Delete Account on one signs out the same way and deletes nothing. Writing the v1 format is
-  the next step.
+- Every write uses the social v1 layout (`/pub/social/v1/` for public profiles, posts, replies, reposts, articles,
+  collections, tags, follows and single-step media uploads under `files/{hash}.{ext}`; `/priv/social/v1/` for private
+  bookmarks, saved feeds and mutes; `/priv/app.pubky/v1/` for settings and `last_read.json`), and every Nexus read goes
+  through `/v1/`.
+- Bookmarks and followed collections are read from the viewer's private `/priv/social/v1/bookmarks/` directory and
+  hydrated from Nexus `/v1/`.
+- Pre-social-v1 grants are upgraded automatically on sign-in; accounts with legacy `/pub/pubky.app/` data that have not
+  yet migrated pass through the blocking in-app migration gate (confirm → progress → summary) before reaching Home.
 
 Deleted posts that Nexus keeps (flagged `deleted`, or the older `[DELETED]`) show the placeholder on cards, in the
 detail and in repost previews. Post cards are

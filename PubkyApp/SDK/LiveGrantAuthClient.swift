@@ -147,6 +147,32 @@ private final class LiveAuthenticatedSession: AuthenticatedSession, @unchecked S
         }
     }
 
+    func getText(path: String) async throws -> String? {
+        try await withCancelToken { token in
+            try await session.getText(path: path, cancel: token)
+        }
+    }
+
+    func list(path: String, cursor: String?, limit: UInt16?, reverse: Bool, shallow: Bool) async throws -> [String] {
+        do {
+            return try await withCancelToken { token in
+                try await session.list(
+                    path: path,
+                    options: StorageListOptions(reverse: reverse, shallow: shallow, limit: limit, cursor: cursor),
+                    cancel: token
+                )
+            }
+        } catch SessionCallError.notFound {
+            return []
+        }
+    }
+
+    func exists(path: String) async throws -> Bool {
+        try await withCancelToken { token in
+            try await session.stats(path: path, cancel: token) != nil
+        }
+    }
+
     func putFile(path: String, fileURL: URL) async throws {
         try await withCancelToken { token in
             try await session.putFile(path: path, filePath: fileURL.path(percentEncoded: false), cancel: token)
@@ -163,5 +189,61 @@ private final class LiveAuthenticatedSession: AuthenticatedSession, @unchecked S
         try await withCancelToken { token in
             try await session.signOut(cancel: token)
         }
+    }
+
+    func readMigrationFlag() async throws -> UInt32? {
+        try await withCancelToken { token in
+            try await session.readMigrationFlag(cancel: token)
+        }
+    }
+
+    func hasLegacySocialData() async throws -> Bool {
+        try await withCancelToken { token in
+            try await session.hasLegacySocialData(cancel: token)
+        }
+    }
+
+    func runSocialV1Migration(
+        stopOnLegacyData: Bool,
+        onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void
+    ) async throws -> SocialMigrationReport {
+        let adapter = MigrationProgressAdapter(onProgress: onProgress)
+        let report = try await withCancelToken { token in
+            try await session.runSocialV1Migration(
+                stopOnLegacyData: stopOnLegacyData,
+                callback: adapter,
+                cancel: token
+            )
+        }
+        return SocialMigrationReport(
+            status: report.status,
+            transformRev: report.transformRev,
+            done: report.done,
+            total: report.total,
+            skippedCount: report.skippedCount,
+            droppedProfileImage: report.droppedProfileImage,
+            droppedProfileLinks: report.droppedProfileLinks,
+            errorCode: report.errorCode,
+            errorMessage: report.errorMessage,
+            needBytes: report.needBytes,
+            legacyDataFound: report.legacyDataFound
+        )
+    }
+}
+
+private final class MigrationProgressAdapter: V1MigrationProgressCallback, @unchecked Sendable {
+    private let onProgress: @Sendable (SocialMigrationProgress) -> Void
+
+    init(onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func onProgress(progress: V1MigrationProgress) {
+        onProgress(SocialMigrationProgress(
+            phase: progress.phase,
+            pass: progress.pass,
+            done: progress.done,
+            total: progress.total
+        ))
     }
 }

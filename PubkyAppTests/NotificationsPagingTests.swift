@@ -54,7 +54,7 @@ private func actorRequests(_ http: FakeHTTPClient) -> Int {
 /// The `user_ids` of each `users/by_ids` request, in order.
 private func requestedActorIDs(_ http: FakeHTTPClient) -> [[String]] {
     http.requests
-        .filter { $0.url?.path.hasSuffix("/v0/stream/users/by_ids") == true }
+        .filter { $0.url?.path.hasSuffix("/v1/stream/users/by_ids") == true }
         .map { request in
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             return body?["user_ids"] as? [String] ?? []
@@ -246,7 +246,7 @@ struct NotificationsPagingTests {
                 for index in rows.indices { rows[index]["body"] = ["type": "follow", "followed_by": unknown] }
                 return .http(status: status, body: NexusFixtures.data(rows))
             }
-            if url.path.hasSuffix("/v0/stream/users/by_ids") { return .http(status: 200, body: NexusFixtures.data([Any]())) }
+            if url.path.hasSuffix("/v1/stream/users/by_ids") { return .http(status: 200, body: NexusFixtures.data([Any]())) }
             return base(request)
         }
         let model = makeModel(http)
@@ -261,7 +261,7 @@ struct NotificationsPagingTests {
         let stream = NotificationStream(total: perPage, type: { $0 % 2 == 0 ? "follow" : "mention" }, followedBy: viewer).responder()
         // Answer only the users asked for, as Nexus does.
         let http = FakeHTTPClient { request in
-            guard request.url?.path.hasSuffix("/v0/stream/users/by_ids") == true,
+            guard request.url?.path.hasSuffix("/v1/stream/users/by_ids") == true,
                   let body = request.httpBody.flatMap({ try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }),
                   let ids = body["user_ids"] as? [String]
             else { return stream(request) }

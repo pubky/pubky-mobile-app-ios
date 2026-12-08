@@ -8,10 +8,14 @@ import PubkyAppSpecsKit
 /// same one is re-sent on retry. Editing the text or tags means preparing a new one.
 struct PreparedPost: Equatable, Sendable {
     let id: String
-    /// `/pub/pubky.app/posts/{id}`.
+    /// Version leaf (`id` on create, a new Crockford timestamp on edit).
+    var editID: String
+    /// `/pub/social/v1/posts/{id}/{editID}.json`.
     let path: String
-    /// `pubky://{author}/pub/pubky.app/posts/{id}`: where it is PUT, and the target of its tags.
+    /// Versionless canonical reference `pubky://{author}/pub/social/v1/posts/{id}` (target of tags, parent, embed, bookmarks).
     let url: String
+    /// Versioned PUT target `pubky://{author}/pub/social/v1/posts/{id}/{editID}.json`.
+    var versionURL: String
     let json: String
     /// The content as specs stored it (trimmed), read back from `json`.
     let content: String
@@ -23,10 +27,42 @@ struct PreparedPost: Equatable, Sendable {
     /// Sanitized labels to write once the post is accepted: explicit first, then hashtags, at most `maxTags`.
     let tagLabels: [String]
     let authorPubky: String
-    /// File URIs (`pubky://…/files/{id}`) in the order added; empty for a text-only post.
+    /// File URIs (`pubky://…/pub/social/v1/files/{hash}.{ext}`) in the order added; empty for a text-only post.
     var attachments: [String] = []
     /// `pubky://…/posts/{id}` of the post reposted (the embed); nil when this is not a repost.
     var repostedURI: String? = nil
+
+    init(
+        id: String,
+        editID: String? = nil,
+        path: String,
+        url: String,
+        versionURL: String? = nil,
+        json: String,
+        content: String,
+        kind: PostKind,
+        parentURI: String?,
+        parentCompositeID: String?,
+        tagLabels: [String],
+        authorPubky: String,
+        attachments: [String] = [],
+        repostedURI: String? = nil
+    ) {
+        self.id = id
+        self.editID = editID ?? id
+        self.path = path
+        self.url = url
+        self.versionURL = versionURL ?? url
+        self.json = json
+        self.content = content
+        self.kind = kind
+        self.parentURI = parentURI
+        self.parentCompositeID = parentCompositeID
+        self.tagLabels = tagLabels
+        self.authorPubky = authorPubky
+        self.attachments = attachments
+        self.repostedURI = repostedURI
+    }
 
     /// `author:id`, the id Nexus and the caches use.
     var compositeID: String { "\(authorPubky):\(id)" }
@@ -42,18 +78,20 @@ struct PreparedPost: Equatable, Sendable {
     }
 }
 
-/// The post a repost points at: who wrote it, its id and its kind (specs stores the kind in the embed).
+/// The post a repost points at: who wrote it, its id and its kind.
 struct RepostTarget: Equatable, Sendable {
     let author: String
     let id: String
     let kind: String
 }
 
-/// A file record a post points at: its URI, and the MIME type it describes (for the post's kind).
+/// A v1 media file a post points at: its URI, MIME type (for kind inference), and optional display filename/alt.
 struct PostAttachment: Equatable, Sendable {
-    /// `pubky://{author}/pub/pubky.app/files/{id}`.
+    /// `pubky://{author}/pub/social/v1/files/{hash}.{ext}`.
     let uri: String
     let contentType: String
+    var name: String? = nil
+    var alt: String? = nil
 }
 
 /// Which tags of a post landed. A failed one never fails the post.
@@ -83,15 +121,17 @@ struct PostWriteService: Sendable {
 
         let kind = ComposeRules.inferKind(content, attachmentContentTypes: attachments.map(\.contentType))
         let parentURI = parent.map { SocialWriteService.postURI(author: $0.author, id: $0.id) }
-        let embed = original.map { SpecsPostEmbed(uri: SocialWriteService.postURI(author: $0.author, id: $0.id), kind: $0.kind) }
-        let repostedURI = embed?.uri
-        let object = try service.postObject(content: content, kind: kind.rawValue, parent: parentURI, embed: embed, attachments: attachments.map(\.uri))
+        let repostedURI = original.map { SocialWriteService.postURI(author: $0.author, id: $0.id) }
+        let v1Attachments = attachments.map { V1Attachment(uri: $0.uri, alt: $0.alt, name: $0.name) }
+        let object = try service.postObject(content: content, kind: kind.rawValue, parent: parentURI, embed: repostedURI, attachments: v1Attachments)
         let stored = Self.stringField("content", in: object.json) ?? content.trimmingCharacters(in: .whitespacesAndNewlines)
 
         return PreparedPost(
             id: object.id,
+            editID: object.editId,
             path: object.path,
             url: object.url,
+            versionURL: object.versionUrl,
             json: object.json,
             content: stored,
             kind: kind,
@@ -104,63 +144,67 @@ struct PostWriteService: Sendable {
         )
     }
 
-    /// An article (web `usePost.post` with `isArticle` → `PostController.commitCreate`): kind `long`, `content` the
-    /// `SocialWriteService.articleJSON` envelope, `attachments` its cover (none or one), tags the explicit ones then
-    /// the hashtags of the body (`ArticleRules.hashtagLabels`, never the title), at most `ComposeRules.maxTags`.
-    /// Nothing is written. `.invalid` unless `ArticleRules.canPublish(title:body:)`, when an explicit tag is not a
-    /// valid label (or there are more than `maxTags`), or when specs rejects the object.
+    /// A v1 article (`v1CreateArticle`): kind `article`, `content` the `{title, body, cover_image?}` JSON envelope,
+    /// cover stored in `cover_image` (not `attachments`), tags the explicit ones then the hashtags of the body.
     func prepareArticle(title: String, body: String, explicitTags: [String], attachments: [PostAttachment] = []) throws(SocialWriteError) -> PreparedPost {
         guard ArticleRules.canPublish(title: title, body: body) else { throw .invalid("an article needs a title and a body within their limits") }
         let explicit = try Self.sanitizedExplicitTags(explicitTags)
 
-        let envelope = SocialWriteService.articleJSON(title: title, body: body)
-        let object = try service.postObject(content: envelope, kind: PostKind.long.rawValue, parent: nil, attachments: attachments.map(\.uri))
-        let stored = Self.stringField("content", in: object.json) ?? envelope
+        let coverURI = attachments.first?.uri
+        let inlineAttachments = attachments.dropFirst().map { V1Attachment(uri: $0.uri, alt: $0.alt, name: $0.name) }
+        let object = try service.articleObject(title: title, body: body, coverImage: coverURI, attachments: inlineAttachments.isEmpty ? nil : inlineAttachments)
+        let stored = Self.stringField("content", in: object.json) ?? SocialWriteService.articleJSON(title: title, body: body)
         let hashtags = ArticleContent.parse(stored).map { ArticleRules.hashtagLabels(inBody: $0.body) } ?? []
 
         return PreparedPost(
             id: object.id,
+            editID: object.editId,
             path: object.path,
             url: object.url,
+            versionURL: object.versionUrl,
             json: object.json,
             content: stored,
-            kind: .long,
+            kind: .article,
             parentURI: nil,
             parentCompositeID: nil,
             tagLabels: ComposeRules.mergeTagLabels(explicit: explicit, extracted: hashtags, max: ComposeRules.maxTags),
             authorPubky: service.pubky,
-            attachments: attachments.map(\.uri),
+            attachments: inlineAttachments.map(\.uri),
             repostedURI: nil
         )
     }
 
-    /// A content-only edit of the viewer's own post (web `PostController.commitEdit` without attachment changes): the
-    /// same id, path and URL, with the stored kind, parent, attachments and lock, and the repost's embed with its
-    /// original's kind. Nothing is written, and no tag labels: an edit writes none. `.invalid` for another author's
-    /// post, a kind the composer does not write (a collection, or one `PostKind` does not know), a repost whose
-    /// original is not loaded (`original == nil`: the web would drop the embed), no text when the post has no
-    /// attachments, or text past `ComposeRules.postMaxLength` for a kind other than `long`.
-    func prepareEdit(of original: TimelinePost, content: String) throws(SocialWriteError) -> PreparedPost {
+    /// Versioned v1 content edit of the viewer's own post: fetches the latest stored version from
+    /// `/pub/social/v1/posts/{id}/`, then calls `v1EditPost` so `kind`, `parent`, `embed`, `attachments`, `lock`, and
+    /// `$unknown` members survive verbatim under a new `editId` version leaf.
+    func prepareEdit(of original: TimelinePost, content: String) async throws(SocialWriteError) -> PreparedPost {
         guard original.details.author == service.pubky else { throw .invalid("only the author can edit a post") }
-        guard let kind = PostKind(rawValue: original.details.kind), kind != .collection else { throw .invalid("unsupported post kind: \(original.details.kind)") }
+        guard let kind = PostKind(wireValue: original.details.kind), kind != .collection else { throw .invalid("unsupported post kind: \(original.details.kind)") }
         let attachments = (original.details.attachments ?? []).isEmpty ? nil : original.details.attachments
         let count = ComposeRules.characterCount(content)
         guard count > 0 || attachments != nil else { throw .invalid("empty content") }
-        if kind != .long {
+        if kind != .article {
             guard count <= ComposeRules.postMaxLength else { throw .invalid("content over \(ComposeRules.postMaxLength) characters") }
         }
-        var embed: SpecsPostEmbed?
-        if let reposted = original.post.relationships.reposted {
-            guard let embedded = original.original else { throw .invalid("the reposted post is not loaded") }
-            embed = SpecsPostEmbed(uri: Self.zeroXPostURI(reposted), kind: embedded.post.details.kind)
+        if original.post.relationships.reposted != nil, original.original == nil {
+            throw .invalid("the reposted post is not loaded")
         }
 
-        let replied = original.post.relationships.replied.map(Self.zeroXPostURI)
-        let object = try service.editedPostObject(id: original.details.id, content: content, kind: kind.rawValue, parent: replied, embed: embed, attachments: attachments, lock: original.details.lock)
+        let head = try await service.publishedPostVersion(id: original.details.id)
+        let object = try service.editedPostObject(
+            id: original.details.id,
+            headEditID: head.headEditID,
+            existingJSON: head.json,
+            content: content
+        )
+        let replied = original.post.relationships.replied.map(SocialWriteService.canonicalTargetURI)
+        let reposted = original.post.relationships.reposted.map(SocialWriteService.canonicalTargetURI)
         return PreparedPost(
             id: object.id,
+            editID: object.editId,
             path: object.path,
             url: object.url,
+            versionURL: object.versionUrl,
             json: object.json,
             content: Self.stringField("content", in: object.json) ?? content.trimmingCharacters(in: .whitespacesAndNewlines),
             kind: kind,
@@ -169,35 +213,56 @@ struct PostWriteService: Sendable {
             tagLabels: [],
             authorPubky: service.pubky,
             attachments: attachments ?? [],
-            repostedURI: embed?.uri
+            repostedURI: reposted
         )
     }
 
-    /// A post reference as this app writes it, `pubky://{author}/pub/pubky.app/posts/{id}`, when `uri` addresses a post in
-    /// the 0.x (`/pub/pubky.app/posts/…`) or social v1 (`/pub/social/v1/posts/…`) namespace: Nexus serves a migrated user's
-    /// posts with their v1 spelling (`…/pub/social/v1/posts/{id}`, or a version `…/posts/{id}/{editId}.json`), and specs
-    /// 0.8.1 would write that spelling unchecked into a 0.x post. Nexus links both spellings to one node. Foreign
-    /// namespaces and anything else are passed on as they are, as before.
-    static func zeroXPostURI(_ uri: String) -> String {
-        guard let parts = SocialURI.parse(uri),
-              parts.path.hasPrefix("/pub/pubky.app/posts/") || parts.path.hasPrefix("/pub/social/v1/posts/"),
-              let post = SocialURI.post(uri)
-        else { return uri }
-        return SocialWriteService.postURI(author: post.author, id: post.id)
+    /// Canonical v1 post URI for any 0.x or v1 post address.
+    static func canonicalPostURI(_ uri: String) -> String {
+        SocialWriteService.canonicalTargetURI(uri)
     }
 
-    /// `prepareEdit` for an article: the content is `SocialWriteService.articleJSON(title:body:)`. `.invalid` unless the
-    /// post is an article and `ArticleRules.canPublish(title:body:)`.
-    func prepareArticleEdit(of original: TimelinePost, title: String, body: String) throws(SocialWriteError) -> PreparedPost {
-        guard original.details.kind == PostKind.long.rawValue else { throw .invalid("not an article") }
+    /// Versioned v1 edit of an article: fetches the latest stored version from `/pub/social/v1/posts/{id}/` and
+    /// preserves its existing `cover_image` (unless a new cover is passed) and any `$unknown` envelope/post members.
+    func prepareArticleEdit(of original: TimelinePost, title: String, body: String, coverImage: String? = nil) async throws(SocialWriteError) -> PreparedPost {
+        guard PostKind(wireValue: original.details.kind) == .article else { throw .invalid("not an article") }
         guard ArticleRules.canPublish(title: title, body: body) else { throw .invalid("an article needs a title and a body within their limits") }
-        return try prepareEdit(of: original, content: SocialWriteService.articleJSON(title: title, body: body))
+        guard original.details.author == service.pubky else { throw .invalid("only the author can edit a post") }
+
+        let head = try await service.publishedPostVersion(id: original.details.id)
+        let existingCover = Self.stringField("content", in: head.json)
+            .flatMap(ArticleContent.parse)
+            .flatMap(\.coverImage)
+        let resolvedCover = coverImage ?? existingCover
+        let object = try service.editedArticleObject(
+            id: original.details.id,
+            headEditID: head.headEditID,
+            existingJSON: head.json,
+            title: title,
+            body: body,
+            coverImage: resolvedCover
+        )
+        return PreparedPost(
+            id: object.id,
+            editID: object.editId,
+            path: object.path,
+            url: object.url,
+            versionURL: object.versionUrl,
+            json: object.json,
+            content: Self.stringField("content", in: object.json) ?? SocialWriteService.articleJSON(title: title, body: body),
+            kind: .article,
+            parentURI: nil,
+            parentCompositeID: nil,
+            tagLabels: [],
+            authorPubky: service.pubky,
+            attachments: original.details.attachments ?? [],
+            repostedURI: nil
+        )
     }
 
-    /// `PUT`s the post. Safe to call again with the same `PreparedPost` after a failure: it re-sends the
-    /// same id and JSON (a PUT that landed but whose response was lost is overwritten, not duplicated).
+    /// `PUT`s the post version at `post.versionURL`. Safe to call again with the same `PreparedPost` after a failure.
     func publish(_ post: PreparedPost) async throws(SocialWriteError) {
-        try await service.put(url: post.url, json: post.json)
+        try await service.put(url: post.versionURL, json: post.json)
     }
 
     /// One tag per label on the post (on the reposted post for a plain repost), in order, one PUT each. Failures are

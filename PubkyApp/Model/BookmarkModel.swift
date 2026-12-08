@@ -60,6 +60,8 @@ final class BookmarkModel {
 
     /// By composite id, for the session.
     private(set) var entries: [String: Entry] = [:]
+    /// Composite post IDs loaded from `/priv/social/v1/bookmarks/` (nil until synced).
+    private(set) var syncedIDs: Set<String>?
     private(set) var countHold: CountHold?
     private(set) var pending: Set<String> = []
     /// Posts a Save post sheet is open on, by how many sheets: their card does not move until the sheet closes (web
@@ -89,9 +91,18 @@ final class BookmarkModel {
 
     // MARK: Reading
 
-    /// Whether the viewer bookmarked `post`, preferring their own toggle over the snapshot's `bookmark`.
+    /// Loads the viewer's private bookmarks from `/priv/social/v1/bookmarks/` so bookmark icons and counts stay
+    /// accurate on Nexus `/v1` (which no longer indexes bookmarks).
+    func syncFromHomeserver() async {
+        guard let uris = try? await service.fetchBookmarkedURIs() else { return }
+        syncedIDs = Set(NexusRepository.compositeIDs(fromPostURIs: uris))
+    }
+
+    /// Whether the viewer bookmarked `post`, preferring their own toggle, then the homeserver list, then legacy snapshot.
     func isBookmarked(_ post: TimelinePost) -> Bool {
-        entries[post.id]?.bookmarked ?? (post.post.bookmark != nil)
+        if let local = entries[post.id] { return local.bookmarked }
+        if let syncedIDs { return syncedIDs.contains(post.id) }
+        return post.post.bookmark != nil
     }
 
     func isPending(_ post: TimelinePost) -> Bool { pending.contains(post.id) }
@@ -193,6 +204,10 @@ final class BookmarkModel {
             }
             return .failed(adding ? "Could not add bookmark" : "Could not remove bookmark")
         }
+        if var ids = syncedIDs {
+            if adding { ids.insert(id) } else { ids.remove(id) }
+            syncedIDs = ids
+        }
         await invalidateCaches(for: post)
         return adding ? .added(copy.added) : .removed(copy.removed)
     }
@@ -224,9 +239,11 @@ final class BookmarkModel {
         for key in keys { await repository.cache.remove(key: key) }
     }
 
-    /// Whether a bookmarks list of `filter`'s kind lists `post`: everything but collections for `.all`, else the exact
-    /// Nexus `kind`.
+    /// Whether a bookmarks list of `filter`'s kind lists `post`: everything but collections for `.all`, else matching
+    /// either v1 or legacy 0.x kind spellings.
     private static func listsKind(of post: TimelinePost, in filter: FeedFilter) -> Bool {
-        filter.kind == .all ? post.details.kind != "collection" : filter.kind.kind == post.details.kind
+        if filter.kind == .all { return post.details.kind != "collection" }
+        guard let expected = filter.kind.kind else { return true }
+        return PostKind(wireValue: expected) == PostKind(wireValue: post.details.kind)
     }
 }

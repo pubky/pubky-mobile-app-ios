@@ -28,7 +28,7 @@ struct ProfileTabQueryTests {
         let endpoints = NexusEndpoints(configuration: .production)
         let url = endpoints.userStream(source: .followers, userID: "abc", viewerID: SDKFixtures.pubky, limit: 10, skip: 20)
         let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        #expect(url.path.hasSuffix("/v0/stream/users"))
+        #expect(url.path.hasSuffix("/v1/stream/users"))
         #expect(items.contains(URLQueryItem(name: "source", value: "followers")))
         #expect(items.contains(URLQueryItem(name: "user_id", value: "abc")))
         #expect(items.contains(URLQueryItem(name: "skip", value: "20")))

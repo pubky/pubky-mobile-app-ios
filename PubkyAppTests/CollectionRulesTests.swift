@@ -50,10 +50,10 @@ struct CollectionRulesTests {
         #expect(refusal(items: (0..<101).map { member(String(format: "%013d", $0)) }) == .tooManyItems)
         #expect(refusal(items: (0..<100).map { member(String(format: "%013d", $0)) }) == nil)
         #expect(refusal(items: [member("0035Q4D3H1SF0"), "  "]) == .itemRequired)
-        #expect(refusal(items: ["https://example.com/" + String(repeating: "p", count: 181)]) == .itemTooLong, "over 200")
+        #expect(refusal(items: ["https://example.com/" + String(repeating: "p", count: 1005)]) == .itemTooLong, "over 1024")
         #expect(refusal(items: ["ftp://example.com/post"]) == .itemInvalid)
         #expect(refusal(items: ["not a url"]) == .itemInvalid)
-        #expect(refusal(cover: "https://example.com/" + String(repeating: "p", count: 181)) == .coverTooLong)
+        #expect(refusal(cover: "https://example.com/" + String(repeating: "p", count: 281)) == .coverTooLong, "over 300")
         #expect(refusal(cover: "ftp://example.com/cover.png") == .coverInvalid)
         #expect(refusal(name: "", items: ["not a url"]) == .itemInvalid, "the web checks the members before the name")
 

@@ -171,9 +171,12 @@ struct CollectionsView: View {
         newCollection = NewCollectionRequest(needsIntro: localCollections.ownCollections.isEmpty)
     }
 
-    /// The Bookmarks card's count, with the viewer's recent bookmarks counted at once (`FeatureFlags.bookmarks`).
+    /// The Bookmarks card's count, preferring synced homeserver bookmarks when available (`FeatureFlags.bookmarks`).
     private var bookmarkCount: Int? {
         guard FeatureFlags.bookmarks, let bookmarks else { return model.bookmarkCount }
+        if let synced = bookmarks.syncedIDs {
+            return bookmarks.displayedBookmarkCount(reported: synced.count)
+        }
         return model.bookmarkCount.map { bookmarks.displayedBookmarkCount(reported: $0) }
     }
 

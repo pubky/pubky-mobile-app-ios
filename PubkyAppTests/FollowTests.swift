@@ -17,16 +17,19 @@ struct SocialWriteServiceTests {
         try await service.follow(target)
         let call = try #require(sdk.writeCalls.last)
         #expect(call.method == "PUT")
-        #expect(call.url == "pubky://\(viewer)/pub/pubky.app/follows/\(target)")
+        #expect(call.url == "pubky://\(viewer)/pub/social/v1/follows/\(target).json")
         let json = try JSONSerialization.jsonObject(with: Data(call.content.utf8)) as? [String: Any]
-        #expect(json?["created_at"] as? NSNumber != nil, "pubky-app-specs stamps created_at")
+        #expect(json?["created_at"] as? NSNumber != nil, "pubky-social-specs stamps created_at")
     }
 
     @Test func unfollowDeletesTheSameURL() async throws {
         let sdk = FakePubkySDKClient()
         try await SocialWriteService(sdk: sdk, store: signedInStore(), pubky: viewer).unfollow(target)
-        #expect(sdk.writeCalls.last?.method == "DELETE")
-        #expect(sdk.writeCalls.last?.url == "pubky://\(viewer)/pub/pubky.app/follows/\(target)")
+        let deletes = sdk.writeCalls.filter { $0.method == "DELETE" }.map(\.url)
+        #expect(deletes == [
+            "pubky://\(viewer)/pub/pubky.app/follows/\(target)",
+            "pubky://\(viewer)/pub/social/v1/follows/\(target).json",
+        ], "cross-epoch unfollow deletes legacy first then v1")
     }
 
     @Test func failuresAreClassified() async {
@@ -101,19 +104,19 @@ struct TagWriteServiceTests {
         let sdk = FakePubkySDKClient()
         let service = SocialWriteService(sdk: sdk, store: signedInStore(), pubky: viewer)
         let uri = SocialWriteService.postURI(author: target, id: "0035Q4D3H1SF0")
-        #expect(uri == "pubky://\(target)/pub/pubky.app/posts/0035Q4D3H1SF0")
-        #expect(SocialWriteService.profileURI(target) == "pubky://\(target)/pub/pubky.app/profile.json")
+        #expect(uri == "pubky://\(target)/pub/social/v1/posts/0035Q4D3H1SF0")
+        #expect(SocialWriteService.profileURI(target) == "pubky://\(target)/pub/social/v1/profile.json")
 
         let stored = try await service.tag(uri: uri, label: " Pubky ")
         #expect(stored == "pubky", "specs trims and lower-cases")
         let put = try #require(sdk.writeCalls.last)
         #expect(put.method == "PUT")
-        #expect(put.url.hasPrefix("pubky://\(viewer)/pub/pubky.app/tags/"))
+        #expect(put.url.hasPrefix("pubky://\(viewer)/pub/social/v1/tags/"))
         #expect(put.content.contains("\"label\":\"pubky\""))
 
         try await service.untag(uri: uri, label: "pubky")
         #expect(sdk.writeCalls.last?.method == "DELETE")
-        #expect(sdk.writeCalls.last?.url == put.url, "the id is a hash of uri + label, so delete hits the same object")
+        #expect(sdk.writeCalls.last?.url == put.url, "the id is a hash of uri + label, so delete hits the same v1 object last")
 
         #expect(SocialWriteService.sanitizedLabel("  Bitcoin ") == "bitcoin")
         #expect(SocialWriteService.sanitizedLabel(String(repeating: "x", count: 21)) == nil)
@@ -165,7 +168,7 @@ struct TagModelTests {
     @Test(.timeLimit(.minutes(1))) func anAddSucceedsWhileAnotherWritesErrorIsShown() async throws {
         let sdk = FakePubkySDKClient()
         let model = make(sdk: sdk)
-        let betaURL = try createTag(author: viewer, uri: uri, label: "beta").url
+        let betaURL = try v1CreateTag(author: viewer, uri: uri, label: "beta").url
         sdk.setWriteFailure("Request failed: 500", forURLsContaining: betaURL)
         sdk.holdWrites()
         let toggle = Task { await model.toggle(uri: uri, label: "beta", nexusRelationship: false) }

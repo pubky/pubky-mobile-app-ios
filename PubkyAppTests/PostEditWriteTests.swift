@@ -30,9 +30,9 @@ private func makeService(sdk: FakePubkySDKClient = FakePubkySDKClient()) -> Post
     return PostWriteService(service: SocialWriteService(sdk: sdk, store: store, pubky: viewer))
 }
 
-private func expectInvalid(_ body: () throws -> PreparedPost, sourceLocation: SourceLocation = #_sourceLocation) {
+private func expectInvalid(_ body: () async throws -> PreparedPost, sourceLocation: SourceLocation = #_sourceLocation) async {
     do {
-        _ = try body()
+        _ = try await body()
         Issue.record("expected .invalid", sourceLocation: sourceLocation)
     } catch let error as SocialWriteError {
         guard case .invalid = error else {
@@ -42,6 +42,28 @@ private func expectInvalid(_ body: () throws -> PreparedPost, sourceLocation: So
     } catch {
         Issue.record("expected .invalid, got \(error)", sourceLocation: sourceLocation)
     }
+}
+
+/// Seeds a stored v1 post version at `/pub/social/v1/posts/{id}/{id}.json` so `publishedPostVersion` finds it.
+private func seedV1Post(
+    on sdk: FakePubkySDKClient,
+    id: String,
+    content: String = "Some post",
+    kind: String = "note",
+    parent: String? = nil,
+    embed: String? = nil,
+    attachments: [String] = [],
+    lock: String? = nil
+) {
+    var payload: [String: Any] = ["content": content, "kind": kind]
+    if let parent { payload["parent"] = parent }
+    if let embed { payload["embed"] = embed }
+    if !attachments.isEmpty {
+        payload["attachments"] = attachments.map { ["uri": $0] }
+    }
+    if let lock { payload["lock"] = lock }
+    let json = String(decoding: try! JSONSerialization.data(withJSONObject: payload), as: UTF8.self)
+    sdk.setPublicFile(json, at: "pubky://\(viewer)/pub/social/v1/posts/\(id)/\(id).json")
 }
 
 struct NexusLockLinkTests {
@@ -90,38 +112,51 @@ struct NexusLockLinkTests {
 
 struct PostEditPreparationTests {
     private let postID = "0035Q4D3H1SF0"
-    private let file = "pubky://\(viewer)/pub/pubky.app/files/0035Q4D3H1SG1"
-    private let parent = "pubky://\(NexusFixtures.author)/pub/pubky.app/posts/0035Q2WK2N3QG"
+    private let file = "pubky://\(viewer)/pub/social/v1/files/F9YN1FRPBR0WHXM88VKZAQ49ER.jpg"
+    private let parent = "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q2WK2N3QG"
 
-    @Test func anEditKeepsTheIdPathAndURL() throws {
+    @Test func anEditKeepsTheIdAndMintsANewVersionLeaf() async throws {
         let sdk = FakePubkySDKClient()
-        let edit = try makeService(sdk: sdk).prepareEdit(of: try timelinePost(id: postID), content: "  Edited text  ")
+        seedV1Post(on: sdk, id: postID)
+        let edit = try await makeService(sdk: sdk).prepareEdit(of: try timelinePost(id: postID, kind: "note"), content: "  Edited text  ")
 
         #expect(edit.id == postID)
-        #expect(edit.path == "/pub/pubky.app/posts/\(postID)")
-        #expect(edit.url == "pubky://\(viewer)/pub/pubky.app/posts/\(postID)")
+        #expect(edit.url == "pubky://\(viewer)/pub/social/v1/posts/\(postID)")
+        #expect(edit.versionURL.hasPrefix("pubky://\(viewer)/pub/social/v1/posts/\(postID)/"))
+        #expect(edit.versionURL.hasSuffix(".json"))
+        #expect(edit.editID != postID, "v1 edit mints a newer version leaf")
         #expect(edit.compositeID == "\(viewer):\(postID)")
         #expect(edit.content == "Edited text", "as specs stored it: trimmed")
-        #expect(edit.kind == .short)
+        #expect(edit.kind == .note)
         #expect(try fields(edit.json)["content"] as? String == "Edited text")
         #expect(sdk.writeCalls.isEmpty, "preparing writes nothing")
     }
 
-    @Test func anEditKeepsKindParentEmbedAttachmentsAndLock() throws {
-        let originalPost = try timelinePost(id: "0035Q2WK2N3QG", author: NexusFixtures.author, content: "Original", kind: "long")
+    @Test func anEditKeepsKindParentEmbedAttachmentsAndLock() async throws {
+        let sdk = FakePubkySDKClient()
+        let originalPost = try timelinePost(id: "0035Q2WK2N3QG", author: NexusFixtures.author, content: "Original", kind: "article")
         let embedded = EmbeddedPost(originalPost)
-        let reposted = "pubky://\(NexusFixtures.author)/pub/pubky.app/posts/0035Q2WK2N3QG"
+        let reposted = "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q2WK2N3QG"
+        seedV1Post(
+            on: sdk,
+            id: postID,
+            content: "A quote",
+            kind: "image",
+            parent: parent,
+            embed: reposted,
+            attachments: [file],
+            lock: "pubky://\(NexusFixtures.author)/pub/locks/abc"
+        )
         let source = try timelinePost(
             id: postID, content: "A quote", kind: "image", attachments: [file], replied: parent, reposted: reposted,
             original: embedded, lock: "pubky://\(NexusFixtures.author)/pub/locks/abc"
         )
-        let edit = try makeService().prepareEdit(of: source, content: "A better quote")
+        let edit = try await makeService(sdk: sdk).prepareEdit(of: source, content: "A better quote")
         let json = try fields(edit.json)
         #expect(json["kind"] as? String == "image", "the stored kind, not one inferred from the text")
         #expect(json["parent"] as? String == parent)
-        #expect((json["embed"] as? [String: Any])?["uri"] as? String == reposted)
-        #expect((json["embed"] as? [String: Any])?["kind"] as? String == "long", "the embed carries its original's kind")
-        #expect(json["attachments"] as? [String] == [file])
+        #expect(json["embed"] as? String == reposted)
+        #expect((json["attachments"] as? [[String: Any]])?.compactMap { $0["uri"] as? String } == [file])
         #expect(json["lock"] as? String == "pubky://\(NexusFixtures.author)/pub/locks/abc")
         #expect(edit.kind == .image)
         #expect(edit.parentURI == parent)
@@ -130,106 +165,102 @@ struct PostEditPreparationTests {
         #expect(edit.attachments == [file])
     }
 
-    @Test func anEditOfARelationshipServedInItsV1SpellingWritesTheZeroXSpelling() throws {
-        let v1Parent = "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q2WK2N3QG/0035Q2WK2N3QH.json"
-        let v1Reposted = "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q2WK2N3QG"
+    @Test func canonicalPostURINormalizesZeroXAndLeavesForeignNamespacesUnchanged() {
+        let v1 = "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q2WK2N3QG"
         let zeroX = "pubky://\(NexusFixtures.author)/pub/pubky.app/posts/0035Q2WK2N3QG"
-        let embedded = EmbeddedPost(try timelinePost(id: "0035Q2WK2N3QG", author: NexusFixtures.author, content: "Original"))
-        let service = makeService()
-
-        let reply = try service.prepareEdit(of: try timelinePost(id: postID, content: "A reply", replied: v1Parent), content: "Edited reply")
-        let zeroXReply = try service.prepareEdit(of: try timelinePost(id: postID, content: "A reply", replied: zeroX), content: "Edited reply")
-        #expect(try fields(reply.json)["parent"] as? String == zeroX)
-        #expect(reply.parentURI == zeroX)
-        #expect(reply.parentCompositeID == "\(NexusFixtures.author):0035Q2WK2N3QG")
-        #expect(try fields(reply.json) as NSDictionary == (try fields(zeroXReply.json)) as NSDictionary, "the same JSON as with the pubky.app spelling")
-
-        let quote = try service.prepareEdit(of: try timelinePost(id: postID, content: "A quote", reposted: v1Reposted, original: embedded), content: "Edited quote")
-        let zeroXQuote = try service.prepareEdit(of: try timelinePost(id: postID, content: "A quote", reposted: zeroX, original: embedded), content: "Edited quote")
-        #expect((try fields(quote.json)["embed"] as? [String: Any])?["uri"] as? String == zeroX)
-        #expect(quote.repostedURI == zeroX)
-        #expect(try fields(quote.json) as NSDictionary == (try fields(zeroXQuote.json)) as NSDictionary)
-    }
-
-    @Test func zeroXPostURILeavesForeignNamespacesUnchanged() {
+        let versioned = "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q2WK2N3QG/0035Q2WK2N3QH.json"
+        #expect(PostWriteService.canonicalPostURI(zeroX) == v1)
+        #expect(PostWriteService.canonicalPostURI(versioned) == v1)
         let foreign = "pubky://\(NexusFixtures.author)/pub/eventky.app/posts/X"
-        #expect(PostWriteService.zeroXPostURI(foreign) == foreign)
-        let priv = "pubky://\(NexusFixtures.author)/priv/social/v1/posts/0035Q2WK2N3QG"
-        #expect(PostWriteService.zeroXPostURI(priv) == priv)
+        #expect(PostWriteService.canonicalPostURI(foreign) == foreign)
         let web = "https://example.com/pub/social/v1/posts/0035Q2WK2N3QG"
-        #expect(PostWriteService.zeroXPostURI(web) == web)
+        #expect(PostWriteService.canonicalPostURI(web) == web)
     }
 
-    @Test func aLinkInTheNewTextKeepsTheKind() throws {
-        let edit = try makeService().prepareEdit(of: try timelinePost(id: postID), content: "now with https://example.com/a link")
-        #expect(edit.kind == .short, "the web's content-only edit passes no kind: the stored one stays")
-        #expect(try fields(edit.json)["kind"] as? String == "short")
+    @Test func aLinkInTheNewTextKeepsTheKind() async throws {
+        let sdk = FakePubkySDKClient()
+        seedV1Post(on: sdk, id: postID, kind: "note")
+        let edit = try await makeService(sdk: sdk).prepareEdit(of: try timelinePost(id: postID, kind: "note"), content: "now with https://example.com/a link")
+        #expect(edit.kind == .note, "the web's content-only edit keeps the stored kind")
+        #expect(try fields(edit.json)["kind"] as? String == "note")
     }
 
-    @Test func anEditWritesNoTags() throws {
-        let edit = try makeService().prepareEdit(of: try timelinePost(id: postID), content: "Now with #hashtags")
+    @Test func anEditWritesNoTags() async throws {
+        let sdk = FakePubkySDKClient()
+        seedV1Post(on: sdk, id: postID, kind: "note")
+        let edit = try await makeService(sdk: sdk).prepareEdit(of: try timelinePost(id: postID, kind: "note"), content: "Now with #hashtags")
         #expect(edit.tagLabels.isEmpty, "an edit writes no tags, not even those of its hashtags")
     }
 
-    @Test func anotherUsersPostIsRefused() throws {
+    @Test func anotherUsersPostIsRefused() async throws {
         let theirs = try timelinePost(id: postID, author: NexusFixtures.author)
         let service = makeService()
-        expectInvalid { try service.prepareEdit(of: theirs, content: "Edited") }
+        await expectInvalid { try await service.prepareEdit(of: theirs, content: "Edited") }
     }
 
-    @Test func aPostOfAKindWeDoNotKnowIsRefused() throws {
+    @Test func aPostOfAKindWeDoNotKnowIsRefused() async throws {
         let collection = try timelinePost(id: postID, kind: "collection")
         let service = makeService()
-        expectInvalid { try service.prepareEdit(of: collection, content: "Edited") }
+        await expectInvalid { try await service.prepareEdit(of: collection, content: "Edited") }
     }
 
-    @Test func aRepostWithoutItsOriginalIsRefused() throws {
-        let reposted = "pubky://\(NexusFixtures.author)/pub/pubky.app/posts/0035Q2WK2N3QG"
-        let repost = try timelinePost(id: postID, content: "A quote", reposted: reposted, original: nil)
-        let service = makeService()
-        expectInvalid { try service.prepareEdit(of: repost, content: "Edited") }
+    @Test func aRepostWithoutItsOriginalIsRefused() async throws {
+        let sdk = FakePubkySDKClient()
+        let reposted = "pubky://\(NexusFixtures.author)/pub/social/v1/posts/0035Q2WK2N3QG"
+        seedV1Post(on: sdk, id: postID, content: "A quote", kind: "note", embed: reposted)
+        let repost = try timelinePost(id: postID, content: "A quote", kind: "note", reposted: reposted, original: nil)
+        let service = makeService(sdk: sdk)
+        await expectInvalid { try await service.prepareEdit(of: repost, content: "Edited") }
 
         let embedded = EmbeddedPost(try timelinePost(id: "0035Q2WK2N3QG", author: NexusFixtures.author))
-        let complete = try timelinePost(id: postID, content: "A quote", reposted: reposted, original: embedded)
-        #expect(throws: Never.self) { try service.prepareEdit(of: complete, content: "Edited") }
+        let complete = try timelinePost(id: postID, content: "A quote", kind: "note", reposted: reposted, original: embedded)
+        _ = try await service.prepareEdit(of: complete, content: "Edited")
     }
 
-    @Test func anEmptyEditNeedsTheFilesOfThePost() throws {
-        let service = makeService()
-        let text = try timelinePost(id: postID)
-        expectInvalid { try service.prepareEdit(of: text, content: "") }
-        expectInvalid { try service.prepareEdit(of: text, content: " \n ") }
+    @Test func anEmptyEditNeedsTheFilesOfThePost() async throws {
+        let sdk = FakePubkySDKClient()
+        seedV1Post(on: sdk, id: postID, content: "Look", kind: "image", attachments: [file])
+        let service = makeService(sdk: sdk)
+        let text = try timelinePost(id: postID, kind: "note")
+        await expectInvalid { try await service.prepareEdit(of: text, content: "") }
+        await expectInvalid { try await service.prepareEdit(of: text, content: " \n ") }
 
         let photo = try timelinePost(id: postID, content: "Look", kind: "image", attachments: [file])
-        let edit = try service.prepareEdit(of: photo, content: "")
+        let edit = try await service.prepareEdit(of: photo, content: "")
         #expect(edit.content.isEmpty)
         #expect(edit.attachments == [file])
     }
 
-    @Test func textPastTheLimitIsRefused() throws {
-        let service = makeService()
-        let text = try timelinePost(id: postID)
-        expectInvalid { try service.prepareEdit(of: text, content: String(repeating: "x", count: ComposeRules.postMaxLength + 1)) }
-        #expect(throws: Never.self) { try service.prepareEdit(of: text, content: String(repeating: "x", count: ComposeRules.postMaxLength)) }
+    @Test func textPastTheLimitIsRefused() async throws {
+        let sdk = FakePubkySDKClient()
+        seedV1Post(on: sdk, id: postID, kind: "note")
+        let service = makeService(sdk: sdk)
+        let text = try timelinePost(id: postID, kind: "note")
+        await expectInvalid { try await service.prepareEdit(of: text, content: String(repeating: "x", count: ComposeRules.postMaxLength + 1)) }
+        _ = try await service.prepareEdit(of: text, content: String(repeating: "x", count: ComposeRules.postMaxLength))
     }
 
-    @Test func anArticleEditKeepsTheEnvelopeAndTheKind() throws {
-        let envelope = SocialWriteService.articleJSON(title: "Old title", body: "Old body")
-        let article = try timelinePost(id: postID, content: envelope, kind: "long", attachments: [file])
-        let service = makeService()
-        let edit = try service.prepareArticleEdit(of: article, title: " New title ", body: "New body\n\n![x](attachment:0)")
+    @Test func anArticleEditKeepsTheEnvelopeCoverAndKind() async throws {
+        let sdk = FakePubkySDKClient()
+        let envelope = String(decoding: try JSONSerialization.data(withJSONObject: ["title": "Old title", "body": "Old body", "cover_image": file]), as: UTF8.self)
+        seedV1Post(on: sdk, id: postID, content: envelope, kind: "article", attachments: [file])
+        let article = try timelinePost(id: postID, content: envelope, kind: "article", attachments: [file])
+        let service = makeService(sdk: sdk)
+        let edit = try await service.prepareArticleEdit(of: article, title: " New title ", body: "New body\n\n![x](attachment:0)")
 
-        #expect(edit.kind == .long)
+        #expect(edit.kind == .article)
         #expect(edit.id == postID)
-        #expect(edit.content == SocialWriteService.articleJSON(title: "New title", body: "New body\n\n![x](attachment:0)"))
+        let parsed = try #require(ArticleContent.parse(edit.content))
+        #expect(parsed.title == "New title")
+        #expect(parsed.body == "New body\n\n![x](attachment:0)")
+        #expect(parsed.coverImage == file, "existing cover_image survives article edit")
         let json = try fields(edit.json)
-        #expect(json["kind"] as? String == "long")
-        #expect(json["attachments"] as? [String] == [file], "the cover and the inline slots stay")
+        #expect(json["kind"] as? String == "article")
         #expect(edit.tagLabels.isEmpty)
 
-        expectInvalid { try service.prepareArticleEdit(of: article, title: "", body: "Body") }
-        expectInvalid { try service.prepareArticleEdit(of: article, title: "Title", body: "  ") }
-        let notAnArticle = try timelinePost(id: postID)
-        expectInvalid { try service.prepareArticleEdit(of: notAnArticle, title: "Title", body: "Body") }
+        await expectInvalid { try await service.prepareArticleEdit(of: article, title: "", body: "Body") }
+        await expectInvalid { try await service.prepareArticleEdit(of: article, title: "Title", body: "  ") }
+        let notAnArticle = try timelinePost(id: postID, kind: "note")
+        await expectInvalid { try await service.prepareArticleEdit(of: notAnArticle, title: "Title", body: "Body") }
     }
 }

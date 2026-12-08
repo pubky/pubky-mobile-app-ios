@@ -21,7 +21,7 @@ private func searchResponder(
         if segments.suffix(2).first == "by_id", segments.contains("search") {
             return .http(status: 200, body: NexusFixtures.data(ids(last)))
         }
-        if components.path.hasSuffix("/v0/stream/users/by_ids") {
+        if components.path.hasSuffix("/v1/stream/users/by_ids") {
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let requested = body?["user_ids"] as? [String] ?? []
             return .http(status: 200, body: NexusFixtures.data(requested.map { NexusFixtures.userJSON(id: $0, name: "User \($0.prefix(5))") }))
@@ -49,7 +49,7 @@ private final class GatedHTTPClient: HTTPClient {
 
     func data(for request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         guard let url = request.url else { throw URLError(.badURL) }
-        if url.path.hasSuffix("/v0/stream/users/by_ids") {
+        if url.path.hasSuffix("/v1/stream/users/by_ids") {
             let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
             let requested = body?["user_ids"] as? [String] ?? []
             return (NexusFixtures.data(requested.map { NexusFixtures.userJSON(id: $0, name: "User \($0.prefix(5))") }), Self.ok(url))
@@ -105,7 +105,7 @@ private func makeModel(_ http: some HTTPClient, debounce: Duration = .zero, slee
 }
 
 private func searchPaths(_ http: FakeHTTPClient) -> [String] {
-    http.requests.compactMap { $0.url?.path }.filter { $0.contains("/v0/search/users/") }
+    http.requests.compactMap { $0.url?.path }.filter { $0.contains("/v1/search/users/") }
 }
 
 /// A 52-character id made of one letter: 0 is `aaaa…`, 1 is `bbbb…`.
@@ -129,7 +129,7 @@ struct MentionSearchModelTests {
         #expect(!model.isSearching)
         #expect(model.suggestions.map(\.id) == [idA, idB])
         #expect(model.suggestions.map(\.name) == ["User aaaaa", "User bbbbb"])
-        #expect(searchPaths(http) == ["/v0/search/users/by_name/john"])
+        #expect(searchPaths(http) == ["/v1/search/users/by_name/john"])
     }
 
     @Test func anIDQuerySearchesByID() async {
@@ -140,12 +140,12 @@ struct MentionSearchModelTests {
         await model.awaitIdle()
         #expect(!model.isSearching)
         #expect(model.suggestions.map(\.id) == [idA])
-        #expect(searchPaths(http) == ["/v0/search/users/by_id/abc"])
+        #expect(searchPaths(http) == ["/v1/search/users/by_id/abc"])
 
         model.update(text: "Hello pk:abd", caret: 12)
         await model.awaitIdle()
         #expect(!model.isSearching)
-        #expect(searchPaths(http).last == "/v0/search/users/by_id/abd", "the legacy pk: prefix searches by id too")
+        #expect(searchPaths(http).last == "/v1/search/users/by_id/abd", "the legacy pk: prefix searches by id too")
     }
 
     @Test func aTailThatIsBothANameAndAnIDSearchesBothAndMergesInOrder() async {
@@ -157,7 +157,7 @@ struct MentionSearchModelTests {
         model.update(text: "Hello @john pubkyabc", caret: 20)
         await model.awaitIdle()
         #expect(!model.isSearching)
-        #expect(Set(searchPaths(http)) == ["/v0/search/users/by_name/john pubkyabc", "/v0/search/users/by_id/abc"])
+        #expect(Set(searchPaths(http)) == ["/v1/search/users/by_name/john pubkyabc", "/v1/search/users/by_id/abc"])
         #expect(model.suggestions.map(\.id) == [idA, idB, idC], "name ids first, duplicates dropped")
     }
 
@@ -167,7 +167,7 @@ struct MentionSearchModelTests {
         model.update(text: "Hi @John Carvalho", caret: 17)
         await model.awaitIdle()
         #expect(!model.isSearching)
-        #expect(http.requests.compactMap(\.url?.absoluteString).first == "https://nexus.pubky.app/v0/search/users/by_name/John%20Carvalho?limit=10")
+        #expect(http.requests.compactMap(\.url?.absoluteString).first == "https://nexus.pubky.app/v1/search/users/by_name/John%20Carvalho?limit=10")
     }
 
     @Test func mergedResultsAreLimitedToTen() async {
@@ -225,7 +225,7 @@ struct MentionSearchModelTests {
         #expect(model.query == MentionQuery(kind: .name("jo"), range: NSRange(location: 6, length: 3)))
         await model.awaitIdle()
         #expect(!model.isSearching)
-        #expect(searchPaths(http) == ["/v0/search/users/by_name/jo"])
+        #expect(searchPaths(http) == ["/v1/search/users/by_name/jo"])
     }
 
     // MARK: Debounce and staleness
@@ -246,7 +246,7 @@ struct MentionSearchModelTests {
         sleeper.fire()
         await model.awaitIdle()
         #expect(!model.isSearching)
-        #expect(searchPaths(http) == ["/v0/search/users/by_name/john"], "one search, for the last input")
+        #expect(searchPaths(http) == ["/v1/search/users/by_name/john"], "one search, for the last input")
     }
 
     @Test(.timeLimit(.minutes(1))) func repeatingTheSameInputDoesNotRestartTheDebounce() async {
@@ -262,7 +262,7 @@ struct MentionSearchModelTests {
         sleeper.fire()
         await model.awaitIdle()
         #expect(sleeper.requested == [.milliseconds(300)], "one wait, started by the first update")
-        #expect(searchPaths(http) == ["/v0/search/users/by_name/john"])
+        #expect(searchPaths(http) == ["/v1/search/users/by_name/john"])
         #expect(!model.isSearching)
     }
 
@@ -274,7 +274,7 @@ struct MentionSearchModelTests {
         await http.waitUntilStarted(1)
         model.update(text: "@abc", caret: 4)
         await http.waitUntilStarted(2)
-        #expect(http.startedPaths == ["/v0/search/users/by_name/ab", "/v0/search/users/by_name/abc"])
+        #expect(http.startedPaths == ["/v1/search/users/by_name/ab", "/v1/search/users/by_name/abc"])
 
         // The newer search answers first, then the older one arrives late.
         http.answer(pathSuffix: "/by_name/abc", ids: [idB])
@@ -327,7 +327,7 @@ struct MentionSearchModelTests {
         model.update(text: "@zz", caret: 3)
         await model.awaitIdle()
         #expect(!model.isSearching)
-        #expect(searchPaths(http) == ["/v0/search/users/by_name/zz"])
+        #expect(searchPaths(http) == ["/v1/search/users/by_name/zz"])
 
         model.update(text: "@zzz", caret: 4)
         await model.awaitIdle()
@@ -389,7 +389,7 @@ struct MentionSearchModelTests {
         #expect(!model.isSearching)
         let paths = searchPaths(http)
         #expect(paths.filter { $0.contains("by_name") }.count == 1, "only `pubk` searched by name; `pubky` and `pubkyabc` extend it")
-        #expect(paths.last == "/v0/search/users/by_id/abc")
+        #expect(paths.last == "/v1/search/users/by_id/abc")
         #expect(model.suggestions.map(\.id) == [idA])
     }
 

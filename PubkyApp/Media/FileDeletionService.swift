@@ -40,6 +40,12 @@ struct FileDeletionService: Sendable {
         let knownSources = Dictionary(known.map { ($0.uri, $0.src) }, uniquingKeysWith: { first, _ in first })
         for uri in fileURIs.uniqued(by: \.self) {
             guard !Task.isCancelled else { return }
+            if Self.isOwnV1File(uri, of: owner) {
+                // Social v1 media is content-addressed (`/pub/social/v1/files/{hash}.{ext}`), so one URI is shared across
+                // every post, article cover, collection cover, and avatar with identical bytes. Never delete it on a post
+                // delete until the web's fresh `profile.json` + posts-LIST reference check is ported.
+                continue
+            }
             guard Self.isOwn(uri, .file, of: owner) else {
                 Self.logger.notice("Skipped an attachment that is not one of the viewer's file records")
                 continue
@@ -70,7 +76,18 @@ struct FileDeletionService: Sendable {
         }
     }
 
-    /// Whether `uri` is exactly `owner`'s `files/<id>` (or `blobs/<id>`) URI as specs builds it.
+    /// Whether `uri` is `owner`'s v1 `/pub/social/v1/files/{hash}.{ext}` file URI.
+    static func isOwnV1File(_ uri: String, of owner: String) -> Bool {
+        guard let parsed = try? v1ParseUri(uri: uri),
+              parsed.userId == owner,
+              parsed.resource == "files",
+              let filename = parsed.resourceId,
+              !filename.isEmpty
+        else { return false }
+        return v1FileUri(author: owner, filename: filename) == uri
+    }
+
+    /// Whether `uri` is `owner`'s legacy 0.x `files/<id>` or `blobs/<id>` URI.
     static func isOwn(_ uri: String, _ kind: Kind, of owner: String) -> Bool {
         guard let parsed = try? parseUri(uri: uri), parsed.userId == owner, let id = parsed.resourceId, !id.isEmpty else { return false }
         switch kind {
