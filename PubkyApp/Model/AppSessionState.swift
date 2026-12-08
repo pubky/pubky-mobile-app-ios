@@ -55,8 +55,24 @@ enum AppSessionState: Equatable, Sendable {
     case restoreFailed(message: String)
     /// A stored record this build cannot read. Offers Sign Out only.
     case unsupportedSession
+    /// Blocking social v1 migration gate (ADR-0026): runs before `SessionHolder.install(session)`.
+    case migrating(SocialMigrationModel)
     case authenticated(pubky: String, profile: ProfileState)
     /// Signed in, but the homeserver has no `profile.json` for this pubky (web `NEEDS_PROFILE_CREATION`): the onboarding
     /// runs, and starts again at every launch until the first profile is saved.
     case onboarding(pubky: String)
+
+    static func == (lhs: AppSessionState, rhs: AppSessionState) -> Bool {
+        switch (lhs, rhs) {
+        case (.launching, .launching), (.starting, .starting), (.restoring, .restoring), (.unsupportedSession, .unsupportedSession):
+            return true
+        case (.signedOut(let l), .signedOut(let r)): return l == r
+        case (.waitingForRing(let la, let lw), .waitingForRing(let ra, let rw)): return la == ra && lw == rw
+        case (.restoreFailed(let l), .restoreFailed(let r)): return l == r
+        case (.migrating(let l), .migrating(let r)): return l === r
+        case (.authenticated(let lp, let lpr), .authenticated(let rp, let rpr)): return lp == rp && lpr == rpr
+        case (.onboarding(let l), .onboarding(let r)): return l == r
+        default: return false
+        }
+    }
 }

@@ -35,6 +35,15 @@ protocol AuthenticatedSession: Sendable {
     func delete(path: String) async throws
     /// Revokes the grant on the homeserver.
     func signOut() async throws
+    /// Reads `/priv/social/v1/_migrated.json` (nil on 404, 0 if malformed, else `transform_rev`).
+    func readMigrationFlag() async throws -> UInt32?
+    /// Whether `/pub/pubky.app/` has any entries (bounded 1-entry LIST).
+    func hasLegacySocialData() async throws -> Bool
+    /// Runs the 0.x → social v1 migration engine over this session.
+    func runSocialV1Migration(
+        stopOnLegacyData: Bool,
+        onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void
+    ) async throws -> SocialMigrationReport
 }
 
 /// One sign-in or sign-up attempt (the crate's `GrantAuthFlow`). The relay listener runs from the moment it exists.

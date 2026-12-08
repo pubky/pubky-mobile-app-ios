@@ -52,6 +52,8 @@ xcrun simctl launch <simulator> app.pubky.mobile -uiFixture restored -uiEditFixt
 | `-uiAccountMigrated` | With `restored`: the fake homeserver holds the viewer's `/pub/social/v1/profile.json`, as for an account pubky.app migrated, so the app signs it out with the `.migratedOnWeb` notice. | `SocialV1UITests` |
 | `-uiLegacyGrant` | With `restored`: the stored session restores with only `/pub/pubky.app/:rw` (a pre-social-v1 grant), so launch clears it and shows `.permissionsUpgradeRequired`; signing in again approves all four social v1 capabilities through to Home. | `SocialV1UITests` |
 | `-uiTrimmedGrant` | With `authenticated`: the fake Ring approves with only `/pub/pubky.app/:rw` (missing social v1 scopes), so the app refuses adoption, revokes it, and lands on `.insufficientPermissions`. | `SocialV1UITests` |
+| `-uiMigrationGate` | With `restored` or `authenticated`: turns on the blocking social v1 migration gate with a scripted unmigrated account (confirm → progress → summary → Home), isolated to its own ephemeral `UserDefaults` suite. | `SocialV1UITests` |
+| `-uiMigrationFail <incomplete\|quota\|unsupported>` | With `-uiMigrationGate`: the first migration run stops on that blocked screen; tapping Retry then completes the migration to Home. | `SocialV1UITests` |
 | `-uiLiveViewer <pubky>` | With `restored`: reads the real Nexus and link-preview proxy as that account; writes still go to the fake homeserver. For reproducing feed issues with real data. | None: UI tests stay offline |
 | `-uiLiveMutes <pubky,…> <seconds>` | With `-uiLiveViewer`: those accounts are muted, and homeserver reads are held until that many seconds after launch (later reads go through at once). | None |
 

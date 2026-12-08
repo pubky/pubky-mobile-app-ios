@@ -63,6 +63,8 @@ struct RootView: View {
                 UnsupportedSessionView {
                     Task { await model.signOut() }
                 }
+            case .migrating(let migration):
+                SocialMigrationView(model: migration)
             case .onboarding(let pubky):
                 OnboardingScreen(pubky: pubky, nexus: nexus, writes: writes(pubky), backgroundActivity: backgroundActivity, blobTransport: blobTransport) { carry in
                     carryOver = carry
@@ -108,6 +110,7 @@ struct RootView: View {
         case .waitingForRing: return "waiting"
         case .restoreFailed: return "restoreFailed"
         case .unsupportedSession: return "unsupportedSession"
+        case .migrating: return "migrating"
         case .onboarding: return "onboarding"
         case .authenticated: return "authenticated"
         }

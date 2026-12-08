@@ -45,6 +45,11 @@ final class AppSessionModel {
     /// Whether a signed-in pubky is checked for a `profile.json` (`FeatureFlags.onboarding`): the check, the onboarding for
     /// a pubky without one, and the re-sent Nexus ingest. Off, every signed-in pubky lands on Home.
     private let checksProfile: Bool
+    /// Whether the blocking social v1 migration gate runs before `SessionHolder.install(session)` (ADR-0026).
+    private let runsMigrationGate: Bool
+    private let migrationRecords: SocialMigrationRecordStore
+    private let migrationRetryDelays: [Duration]
+    @ObservationIgnored private var activeMigration: SocialMigrationModel?
 
     private var deadlineTask: Task<Void, Never>?
     /// The `profile.json` read in flight, shared by every Retry until its answer is used: a Retry waits for it rather than
@@ -77,7 +82,10 @@ final class AppSessionModel {
         accountData: (any AccountScopedStore)? = nil,
         accountDefaults: UserDefaults? = .standard,
         mediaScratch: MediaScratch? = nil,
-        checksProfile: Bool = FeatureFlags.onboarding
+        checksProfile: Bool = FeatureFlags.onboarding,
+        runsMigrationGate: Bool = FeatureFlags.socialV1Migration,
+        migrationRecords: SocialMigrationRecordStore? = nil,
+        migrationRetryDelays: [Duration] = SocialMigrationConstants.autoRetryDelays
     ) {
         self.auth = auth
         self.profile = profile
@@ -88,6 +96,9 @@ final class AppSessionModel {
         self.accountDefaults = accountDefaults
         self.mediaScratch = mediaScratch
         self.checksProfile = checksProfile
+        self.runsMigrationGate = runsMigrationGate
+        self.migrationRecords = migrationRecords ?? SocialMigrationRecordStore(defaults: accountDefaults)
+        self.migrationRetryDelays = migrationRetryDelays
         auth.onSessionRejected { [weak self] _ in await self?.sessionRejected() }
     }
 
@@ -108,7 +119,25 @@ final class AppSessionModel {
     }
 
     private func runRestore() async {
-        switch await auth.restore() {
+        if runsMigrationGate {
+            switch await auth.restoreForGate() {
+            case .outcome(let outcome):
+                await applyRestoreOutcome(outcome)
+            case .readyForGate(let session, let storedSecret):
+                let passed = await runMigrationGate(session: session, entry: .restore)
+                if passed {
+                    await auth.finishGatedRestore(session, storedSecret: storedSecret)
+                    await becomeAuthenticated(pubky: session.pubky)
+                }
+            }
+        } else {
+            await applyRestoreOutcome(await auth.restore())
+        }
+        await handleDeferredCallback()
+    }
+
+    private func applyRestoreOutcome(_ outcome: RestoreOutcome) async {
+        switch outcome {
         case .noSession, .invalidated:
             endProfileCheck()
             await resumeAttemptOrSignOut()
@@ -127,7 +156,6 @@ final class AppSessionModel {
         case .unsupportedRecord:
             state = .unsupportedSession
         }
-        await handleDeferredCallback()
     }
 
     /// No session: a sign-in the app was killed during carries on, otherwise the sign-in screen.
@@ -287,6 +315,32 @@ final class AppSessionModel {
                 state = .signedOut(notice: .insufficientPermissions)
                 return
             }
+            if runsMigrationGate {
+                let persisted: Bool
+                do {
+                    persisted = try await auth.persistRecord(session, isCurrent: { isAwaitingState(attempt) })
+                } catch {
+                    guard isAwaitingState(attempt) else { return }
+                    endAttemptBookkeeping()
+                    state = .signedOut(notice: .persistenceFailed)
+                    return
+                }
+                guard persisted else { return }
+                guard isAwaitingState(attempt) else {
+                    _ = await auth.clearLocalSession()
+                    try? await session.signOut()
+                    return
+                }
+                deferredCallback = nil
+                endAttemptBookkeeping()
+                state = .restoring
+                let passed = await runMigrationGate(session: session, entry: attempt.isSignUp ? .signUp : .signIn)
+                if passed {
+                    await auth.install(session)
+                    await becomeAuthenticated(pubky: session.pubky)
+                }
+                return
+            }
             let login: SessionLogin?
             do {
                 login = try await auth.persist(session, isCurrent: { isAwaitingState(attempt) })
@@ -323,6 +377,50 @@ final class AppSessionModel {
             Self.logger.error("Bitkit sign-in session failed: \(String(describing: failure), privacy: .private)")
         }
         #endif
+    }
+
+    /// Runs the blocking social v1 migration gate before `session` enters `SessionHolder` (ADR-0026).
+    /// Returns `true` only when the account is ready to become authenticated.
+    private func runMigrationGate(session: any AuthenticatedSession, entry: SocialMigrationEntry) async -> Bool {
+        activeMigration?.cancel()
+        let gate = SocialMigrationModel(
+            pubky: session.pubky,
+            records: migrationRecords,
+            retryDelays: migrationRetryDelays,
+            onShowGate: { [weak self] model in
+                self?.state = .migrating(model)
+            },
+            onUserSignOut: { [weak self] in
+                Task { @MainActor [weak self] in
+                    await self?.signOutFromMigration(session: session)
+                }
+            }
+        )
+        activeMigration = gate
+        let outcome = await gate.run(session: session, entry: entry)
+        if activeMigration === gate { activeMigration = nil }
+
+        switch outcome {
+        case .passed:
+            return true
+        case .reauthRequired(let notice):
+            endProfileCheck()
+            state = .signedOut(notice: notice)
+            _ = await auth.clearLocalSession()
+            try? await session.signOut()
+            return false
+        case .temporaryError(let message):
+            state = .restoreFailed(message: message)
+            return false
+        case .cancelled:
+            return false
+        }
+    }
+
+    private func signOutFromMigration(session: any AuthenticatedSession) async {
+        activeMigration = nil
+        await endSession(notice: nil)
+        try? await session.signOut()
     }
 
     // MARK: Authenticated
@@ -448,6 +546,8 @@ final class AppSessionModel {
     }
 
     private func endSession(notice: SignInNotice?) async {
+        activeMigration?.cancel()
+        activeMigration = nil
         profileTask?.cancel()
         profileTask = nil
         endProfileCheck()

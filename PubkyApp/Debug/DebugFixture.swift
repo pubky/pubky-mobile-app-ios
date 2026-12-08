@@ -72,6 +72,14 @@ enum DebugFixture: String, CaseIterable {
     /// scopes), so the app refuses adoption, revokes it, and lands on `.insufficientPermissions`.
     static let trimmedGrantArgument = "-uiTrimmedGrant"
 
+    /// `-uiMigrationGate` with `restored` or `authenticated`: enables the blocking social v1 migration gate with an
+    /// unmigrated account (confirm → progress → summary → Home), isolated to its own ephemeral defaults suite.
+    static let migrationGateArgument = "-uiMigrationGate"
+
+    /// `-uiMigrationFail <incomplete|quota|unsupported>` with `-uiMigrationGate`: first run stops on that blocked
+    /// screen; tapping Retry then completes the migration cleanly.
+    static let migrationFailArgument = "-uiMigrationFail"
+
     /// `-uiReplyParent <image|link>`: a post with only that kind of media is the first card of the feed, for
     /// journeys that reply to it (`NexusFixtures.replyParent(named:)`).
     static let replyParentArgument = "-uiReplyParent"
@@ -227,6 +235,53 @@ enum DebugFixture: String, CaseIterable {
         }
         sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
 
+        let migrationGate = arguments.contains(Self.migrationGateArgument)
+        let migrationFail = arguments.firstIndex(of: Self.migrationFailArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
+        let migrationDefaults: UserDefaults?
+        if migrationGate {
+            let suite = "app.pubky.mobile.uiFixtureMigration"
+            let defaults = UserDefaults(suiteName: suite)
+            defaults?.removePersistentDomain(forName: suite)
+            migrationDefaults = defaults
+            var runs: [Result<SocialMigrationReport, SessionCallError>] = []
+            if let migrationFail {
+                switch migrationFail {
+                case "quota":
+                    runs.append(.success(SocialMigrationReport(
+                        status: "paused", transformRev: SocialMigrationConstants.transformRev, done: 1, total: 3,
+                        skippedCount: 0, droppedProfileImage: 0, droppedProfileLinks: 0,
+                        errorCode: "QUOTA", errorMessage: "Out of space", needBytes: 2_500_000, legacyDataFound: false
+                    )))
+                case "unsupported":
+                    runs.append(.success(SocialMigrationReport(
+                        status: "aborted", transformRev: SocialMigrationConstants.transformRev, done: 0, total: 3,
+                        skippedCount: 0, droppedProfileImage: 0, droppedProfileLinks: 0,
+                        errorCode: "PRIV_UNSUPPORTED", errorMessage: "Unsupported", needBytes: nil, legacyDataFound: false
+                    )))
+                default:
+                    runs.append(.success(SocialMigrationReport(
+                        status: "incomplete", transformRev: SocialMigrationConstants.transformRev, done: 1, total: 3,
+                        skippedCount: 0, droppedProfileImage: 0, droppedProfileLinks: 0,
+                        errorCode: "IO_ERROR", errorMessage: "Unreachable", needBytes: nil, legacyDataFound: false
+                    )))
+                }
+            }
+            runs.append(.success(.done(done: 3, total: 3, skippedCount: 1, droppedProfileImage: 0, droppedProfileLinks: 1)))
+            sdk.configureMigration(
+                flag: .success(nil),
+                hasLegacyData: .success(true),
+                runs: runs,
+                progressSteps: [
+                    SocialMigrationProgress(phase: "listing", pass: nil, done: 0, total: 3),
+                    SocialMigrationProgress(phase: "migrating", pass: "posts", done: 2, total: 3),
+                    SocialMigrationProgress(phase: "flag", pass: nil, done: 3, total: 3),
+                ],
+                stepDelay: .milliseconds(150)
+            )
+        } else {
+            migrationDefaults = nil
+        }
+
         let holder = SessionHolder()
         let auth = PubkyAuthService(sdk: sdk, client: sdk, store: store, pendingFlows: InMemoryPendingFlowStore(), holder: holder, clock: clock, policy: .production)
         let profile = ProfileService(configuration: .production, http: http)
@@ -236,7 +291,10 @@ enum DebugFixture: String, CaseIterable {
             urlOpener: opener,
             backgroundActivity: NoopBackgroundActivity(),
             clock: clock,
-            mediaScratch: .app
+            mediaScratch: .app,
+            runsMigrationGate: migrationGate,
+            migrationRecords: migrationGate ? SocialMigrationRecordStore(defaults: migrationDefaults) : nil,
+            migrationRetryDelays: migrationGate ? [] : SocialMigrationConstants.autoRetryDelays
         )
 
         if self == .authenticated || (self == .restored && arguments.contains(Self.legacyGrantArgument)) {

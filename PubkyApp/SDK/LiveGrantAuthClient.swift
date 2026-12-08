@@ -164,4 +164,60 @@ private final class LiveAuthenticatedSession: AuthenticatedSession, @unchecked S
             try await session.signOut(cancel: token)
         }
     }
+
+    func readMigrationFlag() async throws -> UInt32? {
+        try await withCancelToken { token in
+            try await session.readMigrationFlag(cancel: token)
+        }
+    }
+
+    func hasLegacySocialData() async throws -> Bool {
+        try await withCancelToken { token in
+            try await session.hasLegacySocialData(cancel: token)
+        }
+    }
+
+    func runSocialV1Migration(
+        stopOnLegacyData: Bool,
+        onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void
+    ) async throws -> SocialMigrationReport {
+        let adapter = MigrationProgressAdapter(onProgress: onProgress)
+        let report = try await withCancelToken { token in
+            try await session.runSocialV1Migration(
+                stopOnLegacyData: stopOnLegacyData,
+                callback: adapter,
+                cancel: token
+            )
+        }
+        return SocialMigrationReport(
+            status: report.status,
+            transformRev: report.transformRev,
+            done: report.done,
+            total: report.total,
+            skippedCount: report.skippedCount,
+            droppedProfileImage: report.droppedProfileImage,
+            droppedProfileLinks: report.droppedProfileLinks,
+            errorCode: report.errorCode,
+            errorMessage: report.errorMessage,
+            needBytes: report.needBytes,
+            legacyDataFound: report.legacyDataFound
+        )
+    }
+}
+
+private final class MigrationProgressAdapter: V1MigrationProgressCallback, @unchecked Sendable {
+    private let onProgress: @Sendable (SocialMigrationProgress) -> Void
+
+    init(onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void) {
+        self.onProgress = onProgress
+    }
+
+    func onProgress(progress: V1MigrationProgress) {
+        onProgress(SocialMigrationProgress(
+            phase: progress.phase,
+            pass: progress.pass,
+            done: progress.done,
+            total: progress.total
+        ))
+    }
 }

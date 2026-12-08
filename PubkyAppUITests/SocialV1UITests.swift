@@ -102,4 +102,40 @@ final class SocialV1UITests: XCTestCase {
         XCTAssertTrue(notice.staticTexts["signIn.notice.detail"].label.contains("Pubky needs all requested permissions"))
         screenshot(app, "trimmed grant notice")
     }
+
+    func testMigrationGateRunsConfirmProgressSummaryToHome() {
+        let app = launch(["-uiMigrationGate"])
+        XCTAssertTrue(element(app, "screen.migration").waitForExistence(timeout: 15))
+        XCTAssertEqual(app.staticTexts["migration.title"].label, "Ready to update your account.")
+        screenshot(app, "migration confirm")
+
+        app.buttons["migration.start"].tap()
+
+        let continueButton = app.buttons["migration.continue"]
+        XCTAssertTrue(continueButton.waitForExistence(timeout: 15), "migration finishes on summary screen")
+        XCTAssertEqual(app.staticTexts["migration.title"].label, "Your account is up to date")
+        XCTAssertTrue(app.staticTexts["migration.subtitle"].label.contains("1 skipped"))
+        screenshot(app, "migration summary")
+
+        continueButton.tap()
+        XCTAssertTrue(element(app, "post.card").waitForExistence(timeout: 15), "lands on Home after acknowledging summary")
+    }
+
+    func testMigrationGateRecoversFromBlockedQuotaOnRetry() {
+        let app = launch(["-uiMigrationGate", "-uiMigrationFail", "quota"])
+        XCTAssertTrue(element(app, "screen.migration").waitForExistence(timeout: 15))
+        app.buttons["migration.start"].tap()
+
+        let retry = app.buttons["migration.retry"]
+        XCTAssertTrue(retry.waitForExistence(timeout: 15), "quota block shows Retry")
+        XCTAssertEqual(app.staticTexts["migration.title"].label, "Your homeserver is out of space")
+        XCTAssertTrue(app.staticTexts["migration.subtitle"].label.contains("2.5 MB"))
+        screenshot(app, "migration quota blocked")
+
+        retry.tap()
+        let continueButton = app.buttons["migration.continue"]
+        XCTAssertTrue(continueButton.waitForExistence(timeout: 15))
+        continueButton.tap()
+        XCTAssertTrue(element(app, "post.card").waitForExistence(timeout: 15))
+    }
 }

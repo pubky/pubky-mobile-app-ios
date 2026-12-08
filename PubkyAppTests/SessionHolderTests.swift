@@ -31,6 +31,14 @@ private final class ScriptedSession: AuthenticatedSession {
     func putFile(path: String, fileURL: URL) async throws { try answer() }
     func delete(path: String) async throws { try answer() }
     func signOut() async throws {}
+    func readMigrationFlag() async throws -> UInt32? { SocialMigrationConstants.transformRev }
+    func hasLegacySocialData() async throws -> Bool { false }
+    func runSocialV1Migration(
+        stopOnLegacyData: Bool,
+        onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void
+    ) async throws -> SocialMigrationReport {
+        .done()
+    }
 }
 
 /// What the holder records of a refused grant.
@@ -268,4 +276,12 @@ private final class HeldSession: AuthenticatedSession {
     func putFile(path: String, fileURL: URL) async throws { try await hold() }
     func delete(path: String) async throws { try await hold() }
     func signOut() async throws {}
+    func readMigrationFlag() async throws -> UInt32? { SocialMigrationConstants.transformRev }
+    func hasLegacySocialData() async throws -> Bool { false }
+    func runSocialV1Migration(
+        stopOnLegacyData: Bool,
+        onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void
+    ) async throws -> SocialMigrationReport {
+        .done()
+    }
 }

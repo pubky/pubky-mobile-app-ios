@@ -23,6 +23,16 @@ enum AccessibilityID {
     static let unsupportedSessionScreen = "screen.unsupportedSession"
     static let unsupportedSignOutButton = "unsupportedSession.signOut"
 
+    static let migrationScreen = "screen.migration"
+    static let migrationTitle = "migration.title"
+    static let migrationSubtitle = "migration.subtitle"
+    static let migrationProgressPhase = "migration.progress.phase"
+    static let migrationProgressCount = "migration.progress.count"
+    static let migrationStartButton = "migration.start"
+    static let migrationRetryButton = "migration.retry"
+    static let migrationContinueButton = "migration.continue"
+    static let migrationSignOutButton = "migration.signOut"
+
     static let homeScreen = "screen.home"
     static let homeFiltersButton = "home.filters"
     static let homeLogo = "home.logo"

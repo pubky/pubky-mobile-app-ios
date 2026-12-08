@@ -110,6 +110,14 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         /// Every `getHomeserver` / `resolveHttps` argument, in call order.
         var homeserverCalls: [String] = []
         var httpsCalls: [String] = []
+        /// Social v1 migration scripting for unit/UI tests and `-uiMigrationGate`.
+        var migrationFlagResult: Result<UInt32?, SessionCallError> = .success(nil)
+        var legacySocialDataResult: Result<Bool, SessionCallError> = .success(false)
+        var migrationRunQueue: [Result<SocialMigrationReport, SessionCallError>] = []
+        var migrationProgressSteps: [SocialMigrationProgress] = []
+        var migrationStepDelay: Duration = .zero
+        var migrationRunCalls = 0
+        var migrationFlagCalls = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -585,6 +593,61 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         return state.withLock { $0.heldWrites.count } >= count
     }
 
+    var migrationRunCalls: Int { state.withLock { $0.migrationRunCalls } }
+    var migrationFlagCalls: Int { state.withLock { $0.migrationFlagCalls } }
+
+    func configureMigration(
+        flag: Result<UInt32?, SessionCallError> = .success(nil),
+        hasLegacyData: Result<Bool, SessionCallError> = .success(false),
+        runs: [Result<SocialMigrationReport, SessionCallError>] = [.success(.done())],
+        progressSteps: [SocialMigrationProgress] = [],
+        stepDelay: Duration = .zero
+    ) {
+        state.withLock {
+            $0.migrationFlagResult = flag
+            $0.legacySocialDataResult = hasLegacyData
+            $0.migrationRunQueue = runs
+            $0.migrationProgressSteps = progressSteps
+            $0.migrationStepDelay = stepDelay
+        }
+    }
+
+    fileprivate func readMigrationFlag() throws -> UInt32? {
+        let result = state.withLock { state -> Result<UInt32?, SessionCallError> in
+            state.migrationFlagCalls += 1
+            return state.migrationFlagResult
+        }
+        return try result.get()
+    }
+
+    fileprivate func hasLegacySocialData() throws -> Bool {
+        try state.withLock { $0.legacySocialDataResult }.get()
+    }
+
+    fileprivate func runSocialV1Migration(
+        stopOnLegacyData _: Bool,
+        onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void
+    ) async throws -> SocialMigrationReport {
+        let (steps, delay, next) = state.withLock { state -> ([SocialMigrationProgress], Duration, Result<SocialMigrationReport, SessionCallError>) in
+            state.migrationRunCalls += 1
+            let result: Result<SocialMigrationReport, SessionCallError>
+            if state.migrationRunQueue.count > 1 {
+                result = state.migrationRunQueue.removeFirst()
+            } else if let only = state.migrationRunQueue.first {
+                result = only
+            } else {
+                result = .success(.done())
+            }
+            return (state.migrationProgressSteps, state.migrationStepDelay, result)
+        }
+        for step in steps {
+            try Task.checkCancellation()
+            onProgress(step)
+            if delay > .zero { try await Task.sleep(for: delay) }
+        }
+        return try next.get()
+    }
+
     /// Waits until `count` awaits are blocked, or times out.
     func waitForPendingAwaits(_ count: Int, timeout: Duration = .seconds(2)) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: timeout)
@@ -620,6 +683,14 @@ final class FakeAppSession: AuthenticatedSession {
     func putFile(path: String, fileURL: URL) async throws { try await sdk.putFile(url: path, fileURL: fileURL) }
     func delete(path: String) async throws { try await sdk.delete(url: path) }
     func signOut() async throws { try sdk.recordSignOut(secret: secret) }
+    func readMigrationFlag() async throws -> UInt32? { try sdk.readMigrationFlag() }
+    func hasLegacySocialData() async throws -> Bool { try sdk.hasLegacySocialData() }
+    func runSocialV1Migration(
+        stopOnLegacyData: Bool,
+        onProgress: @escaping @Sendable (SocialMigrationProgress) -> Void
+    ) async throws -> SocialMigrationReport {
+        try await sdk.runSocialV1Migration(stopOnLegacyData: stopOnLegacyData, onProgress: onProgress)
+    }
 }
 
 private final class FakeGrantFlow: GrantFlowHandle {

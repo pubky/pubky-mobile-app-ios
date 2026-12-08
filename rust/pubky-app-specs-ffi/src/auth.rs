@@ -55,7 +55,7 @@ pub(crate) type Result<T> = std::result::Result<T, AppError>;
 
 /// One send's failure, before the retry rules. `ConnectionLost` never reaches Swift.
 #[derive(Debug, PartialEq)]
-enum SendError {
+pub(crate) enum SendError {
     App(AppError),
     /// `put_file` only: the connection died mid-body, which may be a 401 the client never got to read. A server that
     /// answers before reading the whole body closes with unread data, so the client can see the reset first.
@@ -196,6 +196,16 @@ pub(crate) fn http_client() -> Result<PubkyHttpClient> {
 
 #[derive(uniffi::Object, Default)]
 pub struct CancelToken(CancellationToken);
+
+impl CancelToken {
+    pub(crate) fn is_cancelled(&self) -> bool {
+        self.0.is_cancelled()
+    }
+
+    pub(crate) fn cancelled_future(&self) -> tokio_util::sync::WaitForCancellationFuture<'_> {
+        self.0.cancelled()
+    }
+}
 
 #[uniffi::export]
 impl CancelToken {
@@ -405,7 +415,7 @@ async fn resolved_url(
 
 /// One PUT or DELETE with nothing to stream, `send` being the SDK's call. A 303 is why it needs the check: the client
 /// follows it with a GET, and that GET's 200 would report a write that never happened.
-async fn send_write<Fut>(
+pub(crate) async fn send_write<Fut>(
     client: &PubkyHttpClient,
     method: pubky::Method,
     transport: reqwest::Url,
@@ -510,6 +520,26 @@ impl AppSession {
             attempt,
         )
         .await
+    }
+
+    pub(crate) fn sdk_session(&self) -> &PubkySession {
+        &self.session
+    }
+
+    pub(crate) fn owned_path_for(&self, input: &str) -> Result<String> {
+        self.path(input)
+    }
+
+    pub(crate) fn transport_url_for(&self, path: &str) -> Result<reqwest::Url> {
+        self.transport_url(path)
+    }
+
+    pub(crate) async fn recover_op<T, F, Fut>(&self, attempt: F) -> Result<T>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = std::result::Result<T, SendError>>,
+    {
+        self.recover(attempt).await
     }
 
     fn path(&self, input: &str) -> Result<String> {
@@ -731,6 +761,45 @@ impl AppSession {
                 .signout()
                 .await
                 .map_err(|(error, _)| storage_error(error))
+        })
+        .await
+    }
+
+    /// Reads `/priv/social/v1/_migrated.json` with the 30 s preflight bound. `None` when absent (404), `Some(0)` if
+    /// unreadable, `Some(rev)` otherwise; transport/auth/403 failures return `Err`.
+    pub async fn read_migration_flag(self: Arc<Self>, cancel: Arc<CancelToken>) -> Result<Option<u32>> {
+        work(cancel, async move {
+            crate::social_v1_engine::read_flag_with_timeout(&self).await
+        })
+        .await
+    }
+
+    /// Whether `/pub/pubky.app/` contains at least one entry (1-entry LIST bounded at 30 s).
+    pub async fn has_legacy_social_data(self: Arc<Self>, cancel: Arc<CancelToken>) -> Result<bool> {
+        work(cancel, async move {
+            crate::social_v1_engine::has_legacy_data_with_timeout(&self).await
+        })
+        .await
+    }
+
+    /// Runs the full 0.x → social v1 migration over this held session.
+    pub async fn run_social_v1_migration(
+        self: Arc<Self>,
+        stop_on_legacy_data: bool,
+        callback: Box<dyn crate::social_v1_engine::V1MigrationProgressCallback>,
+        cancel: Arc<CancelToken>,
+    ) -> Result<crate::social_v1_engine::V1MigrationReport> {
+        let cancel_inner = cancel.clone();
+        work(cancel, async move {
+            let port = crate::social_v1_engine::SessionPort::new(&self);
+            Ok(crate::social_v1_engine::run_migration(
+                &port,
+                stop_on_legacy_data,
+                cancel_inner,
+                crate::social_v1_engine::FIRST_BACKOFF_MS,
+                |progress| callback.on_progress(progress),
+            )
+            .await)
         })
         .await
     }

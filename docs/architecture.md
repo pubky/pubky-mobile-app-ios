@@ -583,11 +583,13 @@ lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the pu
 (no code is copied), so following a specs release is a version bump plus `bootstrap.sh`. It also links
 `pubky-social-specs` (`=1.0.0-rc.2`, the web's exact pin, with the `migrator` feature, which adds no crates) for social
 v1 media/URI helpers, v1 object builders, versioned post/article/collection editors and deletion planners
-(`src/social_v1.rs`), and the pure 0.x → v1 migration transforms (`src/social_v1_migrate.rs`, `V1Migration`,
-`v1TransformRev`, `v1HashBytes`, `v1ReadsObject`, `v1StableKey`, `v1LegacyMediaKey`). Live app writes remain on 0.x
-until the Phase 2 migration gate and write services land. That crate turns on serde_json's `float_roundtrip` for the
-whole graph; nothing the crate builds carries a float. The crate pins Rust 1.99.1 (`rust-toolchain.toml`): Rust 1.91
-builds a device dylib Xcode 27 will not link.
+(`src/social_v1.rs`), the pure 0.x → v1 migration transforms (`src/social_v1_migrate.rs`, `V1Migration`,
+`v1TransformRev`, `v1HashBytes`, `v1ReadsObject`, `v1StableKey`, `v1LegacyMediaKey`), and the migration I/O engine over
+`AppSession` (`src/social_v1_engine.rs`: `readMigrationFlag`, `hasLegacySocialData`, `runSocialV1Migration`). Live app
+writes remain on 0.x and `FeatureFlags.socialV1Migration` stays `false` until Phase 2's v1 write services and Nexus
+`/v1` reads land. That crate turns on serde_json's `float_roundtrip` for the whole graph; nothing the crate builds
+carries a float. The crate pins Rust 1.99.1 (`rust-toolchain.toml`): Rust 1.91 builds a device dylib Xcode 27 will not
+link.
 
 ### Composing
 
