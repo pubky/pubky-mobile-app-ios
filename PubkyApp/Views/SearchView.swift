@@ -41,7 +41,7 @@ struct SearchView: View {
     // MARK: Field
 
     /// Figma "Pubky / Search" (Type=Tags): capsule of at least 48pt; selected tags as chips with an X, the text
-    /// field, "Save" (saving a feed is a homeserver write, disabled) and an X clearing everything.
+    /// field, and an X clearing everything.
     private var field: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: Spacing.s2) {
@@ -59,17 +59,6 @@ struct SearchView: View {
                     .onChange(of: model.query) { _, _ in model.queryChanged() }
                     .frame(minWidth: model.isTagMode ? 96 : 200)
                     .accessibilityIdentifier(AccessibilityID.searchField)
-                if model.isTagMode {
-                    Text("Save")
-                        .font(.custom(PubkyFont.Family.bold, size: 12, relativeTo: .caption))
-                        .foregroundStyle(Color.baseSecondaryForeground)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 6)
-                        .frame(minHeight: 32)
-                        .background(Color.baseSecondary, in: Capsule())
-                        .opacity(0.5)
-                        .accessibilityLabel("Save as feed (coming soon)")
-                }
                 if model.isSearching {
                     ProgressView().tint(Color.baseMutedForeground)
                 } else if model.isTagMode || !model.query.isEmpty {
