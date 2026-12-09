@@ -247,18 +247,16 @@ struct SettingsOption: View {
 struct SettingsToggleRow: View {
     let label: String
     @Binding var isOn: Bool
-    var disabled = false
 
     var body: some View {
         Toggle(isOn: $isOn) {
             Text(label)
                 .font(.custom(PubkyFont.Family.medium, size: 14, relativeTo: .subheadline))
-                .foregroundStyle(disabled ? Color.baseMutedForeground : Color.baseForeground)
+                .foregroundStyle(Color.baseForeground)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .toggleStyle(PubkySwitchStyle())
-        .disabled(disabled)
-        .accessibilityLabel(disabled ? "\(label) (coming soon)" : label)
+        .accessibilityLabel(label)
     }
 }
 
@@ -331,13 +329,6 @@ struct AccountSettingsCard: View {
             )
             SettingsDivider()
             SettingsOption(
-                title: "Download your data",
-                description: "Your data on Pubky is yours. Export your account data to use it elsewhere.",
-                buttonTitle: "Download data",
-                icon: .iconDownload
-            )
-            SettingsDivider()
-            SettingsOption(
                 title: "Delete your account",
                 description: "Deleting your account will remove all of your posts, tags, profile information, contacts, custom streams, and settings or preferences.",
                 buttonTitle: "Delete Account",
@@ -391,12 +382,6 @@ struct PrivacySettingsCard: View {
             SettingsDivider()
             SettingsToggleRow(label: "Show confirmation before redirecting", isOn: binding(\.showConfirm))
             SettingsToggleRow(label: "Blur censored posts or profile pictures", isOn: binding(\.blurCensored))
-            SettingsToggleRow(label: "Sign me out when inactive for 5 minutes", isOn: binding(\.signOutInactive), disabled: true)
-            SettingsToggleRow(label: "Require PIN when inactive for 5 minutes", isOn: binding(\.requirePin), disabled: true)
-            SettingsToggleRow(label: "Hide your profile in ‘Who to Follow’", isOn: binding(\.hideWhoToFollow), disabled: true)
-            SettingsToggleRow(label: "Hide your profile in ‘Active Friends’", isOn: binding(\.hideActiveFriends), disabled: true)
-            SettingsToggleRow(label: "Hide your profile in search results", isOn: binding(\.hideSearch), disabled: true)
-            SettingsToggleRow(label: "Never show posts from people you don’t follow", isOn: binding(\.neverShowPosts), disabled: true)
         }
     }
 }
