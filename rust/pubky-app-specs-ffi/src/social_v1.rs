@@ -1,7 +1,7 @@
-//! Social v1 (`pubky-social-specs` 1.0.0-rc.2) URI helpers, write-object builders, versioned post editors and
+//! Social v1 (`pubky-social-specs` 1.0.0) URI helpers, write-object builders, versioned post editors and
 //! deletion planners exposed to Swift through UniFFI.
 //!
-//! Mirrors `src/lib.rs` (0.x `pubky-app-specs`), keeping every write validated by the crate and preserving unknown
+//! Mirrors `src/lib.rs` (0.x `legacy_v0`), keeping every write validated by the crate and preserving unknown
 //! `$unknown` (`extra`) members on edits (web ADR-0027).
 
 use crate::{to_json, SpecsError, SpecsObject, SpecsUserLink};

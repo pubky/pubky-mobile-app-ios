@@ -1,6 +1,6 @@
 import Foundation
 
-/// One blob to PUT: the bytes are in `fileURL`, the id and hash come from pubky-app-specs `createBlob`.
+/// One blob to PUT: the bytes are in `fileURL`, the id and hash come from `v1CreateFile` (`MediaWriteService.mint`).
 struct BlobUpload: Equatable, Sendable {
     /// The signed-in user (bare z-base32).
     let owner: String

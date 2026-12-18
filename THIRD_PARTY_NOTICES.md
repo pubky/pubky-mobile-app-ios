@@ -7,7 +7,7 @@ Acknowledgements shows the entries below (`PubkyApp/Resources/Settings.bundle`).
 inputs by `scripts/generate-licence-notices.sh`, with cargo-about 0.9.2 and LicensePlist 3.28.3.
 
 - **PubkyAppSpecsKit**: a dynamic framework that `scripts/bootstrap.sh` builds from `rust/pubky-app-specs-ffi/` over
-  the published `pubky-app-specs`, `pubky-social-specs` and `pubky` crates. Its 286 Rust crates
+  the published `pubky-social-specs` and `pubky` crates. Its 269 Rust crates
   (`rust/pubky-app-specs-ffi/Cargo.lock`, iOS targets, without build and dev dependencies) are under "Rust crates in
   pubky-app-specs-ffi", one entry per licence.
 - **Swift packages**, linked from source and pinned exactly in `project.yml` (`Package.resolved`):
@@ -2592,37 +2592,6 @@ SOFTWARE.
 
 ----------------------------------------
 
-Used by: blake2 0.10.6
-
-Copyright (c) 2015-2016 The blake2-rfc Developers, Cesar Barros
-Copyright (c) 2017 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-----------------------------------------
-
 Used by: hkdf 0.13.0
 
 Copyright (c) 2015-2018 Vlad Filippov
@@ -3034,39 +3003,9 @@ DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------
 
-Used by: digest 0.10.7, hmac 0.13.0
+Used by: hmac 0.13.0
 
 Copyright (c) 2017 Artyom Pavlov
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-----------------------------------------
-
-Used by: heapless 0.7.17
-
-Copyright (c) 2017 Jorge Aparicio
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -3398,36 +3337,6 @@ DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------
 
-Used by: hash32 0.2.1
-
-Copyright (c) 2018 Jorge Aparicio
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-----------------------------------------
-
 Used by: smallvec 1.16.1
 
 Copyright (c) 2018 The Servo Project Developers
@@ -3481,36 +3390,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-
-----------------------------------------
-
-Used by: block-buffer 0.10.4
-
-Copyright (c) 2018-2019 The RustCrypto Project Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------
 
@@ -4199,36 +4078,6 @@ DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------
 
-Used by: password-hash 0.5.0
-
-Copyright (c) 2020-2023 RustCrypto Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-----------------------------------------
-
 Used by: password-hash 0.6.1
 
 Copyright (c) 2020-2026 RustCrypto Developers
@@ -4292,36 +4141,6 @@ DEALINGS IN THE SOFTWARE.
 Used by: crypto-common 0.1.7
 
 Copyright (c) 2021 RustCrypto Developers
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-----------------------------------------
-
-Used by: argon2 0.5.3
-
-Copyright (c) 2021-2024 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -4901,7 +4720,7 @@ DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------
 
-Used by: lru 0.16.4, lru 0.18.5, lru 0.19.0
+Used by: lru 0.18.5, lru 0.19.0
 
 MIT License
 
@@ -5112,7 +4931,7 @@ SOFTWARE.
 
 ----------------------------------------
 
-Used by: simple-dns 0.11.3, simple-dns 0.12.0
+Used by: simple-dns 0.12.0
 
 MIT License
 
@@ -5164,7 +4983,7 @@ SOFTWARE.
 
 ----------------------------------------
 
-Used by: mainline 7.0.0, mainline 8.0.1
+Used by: mainline 8.0.1
 
 MIT License
 
@@ -5294,7 +5113,7 @@ SOFTWARE.
 
 ----------------------------------------
 
-Used by: aws-lc-sys 0.45.0, eventsource-stream 0.2.3, genawaiter-macro 0.99.1, genawaiter 0.99.1, heed-traits 0.20.0, heed-types 0.21.0, heed 0.22.0, oneshot-uniffi 0.1.6, pkarr 7.0.0, pubky-common 0.10.0, pubky-common 0.20.0, pubky 0.10.0, pubky 0.20.0, siphasher 0.3.11, sse-core 0.2.3
+Used by: aws-lc-sys 0.45.0, genawaiter-macro 0.99.1, genawaiter 0.99.1, heed-traits 0.20.0, heed-types 0.21.0, heed 0.22.0, oneshot-uniffi 0.1.6, pubky-common 0.20.0, pubky 0.20.0, siphasher 0.3.11, sse-core 0.2.3
 
 MIT License
 
@@ -5343,7 +5162,7 @@ SOFTWARE.
 
 ----------------------------------------
 
-Used by: flume 0.11.1, flume 0.12.0
+Used by: flume 0.12.0
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -5717,7 +5536,7 @@ THE SOFTWARE.
 
 ----------------------------------------
 
-Used by: ntimestamp 1.0.0, pkarr 9.0.0, pubky-timestamp 0.4.1
+Used by: pkarr 9.0.0, pubky-timestamp 0.4.1
 
 The MIT License (MIT)
 
@@ -5771,7 +5590,7 @@ SOFTWARE.
 
 ----------------------------------------
 
-Used by: pubky-app-specs 0.8.1, pubky-social-specs 1.0.0-rc.2
+Used by: pubky-social-specs 1.0.0
 
 The MIT License (MIT)
 
