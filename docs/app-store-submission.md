@@ -1,6 +1,6 @@
 # App Store Connect Submission Pack
 
-Ready-to-paste metadata, App Privacy declarations, Age Rating answers, and App Review Notes for **Pubky** (`app.pubky.mobile`), aligned with Synonym Software Ltd.'s existing listings ([Pubky Ring](https://apps.apple.com/us/app/pubky-ring/id6739356756), [Bitkit](https://apps.apple.com/us/app/bitkit-bitcoin-wallet/id6502440655)) and this app's [PrivacyInfo.xcprivacy](../PubkyApp/PrivacyInfo.xcprivacy).
+Ready-to-paste metadata, App Privacy declarations, Age Rating answers, and App Review Notes for **Pubky** (`app.pubky.mobile`), aligned with Synonym Software, S.A. de C.V.'s existing listings ([Pubky Ring](https://apps.apple.com/us/app/pubky-ring/id6739356756), [Bitkit](https://apps.apple.com/us/app/bitkit-bitcoin-wallet/id6502440655)) and this app's [PrivacyInfo.xcprivacy](../PubkyApp/PrivacyInfo.xcprivacy).
 
 > Every copy field below obeys Apple Guideline 2.3.10 (no mentions of Android or Google Play) and reflects only features live in this build (no Shop, no Locks, no Push Notifications).
 
@@ -13,8 +13,8 @@ Ready-to-paste metadata, App Privacy declarations, Age Rating answers, and App R
 | **App Name** | `Pubky` | ≤ 30 chars (5) |
 | **Subtitle** | `Open Social, Owned by You` | ≤ 30 chars (25). Alt: `Your Keys, Your Social Web` (26) |
 | **Bundle ID** | `app.pubky.mobile` | Already registered |
-| **Seller / Provider** | `Synonym Software Ltd.` | Developer ID `1634634090` |
-| **Copyright** | `Synonym Software Ltd. ©2026` | Matches Bitkit convention |
+| **Seller / Provider** | `Synonym Software, S.A. de C.V.` | Developer ID `1634634090` |
+| **Copyright** | `Synonym Software, S.A. de C.V. ©2026` | Matches Bitkit convention |
 | **Primary Category** | `Social Networking` | |
 | **Secondary Category** | `News` *(optional)* | Or leave unset |
 | **Primary Language** | `English (U.S.)` | |
@@ -55,7 +55,7 @@ Use Pubky to:
 
 No ads. No tracking. Your social graph travels with you across the open Pubky ecosystem.
 
-Crafted by Synonym Software Ltd.
+Crafted by Synonym Software, S.A. de C.V.
 ```
 
 ### What's New in This Version (1.0.0 / initial release)
