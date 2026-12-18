@@ -1649,9 +1649,18 @@ mod tests {
 
         // 3. The user edits the migrated profile and post before the next run.
         let edited_profile = br#"{"name":"Alice, edited"}"#.to_vec();
-        let edited_post = br#"{"content":"hello, edited","kind":"short"}"#.to_vec();
+        let original_post = port.get_stored(post_v1).unwrap();
+        let edited_post = crate::social_v1::v1_edit_post(
+            OWNER.into(),
+            "0035Q4D3H1SF0".into(),
+            "0035Q4D3H1SF0".into(),
+            String::from_utf8(original_post.clone()).unwrap(),
+            "hello, edited".into(),
+        )
+        .unwrap();
+        assert_ne!(edited_post.path, post_v1);
         port.seed(profile_v1, edited_profile.clone());
-        port.seed(post_v1, edited_post.clone());
+        port.seed(&edited_post.path, edited_post.json.as_bytes());
 
         // 4. Resumed: only the mute is written, then the flag, last; the edits stay.
         port.fail_put_path = None;
@@ -1664,7 +1673,8 @@ mod tests {
             vec![format!("/priv/social/v1/mutes/{OTHER}.json"), MIGRATION_FLAG_PATH.to_string()]
         );
         assert_eq!(port.get_stored(profile_v1), Some(edited_profile));
-        assert_eq!(port.get_stored(post_v1), Some(edited_post));
+        assert_eq!(port.get_stored(post_v1), Some(original_post));
+        assert_eq!(port.get_stored(&edited_post.path), Some(edited_post.json.into_bytes()));
         let flag = parse_flag_full(&port.get_stored(MIGRATION_FLAG_PATH).unwrap());
         assert_eq!(flag.transform_rev, TRANSFORM_REV);
         for legacy in [

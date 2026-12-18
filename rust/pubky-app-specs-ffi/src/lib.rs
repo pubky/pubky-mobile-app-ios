@@ -811,7 +811,7 @@ mod legacy_reader_tests {
 
     const AUTHOR: &str = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy";
     const TARGET: &str = "ihgjy51fdnaingcp8rum1omfzd6p8bhm7usune41grd97dho5cwy";
-    /// `AUTHOR` with its last character's four filler bits set: the same key, respelled.
+    /// The same key as `AUTHOR` with one nonzero filler bit in the last character.
     const AUTHOR_RESPELLED: &str = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cb";
     /// Canonical z-base32 whose 32 bytes are not an Ed25519 point (a test fixture of the app's).
     const OFF_CURVE: &str = "o1gg96ewuojmopcjbz8895478wenhuj8okomrf4w6f97puo18t7o";

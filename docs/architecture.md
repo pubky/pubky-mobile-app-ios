@@ -90,9 +90,10 @@ runtime, over one HTTP client. They are `async`, so they use no thread of Swift'
 take a cancel token that `withTaskCancellationHandler` fires: UniFFI 0.25.3 never cancels a Rust future by itself.
 
 The public reads (`listPublic`, `getPublic`, and the PKARR lookups `getHomeserver` and `resolveHttps`) take no token and run
-concurrently, so a read-then-write that has to stay in order orders itself (`NotificationsModel.markSeen`). The specs builders do no IO and run inline wherever they are called; the costliest is `createBlob`, which hashes
-the whole file (up to 100 MiB for a video or a document; it copies the bytes into Rust, about twice the file at a time,
-and runs in the publish task, never on the main actor).
+concurrently, so callers sequence dependent operations themselves (`NotificationsModel.markSeen`). The specs builders
+do no IO and run inline. The most expensive one, `v1CreateFile`, hashes the whole file (up to 100 MiB for a video or
+document). Copying the bytes into Rust takes about twice the file size in memory. This runs in the publish task
+off the main actor.
 
 The support routes, Homegate and moderation make no FFI call: reports, feedback and Homegate's three routes are
 `URLSession` requests through `HTTPClient`, and moderation is computation over the tags Nexus already returns.

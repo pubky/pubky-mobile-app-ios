@@ -193,7 +193,7 @@ struct PubkyAppSpecsKitContractTests {
         #expect(articleContent(title: "\u{FEFF}T\u{3000}", body: "\u{85}b") == "{\"title\":\"T\",\"body\":\"\u{85}b\"}", "U+FEFF is trimmed, U+0085 is kept")
     }
 
-    // MARK: Social v1 reads (pubky-social-specs 1.0.0-rc.2), the CI-run copy of src/social_v1.rs's vectors
+    // MARK: Social v1 reads (pubky-social-specs 1.0.0), the CI-run copy of src/social_v1.rs's vectors
 
     @Test func v1MediaFilenameIsTheRawFilenameOfV1PublicMediaOnly() {
         let hash = "AKSZ57W2RFKHV1EHK007FQQ8TW"
