@@ -1,9 +1,11 @@
 //! Grant sessions and every owned homeserver request, through UniFFI.
 //!
-//! Thin glue over the `pubky` SDK: the SDK does the grant flow, the proof of possession and the bearer refresh for a
-//! session we hold. What lives here is what the SDK leaves to its caller on native: the recovery of a request that sent a
-//! bearer another refresh had already replaced, a watchdog for streamed uploads, cancellation Swift can reach, and errors
-//! typed per operation. docs/architecture.md, "Grant sessions", has the rules.
+//! Thin glue over the `pubky` SDK: the SDK does the grant flow, the proof of possession, the bearer refresh for a
+//! session we hold, and one refresh-and-resend of a replayable request refused with a 401. What lives here is what the SDK
+//! leaves to its caller on native: one more invocation of a replayable call a 401 outlived, the whole recovery of a
+//! streamed upload (whose body the SDK cannot resend), a watchdog for that upload, the check that a write was answered
+//! where it was sent, cancellation Swift can reach, and errors typed per operation. docs/architecture.md, "Grant
+//! sessions", has the rules.
 //!
 //! Nothing here may put a grant secret, a bearer, saved flow state or an invite code in an error, in `Debug` or in a log:
 //! every error is built from fixed text, and upstream errors are dropped after their category is read.
@@ -19,8 +21,12 @@ use std::{
 use tokio::{sync::Mutex, time::Instant};
 use tokio_util::sync::CancellationToken;
 
-/// At most this many sends for one call, whatever the mix of stale bearers and lost connections.
+/// At most this many sends of a streamed upload, whatever the mix of stale bearers and lost connections.
 const MAX_SENDS: usize = 4;
+
+/// At most this many SDK invocations of a replayable call. The SDK refreshes and resends a 401 once inside each, so a call
+/// makes at most four storage sends before any policy above this crate.
+const MAX_REPLAYS: usize = 2;
 
 /// How long a legacy cookie's revocation may hold up the launch that migrates it.
 const LEGACY_REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -85,18 +91,24 @@ fn status_error(status: u16, exchange: bool) -> AppError {
     }
 }
 
-/// `force_refresh` and the SDK's own refresh inside a request: a refused exchange is the grant's end.
+/// `force_refresh` and the SDK's own refresh inside a request. Only an exchange the homeserver refused (401, 404) ends the
+/// grant. No status, a success status or an oversized answer is a refresh that did not get through, never a refusal: a
+/// malformed or truncated response can carry a 200, and the session has to survive it.
 fn refresh_error(error: pubky::CredentialRefreshError) -> AppError {
+    use pubky::CredentialRefreshError::*;
     match error {
-        pubky::CredentialRefreshError::Request { status } => status
-            .map(|status| status_error(status.as_u16(), true))
-            .unwrap_or(AppError::Network),
+        Request {
+            status: Some(status),
+        } if !status.is_success() => status_error(status.as_u16(), true),
+        Request { .. } | Oversized { .. } => AppError::Network,
+        // `#[non_exhaustive]`: a kind this crate does not know yet keeps the credential.
         _ => AppError::Network,
     }
 }
 
 /// Restoring a stored credential, and an approved flow's exchange. A stored token that is malformed, invalid or expired
-/// and a refused exchange end the grant; everything else keeps the credential for a retry.
+/// and a refused exchange end the grant; everything else keeps the credential for a retry. Every variant is named, so an
+/// SDK bump that adds one does not compile until it is mapped here.
 fn restore_error(error: pubky::Error) -> AppError {
     use pubky::{
         errors::{AuthError, RequestError},
@@ -108,19 +120,39 @@ fn restore_error(error: pubky::Error) -> AppError {
         Request(RequestError::Validation { .. }) | Authentication(AuthError::Validation(_)) => {
             AppError::AuthRejected
         }
-        Authentication(_) | Parse(_) => invalid(),
-        _ => AppError::Network,
+        // No status of the request's own: the server may not have answered, or answered with something unreadable or too
+        // large (connect, timeout, TLS, body, decode). The credential stays.
+        Request(
+            RequestError::Transport(_)
+            | RequestError::DecodeJson { .. }
+            | RequestError::Oversized { .. },
+        ) => AppError::Network,
+        Authentication(
+            AuthError::CookieSessionRecord(_)
+            | AuthError::VerificationFailed(_)
+            | AuthError::DecryptError(_)
+            | AuthError::RequestExpired
+            | AuthError::RedirectDeclined(_),
+        )
+        | Parse(_) => invalid(),
+        Pkarr(_) | Build(_) => AppError::Network,
     }
 }
 
-/// An owned storage request. A 401 is retryable: the bearer the request carried may simply have been replaced.
+/// An owned storage request. A 401 is retryable: the bearer the request carried may simply have been replaced. Every
+/// variant is named, as in `restore_error`.
 pub(crate) fn storage_error(error: pubky::Error) -> AppError {
     use pubky::{errors::RequestError, Error::*};
     match error {
         CredentialRefresh(error) => refresh_error(error),
         Request(RequestError::Server { status, .. }) => status_error(status.as_u16(), false),
         Request(RequestError::Validation { .. }) | Authentication(_) | Parse(_) => invalid(),
-        _ => AppError::Network,
+        Request(
+            RequestError::Transport(_)
+            | RequestError::DecodeJson { .. }
+            | RequestError::Oversized { .. },
+        ) => AppError::Network,
+        Pkarr(_) | Build(_) => AppError::Network,
     }
 }
 
@@ -219,6 +251,7 @@ impl CancelToken {
     }
 }
 
+/// What the recovery rules did, for the tests. `sends` counts SDK invocations: a replayable one can hold two HTTP sends.
 #[derive(Default)]
 struct Metrics {
     sends: std::sync::atomic::AtomicU64,
@@ -232,7 +265,36 @@ fn inc(counter: &std::sync::atomic::AtomicU64) {
     counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// The stale-bearer rules for one call (docs/architecture.md, "Grant sessions").
+/// A replayable call: everything but the streamed upload (docs/architecture.md, "Grant sessions").
+///
+/// The SDK already refreshes the bearer a 401 refused and resends the request once, under its own credential lock, inside
+/// each invocation. A 401 that outlived that gets one more invocation: the bearer the resend carried may itself have been
+/// replaced by a refresh that finished in between. Never a forced refresh. At most `MAX_REPLAYS` invocations, so four
+/// storage sends, ending in a retryable `Unauthorized`. A refused refresh comes back from the SDK as a refresh error,
+/// `AuthRejected`, and stops at once.
+async fn replay<T, A, AF>(metrics: &Metrics, mut attempt: A) -> Result<T>
+where
+    A: FnMut() -> AF,
+    AF: Future<Output = std::result::Result<T, SendError>>,
+{
+    for invocation in 0..MAX_REPLAYS {
+        inc(&metrics.sends);
+        match attempt().await {
+            Ok(value) => return Ok(value),
+            Err(SendError::App(AppError::Unauthorized)) => inc(&metrics.unauthorized),
+            // Replayable calls never classify a lost connection; if one did, it is not a 401 to replay.
+            Err(SendError::ConnectionLost) => return Err(AppError::Network),
+            Err(SendError::App(error)) => return Err(error),
+        }
+        if invocation + 1 < MAX_REPLAYS {
+            inc(&metrics.retries);
+        }
+    }
+    Err(AppError::Unauthorized)
+}
+
+/// The stale-bearer rules for a streamed upload, whose body the SDK cannot resend (docs/architecture.md, "Grant
+/// sessions").
 ///
 /// A 401 is retried once as it is: the usual cause is a refresh running at the same moment, whose credential lock the
 /// retry waits for. A second one forces a refresh of the same credential, under `mutex`, and only if the bearer is still
@@ -387,9 +449,9 @@ where
 /// A followed redirect is an error: the body went somewhere the request did not name.
 fn check_final_url(
     requested: &reqwest::Url,
-    response: &reqwest::Response,
+    answered: &reqwest::Url,
 ) -> std::result::Result<(), SendError> {
-    if response.url() == requested {
+    if answered == requested {
         Ok(())
     } else {
         Err(AppError::Server { status: 300 }.into())
@@ -414,7 +476,8 @@ async fn resolved_url(
 }
 
 /// One PUT or DELETE with nothing to stream, `send` being the SDK's call. A 303 is why it needs the check: the client
-/// follows it with a GET, and that GET's 200 would report a write that never happened.
+/// follows it with a GET, and that GET's 200 would report a write that never happened. SDK 0.20 has no way to refuse a
+/// redirect, so this finds one after the fact; the write may already have gone to the redirect's target.
 pub(crate) async fn send_write<Fut>(
     client: &PubkyHttpClient,
     method: pubky::Method,
@@ -426,24 +489,44 @@ where
 {
     let requested = resolved_url(client, method.clone(), transport.clone()).await?;
     let response = send.await.map_err(storage_error)?;
-    confirm_write_url(client, method, transport, &requested, &response).await
+    confirm_write_url(&requested, response.url(), async {
+        resolved_url(client, method, transport).await
+    })
+    .await
 }
 
-/// The final URL has to be the one the write was sent to. The SDK resolves the URL again for its own send, and a PKARR
-/// lookup that has only just started working can change the answer between the two, so a mismatch is resolved once more
-/// before it counts as a redirect. A real redirect matches neither.
-async fn confirm_write_url(
-    client: &PubkyHttpClient,
-    method: pubky::Method,
-    transport: reqwest::Url,
+/// The final URL has to be the one the write was sent to. The SDK resolves the URL again for its own send, and its
+/// transport choice can change between the two (a PKARR answer that only just arrived, the direct endpoint coming back
+/// after an ICANN fallback, a cache entry expiring), so a mismatch is resolved once more (`again`) before it counts as a
+/// redirect. A real redirect matches neither.
+async fn confirm_write_url<Again>(
     requested: &reqwest::Url,
-    response: &reqwest::Response,
-) -> std::result::Result<(), SendError> {
-    if response.url() == requested {
+    answered: &reqwest::Url,
+    again: Again,
+) -> std::result::Result<(), SendError>
+where
+    Again: Future<Output = Result<reqwest::Url>>,
+{
+    if answered == requested {
         return Ok(());
     }
-    let again = resolved_url(client, method, transport).await?;
-    check_final_url(&again, response)
+    check_final_url(&again.await?, answered)
+}
+
+/// Where the SDK sends a request for `owner`'s `path` from a session `issuer` issued: its own transport URL for the
+/// resource, with only the host changed to the issuer's key, as `SessionStorage` does. The owner's PKARR record plays no
+/// part, so a missing or stale one cannot send a write elsewhere.
+pub(crate) fn issuer_transport_url(
+    owner: &pubky::PublicKey,
+    issuer: &pubky::PublicKey,
+    path: &str,
+) -> Result<reqwest::Url> {
+    let mut url = pubky::PubkyResource::new(owner.clone(), path)
+        .map_err(|_| invalid())?
+        .to_transport_url()
+        .map_err(|_| invalid())?;
+    url.set_host(Some(&issuer.z32())).map_err(|_| invalid())?;
+    Ok(url)
 }
 
 /// A path of the session's own user: `/pub/…` or `/priv/…`, or an address whose owner is that user (pubky-core-ffi `session_path`).
@@ -468,6 +551,8 @@ fn owned_path(owner: &pubky::PublicKey, input: &str) -> Result<String> {
 #[derive(uniffi::Object)]
 pub struct AppSession {
     session: PubkySession,
+    /// The homeserver that issued the session. Every owned request goes there, as the SDK's own do.
+    issuer: pubky::PublicKey,
     recovery: Mutex<()>,
     metrics: Metrics,
 }
@@ -482,12 +567,20 @@ impl fmt::Debug for AppSession {
 }
 
 impl AppSession {
-    fn from_sdk(session: PubkySession) -> Arc<Self> {
-        Arc::new(Self {
+    /// Only a grant session is held: a cookie session is a validation error, never a panic (release builds abort on one).
+    async fn from_sdk(session: PubkySession) -> Result<Arc<Self>> {
+        let issuer = session
+            .as_grant()
+            .ok_or_else(invalid)?
+            .session_info()
+            .await
+            .homeserver;
+        Ok(Arc::new(Self {
             session,
+            issuer,
             recovery: Mutex::new(()),
             metrics: Metrics::default(),
-        })
+        }))
     }
 
     async fn bearer(&self) -> String {
@@ -507,6 +600,7 @@ impl AppSession {
             .map_err(storage_error)
     }
 
+    /// The streamed upload's recovery: mutex, bearer comparison and at most one forced refresh.
     async fn recover<T, F, Fut>(&self, attempt: F) -> Result<T>
     where
         F: FnMut() -> Fut,
@@ -522,6 +616,15 @@ impl AppSession {
         .await
     }
 
+    /// Every other owned call: the SDK's refresh and resend, and one more invocation on a 401 it did not clear.
+    async fn replay<T, F, Fut>(&self, attempt: F) -> Result<T>
+    where
+        F: FnMut() -> Fut,
+        Fut: Future<Output = std::result::Result<T, SendError>>,
+    {
+        replay(&self.metrics, attempt).await
+    }
+
     pub(crate) fn sdk_session(&self) -> &PubkySession {
         &self.session
     }
@@ -534,12 +637,12 @@ impl AppSession {
         self.transport_url(path)
     }
 
-    pub(crate) async fn recover_op<T, F, Fut>(&self, attempt: F) -> Result<T>
+    pub(crate) async fn replay_op<T, F, Fut>(&self, attempt: F) -> Result<T>
     where
         F: FnMut() -> Fut,
         Fut: Future<Output = std::result::Result<T, SendError>>,
     {
-        self.recover(attempt).await
+        self.replay(attempt).await
     }
 
     fn path(&self, input: &str) -> Result<String> {
@@ -547,10 +650,7 @@ impl AppSession {
     }
 
     fn transport_url(&self, path: &str) -> Result<reqwest::Url> {
-        pubky::PubkyResource::new(self.session.public_key(), path)
-            .map_err(|_| invalid())?
-            .to_transport_url()
-            .map_err(|_| invalid())
+        issuer_transport_url(&self.session.public_key(), &self.issuer, path)
     }
 
     async fn put_file_with(&self, path: String, file: String, limits: UploadLimits) -> Result<()> {
@@ -573,13 +673,9 @@ impl AppSession {
             .put(path, body)
             .await
             .map_err(upload_error)?;
-        confirm_write_url(
-            self.session.client(),
-            pubky::Method::PUT,
-            transport,
-            &requested,
-            &response,
-        )
+        confirm_write_url(&requested, response.url(), async {
+            resolved_url(self.session.client(), pubky::Method::PUT, transport).await
+        })
         .await
     }
 }
@@ -641,7 +737,7 @@ impl AppSession {
     ) -> Result<Option<String>> {
         work(cancel, async move {
             let path = self.path(&path)?;
-            self.recover(|| async {
+            self.replay(|| async {
                 match self.session.storage().get(path.as_str()).await {
                     Ok(response) => response
                         .text()
@@ -671,7 +767,7 @@ impl AppSession {
     ) -> Result<()> {
         work(cancel, async move {
             let path = self.path(&path)?;
-            self.recover(|| async {
+            self.replay(|| async {
                 send_write(
                     self.session.client(),
                     pubky::Method::PUT,
@@ -701,7 +797,7 @@ impl AppSession {
     pub async fn delete(self: Arc<Self>, path: String, cancel: Arc<CancelToken>) -> Result<()> {
         work(cancel, async move {
             let path = self.path(&path)?;
-            self.recover(|| async {
+            self.replay(|| async {
                 send_write(
                     self.session.client(),
                     pubky::Method::DELETE,
@@ -724,7 +820,7 @@ impl AppSession {
         work(cancel, async move {
             let path = self.path(&path)?;
             let stats = self
-                .recover(|| async {
+                .replay(|| async {
                     self.session
                         .storage()
                         .stats(path.as_str())
@@ -756,7 +852,7 @@ impl AppSession {
         work(cancel, async move {
             let path = self.path(&path)?;
             let resources = self
-                .recover(|| async {
+                .replay(|| async {
                     let storage = self.session.storage();
                     let mut builder = storage
                         .list(path.as_str())
@@ -841,10 +937,10 @@ async fn restore_with_client(
     cancel: Arc<CancelToken>,
 ) -> Result<Arc<AppSession>> {
     work(cancel, async move {
-        PubkySession::import_grant_secret(&secret, Some(client))
+        let session = PubkySession::import_grant_secret(&secret, Some(client))
             .await
-            .map(AppSession::from_sdk)
-            .map_err(restore_error)
+            .map_err(restore_error)?;
+        AppSession::from_sdk(session).await
     })
     .await
 }
@@ -995,7 +1091,7 @@ impl GrantAuthFlow {
             tokio::select! {
                 biased;
                 _ = self.cancelled.cancelled() => Err(AppError::Cancelled),
-                session = flow.await_approval() => session.map(AppSession::from_sdk).map_err(restore_error),
+                session = flow.await_approval() => AppSession::from_sdk(session.map_err(restore_error)?).await,
             }
         })
         .await
