@@ -290,7 +290,7 @@ struct SocialMigrationModelTests {
 
     /// The whole restore: a residual 401 on the gate's flag read keeps the Keychain record, revokes nothing and installs
     /// nothing (Retry runs it again); a refused grant on the same read clears the record and revokes it.
-    @Test func restoreGateSignsOutOnlyOnARefusedGrant() async {
+    @Test func restoreGateSignsOutOnlyOnARefusedGrant() async throws {
         for failure in [SessionCallError.unauthorized, .authRejected] {
             let (records, defaults, suite) = makeRecords()
             defer { defaults.removePersistentDomain(forName: suite) }
@@ -318,11 +318,11 @@ struct SocialMigrationModelTests {
             #expect(await holder.login(owner: SDKFixtures.pubky) == nil, "\(failure)")
             if failure == .unauthorized {
                 #expect(model.state == .restoreFailed(message: SocialMigrationModel.flagReadFailedMessage))
-                #expect((try? store.read()) == .supported(stored))
+                #expect(try store.read() == .supported(stored))
                 #expect(sdk.signOutCalls.isEmpty)
             } else {
                 #expect(model.state == .signedOut(notice: .permissionsUpgradeRequired))
-                #expect((try? store.read()) == nil)
+                #expect(try store.read() == nil)
                 #expect(sdk.signOutCalls == [SDKFixtures.sessionSecret])
             }
         }
