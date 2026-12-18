@@ -99,7 +99,6 @@ private func responder(listing listed: [TimelinePost], failing failures: Int = 0
 @MainActor
 private struct Rig {
     let sdk = FakePubkySDKClient()
-    let transport = FakeBlobTransport()
     let http: FakeHTTPClient
     let repository: NexusRepository
     let clock: TestClock
@@ -122,10 +121,8 @@ private struct Rig {
         feed.author = viewer
         feed.kind = .collections
         let ownList = HomeTimelineModel(repository: repository, viewer: viewer, filter: feed)
-        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         sdk.storeWrites(toURLsContaining: "/pub/social/v1/posts/")
-        let media = MediaWriteService(writes: writes, transport: transport, preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)), sleep: { _ in })
+        let media = MediaWriteService(writes: writes, preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)), sleep: { _ in })
         self.http = http
         self.repository = repository
         self.clock = clock
@@ -524,20 +521,19 @@ struct LocalCollectionsModelTests {
         let result = await rig.model.create(name: "Pictures", description: "", layout: .grid, cover: cover, with: [])
         let created = try #require(result.post)
 
-        #expect(rig.transport.putCalls.count == 1, "the cover's v1 file upload")
+        #expect(rig.sdk.filePutCalls.count == 1, "the cover's v1 file upload")
         #expect(rig.sdk.writeCalls.map(\.method) == ["PUT"], "only the collection post PUT goes through sdk.writeCalls in v1")
         let envelope = try #require(CollectionRules.parse(created.details.content))
         let coverURI = try #require(envelope.coverImage)
         #expect(coverURI.hasPrefix("pubky://\(viewer)/pub/social/v1/files/"), "the v1 file URI")
-        let uploadedFilename = try #require(rig.transport.putCalls.first?.upload.v1Filename)
-        #expect(coverURI == "pubky://\(viewer)/pub/social/v1/files/\(uploadedFilename)")
+        #expect(rig.sdk.filePutCalls.first?.url == coverURI)
         let localCover = try #require(rig.localPosts.localFileURL(for: coverURI), "cards draw the uploaded file for a while")
         #expect(FileManager.default.fileExists(atPath: localCover.path))
     }
 
     @Test func aFailedCoverUploadSendsNoPost() async throws {
         let rig = Rig()
-        rig.transport.scriptPuts([.failure(.http(status: 500, contentType: nil, bodyPrefix: ""))])
+        rig.sdk.scriptFilePuts([.server(status: 500)])
         let result = await rig.model.create(name: "Pictures", description: "", layout: .grid, cover: try rig.jpeg(), with: [])
 
         #expect(result.outcome == .failed("Failed to upload collection cover image"))
@@ -549,7 +545,7 @@ struct LocalCollectionsModelTests {
     @Test func noSessionIsSessionExpired() async {
         let rig = Rig()
         let service = SocialWriteService(sdk: rig.sdk, store: InMemorySessionStore(), pubky: viewer)
-        let signedOut = LocalCollectionsModel(viewer: viewer, ownList: rig.ownList, writes: CollectionWriteService(service: service, media: MediaWriteService(writes: service, transport: rig.transport)), repository: rig.repository, localPosts: rig.localPosts, deletedPosts: rig.deletedPosts)
+        let signedOut = LocalCollectionsModel(viewer: viewer, ownList: rig.ownList, writes: CollectionWriteService(service: service, media: MediaWriteService(writes: service)), repository: rig.repository, localPosts: rig.localPosts, deletedPosts: rig.deletedPosts)
         let result = await signedOut.create(name: "A", description: "", layout: .grid, cover: nil, with: [])
         #expect(result.outcome == .failed("Session expired. Please sign in."))
         #expect(rig.sdk.writeCalls.isEmpty)

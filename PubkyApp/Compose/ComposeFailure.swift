@@ -4,9 +4,7 @@ import Foundation
 enum MediaError: Error, Equatable, Sendable {
     /// An image could not be prepared (type, size, unreadable). Nothing was uploaded for it.
     case preparation(ImagePreparationError)
-    /// The owner's storage could not be resolved. Nothing was uploaded.
-    case storage(HomeserverStorageResolver.Failure)
-    /// A blob PUT failed.
+    /// A media file's PUT failed.
     case upload(BlobTransportError)
 }
 

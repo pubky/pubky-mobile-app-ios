@@ -31,7 +31,6 @@ struct OnboardingScreen: View {
         nexus: NexusRepository,
         writes: SocialWriteService,
         backgroundActivity: any BackgroundActivity,
-        blobTransport: any BlobTransport,
         onFinish: @escaping @MainActor (SessionCarryOver) -> Void
     ) {
         self.nexus = nexus
@@ -39,7 +38,7 @@ struct OnboardingScreen: View {
             viewer: pubky,
             nexus: nexus,
             writes: writes,
-            media: MediaWriteService(writes: writes, transport: blobTransport, files: nexus.cache),
+            media: MediaWriteService(writes: writes, files: nexus.cache),
             backgroundActivity: backgroundActivity,
             onFinish: onFinish
         ))

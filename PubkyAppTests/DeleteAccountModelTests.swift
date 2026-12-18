@@ -74,6 +74,11 @@ private final class Gate {
     }
 }
 
+private extension FakePubkySDKClient {
+    /// The session's listing requests: a directory, where every other read is of a file.
+    var listCalls: [String] { publicReadCalls.filter { $0.hasSuffix("/") } }
+}
+
 /// The local data store, recording when it was emptied relative to the listing, the writes and the stored profile.
 private final class RecordingStore: AccountScopedStore {
     struct Removal: Equatable, Sendable {
@@ -84,11 +89,9 @@ private final class RecordingStore: AccountScopedStore {
     }
 
     private let removals = OSAllocatedUnfairLock(initialState: [Removal]())
-    private let transport: FakeBlobTransport
     private let sdk: FakePubkySDKClient
 
-    init(transport: FakeBlobTransport, sdk: FakePubkySDKClient) {
-        self.transport = transport
+    init(sdk: FakePubkySDKClient) {
         self.sdk = sdk
     }
 
@@ -98,7 +101,7 @@ private final class RecordingStore: AccountScopedStore {
 
     func removeAll() async {
         let read = try? await sdk.getPublic(url: profile)
-        let removal = Removal(listCalls: transport.listCalls.count, writeCalls: sdk.writeCalls.count, profile: read)
+        let removal = Removal(listCalls: sdk.listCalls.count, writeCalls: sdk.writeCalls.count, profile: read)
         removals.withLock { $0.append(removal) }
     }
 }
@@ -124,7 +127,6 @@ private final class Failures {
 @MainActor
 private final class Rig {
     let sdk = FakePubkySDKClient()
-    let transport = FakeBlobTransport()
     let activity = ManualBackgroundActivity()
     let events = Events()
     let localProfile: LocalProfileModel
@@ -136,24 +138,20 @@ private final class Rig {
         let store = InMemorySessionStore(initial: signedIn ? StoredSession(pubky: owner, sessionSecret: SDKFixtures.sessionSecret) : nil)
         let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
         let localProfile = LocalProfileModel(viewer: owner, repository: repository)
-        let localData = RecordingStore(transport: transport, sdk: sdk)
+        let localData = RecordingStore(sdk: sdk)
         let writes = SocialWriteService(sdk: sdk, store: store, pubky: owner)
         let events = events
         self.localProfile = localProfile
         self.localData = localData
         self.writes = writes
-        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: owner)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         sdk.setPublicFile(SDKFixtures.profileJSON, at: profile)
         sdk.storeWrites(toURLsContaining: "/profile.json")
         for file in files {
             sdk.setPublicFile("{}", at: directory + file)
         }
-        transport.setListing(files.map { directory + $0 })
         model = DeleteAccountModel(
             viewer: owner,
             writes: writes,
-            transport: transport,
             localProfile: localProfile,
             localData: localData,
             backgroundActivity: activity,
@@ -220,7 +218,7 @@ struct DeleteAccountModelTests {
 
         let deleting = rig.model.delete()
         await settle()
-        #expect(rig.localData.all.isEmpty && rig.transport.listCalls.isEmpty)
+        #expect(rig.localData.all.isEmpty && rig.sdk.listCalls.isEmpty)
 
         rig.activity.expire()
         gate.open()
@@ -229,7 +227,7 @@ struct DeleteAccountModelTests {
 
         #expect(rig.localData.all.isEmpty, "the local copy is untouched when background time ran out waiting for the lock")
         #expect(rig.deletes.isEmpty && rig.puts.isEmpty)
-        #expect(rig.transport.listCalls.isEmpty)
+        #expect(rig.sdk.listCalls.isEmpty)
         #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
         #expect(!rig.model.isDeleting && rig.model.progress == 0)
         #expect(rig.events.deleted == 0 && rig.events.migrated == 0)
@@ -329,7 +327,7 @@ struct DeleteAccountModelTests {
 
         let deleting = rig.model.delete()
         await settle()
-        #expect(rig.localData.all.isEmpty && rig.transport.listCalls.isEmpty, "nothing is wiped or listed while the status is being written")
+        #expect(rig.localData.all.isEmpty && rig.sdk.listCalls.isEmpty, "nothing is wiped or listed while the status is being written")
         #expect(rig.deletes.isEmpty)
 
         rig.sdk.releaseWrites()
@@ -363,7 +361,7 @@ struct DeleteAccountModelTests {
         await rig.model.delete()?.value
 
         #expect(rig.localData.all.isEmpty, "the cache is kept")
-        #expect(rig.sdk.writeCalls.isEmpty && rig.transport.listCalls.isEmpty)
+        #expect(rig.sdk.writeCalls.isEmpty && rig.sdk.listCalls.isEmpty)
         #expect(rig.model.failure?.message == DeleteAccountModel.failureMessage)
         #expect(!rig.model.isDeleting)
         #expect(rig.events.deleted == 0)

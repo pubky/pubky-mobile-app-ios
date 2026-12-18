@@ -45,7 +45,9 @@ and file bytes (photos, videos, audio and other files), through the app's own Ru
   without its metadata before it is uploaded: a PNG, or a picture with transparency, as PNG, anything else as JPEG,
   to at most 2048 px on its longest edge and 5 MiB (smaller edges and lower JPEG qualities are tried until it fits).
   Originals over 20 MiB are refused, and GIFs are uploaded unchanged (at most 5 MiB), as on the web. The post shows
-  its pictures at once, from the files that were uploaded, while Nexus catches up.
+  its pictures at once, from the files that were uploaded, while Nexus catches up. Photos, files, avatars and
+  collection covers go through the held session to the homeserver that issued it, one reachable only directly
+  (PubkyTLS, no ICANN domain) included.
 - Video, audio and files on posts, replies and reposts: the composer's Add image button becomes a menu, Photo Library
   (photos and videos) and Choose File, as the web's file input is in iPhone Safari, without its Take Photo or Video
   (the app has no camera). The types are the web's list without SVG and the generic binary and form types (MP4 and
@@ -218,8 +220,8 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
   Nexus/                    Models, endpoints, client (lossy arrays), TTL cache, repository, FeedFilter, custom feeds,
                             SocialURI (pubky:// URIs of both data layouts)
   Social/                   SocialWriteService: specs object -> PUT/DELETE through the held session
-  Media/                    Binary uploads: homeserver resolution, URLSession transport for unauthenticated requests,
-                            image preparation, the scratch directory, the attachment publish and its rollback
+  Media/                    Binary uploads: image preparation, the scratch directory, the attachment publish (HEAD and
+                            PUT through the held session) and its rollback
   Compose/                  Composer sheet and model (posts, articles, edits, the saved draft), mentions, post write
                             flow, overlays of just-published and just-edited posts
   Collections/              Collection rules, writes, the viewer's collections overlay, the New Collection flow
@@ -233,7 +235,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
                             notifications, follows, tags, custom feeds, deleted posts, moderation
   DesignSystem/             Figma tokens: fonts, spacing, button styles, tag colours (web hash)
   Views/                    SwiftUI screens; Components/ holds cards, chips, editors, drawers
-  Resources/                Asset catalogue (base/* colours, Lucide icons, logo), Inter Tight fonts, ISRG roots
+  Resources/                Asset catalogue (base/* colours, Lucide icons, logo), Inter Tight fonts
   Debug/                    #if DEBUG fakes (SDK, HTTP, Nexus fixtures) and -uiFixture journeys
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys over the fixtures

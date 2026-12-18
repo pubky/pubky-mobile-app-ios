@@ -123,6 +123,27 @@ async fn start() -> (Homeserver, PubkyHttpClient) {
     (Homeserver { key, state, server }, builder.build().unwrap())
 }
 
+/// A chunked body (RFC 9112 7.1), without trailers. `None` when the connection ends early or the framing is wrong.
+async fn read_chunked<R>(stream: &mut R) -> Option<Vec<u8>>
+where
+    R: tokio::io::AsyncBufRead + Unpin,
+{
+    let mut body = vec![];
+    loop {
+        let mut line = String::new();
+        if stream.read_line(&mut line).await.ok()? == 0 {
+            return None;
+        }
+        let size = usize::from_str_radix(line.trim_end().split(';').next()?, 16).ok()?;
+        let mut chunk = vec![0; size + 2];
+        stream.read_exact(&mut chunk).await.ok()?;
+        if size == 0 {
+            return Some(body);
+        }
+        body.extend_from_slice(&chunk[..size]);
+    }
+}
+
 async fn serve<S>(stream: S, state: &StdMutex<State>, issuer: &pubky::PublicKey)
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -149,15 +170,21 @@ where
                 .then(|| value.trim().to_string())
         })
     };
-    assert!(
-        header("transfer-encoding").is_none(),
-        "the fixture reads Content-Length bodies only"
-    );
-    let length = header("content-length").map_or(0, |value| value.parse().unwrap());
-    let mut body = vec![0; length];
-    if stream.read_exact(&mut body).await.is_err() {
-        return;
-    }
+    // A streamed upload (`put_file`) arrives chunked; everything else with a Content-Length.
+    let body =
+        if header("transfer-encoding").is_some_and(|value| value.eq_ignore_ascii_case("chunked")) {
+            match read_chunked(&mut stream).await {
+                Some(body) => body,
+                None => return,
+            }
+        } else {
+            let length = header("content-length").map_or(0, |value| value.parse().unwrap());
+            let mut body = vec![0; length];
+            if stream.read_exact(&mut body).await.is_err() {
+                return;
+            }
+            body
+        };
     let bearer =
         header("authorization").and_then(|value| value.strip_prefix("Bearer ").map(str::to_string));
 
@@ -207,6 +234,14 @@ where
                 None => match method.as_str() {
                     "GET" => match state.files.get(&target) {
                         Some(text) => (200, text.clone()),
+                        None => (404, String::new()),
+                    },
+                    "HEAD" => match state.files.contains_key(&target) {
+                        true => (200, String::new()),
+                        false => (404, String::new()),
+                    },
+                    "DELETE" => match state.files.remove(&target) {
+                        Some(_) => (204, String::new()),
                         None => (404, String::new()),
                     },
                     "PUT" => {
@@ -439,6 +474,107 @@ async fn replayable_calls_counted_at_the_homeserver() {
             assert_eq!(homeserver.storage().len(), bearers.len(), "{label}");
         }
     }
+}
+
+/// The HEAD before an upload and the upload itself, on a homeserver whose record has only a direct (PubkyTLS) endpoint:
+/// no ICANN host, so nothing but the SDK could reach it. The SDK's `stats` reports a 404 and a 410 as absent and nothing
+/// else: every other status is an error, which the app treats as "there" (never rolled back). Counted at the homeserver.
+#[tokio::test(flavor = "multi_thread")]
+async fn media_head_and_put_on_a_direct_only_homeserver() {
+    const MEDIA: &str = "/priv/fixture/files/0035Q4D3H1SF0.jpg";
+    let (homeserver, session, _) = held().await;
+    let owner = session.pubky();
+    let storage_path = format!("/storage/{owner}{MEDIA}");
+    let address = format!("pubky://{owner}{MEDIA}");
+    let head = |cancel: Arc<CancelToken>| {
+        let session = session.clone();
+        let address = address.clone();
+        async move {
+            tokio::time::timeout(Duration::from_secs(30), session.stats(address, cancel))
+                .await
+                .unwrap()
+                .map(|stats| stats.is_some())
+        }
+    };
+
+    // Absent: nothing stored (404), or a 410.
+    assert_eq!(head(CancelToken::new()).await, Ok(false));
+    homeserver.with(|state| state.script = [410].into());
+    assert_eq!(head(CancelToken::new()).await, Ok(false));
+    // A 401 the SDK clears with one refresh and resend, still absent.
+    homeserver.with(|state| state.script = [401].into());
+    assert_eq!(head(CancelToken::new()).await, Ok(false));
+    assert_eq!(homeserver.mints(), 2);
+
+    // Every other answer is an error, never "absent".
+    for (status, expected) in [
+        (500, AppError::Server { status: 500 }),
+        (503, AppError::Server { status: 503 }),
+        (400, AppError::Server { status: 400 }),
+        (403, AppError::Forbidden),
+        (429, AppError::RateLimited),
+    ] {
+        homeserver.with(|state| state.script = [status].into());
+        assert_eq!(head(CancelToken::new()).await, Err(expected), "{status}");
+    }
+    homeserver.with(|state| state.script = vec![401; 8].into());
+    assert_eq!(head(CancelToken::new()).await, Err(AppError::Unauthorized));
+    homeserver.with(|state| state.script.clear());
+    // A cancelled HEAD sends nothing.
+    let before = homeserver.storage().len();
+    let cancel = CancelToken::new();
+    cancel.cancel();
+    assert_eq!(head(cancel).await, Err(AppError::Cancelled));
+    assert_eq!(homeserver.storage().len(), before);
+
+    // The PUT goes to the same homeserver, streamed; the next HEAD finds the file.
+    let file =
+        std::env::temp_dir().join(format!("grant-auth-fixture-media-{}", std::process::id()));
+    tokio::fs::write(&file, b"jpeg bytes").await.unwrap();
+    session
+        .clone()
+        .put_file(
+            address.clone(),
+            file.to_str().unwrap().into(),
+            CancelToken::new(),
+        )
+        .await
+        .unwrap();
+    tokio::fs::remove_file(&file).await.unwrap();
+    assert_eq!(head(CancelToken::new()).await, Ok(true));
+    assert_eq!(
+        homeserver.with(|state| state.files.get(&storage_path).cloned()),
+        Some("jpeg bytes".into())
+    );
+
+    // A rollback DELETE, then absent again.
+    session
+        .clone()
+        .delete(address.clone(), CancelToken::new())
+        .await
+        .unwrap();
+    assert_eq!(head(CancelToken::new()).await, Ok(false));
+
+    let received = homeserver.storage();
+    assert!(
+        received.iter().all(|request| request.path == storage_path),
+        "{received:?}"
+    );
+    assert_eq!(
+        received
+            .iter()
+            .map(|request| request.method.as_str())
+            .collect::<Vec<_>>(),
+        [
+            vec!["HEAD"; 2],
+            vec!["HEAD"; 2],
+            vec!["HEAD"; 5],
+            vec!["HEAD"; 4],
+            vec!["PUT", "HEAD", "DELETE", "HEAD"],
+        ]
+        .concat()
+    );
+    homeserver.with(|state| assert!(state.unexpected.is_empty(), "{:?}", state.unexpected));
 }
 
 /// The synthetic 0.17.1 records are what SDK 0.20 reads as such, offline: a v2 record carries a signed approval bound to

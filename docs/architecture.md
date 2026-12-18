@@ -10,9 +10,8 @@ SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
                      │          └──────────▶ PubkySDKClient (LivePubkySDKClient) ──▶ PubkyAppSpecsKit (public reads)
                      └──▶ ProfileService ──▶ HTTPClient (URLSession) ──▶ Nexus
 
-Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + SessionHolder (PUT/DELETE, blob PUTs) ──▶ homeserver
-         MediaWriteService ──▶ ImagePreparer, HomeserverStorageResolver, URLSessionBlobTransport (HEAD; the PUT hands
-                                over to the held session) ──▶ homeserver
+Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + SessionHolder (PUT/DELETE, media HEAD and PUT) ──▶ homeserver
+         MediaWriteService ──▶ ImagePreparer, SocialWriteService (the file's HEAD and PUT, in the pinned login) ──▶ homeserver
          FeedWriteService, CollectionWriteService ──▶ SocialWriteService (saved feeds; collections, whose cover goes
                                                        through MediaWriteService)
 Support: SupportService ──▶ HTTPClient (URLSession) ──▶ pubky.app /api/report, /api/feedback (the web app files them in Chatwoot)
@@ -89,8 +88,7 @@ The crate's calls (`GrantAuthClient`, `AuthenticatedSession`, `PubkySDKClient`) 
 runtime, over one HTTP client. They are `async`, so they use no thread of Swift's while they wait. The authenticated calls
 take a cancel token that `withTaskCancellationHandler` fires: UniFFI 0.25.3 never cancels a Rust future by itself.
 
-The public reads (`listPublic`, `getPublic`, and the PKARR lookups `getHomeserver` and `resolveHttps`) take no token and run
-concurrently, so callers sequence dependent operations themselves (`NotificationsModel.markSeen`). The specs builders
+The public reads (`listPublic`, `getPublic`) take no token and run concurrently, so callers sequence dependent operations themselves (`NotificationsModel.markSeen`). The specs builders
 do no IO and run inline. The most expensive one, `v1CreateFile`, hashes the whole file (up to 100 MiB for a video or
 document). Copying the bytes into Rust takes about twice the file size in memory. This runs in the publish task
 off the main actor.
@@ -109,9 +107,7 @@ Deleting).
 What a read answers (`rust/pubky-app-specs-ffi/src/public_read.rs`, mapped by `PublicReadError.init(generated:)`):
 
 - `.notFound` is a real HTTP 404 and nothing else: it is what sends a pubky to onboarding and replaces settings and mutes.
-  `getHomeserver` answers `nil` for a user with no homeserver or no packet at all, and `resolveHttps` an empty list for a
-  packet without HTTPS records. Every other failed PKARR lookup, `resolveHttps` of a key with no packet included, is
-  `.unreachable`.
+  A failed PKARR lookup (the SDK resolves the owner's homeserver for these reads) is `.unreachable`.
 - `.status` is any other HTTP status, `.unreachable` is no answer at all, and `.invalid` is an address, key or listing line
   the SDK refused. No SDK text crosses the boundary.
 - A body that is not valid UTF-8 comes back as `base64:` and standard base64, so a read never fails on what its bytes are.
@@ -999,10 +995,9 @@ then signs out.
   until then. A failure shows "Failed to delete account. Please try again." at the top of the sheet and the button is
   ready again; nothing is rolled back, and a retry lists what is left. If the background time runs out the deletion
   stops before its next DELETE and reports the same failure.
-- **Differences from the web.** The listing is over the upload session, not the SDK (the public read cannot page), and ends at
-  an empty page where the web ends at a short one: one more request, and a homeserver that caps pages below 500 cannot
-  cut the deletion short. The listing is checked, where the web trusts the homeserver: a URL outside the app directory,
-  or a page with nothing new in it, stops the deletion before the first DELETE. The failure shows in the sheet, because
+- **Differences from the web.** The listing is checked, where the web trusts the homeserver: a URL outside the app
+  trees stops the deletion before the first DELETE, and a page whose last URL was a cursor before ends that tree's
+  listing. The failure shows in the sheet, because
   the app's banners are underneath it. After a deletion the app shows the sign-in screen, as Sign out does; there is no
   "See you soon!" page. Writes made outside the profile lock (a settings sync or a mute in flight, an avatar uploaded
   before an Edit profile save takes the lock) can land after their file was listed or deleted, as on the web; the sheet
@@ -1222,7 +1217,7 @@ collection's background are single-step social v1 files on the user's homeserver
 (content-addressed with BLAKE3 via `v1CreateMedia`, no separate blob/file-record split), written before the post or
 `profile.json` that references them. Everything goes through the held session, the file's bytes streamed from disk.
 
-**The PUT.** One `put_file` call per blob (`SocialWriteService.putBlob`, the web's `putBlob`), with the crate's retries inside
+**The PUT.** One `put_file` call per file (`SocialWriteService.putMediaFile`, the web's `putBlob`), with the crate's retries inside
 it. The file is streamed from disk, so a 100 MiB upload never sits in memory (about 9 MiB of growth, measured), and it is
 reopened for every send. There is no content type: the homeserver infers it from the bytes and the path, the same for a
 streamed and a buffered PUT (tested). A progress watchdog, not reqwest's `read_timeout`, which is one fixed deadline from the
@@ -1233,52 +1228,29 @@ and for text PUTs and DELETEs, so a write is never quietly lost or stored somewh
 The crate's outcome becomes `BlobTransportError` in `BlobTransportError(sessionFailure:)`, so the size limits and the upload
 copy did not change: a 507 is the storage-limit message, a refused grant a lost session, and a retryable 401 "try again".
 
-**Unauthenticated requests stay on URLSession.** `GET /info`, the HEAD before a PUT and the directory listing carry no
-credential, so they stayed on `URLSessionBlobTransport` (`PubkyApp/Media/`): ephemeral, no cookie storage, credential store or
-URL cache, 60 s idle, TLS 1.2 or later, two connections per host, never `.shared`, the Nexus session or a background session.
-The crate's `stats` and `list` could replace the HEAD and the listing; nothing calls them yet.
+**The HEAD.** Before its PUT each file gets one authenticated `HEAD` (`SocialWriteService.mediaFilePresence`, the
+crate's `stats`) through the same held session and the same pinned login as the PUT, so it goes where the PUT goes: to
+the homeserver that issued the session, whatever the owner's PKARR record says. The SDK answers "absent" for a 404 or a
+410 (the app treated only a 404 as absent before) and an error for every other status. Only that "absent" marks the file
+as new; a success, any error, no answer, a cancellation, a sign-out or another account in between all count as "there
+before", so the rollback leaves the file alone. The HEAD and the PUT are two requests, not one atomic step: a file
+another device stores in between is not seen, and a rollback after a rejected post can then delete it.
 
-**Where the bytes go.** `HomeserverStorageResolver` resolves once per publish or save, uncached: `getHomeserver` gives
-the owner's homeserver key and `resolveHttps` its signed HTTPS records.
-`HTTPSRecordSelector` picks the endpoint the way the SDK does for ICANN hosts: the records of the homeserver's own
-name, lowest priority first; the direct (PubkyTLS) record skipped; a port that is absent, 0 or 443 is the default and
-any other in range is used as given; an alias target is followed at most 3 hops (the SDK allows 7), with cycles refused.
-Then `GET /info`, with a 5 s timeout: when its features list `path-addressed-storage` the HEAD goes to
-`/storage/<owner>/pub/social/v1/files/<hash>.<ext>`, otherwise (a failed `/info` included, as in the SDK) to the legacy
-`/pub/social/v1/files/<hash>.<ext>` with `pubky-host: <owner>`. The PUT addresses the same path through the SDK.
-
-**Which hosts.** `HostPolicy` accepts a plain public DNS name (ASCII labels of `[a-z0-9-]`, at least one dot, a last
-label that is not all digits, no special-use suffix such as `local`, `internal`, `onion` or `test`) or a public
-dotted-quad IPv4, always over `https`. Loose IPv4 forms, IPv6 and `localhost` are refused; only DEBUG test policies
-allow `http://localhost:<port>`. Endpoints can only be made by the selector (their initialisers are file-private), and the
-request builder (`StorageRequestBuilder`) checks scheme, host, port and the exact path.
-
-**Listing.** Like `GET /info` and the blob HEAD, the app directory's listing goes over URLSession, not the crate
-(`BlobTransport.listPage`, used by the account deletion): an unauthenticated `GET` of the directory on the same session,
-trust and redirect refusal as the other requests, with `limit=500` and the last URL of the previous page
-form-encoded as `cursor`, deep and oldest first as the SDK's `ListBuilder` asks. The path follows `/info` like the
-blob's (`/storage/<owner>/pub/pubky.app/` or the legacy `/pub/pubky.app/` with `pubky-host`). The cursor must be a URL
-inside the owner's app directory. A 200's body is `pubky://` lines (trimmed, empty ones skipped); the body is capped at
-1 MiB and a page cut there is an error, never a short listing; anything else is an HTTP error, a missing directory being
-a 404.
-
-**Trust.** `HomeserverTrust` evaluates `homeserver.pubky.app` against the ISRG roots only (X1, X2, YE and YR, bundled
-in `Resources/ISRG` with their SHA-256 pinned by a test, through `SecTrustSetAnchorCertificatesOnly`), so a
-TLS-inspection root installed by MDM or the user cannot see the requests; a rejected chain is reported as an untrusted
-certificate. Every other homeserver gets iOS system trust. That is the residual: the app cannot know which roots another
-homeserver uses. No other kind of challenge gets a credential. This covers the unauthenticated requests; the SDK's own client
-carries the session.
+The app resolves nothing itself: no `getHomeserver`, no HTTPS records, no `GET /info` of its own, no host policy and no
+pinned roots (the SDK routes its own requests; see the SDK notes above). The SDK reaches the issuer by its key, so a
+homeserver with only a direct (PubkyTLS) record, which the app could not upload to before, now works. The listing an
+account deletion walks goes through the held session as well (`session.listAll`, see Deleting the account).
 
 **Order and rollback** (`MediaWriteService`, web `PostController.commitCreate` → `FileApplication.commitCreate` →
 `PostApplication.commitCreate`). The login is pinned once (`SocialWriteService.pinned()`). Before any network each attachment's blob and file
 record are minted (a file id is a microsecond timestamp; a duplicate is minted again), a picked photo prepared first,
-and the post is built with the file URIs in order. The storage is resolved once. Uploads run two at a time: an unauthenticated
-HEAD (anything but a 404 marks the blob as there before), the blob PUT, then the file record PUT. A failed upload ends the
+and the post is built with the file URIs in order. Uploads run two at a time: the HEAD (only the SDK's "absent" marks
+the file as new), then the file's PUT; a cancellation or a login change after the HEAD sends no PUT. A failed upload ends the
 publish without rolling back the others, as on the web's create path. Then the post PUT and its tags.
 
 - A **definite rejection** of the post (a 4xx but 408, a 507, or nothing sent) rolls the uploads back, best effort,
   like the web's `commitDeleteUploaded`: per attachment the blob, then its record, which is kept when the blob DELETE
-  failed; three tries, 500 ms × n apart, a 404 counting as done. A blob the HEAD found there before is never
+  failed; three tries, 500 ms × n apart, a 404 counting as done. A file the HEAD did not find absent is never
   deleted: the web skips a blob that another of its cached file records uses, and iOS's file table (see Deleting)
   knows only the records it has seen since launch (uploaded, or read from Nexus or its cache).
 - Anything else (no status, a 408, another 5xx: a gateway 502 or 504 can follow a committed write) is **ambiguous**:
@@ -1391,6 +1363,6 @@ off for the app target's Release builds so it can read the dSYM folder and `~/.s
 
 ## Later upgrade path
 
-`AppSession.list` in the crate already pages (`limit`, `cursor`, `reverse` and `shallow`), for the user's own files. When a
-public read gains the same options it replaces `BlobTransport.listPage`, and only `AccountDeletionService` and the other
-listings (custom feeds, mutes, which see at most the first 100 entries today) change with it.
+`AppSession.list` in the crate already pages (`limit`, `cursor`, `reverse` and `shallow`), for the user's own files, and
+the account deletion uses it. When a public read gains the same options, the other listings (custom feeds, mutes, which
+see at most the first 100 entries today) can page too.

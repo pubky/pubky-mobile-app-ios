@@ -52,7 +52,6 @@ private struct Rig {
         let directory = FileManager.default.temporaryDirectory.appending(path: "OnboardingModelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
         let media = MediaWriteService(
             writes: writes,
-            transport: FakeBlobTransport(),
             preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)),
             sleep: { _ in }
         )

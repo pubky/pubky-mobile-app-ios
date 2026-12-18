@@ -8,7 +8,6 @@ struct RootView: View {
     let writes: (String) -> SocialWriteService
     let preferencesSync: (String) -> PreferencesSyncService
     let backgroundActivity: any BackgroundActivity
-    let blobTransport: any BlobTransport
     let drafts: any ComposerDraftStore
     let homegate: HomegateService
     let pendingInvites: any PendingInviteStore
@@ -66,13 +65,13 @@ struct RootView: View {
             case .migrating(let migration):
                 SocialMigrationView(model: migration)
             case .onboarding(let pubky):
-                OnboardingScreen(pubky: pubky, nexus: nexus, writes: writes(pubky), backgroundActivity: backgroundActivity, blobTransport: blobTransport) { carry in
+                OnboardingScreen(pubky: pubky, nexus: nexus, writes: writes(pubky), backgroundActivity: backgroundActivity) { carry in
                     carryOver = carry
                     model.finishOnboarding(pubky: pubky)
                 }
                 .id(pubky)
             case .authenticated(let pubky, let profile):
-                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds, writes: writes(pubky), preferencesSync: preferencesSync(pubky), backgroundActivity: backgroundActivity, blobTransport: blobTransport, drafts: drafts, carryOver: carryOver?.pubky == pubky ? carryOver : nil)
+                MainView(session: model, pubky: pubky, profile: profile, nexus: nexus, preferencesStore: preferences, feeds: feeds, writes: writes(pubky), preferencesSync: preferencesSync(pubky), backgroundActivity: backgroundActivity, drafts: drafts, carryOver: carryOver?.pubky == pubky ? carryOver : nil)
                     .id(pubky)
             }
         }

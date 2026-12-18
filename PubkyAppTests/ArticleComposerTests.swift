@@ -299,9 +299,9 @@ struct ArticleComposerTests {
 
         await rig.model.publish()
         #expect(rig.model.phase == .published)
-        #expect(rig.transport.putCalls.count == 1, "the cover uploaded directly to /pub/social/v1/files/")
-        let coverFilename = try #require(rig.transport.putCalls.first?.upload.v1Filename)
-        let coverURI = "pubky://\(ComposerTestRig.viewer)/pub/social/v1/files/\(coverFilename)"
+        #expect(rig.sdk.filePutCalls.count == 1, "the cover uploaded directly to /pub/social/v1/files/")
+        let coverURI = try #require(rig.sdk.filePutCalls.first?.url)
+        #expect(coverURI.hasPrefix("pubky://\(ComposerTestRig.viewer)/pub/social/v1/files/"))
         let urls = rig.putCalls.map(\.url)
         let post = try #require(rig.postCalls.first)
         #expect(urls == [post.url], "only the article JSON PUT goes through sdk.writeCalls in v1")

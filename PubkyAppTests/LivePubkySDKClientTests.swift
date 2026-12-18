@@ -11,8 +11,6 @@ struct LivePubkySDKClientTests {
     @Test func eachReadRefusesAGarbageAddressOrKey() async {
         await #expect(throws: PublicReadError.invalid) { try await client.listPublic(url: Self.garbage) }
         await #expect(throws: PublicReadError.invalid) { try await client.getPublic(url: Self.garbage) }
-        await #expect(throws: PublicReadError.invalid) { try await client.getHomeserver(pubky: Self.garbage) }
-        await #expect(throws: PublicReadError.invalid) { try await client.resolveHttps(publicKey: Self.garbage) }
     }
 }
 
