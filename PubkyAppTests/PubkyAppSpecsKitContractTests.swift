@@ -2,8 +2,8 @@ import Foundation
 import PubkyAppSpecsKit
 import Testing
 
-/// Contract gate for PubkyAppSpecsKit (pubky-app-specs 0.8.1 through UniFFI as a dynamic framework):
-/// ids and paths must match the npm package.
+/// Contract gate for PubkyAppSpecsKit (pubky-social-specs through UniFFI as a dynamic framework; the 0.x builders use
+/// its `legacy_v0` module, the frozen pubky-app-specs 0.8.1 model): ids and paths must match the npm package.
 struct PubkyAppSpecsKitContractTests {
     let author = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy"
     let followee = "ihgjy51fdnaingcp8rum1omfzd6p8bhm7usune41grd97dho5cwy"

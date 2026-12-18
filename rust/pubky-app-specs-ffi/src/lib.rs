@@ -1,11 +1,17 @@
-//! Exposes pubky-app-specs write-object builders to Swift through UniFFI.
+//! Exposes the 0.x (`/pub/pubky.app/`) write-object builders and URI helpers to Swift through UniFFI.
 //!
 //! Mirrors the WASM `PubkySpecsBuilder`: every `create_*` that builds a JSON object returns the
 //! validated, sanitized JSON to PUT plus its id, homeserver path and `pubky://` URL. `create_blob`
 //! is the exception: a blob is raw bytes, so it returns only their metadata (id, path, URL, size and
-//! the content hash the homeserver uses as ETag), and the bytes are PUT as they are. Add a `create_*`
-//! here when a write feature needs it; the crate links the published `pubky-app-specs`, nothing is
-//! copied.
+//! the content hash the homeserver uses as ETag), and the bytes are PUT as they are.
+//!
+//! The 0.x model is `pubky_social_specs::legacy_v0`: the pubky-app-specs 0.8.1 source frozen inside the published
+//! pubky-social-specs, nothing copied here. Its one difference from the 0.8.1 crate is `PubkyId`, shared with v1: it
+//! checks the z-base32 spelling (canonical final character) and not the Ed25519 curve, where 0.8.1 on native checked
+//! the curve and rewrote a respelled key to its canonical form. The app writes v1 (src/social_v1.rs); production still
+//! calls `parse_uri`, `file_uri`, `blob_uri`, `post_uri`, `user_uri`, `create_tag` and `validation_limits_json` for
+//! 0.x data (legacy file deletion, cross-epoch untag, legacy blob paths, limit fallback). The other builders here serve
+//! the Swift contract and fixture tests that make 0.x records.
 
 uniffi::setup_scaffolding!();
 
@@ -17,14 +23,14 @@ mod social_v1_engine;
 mod social_v1_migrate;
 
 use base64::Engine as _;
-use pubky_app_specs::{
+use pubky_social_specs::legacy_v0::{
     blob_uri_builder, file_uri_builder, follow_uri_builder, mute_uri_builder, post_uri_builder,
     tag_uri_builder, user_uri_builder,
     traits::{HasIdPath, HasPath, HashId, TimestampId, Validatable},
     ParsedUri, PubkyAppBlob, PubkyAppFile, PubkyAppFollow, PubkyAppMute, PubkyAppPost,
     PubkyAppPostEmbed, PubkyAppPostKind, PubkyAppTag, PubkyAppUser, PubkyAppUserLink, PubkyId, VALIDATION_LIMITS,
 };
-use pubky_app_specs::{
+use pubky_social_specs::legacy_v0::{
     bookmark_uri_builder, feed_uri_builder, PubkyAppBookmark, PubkyAppCollectionContent,
     PubkyAppCollectionLayout, PubkyAppFeed, PubkyAppFeedConfig, PubkyAppFeedLayout,
     PubkyAppFeedReach, PubkyAppFeedSort,
@@ -793,5 +799,117 @@ mod library_tests {
             edit_collection_post(AUTHOR.into(), created.id.clone(), created.json.clone(), "  ".into(), None, vec![], None, None).is_err(),
             "the new envelope is validated"
         );
+    }
+}
+
+/// The 0.x helpers production still calls, pinned to what pubky-app-specs 0.8.1 returned (and the npm package, where
+/// noted), now that they run on `pubky_social_specs::legacy_v0`.
+#[cfg(test)]
+mod legacy_reader_tests {
+    use super::*;
+    use crate::social_v1::{v1_create_follow, v1_file_uri, v1_post_uri};
+
+    const AUTHOR: &str = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy";
+    const TARGET: &str = "ihgjy51fdnaingcp8rum1omfzd6p8bhm7usune41grd97dho5cwy";
+    /// `AUTHOR` with its last character's four filler bits set: the same key, respelled.
+    const AUTHOR_RESPELLED: &str = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cb";
+    /// Canonical z-base32 whose 32 bytes are not an Ed25519 point (a test fixture of the app's).
+    const OFF_CURVE: &str = "o1gg96ewuojmopcjbz8895478wenhuj8okomrf4w6f97puo18t7o";
+
+    fn json(object: &SpecsObject) -> serde_json::Value {
+        serde_json::from_str(&object.json).unwrap()
+    }
+
+    #[test]
+    fn create_tag_keeps_the_0x_ids_untag_deletes() {
+        // `SocialWriteService.untag` deletes the 0.x tag of each legacy spelling of the target.
+        let post = post_uri(TARGET.into(), "0035Q4D3H1SF0".into());
+        assert_eq!(post, format!("pubky://{TARGET}/pub/pubky.app/posts/0035Q4D3H1SF0"));
+        let tag = create_tag(AUTHOR.into(), post.clone(), "Pubky ".into()).unwrap();
+        assert_eq!(tag.id, "8Q3MK6KBDZDWXGH4HD1MY10EC8", "the npm package's createTag(uri, 'Pubky ') id");
+        assert_eq!(tag.path, "/pub/pubky.app/tags/8Q3MK6KBDZDWXGH4HD1MY10EC8");
+        assert_eq!(tag.url, format!("pubky://{AUTHOR}/pub/pubky.app/tags/8Q3MK6KBDZDWXGH4HD1MY10EC8"));
+        assert_eq!(json(&tag)["label"], "pubky");
+        assert_eq!(json(&tag)["uri"], post);
+        assert!(json(&tag)["created_at"].is_i64());
+
+        let profile = user_uri(TARGET.into());
+        assert_eq!(profile, format!("pubky://{TARGET}/pub/pubky.app/profile.json"));
+        assert_eq!(create_tag(AUTHOR.into(), profile, "pubky".into()).unwrap().id, "NJ8GZAFS556AHAFRM58JRVXCJG");
+        let v1_post = v1_post_uri(TARGET.into(), "0035Q4D3H1SF0".into());
+        assert_eq!(create_tag(AUTHOR.into(), v1_post, "pubky".into()).unwrap().id, "07WQMR6FHXCQZJTGXT7GKYB2F0");
+
+        assert!(create_tag(AUTHOR.into(), post.clone(), "a,b".into()).is_err(), "0.x label rules");
+        assert!(create_tag(AUTHOR.into(), post, "x".repeat(21)).is_err());
+        assert!(create_tag("not-a-pubky".into(), "https://example.com/".into(), "t".into()).is_err());
+    }
+
+    /// `FileDeletionService.isOwn`: parse, then rebuild the URI from the owner and the id and compare.
+    fn is_own(uri: &str, blob: bool, owner: &str) -> bool {
+        let Ok(parsed) = parse_uri(uri.into()) else { return false };
+        let Some(id) = parsed.resource_id.filter(|id| !id.is_empty()) else { return false };
+        if parsed.user_id != owner {
+            return false;
+        }
+        if blob {
+            parsed.resource == "blobs" && blob_uri(owner.into(), id) == uri
+        } else {
+            parsed.resource == "files" && file_uri(owner.into(), id) == uri
+        }
+    }
+
+    #[test]
+    fn legacy_file_and_blob_uris_are_owned_only_in_their_canonical_form() {
+        let file = file_uri(AUTHOR.into(), "0035Q4D3H1SF0".into());
+        let blob = blob_uri(AUTHOR.into(), "F9YN1FRPBR0WHXM88VKZAQ49ER".into());
+        assert_eq!(file, format!("pubky://{AUTHOR}/pub/pubky.app/files/0035Q4D3H1SF0"));
+        assert_eq!(blob, format!("pubky://{AUTHOR}/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER"));
+        let parsed = parse_uri(file.clone()).unwrap();
+        assert_eq!((parsed.user_id.as_str(), parsed.resource.as_str()), (AUTHOR, "files"));
+        assert_eq!(parsed.resource_id.as_deref(), Some("0035Q4D3H1SF0"));
+
+        assert!(is_own(&file, false, AUTHOR));
+        assert!(is_own(&blob, true, AUTHOR));
+        assert!(!is_own(&file, true, AUTHOR), "a record is not a blob");
+        assert!(!is_own(&blob, false, AUTHOR), "and a blob is not a record");
+        assert!(!is_own(&file_uri(TARGET.into(), "0035Q4D3H1SF0".into()), false, AUTHOR), "another account's");
+        for spelling in [
+            file.replace(AUTHOR, AUTHOR_RESPELLED),
+            format!("{file}/"),
+            format!("{file}/extra"),
+            format!("{file}?x=1"),
+            format!("{file}#f"),
+            format!("pubky://{AUTHOR}//pub/pubky.app/files/0035Q4D3H1SF0"),
+            format!("pubky://{AUTHOR}/pub/pubky.app/files/"),
+            v1_file_uri(AUTHOR.into(), "abc.jpg".into()),
+            "not a uri".into(),
+            String::new(),
+        ] {
+            assert!(!is_own(&spelling, false, AUTHOR), "{spelling}");
+            assert!(!is_own(&spelling.replace("/files/", "/blobs/"), true, AUTHOR), "{spelling}");
+        }
+    }
+
+    #[test]
+    fn validation_limits_json_is_the_0_8_1_json() {
+        // `ComposeRules.specsLimit`'s 0.x fallback; byte for byte what pubky-app-specs 0.8.1 serialized.
+        assert_eq!(
+            validation_limits_json(),
+            r#"{"maxBlobSizeBytes":104857600,"maxFileSizeBytes":104857600,"tagLabelMinLength":1,"tagLabelMaxLength":20,"tagInvalidChars":[",",":"," ","\t","\n","\r"],"userNameMinLength":3,"userNameMaxLength":50,"userBioMaxLength":160,"userImageUrlMaxLength":300,"userLinksMaxCount":5,"userLinkTitleMaxLength":100,"userLinkUrlMaxLength":300,"userStatusMaxLength":50,"postShortContentMaxLength":2000,"postLongContentMaxLength":50000,"postAttachmentsMaxCount":10,"postAttachmentUrlMaxLength":200,"postAllowedAttachmentProtocols":["pubky","http","https"],"collectionContentMaxLength":40000,"collectionNameMinLength":1,"collectionNameMaxLength":100,"collectionDescriptionMaxLength":500,"collectionItemsMaxCount":100,"fileNameMinLength":1,"fileNameMaxLength":255,"fileSrcMaxLength":1024,"feedTagsMaxCount":5,"feedIconMaxLength":50}"#
+        );
+    }
+
+    #[test]
+    fn legacy_pubky_ids_check_the_spelling_as_v1_does() {
+        // pubky-app-specs 0.8.1 on native rewrote a respelled key to its canonical form and refused a key off the
+        // curve. The frozen reader shares v1's `PubkyId`: the spelling is checked, the curve is not.
+        assert!(create_follow(AUTHOR.into(), AUTHOR_RESPELLED.into()).is_err());
+        assert!(v1_create_follow(AUTHOR.into(), AUTHOR_RESPELLED.into()).is_err());
+        assert!(parse_uri(format!("pubky://{AUTHOR_RESPELLED}/pub/pubky.app/posts/0035Q4D3H1SF0")).is_err());
+        let follow = create_follow(AUTHOR.into(), OFF_CURVE.into()).unwrap();
+        assert_eq!(follow.id, OFF_CURVE);
+        assert_eq!(follow.path, format!("/pub/pubky.app/follows/{OFF_CURVE}"));
+        assert!(v1_create_follow(AUTHOR.into(), OFF_CURVE.into()).is_ok());
+        assert_eq!(create_follow(AUTHOR.into(), TARGET.into()).unwrap().id, TARGET);
     }
 }

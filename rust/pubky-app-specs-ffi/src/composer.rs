@@ -1,7 +1,8 @@
 //! What the composer needs beyond `create_*`: an article's `content` envelope and a post rebuilt under
-//! its own id (an edit). Both mirror what the web does with the same specs crate.
+//! its own id (an edit). Both mirror what the web does; `edit_post` builds the 0.x post (`legacy_v0`), and only the
+//! Swift contract tests call it, as the app edits v1 posts (`v1_edit_post`).
 
-use pubky_app_specs::{
+use pubky_social_specs::legacy_v0::{
     post_uri_builder,
     traits::{HasIdPath, Validatable},
     PubkyAppPost, PubkyAppPostEmbed, PubkyId,

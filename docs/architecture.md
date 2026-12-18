@@ -90,7 +90,7 @@ runtime, over one HTTP client. They are `async`, so they use no thread of Swift'
 take a cancel token that `withTaskCancellationHandler` fires: UniFFI 0.25.3 never cancels a Rust future by itself.
 
 The public reads (`listPublic`, `getPublic`, and the PKARR lookups `getHomeserver` and `resolveHttps`) take no token and run
-concurrently, so a read-then-write that has to stay in order orders itself (`NotificationsModel.markSeen`). The `pubky-app-specs` builders do no IO and run inline wherever they are called; the costliest is `createBlob`, which hashes
+concurrently, so a read-then-write that has to stay in order orders itself (`NotificationsModel.markSeen`). The specs builders do no IO and run inline wherever they are called; the costliest is `createBlob`, which hashes
 the whole file (up to 100 MiB for a video or a document; it copies the bytes into Rust, about twice the file at a time,
 and runs in the publish task, never on the main actor).
 
@@ -585,35 +585,50 @@ from its buttons, and Fair Access's footer (web `HumanFooter`) from its links, `
 `SFSafariViewController`, Apple's in-app browser, as a sheet that its own Done (Close on iOS 26) dismisses: the reader
 never leaves the app, so nothing asks "Leave Pubky?". The pages must be live before an App Store submission.
 
-## Write side: pubky-app-specs through the crate
+## Write side: pubky-social-specs through the crate
 
 Writes need two things: the object to PUT (validated JSON, id, homeserver path) and the transport. Every JSON object
-(follows, mutes, tags, posts, file records, `profile.json`, `settings.json`) and every blob goes through the held session
-(`SessionHolder`, see "Grant sessions"). The objects come from `pubky-app-specs`,
-wrapped by UniFFI in `Packages/PubkyAppSpecsKit` (`createFollow`, `createMute`, `createTag`, `createPost`, `createUser`,
-`createBlob`, `createFile`, `articleContent`, `editPost`, `createBookmark`, `createFeed`, `createCollectionPost`,
-`editCollectionPost`, the URI builders, `parseUri`, `validationLimitsJson`), so ids and sanitization are byte-identical
-to the web app (verified against the npm package in `PubkyAppSpecsKitContractTests`). The one JSON object specs does not
-define is `settings.json`, the web's `SettingsNormalizer` document, which `PreferencesSyncService` encodes itself (see
+(follows, mutes, tags, posts, file records, `profile.json`, `settings.json`) and every blob goes through the held
+session (`SessionHolder`, see "Grant sessions"). The objects come from `pubky-social-specs`, wrapped by UniFFI in
+`Packages/PubkyAppSpecsKit`: the social v1 builders the app writes with (`v1Create*`, `v1Edit*`, below), and the 0.x
+(`/pub/pubky.app/`) ones (`createFollow`, `createMute`, `createTag`, `createPost`, `createUser`, `createBlob`,
+`createFile`, `editPost`, `createBookmark`, `createFeed`, `createCollectionPost`, `editCollectionPost`, the URI
+builders, `parseUri`, `validationLimitsJson`), plus `articleContent`, so ids and sanitization are byte-identical to the
+web app (verified against the npm package in `PubkyAppSpecsKitContractTests`). The one JSON object specs does not define
+is `settings.json`, the web's `SettingsNormalizer` document, which `PreferencesSyncService` encodes itself (see
 "Settings and mutes"); that service also writes the mutes and `last_read` (`{"timestamp": ms}`, which specs does not
 wrap), and `SocialWriteService` writes the rest.
 
 The crate is a `cdylib`: `build_ios.sh` wraps the dylib in a framework and generates the bindings from it. It stays on
-UniFFI 0.25.3 until an upgrade is done on its own: the generated Swift needs Swift 5 mode, and cancellation is written around
-what that version does.
+UniFFI 0.25.3 until an upgrade is done on its own: the generated Swift needs Swift 5 mode, and cancellation is written
+around what that version does.
 
-The framework's module is named after the framework (`ffi_module_name = "PubkyAppSpecs"`) so Clang's framework
-lookup finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the published `pubky-app-specs` crate
-(no code is copied), so following a specs release is a version bump plus `bootstrap.sh`. It also links
-`pubky-social-specs` (`=1.0.0-rc.2`, the web's exact pin, with the `migrator` feature, which adds no crates) for social
-v1 media/URI helpers, v1 object builders, versioned post/article/collection editors and deletion planners
-(`src/social_v1.rs`), the pure 0.x → v1 migration transforms (`src/social_v1_migrate.rs`, `V1Migration`,
-`v1TransformRev`, `v1HashBytes`, `v1ReadsObject`, `v1StableKey`, `v1LegacyMediaKey`), and the migration I/O engine over
-`AppSession` (`src/social_v1_engine.rs`: `readMigrationFlag`, `hasLegacySocialData`, `runSocialV1Migration`). Live app
-writes use social v1 (`pubky-social-specs`), Nexus reads use `/v1/`, and `FeatureFlags.socialV1Migration` is `true`.
-That crate turns on serde_json's `float_roundtrip` for the whole graph; nothing the crate builds
-carries a float. The crate pins Rust 1.99.1 (`rust-toolchain.toml`): Rust 1.91 builds a device dylib Xcode 27 will not
-link.
+The framework's module is named after the framework (`ffi_module_name = "PubkyAppSpecs"`) so Clang's framework lookup
+finds it. The crate lives in `rust/pubky-app-specs-ffi/`; it links the published `pubky-social-specs` crate (pinned
+exactly, `=1.0.0`; no code is copied), so following a specs release is a version bump plus `bootstrap.sh`. Its default
+features stay off: the default `sdk` feature only adds `PubkyId` <-> `pubky::PublicKey` conversions, over a second
+`pubky` (0.19 for 1.0.0); `migrator` adds no crates.
+
+The 0.x helpers (`src/lib.rs`, `src/composer.rs`) are built on its `legacy_v0` module, the pubky-app-specs 0.8.1 model
+frozen inside `pubky-social-specs`. It replaced the `pubky-app-specs` dependency, and with it `pubky` 0.10,
+`pubky-common` 0.10 and `pkarr` 7. Paths, URLs, JSON, ids, hashes, validation and `validationLimitsJson` are the same as
+0.8.1's; the one difference is `PubkyId`, which is v1's: it checks the z-base32 spelling, including the final character,
+and not the Ed25519 curve, where 0.8.1 on native checked the curve and rewrote a respelled key to its canonical form.
+Production calls only `parseUri`, `fileUri` and `blobUri` (whether a 0.x file or blob is the viewer's, before deleting
+it, which compares the rebuilt URI and so already refused a respelled owner), `postUri`, `userUri` and `createTag` (the
+0.x copies `untag` deletes, always with the signed-in key as author), `blobUri` (the legacy blob path of an upload
+without a v1 filename) and `validationLimitsJson` (`ComposeRules.specsLimit`'s fallback after `v1ValidationLimitsJson`).
+The other 0.x builders serve the contract and fixture tests that make 0.x records. Retiring them needs those Swift tests
+moved first.
+
+It also uses `pubky-social-specs` for social v1 media/URI helpers, v1 object builders, versioned post/article/collection
+editors and deletion planners (`src/social_v1.rs`), the pure 0.x → v1 migration transforms (`src/social_v1_migrate.rs`,
+`V1Migration`, `v1TransformRev`, `v1HashBytes`, `v1ReadsObject`, `v1StableKey`, `v1LegacyMediaKey`), and the migration
+I/O engine over `AppSession` (`src/social_v1_engine.rs`: `readMigrationFlag`, `hasLegacySocialData`,
+`runSocialV1Migration`). Live app writes use social v1 (`pubky-social-specs`), Nexus reads use `/v1/`, and
+`FeatureFlags.socialV1Migration` is `true`. That crate turns on serde_json's `float_roundtrip` for the whole graph;
+nothing the crate builds carries a float. The crate pins Rust 1.99.1 (`rust-toolchain.toml`): Rust 1.91 builds a device
+dylib Xcode 27 will not link.
 
 ### Composing
 
