@@ -33,23 +33,30 @@ struct SocialWriteServiceMediaTests {
         await #expect(throws: SocialWriteError.notSignedIn) { try await service(other).pinned() }
     }
 
-    /// `putBlob` is what the live transport's PUT calls.
-    @Test func aBlobGoesThroughTheHeldSessionAtItsOwnURL() async throws {
-        let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
-        let file = try TestFixtures.temporaryFile(jpegHeader)
-        defer { try? FileManager.default.removeItem(at: file) }
-        let upload = BlobUpload(owner: viewer, blobID: "F9YN1FRPBR0WHXM88VKZAQ49ER", contentHash: "x", fileURL: file, byteCount: Int64(jpegHeader.count), contentType: "image/jpeg")
-
-        #expect(try await service(store).putBlob(upload) == .accepted(status: 200))
-        #expect(sdk.filePutCalls.map(\.url) == ["pubky://\(viewer)/pub/pubky.app/blobs/F9YN1FRPBR0WHXM88VKZAQ49ER"])
-        #expect(sdk.filePutCalls.map(\.fileURL) == [file])
+    /// A file of `bytes` in the temporary directory; the caller removes it.
+    private func temporaryFile(_ bytes: Data) throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "upload-test-\(UUID().uuidString).jpg")
+        try bytes.write(to: url)
+        return url
     }
 
-    @Test func aFailedBlobPutKeepsTheUploadErrorMapping() async throws {
+    private let fileURI = "pubky://\(viewer)/pub/social/v1/files/F9YN1FRPBR0WHXM88VKZAQ49ER.jpg"
+
+    @Test func aMediaFileGoesThroughTheHeldSessionAtItsOwnURL() async throws {
         let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
-        let file = try TestFixtures.temporaryFile(jpegHeader)
+        let file = try temporaryFile(jpegHeader)
         defer { try? FileManager.default.removeItem(at: file) }
-        let upload = BlobUpload(owner: viewer, blobID: "F9YN1FRPBR0WHXM88VKZAQ49ER", contentHash: "x", fileURL: file, byteCount: Int64(jpegHeader.count), contentType: "image/jpeg")
+
+        #expect(try await service(store).putMediaFile(url: fileURI, fileURL: file) == .accepted(status: 200))
+        #expect(sdk.filePutCalls.map(\.url) == [fileURI])
+        #expect(sdk.filePutCalls.map(\.fileURL) == [file])
+        #expect(sdk.writeCalls.isEmpty, "the bytes are not a text write")
+    }
+
+    @Test func aFailedMediaPutKeepsTheUploadErrorMapping() async throws {
+        let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
+        let file = try temporaryFile(jpegHeader)
+        defer { try? FileManager.default.removeItem(at: file) }
         let cases: [(SessionCallError, BlobTransportError)] = [
             (.server(status: 507), .http(status: 507, contentType: nil, bodyPrefix: "")),
             (.forbidden, .http(status: 403, contentType: nil, bodyPrefix: "")),
@@ -60,16 +67,52 @@ struct SocialWriteServiceMediaTests {
             (.unauthorized, .transport(.userAuthenticationRequired)),
             (.cancelled, .cancelled),
             (.authRejected, .http(status: 401, contentType: nil, bodyPrefix: "")),
+            (.validation("bad path"), .invalidRequest),
         ]
         for (scripted, expected) in cases {
-            sdk.scriptCallErrors([scripted])
+            sdk.scriptFilePuts([scripted])
             do {
-                _ = try await service(store).putBlob(upload)
+                _ = try await service(store).putMediaFile(url: fileURI, fileURL: file)
                 Issue.record("expected \(expected)")
             } catch {
                 #expect(error == expected)
             }
         }
+    }
+
+    /// Only the SDK's "absent" (its answer for a 404 or a 410) may lead to a rollback; every failure is `.unknown`.
+    @Test(arguments: [
+        (Result<Bool, SessionCallError>.success(false), MediaFilePresence.absent),
+        (.success(true), .present),
+        (.failure(.server(status: 500)), .unknown),
+        (.failure(.network), .unknown),
+        (.failure(.unauthorized), .unknown),
+        (.failure(.authRejected), .unknown),
+        (.failure(.forbidden), .unknown),
+        (.failure(.rateLimited), .unknown),
+        (.failure(.notFound), .unknown),
+        (.failure(.validation("bad path")), .unknown),
+        (.failure(.cancelled), .unknown),
+    ])
+    func aHeadIsAbsentOnlyWhenTheSDKSaysSo(answer: Result<Bool, SessionCallError>, expected: MediaFilePresence) async throws {
+        let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: wellFormedSecret))
+        sdk.scriptFilePresences([answer])
+        #expect(await service(store).mediaFilePresence(url: fileURI) == expected)
+        #expect(sdk.filePresenceCalls == [fileURI], "one HEAD, at the file's own URL")
+    }
+
+    @Test func aHeadWithoutTheLoginItWasPinnedToIsUnknownAndSendsNothing() async throws {
+        #expect(await service(InMemorySessionStore()).mediaFilePresence(url: fileURI) == .unknown, "no session")
+
+        let holder = SessionHolder(installed: FakeAppSession(pubky: viewer, secret: wellFormedSecret, sdk: sdk))
+        let pinned = try await SocialWriteService(sdk: sdk, holder: holder, pubky: viewer).pinned()
+        await holder.drop()
+        #expect(await pinned.mediaFilePresence(url: fileURI) == .unknown, "signed out")
+        await holder.install(FakeAppSession(pubky: NexusFixtures.author, secret: "next", sdk: sdk))
+        #expect(await pinned.mediaFilePresence(url: fileURI) == .unknown, "another account")
+        await holder.install(FakeAppSession(pubky: viewer, secret: "again", sdk: sdk))
+        #expect(await pinned.mediaFilePresence(url: fileURI) == .unknown, "the same account, signed in again")
+        #expect(sdk.filePresenceCalls.isEmpty, "the holder stops the HEAD before the session")
     }
 
     @Test func v1FileObjectComesFromTheSpecs() throws {

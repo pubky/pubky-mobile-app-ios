@@ -1,21 +1,5 @@
 import Foundation
 
-/// One HTTPS (SVCB) record of a signed packet, as the crate's `resolve_https_records` returns it. Of the SvcParams only the
-/// port (key 3) is kept; others, such as the testnet's private HTTP port, are dropped in the crate.
-struct HTTPSRecord: Equatable, Sendable {
-    let name: String
-    let priority: Int
-    let target: String
-    let port: Int?
-
-    init(name: String, priority: Int, target: String, port: Int? = nil) {
-        self.name = name
-        self.priority = priority
-        self.target = target
-        self.port = port
-    }
-}
-
 /// A Pubky public key in its bare form: 52 characters of the z-base32 alphabet, no `pubky` prefix.
 enum Z32PublicKey {
     static let alphabet = Set("ybndrfg8ejkmcpqxot1uwisza345h769")

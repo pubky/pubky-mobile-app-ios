@@ -14,8 +14,6 @@ struct AppDependencies {
     let preferencesSync: (String) -> PreferencesSyncService
     /// Extra time when the app leaves the foreground: the Ring handoff, and a publish under way.
     let backgroundActivity: any BackgroundActivity
-    /// Blob uploads to the signed-in user's homeserver, over the app's one upload session.
-    let blobTransport: any BlobTransport
     /// Reports and feedback, posted to the web app's support routes.
     let support: SupportService
     /// Homegate's SMS verification (the phone step behind "New here?").
@@ -75,7 +73,6 @@ struct AppDependencies {
             writes: { pubky in SocialWriteService(sdk: sdk, holder: holder, pubky: pubky) },
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, holder: holder, pubky: pubky) },
             backgroundActivity: backgroundActivity,
-            blobTransport: URLSessionBlobTransport(session: .homeserverUploads(policy: .production), builder: StorageRequestBuilder(policy: .production)),
             support: SupportService(http: http, webURL: AppConfiguration.production.webURL),
             homegate: HomegateService(http: http, baseURL: AppConfiguration.production.homegateURL),
             imageLoader: .shared,

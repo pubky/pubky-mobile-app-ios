@@ -91,7 +91,6 @@ struct MainView: View {
         writes: SocialWriteService,
         preferencesSync: PreferencesSyncService,
         backgroundActivity: any BackgroundActivity,
-        blobTransport: any BlobTransport,
         drafts: any ComposerDraftStore,
         carryOver: SessionCarryOver? = nil
     ) {
@@ -131,7 +130,7 @@ struct MainView: View {
             notices.profileSaved(.failed(message: message))
         })
         postWrites = PostWriteService(service: writes)
-        let mediaWrites = MediaWriteService(writes: writes, transport: blobTransport, files: nexus.cache)
+        let mediaWrites = MediaWriteService(writes: writes, files: nexus.cache)
         self.mediaWrites = mediaWrites
         _localCollections = State(initialValue: LocalCollectionsModel(viewer: pubky, ownList: collections.mine, writes: CollectionWriteService(service: writes, media: mediaWrites), repository: nexus, localPosts: localPosts, deletedPosts: deletedPosts))
         self.writes = writes
@@ -252,7 +251,6 @@ struct MainView: View {
         return DeleteAccountFactory(
             viewer: pubky,
             writes: writes,
-            transport: mediaWrites.transport,
             localProfile: localProfile,
             localData: nexus.cache,
             backgroundActivity: backgroundActivity,

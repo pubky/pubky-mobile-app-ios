@@ -224,13 +224,6 @@ enum DebugFixture: String, CaseIterable {
             sdk = FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.sessionResponse(pubky: viewer, sessionSecret: secret, capabilities: caps)))
             store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: secret))
         }
-        // Photo posts resolve the viewer's homeserver (homeserver.pubky.app's records); the blobs go to a
-        // `FakeBlobTransport`.
-        for viewer in Set([SDKFixtures.pubky, liveViewer ?? SDKFixtures.pubky]) {
-            sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
-        }
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
-
         let migrationGate = arguments.contains(Self.migrationGateArgument)
         let migrationFail = arguments.firstIndex(of: Self.migrationFailArgument).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
         let migrationDefaults: UserDefaults?
@@ -310,9 +303,8 @@ enum DebugFixture: String, CaseIterable {
             }
         }
 
-        let blobTransport = FakeBlobTransport()
-        blobTransport.setListing(SDKFixtures.accountListing(for: liveViewer ?? SDKFixtures.pubky))
-        // Seed account files on the fake SDK too so authenticated `session.listAll` in AccountDeletionService finds them.
+        // Photo posts' media files go through the fake session (`putFile`, a HEAD before it). The account's files, for
+        // the authenticated `session.listAll` of an account deletion.
         let accountViewer = liveViewer ?? SDKFixtures.pubky
         for url in SDKFixtures.accountListing(for: accountViewer) {
             sdk.setPublicFile("{}", at: url)
@@ -405,7 +397,6 @@ enum DebugFixture: String, CaseIterable {
             writes: { pubky in SocialWriteService(sdk: sdk, holder: holder, pubky: pubky) },
             preferencesSync: { pubky in PreferencesSyncService(sdk: sdk, holder: holder, pubky: pubky) },
             backgroundActivity: NoopBackgroundActivity(),
-            blobTransport: blobTransport,
             support: SupportService(http: FakeHTTPClient(SupportFixtures.responder(failingFirst: supportFailures)), webURL: AppConfiguration.production.webURL),
             homegate: HomegateService(http: FakeHTTPClient(HomegateFixtures.responder(info: smsInfo, failSend: failSmsSend)), baseURL: AppConfiguration.production.homegateURL),
             // Offline images (ImageFixtures), except for a live viewer, whose real posts load from the CDN.

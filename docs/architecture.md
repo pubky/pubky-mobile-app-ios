@@ -10,9 +10,8 @@ SwiftUI views ──▶ AppSessionModel (@MainActor, @Observable)
                      │          └──────────▶ PubkySDKClient (LivePubkySDKClient) ──▶ PubkyAppSpecsKit (public reads)
                      └──▶ ProfileService ──▶ HTTPClient (URLSession) ──▶ Nexus
 
-Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + SessionHolder (PUT/DELETE, blob PUTs) ──▶ homeserver
-         MediaWriteService ──▶ ImagePreparer, HomeserverStorageResolver, URLSessionBlobTransport (HEAD; the PUT hands
-                                over to the held session) ──▶ homeserver
+Writes:  SocialWriteService ──▶ PubkyAppSpecsKit (objects) + SessionHolder (PUT/DELETE, media HEAD and PUT) ──▶ homeserver
+         MediaWriteService ──▶ ImagePreparer, SocialWriteService (the file's HEAD and PUT, in the pinned login) ──▶ homeserver
          FeedWriteService, CollectionWriteService ──▶ SocialWriteService (saved feeds; collections, whose cover goes
                                                        through MediaWriteService)
 Support: SupportService ──▶ HTTPClient (URLSession) ──▶ pubky.app /api/report, /api/feedback (the web app files them in Chatwoot)
@@ -89,8 +88,7 @@ The crate's calls (`GrantAuthClient`, `AuthenticatedSession`, `PubkySDKClient`) 
 runtime, over one HTTP client. They are `async`, so they use no thread of Swift's while they wait. The authenticated calls
 take a cancel token that `withTaskCancellationHandler` fires: UniFFI 0.25.3 never cancels a Rust future by itself.
 
-The public reads (`listPublic`, `getPublic`, and the PKARR lookups `getHomeserver` and `resolveHttps`) take no token and run
-concurrently, so callers sequence dependent operations themselves (`NotificationsModel.markSeen`). The specs builders
+The public reads (`listPublic`, `getPublic`) take no token and run concurrently, so callers sequence dependent operations themselves (`NotificationsModel.markSeen`). The specs builders
 do no IO and run inline. The most expensive one, `v1CreateFile`, hashes the whole file (up to 100 MiB for a video or
 document). Copying the bytes into Rust takes about twice the file size in memory. This runs in the publish task
 off the main actor.
@@ -109,9 +107,7 @@ Deleting).
 What a read answers (`rust/pubky-app-specs-ffi/src/public_read.rs`, mapped by `PublicReadError.init(generated:)`):
 
 - `.notFound` is a real HTTP 404 and nothing else: it is what sends a pubky to onboarding and replaces settings and mutes.
-  `getHomeserver` answers `nil` for a user with no homeserver or no packet at all, and `resolveHttps` an empty list for a
-  packet without HTTPS records. Every other failed PKARR lookup, `resolveHttps` of a key with no packet included, is
-  `.unreachable`.
+  A failed PKARR lookup (the SDK resolves the owner's homeserver for these reads) is `.unreachable`.
 - `.status` is any other HTTP status, `.unreachable` is no answer at all, and `.invalid` is an address, key or listing line
   the SDK refused. No SDK text crosses the boundary.
 - A body that is not valid UTF-8 comes back as `base64:` and standard base64, so a read never fails on what its bytes are.
@@ -999,10 +995,9 @@ then signs out.
   until then. A failure shows "Failed to delete account. Please try again." at the top of the sheet and the button is
   ready again; nothing is rolled back, and a retry lists what is left. If the background time runs out the deletion
   stops before its next DELETE and reports the same failure.
-- **Differences from the web.** The listing is over the upload session, not the SDK (the public read cannot page), and ends at
-  an empty page where the web ends at a short one: one more request, and a homeserver that caps pages below 500 cannot
-  cut the deletion short. The listing is checked, where the web trusts the homeserver: a URL outside the app directory,
-  or a page with nothing new in it, stops the deletion before the first DELETE. The failure shows in the sheet, because
+- **Differences from the web.** The listing is checked, where the web trusts the homeserver: a URL outside the app
+  trees stops the deletion before the first DELETE, and a page whose last URL was a cursor before ends that tree's
+  listing. The failure shows in the sheet, because
   the app's banners are underneath it. After a deletion the app shows the sign-in screen, as Sign out does; there is no
   "See you soon!" page. Writes made outside the profile lock (a settings sync or a mute in flight, an avatar uploaded
   before an Edit profile save takes the lock) can land after their file was listed or deleted, as on the web; the sheet
@@ -1217,77 +1212,45 @@ applies to collection cards and to the repost preview (which opens the original)
 
 ## Binary uploads
 
-Photos (and, behind `postFileAttachments`, videos, audio and files) on posts, replies and reposts, the avatar and a
-collection's background are single-step social v1 files on the user's homeserver under `/pub/social/v1/files/{hash}.{ext}`
-(content-addressed with BLAKE3 via `v1CreateMedia`, no separate blob/file-record split), written before the post or
-`profile.json` that references them. Everything goes through the held session, the file's bytes streamed from disk.
+Photos, avatars and collection covers use one social v1 file per attachment. Videos, audio and documents use the
+same path when `postFileAttachments` is enabled. The app computes the BLAKE3 hash with `v1CreateFile` and stores
+the bytes at `/pub/social/v1/files/{hash}.{ext}`. Identical files can share a URI. The post, profile or collection
+references that URI after upload.
 
-**The PUT.** One `put_file` call per blob (`SocialWriteService.putBlob`, the web's `putBlob`), with the crate's retries inside
-it. The file is streamed from disk, so a 100 MiB upload never sits in memory (about 9 MiB of growth, measured), and it is
-reopened for every send. There is no content type: the homeserver infers it from the bytes and the path, the same for a
-streamed and a buffered PUT (tested). A progress watchdog, not reqwest's `read_timeout`, which is one fixed deadline from the
-start of the request: 60 s until the first body poll (PKARR, connect), 60 s with no bytes consumed, and 60 s for the response
-after the last byte. Any response whose final URL differs from the requested one (a followed redirect) is an error, here
-and for text PUTs and DELETEs, so a write is never quietly lost or stored somewhere else. Two uploads run at a time.
+**Order and routing**. `MediaWriteService` pins the login once with `SocialWriteService.pinned()`. Before sending
+anything it prepares the originals, computes each file URI and builds the post in attachment order. At most two
+uploads run at once. Each runs a HEAD followed by a PUT through the held session. The SDK routes both to the
+homeserver that issued the session, even if the owner's PKARR record changes. A direct PubkyTLS endpoint is
+sufficient. The app no longer needs its own HTTPS lookup, host policy or pinned roots. Account deletion likewise
+uses the held session for directory listings (`session.listAll`, see Deleting the account).
 
-The crate's outcome becomes `BlobTransportError` in `BlobTransportError(sessionFailure:)`, so the size limits and the upload
-copy did not change: a 507 is the storage-limit message, a refused grant a lost session, and a retryable 401 "try again".
+**The HEAD**. `SocialWriteService.mediaFilePresence` uses the SDK's authenticated existence check. Only 404 and 410
+establish absence (previously only 404 did). A successful response or an inconclusive check protects the file from
+rollback. Cancellation or a login change between the check and upload stops the PUT. The check and the write are
+separate requests. If another device stores the same file between them, a subsequent rollback could delete it.
 
-**Unauthenticated requests stay on URLSession.** `GET /info`, the HEAD before a PUT and the directory listing carry no
-credential, so they stayed on `URLSessionBlobTransport` (`PubkyApp/Media/`): ephemeral, no cookie storage, credential store or
-URL cache, 60 s idle, TLS 1.2 or later, two connections per host, never `.shared`, the Nexus session or a background session.
-The crate's `stats` and `list` could replace the HEAD and the listing; nothing calls them yet.
+**The PUT**. `SocialWriteService.putMediaFile` calls `put_file` once per attachment. Rust reopens the staged file
+for each send and streams the bytes from disk. Earlier hashing still loads the whole file into memory. The
+homeserver infers the content type from the bytes and path. The watchdog allows 60 seconds for the first body poll
+(including PKARR and connection setup), 60 seconds between polls and 60 seconds for the response after the last
+byte. The crate checks the final URL after the request, so it can detect a changed destination only after a
+redirect has been followed.
 
-**Where the bytes go.** `HomeserverStorageResolver` resolves once per publish or save, uncached: `getHomeserver` gives
-the owner's homeserver key and `resolveHttps` its signed HTTPS records.
-`HTTPSRecordSelector` picks the endpoint the way the SDK does for ICANN hosts: the records of the homeserver's own
-name, lowest priority first; the direct (PubkyTLS) record skipped; a port that is absent, 0 or 443 is the default and
-any other in range is used as given; an alias target is followed at most 3 hops (the SDK allows 7), with cycles refused.
-Then `GET /info`, with a 5 s timeout: when its features list `path-addressed-storage` the HEAD goes to
-`/storage/<owner>/pub/social/v1/files/<hash>.<ext>`, otherwise (a failed `/info` included, as in the SDK) to the legacy
-`/pub/social/v1/files/<hash>.<ext>` with `pubky-host: <owner>`. The PUT addresses the same path through the SDK.
+`BlobTransportError(sessionFailure:)` maps 507 to the storage-limit message, a refused grant to a lost session,
+and a retryable 401 to “try again”. A failed file upload stops the publish and leaves other uploads in place.
+Once all uploads succeed, the app sends the post, then its tags.
 
-**Which hosts.** `HostPolicy` accepts a plain public DNS name (ASCII labels of `[a-z0-9-]`, at least one dot, a last
-label that is not all digits, no special-use suffix such as `local`, `internal`, `onion` or `test`) or a public
-dotted-quad IPv4, always over `https`. Loose IPv4 forms, IPv6 and `localhost` are refused; only DEBUG test policies
-allow `http://localhost:<port>`. Endpoints can only be made by the selector (their initialisers are file-private), and the
-request builder (`StorageRequestBuilder`) checks scheme, host, port and the exact path.
+**Rollback and retry** follow the result of the post PUT.
 
-**Listing.** Like `GET /info` and the blob HEAD, the app directory's listing goes over URLSession, not the crate
-(`BlobTransport.listPage`, used by the account deletion): an unauthenticated `GET` of the directory on the same session,
-trust and redirect refusal as the other requests, with `limit=500` and the last URL of the previous page
-form-encoded as `cursor`, deep and oldest first as the SDK's `ListBuilder` asks. The path follows `/info` like the
-blob's (`/storage/<owner>/pub/pubky.app/` or the legacy `/pub/pubky.app/` with `pubky-host`). The cursor must be a URL
-inside the owner's app directory. A 200's body is `pubky://` lines (trimmed, empty ones skipped); the body is capped at
-1 MiB and a page cut there is an error, never a short listing; anything else is an HTTP error, a missing directory being
-a 404.
+- A definite rejection on the first attempt (4xx except 408, a 507, or nothing sent) triggers best-effort deletion
+  of files the HEAD found absent. Each file gets up to three DELETE attempts with 500 ms × attempt backoff.
+  A 404 counts as success. The app removes a file from its local table only after successful deletion.
+- With no status, a 408 or another 5xx, the post may already be stored. The composer keeps the post and its
+  uploads. Retry sends the same post without uploading again. A retry never rolls back the files, even if the
+  homeserver rejects it.
 
-**Trust.** `HomeserverTrust` evaluates `homeserver.pubky.app` against the ISRG roots only (X1, X2, YE and YR, bundled
-in `Resources/ISRG` with their SHA-256 pinned by a test, through `SecTrustSetAnchorCertificatesOnly`), so a
-TLS-inspection root installed by MDM or the user cannot see the requests; a rejected chain is reported as an untrusted
-certificate. Every other homeserver gets iOS system trust. That is the residual: the app cannot know which roots another
-homeserver uses. No other kind of challenge gets a credential. This covers the unauthenticated requests; the SDK's own client
-carries the session.
-
-**Order and rollback** (`MediaWriteService`, web `PostController.commitCreate` → `FileApplication.commitCreate` →
-`PostApplication.commitCreate`). The login is pinned once (`SocialWriteService.pinned()`). Before any network each attachment's blob and file
-record are minted (a file id is a microsecond timestamp; a duplicate is minted again), a picked photo prepared first,
-and the post is built with the file URIs in order. The storage is resolved once. Uploads run two at a time: an unauthenticated
-HEAD (anything but a 404 marks the blob as there before), the blob PUT, then the file record PUT. A failed upload ends the
-publish without rolling back the others, as on the web's create path. Then the post PUT and its tags.
-
-- A **definite rejection** of the post (a 4xx but 408, a 507, or nothing sent) rolls the uploads back, best effort,
-  like the web's `commitDeleteUploaded`: per attachment the blob, then its record, which is kept when the blob DELETE
-  failed; three tries, 500 ms × n apart, a 404 counting as done. A blob the HEAD found there before is never
-  deleted: the web skips a blob that another of its cached file records uses, and iOS's file table (see Deleting)
-  knows only the records it has seen since launch (uploaded, or read from Nexus or its cache).
-- Anything else (no status, a 408, another 5xx: a gateway 502 or 504 can follow a committed write) is **ambiguous**:
-  nothing is rolled back, the composer keeps the post and its uploads, and the next tap re-sends that same post
-  without uploading. A re-send never rolls back. This is a deliberate difference: the web rolls back after any failed
-  post PUT, which can delete the files of a post that did land.
-
-Cancellation (the sheet closing, the background time running out) is checked before every PUT, tag and rollback
-DELETE, and a call in flight stops with its task; what landed stays.
+The app checks cancellation before every HEAD, PUT, tag and rollback DELETE. Closing the sheet or running out of
+background time cancels the in-flight call. Data already stored stays in place.
 
 **Image preparation** (`ImagePreparer`, web `stripImageMetadata.ts`, with ImageIO instead of a canvas). The type is
 read from the bytes: JPEG, PNG, GIF, WebP or HEIC/HEIF; anything else is refused, and so is an original over 20 MiB.
@@ -1391,6 +1354,6 @@ off for the app target's Release builds so it can read the dSYM folder and `~/.s
 
 ## Later upgrade path
 
-`AppSession.list` in the crate already pages (`limit`, `cursor`, `reverse` and `shallow`), for the user's own files. When a
-public read gains the same options it replaces `BlobTransport.listPage`, and only `AccountDeletionService` and the other
-listings (custom feeds, mutes, which see at most the first 100 entries today) change with it.
+`AppSession.list` in the crate already pages (`limit`, `cursor`, `reverse` and `shallow`), for the user's own files, and
+the account deletion uses it. When a public read gains the same options, the other listings (custom feeds, mutes, which
+see at most the first 100 entries today) can page too.

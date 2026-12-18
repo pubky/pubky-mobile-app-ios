@@ -14,25 +14,24 @@ private func ffiError(_ verb: String, _ status: String) -> String {
     "Failed to \(verb): Request failed: Server responded with an error: \(status) - x"
 }
 
-/// Fakes for the SDK, the blob transport and the session, plus files to attach.
+/// Fakes for the SDK and the session (whose HEAD and file PUT carry the uploads), plus files to attach.
 private struct Rig: Sendable {
     let sdk = FakePubkySDKClient()
-    let transport = FakeBlobTransport()
     let store = InMemorySessionStore(initial: StoredSession(pubky: owner, sessionSecret: secret))
     let sleeper = ManualSleeper()
     let cache = NexusCache.inMemoryOnly()
     let directory = FileManager.default.temporaryDirectory.appending(path: "MediaWriteServiceTests-\(UUID().uuidString)", directoryHint: .isDirectory)
 
     init() {
-        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: owner)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    var service: MediaWriteService {
+    var service: MediaWriteService { service(writes: SocialWriteService(sdk: sdk, store: store, pubky: owner)) }
+
+    /// The same service over `writes`, for a test that holds the session's holder itself.
+    func service(writes: SocialWriteService) -> MediaWriteService {
         MediaWriteService(
-            writes: SocialWriteService(sdk: sdk, store: store, pubky: owner),
-            transport: transport,
+            writes: writes,
             preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)),
             sleep: sleeper.sleep,
             files: cache
@@ -46,10 +45,6 @@ private struct Rig: Sendable {
         let url = directory.appending(path: name)
         try bytes.write(to: url)
         return PreparedImage(fileURL: url, fileName: name, contentType: "image/jpeg", byteCount: bytes.count)
-    }
-
-    func blobID(_ image: PreparedImage) throws -> String {
-        try v1CreateFile(author: owner, data: Data(contentsOf: image.fileURL), contentType: image.contentType).id
     }
 
     func fileURI(_ image: PreparedImage) throws -> String {
@@ -87,6 +82,13 @@ private struct Rig: Sendable {
 
     var deletes: [String] { sdk.writeCalls.filter { $0.method == "DELETE" }.map(\.url) }
     var puts: [String] { sdk.writeCalls.filter { $0.method == "PUT" }.map(\.url) }
+    /// The media file PUTs' URLs, through the session.
+    var filePuts: [String] { sdk.filePutCalls.map(\.url) }
+}
+
+/// What a media file PUT that failed with `error` in the session reports.
+private func uploadFailure(_ error: SessionCallError) -> Result<MediaPublishResult, MediaPublishError> {
+    .failure(.failed(.media(.upload(BlobTransportError(sessionFailure: error)))))
 }
 
 /// The result of a publish started in a `Task` (to hold it part-way).
@@ -125,9 +127,10 @@ struct MediaWriteServiceTests {
         let images = try (1...2).map { try rig.image($0) }
         let published = try await rig.publish(images.map { .prepared($0) }, tags: ["photos"]).get()
 
-        #expect(rig.transport.putCalls.count == 2)
-        #expect(rig.transport.putCalls.allSatisfy { $0.owner == owner && $0.upload.v1Filename?.hasSuffix(".jpg") == true })
-        #expect(rig.transport.presenceCalls.count == 2, "one HEAD per v1 file")
+        #expect(Set(rig.filePuts) == Set(published.attachments.map(\.fileURI)), "each file PUT through the session, at its own URL")
+        #expect(rig.filePuts.allSatisfy { $0.hasPrefix("pubky://\(owner)/pub/social/v1/files/") && $0.hasSuffix(".jpg") })
+        #expect(Set(rig.sdk.filePresenceCalls) == Set(rig.filePuts), "one HEAD per v1 file, of the path its PUT writes")
+        #expect(rig.sdk.filePresenceCalls.count == 2)
         let puts = rig.puts
         try #require(puts.count == 2, "the post version, then one tag: \(puts)")
         #expect(puts[0] == published.post.versionURL, "the post first")
@@ -145,18 +148,18 @@ struct MediaWriteServiceTests {
     @Test(.timeLimit(.minutes(1))) func atMostTwoUploadsAreUnderWayAtOnce() async throws {
         let rig = Rig()
         let images = try (1...4).map { try rig.image($0) }
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         let task = Task { try await rig.service.publish(content: "four", replyingTo: nil, explicitTags: [], attachments: images.map { .prepared($0) }) }
 
-        await rig.transport.waitUntilPutsHeld(2)
-        #expect(rig.transport.putCalls.count == 2, "the third waits for a slot")
-        #expect(rig.transport.presenceCalls.count == 2)
-        rig.transport.release()
+        await rig.sdk.waitUntilFilePutsHeld(2)
+        #expect(rig.filePuts.count == 2, "the third waits for a slot")
+        #expect(rig.sdk.filePresenceCalls.count == 2)
+        rig.sdk.releaseFilePuts()
 
         let published = try #require(try await result(of: task)?.get())
         #expect(published.attachments.count == 4)
-        #expect(rig.transport.putCalls.count == 4)
-        #expect(rig.transport.maxInFlight <= 2)
+        #expect(rig.filePuts.count == 4)
+        #expect(rig.sdk.maxFileCallsInFlight <= 2)
     }
 
     // MARK: Upload failures
@@ -164,34 +167,33 @@ struct MediaWriteServiceTests {
     @Test func aFailedUploadStopsThePublishWithoutRollingBackItsSiblings() async throws {
         let rig = Rig()
         let images = try (1...3).map { try rig.image($0) }
-        let failing = BlobTransportError.http(status: 500, contentType: "text/plain", bodyPrefix: "boom")
-        rig.transport.scriptPut(.failure(failing), forBlob: try rig.blobID(images[1]))
+        let failedFile = try rig.fileURI(images[1])
+        rig.sdk.scriptFilePut(.server(status: 500), forURL: failedFile)
 
         let outcome = await rig.publish(images.map { .prepared($0) })
-        #expect(outcome == .failure(.failed(.media(.upload(failing)))))
+        #expect(outcome == .failure(.failed(.media(.upload(.http(status: 500, contentType: nil, bodyPrefix: ""))))))
         #expect(rig.deletes.isEmpty, "no sibling rollback (web create path)")
         #expect(!rig.puts.contains { $0.contains("/posts/") }, "no post")
-        let failedBlob = "pubky://\(owner)/pub/pubky.app/blobs/\(try rig.blobID(images[1]))"
-        #expect(!rig.sdk.writeCalls.contains { $0.content.contains(failedBlob) }, "the failed blob's record is never PUT")
+        #expect(!rig.sdk.writeCalls.contains { $0.content.contains(failedFile) }, "nothing points at the failed file")
     }
 
-    @Test func aFailedBlobPutMeansNoRecordForIt() async throws {
+    @Test func aFailedFilePutMeansNoPost() async throws {
         let rig = Rig()
         let image = try rig.image(1)
-        rig.transport.scriptPut(.failure(.transport(.timedOut)), forBlob: try rig.blobID(image))
+        rig.sdk.scriptFilePut(.network, forURL: try rig.fileURI(image))
         let outcome = await rig.publish([.prepared(image)])
-        #expect(outcome == .failure(.failed(.media(.upload(.transport(.timedOut))))))
-        #expect(rig.sdk.writeCalls.isEmpty, "no record, no post")
-        #expect(rig.transport.putCalls.count == 1, "one attempt: blob PUTs are not retried")
+        #expect(outcome == uploadFailure(.network))
+        #expect(outcome == .failure(.failed(.media(.upload(.transport(.networkConnectionLost))))))
+        #expect(rig.sdk.writeCalls.isEmpty, "no post")
+        #expect(rig.filePuts.count == 1, "one call: the crate retries inside it, the app does not")
     }
 
     @Test func aFailedUploadStopsThePublishWithStorageLimitMessage() async throws {
         let rig = Rig()
         let image = try rig.image(1)
-        let failing = BlobTransportError.http(status: 507, contentType: "text/plain", bodyPrefix: "")
-        rig.transport.scriptPut(.failure(failing), forBlob: try rig.blobID(image))
+        rig.sdk.scriptFilePut(.server(status: 507), forURL: try rig.fileURI(image))
         let outcome = await rig.publish([.prepared(image)])
-        #expect(outcome == .failure(.failed(.media(.upload(failing)))))
+        #expect(outcome == .failure(.failed(.media(.upload(.http(status: 507, contentType: nil, bodyPrefix: ""))))))
         #expect(!rig.puts.contains { $0.contains("/posts/") })
         #expect(rig.deletes.isEmpty)
         if case .failure(.failed(let failure)) = outcome {
@@ -201,13 +203,26 @@ struct MediaWriteServiceTests {
 
     // MARK: The post PUT
 
-    /// Anything but a 404 to the HEAD counts as "was there before": the same bytes (`.matching`), other bytes or a weak
-    /// ETag (`.differs`), another status or no answer (`.unknown`). None of them is ever deleted.
-    @Test(arguments: ["400 Bad Request", "413 Payload Too Large", "507 Insufficient Storage"], [BlobPresence.matching, .differs, .unknown])
-    func aDefiniteRejectionRollsTheUploadsBackButNeverAFileThatWasThere(status: String, presence: BlobPresence) async throws {
+    /// Only the SDK's "absent" (a HEAD answered 404 or 410) lets a rollback delete a file. A file that is there, and every
+    /// HEAD that failed (a status, no answer, a refused or ended login, a cancellation), count as "was there before":
+    /// none of them is ever deleted.
+    @Test(arguments: ["400 Bad Request", "413 Payload Too Large", "507 Insufficient Storage"], [
+        Result<Bool, SessionCallError>.success(true),
+        .failure(.server(status: 500)),
+        .failure(.server(status: 503)),
+        .failure(.network),
+        .failure(.unauthorized),
+        .failure(.forbidden),
+        .failure(.rateLimited),
+        .failure(.notFound),
+        .failure(.validation("refused")),
+        .failure(.notSignedIn),
+        .failure(.cancelled),
+    ])
+    func aDefiniteRejectionRollsTheUploadsBackButNeverAFileThatWasThere(status: String, presence: Result<Bool, SessionCallError>) async throws {
         let rig = Rig()
         let images = try (1...2).map { try rig.image($0) }
-        rig.transport.scriptPresence(presence, forBlob: try rig.blobID(images[0]))
+        rig.sdk.scriptFilePresence(presence, forURL: try rig.fileURI(images[0]))
         let message = ffiError("put", status)
         rig.sdk.setWriteFailure(message, forURLsContaining: "/posts/")
 
@@ -281,13 +296,14 @@ struct MediaWriteServiceTests {
             Issue.record("expected an unknown post outcome, got \(first)")
             return
         }
-        let blobPuts = rig.transport.putCalls.count
+        let filePuts = rig.filePuts.count
+        let heads = rig.sdk.filePresenceCalls.count
         let sent = try #require(rig.sdk.writeCalls.last)
 
         rig.sdk.setWriteFailure(nil)
         let resent = try await rig.service.resend(post, attachments: attachments)
         #expect(resent.post == post)
-        #expect(rig.transport.putCalls.count == blobPuts, "nothing uploaded again")
+        #expect(rig.filePuts.count == filePuts && rig.sdk.filePresenceCalls.count == heads, "nothing probed or uploaded again")
         let again = try #require(rig.sdk.writeCalls.last)
         #expect(again.url == sent.url && again.content == sent.content, "the same post, same id and JSON")
         #expect(rig.deletes.isEmpty)
@@ -385,7 +401,7 @@ struct MediaWriteServiceTests {
         let sanitized = try #require(reported.first?.1)
         #expect(sanitized.contentType == "image/jpeg")
         #expect(FileManager.default.fileExists(atPath: sanitized.fileURL.path))
-        #expect(rig.transport.putCalls.isEmpty && rig.sdk.writeCalls.isEmpty, "nothing uploaded")
+        #expect(rig.filePuts.isEmpty && rig.sdk.writeCalls.isEmpty, "nothing uploaded")
 
         // The caller swapped the draft item to the sanitized file: a retry uploads it as it is.
         reports.withLock { $0 = [] }
@@ -400,8 +416,7 @@ struct MediaWriteServiceTests {
         let rig = Rig()
         let outcome = await rig.publish([.original(try rig.notAnImage())])
         #expect(outcome == .failure(.failed(.media(.preparation(.unsupportedType)))))
-        #expect(rig.sdk.homeserverCalls.isEmpty, "not even a resolution")
-        #expect(rig.transport.featureCalls.isEmpty && rig.transport.putCalls.isEmpty)
+        #expect(rig.sdk.filePresenceCalls.isEmpty && rig.filePuts.isEmpty, "not even a HEAD")
     }
 
     // MARK: Session and storage
@@ -410,36 +425,41 @@ struct MediaWriteServiceTests {
         let rig = Rig()
         try rig.store.delete()
         #expect(await rig.publish([.prepared(try rig.image(1))]) == .failure(.failed(.write(.notSignedIn))))
-        #expect(rig.transport.putCalls.isEmpty && rig.sdk.writeCalls.isEmpty)
+        #expect(rig.sdk.filePresenceCalls.isEmpty && rig.filePuts.isEmpty && rig.sdk.writeCalls.isEmpty)
     }
 
-    @Test func aTextOnlyPublishResolvesNothing() async throws {
+    @Test func aTextOnlyPublishProbesNothing() async throws {
         let rig = Rig()
         let published = try await rig.publish([], content: "just text").get()
         #expect(published.attachments.isEmpty)
         #expect(published.post.kind == .note)
-        #expect(rig.sdk.homeserverCalls.isEmpty && rig.sdk.httpsCalls.isEmpty, "no PKARR lookups")
-        #expect(rig.transport.featureCalls.isEmpty && rig.transport.presenceCalls.isEmpty && rig.transport.putCalls.isEmpty)
+        #expect(rig.sdk.filePresenceCalls.isEmpty && rig.filePuts.isEmpty)
         #expect(rig.puts == [published.post.versionURL])
     }
 
-    @Test func aStorageThatCannotBeResolvedSendsNothing() async throws {
+    /// The app no longer resolves the owner's homeserver or needs an ICANN endpoint for it: a homeserver with only a direct
+    /// (PubkyTLS) record takes uploads, because the HEAD and the PUT go through the held session, which the SDK sends to
+    /// the issuer (the crate's `auth::fixture` serves exactly such a homeserver). The fake has no PKARR at all.
+    @Test func anUploadNeedsNoResolutionOrICANNEndpoint() async throws {
         let rig = Rig()
-        rig.sdk.setHomeserverResponse(.success(nil), for: owner)
-        #expect(await rig.publish([.prepared(try rig.image(1))]) == .failure(.failed(.media(.storage(.homeserverNotFound)))))
-        #expect(rig.transport.putCalls.isEmpty && rig.sdk.writeCalls.isEmpty)
+        let image = try rig.image(1)
+        let published = try await rig.publish([.prepared(image)]).get()
+        let file = try rig.fileURI(image)
+        #expect(published.attachments.map(\.fileURI) == [file])
+        #expect(rig.sdk.filePresenceCalls == [file] && rig.filePuts == [file], "a HEAD, then the PUT, both through the session")
+        #expect(published.attachments.first?.blobExistedBefore == false)
     }
 
     @Test(.timeLimit(.minutes(1))) func recordsPostAndRollbackGoOutAfterTheStoreFails() async throws {
         let rig = Rig()
         let image = try rig.image(1)
         rig.sdk.setWriteFailure(ffiError("put", "400 Bad Request"), forURLsContaining: "/posts/")
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         let task = Task { try await rig.service.publish(content: "x", replyingTo: nil, explicitTags: [], attachments: [.prepared(image)]) }
 
-        await rig.transport.waitUntilPutsHeld(1)
+        await rig.sdk.waitUntilFilePutsHeld(1)
         try rig.store.delete()  // the phone locked: the Keychain cannot be read from here on
-        rig.transport.release()
+        rig.sdk.releaseFilePuts()
         _ = await result(of: task)
 
         #expect(rig.sdk.writeCalls.map(\.method) == ["PUT", "DELETE"], "post PUT then v1 file rollback")
@@ -450,16 +470,111 @@ struct MediaWriteServiceTests {
     @Test(.timeLimit(.minutes(1))) func cancellingDuringTheUploadsSendsNothingMore() async throws {
         let rig = Rig()
         let images = try (1...3).map { try rig.image($0) }
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         let task = Task { try await rig.service.publish(content: "x", replyingTo: nil, explicitTags: [], attachments: images.map { .prepared($0) }) }
 
-        await rig.transport.waitUntilPutsHeld(2)
+        await rig.sdk.waitUntilFilePutsHeld(2)
         task.cancel()
-        rig.transport.release()
+        rig.sdk.releaseFilePuts()
 
         #expect(await result(of: task) == .failure(.cancelled))
         #expect(rig.sdk.writeCalls.isEmpty, "no post")
-        #expect(rig.transport.putCalls.count == 2, "no third upload")
+        #expect(rig.filePuts.count == 2, "no third upload")
+    }
+
+    @Test(.timeLimit(.minutes(1))) func cancellingDuringTheHeadSendsNoPut() async throws {
+        let rig = Rig()
+        let image = try rig.image(1)
+        rig.sdk.holdFilePresences()
+        let task = Task { try await rig.service.publish(content: "x", replyingTo: nil, explicitTags: [], attachments: [.prepared(image)]) }
+
+        await rig.sdk.waitUntilFilePresencesHeld(1)
+        task.cancel()
+        rig.sdk.releaseFilePresences()
+
+        #expect(await result(of: task) == .failure(.cancelled))
+        #expect(rig.filePuts.isEmpty && rig.sdk.writeCalls.isEmpty, "no file PUT, no post")
+    }
+
+    // MARK: Login changes
+
+    /// The HEAD and the PUT run in the pinned login. A sign-out, a sign-in again to the same pubky, or another account
+    /// between them stops the PUT before it is sent, as a lost session.
+    @Test(.timeLimit(.minutes(1)), arguments: [nil, owner, NexusFixtures.author] as [String?])
+    func aLoginChangeBetweenTheHeadAndThePutSendsNoPut(nextUser: String?) async throws {
+        let rig = Rig()
+        let image = try rig.image(1)
+        let holder = SessionHolder(installed: FakeAppSession(pubky: owner, secret: secret, sdk: rig.sdk))
+        let service = rig.service(writes: SocialWriteService(sdk: rig.sdk, holder: holder, pubky: owner))
+        rig.sdk.holdFilePresences()
+        let task = Task { try await service.publish(content: "x", replyingTo: nil, explicitTags: [], attachments: [.prepared(image)]) }
+
+        await rig.sdk.waitUntilFilePresencesHeld(1)
+        await holder.drop()
+        if let nextUser {
+            await holder.install(FakeAppSession(pubky: nextUser, secret: "next", sdk: rig.sdk))
+        }
+        rig.sdk.releaseFilePresences()
+
+        let outcome = await result(of: task)
+        #expect(outcome == uploadFailure(.notSignedIn), "\(String(describing: outcome))")
+        if case .failure(.failed(let failure))? = outcome {
+            #expect(failure.message(isReply: false) == ComposeFailure.sessionExpiredMessage)
+        }
+        #expect(rig.filePuts.isEmpty, "the PUT never goes out in another login")
+        #expect(rig.sdk.writeCalls.isEmpty, "no post, no rollback")
+    }
+
+    @Test func aSignOutBeforeTheUploadsProbesNothing() async throws {
+        let rig = Rig()
+        let input = try rig.originalJPEG()
+        let holder = SessionHolder(installed: FakeAppSession(pubky: owner, secret: secret, sdk: rig.sdk))
+        let pinned = try await SocialWriteService(sdk: rig.sdk, holder: holder, pubky: owner).pinned()
+        await holder.drop()
+
+        do {
+            _ = try await rig.service.uploadImage(input, with: pinned)
+            Issue.record("expected a failure")
+        } catch {
+            #expect(error == .failed(.media(.upload(.http(status: 401, contentType: nil, bodyPrefix: "")))))
+        }
+        #expect(rig.sdk.filePresenceCalls.isEmpty && rig.filePuts.isEmpty, "the holder stops both before the session")
+    }
+
+    // MARK: Retries
+
+    /// A retry after a failed upload runs everything again: the file the first attempt stored is found by its HEAD, so
+    /// even a definite rejection of the post then leaves it; only the file that was still absent is rolled back.
+    @Test func aRetryNeverRollsBackAFileAnEarlierAttemptStored() async throws {
+        let rig = Rig()
+        let images = try (1...2).map { try rig.image($0) }
+        let files = try images.map { try rig.fileURI($0) }
+        rig.sdk.scriptFilePut(.server(status: 503), forURL: files[1])
+        let first = await rig.publish(images.map { .prepared($0) })
+        #expect(first == uploadFailure(.server(status: 503)))
+
+        rig.sdk.scriptFilePut(nil, forURL: files[1])
+        rig.sdk.setWriteFailure(ffiError("put", "400 Bad Request"), forURLsContaining: "/posts/")
+        let retry = await rig.publish(images.map { .prepared($0) })
+        #expect(retry == .failure(.failed(.write(.homeserver(ffiError("put", "400 Bad Request"))))))
+        #expect(rig.filePuts.filter { $0 == files[0] }.count == 2, "the same file PUT again, identical")
+        #expect(rig.deletes == [files[1]], "only the file that was absent before the retry: \(rig.deletes)")
+    }
+
+    /// A PUT whose reply was lost may have stored the file. The retry's HEAD then finds it, and it is never deleted.
+    @Test func aFileWhosePutReplyWasLostIsNeverRolledBack() async throws {
+        let rig = Rig()
+        let image = try rig.image(1)
+        let file = try rig.fileURI(image)
+        rig.sdk.scriptFilePut(.network, forURL: file)
+        #expect(await rig.publish([.prepared(image)]) == uploadFailure(.network))
+        rig.sdk.setPublicFile("stored", at: file)  // it landed after all
+
+        rig.sdk.scriptFilePut(nil, forURL: file)
+        rig.sdk.setWriteFailure(ffiError("put", "400 Bad Request"), forURLsContaining: "/posts/")
+        _ = await rig.publish([.prepared(image)])
+        #expect(rig.filePuts == [file, file])
+        #expect(rig.deletes.isEmpty, "the HEAD found it: kept")
     }
 
     @Test(.timeLimit(.minutes(1))) func cancellingAfterThePostWasAcceptedStartsNoTag() async throws {
@@ -490,12 +605,12 @@ struct MediaWriteServiceTests {
         let rig = Rig()
         let input = try rig.originalJPEG()
         let pinned = try await SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         let task = Task { try await rig.service.uploadImage(input, with: pinned) }
-        await rig.transport.waitUntilPutsHeld(1)
-        #expect(rig.transport.presenceCalls.count == 1, "the HEAD came first")
+        await rig.sdk.waitUntilFilePutsHeld(1)
+        #expect(rig.sdk.filePresenceCalls.count == 1, "the HEAD came first")
         #expect(rig.puts.isEmpty, "no separate metadata record PUT in v1")
-        rig.transport.release()
+        rig.sdk.releaseFilePuts()
         let uploaded = try await task.value
 
         #expect(rig.puts.isEmpty, "single-step v1 upload sends no separate metadata record or post")
@@ -513,15 +628,14 @@ struct MediaWriteServiceTests {
         let rig = Rig()
         let input = try rig.originalJPEG()
         let pinned = try await SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
-        let failing = BlobTransportError.http(status: 503, contentType: "text/plain", bodyPrefix: "")
-        rig.transport.scriptPuts([.failure(failing)])
+        rig.sdk.scriptFilePuts([.server(status: 503)])
         do {
             _ = try await rig.service.uploadImage(input, with: pinned)
             Issue.record("expected a failure")
         } catch {
-            #expect(error == .failed(.media(.upload(failing))))
+            #expect(error == .failed(.media(.upload(.http(status: 503, contentType: nil, bodyPrefix: "")))))
         }
-        #expect(rig.transport.putCalls.count == 1, "the v1 file upload was tried")
+        #expect(rig.filePuts.count == 1, "the v1 file upload was tried")
         #expect(rig.deletes.isEmpty, "no rollback")
         #expect(preparedFiles(rig).isEmpty, "the failed attempt's sanitized file is deleted")
     }
@@ -534,6 +648,7 @@ struct MediaWriteServiceTests {
         let second = try await rig.service.uploadImage(input, with: pinned)
         #expect(first.fileURI == second.fileURI, "content-addressed v1 URI is deterministic for identical bytes")
         #expect(first.image.fileURL != second.image.fileURL, "prepared again")
+        #expect(!first.blobExistedBefore && second.blobExistedBefore, "the second HEAD finds the first upload")
     }
 
     @Test func cancellingBeforeTheBlobPutSendsNothing() async throws {
@@ -554,7 +669,7 @@ struct MediaWriteServiceTests {
             Issue.record("expected .cancelled, got \(result)")
             return
         }
-        #expect(rig.transport.presenceCalls.isEmpty && rig.transport.putCalls.isEmpty, "no HEAD, no file PUT")
+        #expect(rig.sdk.filePresenceCalls.isEmpty && rig.filePuts.isEmpty, "no HEAD, no file PUT")
         #expect(rig.sdk.writeCalls.isEmpty, "no writes")
         #expect(preparedFiles(rig).isEmpty)
     }
@@ -565,6 +680,6 @@ struct MediaWriteServiceTests {
         let pinned = try await SocialWriteService(sdk: rig.sdk, store: rig.store, pubky: owner).pinned()
         try rig.store.delete()  // the Keychain is gone (or locked) from here on
         let uploaded = try await rig.service.uploadImage(input, with: pinned)
-        #expect(rig.transport.putCalls.count == 1 && uploaded.fileURI.hasPrefix("pubky://\(owner)/pub/social/v1/files/"), "the pinned login did it")
+        #expect(rig.filePuts.count == 1 && uploaded.fileURI.hasPrefix("pubky://\(owner)/pub/social/v1/files/"), "the pinned login did it")
     }
 }

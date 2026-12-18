@@ -82,14 +82,13 @@ private final class Outcomes {
 }
 
 /// A form over the fixture Nexus (counting its requests), a fake homeserver with the viewer's `profile.json` (as Nexus
-/// has them) and a blob transport, and a session. Crops and sanitized files go to a directory of
+/// has them), and a session. Crops and sanitized files go to a directory of
 /// its own: the test host empties the app's scratch at launch.
 @MainActor
 private struct Rig {
     let http: FakeHTTPClient
     let clock: TestClock
     let sdk = FakePubkySDKClient()
-    let transport = FakeBlobTransport()
     let activity = ManualBackgroundActivity()
     let outcomes = Outcomes()
     let store: CountingSessionStore
@@ -114,21 +113,18 @@ private struct Rig {
         self.store = store
         self.repository = repository
         self.localProfile = localProfile
-        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         sdk.setPublicFile(profileJSON, at: Self.profileURI)
-        model = Self.form(sdk: sdk, store: store, transport: transport, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory, mode: mode)
+        model = Self.form(sdk: sdk, store: store, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory, mode: mode)
     }
 
     /// Another form over the same session, Nexus and local profile (a second visit to the screen).
     func makeModel() -> EditProfileModel {
-        Self.form(sdk: sdk, store: store, transport: transport, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory, mode: .edit)
+        Self.form(sdk: sdk, store: store, activity: activity, outcomes: outcomes, repository: repository, localProfile: localProfile, directory: directory, mode: .edit)
     }
 
     private static func form(
         sdk: FakePubkySDKClient,
         store: CountingSessionStore,
-        transport: FakeBlobTransport,
         activity: ManualBackgroundActivity,
         outcomes: Outcomes,
         repository: NexusRepository,
@@ -139,7 +135,6 @@ private struct Rig {
         let writes = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
         let media = MediaWriteService(
             writes: writes,
-            transport: transport,
             preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)),
             sleep: { _ in }
         )
@@ -177,7 +172,7 @@ private struct Rig {
     }
 
     var uploadedFileURIs: [String] {
-        transport.putCalls.compactMap(\.upload.v1Filename).map { "pubky://\(viewer)/pub/social/v1/files/\($0)" }
+        sdk.filePutCalls.map(\.url)
     }
 
     /// The body of the last profile PUT.
@@ -605,7 +600,7 @@ struct EditProfileModelTests {
         rig.model.bio = "Edited"
         await rig.model.save()?.value
         #expect(try rig.lastProfileJSON()["image"] as? String == current, "byte for byte, not the seed's")
-        #expect(rig.transport.putCalls.isEmpty, "nothing uploaded")
+        #expect(rig.sdk.filePutCalls.isEmpty, "nothing uploaded")
         #expect(rig.localProfile.entry?.image == current && rig.localProfile.entry?.avatar == .unchanged)
     }
 
@@ -715,7 +710,7 @@ struct EditProfileModelTests {
         await rig.model.save()?.value
 
         #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
-        #expect(rig.transport.putCalls.count == 1, "the avatar went up first, as on the web")
+        #expect(rig.sdk.filePutCalls.count == 1, "the avatar went up first, as on the web")
         #expect(rig.profilePuts.isEmpty, "the PUT waits for a read that worked")
         #expect(rig.model.submitText == .tryAgain)
     }
@@ -806,7 +801,7 @@ struct EditProfileModelTests {
         #expect(!Self.exists(crop), "the crop is not needed once uploaded")
 
         #expect(rig.outcomes.list == [.saved])
-        #expect(rig.transport.putCalls.count == 1, "one v1 file upload")
+        #expect(rig.sdk.filePutCalls.count == 1, "one v1 file upload")
         let uploaded = try #require(rig.uploadedFileURIs.first)
         #expect(try rig.lastProfileJSON()["image"] as? String == uploaded, "the new v1 file URI")
         #expect(rig.sdk.writeCalls.map(\.url) == [Rig.profileURI], "the profile PUT")
@@ -814,7 +809,7 @@ struct EditProfileModelTests {
             Issue.record("expected the uploaded file as the local avatar")
             return
         }
-        #expect(local == rig.transport.putCalls.first?.upload.fileURL, "the sanitized file that went up")
+        #expect(local == rig.sdk.filePutCalls.first?.fileURL, "the sanitized file that went up")
         #expect(rig.model.avatar == .unchanged(local), "the form shows the saved picture, not the deleted crop")
         #expect(rig.store.readCount == 1, "only the wiring read the store: the upload and the PUT did not")
     }
@@ -824,14 +819,14 @@ struct EditProfileModelTests {
         await rig.model.load()
         await rig.pickAndCrop(try rig.pickedJPEG())
         #expect(rig.model.submitText == .saveProfile)
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         rig.sdk.holdWrites()
         let saving = try #require(rig.model.save())
         #expect(rig.model.submitText == .saving && rig.model.isSaving && !rig.model.canSubmit)
 
-        await rig.transport.waitUntilPutsHeld(1)
+        await rig.sdk.waitUntilFilePutsHeld(1)
         #expect(rig.model.submitText == .uploadingAvatar)
-        rig.transport.release()
+        rig.sdk.releaseFilePuts()
         await rig.sdk.waitUntilWritesHeld(1)
         #expect(rig.model.submitText == .savingProfile)
         rig.sdk.releaseWrites()
@@ -949,14 +944,14 @@ struct EditProfileModelTests {
         await rig.model.save()?.value
 
         #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
-        #expect(rig.transport.putCalls.count == 1, "the v1 file went up")
+        #expect(rig.sdk.filePutCalls.count == 1, "the v1 file went up")
         #expect(!rig.sdk.writeCalls.contains { $0.method == "DELETE" }, "and stays: no rollback")
         #expect(rig.localProfile.entry == nil)
 
         rig.sdk.setWriteFailure(nil)
         await rig.model.save()?.value
         #expect(rig.outcomes.list.last == .saved)
-        #expect(rig.transport.putCalls.count == 2, "uploaded again")
+        #expect(rig.sdk.filePutCalls.count == 2, "uploaded again")
         #expect(rig.uploadedFileURIs.count == 2 && rig.uploadedFileURIs[0] == rig.uploadedFileURIs[1], "content-addressed v1 URI is deterministic")
         #expect(try rig.lastProfileJSON()["image"] as? String == rig.uploadedFileURIs[1])
     }
@@ -965,13 +960,13 @@ struct EditProfileModelTests {
         let rig = Rig()
         await rig.model.load()
         await rig.pickAndCrop(try rig.pickedJPEG())
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         let saving = try #require(rig.model.save())
-        await rig.transport.waitUntilPutsHeld(1)
+        await rig.sdk.waitUntilFilePutsHeld(1)
 
         rig.activity.expire()
         #expect(rig.activity.ended.count == 1, "the activity ends at once")
-        rig.transport.release()
+        rig.sdk.releaseFilePuts()
         await saving.value
         #expect(rig.profilePuts.isEmpty, "nothing more was sent")
         #expect(rig.outcomes.list == [.failed(message: "Could not update profile")])
@@ -1145,7 +1140,7 @@ struct EditProfileModelTests {
         await rig.model.save()?.value
 
         #expect(rig.outcomes.list == [.saved])
-        #expect(rig.transport.putCalls.count == 1, "one v1 file upload")
+        #expect(rig.sdk.filePutCalls.count == 1, "one v1 file upload")
         let uploaded = try #require(rig.uploadedFileURIs.first)
         #expect(try rig.lastProfileJSON()["image"] as? String == uploaded, "the new v1 file URI")
         #expect(rig.sdk.writeCalls.map(\.url).last == Rig.profileURI, "the profile PUT")
@@ -1164,14 +1159,14 @@ struct EditProfileModelTests {
         await rig.model.load()
         await rig.pickAndCrop(try rig.pickedJPEG())
         #expect(rig.model.submitText == .continue)
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         rig.sdk.holdWrites()
         let saving = try #require(rig.model.save())
         #expect(rig.model.submitText == .saving && rig.model.isSaving && !rig.model.canSubmit)
 
-        await rig.transport.waitUntilPutsHeld(1)
+        await rig.sdk.waitUntilFilePutsHeld(1)
         #expect(rig.model.submitText == .uploadingAvatar)
-        rig.transport.release()
+        rig.sdk.releaseFilePuts()
         await rig.sdk.waitUntilWritesHeld(1)
         #expect(rig.model.submitText == .savingProfile)
         rig.sdk.releaseWrites()

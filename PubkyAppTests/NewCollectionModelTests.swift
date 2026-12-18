@@ -10,7 +10,6 @@ private let viewer = SDKFixtures.pubky
 @MainActor
 private struct Rig {
     let sdk = FakePubkySDKClient()
-    let transport = FakeBlobTransport()
     let localPosts: LocalPostsModel
     let collections: LocalCollectionsModel
     let directory = FileManager.default.temporaryDirectory.appending(path: "NewCollectionModelTests-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -21,9 +20,7 @@ private struct Rig {
         let localPosts = LocalPostsModel(viewer: viewer, repository: repository)
         let deletedPosts = DeletedPostsModel(service: writes, repository: repository, localPosts: localPosts)
         let ownList = HomeTimelineModel(repository: repository, viewer: viewer)
-        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
-        let media = MediaWriteService(writes: writes, transport: transport, preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)), sleep: { _ in })
+        let media = MediaWriteService(writes: writes, preparer: ImagePreparer(outputDirectory: directory.appending(path: "out", directoryHint: .isDirectory)), sleep: { _ in })
         self.localPosts = localPosts
         collections = LocalCollectionsModel(viewer: viewer, ownList: ownList, writes: CollectionWriteService(service: writes, media: media), repository: repository, localPosts: localPosts, deletedPosts: deletedPosts)
     }
@@ -187,7 +184,7 @@ struct NewCollectionModelTests {
         model.description = "About"
         let cover = try rig.pickedJPEG()
         await model.pickCover { cover }
-        rig.transport.scriptPuts([.failure(.http(status: 500, contentType: nil, bodyPrefix: ""))])
+        rig.sdk.scriptFilePuts([.server(status: 500)])
         rig.sdk.setWriteFailure("Request failed: 500")
 
         #expect(await model.save() == nil)

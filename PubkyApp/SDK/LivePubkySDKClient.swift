@@ -38,23 +38,4 @@ struct LivePubkySDKClient: PubkySDKClient {
             throw PublicReadError(generated: error)
         }
     }
-
-    func getHomeserver(pubky: String) async throws(PublicReadError) -> String? {
-        do {
-            return try await resolveHomeserver(pubky: pubky)
-        } catch {
-            throw PublicReadError(generated: error)
-        }
-    }
-
-    func resolveHttps(publicKey: String) async throws(PublicReadError) -> [HTTPSRecord] {
-        do {
-            let records = try await resolveHttpsRecords(publicKey: publicKey)
-            return records.map { record in
-                HTTPSRecord(name: record.name, priority: Int(record.priority), target: record.target, port: record.port.map { Int($0) })
-            }
-        } catch {
-            throw PublicReadError(generated: error)
-        }
-    }
 }
