@@ -9,15 +9,14 @@ enum MediaAttachment: Equatable, Sendable {
     case prepared(PreparedImage)
 }
 
-/// An attachment that reached the homeserver: its blob, its file record, and the local file it came from.
+/// A v1 attachment that reached the homeserver and the local file it came from.
 struct UploadedAttachment: Equatable, Sendable {
     let image: PreparedImage
-    /// `pubky://{owner}/pub/pubky.app/blobs/{id}`.
+    /// The file table uses the same v1 URI for the source bytes and the attachment.
     let blobURI: String
-    /// `pubky://{owner}/pub/pubky.app/files/{id}`: what the post points at.
+    /// The post references `pubky://{owner}/pub/social/v1/files/{hash}.{ext}`.
     let fileURI: String
-    /// The HEAD before the PUT did not find the path absent: the same bytes uploaded before, perhaps by another post, or
-    /// a HEAD that failed. A rollback never deletes it.
+    /// True if the file existed or HEAD was inconclusive. A rollback leaves it alone.
     let blobExistedBefore: Bool
 
     var postAttachment: PostAttachment { PostAttachment(uri: fileURI, contentType: image.contentType, name: image.fileName) }
@@ -47,9 +46,8 @@ enum MediaPublishError: Error, Equatable, Sendable {
 /// Publishes a post with image attachments (web `PostController.commitCreate` → `FileApplication.commitCreate` →
 /// `PostApplication.commitCreate`; architecture.md, Binary uploads):
 /// 1. The login is pinned once (`SocialWriteService.pinned()`).
-/// 2. Sequentially, before any network: each original is prepared (and reported back, so the caller swaps its draft
-///    item to the sanitized file), then its blob and file record are minted, so file ids are distinct and in order.
-///    The post is prepared then too, with the file URIs in order, as the web builds it before uploading.
+/// 2. Before any network call, prepare each original and report the sanitized file back to the draft.
+///    Build the post with the content-addressed v1 file URIs in attachment order.
 /// 3. Uploads run two at a time, each a HEAD then the file PUT, both through the pinned login's held session: the SDK
 ///    sends them to the homeserver that issued the session, over whichever transport its record offers (direct or
 ///    ICANN). Only a HEAD the SDK answers as absent (404 or 410) lets a rollback delete the file later. Every started

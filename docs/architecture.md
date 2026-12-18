@@ -1212,54 +1212,45 @@ applies to collection cards and to the repost preview (which opens the original)
 
 ## Binary uploads
 
-Photos (and, behind `postFileAttachments`, videos, audio and files) on posts, replies and reposts, the avatar and a
-collection's background are single-step social v1 files on the user's homeserver under `/pub/social/v1/files/{hash}.{ext}`
-(content-addressed with BLAKE3 via `v1CreateMedia`, no separate blob/file-record split), written before the post or
-`profile.json` that references them. Everything goes through the held session, the file's bytes streamed from disk.
+Photos, avatars and collection covers use one social v1 file per attachment. Videos, audio and documents use the
+same path when `postFileAttachments` is enabled. The app computes the BLAKE3 hash with `v1CreateFile` and stores
+the bytes at `/pub/social/v1/files/{hash}.{ext}`. Identical files can share a URI. The post, profile or collection
+references that URI after upload.
 
-**The PUT.** One `put_file` call per file (`SocialWriteService.putMediaFile`, the web's `putBlob`), with the crate's retries inside
-it. The file is streamed from disk, so a 100 MiB upload never sits in memory (about 9 MiB of growth, measured), and it is
-reopened for every send. There is no content type: the homeserver infers it from the bytes and the path, the same for a
-streamed and a buffered PUT (tested). A progress watchdog, not reqwest's `read_timeout`, which is one fixed deadline from the
-start of the request: 60 s until the first body poll (PKARR, connect), 60 s with no bytes consumed, and 60 s for the response
-after the last byte. Any response whose final URL differs from the requested one (a followed redirect) is an error, here
-and for text PUTs and DELETEs, so a write is never quietly lost or stored somewhere else. Two uploads run at a time.
+**Order and routing**. `MediaWriteService` pins the login once with `SocialWriteService.pinned()`. Before sending
+anything it prepares the originals, computes each file URI and builds the post in attachment order. At most two
+uploads run at once. Each runs a HEAD followed by a PUT through the held session. The SDK routes both to the
+homeserver that issued the session, even if the owner's PKARR record changes. A direct PubkyTLS endpoint is
+sufficient. The app no longer needs its own HTTPS lookup, host policy or pinned roots. Account deletion likewise
+uses the held session for directory listings (`session.listAll`, see Deleting the account).
 
-The crate's outcome becomes `BlobTransportError` in `BlobTransportError(sessionFailure:)`, so the size limits and the upload
-copy did not change: a 507 is the storage-limit message, a refused grant a lost session, and a retryable 401 "try again".
+**The HEAD**. `SocialWriteService.mediaFilePresence` uses the SDK's authenticated existence check. Only 404 and 410
+establish absence (previously only 404 did). A successful response or an inconclusive check protects the file from
+rollback. Cancellation or a login change between the check and upload stops the PUT. The check and the write are
+separate requests. If another device stores the same file between them, a subsequent rollback could delete it.
 
-**The HEAD.** Before its PUT each file gets one authenticated `HEAD` (`SocialWriteService.mediaFilePresence`, the
-crate's `stats`) through the same held session and the same pinned login as the PUT, so it goes where the PUT goes: to
-the homeserver that issued the session, whatever the owner's PKARR record says. The SDK answers "absent" for a 404 or a
-410 (the app treated only a 404 as absent before) and an error for every other status. Only that "absent" marks the file
-as new; a success, any error, no answer, a cancellation, a sign-out or another account in between all count as "there
-before", so the rollback leaves the file alone. The HEAD and the PUT are two requests, not one atomic step: a file
-another device stores in between is not seen, and a rollback after a rejected post can then delete it.
+**The PUT**. `SocialWriteService.putMediaFile` calls `put_file` once per attachment. Rust reopens the staged file
+for each send and streams the bytes from disk. Earlier hashing still loads the whole file into memory. The
+homeserver infers the content type from the bytes and path. The watchdog allows 60 seconds for the first body poll
+(including PKARR and connection setup), 60 seconds between polls and 60 seconds for the response after the last
+byte. The crate checks the final URL after the request, so it can detect a changed destination only after a
+redirect has been followed.
 
-The app resolves nothing itself: no `getHomeserver`, no HTTPS records, no `GET /info` of its own, no host policy and no
-pinned roots (the SDK routes its own requests; see the SDK notes above). The SDK reaches the issuer by its key, so a
-homeserver with only a direct (PubkyTLS) record, which the app could not upload to before, now works. The listing an
-account deletion walks goes through the held session as well (`session.listAll`, see Deleting the account).
+`BlobTransportError(sessionFailure:)` maps 507 to the storage-limit message, a refused grant to a lost session,
+and a retryable 401 to “try again”. A failed file upload stops the publish and leaves other uploads in place.
+Once all uploads succeed, the app sends the post, then its tags.
 
-**Order and rollback** (`MediaWriteService`, web `PostController.commitCreate` → `FileApplication.commitCreate` →
-`PostApplication.commitCreate`). The login is pinned once (`SocialWriteService.pinned()`). Before any network each attachment's blob and file
-record are minted (a file id is a microsecond timestamp; a duplicate is minted again), a picked photo prepared first,
-and the post is built with the file URIs in order. Uploads run two at a time: the HEAD (only the SDK's "absent" marks
-the file as new), then the file's PUT; a cancellation or a login change after the HEAD sends no PUT. A failed upload ends the
-publish without rolling back the others, as on the web's create path. Then the post PUT and its tags.
+**Rollback and retry** follow the result of the post PUT.
 
-- A **definite rejection** of the post (a 4xx but 408, a 507, or nothing sent) rolls the uploads back, best effort,
-  like the web's `commitDeleteUploaded`: per attachment the blob, then its record, which is kept when the blob DELETE
-  failed; three tries, 500 ms × n apart, a 404 counting as done. A file the HEAD did not find absent is never
-  deleted: the web skips a blob that another of its cached file records uses, and iOS's file table (see Deleting)
-  knows only the records it has seen since launch (uploaded, or read from Nexus or its cache).
-- Anything else (no status, a 408, another 5xx: a gateway 502 or 504 can follow a committed write) is **ambiguous**:
-  nothing is rolled back, the composer keeps the post and its uploads, and the next tap re-sends that same post
-  without uploading. A re-send never rolls back. This is a deliberate difference: the web rolls back after any failed
-  post PUT, which can delete the files of a post that did land.
+- A definite rejection on the first attempt (4xx except 408, a 507, or nothing sent) triggers best-effort deletion
+  of files the HEAD found absent. Each file gets up to three DELETE attempts with 500 ms × attempt backoff.
+  A 404 counts as success. The app removes a file from its local table only after successful deletion.
+- With no status, a 408 or another 5xx, the post may already be stored. The composer keeps the post and its
+  uploads. Retry sends the same post without uploading again. A retry never rolls back the files, even if the
+  homeserver rejects it.
 
-Cancellation (the sheet closing, the background time running out) is checked before every PUT, tag and rollback
-DELETE, and a call in flight stops with its task; what landed stays.
+The app checks cancellation before every HEAD, PUT, tag and rollback DELETE. Closing the sheet or running out of
+background time cancels the in-flight call. Data already stored stays in place.
 
 **Image preparation** (`ImagePreparer`, web `stripImageMetadata.ts`, with ImageIO instead of a canvas). The type is
 read from the bytes: JPEG, PNG, GIF, WebP or HEIC/HEIF; anything else is refused, and so is an original over 20 MiB.

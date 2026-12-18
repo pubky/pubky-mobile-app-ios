@@ -500,8 +500,8 @@ struct MediaWriteServiceTests {
 
     /// The HEAD and the PUT run in the pinned login. A sign-out, a sign-in again to the same pubky, or another account
     /// between them stops the PUT before it is sent, as a lost session.
-    @Test(.timeLimit(.minutes(1)), arguments: [owner, NexusFixtures.author])
-    func aLoginChangeBetweenTheHeadAndThePutSendsNoPut(nextUser: String) async throws {
+    @Test(.timeLimit(.minutes(1)), arguments: [nil, owner, NexusFixtures.author] as [String?])
+    func aLoginChangeBetweenTheHeadAndThePutSendsNoPut(nextUser: String?) async throws {
         let rig = Rig()
         let image = try rig.image(1)
         let holder = SessionHolder(installed: FakeAppSession(pubky: owner, secret: secret, sdk: rig.sdk))
@@ -511,7 +511,9 @@ struct MediaWriteServiceTests {
 
         await rig.sdk.waitUntilFilePresencesHeld(1)
         await holder.drop()
-        await holder.install(FakeAppSession(pubky: nextUser, secret: "next", sdk: rig.sdk))
+        if let nextUser {
+            await holder.install(FakeAppSession(pubky: nextUser, secret: "next", sdk: rig.sdk))
+        }
         rig.sdk.releaseFilePresences()
 
         let outcome = await result(of: task)
@@ -525,7 +527,6 @@ struct MediaWriteServiceTests {
 
     @Test func aSignOutBeforeTheUploadsProbesNothing() async throws {
         let rig = Rig()
-        let image = try rig.image(1)
         let holder = SessionHolder(installed: FakeAppSession(pubky: owner, secret: secret, sdk: rig.sdk))
         let pinned = try await SocialWriteService(sdk: rig.sdk, holder: holder, pubky: owner).pinned()
         await holder.drop()
@@ -537,7 +538,6 @@ struct MediaWriteServiceTests {
             #expect(error == .failed(.media(.upload(.http(status: 401, contentType: nil, bodyPrefix: "")))))
         }
         #expect(rig.sdk.filePresenceCalls.isEmpty && rig.filePuts.isEmpty, "the holder stops both before the session")
-        _ = image
     }
 
     // MARK: Retries
