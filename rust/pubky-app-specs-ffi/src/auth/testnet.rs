@@ -1,7 +1,7 @@
 //! Against a local homeserver, DHT and relay (pubky-testnet). Needs `TEST_PUBKY_CONNECTION_STRING`, a role with CREATEDB,
 //! and `--test-threads=1`: each test owns the only `pubky_test_*` database. Every account is a fresh random key.
 
-use super::*;
+use super::{fixture::{v1_record, v2_record}, *};
 use crate::public_read::{
     public_get_with_client, public_list_with_client, resolve_homeserver_with_client,
     resolve_https_records_with_client,
@@ -168,10 +168,16 @@ async fn rotation_burst_soak_upload_revocation() {
     assert!(!held.bearer_accepted("/priv/grant/seed").await);
     let initial = mints(&counter).await;
     let sends = metric(&held.metrics.sends);
+    // A start barrier, bounded, so the eight reads are in flight together and contend for the one refresh.
+    let start_line = Arc::new(tokio::sync::Barrier::new(8));
     let mut tasks = vec![];
     for _ in 0..8 {
         let session = held.clone();
+        let start_line = start_line.clone();
         tasks.push(tokio::spawn(async move {
+            tokio::time::timeout(Duration::from_secs(10), start_line.wait())
+                .await
+                .expect("all eight readers start");
             session
                 .get_text("/priv/grant/seed".into(), CancelToken::new())
                 .await
@@ -1299,79 +1305,158 @@ async fn write_urls_follow_the_issuers_addressing() {
     );
 }
 
-/// A record an earlier build saved: a `pubky-grant-credential-v1` secret as SDK 0.17.1 encoded it, for a live grant.
-/// SDK 0.20 restores it with one mint, and writes work. An incompatible record is `AuthRejected`, which signs out with
-/// the account's local data kept.
+/// Records an earlier build saved, as SDK 0.17.1 encoded them for a live grant: `pubky-grant-credential-v1` (a bare
+/// grant, what the app's flows produced) and `pubky-grant-credential-v2` (a grant with its signed approval, which 0.17.1
+/// exported for a session that kept one). SDK 0.20 restores each with one mint at a real homeserver, writes work, and
+/// the record exports back unchanged. An incompatible record is `AuthRejected`, which signs out with the account's local
+/// data kept.
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn records_saved_by_an_earlier_build_restore() {
     let net = testnet().await;
     let counter = mint_counter().await;
-    let identity = Keypair::random();
-    net.sdk()
-        .unwrap()
-        .signer(identity.clone())
-        .signup(&net.homeserver_app().public_key(), None)
-        .await
-        .unwrap();
-    let saved = v1_record(net.homeserver_app().public_key(), &identity, ENGINE_CAPS_FOR_TEST);
-    let before = mints(&counter).await;
-    let session = restore_with_client(saved.clone(), net.client().unwrap(), CancelToken::new())
-        .await
-        .unwrap();
-    assert_eq!(mints(&counter).await - before, 1);
-    assert_eq!(session.pubky(), identity.public_key().z32());
-    assert!(has_capabilities(session.capabilities(), ENGINE_CAPS_FOR_TEST.into()));
-    session
-        .clone()
-        .put_text("/pub/social/v1/old-record".into(), "ok".into(), CancelToken::new())
-        .await
-        .unwrap();
-    // The same record exports back unchanged.
-    assert_eq!(session.export_secret().await.unwrap(), saved);
+    let homeserver = net.homeserver_app().public_key();
+    for version in ["v1", "v2"] {
+        let identity = Keypair::random();
+        net.sdk()
+            .unwrap()
+            .signer(identity.clone())
+            .signup(&homeserver, None)
+            .await
+            .unwrap();
+        let record = if version == "v1" { v1_record } else { v2_record };
+        let saved = record(homeserver.clone(), &identity, ENGINE_CAPS_FOR_TEST);
+        assert!(saved.starts_with(&format!("pubky-grant-credential-{version}:")));
+        let before = mints(&counter).await;
+        let session = restore_with_client(saved.clone(), net.client().unwrap(), CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(mints(&counter).await - before, 1, "{version}");
+        assert_eq!(session.pubky(), identity.public_key().z32());
+        assert!(has_capabilities(session.capabilities(), ENGINE_CAPS_FOR_TEST.into()));
+        session
+            .clone()
+            .put_text("/pub/social/v1/old-record".into(), version.into(), CancelToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            issuer_read(&net.client().unwrap(), &session, "/pub/social/v1/old-record").await,
+            Some(version.to_string())
+        );
+        assert_eq!(session.export_secret().await.unwrap(), saved, "{version}");
 
-    for incompatible in [
-        saved.replacen("pubky-grant-credential-v1", "pubky-grant-credential-v9", 1),
-        saved.replacen(&net.homeserver_app().public_key().z32(), "not-a-key", 1),
-    ] {
-        assert!(matches!(
-            restore_with_client(incompatible, net.client().unwrap(), CancelToken::new()).await,
-            Err(AppError::AuthRejected)
-        ));
+        let mut incompatible = vec![
+            saved.replacen(&format!("pubky-grant-credential-{version}"), "pubky-grant-credential-v9", 1),
+            saved.replacen(&homeserver.z32(), "not-a-key", 1),
+        ];
+        if version == "v2" {
+            // An approval made for another grant, and one whose signature does not hold.
+            let other = v2_record(homeserver.clone(), &identity, ENGINE_CAPS_FOR_TEST);
+            let (kept, _) = saved.rsplit_once(':').unwrap();
+            let (_, foreign) = other.rsplit_once(':').unwrap();
+            incompatible.push(format!("{kept}:{foreign}"));
+            let (unsigned, _) = saved.rsplit_once('.').unwrap();
+            incompatible.push(format!("{unsigned}.{}", "A".repeat(86)));
+        }
+        for (n, record) in incompatible.into_iter().enumerate() {
+            let before = mints(&counter).await;
+            assert!(
+                matches!(
+                    restore_with_client(record, net.client().unwrap(), CancelToken::new()).await,
+                    Err(AppError::AuthRejected)
+                ),
+                "{version} #{n}"
+            );
+            assert_eq!(mints(&counter).await, before, "{version} #{n}: refused before any exchange");
+        }
     }
 }
 
-/// A `pubky-grant-credential-v1` secret as SDK 0.17.1 encoded it: `v1:<issuer>:<proof-of-possession secret>:<grant JWS>`,
-/// for a grant of `caps` that is live for an hour.
-fn v1_record(issuer: pubky::PublicKey, identity: &Keypair, caps: &str) -> String {
+/// A sign-in or sign-up waiting on Ring when an earlier build was killed, as SDK 0.17.1 saved it: a bare-grant link
+/// (no `af` or `epk`, which the app never asked for, and no `spk`, which 0.17.1 did not have) with
+/// `approval_key_secret` as 0.17.1 wrote it (`null`), and without the field, as a state written before it existed. SDK 0.20
+/// reopens each, gives back the link byte for byte, and the approval yields a working session that saves a `-v1` record.
+#[tokio::test(flavor = "multi_thread")]
+#[pubky_testnet::test]
+async fn pending_flows_saved_by_an_earlier_build_reopen() {
     use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-    let pop = Keypair::random();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_secs();
-    let grant = pubky::GrantClaims {
-        iss: identity.public_key(),
-        client_id: ClientId::new("pubky.app").unwrap(),
-        caps: caps.split(',').map(|cap| cap.parse().unwrap()).collect(),
-        cnf: pop.public_key(),
-        jti: pubky::GrantId::generate(),
-        iat: now,
-        exp: now + 3600,
+    let net = testnet().await;
+    let _counter = mint_counter().await;
+    let homeserver = net.homeserver_app().public_key();
+    let relay = format!(
+        "{}/inbox",
+        net.http_relay().local_url().as_str().trim_end_matches('/')
+    );
+    for (signup, approval_key) in [(false, None), (false, Some("null")), (true, None), (true, Some("null"))] {
+        let signer = net.sdk().unwrap().signer(Keypair::random());
+        signer.signup(&homeserver, None).await.unwrap();
+        let client_key = Keypair::random();
+        let mut url = reqwest::Url::parse(if signup {
+            "pubkyauth://signup_grant"
+        } else {
+            "pubkyauth://signin_grant"
+        })
+        .unwrap();
+        // In 0.17.1's own order (`append_query_pairs`, then the x-callback), so the link must come back byte for byte.
+        url.query_pairs_mut()
+            .append_pair("caps", "/pub/grant/:rw")
+            .append_pair("relay", &relay);
+        if signup {
+            url.query_pairs_mut().append_pair("hs", &homeserver.z32());
+        }
+        url.query_pairs_mut()
+            .append_pair("cid", "pubky.app")
+            .append_pair("cpk", &client_key.public_key().z32())
+            .append_pair("secret", &URL_SAFE_NO_PAD.encode(rand_bytes()))
+            .append_pair("x-success", "pubkyapp://auth/success?attempt=old");
+        let mut state = serde_json::json!({
+            "authorization_url": url.as_str(),
+            "client_key_secret": client_key.secret(),
+        });
+        if let Some(value) = approval_key {
+            state["approval_key_secret"] = serde_json::from_str(value).unwrap();
+        }
+        let label = format!("signup={signup} approval_key_secret={approval_key:?}");
+        let flow = restore_flow_with_client(state.to_string(), net.client().unwrap())
+            .await
+            .unwrap();
+        let reopened = flow.clone().authorization_url().await.unwrap();
+        assert_eq!(reopened, url.as_str(), "{label}");
+        signer.approve_auth(&reopened).await.unwrap();
+        let session = tokio::time::timeout(Duration::from_secs(15), flow.approve(CancelToken::new()))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(session.capabilities(), vec!["/pub/grant/:rw".to_string()], "{label}");
+        session
+            .clone()
+            .put_text("/pub/grant/reopened".into(), "ok".into(), CancelToken::new())
+            .await
+            .unwrap();
+        assert!(session.export_secret().await.unwrap().starts_with("pubky-grant-credential-v1:"));
     }
-    .sign(identity, pubky::GRANT_JWS_TYP);
-    format!(
-        "pubky-grant-credential-v1:{}:{}:{}",
-        issuer.z32(),
-        URL_SAFE_NO_PAD.encode(pop.secret()),
-        grant
-    )
+}
+
+fn rand_bytes() -> [u8; 32] {
+    Keypair::random().secret()
 }
 
 const ENGINE_CAPS_FOR_TEST: &str = crate::social_v1_engine::ENGINE_CAPS;
 
-/// Cancelling a replayable call returns `Cancelled` and leaves the session usable. Signing out while writes run ends every
-/// one of them in `AuthRejected` (a refused refresh), never the retryable `Unauthorized`, and the grant cannot be restored.
+/// How a writer's attempts ended. `after` is the first attempt that started once `sign_out` had returned (the flag is
+/// read before each attempt and set only after `sign_out` returns); every earlier attempt counts as before, in flight or
+/// not.
+#[derive(Debug, Default)]
+struct WriterRun {
+    ok_before: u64,
+    rejected_before: u64,
+    after: Option<Result<()>>,
+}
+
+/// Cancelling a replayable call returns `Cancelled` and leaves the session usable. Signing out while four writers run:
+/// an attempt that started before the sign-out returned may finish either way, Ok or a refused refresh (`AuthRejected`);
+/// a fresh attempt started after it, by every writer, is `AuthRejected`, never the retryable `Unauthorized`; and the
+/// grant cannot be restored.
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn cancellation_and_sign_out_race() {
@@ -1406,38 +1491,65 @@ async fn cancellation_and_sign_out_race() {
         .await
         .unwrap();
 
-    let stop = Arc::new(AtomicBool::new(false));
+    // `ready` counts writers with a confirmed write; `signed_out` flips once `sign_out` has returned. Every wait is bounded.
+    const BOUND: Duration = Duration::from_secs(30);
+    let (ready, mut all_ready) = tokio::sync::watch::channel(0usize);
+    let ready = Arc::new(ready);
+    let (signed_out, signed_out_rx) = tokio::sync::watch::channel(false);
     let mut writers = vec![];
     for n in 0..4 {
         let session = held.clone();
-        let stop = stop.clone();
+        let ready = ready.clone();
+        let mut signed_out = signed_out_rx.clone();
         writers.push(tokio::spawn(async move {
-            let mut writes = 0u64;
+            let mut run = WriterRun::default();
             loop {
-                match session
+                let after = *signed_out.borrow();
+                let result = session
                     .clone()
                     .put_text(format!("/pub/grant/race{n}"), "x".into(), CancelToken::new())
-                    .await
-                {
-                    Ok(()) => writes += 1,
-                    Err(error) => return (writes, error),
+                    .await;
+                if after {
+                    run.after = Some(result);
+                    return run;
                 }
-                if stop.load(SeqCst) && writes > 1000 {
-                    panic!("writes kept succeeding after sign-out");
+                match result {
+                    Ok(()) => {
+                        if run.ok_before == 0 {
+                            ready.send_modify(|count| *count += 1);
+                        }
+                        run.ok_before += 1;
+                    }
+                    // In flight while the grant went: the next attempt is a fresh one, once `sign_out` has returned.
+                    Err(AppError::AuthRejected) => {
+                        run.rejected_before += 1;
+                        tokio::time::timeout(BOUND, signed_out.wait_for(|done| *done))
+                            .await
+                            .expect("sign-out returns")
+                            .unwrap();
+                    }
+                    Err(error) => panic!("writer {n} before sign-out: {error:?}"),
                 }
             }
         }));
     }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::timeout(BOUND, all_ready.wait_for(|count| *count == 4))
+        .await
+        .expect("every writer confirms a write")
+        .unwrap();
     held.clone().sign_out(CancelToken::new()).await.unwrap();
-    stop.store(true, SeqCst);
-    for writer in writers {
-        let (writes, error) = tokio::time::timeout(Duration::from_secs(30), writer)
+    signed_out.send(true).unwrap();
+    for (n, writer) in writers.into_iter().enumerate() {
+        let run = tokio::time::timeout(BOUND, writer)
             .await
-            .unwrap()
+            .expect("the writer stops")
             .unwrap();
-        assert!(writes > 0);
-        assert_eq!(error, AppError::AuthRejected);
+        println!(
+            "RACE writer={n} ok_before={} rejected_before={} after={:?}",
+            run.ok_before, run.rejected_before, run.after
+        );
+        assert!(run.ok_before > 0);
+        assert_eq!(run.after, Some(Err(AppError::AuthRejected)), "writer {n}");
     }
     assert!(matches!(
         restore_with_client(secret, net.client().unwrap(), CancelToken::new()).await,

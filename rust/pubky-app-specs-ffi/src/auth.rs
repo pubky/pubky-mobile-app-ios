@@ -499,6 +499,11 @@ where
 /// transport choice can change between the two (a PKARR answer that only just arrived, the direct endpoint coming back
 /// after an ICANN fallback, a cache entry expiring), so a mismatch is resolved once more (`again`) before it counts as a
 /// redirect. A real redirect matches neither.
+///
+/// One recheck covers one change of route. A route that changes just before the SDK's send and again before the recheck,
+/// which a long upload makes possible (the SDK caches a transport choice and `/info` for 60 s each), matches neither, and
+/// a write that may have been stored is reported as a redirect. That fails closed: an error the caller retries with the
+/// same idempotent write, never a success for a write that went elsewhere (docs/architecture.md, "Writes reach the issuer").
 async fn confirm_write_url<Again>(
     requested: &reqwest::Url,
     answered: &reqwest::Url,
@@ -1205,6 +1210,8 @@ pub async fn restore_grant_flow(state: String) -> Result<Arc<GrantAuthFlow>> {
     restore_flow_with_client(state, client).await
 }
 
+#[cfg(test)]
+mod fixture;
 #[cfg(test)]
 mod testnet;
 #[cfg(test)]

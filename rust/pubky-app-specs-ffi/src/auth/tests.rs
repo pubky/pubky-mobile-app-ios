@@ -170,65 +170,76 @@ async fn transport_error() -> pubky::Error {
     pubky::Error::Request(pubky::errors::RequestError::Transport(error))
 }
 
-/// Every failure the SDK can report for a stored credential or a storage call, mapped explicitly and with nothing of
-/// the SDK's text: validation, oversized, decode, timeout and other transport failures, each status, and the rest.
-#[tokio::test]
-async fn every_sdk_failure_maps_explicitly_and_redacted() {
-    use pubky::errors::{AuthError, RequestError};
-    let oversized = || {
-        pubky::Error::Request(RequestError::Oversized {
+/// One SDK failure of each kind, made afresh for each mapping (the SDK's errors are not `Clone`).
+async fn sdk_error(kind: &str) -> pubky::Error {
+    use pubky::errors::{AuthError, RedirectDenial, RequestError};
+    match kind {
+        "transport" => transport_error().await,
+        "oversized" => pubky::Error::Request(RequestError::Oversized {
             limit: 16,
             label: "SECRET".into(),
-        })
-    };
-    let decode = || {
-        pubky::Error::Request(RequestError::DecodeJson {
+        }),
+        "decode" => pubky::Error::Request(RequestError::DecodeJson {
             message: "SECRET".into(),
-        })
-    };
-    let pkarr = || {
-        pubky::Error::Pkarr(pubky::errors::PkarrError::InvalidRecord(
+        }),
+        "pkarr" => pubky::Error::Pkarr(pubky::errors::PkarrError::InvalidRecord(
             "SECRET".into(),
-        ))
-    };
-    let parse = || pubky::Error::Parse(reqwest::Url::parse("SECRET").unwrap_err());
-    let expired = || pubky::Error::Authentication(AuthError::RequestExpired);
-
-    let cases: Vec<(&str, pubky::Error, AppError, AppError)> = vec![
-        ("transport", transport_error().await, AppError::Network, AppError::Network),
-        ("oversized", oversized(), AppError::Network, AppError::Network),
-        ("decode", decode(), AppError::Network, AppError::Network),
-        ("pkarr", pkarr(), AppError::Network, AppError::Network),
-        ("parse", parse(), invalid(), invalid()),
-        ("expired request", expired(), invalid(), invalid()),
-        ("validation", validation_error(), invalid(), AppError::AuthRejected),
-        ("403", server_error(403), AppError::Forbidden, AppError::Forbidden),
-        ("404", server_error(404), AppError::NotFound, AppError::AuthRejected),
-        ("410", server_error(410), AppError::Server { status: 410 }, AppError::Server { status: 410 }),
-        ("429", server_error(429), AppError::RateLimited, AppError::RateLimited),
-        ("500", server_error(500), AppError::Server { status: 500 }, AppError::Server { status: 500 }),
-    ];
-    for (name, error, storage, _) in cases {
-        let mapped = storage_error(error);
-        assert_eq!(mapped, storage, "storage {name}");
-        assert!(!format!("{mapped:?}").contains("SECRET"), "{name}");
-        assert!(!mapped.to_string().contains("SECRET"), "{name}");
+        )),
+        "build: request timeout too long" => pubky::Error::Build(
+            PubkyHttpClient::builder()
+                .request_timeout(
+                    pubky::PubkyHttpClientBuilder::MAX_REQUEST_TIMEOUT + Duration::from_millis(1),
+                )
+                .build()
+                .err()
+                .filter(|error| matches!(error, pubky::BuildError::RequestTimeoutTooLong(_)))
+                .expect("a timeout past the maximum fails the build"),
+        ),
+        "parse" => pubky::Error::Parse(reqwest::Url::parse("SECRET").unwrap_err()),
+        "expired request" => pubky::Error::Authentication(AuthError::RequestExpired),
+        "redirect declined" => pubky::Error::Authentication(AuthError::RedirectDeclined(
+            RedirectDenial::AccessDenied,
+        )),
+        "auth validation" => pubky::Error::Authentication(AuthError::Validation("SECRET".into())),
+        "request validation" => validation_error(),
+        status => server_error(status.parse().unwrap()),
     }
-    let cases: Vec<(&str, pubky::Error, AppError)> = vec![
-        ("transport", transport_error().await, AppError::Network),
-        ("oversized", oversized(), AppError::Network),
-        ("decode", decode(), AppError::Network),
-        ("pkarr", pkarr(), AppError::Network),
-        ("parse", parse(), invalid()),
-        ("expired request", expired(), invalid()),
-        ("validation", validation_error(), AppError::AuthRejected),
-        ("404", server_error(404), AppError::AuthRejected),
-        ("429", server_error(429), AppError::RateLimited),
+}
+
+/// Every failure the SDK can report for a stored credential or a storage call, mapped explicitly by both and with
+/// nothing of the SDK's text: validation, oversized, decode, timeout and other transport failures, build failures, each
+/// status, and the rest.
+#[tokio::test]
+async fn every_sdk_failure_maps_explicitly_and_redacted() {
+    use AppError::*;
+    let cases = [
+        // kind, storage_error, restore_error
+        ("transport", Network, Network),
+        ("oversized", Network, Network),
+        ("decode", Network, Network),
+        ("pkarr", Network, Network),
+        ("build: request timeout too long", Network, Network),
+        ("parse", invalid(), invalid()),
+        ("expired request", invalid(), invalid()),
+        ("redirect declined", invalid(), invalid()),
+        ("auth validation", invalid(), AuthRejected),
+        ("request validation", invalid(), AuthRejected),
+        ("401", Unauthorized, AuthRejected),
+        ("403", Forbidden, Forbidden),
+        ("404", NotFound, AuthRejected),
+        ("410", Server { status: 410 }, Server { status: 410 }),
+        ("429", RateLimited, RateLimited),
+        ("500", Server { status: 500 }, Server { status: 500 }),
     ];
-    for (name, error, expected) in cases {
-        let mapped = restore_error(error);
-        assert_eq!(mapped, expected, "restore {name}");
-        assert!(!format!("{mapped:?}").contains("SECRET"), "{name}");
+    for (name, storage, restore) in cases {
+        for (operation, mapped, expected) in [
+            ("storage", storage_error(sdk_error(name).await), storage),
+            ("restore", restore_error(sdk_error(name).await), restore),
+        ] {
+            assert_eq!(mapped, expected, "{operation} {name}");
+            assert!(!format!("{mapped:?}").contains("SECRET"), "{operation} {name}");
+            assert!(!mapped.to_string().contains("SECRET"), "{operation} {name}");
+        }
     }
 
     // A timeout is a transport failure like any other.
@@ -242,8 +253,10 @@ async fn every_sdk_failure_maps_explicitly_and_redacted() {
         .await
         .unwrap_err();
     assert!(timeout.is_timeout());
-    let mapped = storage_error(pubky::Error::Request(RequestError::Transport(timeout)));
-    assert_eq!(mapped, AppError::Network);
+    let mapped = storage_error(pubky::Error::Request(
+        pubky::errors::RequestError::Transport(timeout),
+    ));
+    assert_eq!(mapped, Network);
     held.abort();
 }
 
@@ -350,8 +363,9 @@ async fn refresh_mapping() {
     );
 }
 
-/// A replayable call: the SDK resends a 401 once inside each invocation, and the crate invokes it at most twice, never
-/// forcing a refresh. So a 401 that persists ends after four storage sends as the retryable `Unauthorized`.
+/// A replayable call: the crate invokes the SDK at most twice on a 401, never forcing a refresh, and stops at once on any
+/// other failure. These count invocations of a scripted attempt; what each one sends over HTTP is counted at a real
+/// homeserver in `fixture::replayable_calls_counted_at_the_homeserver`.
 #[tokio::test]
 async fn replay_caps_persistent_401() {
     for (sequence, expected, invocations) in [
@@ -384,10 +398,6 @@ async fn replay_caps_persistent_401() {
         assert_eq!(calls.load(SeqCst), invocations, "{sequence:?}");
         assert_eq!(metrics.sends.load(SeqCst), invocations, "{sequence:?}");
         assert_eq!(metrics.forces.load(SeqCst), 0);
-        assert!(
-            invocations as usize * 2 <= MAX_SENDS,
-            "at most two HTTP sends per SDK invocation"
-        );
     }
 }
 

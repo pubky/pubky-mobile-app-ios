@@ -190,8 +190,19 @@ struct SocialMigrationModelTests {
         }
     }
 
-    /// A 401 the crate's replays did not clear is retryable (`SessionCallError.unauthorized`), never a refused grant: on a
-    /// restore the gate keeps the credential and reports a temporary error, and on a sign-in it goes on to the engine.
+    /// Waits a bounded time for the gate to reach `expected`; false if it never does.
+    private func stage(of model: SocialMigrationModel, is expected: SocialMigrationStage, timeout: Duration = .seconds(5)) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while model.stage != expected {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    /// A 401 the crate's replays did not clear on the flag read is retryable (`SessionCallError.unauthorized`), never a
+    /// refused grant. On a restore the gate keeps the credential and reports a temporary error. On a sign-in it goes on
+    /// without the legacy probe (the flag said nothing), asks before running the engine, and the run passes.
     @Test func residualUnauthorizedFlagReadNeverAsksForReauthentication() async {
         let (records, defaults, suite) = makeRecords()
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -204,21 +215,56 @@ struct SocialMigrationModelTests {
             entry: .restore
         )
         #expect(restored == .temporaryError(SocialMigrationModel.flagReadFailedMessage))
+        #expect(restoring.legacySocialDataCalls == 0)
         #expect(restoring.migrationRunCalls == 0)
         #expect(restoring.signOutCalls.isEmpty)
 
         let signingIn = FakePubkySDKClient()
-        signingIn.configureMigration(flag: .failure(.unauthorized), hasLegacyData: .failure(.unauthorized), runs: [.success(.done())])
+        signingIn.configureMigration(flag: .failure(.unauthorized), runs: [.success(.done())])
         let signInModel = SocialMigrationModel(pubky: SDKFixtures.pubky, records: records, retryDelays: [])
         let task = Task { await signInModel.run(
             session: FakeAppSession(pubky: SDKFixtures.pubky, secret: "s", sdk: signingIn),
             entry: .signIn
         ) }
-        while signInModel.stage != .confirm { await Task.yield() }
-        signInModel.startUpdate()
+        let confirming = await stage(of: signInModel, is: .confirm)
+        #expect(confirming)
+        if confirming { signInModel.startUpdate() } else { signInModel.cancel() }
         #expect(await task.value == .passed)
+        #expect(signingIn.migrationFlagCalls == 1)
+        #expect(signingIn.legacySocialDataCalls == 0)
         #expect(signingIn.migrationRunCalls == 1)
         #expect(signingIn.signOutCalls.isEmpty)
+    }
+
+    /// The flag read answers "not migrated" and the legacy probe then ends in a residual 401. The probe ran, its failure
+    /// counts as "may hold legacy data", so the gate asks before copying anything, the run passes and nothing signs out,
+    /// on a sign-in and on a restore alike.
+    @Test func residualUnauthorizedLegacyProbeAsksBeforeMigrating() async {
+        for entry in [SocialMigrationEntry.signIn, .restore] {
+            let (records, defaults, suite) = makeRecords()
+            defer { defaults.removePersistentDomain(forName: suite) }
+
+            let sdk = FakePubkySDKClient()
+            sdk.configureMigration(flag: .success(nil), hasLegacyData: .failure(.unauthorized), runs: [.success(.done())])
+            var showedGate = false
+            let model = SocialMigrationModel(
+                pubky: SDKFixtures.pubky, records: records, retryDelays: [], onShowGate: { _ in showedGate = true }
+            )
+            let task = Task { await model.run(
+                session: FakeAppSession(pubky: SDKFixtures.pubky, secret: "s", sdk: sdk),
+                entry: entry
+            ) }
+            let confirming = await stage(of: model, is: .confirm)
+            #expect(confirming, "\(entry)")
+            #expect(sdk.migrationFlagCalls == 1, "\(entry)")
+            #expect(sdk.legacySocialDataCalls == 1, "\(entry)")
+            #expect(sdk.migrationRunCalls == 0, "\(entry)")
+            if confirming { model.startUpdate() } else { model.cancel() }
+            #expect(await task.value == .passed, "\(entry)")
+            #expect(showedGate, "\(entry)")
+            #expect(sdk.migrationRunCalls == 1, "\(entry)")
+            #expect(sdk.signOutCalls.isEmpty, "\(entry)")
+        }
     }
 
     /// An engine run that stopped on a residual 401 reports `IO_ERROR` (Rust `social_v1_engine`), which the gate retries;
