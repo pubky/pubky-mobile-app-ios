@@ -527,12 +527,13 @@ struct MediaWriteServiceTests {
 
     @Test func aSignOutBeforeTheUploadsProbesNothing() async throws {
         let rig = Rig()
+        let input = try rig.originalJPEG()
         let holder = SessionHolder(installed: FakeAppSession(pubky: owner, secret: secret, sdk: rig.sdk))
         let pinned = try await SocialWriteService(sdk: rig.sdk, holder: holder, pubky: owner).pinned()
         await holder.drop()
 
         do {
-            _ = try await rig.service.uploadImage(try rig.originalJPEG(), with: pinned)
+            _ = try await rig.service.uploadImage(input, with: pinned)
             Issue.record("expected a failure")
         } catch {
             #expect(error == .failed(.media(.upload(.http(status: 401, contentType: nil, bodyPrefix: "")))))
