@@ -189,4 +189,142 @@ struct SocialMigrationModelTests {
             #expect(outcome == .reauthRequired(expected), "\(code)")
         }
     }
+
+    /// Waits a bounded time for the gate to reach `expected`; false if it never does.
+    private func stage(of model: SocialMigrationModel, is expected: SocialMigrationStage, timeout: Duration = .seconds(5)) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while model.stage != expected {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    /// A 401 the crate's replays did not clear on the flag read is retryable (`SessionCallError.unauthorized`), never a
+    /// refused grant. On a restore the gate keeps the credential and reports a temporary error. On a sign-in it goes on
+    /// without the legacy probe (the flag said nothing), asks before running the engine, and the run passes.
+    @Test func residualUnauthorizedFlagReadNeverAsksForReauthentication() async {
+        let (records, defaults, suite) = makeRecords()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let restoring = FakePubkySDKClient()
+        restoring.configureMigration(flag: .failure(.unauthorized))
+        let restoreModel = SocialMigrationModel(pubky: SDKFixtures.pubky, records: records, retryDelays: [])
+        let restored = await restoreModel.run(
+            session: FakeAppSession(pubky: SDKFixtures.pubky, secret: "s", sdk: restoring),
+            entry: .restore
+        )
+        #expect(restored == .temporaryError(SocialMigrationModel.flagReadFailedMessage))
+        #expect(restoring.legacySocialDataCalls == 0)
+        #expect(restoring.migrationRunCalls == 0)
+        #expect(restoring.signOutCalls.isEmpty)
+
+        let signingIn = FakePubkySDKClient()
+        signingIn.configureMigration(flag: .failure(.unauthorized), runs: [.success(.done())])
+        let signInModel = SocialMigrationModel(pubky: SDKFixtures.pubky, records: records, retryDelays: [])
+        let task = Task { await signInModel.run(
+            session: FakeAppSession(pubky: SDKFixtures.pubky, secret: "s", sdk: signingIn),
+            entry: .signIn
+        ) }
+        let confirming = await stage(of: signInModel, is: .confirm)
+        #expect(confirming)
+        if confirming { signInModel.startUpdate() } else { signInModel.cancel() }
+        #expect(await task.value == .passed)
+        #expect(signingIn.migrationFlagCalls == 1)
+        #expect(signingIn.legacySocialDataCalls == 0)
+        #expect(signingIn.migrationRunCalls == 1)
+        #expect(signingIn.signOutCalls.isEmpty)
+    }
+
+    /// The flag read answers "not migrated" and the legacy probe then ends in a residual 401. The probe ran, its failure
+    /// counts as "may hold legacy data", so the gate asks before copying anything, the run passes and nothing signs out,
+    /// on a sign-in and on a restore alike.
+    @Test func residualUnauthorizedLegacyProbeAsksBeforeMigrating() async {
+        for entry in [SocialMigrationEntry.signIn, .restore] {
+            let (records, defaults, suite) = makeRecords()
+            defer { defaults.removePersistentDomain(forName: suite) }
+
+            let sdk = FakePubkySDKClient()
+            sdk.configureMigration(flag: .success(nil), hasLegacyData: .failure(.unauthorized), runs: [.success(.done())])
+            var showedGate = false
+            let model = SocialMigrationModel(
+                pubky: SDKFixtures.pubky, records: records, retryDelays: [], onShowGate: { _ in showedGate = true }
+            )
+            let task = Task { await model.run(
+                session: FakeAppSession(pubky: SDKFixtures.pubky, secret: "s", sdk: sdk),
+                entry: entry
+            ) }
+            let confirming = await stage(of: model, is: .confirm)
+            #expect(confirming, "\(entry)")
+            #expect(sdk.migrationFlagCalls == 1, "\(entry)")
+            #expect(sdk.legacySocialDataCalls == 1, "\(entry)")
+            #expect(sdk.migrationRunCalls == 0, "\(entry)")
+            if confirming { model.startUpdate() } else { model.cancel() }
+            #expect(await task.value == .passed, "\(entry)")
+            #expect(showedGate, "\(entry)")
+            #expect(sdk.migrationRunCalls == 1, "\(entry)")
+            #expect(sdk.signOutCalls.isEmpty, "\(entry)")
+        }
+    }
+
+    /// An engine run that stopped on a residual 401 reports `IO_ERROR` (Rust `social_v1_engine`), which the gate retries;
+    /// only `SESSION_EXPIRED`, a refused grant, asks for a new sign-in.
+    @Test func ioErrorFromAResidualUnauthorizedIsRetried() async {
+        let (records, defaults, suite) = makeRecords()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let residual = SocialMigrationReport(
+            status: "aborted", transformRev: SocialMigrationConstants.transformRev,
+            done: 0, total: 1, skippedCount: 0, droppedProfileImage: 0, droppedProfileLinks: 0,
+            errorCode: "IO_ERROR", errorMessage: "Listing /pub/pubky.app/: Retryable unauthorized", needBytes: nil,
+            legacyDataFound: false
+        )
+        let sdk = FakePubkySDKClient()
+        sdk.configureMigration(flag: .success(nil), hasLegacyData: .success(false), runs: [.success(residual), .success(.done())])
+        let model = SocialMigrationModel(pubky: SDKFixtures.pubky, records: records, retryDelays: [.zero], sleep: { _ in })
+        let outcome = await model.run(session: FakeAppSession(pubky: SDKFixtures.pubky, secret: "s", sdk: sdk), entry: .signIn)
+        #expect(outcome == .passed)
+        #expect(sdk.migrationRunCalls == 2)
+        #expect(sdk.signOutCalls.isEmpty)
+    }
+
+    /// The whole restore: a residual 401 on the gate's flag read keeps the Keychain record, revokes nothing and installs
+    /// nothing (Retry runs it again); a refused grant on the same read clears the record and revokes it.
+    @Test func restoreGateSignsOutOnlyOnARefusedGrant() async throws {
+        for failure in [SessionCallError.unauthorized, .authRejected] {
+            let (records, defaults, suite) = makeRecords()
+            defer { defaults.removePersistentDomain(forName: suite) }
+
+            let sdk = FakePubkySDKClient()
+            sdk.setPublicFile(SDKFixtures.profileJSON, at: SocialWriteService.profileURI(SDKFixtures.pubky))
+            sdk.configureMigration(flag: .failure(failure))
+            let stored = StoredSession(pubky: SDKFixtures.pubky, sessionSecret: SDKFixtures.sessionSecret)
+            let store = InMemorySessionStore(initial: stored)
+            let holder = SessionHolder()
+            let auth = PubkyAuthService(
+                sdk: sdk, client: sdk, store: store, pendingFlows: InMemoryPendingFlowStore(),
+                holder: holder, clock: ManualDeadlineClock(), policy: .production
+            )
+            let profile = ProfileService(configuration: .production, http: FakeHTTPClient(NexusFixtures.responder()))
+            let model = AppSessionModel(
+                auth: auth, profile: profile, urlOpener: FakeURLOpener(),
+                backgroundActivity: NoopBackgroundActivity(), clock: ManualDeadlineClock(),
+                accountDefaults: defaults, checksProfile: true,
+                runsMigrationGate: true, migrationRecords: records, migrationRetryDelays: []
+            )
+
+            await model.start()
+
+            #expect(await holder.login(owner: SDKFixtures.pubky) == nil, "\(failure)")
+            if failure == .unauthorized {
+                #expect(model.state == .restoreFailed(message: SocialMigrationModel.flagReadFailedMessage))
+                #expect(try store.read() == .supported(stored))
+                #expect(sdk.signOutCalls.isEmpty)
+            } else {
+                #expect(model.state == .signedOut(notice: .permissionsUpgradeRequired))
+                #expect(try store.read() == nil)
+                #expect(sdk.signOutCalls == [SDKFixtures.sessionSecret])
+            }
+        }
+    }
 }

@@ -7,7 +7,7 @@ Acknowledgements shows the entries below (`PubkyApp/Resources/Settings.bundle`).
 inputs by `scripts/generate-licence-notices.sh`, with cargo-about 0.9.2 and LicensePlist 3.28.3.
 
 - **PubkyAppSpecsKit**: a dynamic framework that `scripts/bootstrap.sh` builds from `rust/pubky-app-specs-ffi/` over
-  the published `pubky-app-specs`, `pubky-social-specs` and `pubky` crates. Its 285 Rust crates
+  the published `pubky-app-specs`, `pubky-social-specs` and `pubky` crates. Its 286 Rust crates
   (`rust/pubky-app-specs-ffi/Cargo.lock`, iOS targets, without build and dev dependencies) are under "Rust crates in
   pubky-app-specs-ffi", one entry per licence.
 - **Swift packages**, linked from source and pinned exactly in `project.yml` (`Package.resolved`):
@@ -4901,7 +4901,7 @@ DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------
 
-Used by: lru 0.16.4, lru 0.18.5
+Used by: lru 0.16.4, lru 0.18.5, lru 0.19.0
 
 MIT License
 
@@ -5294,7 +5294,7 @@ SOFTWARE.
 
 ----------------------------------------
 
-Used by: aws-lc-sys 0.45.0, eventsource-stream 0.2.3, genawaiter-macro 0.99.1, genawaiter 0.99.1, heed-traits 0.20.0, heed-types 0.21.0, heed 0.22.0, oneshot-uniffi 0.1.6, pkarr 7.0.0, pkarr 8.1.0, pubky-common 0.10.0, pubky-common 0.17.1, pubky 0.10.0, pubky 0.17.1, siphasher 0.3.11, sse-core 0.2.3
+Used by: aws-lc-sys 0.45.0, eventsource-stream 0.2.3, genawaiter-macro 0.99.1, genawaiter 0.99.1, heed-traits 0.20.0, heed-types 0.21.0, heed 0.22.0, oneshot-uniffi 0.1.6, pkarr 7.0.0, pubky-common 0.10.0, pubky-common 0.20.0, pubky 0.10.0, pubky 0.20.0, siphasher 0.3.11, sse-core 0.2.3
 
 MIT License
 
@@ -5668,7 +5668,7 @@ DEALINGS IN THE SOFTWARE.
 
 ----------------------------------------
 
-Used by: hpke 0.14.1
+Used by: hpke 0.15.1
 
 The MIT License (MIT)
 
@@ -5717,7 +5717,7 @@ THE SOFTWARE.
 
 ----------------------------------------
 
-Used by: ntimestamp 1.0.0, pubky-timestamp 0.4.1
+Used by: ntimestamp 1.0.0, pkarr 9.0.0, pubky-timestamp 0.4.1
 
 The MIT License (MIT)
 

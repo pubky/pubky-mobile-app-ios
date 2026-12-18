@@ -49,15 +49,28 @@ under `PubkyApp/Debug/` (compiled only in Debug).
 
 ## Facts about the SDK the design depends on
 
-`pubky` 0.17.1 (`rust/pubky-app-specs-ffi`, exact pin):
+`pubky` 0.20.0 (`rust/pubky-app-specs-ffi`, exact pin, with `pubky-testnet` and `pubky-homeserver` at the same version):
 
 - Restoring a grant secret mints a new bearer (`POST /auth/grant/session`), and **each exchange replaces the previous
-  bearer for that grant**. A held session refreshes its own bearer before it expires, single-flight, but it attaches the
-  bearer before the request is sent, so a request can reach the homeserver after a concurrent refresh replaced it and be
-  refused. On native there is no 401 retry; the crate adds one (see "Grant sessions").
-- `revalidate()` sends the current bearer without refreshing and reports 401/404 as "no session", so after a while idle it
-  would call a healthy grant gone. Restoring (one mint) is the validation.
-- `force_refresh` is `#[doc(hidden)]`, so the crate pins `pubky` exactly and keeps tests for it. See "Maintenance".
+  bearer for that grant**. A held session refreshes its own bearer before it expires, single-flight. A request whose body
+  can be cloned is resent once by the SDK on a 401: under the credential lock it refreshes only if the refused bearer is
+  still the current one, else it reuses the newer one. A streamed body cannot be cloned and is never resent by the SDK.
+- Saved secrets keep their prefixes (`pubky-grant-credential-v1`/`-v2`; 0.20 adds `-v3`), so records an earlier build
+  saved restore unchanged and export back byte for byte. The app's flows never ask for a signed approval (no `af=v1`), so
+  every build so far saved `-v1` credentials and bare-grant pending flows. `-v2` and the 0.17.1 pending-flow forms are
+  tested anyway, from records built in memory the way 0.17.1 wrote them (`auth::testnet`,
+  `records_saved_by_an_earlier_build_restore` and `pending_flows_saved_by_an_earlier_build_reopen`); no record from a
+  real 0.17.1 install is tested, and `-v3` (child grants) is never produced by this app.
+- A grant session is bound to the homeserver that issued it (`session_info().homeserver`). Owned storage requests go to
+  that issuer by its key, whatever the owner's PKARR record says now: the crate stores the issuer when it takes a session
+  and rewrites only the host of the SDK's transport URL. A session that is not a grant session is a `Validation` error.
+- A `/pub/` read ignores a bearer the homeserver does not know and answers as for anyone; a `/priv/` read and every write
+  answer 401.
+- Paths (`ResourcePath`) hold plain names and are percent-encoded once, when the transport URL is built.
+- There is no redirect control: the client follows redirects. The crate compares the final URL of every write with the one
+  it asked for and fails one that changed (see "Grant sessions").
+- `force_refresh` is `#[doc(hidden)]`, so the crate pins `pubky` exactly and keeps tests for it. Only the streamed upload
+  uses it. See "Maintenance".
 - A sign-up link is `pubkyauth://signup_grant?…&hs=<homeserver>&st=<invite>`. The exchange resolves the new user's
   homeserver through PKARR.
 - The relay inbox message is deleted once it is delivered, so saved flow state holds keys, not the approval.
@@ -215,17 +228,36 @@ tags, the rollback): if the epoch changed, even for a sign-in to the same pubky,
 Credential recovery does not change the epoch, so a publish spanning one continues. The phone locking does not matter: the
 session is in memory and recovery never reads the Keychain.
 
-**Stale bearers.** These rules live in the crate (`recover` in `src/auth.rs`) and cover every owned call:
+**Stale bearers.** These rules live in the crate (`src/auth.rs`) and cover every owned call:
 
-1. A 401 is retried once on the same session. The usual cause is a concurrent refresh, whose credential lock the retry waits
-   for. All owned writes are idempotent; a file is re-streamed from disk.
-2. A second 401 forces a refresh of the same credential, under a mutex, only if the bearer is still the one that failed. If
-   it changed the force is skipped without spending the call's one force, and the call simply retries.
-3. A storage 401 is **never terminal**, even after the call's own forced refresh: the bearer it sent may have been superseded
-   while it was in flight. At most one force and four sends per call, ending in a retryable `Unauthorized`.
-4. The only terminal outcome is a refused exchange (`force_refresh` answered 401/404), `AuthRejected`: the grant is expired or
+1. Replayable calls (text and JSON reads and writes, deletes, stats, listings, and every migration request) rely on the
+   SDK's own refresh and resend. If the SDK still answers 401, the crate invokes it **once more** (`replay`): at most two
+   SDK invocations, so at most four storage sends, and never a forced refresh. All owned writes are idempotent. The sends
+   and refreshes are counted where they arrive, at a loopback homeserver the real SDK and `AppSession` talk to
+   (`auth::fixture`): one 401 is 2 storage requests and 1 refresh; a 401 the SDK's resend did not clear is 3 and 1; a 401
+   on every send is 4 and 2, then `Unauthorized`; a refused refresh is `AuthRejected` after 1 storage request.
+2. A streamed upload (`put_file`, which the SDK cannot resend) keeps the crate's recovery (`recover`): a 401 is retried once
+   on the same session; a second 401 forces a refresh of the same credential, under a mutex, only if the bearer is still the
+   one that failed. At most one force and four sends; the file is re-streamed from disk.
+3. A storage 401 is **never terminal**: the bearer a call sent may have been superseded while it was in flight. It ends in a
+   retryable `Unauthorized`. In the social v1 migration it is a retryable `IO_ERROR`, never `SESSION_EXPIRED`, and the gate
+   shows a temporary error instead of signing out.
+4. The only terminal outcome is a refused exchange (a refresh answered 401/404), `AuthRejected`: the grant is expired or
    revoked. The holder drops the session, if the failure is for the login that is still current, and the app shows the normal
    sign-in, **keeping account data**.
+
+**Writes reach the issuer.** Every write is sent to the issuer's transport URL, and the final URL of the answer must be the
+one requested. A changed destination is checked once more against a freshly prepared request (the SDK may have switched
+between path-addressed and legacy storage after its `/info` cache expired). A redirect the client followed (a 303 that
+became a `GET` answered 200, say) is `Server{status: 300}`, never a success. This is found after the fact: the client has
+already followed the redirect. Refusing redirects needs SDK support.
+
+The recheck covers one change of route, and only narrowly. The crate resolves the URL just before the SDK resolves it for
+its own send, and once more after the answer. If the route changes between the first two (a cache entry expiring at that
+moment) and changes again before the third, which a long upload makes possible (the SDK caches a transport choice and a
+homeserver's `/info` for 60 s each), the answered URL matches neither resolution and a write that may have been stored is
+reported as a redirect. That fails closed: the caller sees an error and retries the identical, idempotent write; it never
+reports a success for a write that went elsewhere.
 
 **Lost connections on uploads.** The homeserver authenticates before reading a body, answers 401 and closes with unread data,
 so the client can see the reset instead of the answer. In `put_file` only, a transport error whose source chain holds an
@@ -236,8 +268,9 @@ no extra round of attempts.
 **Errors.** Typed per operation in the crate, from fixed text only: `Network`, `Unauthorized`, `AuthRejected`, `Forbidden`,
 `NotFound`, `RateLimited`, `Server{status}`, `Validation{message}`, `Cancelled`. Restoring maps a malformed or expired stored
 token and a refused exchange to `AuthRejected`; a storage 401 is `Unauthorized`. `Network`, `Forbidden`, `RateLimited` and
-`Server` never sign out. The services map them to `SocialWriteError` and `BlobTransportError`, where a retryable 401 has no
-HTTP status: the composer says "try again" and a retry re-sends.
+`Server` never sign out. A refresh that failed without a non-success status (no status, a 2xx with a malformed or truncated
+body, an oversized answer) is `Network`, and the session stays. The services map them to `SocialWriteError` and
+`BlobTransportError`, where a retryable 401 has no HTTP status: the composer says "try again" and a retry re-sends.
 
 **Account data** (drafts, cached preferences, recent searches) is removed only on an explicit sign-out. A lost session, a
 migration, a rejected restore or a relaunch with no session keep it; the keys are per pubky.
@@ -252,12 +285,17 @@ For each `pubky` SDK release:
 1. Bump the exact pin in `rust/pubky-app-specs-ffi/Cargo.toml` and the lockfile (`pubky`, `pubky-testnet`, `pubky-homeserver`).
 2. Review the SDK's changes to refresh, errors, serialization and transport. On every bump also read the matching upgrade
    PR in pubky-core-ffi and follow its open issues; it stays the reference for binding patterns (client setup, record shaping).
-3. Confirm the hidden `force_refresh` still behaves. If it goes away, the fallback is restoring a replacement session from
-   the grant secret, with its in-flight coordination designed then.
+3. Confirm the hidden `force_refresh` still behaves; only the streamed upload uses it. If it goes away, the fallback is
+   restoring a replacement session from the grant secret, with its in-flight coordination designed then. Check whether the
+   SDK now refreshes and resends streamed bodies or refuses redirects; either would replace crate code.
 4. Run the crate's integration tests, in `rust/pubky-app-specs-ffi`:
-   `TEST_PUBKY_CONNECTION_STRING=postgres://… CARGO_BUILD_JOBS=2 cargo test -- --test-threads=1 --nocapture` (a local Postgres
-   with a CREATEDB role), and the memory test alone in a fresh process:
-   `cargo test --lib auth::tests::memory_sink_100mib -- --exact --test-threads=1 --nocapture`.
+   `TEST_PUBKY_CONNECTION_STRING=postgres://… CARGO_BUILD_JOBS=2 cargo test --locked -- --test-threads=1 --nocapture` (a
+   local Postgres on loopback with a CREATEDB role), and the memory test alone in a fresh process:
+   `cargo test --locked --lib auth::tests::memory_sink_100mib -- --exact --test-threads=1 --nocapture`. The legacy cookie
+   test makes its cookie with a grant sign-up and a signed `AuthToken` sent to `POST /session` (the SDK no longer has a
+   cookie sign-up). `auth::fixture` needs neither Postgres nor a testnet: it serves PubkyTLS on loopback with its own key,
+   found through a PKARR record primed in the client's cache, and is the check that the SDK's refresh and resend still send
+   what "Stale bearers" says.
 5. Build (`scripts/bootstrap.sh`, the app, the device link) and run the device check: Ring sign-in and sign-up with an invite,
    kill the app while Ring is open then approve and relaunch within 3 minutes, a large upload.
 6. Regenerate the licence notices when the crate graph changed.

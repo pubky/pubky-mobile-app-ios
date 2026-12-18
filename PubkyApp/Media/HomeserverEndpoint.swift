@@ -218,7 +218,8 @@ enum HostPolicy {
 }
 
 /// Picks the ICANN endpoint out of a homeserver key's HTTPS records, like the SDK's ICANN branch
-/// (pubky 0.17.1 `client/http_targets/native.rs:93-139`). Pure: alias targets are returned for the caller to resolve.
+/// (pubky 0.20.0 `client/http_targets/native.rs:93-139`, unchanged since 0.17.1). Pure: alias targets are returned for
+/// the caller to resolve.
 enum HTTPSRecordSelector {
     enum Selection: Equatable, Sendable {
         case endpoint(HomeserverEndpoint)
