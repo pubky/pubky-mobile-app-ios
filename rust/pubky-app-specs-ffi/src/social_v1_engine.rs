@@ -1607,4 +1607,79 @@ mod tests {
         assert_eq!(read_flag_on(&MemoryPort::new()).await, Ok(None));
         assert_eq!(has_legacy_data_on(&MemoryPort::new()).await, Ok(false));
     }
+
+    /// A run stopped by cancellation, then one cut short by a failed write, then the user editing migrated objects,
+    /// then the resumed run: it writes only what is missing, keeps the edits and writes the flag last. A repeat writes
+    /// nothing.
+    #[tokio::test]
+    async fn interrupted_runs_resume_keep_edits_and_write_the_flag_last() {
+        let mut port = MemoryPort::new();
+        port.seed("/pub/pubky.app/posts/0035Q4D3H1SF0", br#"{"content":"hello","kind":"short"}"#.to_vec());
+        port.seed(&format!("/pub/pubky.app/follows/{OTHER}"), br#"{"created_at":1700000000000}"#.to_vec());
+        port.seed(&format!("/pub/pubky.app/mutes/{OTHER}"), br#"{"created_at":1700000000000}"#.to_vec());
+        port.seed("/pub/pubky.app/profile.json", br#"{"name":"Alice"}"#.to_vec());
+        let post_v1 = "/pub/social/v1/posts/0035Q4D3H1SF0/0035Q4D3H1SF0.json";
+        let follow_v1 = format!("/pub/social/v1/follows/{OTHER}.json");
+        let profile_v1 = "/pub/social/v1/profile.json";
+        let writes_to = |port: &MemoryPort, path: &str| port.writes().iter().filter(|w| w.as_str() == path).count();
+
+        // 1. Cancelled once the first object (the post) is done: the rest waits, and there is no flag.
+        let cancel = CancelToken::new();
+        let token = cancel.clone();
+        let r = run_migration(&port, false, cancel, 0, |e| {
+            if e.phase == "migrating" && e.done >= 1 {
+                token.cancel();
+            }
+        })
+        .await;
+        assert_eq!(r.status, "aborted");
+        assert!(port.get_stored(post_v1).is_some());
+        assert!(port.get_stored(&follow_v1).is_none(), "nothing after the cancellation");
+        assert!(port.get_stored(MIGRATION_FLAG_PATH).is_none());
+
+        // 2. The mute's write fails: everything else lands, the run is `incomplete`, still no flag.
+        let failing = PortError::Other("Server status 500".into());
+        port.fail_put_path = Some((format!("/priv/social/v1/mutes/{OTHER}.json"), failing));
+        let r = run_migration(&port, false, CancelToken::new(), 0, |_| {}).await;
+        assert_eq!(r.status, "incomplete");
+        assert!(port.get_stored(&follow_v1).is_some());
+        assert!(port.get_stored(profile_v1).is_some());
+        assert!(port.get_stored(MIGRATION_FLAG_PATH).is_none());
+        assert_eq!(writes_to(&port, post_v1), 1, "the post written by the cancelled run is not written again");
+
+        // 3. The user edits the migrated profile and post before the next run.
+        let edited_profile = br#"{"name":"Alice, edited"}"#.to_vec();
+        let edited_post = br#"{"content":"hello, edited","kind":"short"}"#.to_vec();
+        port.seed(profile_v1, edited_profile.clone());
+        port.seed(post_v1, edited_post.clone());
+
+        // 4. Resumed: only the mute is written, then the flag, last; the edits stay.
+        port.fail_put_path = None;
+        let before = port.writes().len();
+        let r = run_migration(&port, false, CancelToken::new(), 0, |_| {}).await;
+        assert_eq!(r.status, "done");
+        assert_eq!(r.total, 4);
+        assert_eq!(
+            port.writes()[before..].to_vec(),
+            vec![format!("/priv/social/v1/mutes/{OTHER}.json"), MIGRATION_FLAG_PATH.to_string()]
+        );
+        assert_eq!(port.get_stored(profile_v1), Some(edited_profile));
+        assert_eq!(port.get_stored(post_v1), Some(edited_post));
+        let flag = parse_flag_full(&port.get_stored(MIGRATION_FLAG_PATH).unwrap());
+        assert_eq!(flag.transform_rev, TRANSFORM_REV);
+        for legacy in [
+            "pub/pubky.app/posts/0035Q4D3H1SF0".to_string(),
+            format!("pub/pubky.app/follows/{OTHER}"),
+            format!("pub/pubky.app/mutes/{OTHER}"),
+            "pub/pubky.app/profile.json".to_string(),
+        ] {
+            assert!(flag.migrated.contains(&legacy), "{legacy}");
+        }
+
+        // 5. A repeat writes nothing.
+        let before = port.writes().len();
+        let r = run_migration(&port, false, CancelToken::new(), 0, |_| {}).await;
+        assert_eq!(r.status, "already_migrated");
+        assert_eq!(port.writes().len(), before);
+    }
 }
