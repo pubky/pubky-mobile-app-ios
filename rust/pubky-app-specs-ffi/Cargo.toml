@@ -14,6 +14,11 @@ name = "pubky_app_specs_ffi"
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
+# Off by default, and never on for a library anyone ships. scripts/build-android-rust.sh turns it on only for the
+# separate test library that rust-adapter's test APK packages (src/test_hooks.rs). It adds no dependency.
+[features]
+android-test-hooks = []
+
 [dependencies]
 # Held at 0.25.3 until an upgrade is done on its own: the generated Swift needs Swift 5 mode (PubkyAppSpecsKit's
 # Package.swift), and cancellation is written around what this version does (src/auth.rs, `work`).

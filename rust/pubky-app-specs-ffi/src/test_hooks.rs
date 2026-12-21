@@ -1,0 +1,149 @@
+//! Test-only entry points for rust-adapter's instrumented tests on Android: a TLS probe through the relay client's
+//! verification path, and a driver that calls `V1MigrationProgressCallback` from a Rust thread.
+//!
+//! Compiled only with the off-by-default `android-test-hooks` feature, and into this crate's own unit tests. Only
+//! `scripts/build-android-rust.sh` turns the feature on, for a second library (`libpubky_app_specs_ffi_testing.so`,
+//! with its own bindings) that only rust-adapter's test APK packages. The app's library, the iOS framework and their
+//! bindings never contain any of it, and `scripts/android_rust.py` fails a shipped library or APK that exports a name
+//! containing `test_hooks` or `testhooks`: every name here contains one of them, so keep it that way.
+
+use crate::auth::{work, CancelToken, Result};
+use crate::social_v1_engine::{V1MigrationProgress, V1MigrationProgressCallback};
+use std::time::Duration;
+
+/// How one HTTPS GET of `test_hooks_https_get` ended: a status, or the error and every error under it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct TestHooksHttpsResult {
+    /// The response's status, when the request got a response.
+    pub status: Option<u16>,
+    /// Otherwise the error chain, outermost first, each as `Display (Debug)`: a refused certificate shows as
+    /// rustls's `InvalidCertificate(…)` in it.
+    pub error_chain: Vec<String>,
+}
+
+/// One GET of `url`, through the TLS gate that `http_client()` checks and a reqwest client built as pkarr's relay
+/// client builds its own (`reqwest::Client::builder().build()`, `pkarr` 9.0.0 `RelayBackend::new`): reqwest's default
+/// TLS, which is rustls with rustls-platform-verifier. `AppError::Network` while the gate is closed, as every crate call
+/// that needs a client answers before `nativeInit`.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn test_hooks_https_get(url: String, timeout_ms: u64) -> Result<TestHooksHttpsResult> {
+    crate::platform::TLS.check()?;
+    work(CancelToken::new(), async move {
+        let outcome = match reqwest::Client::builder().timeout(Duration::from_millis(timeout_ms)).build() {
+            Ok(client) => client.get(url).send().await.map(|response| response.status().as_u16()),
+            Err(error) => Err(error),
+        };
+        Ok(match outcome {
+            Ok(status) => TestHooksHttpsResult { status: Some(status), error_chain: Vec::new() },
+            Err(error) => TestHooksHttpsResult { status: None, error_chain: error_chain(&error) },
+        })
+    })
+    .await
+}
+
+/// Whether this library's TLS gate is open (`nativeInit` ran in this process).
+#[uniffi::export]
+pub fn test_hooks_tls_gate_open() -> bool {
+    crate::platform::TLS.check().is_ok()
+}
+
+/// Calls `callback.on_progress` `count` times, then drops the callback, all on a worker thread of the crate's runtime:
+/// where `AppSession::run_social_v1_migration` calls it. Event `index` is `test_hooks_progress_event(index)`. Returns
+/// `count` once the callback is dropped.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn test_hooks_drive_migration_progress(
+    count: u32,
+    callback: Box<dyn V1MigrationProgressCallback>,
+) -> Result<u32> {
+    work(CancelToken::new(), async move {
+        for index in 0..count {
+            callback.on_progress(test_hooks_progress_event(index));
+        }
+        drop(callback);
+        Ok(count)
+    })
+    .await
+}
+
+/// Every field set, `pass` included; strings with multi-byte UTF-8, numbers past `i64::MAX` (Kotlin's `ULong`). The
+/// Kotlin test computes the same values on its own side.
+pub(crate) fn test_hooks_progress_event(index: u32) -> V1MigrationProgress {
+    const PHASES: [&str; 4] = ["probe", "listing", "migrating", "flag"];
+    V1MigrationProgress {
+        phase: PHASES[index as usize % PHASES.len()].to_owned(),
+        pass: Some(format!("pass {index} – ü 🔑")),
+        done: (1u64 << 40) + u64::from(index),
+        total: u64::MAX - u64::from(index),
+    }
+}
+
+fn error_chain(error: &(dyn std::error::Error + 'static)) -> Vec<String> {
+    let mut chain = Vec::new();
+    let mut current = Some(error);
+    while let Some(error) = current {
+        chain.push(format!("{error} ({error:?})"));
+        current = error.source();
+    }
+    chain
+}
+
+/// The test library's own `nativeInit`, for `app.pubky.rustadapter.testhooks.TestHooksPlatform` in rust-adapter's test
+/// APK: the production entry point's body, run against this library's own TLS gate and verifier state.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit<'caller>(
+    env: jni::EnvUnowned<'caller>,
+    class: jni::objects::JClass<'caller>,
+    context: jni::objects::JObject<'caller>,
+) {
+    crate::platform::Java_app_pubky_rustadapter_RustPlatform_nativeInit(env, class, context)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::{Arc, Mutex};
+
+    struct Recorder(Arc<Mutex<Vec<(V1MigrationProgress, std::thread::ThreadId)>>>);
+
+    impl V1MigrationProgressCallback for Recorder {
+        fn on_progress(&self, progress: V1MigrationProgress) {
+            self.0.lock().unwrap().push((progress, std::thread::current().id()));
+        }
+    }
+
+    #[test]
+    fn the_driver_calls_back_count_times_off_the_callers_thread_and_drops_the_callback() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let callback = Box::new(Recorder(events.clone()));
+        let delivered = futures_executor::block_on(test_hooks_drive_migration_progress(5, callback)).unwrap();
+        assert_eq!(delivered, 5);
+        let events = Arc::try_unwrap(events).expect("the driver dropped the callback").into_inner().unwrap();
+        let expected: Vec<_> = (0..5).map(test_hooks_progress_event).collect();
+        assert_eq!(events.iter().map(|(event, _)| event.clone()).collect::<Vec<_>>(), expected);
+        assert!(events.iter().all(|(_, thread)| *thread != std::thread::current().id()));
+    }
+
+    #[test]
+    fn progress_events_set_every_field() {
+        let event = test_hooks_progress_event(6);
+        assert_eq!(event.phase, "migrating");
+        assert_eq!(event.pass.as_deref(), Some("pass 6 – ü 🔑"));
+        assert_eq!(event.done, (1 << 40) + 6);
+        assert_eq!(event.total, u64::MAX - 6);
+    }
+
+    #[test]
+    fn a_refused_connection_comes_back_as_an_error_chain_not_a_status() {
+        // Port 1 on loopback: nothing listens, so the connection is refused without leaving the host.
+        let result =
+            futures_executor::block_on(test_hooks_https_get("https://127.0.0.1:1/".into(), 10_000)).unwrap();
+        assert_eq!(result.status, None);
+        assert!(result.error_chain.len() > 1, "{:?}", result.error_chain);
+    }
+
+    #[test]
+    fn the_gate_is_open_off_android() {
+        assert!(test_hooks_tls_gate_open());
+    }
+}

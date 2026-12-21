@@ -1,7 +1,9 @@
 // The Android side of the shared Rust crate (../../rust/pubky-app-specs-ffi). The app reaches Rust only through this
 // module's public API (PubkyCore, PublicReads); the UniFFI bindings are generated `internal` to it.
 // ../../scripts/build-android-rust.sh stages its inputs in generated/ (git-ignored): the bindings, the stripped
-// libraries for arm64-v8a and x86_64, and rustls-platform-verifier's Maven directory.
+// libraries for arm64-v8a and x86_64, and rustls-platform-verifier's Maven directory; and in generated/test-hooks/ the
+// test library (the crate with its `android-test-hooks` feature) and its bindings, which only the instrumented test APK
+// packages (src/androidTest/).
 plugins {
     alias(libs.plugins.android.library)
 }
@@ -45,6 +47,11 @@ android {
             kotlin.directories.add(rustOutputs.dir("kotlin").asFile.path)
             jniLibs.directories.add(rustOutputs.dir("jniLibs").asFile.path)
         }
+        // Never in main: the library the app gets holds no test entry point (scripts/android_rust.py checks the APKs).
+        getByName("androidTest") {
+            kotlin.directories.add(rustOutputs.dir("test-hooks/kotlin").asFile.path)
+            jniLibs.directories.add(rustOutputs.dir("test-hooks/jniLibs").asFile.path)
+        }
     }
 
     compileOptions {
@@ -66,6 +73,9 @@ val checkRustOutputs = tasks.register("checkRustOutputs") {
         "kotlin/app/pubky/rustadapter/ffi/pubky_app_specs_ffi.kt",
         "jniLibs/arm64-v8a/libpubky_app_specs_ffi.so",
         "jniLibs/x86_64/libpubky_app_specs_ffi.so",
+        "test-hooks/kotlin/app/pubky/rustadapter/ffi/testhooks/pubky_app_specs_ffi.kt",
+        "test-hooks/jniLibs/arm64-v8a/libpubky_app_specs_ffi_testing.so",
+        "test-hooks/jniLibs/x86_64/libpubky_app_specs_ffi_testing.so",
     ).map { rustOutputs.file(it).asFile }
     doLast {
         val missing = required.filterNot { it.isFile }

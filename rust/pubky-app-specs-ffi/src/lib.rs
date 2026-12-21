@@ -23,6 +23,9 @@ mod route_report;
 mod social_v1;
 mod social_v1_engine;
 mod social_v1_migrate;
+// Test-only entry points, absent from every shipped library: see the module's documentation.
+#[cfg(any(test, feature = "android-test-hooks"))]
+mod test_hooks;
 
 use base64::Engine as _;
 use pubky_social_specs::legacy_v0::{
