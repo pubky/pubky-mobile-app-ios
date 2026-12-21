@@ -27,5 +27,7 @@ android {
     lint {
         warningsAsErrors = true
         abortOnError = true
+        // As in :app: checks that change with new releases, not with this code.
+        disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable")
     }
 }

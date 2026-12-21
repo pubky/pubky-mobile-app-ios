@@ -91,7 +91,10 @@ build_tools="$(catalog_version buildTools)"
 sdk_packages=("platforms;android-$compile_sdk" "build-tools;$build_tools")
 
 work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+# An extraction in progress, inside the install root so the final move is atomic; removed with $work if the script
+# stops part-way.
+staging=""
+trap 'rm -rf "$work" ${staging:+"$staging"}' EXIT
 
 # download URL FILE SHA256 [SHA1]: fetches URL to FILE and fails unless every given checksum matches.
 download() {
@@ -116,10 +119,12 @@ else
   rm -rf "$java_home"
   mv "$staging/$JDK_RELEASE" "$java_home"
   rm -rf "$staging"
+  staging=""
   log "installed JDK $JDK_RELEASE at $java_home"
 fi
 export JAVA_HOME="$java_home"
-"$JAVA_HOME/bin/java" -version 2>&1 | head -1 >&2
+# sed reads to the end of its input; `head -1` would close the pipe early and, under pipefail, could fail the script.
+"$JAVA_HOME/bin/java" -version 2>&1 | sed -n '1p' >&2
 
 # --- Command-line tools ------------------------------------------------------------------------------------------
 clt_dir="$sdk_root/cmdline-tools/$CMDLINE_TOOLS_VERSION"
@@ -135,6 +140,7 @@ else
   rm -rf "$clt_dir"
   mv "$staging/cmdline-tools" "$clt_dir"
   rm -rf "$staging"
+  staging=""
   log "installed command-line tools $CMDLINE_TOOLS_VERSION at $clt_dir"
 fi
 
@@ -149,8 +155,10 @@ else
 fi
 
 log "installing ${sdk_packages[*]}"
-"$sdkmanager" --sdk_root="$sdk_root" --install "${sdk_packages[@]}" > "$work/sdkmanager.log" \
-  || { cat "$work/sdkmanager.log" >&2; die "sdkmanager failed"; }
+# No terminal input and all output in the log: a licence declined above makes sdkmanager ask again here, and with its
+# output in a file that question would wait unseen. With no input it fails instead and the log says why.
+"$sdkmanager" --sdk_root="$sdk_root" --install "${sdk_packages[@]}" < /dev/null > "$work/sdkmanager.log" 2>&1 \
+  || { cat "$work/sdkmanager.log" >&2; die "sdkmanager failed (a licence that was not accepted stops the install)"; }
 for package in "${sdk_packages[@]}"; do
   [[ -d "$sdk_root/${package//;//}" ]] || die "$package is not installed under $sdk_root"
 done

@@ -14,7 +14,7 @@ The repository is a monorepo. Path classes and the jobs they reach:
   - docs and other non-build files: nothing.
   - Apple (PubkyApp*/, PubkyApp.xcodeproj/, Config/, Packages/, project.yml, Apple-only scripts and actions): the Apple
     jobs, selected by the rules below.
-  - android/: the Android jobs only. An Android-only change skips every Apple job.
+  - android/ and scripts/bootstrap-android.sh: the Android jobs only. An Android-only change skips every Apple job.
   - shared code and fixtures (rust/, shared/): every platform.
   - the planner and the CI workflow themselves, any unknown path, and any rename or copy outside docs: every platform.
 
@@ -70,6 +70,8 @@ NON_BUILD_PREFIXES = (
 # Monorepo path classes (see the module docstring). Anything matching none of these and not a non-build path is
 # unknown and runs every platform.
 ANDROID_PREFIXES = ("android/",)
+# bootstrap-android.sh installs the JDK and Android SDK the Android job builds with; no other job reads it.
+ANDROID_ONLY_EXACT_FILES = frozenset({"scripts/bootstrap-android.sh"})
 SHARED_PREFIXES = ("rust/", "shared/")
 # The planner, its tests and the workflow that runs every platform's jobs.
 CI_SELF_FILES = frozenset(
@@ -583,7 +585,7 @@ def path_class(path: str) -> str:
         return "ci-self"
     if path.startswith(SHARED_PREFIXES):
         return "shared"
-    if path.startswith(ANDROID_PREFIXES):
+    if path in ANDROID_ONLY_EXACT_FILES or path.startswith(ANDROID_PREFIXES):
         return "android"
     if path in APPLE_ONLY_EXACT_FILES or path.startswith(APPLE_ONLY_PREFIXES):
         return "apple"
@@ -592,7 +594,7 @@ def path_class(path: str) -> str:
 
 def is_android_only_for_apple(entry: ChangedEntry, path: str) -> bool:
     """An Android path the Apple jobs can ignore: one added, modified or deleted in place. A rename, a copy or any
-    other status (a type change, an unmerged path) touching android/ is not: those run everything."""
+    other status (a type change, an unmerged path) touching an Android path is not: those run everything."""
     return path_class(path) == "android" and entry.is_plain_change
 
 
