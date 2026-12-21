@@ -114,6 +114,7 @@ statically. The iOS regression checks still pass.
 Before M3 starts: verify the current Ring and Bitkit Android URI and package contracts, manifest visibility, explicit
 routing with both installed, the fallback when a wallet is absent, and debug callback acceptance. Do not assume Bitkit
 behaves as it does on iOS.
+What the wallets' source says, and the emulator checks still owed: [`android-wallet-contracts.md`](android-wallet-contracts.md).
 
 ## M2 · Offline reader preview (R1 to R3, Q1 starts)
 
