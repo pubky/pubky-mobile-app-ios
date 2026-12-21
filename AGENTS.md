@@ -16,7 +16,7 @@ iPhone app's behaviour; [`docs/feature-parity.md`](docs/feature-parity.md) lists
 |------|-------|
 | Repository root (`PubkyApp*/`, `Packages/`, `Config/`, `project.yml`) | The iOS app. It stays at the root; moving it is a separate, reviewed change. |
 | `android/` | The Android app: Kotlin, Jetpack Compose, Gradle. [`android/README.md`](android/README.md) says what exists. |
-| `rust/pubky-app-specs-ffi/` | The Rust crate shared through UniFFI. The iOS app calls it today; the Android bindings arrive with the Rust integration, in `android/rust-adapter/`. |
+| `rust/pubky-app-specs-ffi/` | The Rust crate shared through UniFFI. The iOS app calls it; the Android app gets it through `android/rust-adapter/`, built by `scripts/build-android-rust.sh`. |
 | `shared/` | Synthetic fixtures and expected results for both apps' tests. Empty so far; rules in [`shared/README.md`](shared/README.md). |
 | `docs/` | Architecture, the debug fixtures, the iPhone and Android acceptance records, the feature parity matrix. |
 
@@ -208,7 +208,8 @@ repository's Linux server cannot run an emulator (no KVM); use the maintainer's 
 ### Android: never committed
 
 `android/local.properties`, keystores (`*.jks`, `*.keystore`, `*.p12`) and signing properties, build output
-(`build/`, `.gradle/`, `.kotlin/`), generated UniFFI bindings (`uniffi/`) and native libraries (`jniLibs/`, `*.so`).
+(`build/`, `.gradle/`, `.kotlin/`), generated UniFFI bindings (`uniffi/`), native libraries (`jniLibs/`, `*.so`) and
+everything in `android/rust-adapter/generated/`.
 `.gitignore` lists them; never force-add one. The Android build never needs Xcode or the iOS Rust build, and
 `scripts/bootstrap.sh` never needs anything `scripts/bootstrap-android.sh` installs.
 

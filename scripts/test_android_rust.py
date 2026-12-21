@@ -114,6 +114,8 @@ class InternalizeKotlinTests(unittest.TestCase):
             [
                 "// comment",
                 "@file:Suppress(\"NAME_SHADOWING\")",
+                "@Structure.FieldOrder(\"capacity\", \"len\", \"data\")",
+                "@Synchronized",
                 "package app.pubky.rustadapter.ffi;",
                 "import com.sun.jna.Native",
                 "internal const val UNIFFI_RUST_TASK_CALLBACK_SUCCESS = 0.toByte()",
@@ -130,6 +132,11 @@ class InternalizeKotlinTests(unittest.TestCase):
         with self.assertRaises(CheckError) as raised:
             internalize_kotlin("fun ok() = 1\nexpect class Platform\n")
         self.assertIn("line 2", str(raised.exception))
+
+    def test_rejects_a_declaration_after_an_annotation_on_the_same_line(self) -> None:
+        for line in ("@Synchronized fun lock() = Unit", "@Throws(AppException::class) fun f() = 1"):
+            with self.subTest(line=line), self.assertRaises(CheckError):
+                internalize_kotlin(line + "\n")
 
     def test_tree_writes_every_file(self) -> None:
         with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as destination:

@@ -53,8 +53,11 @@ _DECLARATION = re.compile(
     r"(?:class|interface|object|fun|val|var|typealias)\b"
 )
 # Column-0 lines that are not declarations, or already are not public.
+# An annotation passes only alone on its line (arguments: string literals or a class reference), so a declaration
+# that follows it on the same line is never left public.
 _PASSTHROUGH = re.compile(
-    r"^(?:$|//|/\*|\*|\s|[})\]]|import\s|package\s|@|internal\s|private\s)"
+    r"^(?:$|//|/\*|\*|\s|[})\]]|import\s|package\s|internal\s|private\s"
+    r"|@[\w.:]+(?:\((?:\"[^\"]*\"(?:,\s*\"[^\"]*\")*|[\w.]+::class)\))?\s*$)"
 )
 
 
