@@ -150,8 +150,9 @@ checkout (and again after any change under `../rust/`):
    `rustls-platform-verifier-android` crate) from the crate `cargo metadata --locked` resolves for Android;
 6. checks the stripped libraries (`../scripts/android_rust.py check-libs`): exactly the two ABI directories with one
    library each; a 64-bit shared object for the right machine; every LOAD segment aligned to 16 KiB or more; no symbol
-   table or debug sections; only Android system libraries needed (`libc`, `libm`, `libdl`); UniFFI's contract-version
-   function and the JNI entry point (`Java_app_pubky_rustadapter_RustPlatform_nativeInit`) exported.
+   table or debug sections; only Android system libraries needed (`libc`, `libm`, `libdl`, `liblog`, `libandroid`);
+   UniFFI's contract-version function and the JNI entry point (`Java_app_pubky_rustadapter_RustPlatform_nativeInit`)
+   exported.
 
 The output goes to `rust-adapter/generated/` (`jniLibs/<abi>/`, `kotlin/`, `maven/`), git-ignored and replaced as a
 whole only when every step passed. `--abi x86_64` builds one ABI; a cold x86_64 build took 81 s on this repository's

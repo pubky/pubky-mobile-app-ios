@@ -3,7 +3,7 @@
 # consumes into android/rust-adapter/generated/ (git-ignored):
 #
 #   jniLibs/<abi>/libpubky_app_specs_ffi.so   stripped, one per ABI (arm64-v8a, x86_64)
-#   kotlin/uniffi/pubky_app_specs_ffi/*.kt     the UniFFI Kotlin bindings, every declaration made `internal`
+#   kotlin/app/pubky/rustadapter/ffi/*.kt     the UniFFI Kotlin bindings, every declaration made `internal`
 #   maven/                                     rustls-platform-verifier's Kotlin component, from the locked crate
 #
 # then runs the static checks on the libraries (scripts/android_rust.py check-libs: ABI, ELF class and machine, 16 KiB
@@ -11,6 +11,8 @@
 #
 #   scripts/build-android-rust.sh                 # both ABIs
 #   scripts/build-android-rust.sh --abi x86_64    # one ABI (repeatable); bindings come from the first one built
+#
+# The Gradle build checks that both ABIs are staged, so a one-ABI run is for working on the crate, not for the app.
 #
 # Needs: rustup (the crate's rust-toolchain.toml picks the compiler), python3, and the NDK the version catalog pins
 # (scripts/bootstrap-android.sh installs it; ANDROID_NDK_HOME, or ANDROID_HOME/ndk/<pin>, locates it). Never needs
@@ -31,7 +33,7 @@ abis=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --abi) [[ $# -ge 2 ]] || die "--abi needs a value"; abis+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
 done
@@ -45,6 +47,7 @@ triple_for() {
   esac
 }
 for abi in "${abis[@]}"; do triple_for "$abi" > /dev/null; done
+[[ $(printf '%s\n' "${abis[@]}" | sort -u | wc -l) -eq ${#abis[@]} ]] || die "an ABI is given more than once"
 
 for tool in cargo rustup python3; do
   command -v "$tool" > /dev/null || die "$tool is required"
