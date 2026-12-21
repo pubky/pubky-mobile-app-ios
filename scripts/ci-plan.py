@@ -8,8 +8,7 @@ Given a Git diff (or explicit --status-file for testing), decides:
   3. ui_test_mode: "skip" | "selected" | "full" for PubkyAppUITests (173 tests, ~63 min serial),
      along with explicit -only-testing targets and optional timing-balanced shards.
   4. run_rust_linux: whether the shared Rust crate's tests run on Linux.
-  5. run_android: whether the Android jobs run. No job consumes it yet: the Android app (android/) and its CI jobs
-     arrive in the next milestone, and this output is computed now so their routing is reviewed and tested first.
+  5. run_android: whether the Android job (android-build: assemble, lint and JVM unit tests of android/) runs.
 
 The repository is a monorepo. Path classes and the jobs they reach:
   - docs and other non-build files: nothing.
@@ -1073,7 +1072,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"build-and-unit-test: {plan.run_build_and_unit}")
         print(f"project-drift      : {plan.run_project_drift}")
         print(f"rust-linux         : {plan.run_rust_linux}")
-        print(f"android (unused)   : {plan.run_android}")
+        print(f"android-build      : {plan.run_android}")
         print(f"ui-test mode       : {plan.ui_test_mode} ({len(plan.ui_test_classes)} classes, {len(plan.ui_shards)} shard(s))")
         if plan.ui_test_mode == "selected":
             print(f"ui-test classes    : {', '.join(plan.ui_test_classes)}")

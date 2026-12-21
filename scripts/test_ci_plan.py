@@ -475,8 +475,8 @@ class CIPlanUnitTests(unittest.TestCase):
             for cls in owners:
                 self.assertIn(cls, known_classes, f"{path} references unknown UI test class {cls}")
 
-    # Monorepo routing: the Linux Rust job (run_rust_linux) and the Android jobs (run_android, consumed from the next
-    # milestone) next to the Apple jobs above.
+    # Monorepo routing: the Linux Rust job (run_rust_linux) and the Android job (run_android) next to the Apple jobs
+    # above.
 
     def test_docs_only_change_runs_no_platform(self) -> None:
         entries = ci_plan.parse_name_status("M\tREADME.md\nM\tdocs/architecture.md\n")
