@@ -174,6 +174,8 @@ So, on Android:
     shows a toast ([`:11430-11446`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11430-L11446)):
     - "Pubky Identity Required" when there is no identity at all;
     - "Couldn't Load Your Pubky Profile" when an identity exists but cannot be loaded.
+
+    The exact wording is in [BITKIT `app/src/main/res/values/strings.xml:901-906`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/res/values/strings.xml#L901-L906).
   - **A pubky whose key Bitkit does not hold:** the toast "Use Pubky Ring: Bitkit can't read the key for this pubky
     from Pubky Ring" ([`:11419-11426`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11419-L11426)).
 - **Bitkit can sign up on Android.** A `signup_grant` link creates a pubky when Bitkit has none, and approves with the
