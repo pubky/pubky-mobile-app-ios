@@ -460,11 +460,8 @@ final class ComposerModel {
     func selectMention(_ user: NexusUserDetails) {
         guard isEditable else { return }
         let result = mentions.select(user, in: text, caret: selection.location)
-        // Web `handleMentionSelect`: a mention that would run past the limit leaves the text alone.
-        guard ComposeRules.length(result.text) <= textMaxLength else {
-            isFocused = true
-            return
-        }
+        // Web `handleMentionSelect`: a mention that would run past the limit leaves the text, caret and focus alone.
+        guard ComposeRules.length(result.text) <= textMaxLength else { return }
         text = result.text
         selection = NSRange(location: result.caret, length: 0)
         isFocused = true

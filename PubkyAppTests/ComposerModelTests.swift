@@ -267,16 +267,17 @@ struct ComposerLimitTests {
         #expect(rig.model.text == a(1998) + " @", "\"@\" after a space needs one")
     }
 
-    @Test func aMentionThatWouldRunOverLeavesTheTextAlone() {
+    @Test(arguments: [true, false])
+    func aMentionThatWouldRunOverLeavesTheTextAlone(focused: Bool) {
         let user = NexusUserDetails(id: String(repeating: "b", count: 52), name: "Ann", bio: "", image: nil, links: nil, status: nil, indexedAt: 1)
         // "@An" (3 units) becomes "pubky" + 52 + " " (58): the text grows by 55.
         let rig = Rig()
         rig.type(a(1942) + " @An")
-        rig.model.isFocused = false
+        rig.model.isFocused = focused
         rig.model.selectMention(user)
         #expect(rig.model.text == a(1942) + " @An", "2001 would run over")
         #expect(rig.model.selection == NSRange(location: 1946, length: 0), "the caret stays")
-        #expect(rig.model.isFocused, "the keyboard stays up")
+        #expect(rig.model.isFocused == focused, "focus stays as it was")
 
         rig.type(a(1941) + " @An")
         rig.model.selectMention(user)
