@@ -127,25 +127,30 @@ behaves as it does on iOS.
 
 Exit criteria: a mixed feed including reposts shows no v1 URI entering the legacy lookup; overlapping pages, retry,
 refresh races, back position, process death, an empty or stale cache, reconnect and account isolation are tested;
-performance budgets are set from a minified benchmark variant with fixed local media (cold launch, scroll, memory).
+performance budgets are set from a minified benchmark variant with fixed local media and repeatable cold launch,
+scroll and memory measurements, on an emulator configuration representative of mid-range hardware (an emulator result,
+per "Devices").
 
 ## M3 · Returning accounts (A2 to A4, reads of S4 and S5)
 
 - Ring and Bitkit hand-offs: validate the callback route and the attempt, persist before leaving the app, trust only
   the relay's approval. Session storage uses Android Keystore-backed encryption and is excluded from backup. Credentials
-  are never logged. One live session and one login generation cover all authenticated work.
+  are never logged. One live session and one login generation cover all authenticated work. Capability checks,
+  recovery, local-first sign-out, revocation and account data retention match iOS.
 - A new approval is persisted before the blocking migration check runs on the approved or restored session. Only after
   the check passes is that session installed and account data activated. A missing v1 profile leads to onboarding (a
   holding screen until M5); an inconclusive read offers a retry.
 - Migration uses the existing Rust engine: explicit confirmation, progress and summary. No ordinary write happens
   before eligibility is known.
-- Before the authenticated Home appears, mutes and settings are loaded; blur defaults to on and moderation tags apply
-  to media, avatars and collections. On failure the app keeps a safe cached policy for that account or withholds viewer
-  content and offers a retry.
+- Before the authenticated Home appears, mutes and settings are loaded; only settings fall back to their legacy path.
+  Blur defaults to on and moderation tags apply to media, avatars and collections. On failure the app keeps a safe
+  cached policy for that account or withholds viewer content and offers a retry.
 
 Exit criteria: against a disposable testnet, sign-in, kill and restore, concurrent refresh, offline retry, grant
-rejection and sign-out all pass, with fake signers in CI; an interrupted migration resumes, preserves edits, writes its
-completion flag last and writes nothing on a repeat; a legacy profile reaches migration before any onboarding decision.
+rejection and sign-out all pass, with fake signers in CI; hand-off cancellation, expiry, process restart and stale
+callbacks are exercised; policy loading is tested across reconnect and account switching; an interrupted migration
+resumes, preserves edits, writes its completion flag last and writes nothing on a repeat; a legacy profile reaches
+migration before any onboarding decision.
 Wallet acceptance on the emulator starts here if Ring and Bitkit can be installed on it; otherwise it is marked blocked.
 
 ## M4 · Daily-use alpha (W1 to W4, W7, basic W9)
@@ -159,12 +164,14 @@ Exit criteria: both real wallets work on the emulator, one at a time and togethe
 (approval, denial, manual return, late callbacks, restart); without a safe signer environment this is marked blocked,
 not passed. Publishing through a controlled homeserver and a test indexer or a deterministic Nexus double shows the same
 ID and bytes after a lost response, delayed indexing, rollback and an account change, with correct parent counts and
-tombstones. Simulated evidence is labelled as such. Tests make no production writes.
+tombstones. Simulated evidence is labelled as such. Tests make no production writes. M2's performance checks are
+repeated.
 
 ## M5 · New users, media and social actions (A1, W5, W6, W8, W9, S1, S2)
 
-- Sign-up through Pubky Ring and Bitkit only, as on iOS (decided 21 December 2026, parity row A1); invite links are not
-  built for now. Profile creation, interests and follows; profile editing, status and tags.
+- Sign-up through Pubky Ring and Bitkit only (decided 21 December 2026, parity row A1). iOS signs up through Ring
+  alone, so Bitkit sign-up is new Android work. Homegate sign-up and invite links are not built for now. Profile
+  creation, interests and follows; profile editing, status and tags.
 - Picker, image privacy and limits, audio and video playback, bounded uploads, articles with covers, the remaining
   edit and delete behaviour and attachment cleanup. Article scope as on iOS, without inline image authoring.
 - Uploads stage immutable app-private files from content URIs and compute the BLAKE3 descriptor by streaming from a
@@ -177,14 +184,14 @@ cancellation, low disk, process interruption, identical retries, cleanup and the
 ## M6 · Closed beta and parity audit (R4 to R6, S3 to S6, Q1, Q2)
 
 - Hot, search, saved feeds, notifications and read markers, private bookmarks, collections, preferences and mute
-  editing, moderation, reports, feedback, legal pages and confirmed account deletion.
+  editing, moderation, reports, feedback, legal pages and confirmed account deletion, which preserves the user's key.
 - The audit covers every in-scope parity row. The rows brought into scope on 21 December 2026, which are gaps on iOS
   too, have no milestone of their own yet (see "Still open"): browsing signed out (A5), saved drafts across devices
   (W10), share into Pubky (W11) and appearance (Q4). Language switching (Q2) is tracked as a gap on both native apps;
   the web team owns the translation catalog and the shipping locales, the native apps own the wiring.
 - Crash reporting is off by default on Android. Whether to enable release-only Sentry is decided before the beta; if
-  enabled it needs scrubbing equivalent to iOS, restricted R8 mappings, native symbols matched to builds and verified
-  symbolication, and privacy disclosures that match what is collected.
+  enabled it needs tested scrubbing equivalent to iOS, restricted R8 mappings, native symbols matched to builds,
+  explicitly authorised uploads and verified symbolication, and privacy disclosures that match what is collected.
 
 Exit criteria: an audit against the current iPhone app, including deep links and privacy; TalkBack, large text, focus,
 keyboard and touch targets tested throughout; two-client synchronisation, offline conflicts, rollback and interrupted
@@ -216,8 +223,9 @@ Exit criteria:
 
 Still open:
 
-- Who owns distribution: the Play Console account and the signing key. Needed by M7; the release build is unsigned
-  until then.
+- Who owns distribution: the Play Console account and the signing key. The approved plan confirmed this in M1; the
+  maintainer deferred it on 21 December 2026 without naming an owner. Needed by M7; the release build is unsigned until
+  then.
 - Which milestone builds the rows brought into scope on 21 December 2026 (A5, W10, W11, Q4) and the embeds decided
   for R8. They must be done or explicitly excepted by the M6 audit; none is assigned to a milestone yet.
 - Whether Android enables release-only crash reporting (decide before M6's beta).
@@ -229,6 +237,7 @@ Still open:
 - Per journey, track the milestone, owner, platform, test, revision and evidence. Keep three things apart: what the
   source covers, what ran on an emulator, and what was verified on hardware (nothing, on Android).
 - Run Android lint, unit tests, Compose instrumentation tests and the minified smoke check, the shared Rust tests and
-  the Apple checks according to what a change touches; the CI planner (`scripts/ci-plan.py`) encodes this.
+  the Apple checks according to what a change touches; the CI planner (`scripts/ci-plan.py`) encodes this. Run the
+  repository's live read-only checks when routes change.
 - Integration tests use isolated synthetic accounts and clean up servers and temporary resources. No test writes to a
   production homeserver or sends a test account to the production indexer.
