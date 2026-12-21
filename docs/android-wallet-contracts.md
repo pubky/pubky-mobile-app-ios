@@ -167,9 +167,13 @@ So, on Android:
   reaches Bitkit through its scanner gets depends on which condition fails:
   - **Paykit off:** a generic scan error ("decoding" title, generic description), with no Pubky-specific message
     ([BITKIT `AppViewModel.kt:6140-6155`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L6140-L6155)).
-  - **No pubky:** a separate branch. With no identity at all it shows an "identity unavailable" toast, and with a
-    stored identity not yet restored it opens the approval sheet
-    ([`:11399-11403`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11399-L11403)).
+  - **No pubky loaded yet:** a separate branch. The approval sheet opens only when Bitkit can read the identity of the
+    key it stores itself (`localIdentityPublicKey()`: a saved session and a local secret key, never for a Ring-sourced
+    identity) ([`:11399-11403`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11399-L11403),
+    [`PubkyRepo.kt:2049-2059`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/repositories/PubkyRepo.kt#L2049-L2059)). Otherwise it
+    shows a toast ([`:11430-11446`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11430-L11446)):
+    - "Pubky Identity Required" when there is no identity at all;
+    - "Couldn't Load Your Pubky Profile" when an identity exists but cannot be loaded.
   - **A pubky whose key Bitkit does not hold:** the toast "Use Pubky Ring: Bitkit can't read the key for this pubky
     from Pubky Ring" ([`:11419-11426`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11419-L11426)).
 - **Bitkit can sign up on Android.** A `signup_grant` link creates a pubky when Bitkit has none, and approves with the
@@ -237,11 +241,11 @@ confirm them.
    installed and Bitkit's alias is enabled, both claim `pubkyauth://signin_grant`. An implicit intent would then show
    the system chooser, or follow a default the user saved earlier. This is what web avoids with `package=`.
 2. **Package visibility (API 30+).** `getPackageInfo`, `queryIntentActivities` and `resolveActivity` filter out
-   packages the app has not declared. The exception is packages Android makes visible automatically: for example, an
-   app that has started one of ours, or has a content provider we were granted access to
-   ([Android: automatic visibility](https://developer.android.com/training/package-visibility/automatic)). So a wallet
-   can sometimes be visible without a declaration, for instance after it has sent a callback. Do not rely on that.
-   Declare them explicitly. The manifest needs:
+   packages the app has not declared, apart from the few cases Android makes visible automatically
+   ([Android: automatic visibility](https://developer.android.com/training/package-visibility/automatic)). One such case
+   is an app that launches one of ours with `startActivityForResult()`. Ring's callbacks do not trigger it, because Ring
+   sends them with a plain `startActivity()` (the React Native `IntentModule.kt` cited above). The wallets must be
+   declared explicitly. The manifest needs:
 
    ```xml
    <queries>
@@ -278,14 +282,16 @@ confirm them.
 
 ## Open questions
 
-- **Ring's replacement application ID.** Does `app.pubkyring` replace `to.pubky.ring` on Android, and when? If both are
-  installed during the move, which one gets the request? Owner: the Ring maintainers, through the person who owns A2
-  in [`feature-parity.md`](feature-parity.md).
+- **When Ring's replacement ships.** Does `app.pubkyring` replace `to.pubky.ring` on Android, and when? Owner: the Ring
+  maintainers. This repository learns the answer through the A2 row owner (Orlando, in
+  [`feature-parity.md`](feature-parity.md)).
+- **Which Ring the app picks when both are installed.** During the move a phone may have both `to.pubky.ring` and
+  `app.pubkyring`, and the app has to choose which one gets the request. Decision owner: Orlando (product, A2).
 - **The fallback when a wallet is missing on Android.** Follow iOS (Ring link only) or web (the Play listing for both)?
-  Owner: the A2 row owner.
+  Decision owner: Orlando (product, A2).
 - **Sign-up without an invite.** Both wallets accept `signup_grant` with `hs` and an optional `st`. Homegate and invite
   links are not built (decided 21 December 2026, A1), so it is open which homeserver an Android sign-up names and
-  whether it needs a token. Owner: the A1 row owner, before M5.
+  whether it needs a token. Decision owner: Orlando (product, A1), before M5.
 - **Bitkit networks in debug builds.** Should a debug build target `to.bitkit.dev` (regtest), as web staging does? It
   matters only if that build's pubky works with the homeserver and relay the debug app uses. Decision owner: Orlando
   (product), to settle before M3.
@@ -321,8 +327,7 @@ MacBook with an ARM64 image. This Linux server has no KVM. Record each result in
   intent shows the chooser. That is the reason for `setPackage`. Each signer button opens only its own wallet, even
   after the user saved "Always" for the other in the chooser.
 - **Package visibility.** Start from a clean state on an API 30 or later image:
-  - both wallets freshly installed and never opened by the app, and no callback received from either since the app
-    was installed (`adb uninstall` and reinstall the app first);
+  - both wallets freshly installed, and the app uninstalled and reinstalled (`adb uninstall`) before the check;
   - in that state, a build without the `<queries>` entries cannot see either wallet with `getPackageInfo`, and a build
     with them can.
 
