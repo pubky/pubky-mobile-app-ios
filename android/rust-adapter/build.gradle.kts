@@ -20,6 +20,24 @@ android {
     defaultConfig {
         minSdk = libs.versions.minSdk.get().toInt()
         consumerProguardFiles("consumer-rules.pro")
+        // This module's own instrumented tests (src/androidTest), which reach its internal API and the generated
+        // bindings: object lifetime and cancellation against the real library. Their test APK holds the module itself.
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    // As in :app, the instrumented tests run against debug. CI's minified run passes -Ppubky.testBuildType=minified,
+    // which here means release with R8 over the whole test APK (this module, the bindings, JNA and coroutines
+    // included), under the rules an app gets from consumer-rules.pro, plus proguard-test.pro for the test harness.
+    testBuildType =
+        if (providers.gradleProperty("pubky.testBuildType").orNull == "minified") "release" else "debug"
+
+    buildTypes {
+        release {
+            androidTest {
+                enableMinification = true
+            }
+            testProguardFiles("consumer-rules.pro", "proguard-test.pro")
+        }
     }
 
     sourceSets {
@@ -68,4 +86,7 @@ dependencies {
     implementation(libs.rustls.platform.verifier)
 
     testImplementation(libs.junit)
+
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

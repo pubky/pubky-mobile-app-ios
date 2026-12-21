@@ -551,10 +551,11 @@ jobs:
         working-directory: android
         run: ./gradlew --stacktrace assembleDebug assembleMinified assembleDebugAndroidTest
 
-      # The instrumentation tests built against the minified (R8) app, as the emulator smoke run installs them.
+      # The instrumentation tests built against the minified (R8) app, as the emulator smoke run installs them, and
+      # rust-adapter's own test APK with R8 over it (release; its debug one comes from assembleDebugAndroidTest above).
       - name: Assemble the minified instrumentation tests
         working-directory: android
-        run: ./gradlew --stacktrace -Ppubky.testBuildType=minified assembleMinifiedAndroidTest
+        run: ./gradlew --stacktrace -Ppubky.testBuildType=minified assembleMinifiedAndroidTest :rust-adapter:assembleReleaseAndroidTest
 
       # The minified instrumentation APK runs against the app's copies of the libraries both use: every class and member
       # its runner, JUnit and the smoke test refer to must have survived R8 (keep rules: app/proguard-minified.pro).
@@ -565,6 +566,10 @@ jobs:
             android/app/build/outputs/apk/minified/app-minified.apk \
             android/app/build/outputs/apk/androidTest/minified/app-minified-androidTest.apk \
             Landroidx/test/ Lorg/junit/ Ljunit/ Lorg/hamcrest/ Lapp/pubky/RustCrateSmokeTest
+          # rust-adapter's test APK holds the module itself: what its runner, JUnit and tests use must be in it.
+          adapter_tests=android/rust-adapter/build/outputs/apk/androidTest/release/rust-adapter-release-androidTest.apk
+          python3 -I scripts/android_rust.py check-test-apk "$ANDROID_HOME/build-tools/$build_tools/dexdump" \
+            "$adapter_tests" "$adapter_tests" Landroidx/test/ Lorg/junit/ Ljunit/ Lorg/hamcrest/ Lapp/pubky/
 
       # Exactly the expected native libraries per ABI, stored uncompressed on 16 KiB boundaries, 16 KiB LOAD-aligned.
       - name: Check the APKs' native libraries
@@ -594,6 +599,18 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      # rust-adapter's own instrumented tests (object lifetime and cancellation against the real library), as a separate
+      # artifact so the app's APK paths above stay as they are.
+      - name: Upload rust-adapter's test APKs for the emulator
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-adapter-test-apks
+          path: |
+            android/rust-adapter/build/outputs/apk/androidTest/debug/rust-adapter-debug-androidTest.apk
+            android/rust-adapter/build/outputs/apk/androidTest/release/rust-adapter-release-androidTest.apk
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Stop Gradle
         if: always()
         working-directory: android
@@ -620,8 +637,9 @@ jobs:
           retention-days: 7
 
   # The instrumented tests on an x86_64 emulator with 16 KiB pages (API 37.2, Google APIs), on GitHub's Linux runner
-  # with KVM: every test against the debug build, then the Rust smoke test against the minified (R8) build, then a cold
-  # start of the minified app with a screenshot. Installs the APKs android-build made. scripts/ci-android-emulator.sh
+  # with KVM: every test against the debug build, then the Rust smoke test against the minified (R8) build, then
+  # rust-adapter's own tests in its debug test APK and with R8 over it, then a cold start of the minified app with a
+  # screenshot. Installs the APKs android-build made. scripts/ci-android-emulator.sh
   # pins and checks the emulator and image. arm64-v8a is not run anywhere in CI (no ARM64 emulator on these runners).
   android-emulator:
     needs: [preflight, android-build]
@@ -644,6 +662,12 @@ jobs:
         with:
           name: android-apks
           path: apks
+
+      - name: Download rust-adapter's test APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-adapter-test-apks
+          path: adapter-apks
 
       # GitHub's documented way to let the runner user open /dev/kvm.
       - name: Enable KVM
@@ -678,6 +702,12 @@ jobs:
 
       - name: Rust smoke test against the minified build
         run: scripts/ci-android-emulator.sh instrument apks/minified/app-minified.apk apks/androidTest/minified/app-minified-androidTest.apk app.pubky.mobile.minified app.pubky.RustCrateSmokeTest
+
+      - name: rust-adapter's tests against its debug build
+        run: scripts/ci-android-emulator.sh instrument-self adapter-apks/debug/rust-adapter-debug-androidTest.apk app.pubky.rustadapter.test
+
+      - name: rust-adapter's tests with R8 over the test APK
+        run: scripts/ci-android-emulator.sh instrument-self adapter-apks/release/rust-adapter-release-androidTest.apk app.pubky.rustadapter.test
 
       - name: Cold start of the minified app
         run: scripts/ci-android-emulator.sh launch apks/minified/app-minified.apk app.pubky.mobile.minified

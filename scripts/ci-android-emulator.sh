@@ -9,6 +9,9 @@
 #   scripts/ci-android-emulator.sh instrument APP_APK TEST_APK PACKAGE [CLASS]
 #                                               # install both, run PACKAGE's tests (only CLASS if given); fail unless
 #                                               # the runner reports them all passed
+#   scripts/ci-android-emulator.sh instrument-self TEST_APK PACKAGE
+#                                               # the same for a library's test APK, which holds the library and
+#                                               # instruments itself: PACKAGE is the test APK's own
 #   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check it is alive, take a screenshot
 #   scripts/ci-android-emulator.sh stop         # save logcat, stop the emulator
 #   scripts/ci-android-emulator.sh crashed PACKAGE LOGCAT   # print PACKAGE's crash records in LOGCAT; true if any
@@ -141,14 +144,26 @@ EOF
 
 cmd_instrument() {
   [[ $# -ge 3 ]] || die "instrument needs APP_APK TEST_APK PACKAGE [CLASS]"
-  local app_apk="$1" test_apk="$2" target="$3" class="${4:-}" tests name result
+  local app_apk="$1" test_apk="$2" target="$3" class="${4:-}"
   "$adb" install -r -t "$app_apk" > /dev/null
   "$adb" install -r -t "$test_apk" > /dev/null
   # AGP's test application ID is the app's plus ".test"; the device must list it as an instrumentation of PACKAGE.
-  tests="$target.test"
+  run_instrumentation "$target.test" "$target" "$class" "instrument-${target}${class:+-${class##*.}}"
+}
+
+cmd_instrument_self() {
+  [[ $# -eq 2 ]] || die "instrument-self needs TEST_APK PACKAGE"
+  local test_apk="$1" package="$2"
+  "$adb" install -r -t "$test_apk" > /dev/null
+  run_instrumentation "$package" "$package" "" "instrument-$package-$(basename "$test_apk" .apk)"
+}
+
+# Runs TESTS's instrumentation, which the device must list as targeting TARGET, and only CLASS when it is not empty;
+# the output goes to $out/NAME.txt.
+run_instrumentation() {
+  local tests="$1" target="$2" class="$3" name="$4" result
   "$adb" shell pm list instrumentation | tr -d '\r' | grep -qx "instrumentation:$tests/$RUNNER (target=$target)" \
     || die "no instrumentation $tests/$RUNNER targets $target"
-  name="instrument-${target}${class:+-${class##*.}}"
   log "running ${class:-every test} in $tests against $target"
   local args=(shell am instrument -w)
   if [[ -n "$class" ]]; then args+=(-e class "$class"); fi
@@ -204,16 +219,17 @@ cmd_stop() {
   fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 command="$1"
 shift
 case "$command" in
   install) cmd_install "$@" ;;
   start) cmd_start "$@" ;;
   instrument) cmd_instrument "$@" ;;
+  instrument-self) cmd_instrument_self "$@" ;;
   launch) cmd_launch "$@" ;;
   stop) cmd_stop "$@" ;;
   crashed) cmd_crashed "$@" ;;
-  -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $command (see --help)" ;;
 esac

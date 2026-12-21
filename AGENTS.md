@@ -178,12 +178,13 @@ From `android/`:
 | Unit tests only (the fast loop) | `./gradlew testDebugUnitTest` |
 | Android lint (any warning fails) | `./gradlew lint` |
 | Compile the UI tests | `./gradlew assembleDebugAndroidTest` |
-| UI tests (needs a running emulator) | `./gradlew connectedDebugAndroidTest` |
+| UI tests and `rust-adapter`'s instrumented tests (needs a running emulator) | `./gradlew connectedDebugAndroidTest` |
 | Minified Rust smoke test (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest` |
+| `rust-adapter`'s instrumented tests with R8 over its test APK (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
 
-CI's `android-build` job runs all of these except the two that need an emulator, and its `android-emulator` job runs
-those two on an x86_64 emulator with 16 KiB pages (`scripts/ci-android-emulator.sh`); the `android` job is their stable
-status check.
+CI's `android-build` job runs all of these except the three that need an emulator, and its `android-emulator` job runs
+those three on an x86_64 emulator with 16 KiB pages (`scripts/ci-android-emulator.sh`); the `android` job is their
+stable status check.
 
 ### Android done means and tests
 
