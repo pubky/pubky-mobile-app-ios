@@ -290,7 +290,8 @@ For each `pubky` SDK release:
    SDK now refreshes and resends streamed bodies or refuses redirects; either would replace crate code.
 4. Run the crate's integration tests, in `rust/pubky-app-specs-ffi`:
    `TEST_PUBKY_CONNECTION_STRING=postgres://… CARGO_BUILD_JOBS=2 cargo test --locked -- --test-threads=1 --nocapture` (a
-   local Postgres on loopback with a CREATEDB role), and the memory test alone in a fresh process:
+   local Postgres on loopback with a CREATEDB role, and no proxy variable set: the networking tests fail on one, see
+   [networking.md](networking.md)), and the memory test alone in a fresh process:
    `cargo test --locked --lib auth::tests::memory_sink_100mib -- --exact --test-threads=1 --nocapture`. The legacy cookie
    test makes its cookie with a grant sign-up and a signed `AuthToken` sent to `POST /session` (the SDK no longer has a
    cookie sign-up). `auth::fixture` needs neither Postgres nor a testnet: it serves PubkyTLS on loopback with its own key,
