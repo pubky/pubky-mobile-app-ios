@@ -55,6 +55,11 @@ NON_BUILD_EXACT_FILES = frozenset(
         ".github/pull_request_template.md",
         ".github/workflows/nightly-live-tests.yml",
         ".github/workflows/lint.yml",
+        # The workspace manifest and its script point at other repositories; no app builds from them. The script's
+        # tests run in preflight on every change (unittest discover over scripts/).
+        "workspace.toml",
+        "scripts/workspace.py",
+        "scripts/test_workspace.py",
     }
 )
 

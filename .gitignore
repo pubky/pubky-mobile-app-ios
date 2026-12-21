@@ -76,3 +76,7 @@ rust/*/target/
 
 # Python bytecode from running the CI planner tests
 __pycache__/
+
+# Where this machine keeps the repositories named in workspace.toml, and the editor workspace generated from it
+workspace.local.toml
+pubky-native.code-workspace

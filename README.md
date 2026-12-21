@@ -244,6 +244,8 @@ android/                    The Android app (Kotlin, Jetpack Compose); android/R
 shared/                     Synthetic fixtures and expected results for both apps' tests (empty so far)
 docs/                       Architecture notes, the debug fixtures and launch flags, the device acceptance record,
                             the feature parity matrix
+workspace.toml              The repositories this one is developed alongside (the web app) and the web commit the
+                            parity matrix was written against; scripts/workspace.py finds, clones and reads them
 AGENTS.md                   Rules for changes and PRs (CLAUDE.md links to it)
 ```
 

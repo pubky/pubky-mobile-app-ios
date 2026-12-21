@@ -40,6 +40,30 @@ iPhone app's behaviour; [`docs/feature-parity.md`](docs/feature-parity.md) lists
 - A PR for one platform never changes the other's identifiers, URL schemes, signing, distribution setup or version
   numbers.
 
+## Working across web and native
+
+The web app lives in its own repository. [`workspace.toml`](workspace.toml) names it, its default branch and the web
+commit [`docs/feature-parity.md`](docs/feature-parity.md) was written against (the parity baseline).
+`scripts/workspace.py` works from that file; it needs only Python 3.9 and Git.
+
+```sh
+scripts/workspace.py doctor            # what is checked out where, and which checks this machine can run
+scripts/workspace.py clone web         # clone the web app beside this repository, if you have no checkout
+scripts/workspace.py link web <dir>    # or point at a checkout you already have
+scripts/workspace.py show web <path>   # print a web file as it was at the parity baseline
+```
+
+- Before you implement or change a journey in `docs/feature-parity.md`, read its web source at the parity baseline
+  (`show`, or the row's link), and the iOS source the row links. A written brief is not a substitute for either.
+- A row's web links and `parity_baseline` in `workspace.toml` name the same commit. When you compare against a newer
+  web commit, move both, and recheck every row whose web source changed in between, in that PR.
+- When web's behaviour and the native apps' differ and no row records it, add the difference with an owner; do not
+  pick a side silently.
+- `doctor` and `show` never change the web checkout. Changes to the web app are made in its repository, under its
+  own rules; link that PR from the native one when a feature needs both.
+- Where a checkout lives on your machine goes in `workspace.local.toml`, written by `clone` and `link`. It and the
+  editor workspace `scripts/workspace.py editor` generates are git-ignored: never commit them.
+
 ## Setup
 
 - Xcode 27 (27.2 or later) with the iOS 27.2 or later simulator runtime.
