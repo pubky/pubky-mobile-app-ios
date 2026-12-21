@@ -11,19 +11,30 @@ real homeserver. Timings from loopback say nothing about real networks and are n
 
 The tests are in `rust/pubky-app-specs-ffi/src/auth/testnet/networking.rs`, in the `auth::testnet::` set that the
 `rust-linux` CI job runs on one thread with PostgreSQL. To run them alone, in `rust/pubky-app-specs-ffi`, with a
-disposable PostgreSQL as in that job:
+disposable PostgreSQL as in that job, and with no proxy variable in the environment:
 
 ```sh
-TEST_PUBKY_CONNECTION_STRING=postgres://pubky_test@127.0.0.1:5432/postgres \
+env -u ALL_PROXY -u all_proxy -u HTTP_PROXY -u http_proxy -u HTTPS_PROXY -u https_proxy \
+  TEST_PUBKY_CONNECTION_STRING=postgres://pubky_test@127.0.0.1:5432/postgres \
   cargo test --locked --lib auth::testnet::networking -- --test-threads=1 --nocapture
 ```
+
+The SDK, pkarr's relay client and the homeserver send HTTP through reqwest, which takes a proxy from `ALL_PROXY`,
+`HTTP_PROXY` or `HTTPS_PROXY` (upper or lower case) and would send even requests to 127.0.0.1 through it. Before each
+test starts its testnet it fails if any of them is set, in any case and with any value, even an empty one; it names the
+variables and never prints their values. `NO_PROXY=*` is not enough: reqwest applies `*` to domain names only, not to
+IP addresses. reqwest is built here without its `system-proxy` feature, so no operating-system proxy setting applies.
+`proxy_check_refuses_a_proxy_in_the_environment` shows the check failing.
 
 Each test checks that the clients it uses reach only loopback: the DHT disabled or bootstrapped from 127.0.0.1 only, and
 relays disabled or on 127.0.0.1 or `localhost` only, never pkarr's default relays and never an unset bootstrap list, which
 mainline replaces with the public bootstrap nodes. The check reads the builder's `Debug` output and fails closed: if it
-cannot find the DHT and relay settings in a form it understands, it panics. Three tests show it failing:
+cannot find the DHT and relay settings in a form it understands, it panics; a relay entry that still holds a quote or
+a backslash once its own quotes are stripped is one it does not understand. Four tests show it failing:
 `loopback_check_refuses_the_default_network` (the SDK's default client), `loopback_check_refuses_a_public_relay`
-(loopback bootstrap nodes with a non-loopback relay) and `loopback_check_refuses_what_it_cannot_read`.
+(loopback bootstrap nodes with a non-loopback relay), `loopback_check_refuses_what_it_cannot_read` and
+`loopback_check_refuses_relays_it_cannot_split` (two relays printed without a space between them, which would otherwise
+read as one `localhost` URL with the public relay in its path).
 
 The domain tests' HTTPS server listens on 127.0.0.1 only while the record names `localhost`, so they assume `localhost`
 resolves to 127.0.0.1. On the machine these results come from it resolves to `::1` first; the HTTP client is refused there
