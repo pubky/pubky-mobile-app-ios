@@ -267,6 +267,24 @@ struct ComposerLimitTests {
         #expect(rig.model.text == a(1998) + " @", "\"@\" after a space needs one")
     }
 
+    @Test func aMentionThatWouldRunOverLeavesTheTextAlone() {
+        let user = NexusUserDetails(id: String(repeating: "b", count: 52), name: "Ann", bio: "", image: nil, links: nil, status: nil, indexedAt: 1)
+        // "@An" (3 units) becomes "pubky" + 52 + " " (58): the text grows by 55.
+        let rig = Rig()
+        rig.type(a(1942) + " @An")
+        rig.model.isFocused = false
+        rig.model.selectMention(user)
+        #expect(rig.model.text == a(1942) + " @An", "2001 would run over")
+        #expect(rig.model.selection == NSRange(location: 1946, length: 0), "the caret stays")
+        #expect(rig.model.isFocused, "the keyboard stays up")
+
+        rig.type(a(1941) + " @An")
+        rig.model.selectMention(user)
+        #expect(rig.model.text == a(1941) + " pubky\(user.id) ", "exactly 2000 lands")
+        #expect(rig.model.characterCount == limit)
+        #expect(rig.model.selection == NSRange(location: limit, length: 0))
+    }
+
     @Test func textOverTheLimitOnOpenIsKeptWhole() {
         let rig = restored(a(2003))
         #expect(rig.model.text == a(2003), "never cut")
