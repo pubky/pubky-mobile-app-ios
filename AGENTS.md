@@ -181,7 +181,8 @@ From `android/`:
 | UI tests (needs a running emulator) | `./gradlew connectedDebugAndroidTest` |
 | Minified Rust smoke test (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest` |
 
-CI's `android-build` job runs all of these except the two that need an emulator; the `android` job is its stable
+CI's `android-build` job runs all of these except the two that need an emulator, and its `android-emulator` job runs
+those two on an x86_64 emulator with 16 KiB pages (`scripts/ci-android-emulator.sh`); the `android` job is their stable
 status check.
 
 ### Android done means and tests

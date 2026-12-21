@@ -72,13 +72,14 @@ NON_BUILD_PREFIXES = (
 # unknown and runs every platform.
 ANDROID_PREFIXES = ("android/",)
 # bootstrap-android.sh installs the JDK, Android SDK and NDK the Android job builds with; build-android-rust.sh and
-# android_rust.py build the shared crate for Android and check the result. No other job reads them (the crate's own
-# changes, under rust/, still reach every platform).
+# android_rust.py build the shared crate for Android and check the result; ci-android-emulator.sh runs the emulator
+# job. No other job reads them (the crate's own changes, under rust/, still reach every platform).
 ANDROID_ONLY_EXACT_FILES = frozenset(
     {
         "scripts/bootstrap-android.sh",
         "scripts/build-android-rust.sh",
         "scripts/android_rust.py",
+        "scripts/ci-android-emulator.sh",
         "scripts/test_android_rust.py",
     }
 )
