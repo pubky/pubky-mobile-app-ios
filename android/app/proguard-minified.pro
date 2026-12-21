@@ -8,12 +8,28 @@
 -keep class app.pubky.rustadapter.PublicReadException { *; }
 -keep class app.pubky.rustadapter.PublicReadException$* { *; }
 
-# The instrumentation APK does not carry the app's libraries: it calls the copies in the app, so whatever
-# RustCrateSmokeTest calls in the Kotlin standard library and kotlinx.coroutines must survive R8 here. These are the
-# members its compiled code references (runBlocking and the coroutine state machine's helpers); a static check found
-# each one removed without these rules. The `**` patterns cover the facade classes' multifile parts.
--keep class kotlinx.coroutines.BuildersKt** { public static *** runBlocking*(...); }
--keep class kotlin.ResultKt** { public static void throwOnFailure(java.lang.Object); }
--keep class kotlin.coroutines.intrinsics.IntrinsicsKt** { public static java.lang.Object getCOROUTINE_SUSPENDED(); }
--keep class kotlin.coroutines.jvm.internal.SpillingKt** { public static *; }
--keep class kotlin.jvm.internal.Intrinsics { public static boolean areEqual(...); }
+# The instrumentation APK leaves out every library the app already has and calls the app's copies, so what the test
+# runner, JUnit and RustCrateSmokeTest use from them must survive R8 here, or the run fails on the device (the runner
+# itself crashed on androidx.tracing.Trace). CI's `android_rust.py check-test-apk` lists anything missing: keep it
+# below. Whole classes, so the next use of one costs no new rule; `**` covers a Kotlin facade's multifile parts.
+-keep class androidx.concurrent.futures.CallbackToFutureAdapter** { *; }
+-keep class androidx.tracing.Trace { *; }
+-keep class com.google.common.util.concurrent.ListenableFuture { *; }
+-keep class kotlin.LazyKt** { *; }
+-keep class kotlin.ResultKt** { *; }
+-keep class kotlin.collections.AbstractIterator { *; }
+-keep class kotlin.collections.CollectionsKt** { *; }
+-keep class kotlin.coroutines.intrinsics.IntrinsicsKt** { *; }
+-keep class kotlin.coroutines.jvm.internal.DebugProbesKt { *; }
+-keep class kotlin.coroutines.jvm.internal.SpillingKt** { *; }
+-keep class kotlin.io.CloseableKt { *; }
+-keep class kotlin.jvm.internal.Intrinsics { *; }
+-keep class kotlin.jvm.internal.Reflection { *; }
+-keep class kotlin.jvm.internal.StringCompanionObject { *; }
+-keep class kotlin.reflect.KClass { *; }
+-keep class kotlin.time.Duration** { *; }
+-keep class kotlinx.coroutines.BuildersKt** { *; }
+-keep class kotlinx.coroutines.CancellableContinuation { *; }
+-keep class kotlinx.coroutines.Dispatchers { *; }
+-keep class kotlinx.coroutines.ExecutorsKt** { *; }
+-keep class kotlinx.coroutines.TimeoutKt** { *; }

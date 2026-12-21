@@ -187,8 +187,12 @@ Linux server.
 - `rust-adapter`'s manifest holds the INTERNET permission, merged into the app: without it Android refuses the DHT
   node's socket, the client cannot be built and every read fails as `Unreachable`. The first emulator run of the smoke
   test found exactly that.
-- `proguard-minified.pro` also keeps the few Kotlin standard library and kotlinx.coroutines members the smoke test's
-  compiled code calls: the instrumentation APK uses the app's copies of those libraries, and R8 had removed them.
+- The minified instrumentation APK leaves out the libraries the app already has and runs against the app's copies, so
+  what the test runner, JUnit and the smoke test use from them (AndroidX tracing, Kotlin and kotlinx.coroutines
+  classes) has to survive R8: `proguard-minified.pro` keeps those classes. CI checks it before any emulator starts:
+  `../scripts/android_rust.py check-test-apk` reads both APKs with the build tools' `dexdump` and fails on any class,
+  method or field that code refers to and neither APK defines. Without these rules the runner crashed at start on the
+  emulator (`androidx.tracing.Trace`).
 
 ## Emulator check
 

@@ -556,6 +556,16 @@ jobs:
         working-directory: android
         run: ./gradlew --stacktrace -Ppubky.testBuildType=minified assembleMinifiedAndroidTest
 
+      # The minified instrumentation APK runs against the app's copies of the libraries both use: every class and member
+      # its runner, JUnit and the smoke test refer to must have survived R8 (keep rules: app/proguard-minified.pro).
+      - name: Check the minified instrumentation tests find what they use
+        run: |
+          build_tools="$(sed -n 's/^buildTools = "\(.*\)"$/\1/p' android/gradle/libs.versions.toml)"
+          python3 -I scripts/android_rust.py check-test-apk "$ANDROID_HOME/build-tools/$build_tools/dexdump" \
+            android/app/build/outputs/apk/minified/app-minified.apk \
+            android/app/build/outputs/apk/androidTest/minified/app-minified-androidTest.apk \
+            Landroidx/test/ Lorg/junit/ Ljunit/ Lorg/hamcrest/ Lapp/pubky/RustCrateSmokeTest
+
       # Exactly the expected native libraries per ABI, stored uncompressed on 16 KiB boundaries, 16 KiB LOAD-aligned.
       - name: Check the APKs' native libraries
         run: |

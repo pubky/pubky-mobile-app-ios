@@ -24,7 +24,10 @@ from android_rust import (  # noqa: E402
     check_apk,
     check_library,
     check_libs,
+    check_test_apk,
     internalize_kotlin,
+    parse_dexdump,
+    unresolved_references,
 )
 
 AARCH64 = 183
@@ -363,6 +366,127 @@ class CheckApkTests(unittest.TestCase):
             path.write_bytes(b"not a zip")
             self.assertEqual(len(check_apk(path, ["x86_64"])), 1)
 
+
+
+def dex_class(descriptor: str, superclass: str = "Ljava/lang/Object;", interfaces: tuple[str, ...] = (),
+              methods: tuple[tuple[str, str], ...] = (), code: tuple[str, ...] = ()) -> str:
+    """One class as `dexdump -d -n` prints it; `code` lines go into the first method's body."""
+    lines = [
+        f"Class #0            -",
+        f"  Class descriptor  : '{descriptor}'",
+        "  Access flags      : 0x0011 (PUBLIC FINAL)",
+        f"  Superclass        : '{superclass}'",
+        "  Interfaces        -",
+    ]
+    lines += [f"    #{index}              : '{interface}'" for index, interface in enumerate(interfaces)]
+    lines += ["  Static fields     -", "  Instance fields   -", "  Direct methods    -", "  Virtual methods   -"]
+    for index, (name, signature) in enumerate(methods):
+        lines += [
+            f"    #{index}              : (in {descriptor})",
+            f"      name          : '{name}'",
+            f"      type          : '{signature}'",
+            "      access        : 0x0001 (PUBLIC)",
+            "      code          -",
+        ]
+        if index == 0:
+            lines += [f"0b0760: 7010 ad21 0000                         |0000: {line}" for line in code]
+    return "\n".join(lines) + "\n"
+
+
+class CheckTestApkTests(unittest.TestCase):
+    APP = (
+        dex_class("Lkotlinx/coroutines/BuildersKt;", superclass="Lkotlinx/coroutines/BuildersKt__X;")
+        + dex_class("Lkotlinx/coroutines/BuildersKt__X;", methods=(("runBlocking", "(Ljava/lang/Object;)V"),))
+        + dex_class("Lapp/pubky/Core;", interfaces=("Lapp/pubky/Named;",), methods=(("start", "()V"),))
+        + dex_class("Lapp/pubky/Named;", methods=(("name", "()Ljava/lang/String;"),))
+    )
+
+    def test_parses_classes_members_and_references(self) -> None:
+        classes = parse_dexdump(
+            dex_class(
+                "Lapp/T;",
+                superclass="Lapp/Base;",
+                interfaces=("Lapp/I;",),
+                methods=(("run", "()V"), ("<init>", "()V")),
+                code=(
+                    "invoke-static {}, Lapp/A;.go:(I)V // method@0001",
+                    "sget-object v0, Lapp/B;.INSTANCE:Lapp/B; // field@0002",
+                    "check-cast v0, Lapp/C; // type@0003",
+                    "new-array v0, v1, [Lapp/D; // type@0004",
+                ),
+            )
+        )
+        found = classes["Lapp/T;"]
+        self.assertEqual(found.superclass, "Lapp/Base;")
+        self.assertEqual(found.interfaces, ["Lapp/I;"])
+        self.assertEqual(found.members, {("run", "()V"), ("<init>", "()V")})
+        self.assertEqual(
+            found.references,
+            {("Lapp/A;", "go", "(I)V"), ("Lapp/B;", "INSTANCE", "Lapp/B;"), ("Lapp/C;", None, ""), ("[Lapp/D;", None, "")},
+        )
+
+    def test_resolves_members_through_superclasses_interfaces_and_the_framework(self) -> None:
+        test = dex_class(
+            "Lapp/pubky/SmokeTest;",
+            superclass="Landroid/app/Activity;",
+            methods=(("t", "()V"),),
+            code=(
+                "invoke-static {}, Lkotlinx/coroutines/BuildersKt;.runBlocking:(Ljava/lang/Object;)V // method@1",
+                "invoke-interface {}, Lapp/pubky/Core;.name:()Ljava/lang/String; // method@2",
+                "invoke-virtual {}, Lapp/pubky/SmokeTest;.finish:()V // method@3",
+                "invoke-virtual {}, Ljava/lang/Object;.hashCode:()I // method@4",
+                "new-array v0, v1, [Lapp/pubky/Core; // type@5",
+            ),
+        )
+        self.assertEqual(unresolved_references(parse_dexdump(self.APP), parse_dexdump(test), ["Lapp/pubky/"]), [])
+
+    def test_reports_a_removed_class_and_a_removed_member(self) -> None:
+        test = dex_class(
+            "Lapp/pubky/SmokeTest;",
+            interfaces=("Lkotlin/jvm/functions/Function0;",),
+            methods=(("t", "()V"),),
+            code=(
+                "invoke-static {}, Landroidx/tracing/Trace;.beginSection:(Ljava/lang/String;)V // method@1",
+                "invoke-virtual {}, Lapp/pubky/Core;.stop:()V // method@2",
+            ),
+        )
+        problems = unresolved_references(parse_dexdump(self.APP), parse_dexdump(test), ["Lapp/pubky/"])
+        self.assertEqual(
+            problems,
+            [
+                "Lapp/pubky/SmokeTest; uses Landroidx/tracing/Trace;, which neither APK defines",
+                "Lapp/pubky/SmokeTest; uses Lapp/pubky/Core;.stop:()V, which neither APK defines",
+                "Lapp/pubky/SmokeTest; uses Lkotlin/jvm/functions/Function0;, which neither APK defines",
+            ],
+        )
+
+    def test_ignores_classes_outside_the_prefixes(self) -> None:
+        test = dex_class("Landroidx/compose/X;", code=("check-cast v0, Lgone/Y; // type@1",), methods=(("a", "()V"),))
+        self.assertEqual(unresolved_references(parse_dexdump(self.APP), parse_dexdump(test), ["Lapp/pubky/"]), [])
+
+    def test_runs_dexdump_on_both_apks(self) -> None:
+        test = dex_class("Lapp/pubky/SmokeTest;", methods=(("t", "()V"),), code=("check-cast v0, Lgone/Y; // type@1",))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "app.apk.txt").write_text(self.APP)
+            (root / "test.apk.txt").write_text(test)
+            dexdump = root / "dexdump"
+            dexdump.write_text(f"#!{sys.executable}\nimport sys\nsys.stdout.write(open(sys.argv[-1] + '.txt').read())\n")
+            dexdump.chmod(0o755)
+            app_apk, test_apk = root / "app.apk", root / "test.apk"
+            self.assertEqual(
+                check_test_apk(dexdump, app_apk, test_apk, ["Lapp/pubky/"]),
+                ["Lapp/pubky/SmokeTest; uses Lgone/Y;, which neither APK defines"],
+            )
+            self.assertEqual(
+                check_test_apk(dexdump, app_apk, test_apk, ["Lmissing/"]),
+                ["test.apk: no class starts with Lmissing/"],
+            )
+            failing = root / "failing"
+            failing.write_text(f"#!{sys.executable}\nimport sys\nsys.exit('no dex')\n")
+            failing.chmod(0o755)
+            [problem] = check_test_apk(failing, app_apk, test_apk, ["Lapp/pubky/"])
+            self.assertIn("dexdump failed: no dex", problem)
 
 if __name__ == "__main__":
     unittest.main()

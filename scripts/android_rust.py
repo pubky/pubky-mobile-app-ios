@@ -5,9 +5,13 @@
                                                 with error fields named `message` fixed (see fix_message_fields)
     android_rust.py check-libs DIR ABI...       check DIR/<abi>/libpubky_app_specs_ffi.so for each ABI, and nothing else
     android_rust.py check-apk APK ABI...        check the native libraries an APK packages
+    android_rust.py check-test-apk DEXDUMP APP_APK TEST_APK PREFIX...
+                                                check that the test APK's code under each class PREFIX finds every
+                                                class and member it uses in one of the two APKs or in Android itself
 
-scripts/build-android-rust.sh runs the first two; CI runs check-apk on the debug and minified APKs. The checks read the
-ELF and ZIP files themselves, so they need no NDK.
+scripts/build-android-rust.sh runs the first two; CI runs check-apk on the debug and minified APKs, and check-test-apk on
+the minified app and its instrumentation APK. The ELF and ZIP checks read the files themselves, so they need no NDK;
+check-test-apk reads the DEX files through the build tools' dexdump.
 
 What a library must be (check-libs):
   - DIR holds exactly one directory per expected ABI, each holding exactly the crate's library;
@@ -26,15 +30,24 @@ What an APK must hold (check-apk):
     straight from the APK on 16 KiB-page devices;
   - every native library an ELF file for its ABI's machine with 16 KiB LOAD alignment; the crate's library also passes
     every check-libs rule.
+
+What a minified instrumentation APK must find (check-test-apk): the instrumentation APK leaves out every library the app
+already has, and runs against the app's copies of them. When R8 has removed one of those classes or members from the
+app, the test fails on the device with NoClassDefFoundError or NoSuchMethodError, or crashes the runner before any test
+starts. So every class, method and field that the test APK's code under the given prefixes (the runner, JUnit, the
+tests that run on the minified build) refers to must be defined in one of the two APKs, on the class's superclass or
+interface chain, or in Android's own packages (FRAMEWORK_PREFIXES). It flags a reference in code that never runs too:
+the fix, a keep rule in app/proguard-minified.pro, costs nothing.
 """
 
 from __future__ import annotations
 
 import re
 import struct
+import subprocess
 import sys
 import zipfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 LIBRARY = "libpubky_app_specs_ffi.so"
@@ -348,6 +361,152 @@ def check_apk(path: Path, abis: list[str]) -> list[str]:
     return problems
 
 
+# Packages the device provides. `Landroid/` does not cover AndroidX (`Landroidx/`), which apps package themselves.
+FRAMEWORK_PREFIXES = (
+    "Landroid/",
+    "Ldalvik/",
+    "Ljava/",
+    "Ljavax/crypto/",
+    "Ljavax/microedition/",
+    "Ljavax/net/",
+    "Ljavax/security/",
+    "Ljavax/sql/",
+    "Ljavax/xml/",
+    "Lorg/apache/http/",
+    "Lorg/json/",
+    "Lorg/w3c/",
+    "Lorg/xml/",
+)
+
+
+@dataclass
+class DexClass:
+    superclass: str | None = None
+    interfaces: list[str] = field(default_factory=list)
+    members: set[tuple[str, str]] = field(default_factory=set)
+    # (class, member name or None for the class itself, member type or signature)
+    references: set[tuple[str, str | None, str]] = field(default_factory=set)
+
+
+_DEX_CLASS = re.compile(r"^\s*Class descriptor\s*:\s*'([^']+)'")
+_DEX_SUPERCLASS = re.compile(r"^\s*Superclass\s*:\s*'([^']+)'")
+_DEX_INTERFACE = re.compile(r"^\s*#\d+\s*:\s*'([^']+)'")
+_DEX_MEMBER_NAME = re.compile(r"^\s*name\s*:\s*'([^']*)'")
+_DEX_MEMBER_TYPE = re.compile(r"^\s*type\s*:\s*'([^']*)'")
+_DEX_MEMBER_REFERENCE = re.compile(r"(\[*L[^;\s]+;)\.([^:\s]+):(\S+) // (?:method|field)@")
+_DEX_TYPE_REFERENCE = re.compile(r"(\[*L[^;\s]+;) // type@")
+
+
+def parse_dexdump(text: str) -> dict[str, DexClass]:
+    """The classes in `dexdump -d` output: superclass, interfaces, declared members and what their code refers to."""
+    classes: dict[str, DexClass] = {}
+    current: DexClass | None = None
+    in_interfaces = False
+    name: str | None = None
+    for line in text.splitlines():
+        if match := _DEX_CLASS.match(line):
+            current = classes.setdefault(match.group(1), DexClass())
+            in_interfaces = False
+            name = None
+            continue
+        if current is None:
+            continue
+        if match := _DEX_SUPERCLASS.match(line):
+            current.superclass = match.group(1)
+        elif line.strip().startswith("Interfaces"):
+            in_interfaces = True
+        elif line.strip().startswith(("Static fields", "Instance fields", "Direct methods", "Virtual methods")):
+            in_interfaces = False
+        elif in_interfaces and (match := _DEX_INTERFACE.match(line)):
+            current.interfaces.append(match.group(1))
+        elif match := _DEX_MEMBER_NAME.match(line):
+            name = match.group(1)
+        elif name is not None and (match := _DEX_MEMBER_TYPE.match(line)):
+            current.members.add((name, match.group(1)))
+            name = None
+        elif "|" in line:
+            for owner, member, signature in _DEX_MEMBER_REFERENCE.findall(line):
+                current.references.add((owner, member, signature))
+            for owner in _DEX_TYPE_REFERENCE.findall(line):
+                current.references.add((owner, None, ""))
+    return classes
+
+
+def _element(descriptor: str) -> str:
+    return descriptor.lstrip("[")
+
+
+def _is_framework(descriptor: str) -> bool:
+    element = _element(descriptor)
+    return not element.startswith("L") or element.startswith(FRAMEWORK_PREFIXES)
+
+
+# Every class reaches java.lang.Object, so it answers only for its own methods, not as "the framework".
+_OBJECT_METHODS = frozenset(
+    {"<init>", "clone", "equals", "finalize", "getClass", "hashCode", "notify", "notifyAll", "toString", "wait"}
+)
+
+
+def _defines(classes: dict[str, DexClass], owner: str, member: str, signature: str) -> bool:
+    """Whether `owner` or a class it extends or implements declares the member (the framework is assumed to)."""
+    pending, seen = [owner], set()
+    while pending:
+        descriptor = pending.pop()
+        if descriptor in seen:
+            continue
+        seen.add(descriptor)
+        if descriptor == "Ljava/lang/Object;":
+            if member in _OBJECT_METHODS:
+                return True
+            continue
+        if _is_framework(descriptor):
+            return True  # a framework class's members are not listed; assume the device has it
+        found = classes.get(descriptor)
+        if found is None:
+            continue
+        if (member, signature) in found.members:
+            return True
+        pending.extend(found.interfaces)
+        if found.superclass:
+            pending.append(found.superclass)
+    return False
+
+
+def unresolved_references(app: dict[str, DexClass], test: dict[str, DexClass], prefixes: list[str]) -> list[str]:
+    """What the test APK's classes under `prefixes` use that neither APK nor the framework defines, sorted."""
+    classes = {**app, **test}
+    problems: set[str] = set()
+    for descriptor, found in test.items():
+        if not descriptor.startswith(tuple(prefixes)):
+            continue
+        uses = {(found.superclass, None, "")} if found.superclass else set()
+        uses |= {(interface, None, "") for interface in found.interfaces} | found.references
+        for owner, member, signature in uses:
+            if _is_framework(owner):
+                continue
+            if _element(owner) not in classes:
+                problems.add(f"{descriptor} uses {_element(owner)}, which neither APK defines")
+            elif member is not None and not owner.startswith("[") and not _defines(classes, owner, member, signature):
+                problems.add(f"{descriptor} uses {owner}.{member}:{signature}, which neither APK defines")
+    return sorted(problems)
+
+
+def check_test_apk(dexdump: Path, app_apk: Path, test_apk: Path, prefixes: list[str]) -> list[str]:
+    dumps = []
+    for apk in (app_apk, test_apk):
+        # DEX strings are Modified UTF-8, which Python's codec rejects in places; names the check compares are ASCII.
+        result = subprocess.run(
+            [str(dexdump), "-d", "-n", str(apk)], capture_output=True, encoding="utf-8", errors="replace"
+        )
+        if result.returncode != 0:
+            return [f"{apk}: dexdump failed: {result.stderr.strip()[-300:]}"]
+        dumps.append(parse_dexdump(result.stdout))
+    app, test = dumps
+    if not any(descriptor.startswith(tuple(prefixes)) for descriptor in test):
+        return [f"{test_apk.name}: no class starts with {', '.join(prefixes)}"]
+    return unresolved_references(app, test, prefixes)
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[0] == "internalize":
         source, destination = Path(argv[1]), Path(argv[2])
@@ -375,6 +534,17 @@ def main(argv: list[str]) -> int:
         if problems:
             return 1
         print(f"android_rust: {apk.name}: {', '.join(abis)} passed (contents, stored, 16 KiB aligned)", file=sys.stderr)
+        return 0
+    if len(argv) >= 5 and argv[0] == "check-test-apk":
+        dexdump, app_apk, test_apk, prefixes = Path(argv[1]), Path(argv[2]), Path(argv[3]), argv[4:]
+        problems = check_test_apk(dexdump, app_apk, test_apk, prefixes)
+        for problem in problems:
+            print(f"android_rust: {problem}", file=sys.stderr)
+        if problems:
+            print(f"android_rust: {len(problems)} problem(s); keep what is missing in app/proguard-minified.pro",
+                  file=sys.stderr)
+            return 1
+        print(f"android_rust: {test_apk.name}: every reference from {', '.join(prefixes)} resolves", file=sys.stderr)
         return 0
     print(__doc__.split("\n\n")[1], file=sys.stderr)
     return 2
