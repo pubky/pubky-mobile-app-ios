@@ -1,9 +1,12 @@
-// The Android side of the shared Rust crate (../../rust/pubky-app-specs-ffi). Empty in this first slice: the next
-// change adds the UniFFI Kotlin bindings (generated, git-ignored, internal to this module), the native libraries for
-// arm64-v8a and x86_64, JNA, and the R8 rules they need. The app reaches Rust only through this module.
+// The Android side of the shared Rust crate (../../rust/pubky-app-specs-ffi). The app reaches Rust only through this
+// module's public API (PubkyCore, PublicReads); the UniFFI bindings are generated `internal` to it.
+// ../../scripts/build-android-rust.sh stages its inputs in generated/ (git-ignored): the bindings, the stripped
+// libraries for arm64-v8a and x86_64, and rustls-platform-verifier's Maven directory.
 plugins {
     alias(libs.plugins.android.library)
 }
+
+val rustOutputs: Directory = layout.projectDirectory.dir("generated")
 
 android {
     namespace = "app.pubky.rustadapter"
@@ -19,6 +22,13 @@ android {
         consumerProguardFiles("consumer-rules.pro")
     }
 
+    sourceSets {
+        getByName("main") {
+            kotlin.directories.add(rustOutputs.dir("kotlin").asFile.path)
+            jniLibs.directories.add(rustOutputs.dir("jniLibs").asFile.path)
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.toVersion(libs.versions.jvmTarget.get())
         targetCompatibility = JavaVersion.toVersion(libs.versions.jvmTarget.get())
@@ -30,4 +40,32 @@ android {
         // As in :app: checks that change with new releases, not with this code.
         disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable")
     }
+}
+
+// Fails early, with the fix, when the Rust outputs were never built in this checkout.
+val checkRustOutputs = tasks.register("checkRustOutputs") {
+    val required = listOf(
+        "kotlin/app/pubky/rustadapter/ffi/pubky_app_specs_ffi.kt",
+        "jniLibs/arm64-v8a/libpubky_app_specs_ffi.so",
+        "jniLibs/x86_64/libpubky_app_specs_ffi.so",
+    ).map { rustOutputs.file(it).asFile }
+    doLast {
+        val missing = required.filterNot { it.isFile }
+        if (missing.isNotEmpty()) {
+            throw GradleException(
+                "Rust outputs missing: ${missing.joinToString()}. From the repository root, run " +
+                    "scripts/build-android-rust.sh (android/README.md, \"The Rust crate\").",
+            )
+        }
+    }
+}
+tasks.named("preBuild") { dependsOn(checkRustOutputs) }
+
+dependencies {
+    // The bindings' public API is coroutines (suspend functions): callers need them too.
+    api(libs.kotlinx.coroutines.android)
+    implementation(variantOf(libs.jna) { artifactType("aar") })
+    implementation(libs.rustls.platform.verifier)
+
+    testImplementation(libs.junit)
 }

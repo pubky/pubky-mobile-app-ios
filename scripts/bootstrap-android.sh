@@ -177,6 +177,7 @@ local_properties="$repo_root/android/local.properties"
 } > "$work/local.properties"
 cp "$work/local.properties" "$local_properties"
 
-log "done. Next:"
+log "done. Next (the Rust step needs rustup and python3):"
 log "  eval \"\$(scripts/bootstrap-android.sh --print-env)\""
+log "  scripts/build-android-rust.sh"
 log "  cd android && ./gradlew assembleDebug"

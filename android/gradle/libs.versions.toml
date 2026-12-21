@@ -18,7 +18,8 @@ buildTools = "37.0.0"
 # gradle/gradle-daemon-jvm.properties.
 jvmTarget = "17"
 
-# Recorded for the Rust integration that comes next. Nothing installs or uses them yet.
+# The NDK cross-compiles the shared Rust crate (../scripts/build-android-rust.sh; scripts/bootstrap-android.sh installs
+# it). CMake is recorded but unused: the crate's C dependencies build with the NDK's clang through the cc crate.
 ndk = "30.0.16248370"
 cmake = "4.4.5"
 
@@ -26,6 +27,13 @@ cmake = "4.4.5"
 composeBom = "2026.12.00"
 activityCompose = "1.13.1"
 junit = "4.13.2"
+# The Rust adapter: JNA (the AAR, with libjnidispatch.so per ABI) for UniFFI's Kotlin bindings, coroutines for their
+# async calls, and rustls-platform-verifier's Kotlin component, which the Rust TLS verifier calls through JNI. That
+# component comes from the locked rustls-platform-verifier-android crate (staged by ../scripts/build-android-rust.sh), so
+# its version must match Cargo.lock.
+jna = "5.19.1"
+kotlinxCoroutines = "1.11.0"
+rustlsPlatformVerifier = "0.1.1"
 androidxTestExtJunit = "1.3.0"
 androidxTestRunner = "1.7.0"
 
@@ -41,6 +49,9 @@ androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 androidx-test-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxTestExtJunit" }
 androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidxTestRunner" }
 junit = { module = "junit:junit", version.ref = "junit" }
+jna = { module = "net.java.dev.jna:jna", version.ref = "jna" }
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
+rustls-platform-verifier = { module = "rustls:rustls-platform-verifier", version.ref = "rustlsPlatformVerifier" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

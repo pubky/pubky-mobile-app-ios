@@ -9,18 +9,20 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
 - A Gradle project that builds with pinned versions of every tool (see [Pins](#pins)), and a script that installs
   them on Linux.
 - One screen: a Compose activity showing the app's name, with a stable test tag (`home.appName`). There is no
-  sign-in, no network access and no data yet.
-- The shared Rust crate built for Android: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and
-  x86_64, generates the Kotlin bindings and checks the libraries (see [The Rust crate](#the-rust-crate)). Nothing in
-  the Gradle build uses them yet.
-- A JVM unit test, and a Compose UI test that compiles but has only run where an emulator exists (not yet: see
-  [Emulator check](#emulator-check)).
-- CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and runs its static
-  checks, assembles the debug and minified builds and the instrumentation test APK, runs Android lint and the JVM unit
-  tests. `android` is its required-check gate.
+  sign-in and no data yet; nothing the app shows uses the network.
+- The shared Rust crate inside the app: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and x86_64
+  and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
+  component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
+  public API so far is `PubkyCore` (initialisation) and `PublicReads` (the crate's public reads), which no screen uses
+  yet.
+- JVM unit tests (the app container; the adapter's error mapping), a Compose UI test and the Rust smoke test
+  (`RustCrateSmokeTest`), which compile but have not run on an emulator yet (see [Emulator check](#emulator-check)).
+- CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
+  libraries, assembles the debug and minified builds and checks their native libraries, assembles the instrumentation
+  test APKs for debug and minified, runs Android lint and the JVM unit tests. `android` is its required-check gate.
 
-Not yet: the Rust libraries and bindings packaged into the app (JNA, the TLS verifier's initialisation, R8 rules),
-callback URL schemes and intent filters, signing, a launcher icon and the design system's theme.
+Not yet: an emulator run in CI, callback URL schemes and intent filters, signing, a launcher icon and the design
+system's theme.
 
 ## Layout
 
@@ -31,8 +33,10 @@ callback URL schemes and intent filters, signing, a launcher icon and the design
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
-| `app/src/androidTest/` | Compose UI tests; they run on an emulator. |
-| `rust-adapter/` | The Android side of the Rust crate. No code yet; `../scripts/build-android-rust.sh` stages its inputs in `rust-adapter/generated/` (git-ignored). The app will reach Rust only through it. |
+| `app/src/androidTest/` | Compose UI tests and the Rust smoke test; they run on an emulator. |
+| `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the smoke test calls that the app does not use yet, and its test APK's rules. |
+| `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
+| `rust-adapter/src/test/` | The adapter's JVM unit tests. |
 | `gradle/libs.versions.toml` | Every version: plugins, libraries, SDK levels, build tools and the NDK. |
 | `gradle/verification-metadata.xml` | The SHA-256 of every dependency the build downloads (see [Dependency verification](#dependency-verification)). |
 | `gradle/gradle-daemon-jvm.properties` | The JDK major version the build runs on. |
@@ -45,7 +49,7 @@ Package names (`namespace = "app.pubky"`) are independent of the application ID:
 |------------|----------------|----|-------------|-----|
 | `debug` | `app.pubky.mobile.debug` | off | the local debug key | development; installs beside a release build |
 | `release` | `app.pubky.mobile` | on, with resource shrinking | nothing (unsigned) | the store build, once signing is decided |
-| `minified` | `app.pubky.mobile.minified` | on (copies `release`) | the local debug key | the minified smoke tests that come with the Rust integration |
+| `minified` | `app.pubky.mobile.minified` | on (copies `release`, plus `proguard-minified.pro`) | the local debug key | the minified smoke test, `RustCrateSmokeTest` |
 
 Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today there are two,
 both from Compose: the preview tooling (`ui-tooling`) and the test manifest (`ui-test-manifest`).
@@ -74,9 +78,14 @@ store upload, and the minimum version can be raised later but not usefully lower
 
 ```sh
 scripts/bootstrap-android.sh            # from the repository root; asks you to accept the Android SDK licences
-eval "$(scripts/bootstrap-android.sh --print-env)"   # JAVA_HOME and ANDROID_HOME for this shell
+eval "$(scripts/bootstrap-android.sh --print-env)"   # JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME for this shell
+scripts/build-android-rust.sh           # the shared Rust crate for both ABIs, into rust-adapter/generated/
 cd android && ./gradlew assembleDebug
 ```
+
+Gradle fails until `scripts/build-android-rust.sh` has run in the checkout (and again after any change under `rust/`).
+That step needs [rustup](https://rustup.rs) and Python 3.9 or later: the crate's `rust-toolchain.toml` makes rustup
+fetch Rust 1.99.1, and the script adds the two Android targets itself. A cold run takes a few minutes.
 
 The script needs `curl`, `unzip`, `tar`, `sha1sum` and `sha256sum`, and installs into your home directory only: the
 JDK under `~/.local/jdks`, the SDK under `~/Android/Sdk` (`PUBKY_JDK_DIR` and `PUBKY_ANDROID_SDK` move them). It
@@ -100,13 +109,17 @@ It never needs Xcode or the iOS Rust build, and nothing it installs is needed by
 3. With `JAVA_HOME` set: `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$HOME/Android/Sdk" --licenses`,
    then `... --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"`, and
    `export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/30.0.16248370"`.
-4. `echo "sdk.dir=$HOME/Android/Sdk" > android/local.properties`, then `cd android && ./gradlew assembleDebug`.
+4. Rust: install [rustup](https://rustup.rs); Python 3.9 or later must be on `PATH`. From the repository root, with
+   `ANDROID_NDK_HOME` set, run `scripts/build-android-rust.sh` (rustup fetches Rust 1.99.1 and the Android targets; the
+   script uses the NDK's `darwin-x86_64` tools).
+5. `echo "sdk.dir=$HOME/Android/Sdk" > android/local.properties`, then `cd android && ./gradlew assembleDebug`.
 
 `gradle/verification-metadata.xml` already lists the macOS `aapt2` artifact, which AGP picks by host OS.
 
 ## Commands
 
-From `android/`, with the environment from `--print-env`:
+From `android/`, with the environment from `--print-env`, after `../scripts/build-android-rust.sh` has run once in the
+checkout (and again after any change under `../rust/`):
 
 | What | Command |
 |------|---------|
@@ -116,7 +129,10 @@ From `android/`, with the environment from `--print-env`:
 | Android lint (warnings fail) | `./gradlew lint` |
 | Compile the UI tests | `./gradlew assembleDebugAndroidTest` |
 | UI tests on a running emulator | `./gradlew connectedDebugAndroidTest` |
-| What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest` |
+| Compile the tests against the minified build | `./gradlew -Ppubky.testBuildType=minified assembleMinifiedAndroidTest` |
+| Minified Rust smoke test on a running emulator | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest` |
+| Check an APK's native libraries | `python3 ../scripts/android_rust.py check-apk app/build/outputs/apk/minified/app-minified.apk arm64-v8a x86_64` |
+| What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest`, the minified test APK and `check-apk` on the debug and minified APKs |
 
 ## The Rust crate
 
@@ -133,7 +149,9 @@ From `android/`, with the environment from `--print-env`:
 3. generates the Kotlin bindings with the crate's own `uniffi-bindgen`, built for the host from the same lockfile (so
    the same UniFFI), from each ABI's library, and fails unless they are identical; then makes every top-level
    declaration `internal` (`../scripts/android_rust.py internalize`), so no generated type can leave the
-   `rust-adapter` module. Package `app.pubky.rustadapter.ffi` (`uniffi.toml`, `[bindings.kotlin]`);
+   `rust-adapter` module. Package `app.pubky.rustadapter.ffi` (`uniffi.toml`, `[bindings.kotlin]`). One fix to
+   UniFFI 0.25.3's output on the way: an error field named `message` (`AppError::Validation`, `SpecsError::Validation`)
+   is declared beside the `message` it overrides from `Throwable` and does not compile, so it becomes that override;
 4. strips the copies that will be packaged (`llvm-strip --strip-all`; the dynamic symbols JNA resolves stay): about
    4.7 MB for arm64-v8a and 5.8 MB for x86_64;
 5. copies rustls-platform-verifier's Kotlin component (a local Maven repository inside the
@@ -141,11 +159,48 @@ From `android/`, with the environment from `--print-env`:
 6. checks the stripped libraries (`../scripts/android_rust.py check-libs`): exactly the two ABI directories with one
    library each; a 64-bit shared object for the right machine; every LOAD segment aligned to 16 KiB or more; no symbol
    table or debug sections; only Android system libraries needed (`libc`, `libm`, `libdl`, `liblog`, `libandroid`);
-   UniFFI's contract-version function exported.
+   UniFFI's contract-version function and the JNI entry point (`Java_app_pubky_rustadapter_RustPlatform_nativeInit`)
+   exported.
 
 The output goes to `rust-adapter/generated/` (`jniLibs/<abi>/`, `kotlin/`, `maven/`), git-ignored and replaced as a
 whole only when every step passed. `--abi x86_64` builds one ABI; a cold x86_64 build took 81 s on this repository's
 Linux server.
+
+### In the app
+
+- `rust-adapter` compiles `generated/kotlin/` with its own code and packages `generated/jniLibs/`. Its dependencies:
+  JNA 5.19.1 as the AAR (`libjnidispatch.so` per ABI), kotlinx-coroutines 1.11.0 (the bindings' async calls; an `api`
+  dependency, since the adapter's API is `suspend`), and `rustls:rustls-platform-verifier:0.1.1` from
+  `generated/maven/` only (an `exclusiveContent` repository in `settings.gradle.kts`; checksummed like every artifact).
+  The app keeps only arm64-v8a and x86_64 (`abiFilters`), dropping JNA's other ABIs.
+- `PubkyApplication.onCreate` calls `PubkyCore.initialize`: it loads `libpubky_app_specs_ffi.so`, calls the crate's
+  one JNI function (`RustPlatform.nativeInit`), which hands rustls-platform-verifier the JVM and the application
+  context, and touches the bindings so they check their contract with the library. A missing library or a mismatch
+  throws, and the app does not start. Until `nativeInit` has run, the crate builds no HTTP client: every call that
+  needs one fails as `AppError::Network` (`PublicReadException.Unreachable`) instead of reaching the verifier, whose
+  use before initialisation is a panic and so a crash (`../rust/pubky-app-specs-ffi/src/platform.rs`). JNA then loads
+  the same library, by the same name, and gets the same handle.
+- R8 (`rust-adapter/consumer-rules.pro`): JNA, the generated bindings (JNA reads them by name) and the verifier's
+  Kotlin component (Rust calls it by name) are kept whole; `RustPlatform`'s native method keeps its name.
+- The APKs are checked by `../scripts/android_rust.py check-apk`: per ABI, exactly `libpubky_app_specs_ffi.so`,
+  `libjnidispatch.so` and Compose's `libandroidx.graphics.path.so`, each stored uncompressed at a 16 KiB-aligned
+  offset and 16 KiB LOAD-aligned for its machine. A dependency that starts packaging native code fails the check until
+  it is added there. `zipalign -c -P 16 -v 4` agrees on the minified APK.
+- `RustCrateSmokeTest` (`app/src/androidTest/`) is the minified smoke test: the crate was initialised at start and
+  initialising again is a no-op; a public read of a bad address crosses the bindings asynchronously and comes back as
+  `PublicReadException.Invalid`; the verifier's `verifyCertificateChain` is still there after R8. It makes no HTTP
+  request and no TLS connection, so the platform verifier is not exercised end to end (a test against a controlled TLS
+  server is the next slice). Building the crate's client does start its PKARR DHT node, which binds a UDP socket and
+  may send bootstrap packets.
+- `rust-adapter`'s manifest holds the INTERNET permission, merged into the app: without it Android refuses the DHT
+  node's socket, the client cannot be built and every read fails as `Unreachable`. The first emulator run of the smoke
+  test found exactly that.
+- The minified instrumentation APK leaves out the libraries the app already has and runs against the app's copies, so
+  what the test runner, JUnit and the smoke test use from them (AndroidX tracing, Kotlin and kotlinx.coroutines
+  classes) has to survive R8: `proguard-minified.pro` keeps those classes. CI checks it before any emulator starts:
+  `../scripts/android_rust.py check-test-apk` reads both APKs with the build tools' `dexdump` and fails on any class,
+  method or field that code refers to and neither APK defines. Without these rules the runner crashed at start on the
+  emulator (`androidx.tracing.Trace`).
 
 ## Emulator check
 
@@ -172,6 +227,9 @@ given.
 | Command-line tools | 22.0 | Same manifest. 23.0 and 24.0 are newer, but their `sdkmanager` hands over to the new Android CLI, which on first run downloads an unversioned binary from `dl.google.com/android/cli/latest/` that no checksum here can cover, and collects usage data unless every call passes `--no-metrics`. |
 | NDK | 30.0.16248370 (r30, the current LTS) | `developer.android.com/ndk/downloads`. Installed by `scripts/bootstrap-android.sh`; `scripts/build-android-rust.sh` refuses any other revision. |
 | CMake (recorded; not installed) | 4.4.5 | Google's SDK repository manifest. The crate's Android build does not need it: `aws-lc-sys` and `ring` compile their C with the NDK's clang through the `cc` crate. |
+| JNA | 5.19.1 (the AAR) | Maven Central (`net.java.dev.jna:jna`), the newest release. |
+| kotlinx-coroutines | 1.11.0 | Maven Central. 1.12.0-rc01 is newer, a release candidate. |
+| rustls-platform-verifier (Kotlin) | 0.1.1 | The `rustls-platform-verifier-android` crate in `../rust/pubky-app-specs-ffi/Cargo.lock`; must match it. |
 
 ## Dependency verification
 
@@ -185,8 +243,11 @@ from Google Maven.
 After changing any dependency or plugin version, regenerate the file and review its diff:
 
 ```sh
+export GRADLE_USER_HOME="$HOME/.cache/gradle-verification-empty"   # empty, so every artifact is downloaded and seen
 ./gradlew --write-verification-metadata sha256 --no-configuration-cache --rerun-tasks \
   help assembleDebug assembleMinified assembleRelease lint lintMinified testDebugUnitTest assembleDebugAndroidTest
+./gradlew --write-verification-metadata sha256 --no-configuration-cache --rerun-tasks \
+  -Ppubky.testBuildType=minified assembleMinifiedAndroidTest
 ```
 
 Then add the macOS and Windows `aapt2` entries again if the AGP version changed (Google Maven,
