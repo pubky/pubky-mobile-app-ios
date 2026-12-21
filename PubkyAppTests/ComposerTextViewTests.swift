@@ -296,4 +296,79 @@ struct ComposerTextViewTests {
         #expect(harness.selection.value == NSRange(location: 3, length: 0))
         #expect(harness.textView.selectedRange == NSRange(location: 3, length: 0))
     }
+
+    // MARK: Input methods
+
+    /// A composer at `count` letters of a 2000 limit whose binding refuses growth past it, as `ComposerModel.text` does.
+    private func composing(at count: Int) -> Harness {
+        let text = String(repeating: "a", count: count)
+        let harness = Harness(text: text, selection: NSRange(location: count, length: 0), maxLength: 2000)
+        harness.text.accepts = { [value = harness.text] new in new.utf16.count <= 2000 || new.utf16.count < value.value.utf16.count }
+        harness.apply()
+        return harness
+    }
+
+    /// What an input method does on each key: replaces the marked text, and UIKit reports the change.
+    private func mark(_ harness: Harness, _ marked: String) {
+        harness.textView.setMarkedText(marked, selectedRange: NSRange(location: marked.utf16.count, length: 0))
+        harness.coordinator.textViewDidChange(harness.textView)
+        harness.coordinator.textViewDidChangeSelection(harness.textView)
+    }
+
+    @Test func textBeingComposedIsNotWrittenBackEvenPastTheLimit() {
+        let harness = composing(at: 1998)
+        for keys in ["z", "zh", "zho", "zhon", "zhong"] { mark(harness, keys) }
+        #expect(harness.textView.markedTextRange != nil, "the composition goes on")
+        #expect(harness.textView.text == String(repeating: "a", count: 1998) + "zhong")
+        #expect(harness.text.value == String(repeating: "a", count: 1998), "the model waits for the committed text")
+        #expect(harness.text.writes == 0)
+    }
+
+    @Test func aCommittedCandidateThatFitsLands() {
+        let harness = composing(at: 1998)
+        for keys in ["z", "zh", "zho", "zhon", "zhong"] { mark(harness, keys) }
+        harness.textView.insertText("中")
+        harness.coordinator.textViewDidChange(harness.textView)
+        #expect(harness.textView.markedTextRange == nil)
+        #expect(harness.textView.text == String(repeating: "a", count: 1998) + "中")
+        #expect(harness.text.value == String(repeating: "a", count: 1998) + "中")
+        #expect(harness.selection.value == NSRange(location: 1999, length: 0))
+    }
+
+    @Test func aCommittedCandidateThatRunsOverIsTakenBackWhole() {
+        let harness = composing(at: 1999)
+        for keys in ["z", "zh", "zho", "zhon", "zhong", "zhongg", "zhonggu", "zhongguo"] { mark(harness, keys) }
+        harness.textView.insertText("中国")
+        harness.coordinator.textViewDidChange(harness.textView)
+        #expect(harness.text.value == String(repeating: "a", count: 1999))
+        #expect(harness.textView.text == String(repeating: "a", count: 1999), "no phonetic letters are left behind")
+        #expect(harness.textView.selectedRange == NSRange(location: 1999, length: 0))
+    }
+
+    @Test func acceptingTheMarkedTextAsItIsLandsIt() {
+        let harness = composing(at: 1998)
+        mark(harness, "か")
+        // Return on the Japanese keyboard keeps the marked text as it is; UIKit reports that to the delegate itself.
+        harness.textView.unmarkText()
+        #expect(harness.textView.markedTextRange == nil)
+        #expect(harness.text.value == String(repeating: "a", count: 1998) + "か")
+        #expect(harness.selection.value == NSRange(location: 1999, length: 0))
+    }
+
+    @Test func anUpdateFromSwiftUIDoesNotBreakTheComposition() {
+        let harness = composing(at: 5)
+        mark(harness, "か")
+        // An unrelated model change (the author loads) re-applies the bindings mid-composition.
+        harness.apply()
+        #expect(harness.textView.markedTextRange != nil)
+        #expect(harness.textView.text == "aaaaaか")
+    }
+
+    @Test func postCommitsTheTextBeingComposedFirst() {
+        let harness = composing(at: 5)
+        mark(harness, "か")
+        harness.textView.commitComposition(nil)
+        #expect(harness.textView.markedTextRange == nil)
+        #expect(harness.text.value == "aaaaaか", "what Post publishes includes it")
+    }
 }

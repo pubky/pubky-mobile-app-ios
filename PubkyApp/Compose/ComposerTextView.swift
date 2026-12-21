@@ -16,6 +16,10 @@ import UIKit
 /// always lands. Text set from the model may be longer; it is shown whole. An edit the model refuses (text committed
 /// by an input method, which is not checked while it is being composed) is taken back from the view.
 ///
+/// Text an input method is still composing (marked text: Pinyin, Romaji, Hangul) stays in the view only. The bindings
+/// get it once it is committed, so the model's limit never cuts a composition short, and a SwiftUI update meanwhile
+/// leaves the view alone. Post commits it first (`ComposerUITextView.commitComposition`).
+///
 /// It sizes itself to its content (scrolling is off), so put it in a `ScrollView`; it keeps the
 /// caret in view there while typing.
 struct ComposerTextView: UIViewRepresentable {
@@ -109,13 +113,16 @@ extension ComposerTextView {
             isApplying = true
             defer { isApplying = false }
 
-            if !Self.sameText(textView.text ?? "", parent.text) {
-                textView.text = parent.text
-            }
-            let length = (textView.text ?? "").utf16.count
-            let target = Self.clamp(parent.selection, toLength: length)
-            if textView.selectedRange != target {
-                textView.selectedRange = target
+            // Mid-composition the bindings hold the text from before it: assigning them would end the composition.
+            if textView.markedTextRange == nil {
+                if !Self.sameText(textView.text ?? "", parent.text) {
+                    textView.text = parent.text
+                }
+                let length = (textView.text ?? "").utf16.count
+                let target = Self.clamp(parent.selection, toLength: length)
+                if textView.selectedRange != target {
+                    textView.selectedRange = target
+                }
             }
 
             textView.placeholder = parent.placeholder
@@ -183,9 +190,11 @@ extension ComposerTextView {
         // MARK: Helpers
 
         /// Writes text and selection together: UIKit reports the selection move of a keystroke
-        /// before or after the change, and the composer must see the pair it will search on.
+        /// before or after the change, and the composer must see the pair it will search on. Nothing is written while
+        /// an input method is composing: the model would refuse letters past its limit and the view would take back
+        /// the composition with them, leaving the phonetic letters typed so far.
         private func pushToBindings(from textView: UITextView) {
-            guard !isApplying else { return }
+            guard !isApplying, textView.markedTextRange == nil else { return }
             let current = textView.text ?? ""
             if !Self.sameText(parent.text, current) {
                 parent.text = current
@@ -257,6 +266,13 @@ final class ComposerUITextView: UITextView {
 
     override var text: String! {
         didSet { refreshPlaceholder() }
+    }
+
+    /// Commits the text an input method is composing, as a browser does when its textarea loses focus to a button.
+    /// Post sends it down the responder chain before publishing, so what is on screen is what is posted.
+    @objc func commitComposition(_ sender: Any?) {
+        guard markedTextRange != nil else { return }
+        unmarkText()
     }
 
     private func configure() {
