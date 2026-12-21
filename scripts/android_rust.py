@@ -296,7 +296,8 @@ def check_library(data: bytes, abi: str) -> list[str]:
 
 
 def check_libs(directory: Path, abis: list[str]) -> list[str]:
-    """Problems with a jniLibs-style directory: exactly `abis`, each holding exactly the crate's library."""
+    """Problems with a jniLibs-style directory: exactly `abis`, each a real directory holding exactly the crate's
+    library as a regular file (no symbolic links)."""
     unknown = sorted(set(abis) - set(ABI_MACHINES))
     if unknown:
         return [f"unsupported ABI: {', '.join(unknown)}"]
@@ -306,20 +307,29 @@ def check_libs(directory: Path, abis: list[str]) -> list[str]:
     present = sorted(entry.name for entry in directory.iterdir())
     if present != sorted(abis):
         problems.append(f"{directory} holds {present}, expected exactly {sorted(abis)}")
+    # Every name is judged by its own type, never by `exists()`, which follows a symbolic link and calls a dangling one
+    # absent. A link, dangling or not, is reported: packaging would copy whatever it names, not what was checked.
     for abi in abis:
         abi_dir = directory / abi
-        if not abi_dir.exists():
+        if abi not in present:
             continue  # reported above
+        if abi_dir.is_symlink():
+            problems.append(f"{abi_dir} is a symbolic link")
+            continue
         if not abi_dir.is_dir():
             problems.append(f"{abi_dir} is not a directory")
             continue
         files = sorted(entry.name for entry in abi_dir.iterdir())
         if files != [LIBRARY]:
             problems.append(f"{abi_dir} holds {files}, expected exactly [{LIBRARY!r}]")
+        if LIBRARY not in files:
+            continue  # reported just above
         library = abi_dir / LIBRARY
-        if library.exists() and not library.is_file():
+        if library.is_symlink():
+            problems.append(f"{library} is a symbolic link")
+        elif not library.is_file():
             problems.append(f"{library} is not a file")
-        elif library.is_file():
+        else:
             problems.extend(f"{abi}/{LIBRARY}: {problem}" for problem in check_library(library.read_bytes(), abi))
     return problems
 

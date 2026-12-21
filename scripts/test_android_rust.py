@@ -304,6 +304,32 @@ class CheckLibsTests(unittest.TestCase):
                 [f"{root / 'arm64-v8a'} is not a directory", f"{root / 'x86_64' / LIBRARY} is not a file"],
             )
 
+    def test_a_dangling_symlink_is_reported(self) -> None:
+        # Path.exists() follows the link and says False, so neither name may be skipped on its answer.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "arm64-v8a").symlink_to(root / "nowhere")
+            (root / "x86_64").mkdir()
+            (root / "x86_64" / LIBRARY).symlink_to(root / "nowhere.so")
+            self.assertEqual(
+                check_libs(root, ["arm64-v8a", "x86_64"]),
+                [f"{root / 'arm64-v8a'} is a symbolic link", f"{root / 'x86_64' / LIBRARY} is a symbolic link"],
+            )
+
+    def test_a_symlink_to_a_real_directory_or_library_is_reported(self) -> None:
+        # Packaging copies what the link names, so only real directories and files are what was checked.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "jniLibs"
+            elsewhere = self.layout(Path(directory) / "elsewhere", {f"arm64-v8a/{LIBRARY}": make_elf()})
+            (root / "x86_64").mkdir(parents=True)
+            (root / "arm64-v8a").symlink_to(elsewhere / "arm64-v8a", target_is_directory=True)
+            (Path(directory) / "x86.so").write_bytes(make_elf(machine=X86_64))
+            (root / "x86_64" / LIBRARY).symlink_to(Path(directory) / "x86.so")
+            self.assertEqual(
+                check_libs(root, ["arm64-v8a", "x86_64"]),
+                [f"{root / 'arm64-v8a'} is a symbolic link", f"{root / 'x86_64' / LIBRARY} is a symbolic link"],
+            )
+
     def test_unsupported_abi_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(check_libs(Path(directory), ["armeabi-v7a"]), ["unsupported ABI: armeabi-v7a"])
