@@ -73,3 +73,30 @@ fastlane/screenshots/**/*.png
 fastlane/test_output
 Packages/PubkyAppSpecsKit/Vendor/
 rust/*/target/
+
+# Python bytecode from running the CI planner tests
+__pycache__/
+
+# Where this machine keeps the repositories named in workspace.toml, and the editor workspace generated from it
+workspace.local.toml
+pubky-native.code-workspace
+
+# Android (android/). Never committed: local configuration, signing keys, build output, generated bindings and native
+# libraries (AGENTS.md, "Platforms and layout").
+android/local.properties
+android/.gradle/
+android/.kotlin/
+android/.idea/
+android/build/
+android/*/build/
+android/captures/
+*.iml
+*.jks
+*.keystore
+*.p12
+android/keystore.properties
+android/signing.properties
+# UniFFI Kotlin bindings (package uniffi.*) and compiled Rust libraries, wherever a build writes them.
+android/**/uniffi/
+android/**/jniLibs/
+android/**/*.so
