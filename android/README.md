@@ -214,7 +214,8 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
   pinned by URL, SHA-1 (Google's) and SHA-256. The job fails unless the booted device reports ABI `x86_64` and page
   size 16384, so loading the native libraries there checks their 16 KiB alignment at run time too;
 - every instrumented test against the debug build, then `RustCrateSmokeTest` against the minified build (R8), then a
-  cold start of the minified app that must still be running after 5 s with no fatal exception in logcat, with a
+  cold start of the minified app that must still be running after 5 s with no crash record of its own in logcat
+  (`ci-android-emulator.sh crashed`: a crash of another process on the emulator is not blamed on it), with a
   screenshot. `am instrument` exits 0 whatever happens, so the script reads the runner's own `OK (n tests)` summary;
 - it installs the APKs `android-build` uploaded, and keeps the emulator's log, logcat, the instrumentation output and
   the screenshot as the `android-emulator-output` artifact for 14 days.

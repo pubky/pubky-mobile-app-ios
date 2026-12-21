@@ -82,6 +82,7 @@ ANDROID_ONLY_EXACT_FILES = frozenset(
         "scripts/android_rust.py",
         "scripts/ci-android-emulator.sh",
         "scripts/test_android_rust.py",
+        "scripts/test_ci_android_emulator.py",
     }
 )
 SHARED_PREFIXES = ("rust/", "shared/")

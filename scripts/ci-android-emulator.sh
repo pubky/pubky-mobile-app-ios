@@ -11,6 +11,7 @@
 #                                               # the runner reports them all passed
 #   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check it is alive, take a screenshot
 #   scripts/ci-android-emulator.sh stop         # save logcat, stop the emulator
+#   scripts/ci-android-emulator.sh crashed PACKAGE LOGCAT   # print PACKAGE's crash records in LOGCAT; true if any
 #
 # Locations (environment):
 #   PUBKY_EMULATOR_SDK  default ~/android-emulator-sdk   its own SDK root (emulator, platform-tools, system image)
@@ -162,6 +163,17 @@ cmd_instrument() {
   log "passed: $(grep -E '^OK \(' <<< "$result")"
 }
 
+# Crash records that belong to one package, so a crash elsewhere on the emulator (the system, Google Play services, the
+# package's own instrumentation process) is not blamed on the app. A Java crash names the process as
+# "Process: PACKAGE, PID: n"; a native crash's tombstone names it as ">>> PACKAGE <<<" (the libc "Fatal signal" line
+# truncates the name, so it is not used).
+cmd_crashed() {
+  [[ $# -eq 2 ]] || die "crashed needs PACKAGE LOGCAT"
+  local package="$1" logcat="$2"
+  [[ -f "$logcat" ]] || { echo "ci-android-emulator: error: no such file: $logcat" >&2; exit 2; }
+  grep -F -e "Process: $package, PID:" -e ">>> $package <<<" "$logcat"
+}
+
 cmd_launch() {
   [[ $# -eq 2 ]] || die "launch needs APP_APK PACKAGE"
   local apk="$1" package="$2" pid
@@ -172,9 +184,9 @@ cmd_launch() {
   sleep 5
   pid="$("$adb" shell pidof "$package" | tr -d '\r')" || true  # empty when it died; reported below, after the logs
   "$adb" exec-out screencap -p > "$out/launch-$package.png"
-  "$adb" logcat -d > "$out/launch-$package-logcat.txt"
+  "$adb" logcat -d > "$out/launch-$package-logcat.txt"  # the whole log, kept for the artifact
   [[ -n "$pid" ]] || die "$package is not running 5 s after launch (see $out/launch-$package-logcat.txt)"
-  if grep -q "FATAL EXCEPTION\|Fatal signal" "$out/launch-$package-logcat.txt"; then
+  if cmd_crashed "$package" "$out/launch-$package-logcat.txt" >&2; then
     die "$package crashed at launch (see $out/launch-$package-logcat.txt)"
   fi
   log "$package is running (pid $pid); screenshot $out/launch-$package.png"
@@ -192,7 +204,7 @@ cmd_stop() {
   fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 command="$1"
 shift
 case "$command" in
@@ -201,6 +213,7 @@ case "$command" in
   instrument) cmd_instrument "$@" ;;
   launch) cmd_launch "$@" ;;
   stop) cmd_stop "$@" ;;
-  -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  crashed) cmd_crashed "$@" ;;
+  -h|--help) sed -n '2,18p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $command (see --help)" ;;
 esac
