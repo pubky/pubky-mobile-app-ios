@@ -20,17 +20,17 @@ iPhone app's behaviour; [`docs/feature-parity.md`](docs/feature-parity.md) lists
 | `shared/` | Synthetic fixtures and expected results for both apps' tests. Empty so far; rules in [`shared/README.md`](shared/README.md). |
 | `docs/` | Architecture, the debug fixtures, the iPhone acceptance record, the feature parity matrix. |
 
-- Setup, Commands, Tests, the simulator check and the files named under Pull requests (`README.md`'s "What works
+- Setup, Commands, Done means, Tests, the simulator check and the files named under Pull requests (`README.md`'s "What works
   today", `docs/fixtures.md`, `Config/Local.xcconfig`, `Vendor/`) are the iOS ones. The PR that adds the Gradle
   project adds Android's to this file: its commands, its emulator check, where its acceptance record lives, and what
   it must never commit (local configuration, keystores, build output, generated bindings and native libraries), with
   the matching `.gitignore` entries. Until then nothing under `android/` builds.
 - Android follows the iPhone app for behaviour, the web app for product meaning and the Figma library for visual
   intent. It uses Android's own navigation, system controls and accessibility, not a copy of iOS chrome.
-- A change under `rust/` or `shared/` is a change to every app that consumes it. Run the crate's own tests (the
-  commands are in `docs/architecture.md`, under "Maintenance"), then each consuming app's build and unit
-  tests, and its UI tests when behaviour a user sees changed. A platform you could not run locally is listed under
-  "Not verified" with what CI covered for it.
+- A change under `rust/` or `shared/` is a change to every app that consumes it. For `rust/`, run the crate's own
+  tests first (the commands are in `docs/architecture.md`, under "Maintenance"). For both, run each consuming app's
+  build and unit tests, and its UI tests when behaviour a user sees changed. A platform you could not run locally is
+  listed under "Not verified" with what CI covered for it.
 - Each platform builds without the other's toolchain: `scripts/bootstrap.sh` and `build_ios.sh` never need the
   Android NDK, and the Android build never needs Xcode. Generated bindings and compiled libraries stay git-ignored,
   as `Packages/PubkyAppSpecsKit/Vendor/` is.
@@ -123,7 +123,8 @@ For any user-visible change:
   the tests added and the commands run with their results; "Not verified" says plainly what was not run and why.
   Partial verification is never described as a pass.
 - Update `README.md` ("What works today") when behaviour a user sees changes, `docs/architecture.md` when a design
-  decision changes, and `docs/fixtures.md` when a launch flag changes.
+  decision changes, `docs/fixtures.md` when a launch flag changes, and the journey's row in
+  `docs/feature-parity.md` when behaviour a user sees changes on either platform.
 - Never commit `Config/Local.xcconfig`, the `Vendor/` build output, secrets or tokens.
 
 ## Independent review

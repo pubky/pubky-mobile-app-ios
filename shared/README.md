@@ -9,7 +9,7 @@ results. Nothing is here yet.
   platforms read it, it stays with the platform that uses it (`PubkyApp/Debug/` for iOS).
 - Every fixture comes with its expected result and a row in the index below naming the tests that read it. A fixture
   no test reads is deleted, with its row.
-- A change here is a change to every app that reads it: `AGENTS.md` says which checks to run.
+- A change here is a change to every app that reads it: [`../AGENTS.md`](../AGENTS.md) says which checks to run.
 
 | Fixture | Expected result | iOS tests | Android tests |
 |---------|-----------------|-----------|---------------|

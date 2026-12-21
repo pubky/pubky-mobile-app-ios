@@ -20,9 +20,9 @@ how it was checked. If a user-visible behaviour changed, link the row updated in
 
 ### Simulator or emulator check
 
-<!-- The fixture and flags launched with (`-uiFixture restored -uiEditFixtures`), the flow driven, and a screenshot
-or video. For Android: the emulator image, the build variant and the flow driven. `N/A` when nothing user-visible
-changed. -->
+<!-- For iOS: the fixture and flags launched with (`-uiFixture restored -uiEditFixtures`) and the flow driven. For
+Android: the emulator image, the build variant and the flow driven. Attach a screenshot or video for either. `N/A`
+when nothing user-visible changed. -->
 
 ### Not verified
 

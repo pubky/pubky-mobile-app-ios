@@ -7,6 +7,5 @@ What it must do is the iPhone app's behaviour, journey by journey, as listed in
 [`../docs/feature-parity.md`](../docs/feature-parity.md). The rules for changes are in
 [`../AGENTS.md`](../AGENTS.md).
 
-The PR that adds the Gradle project replaces this file with the setup steps and the build and test commands. It also
-adds to `AGENTS.md` the Android commands, the emulator check and what must never be committed, and to `.gitignore`
-the Android local configuration, keystores and build output.
+The PR that adds the Gradle project replaces this file with the setup steps and the build and test commands, and
+adds Android's sections to `AGENTS.md` and `.gitignore` as `AGENTS.md` lists them under "Platforms and layout".
