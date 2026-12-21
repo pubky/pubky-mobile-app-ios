@@ -1,0 +1,13 @@
+# The repositories this one is developed alongside. scripts/workspace.py reads this file; AGENTS.md says when to use it.
+#
+# This file is the same for everyone. Where a checkout lives on your machine goes in workspace.local.toml, which is
+# git-ignored and written by `scripts/workspace.py clone` or `link`.
+#
+# Only quoted string values and [repositories.<name>] tables are supported.
+
+[repositories.web]
+url = "https://github.com/pubky/pubky-app.git"
+default_branch = "dev"
+role = "The web app. It defines what each feature means; the native apps follow it (docs/feature-parity.md)."
+# The web commit docs/feature-parity.md was written against. Change both together.
+parity_baseline = "86298ddaece3e67ee130c9a9a6379eb42f285bb4"

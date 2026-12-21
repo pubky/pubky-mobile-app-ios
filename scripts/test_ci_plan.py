@@ -486,6 +486,16 @@ class CIPlanUnitTests(unittest.TestCase):
                 self.assertFalse(plan.run_rust_linux, plan.reasons)
                 self.assertFalse(plan.run_android, plan.reasons)
 
+    def test_workspace_manifest_and_script_run_no_platform(self) -> None:
+        entries = ci_plan.parse_name_status("M\tworkspace.toml\nM\tscripts/workspace.py\nM\tscripts/test_workspace.py\n")
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                plan = ci_plan.plan_from_entries(entries, self.ui_inventory, event=event)
+                self.assertFalse(plan.run_build_and_unit, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, "skip", plan.reasons)
+                self.assertFalse(plan.run_rust_linux, plan.reasons)
+                self.assertFalse(plan.run_android, plan.reasons)
+
     def test_rust_change_runs_linux_rust_and_android_and_keeps_full_apple_coverage(self) -> None:
         for path in ["rust/pubky-app-specs-ffi/src/auth.rs", "rust/pubky-app-specs-ffi/Cargo.lock"]:
             with self.subTest(path=path):
