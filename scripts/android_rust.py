@@ -21,7 +21,9 @@ What a library must be (check-libs):
   - stripped: no symbol table and no debug sections (the dynamic symbols JNA resolves stay);
   - needing only Android system libraries (never an NDK runtime such as libc++_shared.so, which nothing packages);
   - exporting UniFFI's contract-version function, which the bindings call first, and the JNI entry point that
-    initialises the TLS verifier (rust-adapter's RustPlatform.nativeInit).
+    initialises the TLS verifier (rust-adapter's RustPlatform.nativeInit): each a defined GLOBAL or WEAK function with
+    default or protected visibility (a hidden or local symbol cannot be found by JNA or the JVM);
+  - DIR/<abi> a directory and the library in it a regular file.
 
 What an APK must hold (check-apk):
   - under lib/, exactly one directory per expected ABI, each holding exactly APK_LIBRARIES (so a dependency that starts
@@ -37,7 +39,11 @@ app, the test fails on the device with NoClassDefFoundError or NoSuchMethodError
 starts. So every class, method and field that the test APK's code under the given prefixes (the runner, JUnit, the
 tests that run on the minified build) refers to must be defined in one of the two APKs, on the class's superclass or
 interface chain, or in Android's own packages (FRAMEWORK_PREFIXES). It flags a reference in code that never runs too:
-the fix, a keep rule in app/proguard-minified.pro, costs nothing.
+the fix, a keep rule in app/proguard-minified.pro, costs nothing. Every prefix must match at least one class, so a
+smoke test missing from the APK fails rather than passing on the runner's classes alone. Limits: a constructor must be
+declared by its own class, and a member reached through a framework superclass or interface (other than a marker
+interface such as Serializable) is assumed to exist, because the framework's members are not read; classes loaded by
+name at run time are not seen. The emulator run covers what this cannot.
 """
 
 from __future__ import annotations
@@ -69,6 +75,9 @@ PT_LOAD = 1
 SHT_SYMTAB = 2
 SHT_DYNAMIC = 6
 SHT_DYNSYM = 11
+STB_GLOBAL, STB_WEAK = 1, 2
+STT_FUNC = 2
+STV_DEFAULT, STV_PROTECTED = 0, 3
 DT_NULL = 0
 DT_NEEDED = 1
 
@@ -169,7 +178,7 @@ class Elf:
     segments: list[Segment]
     sections: list[Section]
     needed: list[str]
-    defined_symbols: set[str]
+    exported_functions: set[str]  # defined GLOBAL or WEAK functions with default or protected visibility
 
 
 def _cstring(table: bytes, offset: int) -> str:
@@ -215,7 +224,7 @@ def parse_elf(data: bytes) -> Elf:
         return data[table.offset : table.offset + table.size]
 
     needed = []
-    defined = set()
+    exported = set()
     for section in sections:
         if section.type == SHT_DYNAMIC:
             strings = strings_for(section)
@@ -229,10 +238,14 @@ def parse_elf(data: bytes) -> Elf:
             strings = strings_for(section)
             size = section.entsize or 24
             for entry in range(section.offset + size, section.offset + section.size, size):
-                st_name, _info, _other, st_shndx = struct.unpack_from("<IBBH", data, entry)
-                if st_shndx != 0:
-                    defined.add(_cstring(strings, st_name))
-    return Elf(machine, elf_type, segments, sections, needed, defined)
+                st_name, st_info, st_other, st_shndx = struct.unpack_from("<IBBH", data, entry)
+                bind, kind, visibility = st_info >> 4, st_info & 0xF, st_other & 0x3
+                if st_shndx != 0 and bind in (STB_GLOBAL, STB_WEAK) and kind == STT_FUNC and visibility in (
+                    STV_DEFAULT,
+                    STV_PROTECTED,
+                ):
+                    exported.add(_cstring(strings, st_name))
+    return Elf(machine, elf_type, segments, sections, needed, exported)
 
 
 def _check_loadable(elf: Elf, abi: str) -> list[str]:
@@ -277,7 +290,7 @@ def check_library(data: bytes, abi: str) -> list[str]:
     if foreign:
         problems.append(f"needs libraries Android does not provide: {', '.join(foreign)}")
     for symbol in REQUIRED_SYMBOLS:
-        if symbol not in elf.defined_symbols:
+        if symbol not in elf.exported_functions:
             problems.append(f"does not export {symbol}")
     return problems
 
@@ -295,13 +308,18 @@ def check_libs(directory: Path, abis: list[str]) -> list[str]:
         problems.append(f"{directory} holds {present}, expected exactly {sorted(abis)}")
     for abi in abis:
         abi_dir = directory / abi
+        if not abi_dir.exists():
+            continue  # reported above
         if not abi_dir.is_dir():
+            problems.append(f"{abi_dir} is not a directory")
             continue
         files = sorted(entry.name for entry in abi_dir.iterdir())
         if files != [LIBRARY]:
             problems.append(f"{abi_dir} holds {files}, expected exactly [{LIBRARY!r}]")
         library = abi_dir / LIBRARY
-        if library.is_file():
+        if library.exists() and not library.is_file():
+            problems.append(f"{library} is not a file")
+        elif library.is_file():
             problems.extend(f"{abi}/{LIBRARY}: {problem}" for problem in check_library(library.read_bytes(), abi))
     return problems
 
@@ -447,6 +465,17 @@ _OBJECT_METHODS = frozenset(
 )
 
 
+# Framework interfaces that declare no members, so they never supply one.
+_MARKER_INTERFACES = frozenset(
+    {
+        "Ljava/io/Serializable;",
+        "Ljava/lang/Cloneable;",
+        "Ljava/util/EventListener;",
+        "Ljava/util/RandomAccess;",
+    }
+)
+
+
 def _defines(classes: dict[str, DexClass], owner: str, member: str, signature: str) -> bool:
     """Whether `owner` or a class it extends or implements declares the member (the framework is assumed to).
     Constructors are not inherited: one must be declared by `owner` itself."""
@@ -462,6 +491,8 @@ def _defines(classes: dict[str, DexClass], owner: str, member: str, signature: s
         if descriptor == "Ljava/lang/Object;":
             if member in _OBJECT_METHODS:
                 return True
+            continue
+        if descriptor in _MARKER_INTERFACES:
             continue
         if _is_framework(descriptor):
             return True  # a framework class's members are not listed; assume the device has it
@@ -506,8 +537,9 @@ def check_test_apk(dexdump: Path, app_apk: Path, test_apk: Path, prefixes: list[
             return [f"{apk}: dexdump failed: {result.stderr.strip()[-300:]}"]
         dumps.append(parse_dexdump(result.stdout))
     app, test = dumps
-    if not any(descriptor.startswith(tuple(prefixes)) for descriptor in test):
-        return [f"{test_apk.name}: no class starts with {', '.join(prefixes)}"]
+    missing = [prefix for prefix in prefixes if not any(descriptor.startswith(prefix) for descriptor in test)]
+    if missing:
+        return [f"{test_apk.name}: no class starts with {prefix}" for prefix in missing]
     return unresolved_references(app, test, prefixes)
 
 

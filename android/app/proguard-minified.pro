@@ -17,6 +17,8 @@
 -keep class androidx.tracing.Trace { *; }
 -keep class com.google.common.util.concurrent.ListenableFuture { *; }
 -keep class kotlin.LazyKt** { *; }
+-keep class kotlin.Result { *; }
+-keep class kotlin.Result$* { *; }
 -keep class kotlin.ResultKt** { *; }
 -keep class kotlin.collections.AbstractIterator { *; }
 -keep class kotlin.collections.CollectionsKt** { *; }
