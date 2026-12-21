@@ -48,13 +48,16 @@ is Compose's test manifest (`ui-test-manifest`).
 
 ## Provisional identity
 
-These are the maintainer's decisions and are **not made yet**. Each is set in one place so it is easy to change:
+These are the maintainer's decisions. Each is set in one place so it is easy to change; the application ID stops
+being changeable at the first store upload.
 
-- **Application ID** `app.pubky.mobile` (the iOS bundle ID), with `.debug` and `.minified` suffixes:
+- **Application ID** `app.pubky.mobile` (the iOS bundle ID), with `.debug` and `.minified` suffixes. Decided by the
+  maintainer on 21 December 2026. Set in
   `applicationId` in `app/build.gradle.kts`. Pubky's Tauri app (`pubky/pubky-app-wrapped`) declares the identifier
   `app.pubky.apps` in `src-tauri/tauri.conf.json`, which Tauri uses as the Android application ID; it commits no
   Android project of its own.
-- **Minimum Android version** API 28 (Android 9): `minSdk` in `gradle/libs.versions.toml`. The planned dependencies
+- **Minimum Android version** API 28 (Android 9), proposed and not yet confirmed: `minSdk` in
+  `gradle/libs.versions.toml`. The planned dependencies
   need at least API 24 (Compose 1.13 and Material 3 1.5 declare `minSdkVersion` 24; `rustls-platform-verifier-android`
   0.1.1 declares 22; JNA 5.19.1's AAR declares none). API 28 still reaches about 97% of active devices (API 26: about
   99%; Android Studio's distribution data, `dl.google.com/android/studio/metadata/distributions.json`, read
