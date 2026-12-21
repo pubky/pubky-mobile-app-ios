@@ -90,7 +90,9 @@ The Android app calls the same crate through UniFFI's Kotlin bindings, generated
 verifier, rustls-platform-verifier (pkarr's relay client uses it), asks the system trust store through the JVM and
 panics if used before it has the JVM and the application context. So `http_client()` builds nothing until the app's
 one JNI call (`RustPlatform.nativeInit`, at application start) has handed them over, and answers `AppError::Network`
-until then (`src/platform.rs`). On every other platform that gate starts open.
+until then (`src/platform.rs`). On every other platform that gate starts open. Building the client also binds the
+DHT node's UDP socket at once, so the Android app needs the INTERNET permission (declared by `rust-adapter`) before any
+read can start, even one that is refused for its address.
 
 ## Execution
 
