@@ -28,7 +28,7 @@ These are proposed responsibilities. The immediate requests concern the client S
 
 ## Adoption notes for Pubky App
 
-Keep one production provider for grants and authenticated storage. Use the existing app Rust crate for iOS and generate Kotlin bindings from that same source for Android. The Android production integration is still to be built. Keep the One experiment in a separate app using the published bindings. Give the upstream team **scenarios and test cases first**, then agree on ownership before building a replacement.
+Keep one production provider for grants and authenticated storage. Use the existing app Rust crate for iOS and generate Kotlin bindings from that same source for Android. The Android production integration is still to be built. Keep the One experiment (a spike of the One React framework for sharing web code with the native apps) in a separate app using the published bindings. Give the upstream team **scenarios and test cases first**, then agree on ownership before building a replacement.
 
 Contribute fixes incrementally upstream. Switch the whole session-dependent group together once a maintained release passes the checks below. Delete the superseded code in that change. Use the previous release for rollback. Avoid two runtime providers, a permanent fork, or two teams implementing the same fixes. If upstream cannot own this functionality, keep the current shared mobile implementation.
 
@@ -39,7 +39,7 @@ Contribute fixes incrementally upstream. Switch the whole session-dependent grou
 | iOS application | [95dd278](https://github.com/pubky/pubky-mobile-app-ios/blob/95dd27899c97e60b93b068727561008a5bf3c421/rust/pubky-app-specs-ffi/Cargo.toml) · pubky 0.17.1, UniFFI 0.25.3 | The app wraps the SDK and depends on a hidden refresh API. |
 | Mobile SDK | [395e894](https://github.com/pubky/pubky-core-ffi/blob/395e894d80a04ae9d66a0fcc49d2d29897a076b9/Cargo.toml) · pubky 0.20.0, UniFFI 0.29.5 | Test the newer SDK's actual behaviour before carrying old workarounds forward. |
 
-Since this review the app moved to pubky 0.20.0 (iOS #76) and sends uploads through the held session without the Swift ICANN resolver (iOS #78), at [2a65d72](https://github.com/pubky/pubky-mobile-app-ios/blob/2a65d729a5c9bd0969496a3c980a29aef9f0ff85/rust/pubky-app-specs-ffi/Cargo.toml). UniFFI stays 0.25.3, and only the streamed upload still calls `force_refresh`.
+Since this review the app moved to pubky 0.20.0 ([iOS #76](https://github.com/pubky/pubky-mobile-app-ios/pull/76)) and sends uploads through the held session without the Swift ICANN resolver ([iOS #78](https://github.com/pubky/pubky-mobile-app-ios/pull/78)), at [2a65d72](https://github.com/pubky/pubky-mobile-app-ios/blob/2a65d729a5c9bd0969496a3c980a29aef9f0ff85/rust/pubky-app-specs-ffi/Cargo.toml). UniFFI stays 0.25.3, and only the streamed upload still calls `force_refresh`.
 
 This is a source review. The published pubky 0.20.0 source archive matched the [FFI lockfile checksum](https://github.com/pubky/pubky-core-ffi/blob/395e894d80a04ae9d66a0fcc49d2d29897a076b9/Cargo.lock#L1956-L1959). No new device or testnet run is claimed. The successful One phone experiment used a custom native bridge. It did not exercise these upstream bindings.
 
