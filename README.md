@@ -241,7 +241,7 @@ PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the r
 PubkyAppUITests/            XCUITest journeys over the fixtures
 PubkyAppLiveTests/          Live contract checks against Nexus, the homeserver, pubky.app and Homegate (PubkyAppLive scheme)
 android/                    The Android app (Kotlin, Jetpack Compose); android/README.md says what exists so far
-shared/                     Synthetic fixtures and expected results read by both apps' tests
+shared/                     Synthetic fixtures and expected results for both apps' tests (empty so far)
 docs/                       Architecture notes, the debug fixtures and launch flags, the device acceptance record,
                             the feature parity matrix
 AGENTS.md                   Rules for changes and PRs (CLAUDE.md links to it)

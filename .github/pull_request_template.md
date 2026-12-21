@@ -18,7 +18,7 @@ how it was checked. If a user-visible behaviour changed, link the row updated in
 <!-- Tests added or changed, one line each with the behaviour it proves. Then the commands run and their results
 (test counts, failures). -->
 
-### Simulator check
+### Simulator or emulator check
 
 <!-- The fixture and flags launched with (`-uiFixture restored -uiEditFixtures`), the flow driven, and a screenshot
 or video. For Android: the emulator image, the build variant and the flow driven. `N/A` when nothing user-visible
@@ -27,5 +27,5 @@ changed. -->
 ### Not verified
 
 <!-- What was not run and why: physical-iPhone steps (Ring and Bitkit hand-offs, real Keychain, see
-docs/acceptance.md), physical-Android steps (wallet hand-offs, the Keystore across restarts), live checks, anything
-blocked. `None` only if everything above ran. -->
+docs/acceptance.md), what an Android emulator cannot show (wallet hand-offs and the Keystore on real hardware), a
+platform checked only in CI, live checks, anything blocked. `None` only if everything above ran. -->

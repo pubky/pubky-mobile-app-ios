@@ -2,7 +2,7 @@
 
 Rules for anyone, human or agent, changing this repository. `CLAUDE.md` is a symlink to this file.
 
-Read first: [`README.md`](README.md) for what the app does, [`docs/architecture.md`](docs/architecture.md) for how
+Read first: [`README.md`](README.md) for what the iPhone app does, [`docs/architecture.md`](docs/architecture.md) for how
 it is built (sign-in, sessions, the Rust crate, the write side), and [`docs/fixtures.md`](docs/fixtures.md) for the
 debug fixtures and `-ui*` launch flags. Behaviour and data follow the web app (`pubky/franky`); design follows the
 "Pubky SHADCN" Figma library. When those docs and this file disagree with the code, the code wins: fix the doc.
@@ -16,18 +16,27 @@ iPhone app's behaviour; [`docs/feature-parity.md`](docs/feature-parity.md) lists
 |------|-------|
 | Repository root (`PubkyApp*/`, `Packages/`, `Config/`, `project.yml`) | The iOS app. It stays at the root; moving it is a separate, reviewed change. |
 | `android/` | The Android app: Kotlin, Jetpack Compose, Gradle. [`android/README.md`](android/README.md) says what exists. |
-| `rust/pubky-app-specs-ffi/` | The Rust crate both apps call through UniFFI. |
-| `shared/` | Synthetic fixtures and expected results that both apps' tests read. Rules in [`shared/README.md`](shared/README.md). |
-| `docs/` | Architecture, the contracts between the layers, the parity matrix, device acceptance. |
+| `rust/pubky-app-specs-ffi/` | The Rust crate shared through UniFFI. The iOS app calls it today; the Android bindings arrive with the Gradle project. |
+| `shared/` | Synthetic fixtures and expected results for both apps' tests. Empty so far; rules in [`shared/README.md`](shared/README.md). |
+| `docs/` | Architecture, the debug fixtures, the iPhone acceptance record, the feature parity matrix. |
 
-- Setup, Commands, Tests and the simulator check below are the iOS ones. Android's are added to this file in the
-  same PR that adds its Gradle project; until then nothing under `android/` builds.
+- Setup, Commands, Tests, the simulator check and the files named under Pull requests (`README.md`'s "What works
+  today", `docs/fixtures.md`, `Config/Local.xcconfig`, `Vendor/`) are the iOS ones. The PR that adds the Gradle
+  project adds Android's to this file: its commands, its emulator check, where its acceptance record lives, and what
+  it must never commit (local configuration, keystores, build output, generated bindings and native libraries), with
+  the matching `.gitignore` entries. Until then nothing under `android/` builds.
 - Android follows the iPhone app for behaviour, the web app for product meaning and the Figma library for visual
   intent. It uses Android's own navigation, system controls and accessibility, not a copy of iOS chrome.
-- A change under `rust/` or `shared/` is a change to every app that consumes it: run each consuming platform's
-  checks, and say in the PR which ones ran.
-- A change to behaviour a user sees on one platform updates that journey's row in `docs/feature-parity.md` in the
-  same PR, or adds a row. A difference between the platforms is recorded there with an owner, never left implicit.
+- A change under `rust/` or `shared/` is a change to every app that consumes it. Run the crate's own tests (the
+  commands are in `docs/architecture.md`, under "Maintenance"), then each consuming app's build and unit
+  tests, and its UI tests when behaviour a user sees changed. A platform you could not run locally is listed under
+  "Not verified" with what CI covered for it.
+- Each platform builds without the other's toolchain: `scripts/bootstrap.sh` and `build_ios.sh` never need the
+  Android NDK, and the Android build never needs Xcode. Generated bindings and compiled libraries stay git-ignored,
+  as `Packages/PubkyAppSpecsKit/Vendor/` is.
+- A change to behaviour a user sees, on either platform or both, updates that journey's row in
+  `docs/feature-parity.md` in the same PR, or adds a row. A difference between the platforms is recorded there with
+  an owner, as that file defines one, never left implicit.
 - A PR for one platform never changes the other's identifiers, URL schemes, signing, distribution setup or version
   numbers.
 
@@ -107,7 +116,9 @@ For any user-visible change:
 ## Pull requests
 
 - Title in Conventional Commits form: `feat(compose): …`, `fix(hot): …`, `test: …`, `docs: …`, `build: …`,
-  `chore: …`. Commits in the same form. One concern per PR.
+  `chore: …`. Commits in the same form. One concern per PR. The scope is the feature area; a PR that only touches
+  the Android app puts the platform first (`feat(android): …`, `fix(android/compose): …`), and the Rust crate keeps
+  `rust` or `ffi`.
 - Fill in every section of [`.github/pull_request_template.md`](.github/pull_request_template.md). "Tests" lists
   the tests added and the commands run with their results; "Not verified" says plainly what was not run and why.
   Partial verification is never described as a pass.
