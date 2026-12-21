@@ -119,7 +119,7 @@ marked not recorded, and one they say was not run is marked not run.
 | 6–8 | not recorded | |
 | 9–14 | not run | Ring invite sign-up was not run on the phone. |
 | B1 | not recorded | |
-| B2 | pass, in part | Sign in with a manual return. Not recorded: force-quitting Bitkit first, its PIN, the sheet's permissions, the pause after coming back. |
+| B2 | pass, in part | Sign in with a manual return. Not recorded: force-quitting Bitkit first, its PIN, the sheet's permissions, coming back within 5 s, coming back through the iOS back link, the pause after coming back. |
 | B3 | pass, in part | One run, not three, signing in after 60 s in Bitkit. Not recorded: Bitkit running and unlocked first, Authorize within 10 s. |
 | B4 | not recorded | |
 | B5 | pass | Restore after terminating. |
@@ -129,8 +129,8 @@ marked not recorded, and one they say was not run is marked not run.
 Also run and reported as passing, outside the steps above:
 
 - Ring: with the app terminated while Ring showed its sheet, approving and reopening within 3 minutes ended signed in.
-- On the Ring session: text, photo (from the library), file (from the Files app) and video posts, each published and
-  shown with its attachment; tagging and untagging a new post; removing a tag added before the test; deleting the new
+- On the Ring session: a text post; photo (from the library), file (from the Files app) and video posts, each published
+  and shown with its attachment; tagging and untagging a new post; removing a tag added before the test; deleting the new
   posts and an older photo post; a profile edit with a new bio and avatar.
 - Writes on the Bitkit session: post, delete and profile edit (B6).
 
