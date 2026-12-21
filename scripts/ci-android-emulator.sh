@@ -170,7 +170,7 @@ cmd_launch() {
   "$adb" logcat -c
   "$adb" shell am start -W -n "$package/app.pubky.MainActivity" | tr -d '\r' | tee "$out/launch-$package.txt"
   sleep 5
-  pid="$("$adb" shell pidof "$package" | tr -d '\r')"
+  pid="$("$adb" shell pidof "$package" | tr -d '\r')" || true  # empty when it died; reported below, after the logs
   "$adb" exec-out screencap -p > "$out/launch-$package.png"
   "$adb" logcat -d > "$out/launch-$package-logcat.txt"
   [[ -n "$pid" ]] || die "$package is not running 5 s after launch (see $out/launch-$package-logcat.txt)"

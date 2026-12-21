@@ -8,7 +8,8 @@ Given a Git diff (or explicit --status-file for testing), decides:
   3. ui_test_mode: "skip" | "selected" | "full" for PubkyAppUITests (173 tests, ~63 min serial),
      along with explicit -only-testing targets and optional timing-balanced shards.
   4. run_rust_linux: whether the shared Rust crate's tests run on Linux.
-  5. run_android: whether the Android job (android-build: assemble, lint and JVM unit tests of android/) runs.
+  5. run_android: whether the Android jobs run (android-build: assemble, lint and JVM unit tests of android/;
+     android-emulator: the instrumentation tests on an x86_64 emulator).
 
 The repository is a monorepo. Path classes and the jobs they reach:
   - docs and other non-build files: nothing.
