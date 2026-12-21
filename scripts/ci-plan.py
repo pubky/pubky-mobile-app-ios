@@ -308,6 +308,11 @@ class ChangedEntry:
         return self.status[:1] in {"R", "C"}
 
     @property
+    def is_plain_change(self) -> bool:
+        """Added, modified or deleted in place: the only statuses the platform routing takes at face value."""
+        return self.status[:1] in {"A", "M", "D"}
+
+    @property
     def all_paths(self) -> tuple[str, ...]:
         if self.old_path:
             return (self.old_path, self.path)
@@ -582,8 +587,9 @@ def path_class(path: str) -> str:
 
 
 def is_android_only_for_apple(entry: ChangedEntry, path: str) -> bool:
-    """An Android path the Apple jobs can ignore. A rename or copy touching android/ is not: renames run everything."""
-    return path_class(path) == "android" and not entry.is_rename_or_copy
+    """An Android path the Apple jobs can ignore: one added, modified or deleted in place. A rename, a copy or any
+    other status (a type change, an unmerged path) touching android/ is not: those run everything."""
+    return path_class(path) == "android" and entry.is_plain_change
 
 
 def route_other_platforms(entries: list[ChangedEntry], *, event: str) -> tuple[bool, bool, list[str]]:
@@ -600,12 +606,16 @@ def route_other_platforms(entries: list[ChangedEntry], *, event: str) -> tuple[b
             if entry.is_rename_or_copy:
                 rust_reason = rust_reason or f"rust-linux:renamed:{path}"
                 android_reason = android_reason or f"android:renamed:{path}"
+            elif not entry.is_plain_change:
+                rust_reason = rust_reason or f"rust-linux:status-{entry.status[:1]}:{path}"
+                android_reason = android_reason or f"android:status-{entry.status[:1]}:{path}"
             elif cls in {"shared", "ci-self", "unknown"}:
                 rust_reason = rust_reason or f"rust-linux:{cls}:{path}"
                 android_reason = android_reason or f"android:{cls}:{path}"
             elif cls == "android":
                 android_reason = android_reason or f"android:{cls}:{path}"
-    # A push to main runs every platform as a backstop, as it runs the whole Apple UI suite, unless it is docs-only.
+    # A push to main runs the Linux Rust and Android jobs as a backstop unless it is docs-only. The Apple jobs keep
+    # their own push rule: the whole UI suite for any Apple-relevant path, and nothing for an Android-only push.
     if event == "push" and any_build_path:
         rust_reason = rust_reason or "rust-linux:event:push-backstop"
         android_reason = android_reason or "android:event:push-backstop"

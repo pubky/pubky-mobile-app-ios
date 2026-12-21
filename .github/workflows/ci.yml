@@ -339,17 +339,18 @@ jobs:
           key: ${{ steps.cargo.outputs.cache-primary-key }}
 
       # The three sets below must cover every library test exactly once. Fails when a set is empty (a renamed module
-      # or test) or the sets overlap or miss a test.
+      # or test, or a filter that matches nothing) or the sets overlap or miss a test.
       - name: Check the test sets cover every test once
         run: |
-          list() { cargo test --locked --lib "$@" 2>/dev/null | sed -n 's/: test$//p' | sort; }
+          list() { cargo test --locked --lib "$@" | sed -n 's/: test$//p' | sort; }
           list -- --list > "$RUNNER_TEMP/all.txt"
           list -- --skip "$TESTNET_FILTER" --skip "$MEMORY_TEST" --list > "$RUNNER_TEMP/ordinary.txt"
           list "$TESTNET_FILTER" -- --list > "$RUNNER_TEMP/testnet.txt"
           list "$MEMORY_TEST" -- --exact --list > "$RUNNER_TEMP/memory.txt"
           wc -l "$RUNNER_TEMP"/{all,ordinary,testnet,memory}.txt
-          if [[ ! -s "$RUNNER_TEMP/testnet.txt" || "$(wc -l < "$RUNNER_TEMP/memory.txt")" -ne 1 ]]; then
-            echo "::error title=Rust test sets::The testnet set is empty or the memory test was not found."
+          if [[ ! -s "$RUNNER_TEMP/ordinary.txt" || ! -s "$RUNNER_TEMP/testnet.txt" \
+                || "$(wc -l < "$RUNNER_TEMP/memory.txt")" -ne 1 ]]; then
+            echo "::error title=Rust test sets::The ordinary or testnet set is empty, or the memory test was not found."
             exit 1
           fi
           if ! sort "$RUNNER_TEMP"/{ordinary,testnet,memory}.txt | diff - "$RUNNER_TEMP/all.txt"; then
@@ -364,8 +365,8 @@ jobs:
       # (not a superuser) for pubky-testnet's per-test databases.
       - name: Start a disposable PostgreSQL
         run: |
-          bindir="$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)"
-          if [[ ! -x "$bindir/initdb" ]]; then
+          bindir="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)"
+          if [[ -z "$bindir" || ! -x "$bindir/initdb" ]]; then
             echo "::error title=PostgreSQL missing::No initdb under /usr/lib/postgresql on this runner image."
             exit 1
           fi
@@ -375,9 +376,15 @@ jobs:
             -o "-c listen_addresses=127.0.0.1 -p 5432 -c unix_socket_directories=''"
           "$bindir/psql" -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE pubky_test LOGIN CREATEDB;'
           echo "TEST_PUBKY_CONNECTION_STRING=postgres://pubky_test@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
+          echo "PG_BINDIR=$bindir" >> "$GITHUB_ENV"
 
       - name: Testnet integration tests
         run: cargo test --locked --lib "$TESTNET_FILTER" -- --test-threads=1
+
+      # Stopped here so its log is complete before the upload below and nothing else runs beside the memory test.
+      - name: Stop the disposable PostgreSQL
+        if: always() && env.PG_BINDIR != ''
+        run: '"$PG_BINDIR/pg_ctl" -D "$RUNNER_TEMP/pgdata" -m fast -w stop || true'
 
       - name: Memory test (alone, fresh process)
         run: cargo test --locked --lib "$MEMORY_TEST" -- --exact --test-threads=1 --nocapture
@@ -410,12 +417,14 @@ jobs:
             echo "::error::preflight did not succeed ($PREFLIGHT_RESULT)."
             exit 1
           fi
-          if [[ "$RUN_RUST" != "true" ]]; then
+          # Only an explicit "false" from the plan, with the job actually skipped, passes without a test run. A
+          # missing or unexpected plan value falls through and fails.
+          if [[ "$RUN_RUST" == "false" && "$RUST_RESULT" == "skipped" ]]; then
             echo "Rust tests skipped per preflight plan."
             exit 0
           fi
-          if [[ "$RUST_RESULT" != "success" ]]; then
-            echo "::error::rust-linux-tests did not succeed ($RUST_RESULT)."
+          if [[ "$RUN_RUST" != "true" || "$RUST_RESULT" != "success" ]]; then
+            echo "::error::rust-linux-tests did not succeed (plan: '$RUN_RUST', result: $RUST_RESULT)."
             exit 1
           fi
           echo "Rust tests succeeded."

@@ -602,7 +602,18 @@ class CIPlanUnitTests(unittest.TestCase):
                 self.assertTrue(plan.run_rust_linux, plan.reasons)
                 self.assertTrue(plan.run_android, plan.reasons)
 
-    def test_push_to_main_runs_every_platform_for_any_code_change(self) -> None:
+    def test_unexpected_status_on_an_android_path_runs_every_platform(self) -> None:
+        # Only added, modified and deleted files are understood. A type change (T), an unmerged path (U) or
+        # anything else is uncertainty, and uncertainty runs everything.
+        for raw in ["T\tandroid/link\n", "U\tandroid/conflict.kt\n", "X\tandroid/odd.kt\n"]:
+            with self.subTest(raw=raw.strip()):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(raw), self.ui_inventory)
+                self.assertTrue(plan.run_build_and_unit, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, "full", plan.reasons)
+                self.assertTrue(plan.run_rust_linux, plan.reasons)
+                self.assertTrue(plan.run_android, plan.reasons)
+
+    def test_push_to_main_backstops_rust_and_android_for_any_code_change(self) -> None:
         for raw in ["M\tPubkyApp/Support/FeedbackModel.swift\n", "M\tandroid/app/build.gradle.kts\n"]:
             with self.subTest(raw=raw.strip()):
                 plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(raw), self.ui_inventory, event="push")
