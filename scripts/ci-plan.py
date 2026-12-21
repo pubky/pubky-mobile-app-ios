@@ -7,6 +7,17 @@ Given a Git diff (or explicit --status-file for testing), decides:
   2. run_project_drift: whether XcodeGen project-drift check must run on macOS.
   3. ui_test_mode: "skip" | "selected" | "full" for PubkyAppUITests (173 tests, ~63 min serial),
      along with explicit -only-testing targets and optional timing-balanced shards.
+  4. run_rust_linux: whether the shared Rust crate's tests run on Linux.
+  5. run_android: whether the Android jobs run. No job consumes it yet: the Android app (android/) and its CI jobs
+     arrive in the next milestone, and this output is computed now so their routing is reviewed and tested first.
+
+The repository is a monorepo. Path classes and the jobs they reach:
+  - docs and other non-build files: nothing.
+  - Apple (PubkyApp*/, PubkyApp.xcodeproj/, Config/, Packages/, project.yml, Apple-only scripts and actions): the Apple
+    jobs, selected by the rules below.
+  - android/: the Android jobs only. An Android-only change skips every Apple job.
+  - shared code and fixtures (rust/, shared/): every platform.
+  - the planner and the CI workflow themselves, any unknown path, and any rename or copy outside docs: every platform.
 
 Design rule: any uncertainty (missing base commit, empty/unreadable diff, deleted/renamed
 source file, shared layer edit, unknown path, incomplete XCTestCase discovery, push to main,
@@ -50,6 +61,40 @@ NON_BUILD_EXACT_FILES = frozenset(
 NON_BUILD_PREFIXES = (
     "docs/",
     ".github/ISSUE_TEMPLATE/",
+)
+
+# Monorepo path classes (see the module docstring). Anything matching none of these and not a non-build path is
+# unknown and runs every platform.
+ANDROID_PREFIXES = ("android/",)
+SHARED_PREFIXES = ("rust/", "shared/")
+# The planner, its tests and the workflow that runs every platform's jobs.
+CI_SELF_FILES = frozenset(
+    {
+        ".github/workflows/ci.yml",
+        "scripts/ci-plan.py",
+        "scripts/test_ci_plan.py",
+    }
+)
+# Paths that only reach the Apple app and its jobs. bootstrap.sh builds the iOS XCFramework from rust/ and the setup
+# action only prepares macOS runners; neither affects the Linux crate tests or Android.
+APPLE_ONLY_PREFIXES = (
+    "PubkyApp/",
+    "PubkyAppTests/",
+    "PubkyAppUITests/",
+    "PubkyAppLiveTests/",
+    "PubkyApp.xcodeproj/",
+    "Config/",
+    "Packages/",
+    ".github/actions/setup/",
+)
+APPLE_ONLY_EXACT_FILES = frozenset(
+    {
+        "project.yml",
+        "scripts/bootstrap.sh",
+        "scripts/test-changed.sh",
+        "scripts/upload-dsyms-to-sentry.sh",
+        "scripts/import-lucide-icons.mjs",
+    }
 )
 
 # Roots watched by XcodeGen (project.yml) where adding, deleting, or renaming any file changes project.pbxproj.
@@ -259,6 +304,15 @@ class ChangedEntry:
         return self.status[:1] in {"A", "D", "R", "C"}
 
     @property
+    def is_rename_or_copy(self) -> bool:
+        return self.status[:1] in {"R", "C"}
+
+    @property
+    def is_plain_change(self) -> bool:
+        """Added, modified or deleted in place: the only statuses the platform routing takes at face value."""
+        return self.status[:1] in {"A", "M", "D"}
+
+    @property
     def all_paths(self) -> tuple[str, ...]:
         if self.old_path:
             return (self.old_path, self.path)
@@ -283,6 +337,8 @@ class CIPlan:
     ui_shards: list[dict[str, object]] = field(default_factory=list)
     reasons: list[str] = field(default_factory=list)
     changed_count: int = 0
+    run_rust_linux: bool = False
+    run_android: bool = False
 
     @property
     def ui_only_testing_args(self) -> list[str]:
@@ -300,6 +356,8 @@ class CIPlan:
             "ui_test_classes": self.ui_test_classes,
             "ui_only_testing_args": self.ui_only_testing_args,
             "ui_shards": self.ui_shards,
+            "run_rust_linux": self.run_rust_linux,
+            "run_android": self.run_android,
             "reasons": self.reasons,
             "changed_count": self.changed_count,
         }
@@ -513,6 +571,58 @@ def is_non_build_path(path: str) -> bool:
     return any(path.startswith(prefix) for prefix in NON_BUILD_PREFIXES)
 
 
+def path_class(path: str) -> str:
+    """Return the monorepo class of a path: non-build, ci-self, shared, android, apple or unknown."""
+    if is_non_build_path(path):
+        return "non-build"
+    if path in CI_SELF_FILES:
+        return "ci-self"
+    if path.startswith(SHARED_PREFIXES):
+        return "shared"
+    if path.startswith(ANDROID_PREFIXES):
+        return "android"
+    if path in APPLE_ONLY_EXACT_FILES or path.startswith(APPLE_ONLY_PREFIXES):
+        return "apple"
+    return "unknown"
+
+
+def is_android_only_for_apple(entry: ChangedEntry, path: str) -> bool:
+    """An Android path the Apple jobs can ignore: one added, modified or deleted in place. A rename, a copy or any
+    other status (a type change, an unmerged path) touching android/ is not: those run everything."""
+    return path_class(path) == "android" and entry.is_plain_change
+
+
+def route_other_platforms(entries: list[ChangedEntry], *, event: str) -> tuple[bool, bool, list[str]]:
+    """Decide run_rust_linux and run_android for a diff that is not a full run. Returns (rust, android, reasons)."""
+    rust_reason: str | None = None
+    android_reason: str | None = None
+    any_build_path = False
+    for entry in entries:
+        for path in entry.all_paths:
+            cls = path_class(path)
+            if cls == "non-build":
+                continue
+            any_build_path = True
+            if entry.is_rename_or_copy:
+                rust_reason = rust_reason or f"rust-linux:renamed:{path}"
+                android_reason = android_reason or f"android:renamed:{path}"
+            elif not entry.is_plain_change:
+                rust_reason = rust_reason or f"rust-linux:status-{entry.status[:1]}:{path}"
+                android_reason = android_reason or f"android:status-{entry.status[:1]}:{path}"
+            elif cls in {"shared", "ci-self", "unknown"}:
+                rust_reason = rust_reason or f"rust-linux:{cls}:{path}"
+                android_reason = android_reason or f"android:{cls}:{path}"
+            elif cls == "android":
+                android_reason = android_reason or f"android:{cls}:{path}"
+    # A push to main runs the Linux Rust and Android jobs as a backstop unless it is docs-only. The Apple jobs keep
+    # their own push rule: the whole UI suite for any Apple-relevant path, and nothing for an Android-only push.
+    if event == "push" and any_build_path:
+        rust_reason = rust_reason or "rust-linux:event:push-backstop"
+        android_reason = android_reason or "android:event:push-backstop"
+    reasons = [r for r in (rust_reason, android_reason) if r]
+    return rust_reason is not None, android_reason is not None, reasons
+
+
 def needs_project_drift(entry: ChangedEntry) -> str | None:
     for p in entry.all_paths:
         if p in PROJECT_DRIFT_TRIGGER_EXACT:
@@ -668,6 +778,36 @@ def plan_from_entries(
     ui_shards: int = 3,
     fallback_reason: str | None = None,
 ) -> CIPlan:
+    plan = _plan_apple_jobs(
+        entries,
+        ui_inventory,
+        event=event,
+        force_full=force_full,
+        ui_shards=ui_shards,
+        fallback_reason=fallback_reason,
+    )
+    full_run = force_full or event in {"workflow_dispatch", "schedule"} or bool(fallback_reason) or not entries
+    if full_run:
+        plan.run_rust_linux = True
+        plan.run_android = True
+        platform_reasons = ["rust-linux:full-run", "android:full-run"]
+    else:
+        assert entries is not None
+        plan.run_rust_linux, plan.run_android, platform_reasons = route_other_platforms(entries, event=event)
+    plan.reasons = list(dict.fromkeys(platform_reasons + plan.reasons))
+    return plan
+
+
+def _plan_apple_jobs(
+    entries: list[ChangedEntry] | None,
+    ui_inventory: UITestInventory | list[str],
+    *,
+    event: str = "pull_request",
+    force_full: bool = False,
+    ui_shards: int = 3,
+    fallback_reason: str | None = None,
+) -> CIPlan:
+    """Plan the Apple jobs (build-and-unit-test, project-drift, UI tests). Android-only paths do not reach them."""
     inventory = _normalize_inventory(ui_inventory)
     all_ui_classes = inventory.all_classes
     all_ui_set = set(all_ui_classes)
@@ -701,9 +841,12 @@ def plan_from_entries(
     reasons: list[str] = []
     run_build = False
     run_drift = False
+    android_paths = False
 
     for entry in entries:
-        if not all(is_non_build_path(p) for p in entry.all_paths):
+        if any(is_android_only_for_apple(entry, p) for p in entry.all_paths):
+            android_paths = True
+        if not all(is_non_build_path(p) or is_android_only_for_apple(entry, p) for p in entry.all_paths):
             run_build = True
         drift_reason = needs_project_drift(entry)
         if drift_reason:
@@ -718,7 +861,7 @@ def plan_from_entries(
             ui_test_mode="skip",
             ui_test_classes=[],
             ui_shards=[],
-            reasons=["docs-or-non-build-only"] + reasons,
+            reasons=(["apple-skipped:android-or-non-build-only"] if android_paths else ["docs-or-non-build-only"]) + reasons,
             changed_count=len(entries),
         )
 
@@ -757,7 +900,7 @@ def plan_from_entries(
 
         # Classify every path on the entry (source and destination for renames/copies).
         for path in entry.all_paths:
-            if is_non_build_path(path):
+            if is_non_build_path(path) or is_android_only_for_apple(entry, path):
                 continue
             if path.startswith("PubkyAppTests/") or path.startswith("PubkyAppLiveTests/"):
                 reasons.append(f"unit-or-live-test-only:{path}")
@@ -853,6 +996,8 @@ def write_github_output(plan: CIPlan, output_path: Path) -> None:
     lines = [
         f"run_build_and_unit={'true' if plan.run_build_and_unit else 'false'}",
         f"run_project_drift={'true' if plan.run_project_drift else 'false'}",
+        f"run_rust_linux={'true' if plan.run_rust_linux else 'false'}",
+        f"run_android={'true' if plan.run_android else 'false'}",
         f"ui_test_mode={_sanitize_github_output_value(plan.ui_test_mode)}",
         f"ui_test_count={len(plan.ui_test_classes)}",
         f"ui_only_testing={_sanitize_github_output_value(' '.join(plan.ui_only_testing_args))}",
@@ -922,6 +1067,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Changed files      : {plan.changed_count}")
         print(f"build-and-unit-test: {plan.run_build_and_unit}")
         print(f"project-drift      : {plan.run_project_drift}")
+        print(f"rust-linux         : {plan.run_rust_linux}")
+        print(f"android (unused)   : {plan.run_android}")
         print(f"ui-test mode       : {plan.ui_test_mode} ({len(plan.ui_test_classes)} classes, {len(plan.ui_shards)} shard(s))")
         if plan.ui_test_mode == "selected":
             print(f"ui-test classes    : {', '.join(plan.ui_test_classes)}")

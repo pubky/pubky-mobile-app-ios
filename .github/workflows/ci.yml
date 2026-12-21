@@ -33,6 +33,9 @@ jobs:
       ui_test_mode: ${{ steps.plan.outputs.ui_test_mode }}
       ui_only_testing: ${{ steps.plan.outputs.ui_only_testing }}
       ui_shards_json: ${{ steps.plan.outputs.ui_shards_json }}
+      run_rust_linux: ${{ steps.plan.outputs.run_rust_linux }}
+      # Computed for the Android jobs of the next milestone; nothing consumes it yet.
+      run_android: ${{ steps.plan.outputs.run_android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -63,6 +66,8 @@ jobs:
             echo "|---|---|"
             echo "| \`build-and-unit-test\` | \`$(grep '^run_build_and_unit=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
             echo "| \`project-drift\` | \`$(grep '^run_project_drift=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
+            echo "| \`rust-linux-tests\` | \`$(grep '^run_rust_linux=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
+            echo "| Android (no job yet) | \`$(grep '^run_android=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
             shard_count="$(grep '^ui_shards_json=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2- | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
             echo "| UI test selection | \`$(grep '^ui_test_mode=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` ($(grep '^ui_test_count=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2) classes, ${shard_count} shard(s)) |"
             echo ""
@@ -267,6 +272,162 @@ jobs:
             exit 1
           fi
           echo "All planned UI test shards succeeded (mode=$UI_MODE)."
+
+  # The shared Rust crate's tests on Linux, in three isolated sets: the ordinary library tests, the testnet integration
+  # tests (a local homeserver, DHT and relay over a disposable PostgreSQL, one test at a time) and the 100 MiB memory
+  # test alone in a fresh process, as docs/architecture.md ("Maintenance") runs them.
+  rust-linux-tests:
+    needs: preflight
+    if: needs.preflight.outputs.run_rust_linux == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        # Explicit bash runs with pipefail, which the set check's pipelines rely on.
+        shell: bash
+        working-directory: rust/pubky-app-specs-ffi
+    env:
+      CARGO_TERM_COLOR: always
+      # Smaller, cacheable build output: no incremental state, line tables only for backtraces.
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      # libtest filters for the three sets. The ordinary set skips the other two by substring.
+      TESTNET_FILTER: "auth::testnet::"
+      MEMORY_TEST: "auth::tests::memory_sink_100mib"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the Rust toolchain
+        run: |
+          channel="$(awk -F '"' '/^channel =/ { print $2; exit }' rust-toolchain.toml)"
+          if [[ -z "$channel" ]]; then
+            echo "::error title=Rust toolchain missing::Could not read channel from rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal --no-self-update
+          rustc --version
+          cargo --version
+
+      - name: Restore the Cargo cache
+        id: cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/pubky-app-specs-ffi/target
+          key: cargo-linux-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/pubky-app-specs-ffi/rust-toolchain.toml', 'rust/pubky-app-specs-ffi/Cargo.lock') }}
+          restore-keys: |
+            cargo-linux-test-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build the tests
+        run: cargo test --locked --lib --no-run
+
+      # Only pushes to main save, as in the setup action: a pull request's cache is visible to that pull request alone.
+      - name: Save the Cargo cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/pubky-app-specs-ffi/target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
+
+      # The three sets below must cover every library test exactly once. Fails when a set is empty (a renamed module
+      # or test, or a filter that matches nothing) or the sets overlap or miss a test.
+      - name: Check the test sets cover every test once
+        run: |
+          list() { cargo test --locked --lib "$@" | sed -n 's/: test$//p' | sort; }
+          list -- --list > "$RUNNER_TEMP/all.txt"
+          list -- --skip "$TESTNET_FILTER" --skip "$MEMORY_TEST" --list > "$RUNNER_TEMP/ordinary.txt"
+          list "$TESTNET_FILTER" -- --list > "$RUNNER_TEMP/testnet.txt"
+          list "$MEMORY_TEST" -- --exact --list > "$RUNNER_TEMP/memory.txt"
+          wc -l "$RUNNER_TEMP"/{all,ordinary,testnet,memory}.txt
+          if [[ ! -s "$RUNNER_TEMP/ordinary.txt" || ! -s "$RUNNER_TEMP/testnet.txt" \
+                || "$(wc -l < "$RUNNER_TEMP/memory.txt")" -ne 1 ]]; then
+            echo "::error title=Rust test sets::The ordinary or testnet set is empty, or the memory test was not found."
+            exit 1
+          fi
+          if ! sort "$RUNNER_TEMP"/{ordinary,testnet,memory}.txt | diff - "$RUNNER_TEMP/all.txt"; then
+            echo "::error title=Rust test sets::The three test sets do not cover every library test exactly once."
+            exit 1
+          fi
+
+      - name: Library tests (without testnet and memory)
+        run: cargo test --locked --lib -- --skip "$TESTNET_FILTER" --skip "$MEMORY_TEST"
+
+      # A throwaway cluster in the runner's temp directory: loopback only, trust auth, and a login role with CREATEDB
+      # (not a superuser) for pubky-testnet's per-test databases.
+      - name: Start a disposable PostgreSQL
+        run: |
+          bindir="$(ls -d /usr/lib/postgresql/*/bin 2>/dev/null | sort -V | tail -1 || true)"
+          if [[ -z "$bindir" || ! -x "$bindir/initdb" ]]; then
+            echo "::error title=PostgreSQL missing::No initdb under /usr/lib/postgresql on this runner image."
+            exit 1
+          fi
+          pgdata="$RUNNER_TEMP/pgdata"
+          "$bindir/initdb" -D "$pgdata" -U postgres --auth=trust -E UTF8 > /dev/null
+          "$bindir/pg_ctl" -D "$pgdata" -l "$RUNNER_TEMP/postgres.log" -w start \
+            -o "-c listen_addresses=127.0.0.1 -p 5432 -c unix_socket_directories=''"
+          "$bindir/psql" -h 127.0.0.1 -p 5432 -U postgres -d postgres -v ON_ERROR_STOP=1 -c 'CREATE ROLE pubky_test LOGIN CREATEDB;'
+          echo "TEST_PUBKY_CONNECTION_STRING=postgres://pubky_test@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
+          echo "PG_BINDIR=$bindir" >> "$GITHUB_ENV"
+
+      - name: Testnet integration tests
+        run: cargo test --locked --lib "$TESTNET_FILTER" -- --test-threads=1
+
+      # Stopped here so its log is complete before the upload below and nothing else runs beside the memory test.
+      - name: Stop the disposable PostgreSQL
+        if: always() && env.PG_BINDIR != ''
+        run: '"$PG_BINDIR/pg_ctl" -D "$RUNNER_TEMP/pgdata" -m fast -w stop || true'
+
+      - name: Memory test (alone, fresh process)
+        run: cargo test --locked --lib "$MEMORY_TEST" -- --exact --test-threads=1 --nocapture
+
+      - name: Upload the PostgreSQL log
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-linux-postgres-log
+          path: ${{ runner.temp }}/postgres.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Stable status check for branch protection: passes when rust-linux-tests passed or was skipped by the plan, and
+  # fails when preflight failed (a job skipped because a dependency failed would otherwise report as passing).
+  rust-linux:
+    name: rust-linux
+    needs: [preflight, rust-linux-tests]
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify the Rust result
+        env:
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          RUN_RUST: ${{ needs.preflight.outputs.run_rust_linux }}
+          RUST_RESULT: ${{ needs.rust-linux-tests.result }}
+        run: |
+          if [[ "$PREFLIGHT_RESULT" != "success" ]]; then
+            echo "::error::preflight did not succeed ($PREFLIGHT_RESULT)."
+            exit 1
+          fi
+          # Only an explicit "false" from the plan, with the job actually skipped, passes without a test run. A
+          # missing or unexpected plan value falls through and fails.
+          if [[ "$RUN_RUST" == "false" && "$RUST_RESULT" == "skipped" ]]; then
+            echo "Rust tests skipped per preflight plan."
+            exit 0
+          fi
+          if [[ "$RUN_RUST" != "true" || "$RUST_RESULT" != "success" ]]; then
+            echo "::error::rust-linux-tests did not succeed (plan: '$RUN_RUST', result: $RUST_RESULT)."
+            exit 1
+          fi
+          echo "Rust tests succeeded."
 
   # PubkyApp.xcodeproj is generated from project.yml: fail when they disagree.
   project-drift:

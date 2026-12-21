@@ -73,3 +73,6 @@ fastlane/screenshots/**/*.png
 fastlane/test_output
 Packages/PubkyAppSpecsKit/Vendor/
 rust/*/target/
+
+# Python bytecode from running the CI planner tests
+__pycache__/
