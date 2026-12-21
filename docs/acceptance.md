@@ -89,5 +89,64 @@ Verified without the device (2026-09-15): UniFFI contract gate on the iOS 26.5 s
 including the app-hosted Keychain test; 7 XCUITest journeys; `build-for-testing` for `generic/platform=iOS` with
 code signing disabled (compiles and links the device static library); Release build contains no fixture symbols.
 
+## Record, 21 December 2026: Pubky 0.20, pubky-social-specs 1.0, uploads through the held session
+
+The iOS Phase 1 changes, merged as [#76](https://github.com/pubky/pubky-native/pull/76) (Pubky SDK 0.20 and
+issuer-bound session recovery), [#77](https://github.com/pubky/pubky-native/pull/77) (pubky-social-specs 1.0) and
+[#78](https://github.com/pubky/pubky-native/pull/78) (uploads through the held session), were run by hand on the phone
+on a build of the stacked branch. This record is taken from those PRs' descriptions. A step they do not mention is
+marked not recorded, and one they say was not run is marked not run.
+
+| Field | Value |
+|-------|-------|
+| Date | 2026-12-21 |
+| iPhone model / iOS version | iPhone 15 Pro, iOS 27.2.1 |
+| Pubky Ring version | 2.1 (7) |
+| Bitkit version | 3.2.1 (209) |
+| App build (commit) | Debug build of `bf18c3f`, the head of the stacked #78 branch, which contains #76 and #77; not run on #76 or #77 alone |
+| Install | Over the existing app (also 0.1.8 (11), commit unknown), which was signed in through Ring |
+| Xcode | not recorded |
+| Account | the tester's own account, on the production homeserver over a real network; not named in the PRs |
+| Bitkit pubky made in Bitkit or adopted from Ring | not recorded |
+| Opened from the Home screen with no Xcode session | not recorded |
+
+| # | Result (pass / fail / not run / not recorded) | Notes |
+|---|-----------------------------------------------|-------|
+| 1 | pass, in part | Sign in through Ring worked. Whether Ring returned by itself or the return was by hand, and the second run of the step, were not recorded. |
+| 2, 3 | not recorded | |
+| 4 | pass | The session restored on the first open after the install without a Ring approval, and again after terminating and reopening. |
+| 5 | pass | Sign out stayed signed out across a relaunch. |
+| 6–8 | not recorded | |
+| 9–14 | not run | Ring invite sign-up was not run on the phone. |
+| B1 | not recorded | |
+| B2 | pass, in part | Sign in with a manual return. Not recorded: force-quitting Bitkit first, its PIN, the sheet's permissions, coming back within 5 s, coming back through the iOS back link, the pause after coming back. |
+| B3 | pass, in part | One run, not three, signing in after 60 s in Bitkit. Not recorded: Bitkit running and unlocked first, Authorize within 10 s. |
+| B4 | not recorded | |
+| B5 | pass | Restore after terminating. |
+| B6 | pass | Post, delete and profile edit. |
+| B7 | pass | Sign out across a relaunch, then sign in with Bitkit again. |
+
+Also run and reported as passing, outside the steps above:
+
+- Ring: with the app terminated while Ring showed its sheet, approving and reopening within 3 minutes ended signed in.
+- On the Ring session: a text post; photo (from the library), file (from the Files app) and video posts, each published
+  and shown with its attachment; tagging and untagging a new post; removing a tag added before the test; deleting the new
+  posts and an older photo post; a profile edit with a new bio and avatar.
+- Writes on the Bitkit session: post, delete and profile edit (B6).
+
+Not run on the phone: Ring invite sign-up (steps 9–14), upload cancellation, a timed large upload (the video's size
+and duration were not recorded, and it may have been under 50 MB), a failed publish and retry, a collection cover, and
+a direct-only homeserver with a test account.
+
+Not proven by this run:
+
+- The Keychain upgrade to SDK 0.20. The app replaced on the phone was also 0.1.8 (11) and its commit is unknown, so
+  the restore shows a session surviving a reinstall, not surviving the move to SDK 0.20.
+- Legacy-format deletion and untagging. Whether the older tag and the older photo post were stored in the legacy
+  format was not checked.
+
+No screenshots were taken on the phone. The run made production writes on the tester's own account. Simulator, CI and
+macOS results for these PRs are in the PR descriptions and are not phone results.
+
 If signing or a device is unavailable, mark every step **pending** and say so in the notes. If the vendored SDK fails
 the UniFFI contract gate on the device, record the exact failure here before changing SDK scope or auth strategy.
