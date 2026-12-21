@@ -57,6 +57,9 @@ pub(crate) async fn public_list_with_client(
 }
 
 /// A public file at a `pubky://` address, as text (see `body_text`).
+///
+/// The client comes before the address is parsed, here and in `public_list`: the Android smoke test
+/// (`RustCrateSmokeTest`) relies on that order to show that its bad address got past the TLS gate.
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn public_get(url: String) -> Result<String> {
     let client = work(CancelToken::new(), async { http_client() }).await?;
