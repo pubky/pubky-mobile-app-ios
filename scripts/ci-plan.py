@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic CI diff planner and affected-UI-test selector for pubky-mobile-app-ios.
+"""Deterministic CI diff planner and affected-UI-test selector for pubky-native.
 
 Given a Git diff (or explicit --status-file for testing), decides:
   1. run_build_and_unit: whether macOS build + PubkyAppTests must run.
@@ -1010,7 +1010,7 @@ def write_github_output(plan: CIPlan, output_path: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Deterministic CI diff planner for pubky-mobile-app-ios.")
+    parser = argparse.ArgumentParser(description="Deterministic CI diff planner for pubky-native.")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--base", default="", help="Base Git revision (e.g. PR base SHA or push before SHA).")
     parser.add_argument("--head", default="HEAD", help="Head Git revision (default: HEAD).")
