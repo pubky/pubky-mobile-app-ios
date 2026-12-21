@@ -4,6 +4,10 @@
 //! (`testnet_is_local`) and every client it changes (`loopback_only`). The "domain" is `localhost`, resolved by the
 //! system's hosts file, served under a test CA.
 //!
+//! The test's domain server listens on IPv4 loopback (127.0.0.1) only, so these tests assume `localhost` resolves to
+//! 127.0.0.1. It may resolve to `::1` as well (on the Linux machine these tests were written on it resolves to `::1`
+//! first): the HTTP client is then refused on `::1` and connects to 127.0.0.1.
+//!
 //! These tests describe behaviour; they do not change it. Where a result differs from what the plan expected, the test
 //! asserts what happens and says what was expected.
 
@@ -24,17 +28,19 @@ use std::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-/// The test CA and its `localhost` certificate and key, copied unchanged from pubky 0.20.0 (`src/client/test_certs`, MIT),
-/// which uses them for the same purpose. Valid until 2126. No client outside these tests trusts the CA.
+/// The test CA and its `localhost` certificate and key from pubky 0.20.0 (`src/client/test_certs`, MIT), which uses them
+/// for the same purpose: byte-identical, with `server.pem` and `server.key` renamed to `localhost.pem` and `localhost.key`
+/// (see `fixtures/tls/README.md`). Valid until 2126. No client outside these tests trusts the CA.
 const TEST_CA: &[u8] = include_bytes!("../../../fixtures/tls/ca.pem");
 const LOCALHOST_CERT: &[u8] = include_bytes!("../../../fixtures/tls/localhost.pem");
 const LOCALHOST_KEY: &[u8] = include_bytes!("../../../fixtures/tls/localhost.key");
 
 const CAPS: &str = "/pub/grant/:rw";
 
-/// Panics unless a client or PKARR builder reaches only loopback: DHT bootstrap nodes on 127.0.0.1 (never `None`, which
-/// mainline replaces with the public bootstrap nodes) and relays, if any, on 127.0.0.1 or `localhost`. Reads the
-/// builder's `Debug`, which prints pkarr's whole configuration.
+/// Panics unless a client or PKARR builder reaches only loopback: the DHT disabled or bootstrapped from 127.0.0.1 only
+/// (never an unset bootstrap list, which mainline replaces with the public bootstrap nodes), and relays disabled or on
+/// 127.0.0.1 or `localhost` only. Reads the builder's `Debug`, which prints pkarr's whole configuration, and fails closed:
+/// unless it finds exactly one DHT setting and one relay setting, each in a form it can read, it panics.
 fn loopback_only(builder: &impl fmt::Debug) {
     let debug = format!("{builder:?}");
     assert!(
@@ -44,21 +50,56 @@ fn loopback_only(builder: &impl fmt::Debug) {
     for relay in pubky::pkarr::DEFAULT_RELAYS {
         assert!(!debug.contains(relay), "default relay {relay}: {debug}");
     }
-    for field in ["bootstrap: Some([", "relays: Some(["] {
-        if let Some(start) = debug.find(field) {
-            let rest = &debug[start + field.len()..];
-            let list = &rest[..rest.find("])").expect("a closed list")];
-            for entry in list.split(", ") {
-                let entry = entry.trim_matches('"');
+    match (
+        debug.matches(", dht: None,").count(),
+        debug.matches(", dht: Some(DhtConfig {").count(),
+    ) {
+        (1, 0) => {}
+        (0, 1) => {
+            for entry in listed(&debug, "bootstrap: Some([") {
+                let node: std::net::SocketAddrV4 = entry
+                    .parse()
+                    .unwrap_or_else(|_| panic!("unreadable bootstrap node {entry}: {debug}"));
                 assert!(
-                    ["127.0.0.1:", "http://127.0.0.1:", "http://localhost:"]
-                        .iter()
-                        .any(|prefix| entry.starts_with(prefix)),
-                    "{field} has a non-loopback entry {entry}: {debug}"
+                    *node.ip() == Ipv4Addr::LOCALHOST,
+                    "non-loopback bootstrap node {entry}: {debug}"
                 );
             }
         }
+        _ => panic!("cannot read the DHT configuration: {debug}"),
     }
+    match (
+        debug.matches(", relays: None,").count(),
+        debug.matches(", relays: Some([").count(),
+    ) {
+        (1, 0) => {}
+        (0, 1) => {
+            for entry in listed(&debug, "relays: Some([") {
+                let url = entry
+                    .strip_prefix('"')
+                    .and_then(|entry| entry.strip_suffix('"'))
+                    .and_then(|entry| reqwest::Url::parse(entry).ok())
+                    .unwrap_or_else(|| panic!("unreadable relay {entry}: {debug}"));
+                assert!(
+                    matches!(url.host_str(), Some("127.0.0.1" | "localhost")),
+                    "non-loopback relay {entry}: {debug}"
+                );
+            }
+        }
+        _ => panic!("cannot read the relay configuration: {debug}"),
+    }
+}
+
+/// The entries of the one non-empty list that follows `field` in `debug`.
+fn listed<'a>(debug: &'a str, field: &str) -> Vec<&'a str> {
+    let (_, rest) = debug
+        .split_once(field)
+        .unwrap_or_else(|| panic!("no {field}: {debug}"));
+    let (list, _) = rest
+        .split_once("])")
+        .unwrap_or_else(|| panic!("unclosed {field}: {debug}"));
+    assert!(!list.is_empty(), "empty {field}: {debug}");
+    list.split(", ").collect()
 }
 
 /// Every client in these tests comes from the testnet's client builder (`net.client()`, `net.sdk()`), its PKARR builder
@@ -74,6 +115,28 @@ fn testnet_is_local(net: &EphemeralTestnet) {
 #[should_panic(expected = "default bootstrap nodes")]
 fn loopback_check_refuses_the_default_network() {
     loopback_only(&PubkyHttpClient::builder());
+}
+
+/// With loopback bootstrap nodes, a relay that is neither one of pkarr's defaults nor on loopback still fails the guard:
+/// the relay check works on its own.
+#[test]
+#[should_panic(expected = "non-loopback relay")]
+fn loopback_check_refuses_a_public_relay() {
+    let mut builder = PubkyHttpClient::builder();
+    builder.pkarr(|pkarr| {
+        pkarr
+            .bootstrap(&["127.0.0.1:6881"])
+            .relays(&["https://relay.example.com"])
+            .unwrap()
+    });
+    loopback_only(&builder);
+}
+
+/// A configuration the guard cannot read fails it rather than passing.
+#[test]
+#[should_panic(expected = "cannot read the DHT configuration")]
+fn loopback_check_refuses_what_it_cannot_read() {
+    loopback_only(&"Config { relays: None }");
 }
 
 /// The testnet's client with only the change `f` makes to its PKARR configuration, checked before it is built.
@@ -109,10 +172,21 @@ async fn endpoints(
         .await
 }
 
-/// A port on 127.0.0.1 that nothing listens on: a direct endpoint that refuses connections.
-async fn closed_port() -> u16 {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    listener.local_addr().unwrap().port()
+/// Port 1 on 127.0.0.1, a direct endpoint that refuses connections. Nothing listens there on the Linux machine these
+/// tests were written on or, as far as is known, on GitHub's Ubuntu runner, where CI runs them; `fixture.rs` uses the same
+/// address for a relay that cannot be reached. Unlike an ephemeral port that is bound and released, no other socket of
+/// the test can take it. Checked before each use: the test fails if a connection is not refused.
+async fn refused_port() -> u16 {
+    const PORT: u16 = 1;
+    let error = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, PORT))
+        .await
+        .expect_err("something listens on 127.0.0.1:1");
+    assert_eq!(
+        error.kind(),
+        std::io::ErrorKind::ConnectionRefused,
+        "{error}"
+    );
+    PORT
 }
 
 /// A record with a direct endpoint (127.0.0.1:`direct`) and a domain endpoint (`localhost`:`domain`).
@@ -169,9 +243,11 @@ impl fmt::Display for Arrived {
 
 /// The domain side of a homeserver: HTTPS on `localhost` under the test CA, in front of the homeserver's plain-HTTP
 /// ICANN listener, as a reverse proxy would be. Records each request, then forwards it with `Connection: close`.
+/// TLS handshakes that failed are counted, not recorded as requests.
 struct DomainEndpoint {
     port: u16,
     arrived: Arc<StdMutex<Vec<Arrived>>>,
+    failed_handshakes: Arc<AtomicU64>,
     server: tokio::task::JoinHandle<()>,
 }
 
@@ -202,15 +278,21 @@ impl DomainEndpoint {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let arrived = Arc::new(StdMutex::new(Vec::new()));
+        let failed_handshakes = Arc::new(AtomicU64::new(0));
         let server = {
             let arrived = arrived.clone();
+            let failed_handshakes = failed_handshakes.clone();
             tokio::spawn(async move {
                 while let Ok((socket, _)) = listener.accept().await {
                     let acceptor = acceptor.clone();
                     let arrived = arrived.clone();
+                    let failed_handshakes = failed_handshakes.clone();
                     tokio::spawn(async move {
-                        if let Ok(stream) = acceptor.accept(socket).await {
-                            forward(stream, upstream, &arrived).await;
+                        match acceptor.accept(socket).await {
+                            Ok(stream) => forward(stream, upstream, &arrived).await,
+                            Err(_) => {
+                                failed_handshakes.fetch_add(1, SeqCst);
+                            }
                         }
                     });
                 }
@@ -219,8 +301,14 @@ impl DomainEndpoint {
         Self {
             port,
             arrived,
+            failed_handshakes,
             server,
         }
+    }
+
+    /// TLS handshakes that failed so far, such as a client that does not trust the test CA.
+    fn failed_handshakes(&self) -> u64 {
+        self.failed_handshakes.load(SeqCst)
     }
 
     fn arrived(&self) -> Vec<Arrived> {
@@ -312,58 +400,98 @@ where
     let _ = stream.shutdown().await;
 }
 
-/// A testnet whose homeserver's record has a direct endpoint that refuses connections and a domain endpoint served by a
-/// `DomainEndpoint` in front of that homeserver. The user signed up and wrote `/pub/grant/seed` before the record was
-/// replaced, over the direct endpoint, so nothing reached the domain before the scenario.
+/// A testnet with a `DomainEndpoint` in front of its homeserver. The user signed up and wrote `/pub/grant/seed` over the
+/// homeserver's own record, whose domain endpoint has no port and so never reaches the `DomainEndpoint`: nothing reached
+/// the domain before the scenario. `publish_both` then replaces that record.
 struct DomainFallback {
     net: EphemeralTestnet,
     domain: DomainEndpoint,
     identity: Keypair,
+    homeserver: Keypair,
+    /// The homeserver's real PubkyTLS port, from its own record.
+    pubky_tls_port: u16,
 }
 
-async fn domain_fallback() -> DomainFallback {
-    let homeserver = Keypair::random();
-    let net = EphemeralTestnet::builder()
-        .keypair(homeserver.clone())
-        .with_http_relay()
-        .build()
-        .await
-        .unwrap();
-    testnet_is_local(&net);
-    let identity = Keypair::random();
-    signed_in_as(&net, identity.clone())
-        .await
-        .put_text(
-            "/pub/grant/seed".into(),
-            "seeded".into(),
-            CancelToken::new(),
-        )
-        .await
-        .unwrap();
-    let icann = net.homeserver_app().icann_http_url();
-    let upstream = SocketAddr::from((Ipv4Addr::LOCALHOST, icann.port().unwrap()));
-    let domain = DomainEndpoint::start(upstream).await;
-    net.pkarr_client_builder()
-        .build()
-        .unwrap()
-        .publish(&record_with_both(
-            &homeserver,
-            closed_port().await,
-            domain.port,
-        ))
-        .await
-        .unwrap();
-    let published = endpoints(&net, &homeserver.public_key()).await;
-    assert_eq!(published.len(), 2, "{published:?}");
-    assert!(published
-        .iter()
-        .any(|endpoint| endpoint.domain() == Some("localhost")));
-    assert!(domain.arrived().is_empty());
-    DomainFallback {
-        net,
-        domain,
-        identity,
+impl DomainFallback {
+    async fn new() -> Self {
+        let homeserver = Keypair::random();
+        let net = EphemeralTestnet::builder()
+            .keypair(homeserver.clone())
+            .with_http_relay()
+            .build()
+            .await
+            .unwrap();
+        testnet_is_local(&net);
+        let identity = Keypair::random();
+        signed_in_as(&net, identity.clone())
+            .await
+            .put_text(
+                "/pub/grant/seed".into(),
+                "seeded".into(),
+                CancelToken::new(),
+            )
+            .await
+            .unwrap();
+        let pubky_tls_port = endpoints(&net, &homeserver.public_key())
+            .await
+            .iter()
+            .find(|endpoint| endpoint.domain().is_none())
+            .and_then(|endpoint| endpoint.port())
+            .expect("the homeserver's direct endpoint");
+        let icann = net.homeserver_app().icann_http_url();
+        let upstream = SocketAddr::from((Ipv4Addr::LOCALHOST, icann.port().unwrap()));
+        let domain = DomainEndpoint::start(upstream).await;
+        assert!(domain.arrived().is_empty());
+        Self {
+            net,
+            domain,
+            identity,
+            homeserver,
+            pubky_tls_port,
+        }
     }
+
+    /// Replaces the homeserver's record with one whose direct endpoint is 127.0.0.1:`direct` and whose domain endpoint is
+    /// this `DomainEndpoint`, then checks that a fresh client resolves exactly that record: the direct endpoint's only
+    /// socket address is 127.0.0.1:`direct`, so an earlier record cannot be the one resolved.
+    async fn publish_both(&self, direct: u16) {
+        self.net
+            .pkarr_client_builder()
+            .build()
+            .unwrap()
+            .publish(&record_with_both(
+                &self.homeserver,
+                direct,
+                self.domain.port,
+            ))
+            .await
+            .unwrap();
+        let published = endpoints(&self.net, &self.homeserver.public_key()).await;
+        let (domains, directs): (Vec<_>, Vec<_>) = published
+            .iter()
+            .partition(|endpoint| endpoint.domain().is_some());
+        assert_eq!(
+            domains
+                .iter()
+                .map(|endpoint| (endpoint.domain(), endpoint.port()))
+                .collect::<Vec<_>>(),
+            [(Some("localhost"), Some(self.domain.port))],
+            "{published:?}"
+        );
+        assert_eq!(directs.len(), 1, "{published:?}");
+        assert_eq!(
+            directs[0].to_socket_addrs(),
+            [SocketAddr::from((Ipv4Addr::LOCALHOST, direct))],
+            "{published:?}"
+        );
+    }
+}
+
+/// `DomainFallback` with the direct endpoint refusing connections.
+async fn domain_fallback() -> DomainFallback {
+    let setup = DomainFallback::new().await;
+    setup.publish_both(refused_port().await).await;
+    setup
 }
 
 /// A user record published over the DHT only, never sent to a relay, and a public file behind it.
@@ -483,7 +611,7 @@ async fn every_storage_call_works_on_a_homeserver_without_a_domain() {
     testnet_is_local(&net);
     let homeserver = net.homeserver_app().public_key();
     let published = endpoints(&net, &homeserver).await;
-    assert!(!published.is_empty());
+    assert_eq!(published.len(), 1, "{published:?}");
     assert!(
         published
             .iter()
@@ -674,43 +802,78 @@ async fn every_storage_call_works_on_a_homeserver_without_a_domain() {
     println!("DOMAINLESS endpoints={} calls=ok", published.len());
 }
 
-/// Claim 4. With both endpoints in the homeserver's record and the direct one refusing connections, a public read
-/// through the crate's entry point is answered through the domain: the SDK's `/info` probe, then the read.
+/// Reads `url` with a fresh client that trusts the test CA: once through the crate's entry point, then once more through
+/// the SDK on the same client (same transport and feature caches), whose response gives the URL the read went to.
+async fn read_seed(net: &EphemeralTestnet, url: &str) -> reqwest::Url {
+    let client = client_trusting_test_ca(net);
+    assert_eq!(
+        public_get_with_client(url.to_string(), client.clone()).await,
+        Ok("seeded".to_string())
+    );
+    let response = Pubky::with_client(client)
+        .public_storage()
+        .get(url)
+        .await
+        .unwrap();
+    let sent_to = response.url().clone();
+    assert_eq!(response.text().await.unwrap(), "seeded");
+    sent_to
+}
+
+/// Claim 4. The homeserver's record has both endpoints. First, as a control, the direct endpoint is the homeserver's real
+/// PubkyTLS port: a fresh client's public read goes to the key over PubkyTLS and nothing reaches the domain. Then the same
+/// record shape is published with a direct endpoint that refuses connections: a fresh client's read is answered through
+/// the domain, the SDK's `/info` probe first. Fresh clients, because the SDK caches a transport choice for 60 s and pkarr
+/// caches records; `publish_both` checks the record a fresh client resolves each time.
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn unreachable_direct_endpoint_falls_back_to_the_domain() {
-    let setup = domain_fallback().await;
+    let setup = DomainFallback::new().await;
     let owner = setup.identity.public_key().z32();
-    let start = Instant::now();
+    let url = format!("pubky://{owner}/pub/grant/seed");
+
+    setup.publish_both(setup.pubky_tls_port).await;
+    let direct = read_seed(&setup.net, &url).await;
+    println!("FALLBACK control read went to {direct}");
     assert_eq!(
-        public_get_with_client(
-            format!("pubky://{owner}/pub/grant/seed"),
-            client_trusting_test_ca(&setup.net)
-        )
-        .await,
-        Ok("seeded".to_string())
+        direct.host_str(),
+        Some(format!("_pubky.{owner}").as_str()),
+        "PubkyTLS to the owner's key"
     );
+    let arrived = setup.domain.take();
+    assert!(
+        arrived.is_empty(),
+        "nothing reaches the domain: {arrived:?}"
+    );
+
+    setup.publish_both(refused_port().await).await;
+    let start = Instant::now();
+    let fallback = read_seed(&setup.net, &url).await;
     let elapsed = start.elapsed();
+    println!("FALLBACK read went to {fallback}");
+    assert_eq!(
+        (fallback.host_str(), fallback.port()),
+        (Some("localhost"), Some(setup.domain.port))
+    );
     let arrived = setup.domain.arrived();
     for request in &arrived {
         println!("FALLBACK {request}");
     }
+    let read = ("GET", format!("/storage/{owner}/pub/grant/seed"));
     assert_eq!(
         arrived
             .iter()
             .map(|request| (request.method.as_str(), request.target.clone()))
             .collect::<Vec<_>>(),
-        [
-            ("GET", "/info".to_string()),
-            ("GET", format!("/storage/{owner}/pub/grant/seed")),
-        ]
+        [("GET", "/info".to_string()), read.clone(), read]
     );
+    assert_eq!(setup.domain.failed_handshakes(), 0);
     println!("FALLBACK elapsed_ms={}", elapsed.as_millis());
 }
 
 /// Claim 5. A homeserver key whose record points at a server holding a different key (here the testnet's real
-/// homeserver): the PubkyTLS handshake is refused, the SDK reports `TlsVerification`, and no grant reaches that server.
-/// The crate reports both the public read and the restore as `Network`.
+/// homeserver): the PubkyTLS handshake is refused and the SDK reports `TlsVerification`. The crate reports both the public
+/// read and the restore as `Network`. `TlsVerification` is what shows the refusal.
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn homeserver_presenting_another_key_is_refused() {
@@ -777,11 +940,9 @@ async fn homeserver_presenting_another_key_is_refused() {
         .map(|_| ()),
         Err(AppError::Network)
     );
-    assert_eq!(
-        mints(&counter).await,
-        before,
-        "no exchange reached the real homeserver"
-    );
+    // Kept, but proves little: the real homeserver would reject this grant (it names another homeserver, for a user who
+    // never signed up there) even if the restore had reached it, so the count would not move either way.
+    assert_eq!(mints(&counter).await, before);
 }
 
 /// Claim 6. With both endpoints and the direct one refusing connections, every request that reaches the domain during
@@ -811,8 +972,9 @@ async fn domain_fallback_carries_exchange_refresh_write_and_sign_out() {
     )
     .await
     .unwrap();
-    net.sdk()
-        .unwrap()
+    // The signer trusts the test CA too, so a request it sent to the domain would complete and be recorded rather than
+    // fail its handshake unseen.
+    Pubky::with_client(client_trusting_test_ca(net))
         .signer(setup.identity.clone())
         .approve_auth(flow.clone().authorization_url().await.unwrap())
         .await
@@ -904,6 +1066,7 @@ async fn domain_fallback_carries_exchange_refresh_write_and_sign_out() {
     for ((phase, requests), expected) in phases.iter().zip(expected) {
         assert_eq!(shape(requests), expected, "{phase}");
     }
+    assert_eq!(setup.domain.failed_handshakes(), 0);
 }
 
 /// Claim 7. Missing records, as the crate reports them today. A user key with no record at sign-in: the SDK's exchange
