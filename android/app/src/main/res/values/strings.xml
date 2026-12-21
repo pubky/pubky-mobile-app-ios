@@ -1,4 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">Pubky</string>
+
+    <!-- The bottom bar's destinations, named as on iOS. -->
+    <string name="destination_home">Home</string>
+    <string name="destination_search">Search</string>
+    <string name="destination_hot">Hot</string>
+    <string name="destination_collections">Collections</string>
+    <string name="destination_settings">Settings</string>
+    <string name="destination_profile">Profile</string>
+
+    <!-- Under the name of a destination that is not built yet (iOS: "Coming soon to the iOS app."). -->
+    <string name="placeholder_coming_soon">Coming soon to the Android app.</string>
 </resources>

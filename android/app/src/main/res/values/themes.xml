@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The window behind Compose. Compose draws everything else from ui/theme/Theme.kt. -->
-    <style name="Theme.Pubky" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- The window behind Compose, dark like the app (there is no light theme, so no values-night variant). Its
+         background is the app's, so no light frame shows at start. Compose draws everything else from
+         ui/theme/Theme.kt. -->
+    <style name="Theme.Pubky" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/pubky_background</item>
+    </style>
 </resources>

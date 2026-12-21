@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- base/background (app.pubky.ui.theme.PubkyColors.Background), for the window before Compose draws. -->
+    <color name="pubky_background">#FF05050A</color>
+</resources>

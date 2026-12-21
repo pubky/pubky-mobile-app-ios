@@ -26,6 +26,9 @@ cmake = "4.4.5"
 # Libraries
 composeBom = "2026.12.00"
 activityCompose = "1.13.1"
+# Navigation for Compose: one NavHost, a back stack saved per bottom bar destination. 2.10.2 is the newest stable;
+# Navigation 3 (navigation3 1.2.2) leaves saving and restoring each back stack to the app.
+navigation = "2.10.2"
 junit = "4.13.2"
 # The Rust adapter: JNA (the AAR, with libjnidispatch.so per ABI) for UniFFI's Kotlin bindings, coroutines for their
 # async calls, and rustls-platform-verifier's Kotlin component, which the Rust TLS verifier calls through JNI. That
@@ -39,6 +42,7 @@ androidxTestRunner = "1.7.0"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
+androidx-navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigation" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
 androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
