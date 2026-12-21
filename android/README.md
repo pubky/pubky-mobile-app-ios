@@ -78,9 +78,14 @@ store upload, and the minimum version can be raised later but not usefully lower
 
 ```sh
 scripts/bootstrap-android.sh            # from the repository root; asks you to accept the Android SDK licences
-eval "$(scripts/bootstrap-android.sh --print-env)"   # JAVA_HOME and ANDROID_HOME for this shell
+eval "$(scripts/bootstrap-android.sh --print-env)"   # JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME for this shell
+scripts/build-android-rust.sh           # the shared Rust crate for both ABIs, into rust-adapter/generated/
 cd android && ./gradlew assembleDebug
 ```
+
+Gradle fails until `scripts/build-android-rust.sh` has run in the checkout (and again after any change under `rust/`).
+That step needs [rustup](https://rustup.rs) and Python 3.9 or later: the crate's `rust-toolchain.toml` makes rustup
+fetch Rust 1.99.1, and the script adds the two Android targets itself. A cold run takes a few minutes.
 
 The script needs `curl`, `unzip`, `tar`, `sha1sum` and `sha256sum`, and installs into your home directory only: the
 JDK under `~/.local/jdks`, the SDK under `~/Android/Sdk` (`PUBKY_JDK_DIR` and `PUBKY_ANDROID_SDK` move them). It
@@ -104,7 +109,10 @@ It never needs Xcode or the iOS Rust build, and nothing it installs is needed by
 3. With `JAVA_HOME` set: `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$HOME/Android/Sdk" --licenses`,
    then `... --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"`, and
    `export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/30.0.16248370"`.
-4. `echo "sdk.dir=$HOME/Android/Sdk" > android/local.properties`, then `cd android && ./gradlew assembleDebug`.
+4. Rust: install [rustup](https://rustup.rs); Python 3.9 or later must be on `PATH`. From the repository root, with
+   `ANDROID_NDK_HOME` set, run `scripts/build-android-rust.sh` (rustup fetches Rust 1.99.1 and the Android targets; the
+   script uses the NDK's `darwin-x86_64` tools).
+5. `echo "sdk.dir=$HOME/Android/Sdk" > android/local.properties`, then `cd android && ./gradlew assembleDebug`.
 
 `gradle/verification-metadata.xml` already lists the macOS `aapt2` artifact, which AGP picks by host OS.
 

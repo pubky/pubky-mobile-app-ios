@@ -513,6 +513,25 @@ class CheckTestApkTests(unittest.TestCase):
             ["Landroidx/test/X$1; uses Ljp;.<init>:(I)V, which neither APK defines"],
         )
 
+    def test_a_marker_interface_supplies_no_members(self) -> None:
+        app = dex_class(
+            "Lapp/pubky/Value;",
+            interfaces=("Ljava/io/Serializable;", "Ljava/lang/Cloneable;", "Ljava/util/RandomAccess;"),
+            methods=(("<init>", "()V"),),
+        )
+        test = dex_class(
+            "Lapp/pubky/SmokeTest;",
+            methods=(("t", "()V"),),
+            code=(
+                "invoke-virtual {v0}, Lapp/pubky/Value;.removed:()V // method@1",
+                "invoke-virtual {v0}, Lapp/pubky/Value;.hashCode:()I // method@2",
+            ),
+        )
+        self.assertEqual(
+            unresolved_references(parse_dexdump(app), parse_dexdump(test), ["Lapp/pubky/"]),
+            ["Lapp/pubky/SmokeTest; uses Lapp/pubky/Value;.removed:()V, which neither APK defines"],
+        )
+
     def test_ignores_classes_outside_the_prefixes(self) -> None:
         test = dex_class("Landroidx/compose/X;", code=("check-cast v0, Lgone/Y; // type@1",), methods=(("a", "()V"),))
         self.assertEqual(unresolved_references(parse_dexdump(self.APP), parse_dexdump(test), ["Lapp/pubky/"]), [])
@@ -531,9 +550,10 @@ class CheckTestApkTests(unittest.TestCase):
                 check_test_apk(dexdump, app_apk, test_apk, ["Lapp/pubky/"]),
                 ["Lapp/pubky/SmokeTest; uses Lgone/Y;, which neither APK defines"],
             )
+            # Every prefix must match: runner classes alone do not stand in for a missing smoke test.
             self.assertEqual(
-                check_test_apk(dexdump, app_apk, test_apk, ["Lmissing/"]),
-                ["test.apk: no class starts with Lmissing/"],
+                check_test_apk(dexdump, app_apk, test_apk, ["Lapp/pubky/", "Lapp/pubky/RustCrateSmokeTest"]),
+                ["test.apk: no class starts with Lapp/pubky/RustCrateSmokeTest"],
             )
             failing = root / "failing"
             failing.write_text(f"#!{sys.executable}\nimport sys\nsys.exit('no dex')\n")

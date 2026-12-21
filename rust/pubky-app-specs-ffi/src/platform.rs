@@ -75,6 +75,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "android"))]
     fn the_gate_is_open_off_android() {
         assert_eq!(TLS.check(), Ok(()));
     }

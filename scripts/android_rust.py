@@ -39,7 +39,11 @@ app, the test fails on the device with NoClassDefFoundError or NoSuchMethodError
 starts. So every class, method and field that the test APK's code under the given prefixes (the runner, JUnit, the
 tests that run on the minified build) refers to must be defined in one of the two APKs, on the class's superclass or
 interface chain, or in Android's own packages (FRAMEWORK_PREFIXES). It flags a reference in code that never runs too:
-the fix, a keep rule in app/proguard-minified.pro, costs nothing.
+the fix, a keep rule in app/proguard-minified.pro, costs nothing. Every prefix must match at least one class, so a
+smoke test missing from the APK fails rather than passing on the runner's classes alone. Limits: a constructor must be
+declared by its own class, and a member reached through a framework superclass or interface (other than a marker
+interface such as Serializable) is assumed to exist, because the framework's members are not read; classes loaded by
+name at run time are not seen. The emulator run covers what this cannot.
 """
 
 from __future__ import annotations
@@ -461,6 +465,17 @@ _OBJECT_METHODS = frozenset(
 )
 
 
+# Framework interfaces that declare no members, so they never supply one.
+_MARKER_INTERFACES = frozenset(
+    {
+        "Ljava/io/Serializable;",
+        "Ljava/lang/Cloneable;",
+        "Ljava/util/EventListener;",
+        "Ljava/util/RandomAccess;",
+    }
+)
+
+
 def _defines(classes: dict[str, DexClass], owner: str, member: str, signature: str) -> bool:
     """Whether `owner` or a class it extends or implements declares the member (the framework is assumed to).
     Constructors are not inherited: one must be declared by `owner` itself."""
@@ -476,6 +491,8 @@ def _defines(classes: dict[str, DexClass], owner: str, member: str, signature: s
         if descriptor == "Ljava/lang/Object;":
             if member in _OBJECT_METHODS:
                 return True
+            continue
+        if descriptor in _MARKER_INTERFACES:
             continue
         if _is_framework(descriptor):
             return True  # a framework class's members are not listed; assume the device has it
@@ -520,8 +537,9 @@ def check_test_apk(dexdump: Path, app_apk: Path, test_apk: Path, prefixes: list[
             return [f"{apk}: dexdump failed: {result.stderr.strip()[-300:]}"]
         dumps.append(parse_dexdump(result.stdout))
     app, test = dumps
-    if not any(descriptor.startswith(tuple(prefixes)) for descriptor in test):
-        return [f"{test_apk.name}: no class starts with {', '.join(prefixes)}"]
+    missing = [prefix for prefix in prefixes if not any(descriptor.startswith(prefix) for descriptor in test)]
+    if missing:
+        return [f"{test_apk.name}: no class starts with {prefix}" for prefix in missing]
     return unresolved_references(app, test, prefixes)
 
 
