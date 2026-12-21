@@ -370,7 +370,7 @@ class CIPlanUnitTests(unittest.TestCase):
             out_path = Path(tmp) / "github_output.txt"
             ci_plan.write_github_output(plan, out_path)
             lines = out_path.read_text(encoding="utf-8").splitlines()
-            self.assertEqual(len(lines), 8)
+            self.assertEqual(len(lines), 10)
             for line in lines:
                 self.assertIn("=", line)
             reasons_line = next(line for line in lines if line.startswith("reasons="))
@@ -474,6 +474,166 @@ class CIPlanUnitTests(unittest.TestCase):
         for path, owners in ci_plan.FEATURE_FILE_UI_OWNERS.items():
             for cls in owners:
                 self.assertIn(cls, known_classes, f"{path} references unknown UI test class {cls}")
+
+    # Monorepo routing: the Linux Rust job (run_rust_linux) and the Android jobs (run_android, consumed from the next
+    # milestone) next to the Apple jobs above.
+
+    def test_docs_only_change_runs_no_platform(self) -> None:
+        entries = ci_plan.parse_name_status("M\tREADME.md\nM\tdocs/architecture.md\n")
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                plan = ci_plan.plan_from_entries(entries, self.ui_inventory, event=event)
+                self.assertFalse(plan.run_rust_linux, plan.reasons)
+                self.assertFalse(plan.run_android, plan.reasons)
+
+    def test_rust_change_runs_linux_rust_and_android_and_keeps_full_apple_coverage(self) -> None:
+        for path in ["rust/pubky-app-specs-ffi/src/auth.rs", "rust/pubky-app-specs-ffi/Cargo.lock"]:
+            with self.subTest(path=path):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(f"M\t{path}\n"), self.ui_inventory)
+                self.assertTrue(plan.run_rust_linux, plan.reasons)
+                self.assertTrue(plan.run_android, plan.reasons)
+                self.assertTrue(plan.run_build_and_unit, plan.reasons)
+                self.assertFalse(plan.run_project_drift, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, "full", plan.reasons)
+
+    def test_shared_fixture_change_runs_every_platform(self) -> None:
+        for raw in ["M\tshared/fixtures/posts.json\n", "A\tshared/fixtures/new-profile.json\n"]:
+            with self.subTest(raw=raw.strip()):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(raw), self.ui_inventory)
+                self.assertTrue(plan.run_rust_linux, plan.reasons)
+                self.assertTrue(plan.run_android, plan.reasons)
+                self.assertTrue(plan.run_build_and_unit, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, "full", plan.reasons)
+
+    def test_android_only_change_skips_apple_jobs(self) -> None:
+        entries = ci_plan.parse_name_status(
+            "M\tandroid/app/build.gradle.kts\n"
+            "A\tandroid/app/src/main/java/app/pubky/MainActivity.kt\n"
+            "D\tandroid/app/src/main/java/app/pubky/Old.kt\n"
+            "M\tdocs/fixtures.md\n"
+        )
+        plan = ci_plan.plan_from_entries(entries, self.ui_inventory)
+        self.assertFalse(plan.run_build_and_unit, plan.reasons)
+        self.assertFalse(plan.run_project_drift, plan.reasons)
+        self.assertEqual(plan.ui_test_mode, "skip", plan.reasons)
+        self.assertEqual(plan.ui_shards, [])
+        self.assertTrue(plan.run_android, plan.reasons)
+        self.assertFalse(plan.run_rust_linux, plan.reasons)
+
+    def test_apple_only_change_runs_no_other_platform(self) -> None:
+        for raw in [
+            "M\tPubkyApp/Support/FeedbackModel.swift\n",
+            "A\tPubkyApp/Support/NewSupportHelper.swift\n",
+            "D\tPubkyApp/Support/OldFile.swift\n",
+            "M\tPubkyAppTests/RouterTests.swift\n",
+            "M\tPubkyAppUITests/BookmarksUITests.swift\n",
+            "M\tPubkyAppLiveTests/NexusLiveContractTests.swift\n",
+            "M\tPubkyApp.xcodeproj/project.pbxproj\n",
+            "M\tproject.yml\n",
+            "M\tConfig/Shared.xcconfig\n",
+            "M\tPackages/PubkyAppSpecsKit/Package.swift\n",
+            "M\tscripts/bootstrap.sh\n",
+            "M\t.github/actions/setup/action.yml\n",
+        ]:
+            with self.subTest(raw=raw.strip()):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(raw), self.ui_inventory)
+                self.assertTrue(plan.run_build_and_unit, plan.reasons)
+                self.assertFalse(plan.run_rust_linux, plan.reasons)
+                self.assertFalse(plan.run_android, plan.reasons)
+
+    def test_android_paths_do_not_widen_apple_selection_in_a_mixed_change(self) -> None:
+        apple_only = ci_plan.parse_name_status("M\tPubkyApp/Support/FeedbackModel.swift\n")
+        mixed = ci_plan.parse_name_status("M\tPubkyApp/Support/FeedbackModel.swift\nM\tandroid/app/build.gradle.kts\n")
+        apple_plan = ci_plan.plan_from_entries(apple_only, self.ui_inventory)
+        mixed_plan = ci_plan.plan_from_entries(mixed, self.ui_inventory)
+        self.assertEqual(mixed_plan.run_build_and_unit, apple_plan.run_build_and_unit)
+        self.assertEqual(mixed_plan.run_project_drift, apple_plan.run_project_drift)
+        self.assertEqual(mixed_plan.ui_test_mode, "selected", mixed_plan.reasons)
+        self.assertEqual(mixed_plan.ui_test_classes, apple_plan.ui_test_classes)
+        self.assertTrue(mixed_plan.run_android, mixed_plan.reasons)
+        self.assertFalse(mixed_plan.run_rust_linux, mixed_plan.reasons)
+
+    def test_unknown_path_runs_every_platform(self) -> None:
+        for path in ["tools/new-script.sh", "Gemfile", "scripts/generate-licence-notices.sh", ".github/workflows/android.yml"]:
+            with self.subTest(path=path):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(f"M\t{path}\n"), self.ui_inventory)
+                self.assertTrue(plan.run_build_and_unit, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, "full", plan.reasons)
+                self.assertTrue(plan.run_rust_linux, plan.reasons)
+                self.assertTrue(plan.run_android, plan.reasons)
+
+    def test_rename_runs_every_platform(self) -> None:
+        # (raw, Apple UI mode): a rename inside Apple paths keeps today's Apple selection; one touching Android,
+        # shared or unknown paths also runs the whole Apple suite.
+        cases = [
+            ("R100\tandroid/app/A.kt\tandroid/app/B.kt\n", "full"),
+            ("R100\tandroid/app/fixture.json\tshared/fixtures/fixture.json\n", "full"),
+            ("R100\trust/pubky-app-specs-ffi/src/a.rs\trust/pubky-app-specs-ffi/src/b.rs\n", "full"),
+            ("R100\tPubkyApp/Support/A.swift\tPubkyApp/Support/B.swift\n", "full"),
+            ("R100\tPubkyAppTests/OldTests.swift\tPubkyAppTests/NewTests.swift\n", "skip"),
+        ]
+        for raw, apple_ui_mode in cases:
+            with self.subTest(raw=raw.strip()):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(raw), self.ui_inventory)
+                self.assertTrue(plan.run_build_and_unit, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, apple_ui_mode, plan.reasons)
+                self.assertTrue(plan.run_rust_linux, plan.reasons)
+                self.assertTrue(plan.run_android, plan.reasons)
+
+    def test_planner_or_workflow_change_runs_every_platform(self) -> None:
+        for path in [".github/workflows/ci.yml", "scripts/ci-plan.py", "scripts/test_ci_plan.py"]:
+            with self.subTest(path=path):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(f"M\t{path}\n"), self.ui_inventory)
+                self.assertTrue(plan.run_build_and_unit, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, "full", plan.reasons)
+                self.assertTrue(plan.run_rust_linux, plan.reasons)
+                self.assertTrue(plan.run_android, plan.reasons)
+
+    def test_full_runs_enable_every_platform(self) -> None:
+        for kwargs in [
+            {"entries": [], "fallback_reason": None},
+            {"entries": None, "fallback_reason": "uncertain-git-diff:missing base"},
+            {"entries": ci_plan.parse_name_status("M\tREADME.md\n"), "force_full": True},
+            {"entries": ci_plan.parse_name_status("M\tREADME.md\n"), "event": "workflow_dispatch"},
+            {"entries": ci_plan.parse_name_status("M\tREADME.md\n"), "event": "schedule"},
+        ]:
+            with self.subTest(kwargs={k: v for k, v in kwargs.items() if k != "entries"}):
+                plan = ci_plan.plan_from_entries(ui_inventory=self.ui_inventory, **kwargs)
+                self.assertTrue(plan.run_rust_linux, plan.reasons)
+                self.assertTrue(plan.run_android, plan.reasons)
+
+    def test_push_to_main_runs_every_platform_for_any_code_change(self) -> None:
+        for raw in ["M\tPubkyApp/Support/FeedbackModel.swift\n", "M\tandroid/app/build.gradle.kts\n"]:
+            with self.subTest(raw=raw.strip()):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(raw), self.ui_inventory, event="push")
+                self.assertTrue(plan.run_rust_linux, plan.reasons)
+                self.assertTrue(plan.run_android, plan.reasons)
+        # An Android-only push still skips the Apple jobs: nothing in it reaches the Apple app.
+        android_push = ci_plan.plan_from_entries(
+            ci_plan.parse_name_status("M\tandroid/app/build.gradle.kts\n"), self.ui_inventory, event="push"
+        )
+        self.assertFalse(android_push.run_build_and_unit, android_push.reasons)
+        self.assertEqual(android_push.ui_test_mode, "skip", android_push.reasons)
+
+    def test_write_github_output_includes_platform_routes(self) -> None:
+        plan = ci_plan.plan_from_entries(
+            ci_plan.parse_name_status("M\tandroid/app/build.gradle.kts\n"), self.ui_inventory
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "github_output.txt"
+            ci_plan.write_github_output(plan, out_path)
+            lines = out_path.read_text(encoding="utf-8").splitlines()
+        self.assertIn("run_rust_linux=false", lines)
+        self.assertIn("run_android=true", lines)
+        self.assertEqual(plan.to_dict()["run_android"], True)
+        self.assertEqual(plan.to_dict()["run_rust_linux"], False)
+
+    def test_workflow_wires_the_platform_routes(self) -> None:
+        workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        for output in ("run_rust_linux", "run_android"):
+            with self.subTest(output=output):
+                self.assertIn(f"{output}: ${{{{ steps.plan.outputs.{output} }}}}", workflow)
+        self.assertIn("needs.preflight.outputs.run_rust_linux == 'true'", workflow)
 
     def test_backtest_recent_regression_commits(self) -> None:
         """Backtest against real historical commits in origin/main to verify zero missed regressions."""
