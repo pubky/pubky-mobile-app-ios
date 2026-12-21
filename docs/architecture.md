@@ -649,8 +649,14 @@ dylib Xcode 27 will not link.
 
 Hashtags come from `PostContentParser.hashtagLabels(in:)`, the renderer's own tokenizer, so every tag written has a
 visible hashtag behind it and the other way round. Hashtags in inline code are not tags (the parser used to link
-them; the web does not). Length is counted as specs counts it, Unicode scalars of the trimmed text (2000 at most),
-not `String.count`. Typing past the limit is allowed; Post is disabled.
+them; the web does not). The composer counts as the web does (`ComposeRules.length`, web `getEnforcedCharacterCount`):
+UTF-16 units of the untrimmed text, what a browser field's `maxLength` compares, 2000 at most for a post and 50 000 for
+an article body. Typing stops there: `ComposerTextView` lands an insertion only as far as it fits
+(`ComposeRules.fittingReplacement`, cutting between characters so an emoji never splits), and `ComposerModel.text`
+refuses any value that grows past the limit. Text that opens over the limit (an edit, a restored draft) is kept whole
+and only shrinks, as in web's markdown field; Post stays disabled until it fits. The write path still validates with
+specs' own count, Unicode scalars of the trimmed text (`ComposeRules.specsCharacterCount`), which is never higher, so a
+post the composer allows always passes.
 
 `ComposerModel` is one composer's state machine (`editing` → `publishing` → `failed` or `published`) and
 `ComposerView` renders it as the sheet `MainView` presents from the `\.compose` environment action (entry points
