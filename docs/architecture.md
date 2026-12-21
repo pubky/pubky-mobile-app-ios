@@ -78,6 +78,9 @@ under `PubkyApp/Debug/` (compiled only in Debug).
 - `get` and `list` pick their route per homeserver: `/storage/<owner>/<path>` when its `/info` advertises
   `path-addressed-storage`, otherwise the legacy `/<path>`. The `GET /info` is capped at 5 s and cached for 60 s, failures
   included, per homeserver.
+- Discovery and transport (DHT and relay lookups, a homeserver with no domain, the fallback from an unreachable direct
+  endpoint to the domain and what the SDK then sends there, a wrong key, missing records) are tested on a local testnet in
+  `auth::testnet::networking`. Results and what they leave to this repository or to the SDK: [networking.md](networking.md).
 
 The generated bindings run `uniffiEnsureInitialized()` on the first call and `fatalError` on a contract mismatch, so every
 call into the crate is its own contract check. The crate is built with `panic = "abort"`: a Rust panic is a crash.

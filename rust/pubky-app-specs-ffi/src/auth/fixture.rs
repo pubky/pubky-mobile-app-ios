@@ -124,7 +124,7 @@ async fn start() -> (Homeserver, PubkyHttpClient) {
 }
 
 /// A chunked body (RFC 9112 7.1), without trailers. `None` when the connection ends early or the framing is wrong.
-async fn read_chunked<R>(stream: &mut R) -> Option<Vec<u8>>
+pub(super) async fn read_chunked<R>(stream: &mut R) -> Option<Vec<u8>>
 where
     R: tokio::io::AsyncBufRead + Unpin,
 {

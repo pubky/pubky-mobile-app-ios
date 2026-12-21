@@ -1592,3 +1592,6 @@ async fn cancellation_and_sign_out_race() {
         Err(AppError::AuthRejected)
     ));
 }
+
+/// Discovery and transport proofs (docs/networking.md).
+mod networking;
