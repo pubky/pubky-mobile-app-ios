@@ -9,7 +9,7 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
 - A Gradle project that builds with pinned versions of every tool (see [Pins](#pins)), and a script that installs
   them on Linux.
 - One screen: a Compose activity showing the app's name, with a stable test tag (`home.appName`). There is no
-  sign-in, no network access and no data yet.
+  sign-in and no data yet; nothing the app shows uses the network.
 - The shared Rust crate inside the app: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and x86_64
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
@@ -180,9 +180,13 @@ Linux server.
   it is added there. `zipalign -c -P 16 -v 4` agrees on the minified APK.
 - `RustCrateSmokeTest` (`app/src/androidTest/`) is the minified smoke test: the crate was initialised at start and
   initialising again is a no-op; a public read of a bad address crosses the bindings asynchronously and comes back as
-  `PublicReadException.Invalid`; the verifier's `verifyCertificateChain` is still there after R8. It makes no network
-  request. The app does not hold the INTERNET permission yet, so no TLS connection is made and the platform verifier is
-  not exercised end to end: a test against a controlled TLS server is the next slice.
+  `PublicReadException.Invalid`; the verifier's `verifyCertificateChain` is still there after R8. It makes no HTTP
+  request and no TLS connection, so the platform verifier is not exercised end to end (a test against a controlled TLS
+  server is the next slice). Building the crate's client does start its PKARR DHT node, which binds a UDP socket and
+  may send bootstrap packets.
+- `rust-adapter`'s manifest holds the INTERNET permission, merged into the app: without it Android refuses the DHT
+  node's socket, the client cannot be built and every read fails as `Unreachable`. The first emulator run of the smoke
+  test found exactly that.
 - `proguard-minified.pro` also keeps the few Kotlin standard library and kotlinx.coroutines members the smoke test's
   compiled code calls: the instrumentation APK uses the app's copies of those libraries, and R8 had removed them.
 

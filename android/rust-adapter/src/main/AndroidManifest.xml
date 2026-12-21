@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The crate's HTTP client opens sockets as it is built: its PKARR DHT node binds a UDP socket at once, and
+         Android refuses any socket to an app without this permission, so no read could even start. Merged into the app. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
+</manifest>

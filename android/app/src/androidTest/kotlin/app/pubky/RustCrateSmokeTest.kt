@@ -14,8 +14,9 @@ import org.junit.runner.RunWith
 /**
  * The shared Rust crate inside the app, as the app starts it. CI runs this against the minified (R8) build on an x86_64
  * emulator: library loading, the JNI initialisation, UniFFI's contract check, an async call through JNA and its typed
- * error, the open TLS gate, and the TLS verifier's Kotlin component, after R8. Makes no network request: the reads below
- * are refused before one.
+ * error, the open TLS gate and a client that could be built, and the TLS verifier's Kotlin component, after R8. Makes no
+ * HTTP request: the reads below are refused before one. Building the client starts the crate's DHT node, which may send
+ * UDP bootstrap packets.
  */
 @RunWith(AndroidJUnit4::class)
 class RustCrateSmokeTest {
@@ -40,7 +41,8 @@ class RustCrateSmokeTest {
                     fail("a bad address was accepted")
                 } catch (expected: PublicReadException.Invalid) {
                     // The crate builds its HTTP client before it parses the address, so reaching the parse proves the
-                    // TLS gate was open (a closed gate answers Unreachable). Refused before any request.
+                    // TLS gate was open and the client could be built (either failure answers Unreachable; without
+                    // the INTERNET permission the client cannot be built). Refused before any request.
                 }
             }
         }
