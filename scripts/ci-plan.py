@@ -14,7 +14,8 @@ The repository is a monorepo. Path classes and the jobs they reach:
   - docs and other non-build files: nothing.
   - Apple (PubkyApp*/, PubkyApp.xcodeproj/, Config/, Packages/, project.yml, Apple-only scripts and actions): the Apple
     jobs, selected by the rules below.
-  - android/ and scripts/bootstrap-android.sh: the Android jobs only. An Android-only change skips every Apple job.
+  - android/ and the Android build scripts (ANDROID_ONLY_EXACT_FILES): the Android jobs only. An Android-only change
+    skips every Apple job.
   - shared code and fixtures (rust/, shared/): every platform.
   - the planner and the CI workflow themselves, any unknown path, and any rename or copy outside docs: every platform.
 
@@ -70,8 +71,17 @@ NON_BUILD_PREFIXES = (
 # Monorepo path classes (see the module docstring). Anything matching none of these and not a non-build path is
 # unknown and runs every platform.
 ANDROID_PREFIXES = ("android/",)
-# bootstrap-android.sh installs the JDK and Android SDK the Android job builds with; no other job reads it.
-ANDROID_ONLY_EXACT_FILES = frozenset({"scripts/bootstrap-android.sh"})
+# bootstrap-android.sh installs the JDK, Android SDK and NDK the Android job builds with; build-android-rust.sh and
+# android_rust.py build the shared crate for Android and check the result. No other job reads them (the crate's own
+# changes, under rust/, still reach every platform).
+ANDROID_ONLY_EXACT_FILES = frozenset(
+    {
+        "scripts/bootstrap-android.sh",
+        "scripts/build-android-rust.sh",
+        "scripts/android_rust.py",
+        "scripts/test_android_rust.py",
+    }
+)
 SHARED_PREFIXES = ("rust/", "shared/")
 # The planner, its tests and the workflow that runs every platform's jobs.
 CI_SELF_FILES = frozenset(

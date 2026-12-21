@@ -530,15 +530,20 @@ class CIPlanUnitTests(unittest.TestCase):
         self.assertTrue(plan.run_android, plan.reasons)
         self.assertFalse(plan.run_rust_linux, plan.reasons)
 
-    def test_android_bootstrap_script_runs_only_the_android_job(self) -> None:
-        plan = ci_plan.plan_from_entries(
-            ci_plan.parse_name_status("M\tscripts/bootstrap-android.sh\n"), self.ui_inventory
-        )
-        self.assertFalse(plan.run_build_and_unit, plan.reasons)
-        self.assertFalse(plan.run_project_drift, plan.reasons)
-        self.assertEqual(plan.ui_test_mode, "skip", plan.reasons)
-        self.assertTrue(plan.run_android, plan.reasons)
-        self.assertFalse(plan.run_rust_linux, plan.reasons)
+    def test_android_build_scripts_run_only_the_android_job(self) -> None:
+        for path in [
+            "scripts/bootstrap-android.sh",
+            "scripts/build-android-rust.sh",
+            "scripts/android_rust.py",
+            "scripts/test_android_rust.py",
+        ]:
+            with self.subTest(path=path):
+                plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(f"M\t{path}\n"), self.ui_inventory)
+                self.assertFalse(plan.run_build_and_unit, plan.reasons)
+                self.assertFalse(plan.run_project_drift, plan.reasons)
+                self.assertEqual(plan.ui_test_mode, "skip", plan.reasons)
+                self.assertTrue(plan.run_android, plan.reasons)
+                self.assertFalse(plan.run_rust_linux, plan.reasons)
 
     def test_apple_only_change_runs_no_other_platform(self) -> None:
         for raw in [

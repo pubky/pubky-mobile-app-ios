@@ -156,10 +156,13 @@ For any user-visible change:
 
 ### Android setup
 
-- Linux x86_64: `scripts/bootstrap-android.sh` installs the pinned JDK, Android command-line tools, SDK platform and
-  build tools into your home directory, checking every download against a pinned checksum; then
-  `eval "$(scripts/bootstrap-android.sh --print-env)"` sets `JAVA_HOME` and `ANDROID_HOME`. Apple Silicon: the manual
-  steps in `android/README.md`, not yet run on a Mac.
+- Linux x86_64: `scripts/bootstrap-android.sh` installs the pinned JDK, Android command-line tools, SDK platform,
+  build tools and NDK into your home directory, checking every download against a pinned checksum; then
+  `eval "$(scripts/bootstrap-android.sh --print-env)"` sets `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME`. Apple
+  Silicon: the manual steps in `android/README.md`, not yet run on a Mac.
+- `scripts/build-android-rust.sh` builds the shared crate for arm64-v8a and x86_64, generates its Kotlin bindings and
+  checks the libraries, into the git-ignored `android/rust-adapter/generated/`. Run it again after any change under
+  `rust/`.
 - Every version is in `android/gradle/libs.versions.toml` (and the JDK release and command-line tools in the script).
   Change a version there, never in a module's build file, then regenerate `android/gradle/verification-metadata.xml`
   as `android/README.md` ("Dependency verification") says and review its diff.

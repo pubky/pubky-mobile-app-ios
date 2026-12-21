@@ -2,3 +2,9 @@
 # The FFI module must be named after the framework so Clang's framework lookup finds it.
 ffi_module_name = "PubkyAppSpecs"
 module_name = "PubkyAppSpecsBindings"
+
+[bindings.kotlin]
+# The Android rust-adapter module's package; scripts/build-android-rust.sh makes every generated declaration `internal`
+# to that module. The library name is what JNA loads (lib<name>.so in the APK).
+package_name = "app.pubky.rustadapter.ffi"
+cdylib_name = "pubky_app_specs_ffi"
