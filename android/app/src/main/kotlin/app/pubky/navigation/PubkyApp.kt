@@ -31,7 +31,8 @@ import app.pubky.ui.theme.PubkyColors
  *   bar tap does on iOS.
  * - System back pops the current destination's stack, then returns to Home, then leaves the app.
  * - The navigation controller saves its state in the activity's saved state: rotation and process death restore the
- *   selected destination and every saved back stack. Only routes are saved.
+ *   selected destination and every saved back stack. Routes carry no account or content data; Navigation and Compose
+ *   also save their own UI state there, such as a screen's scroll position.
  * - Edge to edge: the scaffold pads the content for the status bar and cutouts, and the bottom bar pads itself for
  *   the system navigation bar.
  */
@@ -47,7 +48,10 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
         modifier = Modifier.semantics { testTagsAsResourceId = true },
         containerColor = PubkyColors.Background,
         bottomBar = {
-            PubkyBottomBar(selected = selected, onSelect = { navController.select(it, alreadySelected = it == selected) })
+            PubkyBottomBar(
+                selected = selected,
+                onSelect = { navController.select(it, alreadySelected = it == selected) },
+            )
         },
     ) { padding ->
         NavHost(

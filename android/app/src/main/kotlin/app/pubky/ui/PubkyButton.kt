@@ -18,6 +18,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -61,7 +62,7 @@ enum class PubkyButtonSize(val minHeight: Dp, val horizontalPadding: Dp) {
 
 /**
  * A Material button in the Pubky style: a capsule in [variant]'s colours, a bold 14 sp label on up to two lines, and an
- * optional 16 dp icon 8 dp before it. Disabled buttons are drawn at half opacity, as on iOS; pressed feedback is
+ * optional 16 dp icon 8 dp before it. A disabled button is drawn whole at half opacity, as on iOS; pressed feedback is
  * Material's ripple. The label is the button's accessible name, so the icon has no description of its own.
  */
 @Composable
@@ -79,16 +80,19 @@ fun PubkyButton(
         onClick = onClick,
         modifier = modifier
             .then(if (fullWidth) Modifier.fillMaxWidth() else Modifier)
-            .heightIn(min = size.minHeight),
+            .heightIn(min = size.minHeight)
+            // Disabled, the whole button fades, as on iOS (`.opacity(0.5)`), so the label keeps its contrast with
+            // its fill.
+            .alpha(if (enabled) 1f else DISABLED_ALPHA),
         enabled = enabled,
         shape = CircleShape,
         colors = ButtonDefaults.buttonColors(
             containerColor = variant.container,
             contentColor = variant.content,
-            disabledContainerColor = variant.container.copy(alpha = variant.container.alpha * DISABLED_ALPHA),
-            disabledContentColor = variant.content.copy(alpha = DISABLED_ALPHA),
+            disabledContainerColor = variant.container,
+            disabledContentColor = variant.content,
         ),
-        border = variant.border?.let { BorderStroke(1.dp, if (enabled) it else it.copy(alpha = DISABLED_ALPHA)) },
+        border = variant.border?.let { BorderStroke(1.dp, it) },
         contentPadding = PaddingValues(horizontal = size.horizontalPadding, vertical = Spacing.s1),
     ) {
         if (icon != null) {

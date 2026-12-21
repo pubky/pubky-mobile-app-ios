@@ -10,7 +10,7 @@ import app.pubky.ui.TestTags
  * (`PubkyApp/Views/HomeTimelineView.swift`). Each is a nested navigation graph ([graphRoute]) whose first screen is
  * [startRoute], so the screens a destination opens later stay on its own back stack.
  *
- * Routes are the only thing the navigation state saves: no account or content data.
+ * Routes carry no account or content data. Navigation and Compose save their own UI state beside them (see [PubkyApp]).
  */
 enum class TopLevelDestination(
     val graphRoute: String,
@@ -38,7 +38,13 @@ enum class TopLevelDestination(
     ),
 
     // iOS shows the viewer's avatar here. With no account yet, the user-round outline stands in for it.
-    Profile("profile", R.string.destination_profile, R.drawable.ic_user_round, TestTags.TAB_PROFILE, TestTags.SCREEN_PROFILE),
+    Profile(
+        "profile",
+        R.string.destination_profile,
+        R.drawable.ic_user_round,
+        TestTags.TAB_PROFILE,
+        TestTags.SCREEN_PROFILE,
+    ),
     ;
 
     /** The destination's first screen, inside its graph. */
