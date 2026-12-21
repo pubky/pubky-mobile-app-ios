@@ -209,6 +209,32 @@ repository's Linux server cannot run an emulator (no KVM); use the maintainer's 
 `.gitignore` lists them; never force-add one. The Android build never needs Xcode or the iOS Rust build, and
 `scripts/bootstrap.sh` never needs anything `scripts/bootstrap-android.sh` installs.
 
+## Merging: checks that must pass
+
+`main` has no branch protection, so this is a rule whoever merges follows (a maintainer decision). Merge only when
+every check CI's planner (`scripts/ci-plan.py`, run by `preflight`) selects for the PR's paths has passed. A job the
+planner skips is not applicable: the `ui-test`, `rust-linux` and `android` checks pass when the plan skipped their job.
+`preflight`'s job summary shows the plan and its reasons.
+
+| Paths changed | Must pass |
+|---------------|-----------|
+| Docs and other non-build files only | `preflight` and lint's `SwiftFormat` |
+| Apple paths (`PubkyApp*/`, `PubkyApp.xcodeproj/`, `Config/`, `Packages/`, `project.yml`, the Apple-only scripts and `.github/actions/setup/`) | `preflight`, `SwiftFormat`, `build-and-unit-test`, `project-drift` when planned, and every `ui-test (…)` shard the planner selects, then `ui-test` |
+| `android/` and `scripts/bootstrap-android.sh` | `preflight`, `SwiftFormat`, `android-build`, `android` and the emulator job (below) |
+| Shared `rust/` and `shared/` | every platform: the Apple jobs with their UI tests, `rust-linux-tests` and `rust-linux`, the Android jobs and the emulator job |
+| `ci.yml`, the planner and its tests, any unknown path | everything |
+
+- Once the `android-emulator` job exists in `ci.yml`, it must pass for every change under `android/`, `rust/` and
+  `shared/`.
+- One exception, for a `rust/` change: the iOS `ui-test (…)` shards may be left running and not waited for only when
+  all three hold. (a) Every changed Rust line is test-only (`#[cfg(test)]`), Android-only
+  (`cfg(target_os = "android")`), or comments and docs. (b) The independent review confirmed that the locked
+  dependency and feature tree for the iOS targets (`aarch64-apple-ios` and `aarch64-apple-ios-sim`) is unchanged.
+  (c) `build-and-unit-test` passed. Any other `rust/` change the iOS app runs, and any change to the Apple paths,
+  waits for the full UI tests.
+- A UI-test run left running is still a backstop: if it fails because of the merged change, `main` is broken, and
+  fixing it comes before any other merge.
+
 ## Independent review
 
 Before merge, a reviewer who has not seen the author's reasoning reads the diff: a person, or an agent started fresh
