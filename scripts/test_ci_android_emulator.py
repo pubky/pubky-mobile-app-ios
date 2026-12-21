@@ -56,5 +56,88 @@ class CrashedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
 
 
+# Stands in for adb: logs each call, lists $FAKE_INSTRUMENTATION for `pm list instrumentation` and prints
+# $FAKE_RESULT for `am instrument`.
+FAKE_ADB = """#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+case "$*" in
+  "shell pm list instrumentation") printf '%s\\r\\n' "$FAKE_INSTRUMENTATION" ;;
+  "shell am instrument"*) printf '%s\\r\\n' "$FAKE_RESULT" ;;
+esac
+"""
+RUNNER = "androidx.test.runner.AndroidJUnitRunner"
+ADAPTER_TESTS = "app.pubky.rustadapter.test"
+
+
+class InstrumentTests(unittest.TestCase):
+    def run_script(
+        self, args: list[str], instrumentation: str, result: str
+    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            adb = root / "sdk" / "platform-tools" / "adb"
+            adb.parent.mkdir(parents=True)
+            adb.write_text(FAKE_ADB)
+            adb.chmod(0o755)
+            log = root / "adb.log"
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "PUBKY_EMULATOR_SDK": str(root / "sdk"),
+                "PUBKY_EMULATOR_OUT": str(root / "out"),
+                "FAKE_LOG": str(log),
+                "FAKE_INSTRUMENTATION": instrumentation,
+                "FAKE_RESULT": result,
+            }
+            (root / "out").mkdir()
+            completed = subprocess.run(["bash", str(SCRIPT), *args], capture_output=True, text=True, env=env)
+            return completed, log.read_text().splitlines() if log.exists() else []
+
+    def test_a_library_test_apk_instruments_itself(self) -> None:
+        completed, calls = self.run_script(
+            ["instrument-self", "adapter-test.apk", ADAPTER_TESTS],
+            f"instrumentation:{ADAPTER_TESTS}/{RUNNER} (target={ADAPTER_TESTS})",
+            "OK (5 tests)",
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(
+            calls,
+            [
+                "install -r -t adapter-test.apk",
+                "shell pm list instrumentation",
+                f"shell am instrument -w {ADAPTER_TESTS}/{RUNNER}",
+            ],
+        )
+
+    def test_instrument_self_refuses_an_apk_that_instruments_another_package(self) -> None:
+        completed, _ = self.run_script(
+            ["instrument-self", "app-test.apk", f"{PACKAGE}.test"],
+            f"instrumentation:{PACKAGE}.test/{RUNNER} (target={PACKAGE})",
+            "OK (5 tests)",
+        )
+        self.assertEqual(completed.returncode, 1)
+        self.assertIn("no instrumentation", completed.stderr)
+
+    def test_instrument_self_fails_unless_the_runner_reports_a_pass(self) -> None:
+        for result in ("FAILURES!!!\nTests run: 5,  Failures: 1", "INSTRUMENTATION_FAILED: crashed", "OK (0 tests)"):
+            with self.subTest(result=result):
+                completed, _ = self.run_script(
+                    ["instrument-self", "adapter-test.apk", ADAPTER_TESTS],
+                    f"instrumentation:{ADAPTER_TESTS}/{RUNNER} (target={ADAPTER_TESTS})",
+                    result,
+                )
+                self.assertEqual(completed.returncode, 1)
+
+    def test_an_app_and_its_test_apk_still_pair_by_the_test_suffix(self) -> None:
+        completed, calls = self.run_script(
+            ["instrument", "app.apk", "app-test.apk", PACKAGE, "app.pubky.RustCrateSmokeTest"],
+            f"instrumentation:{PACKAGE}.test/{RUNNER} (target={PACKAGE})",
+            "OK (3 tests)",
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertEqual(
+            calls[-1], f"shell am instrument -w -e class app.pubky.RustCrateSmokeTest {PACKAGE}.test/{RUNNER}"
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
