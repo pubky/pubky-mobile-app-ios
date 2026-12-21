@@ -29,14 +29,19 @@ internal class RustObjectOwner<T : AutoCloseable>(value: T, private val name: St
 
     /**
      * Runs [block] with the object, which is not closed before [block] returns or throws. Throws
-     * [RustObjectClosedException], without running [block], once [close] has been called.
+     * [RustObjectClosedException], without running [block], once [close] has been called. When this call is the last
+     * one after [close], it closes the object; a failure to close never replaces [block]'s own, as with Kotlin's `use`.
      */
     inline fun <R> borrow(block: (T) -> R): R {
         val borrowed = acquire()
+        var failure: Throwable? = null
         try {
             return block(borrowed)
+        } catch (error: Throwable) {
+            failure = error
+            throw error
         } finally {
-            release()
+            release(failure)
         }
     }
 
@@ -58,12 +63,12 @@ internal class RustObjectOwner<T : AutoCloseable>(value: T, private val name: St
     }
 
     @PublishedApi
-    internal fun release() {
+    internal fun release(failure: Throwable?) {
         val last = synchronized(lock) {
             running -= 1
             if (closed && running == 0) take() else null
         }
-        last?.close()
+        last?.closeAfter(failure)
     }
 
     private fun take(): T? = value.also { value = null }

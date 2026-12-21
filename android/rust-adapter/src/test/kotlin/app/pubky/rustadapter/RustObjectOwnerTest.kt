@@ -5,9 +5,12 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.Timeout
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -17,6 +20,10 @@ import kotlin.concurrent.thread
  * gates; the cross-thread cases start both threads at a barrier and repeat, and check the outcome every time.
  */
 class RustObjectOwnerTest {
+    /** A safety net, not an ordering: a test whose race goes wrong fails here instead of hanging the build. */
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(30)
+
     private class FakeObject : AutoCloseable {
         val closes = AtomicInteger()
 
@@ -112,12 +119,32 @@ class RustObjectOwnerTest {
     }
 
     @Test
+    fun aCallThatThrowsKeepsItsErrorWhenTheCloseAfterItFails() {
+        val closeFailure = IllegalStateException("close failed")
+        val failing = object : AutoCloseable {
+            override fun close() = throw closeFailure
+        }
+        val owner = RustObjectOwner(failing, "Failing")
+        val callFailure = IllegalArgumentException("call failed")
+        try {
+            owner.borrow {
+                owner.close() // the object is closed when this call ends, and that close fails
+                throw callFailure
+            }
+            fail("not thrown")
+        } catch (error: Exception) {
+            assertSame(callFailure, error)
+            assertTrue(error.suppressed.contains(closeFailure))
+        }
+    }
+
+    @Test
     fun closeFromTwoThreadsClosesOnce() {
         repeat(REPEATS) { round ->
             val fake = FakeObject()
             val owner = RustObjectOwner(fake, "FakeObject")
             val barrier = CyclicBarrier(2)
-            val threads = List(2) { thread { barrier.await(); owner.close() } }
+            val threads = List(2) { thread(isDaemon = true) { barrier.await(); owner.close() } }
             threads.forEach { it.join() }
             assertEquals("round $round", 1, fake.closes.get())
         }
@@ -130,13 +157,13 @@ class RustObjectOwnerTest {
             val owner = RustObjectOwner(fake, "FakeObject")
             val barrier = CyclicBarrier(2)
             val closedDuringCall = AtomicInteger()
-            val caller = thread {
+            val caller = thread(isDaemon = true) {
                 owner.borrow {
                     barrier.await()
                     closedDuringCall.set(fake.closes.get())
                 }
             }
-            val closer = thread {
+            val closer = thread(isDaemon = true) {
                 barrier.await()
                 owner.close()
             }
@@ -154,7 +181,7 @@ class RustObjectOwnerTest {
             val owner = RustObjectOwner(fake, "FakeObject")
             val barrier = CyclicBarrier(2)
             var sawClosedObject = false
-            val caller = thread {
+            val caller = thread(isDaemon = true) {
                 barrier.await()
                 try {
                     owner.borrow { sawClosedObject = fake.closes.get() != 0 }
@@ -162,7 +189,7 @@ class RustObjectOwnerTest {
                     // Refused: the close came first. Either order is allowed.
                 }
             }
-            val closer = thread {
+            val closer = thread(isDaemon = true) {
                 barrier.await()
                 owner.close()
             }

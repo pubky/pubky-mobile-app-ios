@@ -14,15 +14,16 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation) and `PublicReads` (the crate's public reads), which no screen uses
-  yet. Inside the adapter, for the sessions of M3: `withCancelToken` and `RustObjectOwner` (see
-  [Cancellation and object lifetime](#cancellation-and-object-lifetime)), which nothing calls yet.
-- JVM unit tests (the app container; the adapter's error mapping, cancellation bridge and object owner), a Compose UI
-  test, the Rust smoke test (`RustCrateSmokeTest`) and the adapter's own instrumented tests (`BindingLifetimeTest`),
-  which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
+  yet.
+- JVM unit tests (the app container; the adapter's error mapping), a Compose UI test and the Rust smoke test
+  (`RustCrateSmokeTest`), which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
 - CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
   libraries, assembles the debug and minified builds and checks their native libraries, assembles the instrumentation
   test APKs for debug and minified (the app's and `rust-adapter`'s), runs Android lint and the JVM unit tests;
   `android-emulator` runs the instrumented tests on an emulator. `android` is the required-check gate over both.
+- Inside the adapter, for the sessions of M3 and called by nothing yet: `withCancelToken` and `RustObjectOwner` (see
+  [Cancellation and object lifetime](#cancellation-and-object-lifetime)), with their JVM unit tests, and
+  `BindingLifetimeTest`, the adapter's own instrumented tests against the real library, which CI runs on the emulator.
 
 Not yet: callback URL schemes and intent filters, signing, a launcher icon and the design system's theme.
 
@@ -232,21 +233,30 @@ the generated file:
 
 What the adapter adds:
 
-- `withCancelToken { token -> crateCall(…, token) }` (`CancelTokens.kt`), the iPhone app's `withCancelToken`. It makes
-  a token, runs the call outside the caller's cancellation, cancels the token when the caller is cancelled, waits until
-  Rust has answered, and closes the token after. A caller cancelled before the call gets `CancellationException` with
-  no token made and no call; one cancelled during or just after the call gets its own `CancellationException` once Rust
-  has answered, never Rust's answer, and a value Rust returned anyway goes to `discard` (pass `close` for a UniFFI
-  object). A caller not cancelled gets Rust's value or error as is: `AppException.Cancelled` stays that typed error. A
-  cancelled caller waits as long as the crate takes to read the token.
+- `withCancelToken { token -> crateCall(…, token) }` (`CancelTokens.kt`). It makes a token, runs the call outside the
+  caller's cancellation and on `Dispatchers.Default` (after its first suspension: a caller's dispatcher whose executor
+  refuses a task would cancel the call), cancels the token when the caller is cancelled, waits until Rust has
+  answered, whatever the cancel did, and closes the token after. A caller cancelled before the call gets
+  `CancellationException` with no token made and no call; one cancelled during or just after the call gets its own
+  `CancellationException` once Rust has answered, never Rust's answer, and a value Rust returned anyway goes to
+  `discard` (pass `close` for a UniFFI object). A caller not cancelled gets Rust's value or error as is:
+  `AppException.Cancelled` stays that typed error. A failure to cancel, discard or close never replaces the error being
+  thrown; it is added to it as suppressed. A cancelled caller waits as long as the crate takes to read the token.
+  The iPhone app's `withCancelToken` (`PubkyApp/SDK/LiveGrantAuthClient.swift`) also cancels the token and waits for
+  Rust, but calls the crate even when already cancelled (its handler then cancels the token at once), returns Rust's
+  answer to a cancelled caller (discarding nothing), and maps errors to `SessionCallError`.
 - `RustObjectOwner(object, name)` (`RustObjectOwner.kt`) owns one object: `borrow { }` holds it for the whole block,
   awaited calls included; `close()` refuses every later `borrow` with `RustObjectClosedException`, at once, and closes
   the object when the last running `borrow` ends (or at once when none is). `close()` is idempotent and safe from
-  several threads, and never waits. An object passed to another call is passed inside its own `borrow`.
+  several threads, and never waits. A close that fails at the end of a `borrow` whose block threw is added to the
+  block's error as suppressed, as with Kotlin's `use`. An object passed to another call is passed inside its own
+  `borrow`.
 
 Tests: `CancelTokensTest` and `RustObjectOwnerTest` (JVM, `rust-adapter/src/test/`) stage every race with stand-ins
-and gates, no sleeps: cancelled before, during and after the call, a typed `Cancelled` without cancellation, an object
-returned to a cancelled caller, close during a call, double close, close from two threads, close racing a call.
+and gates, no sleeps (a 30 s JUnit timeout only stops a test that went wrong): cancelled before, during and after the
+call, a typed `Cancelled` without cancellation, an object returned to a cancelled caller, a caller whose executor was
+shut down, a cancel that throws, close during a call, double close, close from two threads, close racing a call, a
+failing close after a failing call.
 `BindingLifetimeTest` (`rust-adapter/src/androidTest/`) runs against the real library on the emulator: real
 `CancelToken`s made, used and closed 500 times through an owner, closed during a call and from two threads, a real
 token through `withCancelToken` into `restoreSession`, and 500 callers cancelled mid-call, after which every token is
