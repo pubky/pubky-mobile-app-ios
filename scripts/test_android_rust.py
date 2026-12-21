@@ -52,7 +52,11 @@ def make_elf(
         return offset
 
     dynamic = b"".join(struct.pack("<qQ", 1, add_string(name)) for name in needed) + struct.pack("<qQ", 0, 0)
-    dynsym = bytes(24) + b"".join(struct.pack("<IBBHQQ", add_string(name), 0x12, 0, 1, 0, 0) for name in symbols)
+    # A symbol is a name (a default-visibility GLOBAL FUNC) or (name, st_info, st_other, st_shndx).
+    entries = [(symbol, 0x12, 0, 1) if isinstance(symbol, str) else symbol for symbol in symbols]
+    dynsym = bytes(24) + b"".join(
+        struct.pack("<IBBHQQ", add_string(name), info, other, shndx, 0, 0) for name, info, other, shndx in entries
+    )
 
     # (name, type, payload, link to section index, entsize)
     sections = [
@@ -228,6 +232,24 @@ class CheckLibraryTests(unittest.TestCase):
             check_library(make_elf(symbols=(CONTRACT_SYMBOL,)), "arm64-v8a"), [f"does not export {JNI_INIT_SYMBOL}"]
         )
 
+    def test_the_contract_symbol_must_be_an_exported_function(self) -> None:
+        # (st_info, st_other, st_shndx): a hidden function, a local function, a global object, an undefined import.
+        for info, other, shndx in ((0x12, 2, 1), (0x02, 0, 1), (0x11, 0, 1), (0x12, 0, 0)):
+            with self.subTest(info=info, other=other, shndx=shndx):
+                self.assertEqual(
+                    check_library(
+                        make_elf(symbols=((CONTRACT_SYMBOL, info, other, shndx), JNI_INIT_SYMBOL)), "arm64-v8a"
+                    ),
+                    [f"does not export {CONTRACT_SYMBOL}"],
+                )
+        # Weak and protected functions are exported.
+        for info, other in ((0x22, 0), (0x12, 3)):
+            with self.subTest(info=info, other=other):
+                self.assertEqual(
+                    check_library(make_elf(symbols=((CONTRACT_SYMBOL, info, other, 1), JNI_INIT_SYMBOL)), "arm64-v8a"),
+                    [],
+                )
+
     def test_executable_fails(self) -> None:
         self.assertIn("not a shared object (e_type 2)", check_library(make_elf(elf_type=2), "arm64-v8a"))
 
@@ -270,6 +292,16 @@ class CheckLibsTests(unittest.TestCase):
                     f"{root / 'arm64-v8a'} holds ['libextra.so', '{LIBRARY}'], expected exactly ['{LIBRARY}']",
                     f"arm64-v8a/{LIBRARY}: machine 62 is not arm64-v8a's (183)",
                 ],
+            )
+
+    def test_an_abi_must_be_a_directory_and_the_library_a_file(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "arm64-v8a").write_bytes(make_elf())
+            (root / "x86_64" / LIBRARY).mkdir(parents=True)
+            self.assertEqual(
+                check_libs(root, ["arm64-v8a", "x86_64"]),
+                [f"{root / 'arm64-v8a'} is not a directory", f"{root / 'x86_64' / LIBRARY} is not a file"],
             )
 
     def test_unsupported_abi_is_refused(self) -> None:
