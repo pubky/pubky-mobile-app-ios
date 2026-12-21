@@ -34,7 +34,6 @@ jobs:
       ui_only_testing: ${{ steps.plan.outputs.ui_only_testing }}
       ui_shards_json: ${{ steps.plan.outputs.ui_shards_json }}
       run_rust_linux: ${{ steps.plan.outputs.run_rust_linux }}
-      # Computed for the Android jobs of the next milestone; nothing consumes it yet.
       run_android: ${{ steps.plan.outputs.run_android }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -67,7 +66,7 @@ jobs:
             echo "| \`build-and-unit-test\` | \`$(grep '^run_build_and_unit=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
             echo "| \`project-drift\` | \`$(grep '^run_project_drift=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
             echo "| \`rust-linux-tests\` | \`$(grep '^run_rust_linux=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
-            echo "| Android (no job yet) | \`$(grep '^run_android=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
+            echo "| \`android-build\` | \`$(grep '^run_android=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` |"
             shard_count="$(grep '^ui_shards_json=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2- | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
             echo "| UI test selection | \`$(grep '^ui_test_mode=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)\` ($(grep '^ui_test_count=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2) classes, ${shard_count} shard(s)) |"
             echo ""
@@ -428,6 +427,146 @@ jobs:
             exit 1
           fi
           echo "Rust tests succeeded."
+
+  # The Android app (android/): the debug and minified (R8) builds, the instrumentation test APK (compiled, not run),
+  # Android lint and the JVM unit tests. The toolchain comes from scripts/bootstrap-android.sh, exactly as on a
+  # developer's machine. No emulator yet: instrumented and minified smoke runs arrive with the Rust integration.
+  android-build:
+    needs: preflight
+    if: needs.preflight.outputs.run_android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The wrapper JAR is committed and runs first, so it must be one Gradle published (its own wrapper-validation
+      # check, done here without a third-party action).
+      - name: Verify the Gradle wrapper JAR
+        run: |
+          curl -fsSL --retry 3 --retry-all-errors -o "$RUNNER_TEMP/gradle-versions.json" https://services.gradle.org/versions/all
+          jar_sha="$(sha256sum android/gradle/wrapper/gradle-wrapper.jar | cut -d' ' -f1)"
+          if ! python3 -I -c 'import json, sys; sys.exit(0 if sys.argv[2] in {v.get("wrapperChecksum") for v in json.load(open(sys.argv[1]))} else 1)' \
+              "$RUNNER_TEMP/gradle-versions.json" "$jar_sha"; then
+            echo "::error title=Gradle wrapper::android/gradle/wrapper/gradle-wrapper.jar ($jar_sha) is not a JAR Gradle published."
+            exit 1
+          fi
+          echo "gradle-wrapper.jar $jar_sha is an official Gradle wrapper."
+
+      - name: Restore the Android toolchain
+        id: toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/jdks
+            ~/Android/Sdk
+          key: android-toolchain-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/bootstrap-android.sh', 'android/gradle/libs.versions.toml') }}
+
+      # Accepting the Android SDK licences here is what a developer does when the script asks. The runner's
+      # preinstalled SDK is not used: ANDROID_HOME and ANDROID_SDK_ROOT are pointed at the pinned one.
+      - name: Install the Android toolchain
+        run: |
+          scripts/bootstrap-android.sh --accept-licenses
+          eval "$(scripts/bootstrap-android.sh --print-env)"
+          {
+            echo "JAVA_HOME=$JAVA_HOME"
+            echo "ANDROID_HOME=$ANDROID_HOME"
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
+          } >> "$GITHUB_ENV"
+          echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
+
+      # Only pushes to main save, as elsewhere in this file.
+      - name: Save the Android toolchain
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.toolchain.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.local/jdks
+            ~/Android/Sdk
+          key: ${{ steps.toolchain.outputs.cache-primary-key }}
+
+      - name: Restore the Gradle cache
+        id: gradle
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper/dists
+          key: gradle-android-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/libs.versions.toml', 'android/gradle/verification-metadata.xml', 'android/**/*.gradle.kts') }}
+          restore-keys: |
+            gradle-android-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Assemble debug, minified and the instrumentation tests
+        working-directory: android
+        run: ./gradlew --stacktrace assembleDebug assembleMinified assembleDebugAndroidTest
+
+      - name: Android lint
+        working-directory: android
+        run: ./gradlew --stacktrace lint
+
+      - name: JVM unit tests
+        working-directory: android
+        run: ./gradlew --stacktrace testDebugUnitTest
+
+      - name: Stop Gradle
+        if: always()
+        working-directory: android
+        run: ./gradlew --stop || true
+
+      - name: Save the Gradle cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper/dists
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
+
+      - name: Upload the lint and test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-reports
+          path: |
+            android/*/build/reports/
+            android/*/build/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Stable status check for branch protection, as rust-linux is for the Rust tests: passes when android-build passed
+  # or was skipped by the plan, and fails when preflight failed or the plan value is missing.
+  android:
+    name: android
+    needs: [preflight, android-build]
+    if: always() && !cancelled()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify the Android result
+        env:
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          RUN_ANDROID: ${{ needs.preflight.outputs.run_android }}
+          ANDROID_RESULT: ${{ needs.android-build.result }}
+        run: |
+          if [[ "$PREFLIGHT_RESULT" != "success" ]]; then
+            echo "::error::preflight did not succeed ($PREFLIGHT_RESULT)."
+            exit 1
+          fi
+          # Only an explicit "false" from the plan, with the job actually skipped, passes without a build. A missing
+          # or unexpected plan value falls through and fails.
+          if [[ "$RUN_ANDROID" == "false" && "$ANDROID_RESULT" == "skipped" ]]; then
+            echo "Android build skipped per preflight plan."
+            exit 0
+          fi
+          if [[ "$RUN_ANDROID" != "true" || "$ANDROID_RESULT" != "success" ]]; then
+            echo "::error::android-build did not succeed (plan: '$RUN_ANDROID', result: $ANDROID_RESULT)."
+            exit 1
+          fi
+          echo "Android build succeeded."
 
   # PubkyApp.xcodeproj is generated from project.yml: fail when they disagree.
   project-drift:

@@ -8,14 +8,13 @@ Given a Git diff (or explicit --status-file for testing), decides:
   3. ui_test_mode: "skip" | "selected" | "full" for PubkyAppUITests (173 tests, ~63 min serial),
      along with explicit -only-testing targets and optional timing-balanced shards.
   4. run_rust_linux: whether the shared Rust crate's tests run on Linux.
-  5. run_android: whether the Android jobs run. No job consumes it yet: the Android app (android/) and its CI jobs
-     arrive in the next milestone, and this output is computed now so their routing is reviewed and tested first.
+  5. run_android: whether the Android job (android-build: assemble, lint and JVM unit tests of android/) runs.
 
 The repository is a monorepo. Path classes and the jobs they reach:
   - docs and other non-build files: nothing.
   - Apple (PubkyApp*/, PubkyApp.xcodeproj/, Config/, Packages/, project.yml, Apple-only scripts and actions): the Apple
     jobs, selected by the rules below.
-  - android/: the Android jobs only. An Android-only change skips every Apple job.
+  - android/ and scripts/bootstrap-android.sh: the Android jobs only. An Android-only change skips every Apple job.
   - shared code and fixtures (rust/, shared/): every platform.
   - the planner and the CI workflow themselves, any unknown path, and any rename or copy outside docs: every platform.
 
@@ -71,6 +70,8 @@ NON_BUILD_PREFIXES = (
 # Monorepo path classes (see the module docstring). Anything matching none of these and not a non-build path is
 # unknown and runs every platform.
 ANDROID_PREFIXES = ("android/",)
+# bootstrap-android.sh installs the JDK and Android SDK the Android job builds with; no other job reads it.
+ANDROID_ONLY_EXACT_FILES = frozenset({"scripts/bootstrap-android.sh"})
 SHARED_PREFIXES = ("rust/", "shared/")
 # The planner, its tests and the workflow that runs every platform's jobs.
 CI_SELF_FILES = frozenset(
@@ -584,7 +585,7 @@ def path_class(path: str) -> str:
         return "ci-self"
     if path.startswith(SHARED_PREFIXES):
         return "shared"
-    if path.startswith(ANDROID_PREFIXES):
+    if path in ANDROID_ONLY_EXACT_FILES or path.startswith(ANDROID_PREFIXES):
         return "android"
     if path in APPLE_ONLY_EXACT_FILES or path.startswith(APPLE_ONLY_PREFIXES):
         return "apple"
@@ -593,7 +594,7 @@ def path_class(path: str) -> str:
 
 def is_android_only_for_apple(entry: ChangedEntry, path: str) -> bool:
     """An Android path the Apple jobs can ignore: one added, modified or deleted in place. A rename, a copy or any
-    other status (a type change, an unmerged path) touching android/ is not: those run everything."""
+    other status (a type change, an unmerged path) touching an Android path is not: those run everything."""
     return path_class(path) == "android" and entry.is_plain_change
 
 
@@ -1073,7 +1074,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"build-and-unit-test: {plan.run_build_and_unit}")
         print(f"project-drift      : {plan.run_project_drift}")
         print(f"rust-linux         : {plan.run_rust_linux}")
-        print(f"android (unused)   : {plan.run_android}")
+        print(f"android-build      : {plan.run_android}")
         print(f"ui-test mode       : {plan.ui_test_mode} ({len(plan.ui_test_classes)} classes, {len(plan.ui_shards)} shard(s))")
         if plan.ui_test_mode == "selected":
             print(f"ui-test classes    : {', '.join(plan.ui_test_classes)}")
