@@ -14,13 +14,15 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation) and `PublicReads` (the crate's public reads), which no screen uses
-  yet.
-- JVM unit tests (the app container; the adapter's error mapping), a Compose UI test and the Rust smoke test
-  (`RustCrateSmokeTest`), which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
+  yet. Inside the adapter, for the sessions of M3: `withCancelToken` and `RustObjectOwner` (see
+  [Cancellation and object lifetime](#cancellation-and-object-lifetime)), which nothing calls yet.
+- JVM unit tests (the app container; the adapter's error mapping, cancellation bridge and object owner), a Compose UI
+  test, the Rust smoke test (`RustCrateSmokeTest`) and the adapter's own instrumented tests (`BindingLifetimeTest`),
+  which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
 - CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
   libraries, assembles the debug and minified builds and checks their native libraries, assembles the instrumentation
-  test APKs for debug and minified, runs Android lint and the JVM unit tests; `android-emulator` runs the instrumented
-  tests on an emulator. `android` is the required-check gate over both.
+  test APKs for debug and minified (the app's and `rust-adapter`'s), runs Android lint and the JVM unit tests;
+  `android-emulator` runs the instrumented tests on an emulator. `android` is the required-check gate over both.
 
 Not yet: callback URL schemes and intent filters, signing, a launcher icon and the design system's theme.
 
@@ -37,6 +39,8 @@ Not yet: callback URL schemes and intent filters, signing, a launcher icon and t
 | `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the smoke test calls that the app does not use yet, and its test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
 | `rust-adapter/src/test/` | The adapter's JVM unit tests. |
+| `rust-adapter/src/androidTest/` | The adapter's instrumented tests: they reach its internal API and the generated bindings, so they live in the module and run from its own test APK, which holds the module. |
+| `rust-adapter/proguard-test.pro` | R8 rules for that test APK in the minified run only: the test harness (runner, JUnit, test classes). |
 | `gradle/libs.versions.toml` | Every version: plugins, libraries, SDK levels, build tools and the NDK. |
 | `gradle/verification-metadata.xml` | The SHA-256 of every dependency the build downloads (see [Dependency verification](#dependency-verification)). |
 | `gradle/gradle-daemon-jvm.properties` | The JDK major version the build runs on. |
@@ -131,8 +135,10 @@ checkout (and again after any change under `../rust/`):
 | UI tests on a running emulator | `./gradlew connectedDebugAndroidTest` |
 | Compile the tests against the minified build | `./gradlew -Ppubky.testBuildType=minified assembleMinifiedAndroidTest` |
 | Minified Rust smoke test on a running emulator | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest` |
+| The adapter's instrumented tests on a running emulator (`connectedDebugAndroidTest` runs them too) | `./gradlew :rust-adapter:connectedDebugAndroidTest` |
+| The same with R8 over the adapter's test APK | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
 | Check an APK's native libraries | `python3 ../scripts/android_rust.py check-apk app/build/outputs/apk/minified/app-minified.apk arm64-v8a x86_64` |
-| What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest`, the minified test APK and `check-apk` on the debug and minified APKs |
+| What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest`, the minified test APKs (`-Ppubky.testBuildType=minified assembleMinifiedAndroidTest :rust-adapter:assembleReleaseAndroidTest`), `check-test-apk` on both and `check-apk` on the debug and minified APKs |
 
 ## The Rust crate
 
@@ -202,6 +208,53 @@ Linux server.
   method or field that code refers to and neither APK defines. Without these rules the runner crashed at start on the
   emulator (`androidx.tracing.Trace`).
 
+### Cancellation and object lifetime
+
+M3 will hold the crate's objects (`AppSession`, `GrantAuthFlow`, `V1Migration`, `CancelToken`) and make long calls on
+them. Two internal building blocks in `rust-adapter` cover what the generated bindings leave out; nothing calls them
+yet. What UniFFI 0.25.3's Kotlin does, read from its templates (`ObjectRuntime.kt`, `ObjectTemplate.kt`, `Async.kt`) and
+the generated file:
+
+- Each object (`FFIObject`) counts the calls running on it, starting at 1 for the object itself. `destroy()` (also
+  `close()`) gives that 1 back once, by compare-and-set, so a second or concurrent call does nothing, and the Rust
+  object is freed when the count reaches 0: a synchronous call already running is never cut short.
+- A new call is refused only when the count is already 0, with a plain `IllegalStateException` ("… has already been
+  destroyed"). After `destroy()`, while another call is still running, a new call is let through.
+- An async method holds the count only while its Rust future is created, not while it is awaited. The future holds its
+  own reference to the Rust object (the scaffolding clones the `Arc` when it lifts `self`), so the object stays alive
+  until the future ends, but the Kotlin wrapper may already be destroyed.
+- An object passed as an argument (a `CancelToken`) is lowered with the count taken and given back before the call
+  runs: destroying it at that moment is a use-after-free.
+- A cancelled coroutine resumes at once with `CancellationException` and frees the Rust future, which drops it. The
+  crate's calls run their work in a task on the crate's own runtime (`work()` in `auth.rs`), which dropping does not
+  stop: it runs to its end unless its `CancelToken` is cancelled. Kotlin never cancels the token itself.
+- No `Cleaner` or finalizer: an object never closed leaks its Rust side.
+
+What the adapter adds:
+
+- `withCancelToken { token -> crateCall(…, token) }` (`CancelTokens.kt`), the iPhone app's `withCancelToken`. It makes
+  a token, runs the call outside the caller's cancellation, cancels the token when the caller is cancelled, waits until
+  Rust has answered, and closes the token after. A caller cancelled before the call gets `CancellationException` with
+  no token made and no call; one cancelled during or just after the call gets its own `CancellationException` once Rust
+  has answered, never Rust's answer, and a value Rust returned anyway goes to `discard` (pass `close` for a UniFFI
+  object). A caller not cancelled gets Rust's value or error as is: `AppException.Cancelled` stays that typed error. A
+  cancelled caller waits as long as the crate takes to read the token.
+- `RustObjectOwner(object, name)` (`RustObjectOwner.kt`) owns one object: `borrow { }` holds it for the whole block,
+  awaited calls included; `close()` refuses every later `borrow` with `RustObjectClosedException`, at once, and closes
+  the object when the last running `borrow` ends (or at once when none is). `close()` is idempotent and safe from
+  several threads, and never waits. An object passed to another call is passed inside its own `borrow`.
+
+Tests: `CancelTokensTest` and `RustObjectOwnerTest` (JVM, `rust-adapter/src/test/`) stage every race with stand-ins
+and gates, no sleeps: cancelled before, during and after the call, a typed `Cancelled` without cancellation, an object
+returned to a cancelled caller, close during a call, double close, close from two threads, close racing a call.
+`BindingLifetimeTest` (`rust-adapter/src/androidTest/`) runs against the real library on the emulator: real
+`CancelToken`s made, used and closed 500 times through an owner, closed during a call and from two threads, a real
+token through `withCancelToken` into `restoreSession`, and 500 callers cancelled mid-call, after which every token is
+freed and no continuation is left in the bindings' handle map. Those tests never initialise the crate, so its TLS gate
+stays closed and every call answers `AppException.Network` before building a client: nothing reaches a network. The
+cost is that Rust never gets far enough to read a token; a token cancelled mid-call and seen by Rust is covered only by
+the crate's own Rust tests and the JVM stand-ins.
+
 ## Emulator check
 
 There is no physical Android phone; every Android result is an emulator result, recorded as one. This Linux server
@@ -213,11 +266,14 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
 - the image: API 37.2, Google APIs, x86_64 with **16 KiB pages** (`google_apis_ps16k`, r8), on emulator 37.3.10, both
   pinned by URL, SHA-1 (Google's) and SHA-256. The job fails unless the booted device reports ABI `x86_64` and page
   size 16384, so loading the native libraries there checks their 16 KiB alignment at run time too;
-- every instrumented test against the debug build, then `RustCrateSmokeTest` against the minified build (R8), then a
-  cold start of the minified app that must still be running after 5 s with no crash record of its own in logcat
+- every instrumented test against the debug build, then `RustCrateSmokeTest` against the minified build (R8), then
+  `rust-adapter`'s own test APK twice (`ci-android-emulator.sh instrument-self`, as it instruments itself): debug, and
+  release with R8 over the whole test APK (`androidTest.enableMinification`; consumer-rules.pro and
+  `proguard-test.pro`), then a cold start of the minified app that must still be running after 5 s with no crash record of its own in logcat
   (`ci-android-emulator.sh crashed`: a crash of another process on the emulator is not blamed on it), with a
   screenshot. `am instrument` exits 0 whatever happens, so the script reads the runner's own `OK (n tests)` summary;
-- it installs the APKs `android-build` uploaded, and keeps the emulator's log, logcat, the instrumentation output and
+- it installs the APKs `android-build` uploaded (the app's in `android-apks`, the adapter's test APKs in
+  `android-adapter-test-apks`), and keeps the emulator's log, logcat, the instrumentation output and
   the screenshot as the `android-emulator-output` artifact for 14 days.
 
 The script refuses to run without a usable `/dev/kvm`, so it never starts an emulator on this server. arm64-v8a is
