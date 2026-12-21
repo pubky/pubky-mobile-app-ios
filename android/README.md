@@ -150,8 +150,9 @@ checkout (and again after any change under `../rust/`):
    `rustls-platform-verifier-android` crate) from the crate `cargo metadata --locked` resolves for Android;
 6. checks the stripped libraries (`../scripts/android_rust.py check-libs`): exactly the two ABI directories with one
    library each; a 64-bit shared object for the right machine; every LOAD segment aligned to 16 KiB or more; no symbol
-   table or debug sections; only Android system libraries needed (`libc`, `libm`, `libdl`); UniFFI's contract-version
-   function and the JNI entry point (`Java_app_pubky_rustadapter_RustPlatform_nativeInit`) exported.
+   table or debug sections; only Android system libraries needed (`libc`, `libm`, `libdl`, `liblog`, `libandroid`);
+   UniFFI's contract-version function and the JNI entry point (`Java_app_pubky_rustadapter_RustPlatform_nativeInit`)
+   exported.
 
 The output goes to `rust-adapter/generated/` (`jniLibs/<abi>/`, `kotlin/`, `maven/`), git-ignored and replaced as a
 whole only when every step passed. `--abi x86_64` builds one ABI; a cold x86_64 build took 81 s on this repository's
@@ -179,8 +180,11 @@ Linux server.
   it is added there. `zipalign -c -P 16 -v 4` agrees on the minified APK.
 - `RustCrateSmokeTest` (`app/src/androidTest/`) is the minified smoke test: the crate was initialised at start and
   initialising again is a no-op; a public read of a bad address crosses the bindings asynchronously and comes back as
-  `PublicReadException.Invalid`; the verifier's `verifyCertificateChain` is still there after R8. It makes no HTTP
-  request, though building the crate's client starts its PKARR DHT node, which may send UDP bootstrap packets.
+  `PublicReadException.Invalid`; the verifier's `verifyCertificateChain` is still there after R8. It makes no network
+  request. The app does not hold the INTERNET permission yet, so no TLS connection is made and the platform verifier is
+  not exercised end to end: a test against a controlled TLS server is the next slice.
+- `proguard-minified.pro` also keeps the few Kotlin standard library and kotlinx.coroutines members the smoke test's
+  compiled code calls: the instrumentation APK uses the app's copies of those libraries, and R8 had removed them.
 
 ## Emulator check
 
