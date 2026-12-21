@@ -97,7 +97,7 @@ no app code calls them yet. They are always compiled, because the library is bui
 
 | Export (Swift name) | What it does |
 |---|---|
-| `routeReport(homeserver:)` | On the app's own client: the homeserver key's HTTPS endpoints, one request, the route it took, timings. |
+| `routeReport(homeserver:)` | On the app's own client: the homeserver key's HTTPS endpoints, one request started, the transport the SDK chose for it, whether a redirect was followed, timings. |
 | `AppSession.homeserver()` | The key of the homeserver that issued the session, the one every owned request goes to: what to pass to the report. The default homeserver's key stays the caller's to pass. |
 | `createDiscoveryProbe(source:)` | A PKARR client that asks the DHT only (`.dht`, from the default bootstrap nodes) or pkarr's default relays only (`.relays`). |
 | `DiscoveryProbe.resolve(publicKey:)` | One lookup of a key on that source, past every cache (`ResolvePolicy::NetworkOnly`): how it ended, the record's endpoints, the time it took. |
@@ -106,19 +106,31 @@ Every key is bare z-base32; anything else is `Validation`. Each call goes throug
 (`src/platform.rs`), so on Android nothing is built or sent before the app has initialised the verifier, and the answer
 is `Network`. Every network outcome is in the result, not an error. Nothing is logged.
 
-**The report** resolves the key's HTTPS endpoints the way the SDK does (the client's PKARR cache first), then sends one
-`GET /` to `https://<key>/` through the SDK's `request_async`, which picks the transport as for any request: PubkyTLS
-when the record has no domain, the domain when it has only that, otherwise its 1.5 s TCP probe of the direct endpoint,
-cached for 60 s. It returns:
+None of the calls can be cancelled by the caller; they take no cancel token. Once started, a call runs to its end
+(bounded by pkarr's timeouts and the report's own limit) even after the Swift task awaiting it is cancelled. The screen
+ignores a result it no longer wants.
+
+**The report** resolves the key's HTTPS endpoints the way the SDK does (the client's PKARR cache first), then starts
+one `GET /` to `https://<key>/` through the SDK's `request_async`, which picks the transport as for any request:
+PubkyTLS when the record has no domain, the domain when it has only that, otherwise a TCP probe of the direct endpoint,
+cached for 60 s. The probe tries each of the direct endpoint's addresses in turn, each for up to 1.5 s, and stops at the
+first that connects (pubky 0.20.0, `probe_reachable`). The client follows redirects for this request as for any other:
+neither pubky 0.20 nor reqwest has a setting for one request, and a separate client would not share the caches the
+report exists to read. A redirect therefore sends more requests, to wherever it points; reqwest drops `Authorization`
+and `Cookie` headers on a hop to another host. It returns:
 
 - `endpoints`: each `Direct` (the record's addresses and the port) or `Domain` (the name and port). Empty when no
   record, or no endpoint in it, was found.
-- `route`: `Direct` when the request's URL has the key as its host (or `_pubky.<key>`), `Domain` with the host's name
-  otherwise, and `Unresolved` when no endpoint was found and no answer came. Read from the response's URL, or, without a
-  response, from the URL the SDK built.
-- `url`, `status` (any HTTP status is an answer), and `failure` when no answer came (`Timeout`, `Connection`,
+- `route`, read from the URL the SDK built, which is its transport choice, whatever a redirect did afterwards. `Direct`
+  when that URL has the key as its host (or `_pubky.<key>`), and `Domain` with the host's name when it names a domain,
+  even if the report's own lookup found nothing (the SDK looked up for itself, or used a choice it had cached).
+  `Unresolved` when the SDK built a URL to the key itself but no endpoint was found and no answer came, or built none.
+- `url`, the URL the SDK built. `finalUrl`, the URL of the last response when one came. `redirected` is true when a
+  redirect was followed; `status` and `finalUrl` are then another URL's answer, not the homeserver's own at `url`.
+- `status` (any HTTP status is an answer), and `failure` when no answer came (`Timeout`, `Connection`,
   `TlsVerification`, `Other`: a category, never error text).
-- `lookupMs` and `requestMs`. The request time includes the SDK's own lookup and its transport choice.
+- `lookupMs` and `requestMs`. The request time runs to the last response's headers and includes the SDK's own lookup
+  and its transport choice: up to 1.5 s per direct address when it probes.
 
 Its limits:
 
@@ -129,7 +141,9 @@ Its limits:
 - It never says whether the DHT or a relay answered: the app's client asks both and pkarr does not say which.
 - It sends no `Authorization` or `Cookie` header (the SDK's client keeps no cookies) and no body; to a domain the SDK adds
   `pubky-host: <key>`, as for any request it sends there. `/` is not a `/storage/…` path, so no `/info` probe is sent.
-- The request waits at most 30 s for response headers (the app's client has no request timeout of its own).
+- The request's `send()` (the connection, any redirects and the last response's headers) may take at most 30 s; the
+  app's client has no request timeout of its own. The limit does not cover the endpoint lookup or the SDK's transport
+  choice before it, so a report can take longer in all.
 - `Unresolved` cannot tell "no record" from "nobody answered": the lookup it uses yields endpoints or nothing.
 
 **The probes** each ask one source, which is how their answer says where it came from. The caller creates one per
@@ -149,11 +163,13 @@ What the tests show (local testnet, as above; `auth::testnet::networking::route_
 | The key a signed-in session reports as its homeserver, whose record has both endpoints and a direct one that answers. | `homeserver()` is the testnet homeserver's key; both endpoints listed; route `Direct`. | `route_report_for_the_session_homeserver_stays_direct_when_it_answers` |
 | Both endpoints, the direct one refusing connections (as claim 4), on a client that trusts the test CA. | Route `Domain` `localhost`, URL `https://localhost:<port>/`, 200. The domain received exactly one request, `GET /` with `pubky-host`, no `Authorization` or `Cookie` header and no body: no `/info`. | `route_report_names_the_domain_after_a_fallback_and_sends_no_credential` |
 | A key with no record. | No endpoint, route `Unresolved`, no status, a failure (`Connection`). | `route_report_for_a_key_without_a_record_is_unresolved` |
-| A DHT-only and a relay-only probe (relay from `Testnet::create_pkarr_relay()`, 5 s relay timeout), each used for four lookups, and a record published over the DHT only after both existed. | Each finds the record with both endpoints, each time, and reports a key with no record as `notFound`. | `discovery_probes_each_find_a_fresh_record_and_not_a_missing_one` |
+| Both endpoints, the direct one refusing connections, and a domain that answers `GET /` with a redirect to a plain-HTTP server on 127.0.0.1. | Route `Domain` `localhost` and `url` `https://localhost:<port>/`, as the SDK chose; `redirected`, `finalUrl` the redirect's target, its 200. The domain received `GET /` and the target `GET /landed`, neither with a credential header, and nothing else. | `route_report_keeps_the_sdks_route_and_shows_a_followed_redirect` |
+| A DHT-only and a relay-only probe, with the app's source selection (`probe_builder`) on the testnet's builder (relay from `Testnet::create_pkarr_relay()`, 5 s relay timeout), each used for four lookups, and a record published over the DHT only after both existed. | Each finds the record with both endpoints, each time, and reports a key with no record as `notFound`. | `discovery_probes_each_find_a_fresh_record_and_not_a_missing_one` |
 
 Each negative check was seen to fail: with a bearer added to the report's request, with the report sent to a
-`/storage/…` path (the domain then received `GET /info` first), with `Unresolved` replaced by the built URL's route, and
-with every probe outcome reported as found. Not tested: a direct endpoint that drops packets, and anything on a phone
+`/storage/…` path (the domain then received `GET /info` first), with `Unresolved` replaced by the built URL's route, with
+every probe outcome reported as found, with the route read from the final URL, with the redirect hidden, with the two
+sources swapped in `probe_builder`, and with a missing endpoint making a built domain URL `Unresolved`. Not tested: a direct endpoint that drops packets, and anything on a phone
 or a real network. The debug screen that shows these, and its runs on the simulator and the iPhone, are a separate
 change.
 

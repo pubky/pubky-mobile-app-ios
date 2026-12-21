@@ -4,10 +4,20 @@
 //!
 //! The report runs on the app's one client (`http_client`), so it sees what the app's own requests see: the same PKARR
 //! cache and the SDK's per-host transport choice, cached for 60 s. It also leaves them as any request of the app's
-//! would: a report that ran the SDK's TCP probe leaves that choice cached for the app's next request. It sends one
+//! would: a report that ran the SDK's TCP probe leaves that choice cached for the app's next request. It starts one
 //! `GET /` to the homeserver with no `Authorization` header and no body. The SDK's client keeps no cookies, so none is
 //! sent either. `/` is not a `/storage/…` path, so the SDK sends no `/info` feature probe for it. The SDK may add a
 //! `pubky-host` header naming the homeserver's key, as it does for any request it sends to a domain.
+//!
+//! The client follows redirects, as it does for every request: neither pubky 0.20 nor reqwest has a setting for one
+//! request, and a separate client would not share the caches the report is there to read. A redirect therefore means
+//! more requests, to wherever it points (reqwest drops `Authorization` and `Cookie` on a hop to another host). So the
+//! route is read from the URL the SDK built, which is its transport choice, and a followed redirect is reported beside
+//! it with the final URL.
+//!
+//! None of these calls takes a cancel token. Once started, a call runs to its end, bounded by pkarr's timeouts and the
+//! report's own limit, even after the Swift task awaiting it is cancelled: a caller that no longer wants the result
+//! ignores it.
 //!
 //! On the app's client the DHT and the relays are asked together, and pkarr does not say which one answered, so the
 //! report never claims a source. Each probe is a PKARR client with one source only, which is how its answer says which
@@ -37,7 +47,8 @@ use std::{
 /// sends itself before a storage request, and not a `/storage/…` path, which would make it send one.
 const REPORT_PATH: &str = "/";
 
-/// How long the report waits for the response's headers once the request is built. The app's client has no request
+/// How long the report's `send()` may take: the connection, any redirects and the last response's headers. It does not
+/// cover the endpoint lookup or the SDK's transport choice, which come before it. The app's client has no request
 /// timeout, so without this a direct endpoint that drops packets would hold the report until the operating system gives
 /// up on the connection.
 const REPORT_REQUEST_LIMIT: Duration = Duration::from_secs(30);
@@ -54,14 +65,15 @@ pub enum RouteEndpoint {
     Domain { name: String, port: Option<u16> },
 }
 
-/// Which way the report's request went.
+/// The transport the SDK chose for the report's request, read from the URL it built (not from where a redirect led).
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
 pub enum RouteKind {
     /// To the homeserver's key, over PubkyTLS.
     Direct,
     /// To this domain, over ordinary HTTPS.
     Domain { name: String },
-    /// No endpoint was found for the key and the request got no answer.
+    /// The SDK built a request to the key itself, but no endpoint was found for it and no answer came: no record, or
+    /// nobody answered. Also when the SDK built no request at all.
     Unresolved,
 }
 
@@ -88,16 +100,21 @@ pub struct RouteReport {
     pub endpoints: Vec<RouteEndpoint>,
     pub lookup_ms: u64,
     pub route: RouteKind,
-    /// Where the request went: the response's URL, or, when no response came, the URL the SDK built for it. `None` only
-    /// when the SDK built no request.
+    /// The URL the SDK built for the request, which `route` is read from. `None` only when it built none.
     pub url: Option<String>,
-    /// The HTTP status, when a response came. Any status counts as an answer: the route was taken.
+    /// The URL of the last response, when one came. After a followed redirect it is not `url`.
+    pub final_url: Option<String>,
+    /// Whether the client followed a redirect: `status` and `final_url` are then another URL's answer, not the
+    /// homeserver's own at `url`.
+    pub redirected: bool,
+    /// The HTTP status of the last response, when one came. Any status counts as an answer.
     pub status: Option<u16>,
     /// Why no response came, when none did.
     pub failure: Option<RouteFailure>,
-    /// From the start of the request to its response headers: the SDK's own lookup and transport choice (a TCP probe of
-    /// the direct endpoint of up to 1.5 s, when the record has both kinds and no choice is cached), the connection and
-    /// the answer.
+    /// From the start of the request to the last response's headers. It includes the SDK's own endpoint lookup and its
+    /// transport choice: when the record has both kinds of endpoint and no choice is cached, a TCP probe of each direct
+    /// address in turn, each for up to 1.5 s. Then the connection, any redirects and the answer. Only that last part,
+    /// `send()`, is held to the report's 30 s limit.
     pub request_ms: u64,
 }
 
@@ -225,29 +242,29 @@ pub(crate) fn endpoints_in(packet: &SignedPacket) -> Vec<RouteEndpoint> {
         .collect()
 }
 
-/// The route from the URL the request went to (`answered`) or, without an answer, the one the SDK built (`built`).
-/// Without an answer and without an endpoint the key is unresolved, whatever URL was built: the SDK builds a request to
-/// the key itself when it finds no record.
+/// The route from the URL the SDK built (`built`): its transport choice, whatever a redirect did afterwards. A domain
+/// URL is the domain, whatever the report's own lookup found: the SDK looked up for itself, or used a choice it cached.
+/// A URL to the key itself is also what the SDK builds when it finds no record, so without an endpoint and without an
+/// answer it is unresolved.
 pub(crate) fn classify(
     key: &str,
     endpoints_found: bool,
-    answered: Option<&reqwest::Url>,
+    answered: bool,
     built: Option<&reqwest::Url>,
 ) -> RouteKind {
-    let url = match (answered, endpoints_found) {
-        (Some(url), _) => url,
-        (None, true) => match built {
-            Some(url) => url,
-            None => return RouteKind::Unresolved,
-        },
-        (None, false) => return RouteKind::Unresolved,
+    let Some(host) = built.and_then(|url| url.host_str()) else {
+        return RouteKind::Unresolved;
     };
-    match url.host_str() {
-        Some(host) if host == key || host.strip_prefix("_pubky.") == Some(key) => RouteKind::Direct,
-        Some(host) => RouteKind::Domain {
+    if host == key || host.strip_prefix("_pubky.") == Some(key) {
+        if endpoints_found || answered {
+            RouteKind::Direct
+        } else {
+            RouteKind::Unresolved
+        }
+    } else {
+        RouteKind::Domain {
             name: host.to_string(),
-        },
-        None => RouteKind::Unresolved,
+        }
     }
 }
 
@@ -298,14 +315,23 @@ pub(crate) async fn route_report_with_client(
         };
         let request_ms = millis(start.elapsed());
 
-        let answered = answer.as_ref().ok().map(|(url, _)| url);
-        let route = classify(&key, !endpoints.is_empty(), answered, built.as_ref());
+        let final_url = answer.as_ref().ok().map(|(url, _)| url);
+        let route = classify(
+            &key,
+            !endpoints.is_empty(),
+            final_url.is_some(),
+            built.as_ref(),
+        );
+        let redirected =
+            matches!((final_url, built.as_ref()), (Some(last), Some(first)) if last != first);
         Ok(RouteReport {
             homeserver: key,
             endpoints,
             lookup_ms,
             route,
-            url: answered.or(built.as_ref()).map(ToString::to_string),
+            url: built.as_ref().map(ToString::to_string),
+            final_url: final_url.map(ToString::to_string),
+            redirected,
             status: answer.as_ref().ok().map(|(_, status)| *status),
             failure: answer.err(),
             request_ms,
@@ -315,8 +341,10 @@ pub(crate) async fn route_report_with_client(
 }
 
 /// Which way a request to `homeserver` (bare z-base32) goes on the app's client, and how long the lookup and the request
-/// took. Read-only: one unauthenticated `GET /`, nothing written, no credential sent. `AppError::Validation` for a key that
-/// is not bare z-base32, `AppError::Network` when the client cannot be built; every network outcome is in the report.
+/// took. Read-only: it starts one unauthenticated `GET /` (the client follows redirects, as for any request), writes
+/// nothing and sends no credential. `AppError::Validation` for a key that is not bare z-base32, `AppError::Network` when
+/// the client cannot be built; every network outcome is in the report. Not cancellable: it runs to its end after the
+/// caller's task is cancelled, and the caller ignores a result it no longer wants.
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn route_report(homeserver: String) -> Result<RouteReport> {
     let homeserver = parse_key(&homeserver)?;
@@ -324,9 +352,11 @@ pub async fn route_report(homeserver: String) -> Result<RouteReport> {
     route_report_with_client(homeserver, client).await
 }
 
-/// pkarr's defaults with every source but `source` turned off.
-fn probe_builder(source: DiscoverySource) -> pkarr::ClientBuilder {
-    let mut builder = pkarr::Client::builder();
+/// `builder` with every source but `source` turned off: pkarr's defaults in the app, the testnet's in the tests.
+pub(crate) fn probe_builder(
+    mut builder: pkarr::ClientBuilder,
+    source: DiscoverySource,
+) -> pkarr::ClientBuilder {
     match source {
         DiscoverySource::Dht => builder.no_relays(),
         DiscoverySource::Relays => builder.no_dht(),
@@ -348,10 +378,15 @@ pub(crate) fn build_probe(
 
 /// A new probe that asks `source` only. Each call builds a new client (and for the DHT binds a new socket): create one
 /// per source and keep it. `AppError::Network` until the platform's TLS verifier can run, or when it cannot be built.
+/// Not cancellable, like `resolve`.
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn create_discovery_probe(source: DiscoverySource) -> Result<Arc<DiscoveryProbe>> {
     work(CancelToken::new(), async move {
-        build_probe(&TLS, source, &probe_builder(source))
+        build_probe(
+            &TLS,
+            source,
+            &probe_builder(pkarr::Client::builder(), source),
+        )
     })
     .await
 }
@@ -378,7 +413,8 @@ impl DiscoveryProbe {
 #[uniffi::export(async_runtime = "tokio")]
 impl DiscoveryProbe {
     /// Looks `public_key` (bare z-base32) up on this probe's source, past every cache. `AppError::Validation` for a key
-    /// that is not bare z-base32; every lookup outcome, a failed one included, is in the result.
+    /// that is not bare z-base32; every lookup outcome, a failed one included, is in the result. Not cancellable: the
+    /// lookup runs to its end (pkarr's timeouts bound it) after the caller's task is cancelled.
     pub async fn resolve(self: Arc<Self>, public_key: String) -> Result<ProbeResolution> {
         let key = parse_key(&public_key)?;
         work(CancelToken::new(), async move {
@@ -459,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn the_route_is_read_from_the_url_the_request_took() {
+    fn the_route_is_the_url_the_sdk_built() {
         let key = Keypair::random().public_key().to_z32();
         let direct = url(&format!("https://{key}/"));
         let qname = url(&format!("https://_pubky.{key}/"));
@@ -468,30 +504,33 @@ mod tests {
             name: "homeserver.example".into(),
         };
 
-        assert_eq!(classify(&key, true, Some(&direct), None), RouteKind::Direct);
-        assert_eq!(classify(&key, true, Some(&qname), None), RouteKind::Direct);
+        for answered in [true, false] {
+            assert_eq!(
+                classify(&key, true, answered, Some(&direct)),
+                RouteKind::Direct
+            );
+            assert_eq!(
+                classify(&key, true, answered, Some(&qname)),
+                RouteKind::Direct
+            );
+            assert_eq!(classify(&key, true, answered, Some(&domain)), at_domain());
+            // A built domain URL wins although the report's own lookup found nothing: the SDK chose it.
+            assert_eq!(classify(&key, false, answered, Some(&domain)), at_domain());
+            assert_eq!(classify(&key, true, answered, None), RouteKind::Unresolved);
+        }
+        // The key itself with no endpoint: unresolved without an answer, direct with one.
         assert_eq!(
-            classify(&key, true, Some(&domain), Some(&direct)),
-            at_domain()
-        );
-        // No answer: the URL the SDK built, when the record has endpoints.
-        assert_eq!(classify(&key, true, None, Some(&domain)), at_domain());
-        assert_eq!(classify(&key, true, None, Some(&direct)), RouteKind::Direct);
-        assert_eq!(classify(&key, true, None, None), RouteKind::Unresolved);
-        // No endpoint and no answer: unresolved, although the SDK built a request to the key.
-        assert_eq!(
-            classify(&key, false, None, Some(&direct)),
+            classify(&key, false, false, Some(&direct)),
             RouteKind::Unresolved
         );
-        // An answer is the route taken, whatever the earlier lookup found.
         assert_eq!(
-            classify(&key, false, Some(&direct), None),
+            classify(&key, false, true, Some(&direct)),
             RouteKind::Direct
         );
         // Another key's host is not this key.
         let other = Keypair::random().public_key().to_z32();
         assert_eq!(
-            classify(&key, true, Some(&url(&format!("https://{other}/"))), None),
+            classify(&key, true, true, Some(&url(&format!("https://{other}/")))),
             RouteKind::Domain { name: other }
         );
     }

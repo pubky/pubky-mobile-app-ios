@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::route_report::{
-    build_probe, parse_key, route_report_with_client, DiscoverySource, ProbeOutcome,
+    build_probe, parse_key, probe_builder, route_report_with_client, DiscoverySource, ProbeOutcome,
     ProbeResolution, RouteEndpoint, RouteKind, RouteReport,
 };
 
@@ -55,6 +55,8 @@ async fn route_report_on_a_homeserver_without_a_domain_is_direct() {
     );
     assert_eq!(report.route, RouteKind::Direct);
     assert_eq!(report.url, Some(format!("https://{homeserver}/")));
+    assert_eq!(report.final_url, report.url);
+    assert!(!report.redirected);
     assert_eq!(report.status, Some(200));
     assert_eq!(report.failure, None);
 }
@@ -139,6 +141,8 @@ async fn route_report_names_the_domain_after_a_fallback_and_sends_no_credential(
         report.url,
         Some(format!("https://localhost:{}/", setup.domain.port))
     );
+    assert_eq!(report.final_url, report.url);
+    assert!(!report.redirected);
     assert_eq!(report.status, Some(200));
 }
 
@@ -154,8 +158,141 @@ async fn route_report_for_a_key_without_a_record_is_unresolved() {
     let report = report(&missing, net.client().unwrap()).await;
     assert_eq!(report.endpoints, []);
     assert_eq!(report.route, RouteKind::Unresolved);
+    assert_eq!(report.url, Some(format!("https://{missing}/")));
+    assert_eq!(report.final_url, None);
+    assert!(!report.redirected);
     assert_eq!(report.status, None);
     assert!(report.failure.is_some(), "{report:?}");
+}
+
+/// A plain-HTTP server on 127.0.0.1 that gives every request the same `answer` and records each request line, with
+/// whether an `Authorization` or `Cookie` header came with it. Holds no header value and no body.
+struct PlainHttp {
+    port: u16,
+    requests: Arc<StdMutex<Vec<String>>>,
+    server: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for PlainHttp {
+    fn drop(&mut self) {
+        self.server.abort();
+    }
+}
+
+impl PlainHttp {
+    async fn start(answer: String) -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let requests = Arc::new(StdMutex::new(Vec::new()));
+        let server = {
+            let requests = requests.clone();
+            tokio::spawn(async move {
+                while let Ok((socket, _)) = listener.accept().await {
+                    let mut stream = BufReader::new(socket);
+                    let mut head = vec![];
+                    loop {
+                        let mut line = String::new();
+                        if stream.read_line(&mut line).await.unwrap_or(0) == 0 || line == "\r\n" {
+                            break;
+                        }
+                        head.push(line.trim_end().to_ascii_lowercase());
+                    }
+                    let Some((first, headers)) = head.split_first() else {
+                        continue;
+                    };
+                    let credentials = headers.iter().any(|line| {
+                        line.starts_with("authorization:") || line.starts_with("cookie:")
+                    });
+                    let mut request = first.split(' ');
+                    requests.lock().unwrap().push(format!(
+                        "{} {} credentials={credentials}",
+                        request.next().unwrap_or_default(),
+                        request.next().unwrap_or_default(),
+                    ));
+                    let mut socket = stream.into_inner();
+                    let _ = socket.write_all(answer.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                }
+            })
+        };
+        Self {
+            port,
+            requests,
+            server,
+        }
+    }
+
+    fn requests(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+}
+
+/// The client follows redirects for the report as for any request, and nothing on the shared client turns that off for
+/// one request. Here the SDK chooses the domain (the direct endpoint refuses connections), and the domain answers the
+/// report's `GET /` with a redirect to a plain-HTTP server on 127.0.0.1. The route stays the domain the SDK chose, `url`
+/// stays the URL it built, and the redirect shows: `redirected`, the final URL, and that URL's status.
+#[tokio::test(flavor = "multi_thread")]
+#[pubky_testnet::test]
+async fn route_report_keeps_the_sdks_route_and_shows_a_followed_redirect() {
+    proxies_off();
+    let net = testnet().await;
+    testnet_is_local(&net);
+    let landing = PlainHttp::start(
+        "HTTP/1.1 200 OK\r\ncontent-length: 6\r\nconnection: close\r\n\r\nlanded".into(),
+    )
+    .await;
+    let landed = format!("http://127.0.0.1:{}/landed", landing.port);
+    let redirector = PlainHttp::start(format!(
+        "HTTP/1.1 302 Found\r\nlocation: {landed}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+    ))
+    .await;
+    let domain =
+        DomainEndpoint::start(SocketAddr::from((Ipv4Addr::LOCALHOST, redirector.port))).await;
+    let homeserver = Keypair::random();
+    net.pkarr_client_builder()
+        .build()
+        .unwrap()
+        .publish(&record_with_both(
+            &homeserver,
+            refused_port().await,
+            domain.port,
+        ))
+        .await
+        .unwrap();
+    let key = homeserver.public_key().z32();
+
+    let report = report(&key, client_trusting_test_ca(&net)).await;
+    assert_eq!(
+        report.route,
+        RouteKind::Domain {
+            name: "localhost".into()
+        }
+    );
+    assert_eq!(
+        report.url,
+        Some(format!("https://localhost:{}/", domain.port))
+    );
+    assert_eq!(report.final_url, Some(landed));
+    assert!(report.redirected);
+    assert_eq!(report.status, Some(200));
+    assert_eq!(report.failure, None);
+    // The report's request at the domain, then the one the client sent on to the redirect's target: no credential at
+    // either, and nothing else.
+    assert_eq!(
+        domain
+            .take()
+            .iter()
+            .map(|request| (
+                request.method.as_str().to_string(),
+                request.target.clone(),
+                request.credentials,
+            ))
+            .collect::<Vec<_>>(),
+        [("GET".to_string(), "/".to_string(), false)]
+    );
+    assert_eq!(redirector.requests(), ["get / credentials=false"]);
+    assert_eq!(landing.requests(), ["get /landed credentials=false"]);
+    assert_eq!(domain.failed_handshakes(), 0);
 }
 
 /// The endpoints `record_with_both(_, 7000, 8443)` publishes.
@@ -172,10 +309,11 @@ fn both_published() -> [RouteEndpoint; 2] {
     ]
 }
 
-/// A DHT-only probe and a relay-only probe, each kept for several lookups as the app keeps them: each finds a record
-/// published over the DHT a moment before, and each reports a key with no record as not found. The relay-only probe
-/// finds the record through the relay, which looked it up on the DHT. A relay timeout of 5 s, pkarr's default, as the
-/// app's probe has.
+/// A DHT-only probe and a relay-only probe, with the app's source selection, each kept for several lookups as the app
+/// keeps them: each finds a record published over the DHT a moment before, and each reports a key with no record as not
+/// found. The relay-only probe finds the record through the relay, which looked it up on the DHT. A relay timeout of
+/// 5 s, pkarr's default, as the app's probe has. Breaking `probe_builder`'s source selection fails the configuration
+/// checks below.
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn discovery_probes_each_find_a_fresh_record_and_not_a_missing_one() {
@@ -184,15 +322,14 @@ async fn discovery_probes_each_find_a_fresh_record_and_not_a_missing_one() {
     let relay = net.testnet.create_pkarr_relay().await.unwrap();
     testnet_is_local(&net);
 
-    let mut dht = net.pkarr_client_builder();
-    dht.no_relays();
+    // The source selection the app's probes use (`probe_builder`), on the testnet's builder instead of pkarr's defaults.
+    let dht = probe_builder(net.pkarr_client_builder(), DiscoverySource::Dht);
     loopback_only(&dht);
     let config = format!("{dht:?}");
     assert!(config.contains("relays: None"), "{config}");
     assert!(config.contains("bootstrap: Some(["), "{config}");
-    let mut relays = net.pkarr_client_builder();
+    let mut relays = probe_builder(net.pkarr_client_builder(), DiscoverySource::Relays);
     relays
-        .no_dht()
         .relays(&[relay.as_str()])
         .unwrap()
         .relay_request_timeout(Duration::from_secs(5));
