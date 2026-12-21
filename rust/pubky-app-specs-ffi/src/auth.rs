@@ -711,6 +711,12 @@ impl AppSession {
         self.session.public_key().z32()
     }
 
+    /// The homeserver that issued the session (bare z-base32), where every owned request goes. Read-only: for the route
+    /// report (`route_report.rs`), which takes it as its key.
+    pub fn homeserver(&self) -> String {
+        self.issuer.z32()
+    }
+
     pub fn capabilities(&self) -> Vec<String> {
         self.session
             .info()

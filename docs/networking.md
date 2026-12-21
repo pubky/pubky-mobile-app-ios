@@ -9,8 +9,9 @@ are the crate tests of stage N0 of the native networking plan. No behaviour of t
 under a test CA. Nothing here was run on a phone, on Wi-Fi or mobile data, or against the public DHT, public relays or a
 real homeserver. Timings from loopback say nothing about real networks and are not recorded as results.
 
-The tests are in `rust/pubky-app-specs-ffi/src/auth/testnet/networking.rs`, in the `auth::testnet::` set that the
-`rust-linux` CI job runs on one thread with PostgreSQL. To run them alone, in `rust/pubky-app-specs-ffi`, with a
+The tests are in `rust/pubky-app-specs-ffi/src/auth/testnet/networking.rs` and, for the route report and the discovery
+probes, `networking/route_report.rs`, in the `auth::testnet::` set that the `rust-linux` CI job runs on one thread with
+PostgreSQL. To run them alone, in `rust/pubky-app-specs-ffi`, with a
 disposable PostgreSQL as in that job, and with no proxy variable in the environment:
 
 ```sh
@@ -25,6 +26,10 @@ test starts its testnet it fails if any of them is set, in any case and with any
 variables and never prints their values. `NO_PROXY=*` is not enough: reqwest applies `*` to domain names only, not to
 IP addresses. reqwest is built here without its `system-proxy` feature, so no operating-system proxy setting applies.
 `proxy_check_refuses_a_proxy_in_the_environment` shows the check failing.
+
+The `env -u` line above removes the six spellings reqwest reads. The check is stricter than reqwest: it compares names
+without regard to case, so it also fails on a mixed-case name such as `Https_Proxy`, which reqwest ignores. If your
+environment sets one, unset it as well (`env | grep -i _proxy` lists them).
 
 Each test checks that the clients it uses reach only loopback: the DHT disabled or bootstrapped from 127.0.0.1 only, and
 relays disabled or on 127.0.0.1 or `localhost` only, never pkarr's default relays and never an unset bootstrap list, which
@@ -84,6 +89,74 @@ certificate (pubky 0.20.0's own test certificates, byte-identical, in `rust/pubk
 README there), records each request, counts failed TLS handshakes and forwards each request to the homeserver's
 plain-HTTP listener, as a reverse proxy in front of a real homeserver would.
 
+## Route report and discovery probes
+
+Read-only diagnostics in `rust/pubky-app-specs-ffi/src/route_report.rs`, for a debug screen and later the network
+settings. They measure only: nothing the app does to discover, connect, sign in, store or report errors uses them, and
+no app code calls them yet. They are always compiled, because the library is built in release mode only.
+
+| Export (Swift name) | What it does |
+|---|---|
+| `routeReport(homeserver:)` | On the app's own client: the homeserver key's HTTPS endpoints, one request, the route it took, timings. |
+| `AppSession.homeserver()` | The key of the homeserver that issued the session, the one every owned request goes to: what to pass to the report. The default homeserver's key stays the caller's to pass. |
+| `createDiscoveryProbe(source:)` | A PKARR client that asks the DHT only (`.dht`, from the default bootstrap nodes) or pkarr's default relays only (`.relays`). |
+| `DiscoveryProbe.resolve(publicKey:)` | One lookup of a key on that source, past every cache (`ResolvePolicy::NetworkOnly`): how it ended, the record's endpoints, the time it took. |
+
+Every key is bare z-base32; anything else is `Validation`. Each call goes through the same TLS gate as `http_client()`
+(`src/platform.rs`), so on Android nothing is built or sent before the app has initialised the verifier, and the answer
+is `Network`. Every network outcome is in the result, not an error. Nothing is logged.
+
+**The report** resolves the key's HTTPS endpoints the way the SDK does (the client's PKARR cache first), then sends one
+`GET /` to `https://<key>/` through the SDK's `request_async`, which picks the transport as for any request: PubkyTLS
+when the record has no domain, the domain when it has only that, otherwise its 1.5 s TCP probe of the direct endpoint,
+cached for 60 s. It returns:
+
+- `endpoints`: each `Direct` (the record's addresses and the port) or `Domain` (the name and port). Empty when no
+  record, or no endpoint in it, was found.
+- `route`: `Direct` when the request's URL has the key as its host (or `_pubky.<key>`), `Domain` with the host's name
+  otherwise, and `Unresolved` when no endpoint was found and no answer came. Read from the response's URL, or, without a
+  response, from the URL the SDK built.
+- `url`, `status` (any HTTP status is an answer), and `failure` when no answer came (`Timeout`, `Connection`,
+  `TlsVerification`, `Other`: a category, never error text).
+- `lookupMs` and `requestMs`. The request time includes the SDK's own lookup and its transport choice.
+
+Its limits:
+
+- It shows the route of its own request, at the moment it runs. The SDK chooses again per host once its 60 s cache
+  expires, and requests the SDK builds itself (the grant exchange, refresh, sign-out, `/info`) are never seen by the
+  crate (claim 6). The report shares the app's caches: a report that ran the TCP probe leaves that choice cached for the
+  app's next request, as any request would.
+- It never says whether the DHT or a relay answered: the app's client asks both and pkarr does not say which.
+- It sends no `Authorization` or `Cookie` header (the SDK's client keeps no cookies) and no body; to a domain the SDK adds
+  `pubky-host: <key>`, as for any request it sends there. `/` is not a `/storage/…` path, so no `/info` probe is sent.
+- The request waits at most 30 s for response headers (the app's client has no request timeout of its own).
+- `Unresolved` cannot tell "no record" from "nobody answered": the lookup it uses yields endpoints or nothing.
+
+**The probes** each ask one source, which is how their answer says where it came from. The caller creates one per
+source and keeps it for the life of the process; a probe is built only when asked for, never by the crate on its own.
+A DHT probe that still finds a record after the app has been in the background shows its DHT socket recovered, which a
+lookup on the app's own client cannot show, because a relay answer would hide it. The outcome is pkarr's: `found`,
+`notFound`, `noDhtNodesQueried`, `noResponses`, `noUsableResponses`, or `invalidResponses`. The endpoints are those at
+the record's apex, as a homeserver publishes them; a user's record has none (its `_pubky` record names its homeserver),
+and a target that is another key is left out. `NetworkOnly` waits for the whole query, so on the local testnet a found
+record took about as long as a missing one.
+
+What the tests show (local testnet, as above; `auth::testnet::networking::route_report`):
+
+| What was tested | Result | Test |
+|---|---|---|
+| A homeserver started with no domain. | One `Direct` endpoint; route `Direct`; the request answered 200 at `https://<key>/`. | `route_report_on_a_homeserver_without_a_domain_is_direct` |
+| The key a signed-in session reports as its homeserver, whose record has both endpoints and a direct one that answers. | `homeserver()` is the testnet homeserver's key; both endpoints listed; route `Direct`. | `route_report_for_the_session_homeserver_stays_direct_when_it_answers` |
+| Both endpoints, the direct one refusing connections (as claim 4), on a client that trusts the test CA. | Route `Domain` `localhost`, URL `https://localhost:<port>/`, 200. The domain received exactly one request, `GET /` with `pubky-host`, no `Authorization` or `Cookie` header and no body: no `/info`. | `route_report_names_the_domain_after_a_fallback_and_sends_no_credential` |
+| A key with no record. | No endpoint, route `Unresolved`, no status, a failure (`Connection`). | `route_report_for_a_key_without_a_record_is_unresolved` |
+| A DHT-only and a relay-only probe (relay from `Testnet::create_pkarr_relay()`, 5 s relay timeout), each used for four lookups, and a record published over the DHT only after both existed. | Each finds the record with both endpoints, each time, and reports a key with no record as `notFound`. | `discovery_probes_each_find_a_fresh_record_and_not_a_missing_one` |
+
+Each negative check was seen to fail: with a bearer added to the report's request, with the report sent to a
+`/storage/…` path (the domain then received `GET /info` first), with `Unresolved` replaced by the built URL's route, and
+with every probe outcome reported as found. Not tested: a direct endpoint that drops packets, and anything on a phone
+or a real network. The debug screen that shows these, and its runs on the simulator and the iPhone, are a separate
+change.
+
 ## What would need code in this repository
 
 1. A sign-in whose user has no record must not end as `AuthRejected` (claim 7). In the approval path the SDK reports it
@@ -109,7 +182,8 @@ plain-HTTP listener, as a reverse proxy in front of a real homeserver would.
    `RequestErrorKind::TlsVerification`; the crate can map that to its own error instead of `Network`.
 4. Discovery modes (DHT only, relays only, custom relays) need only crate code: the SDK's builder options
    (`no_relays`, `no_dht`, `relays`) already give working clients (claims 1 and 2). This is N1's `NetworkPolicy`.
-5. A route report can tell direct from domain from a request's URL, but only for requests whose URL the crate sees. A
+5. A route report can tell direct from domain from a request's URL, but only for requests whose URL the crate sees.
+   The crate now has one for its own request (see "Route report and discovery probes" below). A
    public read's response URL has the domain as its host after a fallback and `_pubky.<owner>` over PubkyTLS (claim 4
    asserts both). A storage request the crate builds with `request_async` has the homeserver's key as its host over
    PubkyTLS, before it is sent (claim 3). Which PubkyTLS host appears depends on the request, so a report has to accept

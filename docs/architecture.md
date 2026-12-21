@@ -81,6 +81,10 @@ under `PubkyApp/Debug/` (compiled only in Debug).
 - Discovery and transport (DHT and relay lookups, a homeserver with no domain, the fallback from an unreachable direct
   endpoint to the domain and what the SDK then sends there, a wrong key, missing records) are tested on a local testnet in
   `auth::testnet::networking`. Results and what they leave to this repository or to the SDK: [networking.md](networking.md).
+- Read-only network diagnostics (`route_report.rs`): `routeReport` on the app's client, `AppSession.homeserver()` (the
+  issuer's key, which it takes), and `createDiscoveryProbe`, whose probes are separate PKARR clients with one source
+  each, kept by their caller. Nothing in the app calls them yet; they change nothing the app does. What they return and
+  their limits: [networking.md](networking.md), "Route report and discovery probes".
 
 The generated bindings run `uniffiEnsureInitialized()` on the first call and `fatalError` on a contract mismatch, so every
 call into the crate is its own contract check. The crate is built with `panic = "abort"`: a Rust panic is a crash.
