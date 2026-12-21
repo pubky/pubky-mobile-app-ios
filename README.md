@@ -134,7 +134,7 @@ menu on them stay separate controls.
 ## Clean checkout, in this order
 
 ```sh
-git clone https://github.com/pubky/pubky-mobile-app-ios.git && cd pubky-mobile-app-ios
+git clone https://github.com/pubky/pubky-native.git && cd pubky-native
 scripts/bootstrap.sh                 # build the app's Rust library, PubkyAppSpecsKit (needs Rust)
 cp Config/Local.xcconfig.example Config/Local.xcconfig   # then set DEVELOPMENT_TEAM (device builds only)
 open PubkyApp.xcodeproj
