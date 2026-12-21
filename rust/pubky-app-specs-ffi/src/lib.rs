@@ -19,6 +19,7 @@ mod platform;
 mod auth;
 mod composer;
 mod public_read;
+mod route_report;
 mod social_v1;
 mod social_v1_engine;
 mod social_v1_migrate;

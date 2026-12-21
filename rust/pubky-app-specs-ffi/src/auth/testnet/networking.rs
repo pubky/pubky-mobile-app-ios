@@ -281,14 +281,15 @@ fn record_direct(key: &Keypair, port: u16) -> SignedPacket {
         .unwrap()
 }
 
-/// One request as it reached the domain endpoint. Holds no credential and no body: only whether a bearer came with it
-/// and how long the body was.
+/// One request as it reached the domain endpoint. Holds no credential and no body: only whether a bearer came with it,
+/// whether any `Authorization` or `Cookie` header did, and how long the body was.
 #[derive(Debug, Clone, PartialEq)]
 struct Arrived {
     method: String,
     target: String,
     pubky_host: Option<String>,
     bearer: bool,
+    credentials: bool,
     body: usize,
 }
 
@@ -296,11 +297,12 @@ impl fmt::Display for Arrived {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} {} pubky-host={} bearer={} body={}",
+            "{} {} pubky-host={} bearer={} credentials={} body={}",
             self.method,
             self.target,
             self.pubky_host.as_deref().unwrap_or("-"),
             self.bearer,
+            self.credentials,
             self.body
         )
     }
@@ -429,6 +431,7 @@ where
         target: request.next().unwrap_or_default().to_string(),
         pubky_host: header("pubky-host"),
         bearer: header("authorization").is_some_and(|value| value.starts_with("Bearer ")),
+        credentials: header("authorization").is_some() || header("cookie").is_some(),
         body: body.len(),
     });
 
@@ -1218,3 +1221,5 @@ async fn missing_user_record_is_auth_rejected_at_sign_in_and_network_elsewhere()
     assert_eq!(restore, Err(AppError::Network));
     assert_eq!(read, Err(AppError::Network));
 }
+
+mod route_report;
