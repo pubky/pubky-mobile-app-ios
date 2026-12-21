@@ -240,7 +240,10 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys over the fixtures
 PubkyAppLiveTests/          Live contract checks against Nexus, the homeserver, pubky.app and Homegate (PubkyAppLive scheme)
-docs/                       Architecture notes, the debug fixtures and launch flags, the device acceptance record
+android/                    The Android app (Kotlin, Jetpack Compose); android/README.md says what exists so far
+shared/                     Synthetic fixtures and expected results read by both apps' tests
+docs/                       Architecture notes, the debug fixtures and launch flags, the device acceptance record,
+                            the feature parity matrix
 AGENTS.md                   Rules for changes and PRs (CLAUDE.md links to it)
 ```
 

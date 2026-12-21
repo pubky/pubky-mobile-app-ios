@@ -4,6 +4,11 @@
 
 <!-- What changed and why, one bullet per change. Link the issue if there is one. -->
 
+### Platforms
+
+<!-- iOS, Android, Shared (`rust/` or `shared/`), or Docs/CI only. For a shared change, name each consuming app and
+how it was checked. If a user-visible behaviour changed, link the row updated in docs/feature-parity.md. -->
+
 ### Design
 
 <!-- Figma frame link for the changed UI, or `N/A`. Never invent a link. -->
@@ -16,9 +21,11 @@
 ### Simulator check
 
 <!-- The fixture and flags launched with (`-uiFixture restored -uiEditFixtures`), the flow driven, and a screenshot
-or video. `N/A` when nothing user-visible changed. -->
+or video. For Android: the emulator image, the build variant and the flow driven. `N/A` when nothing user-visible
+changed. -->
 
 ### Not verified
 
 <!-- What was not run and why: physical-iPhone steps (Ring and Bitkit hand-offs, real Keychain, see
-docs/acceptance.md), live checks, anything blocked. `None` only if everything above ran. -->
+docs/acceptance.md), physical-Android steps (wallet hand-offs, the Keystore across restarts), live checks, anything
+blocked. `None` only if everything above ran. -->

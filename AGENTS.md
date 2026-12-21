@@ -7,6 +7,30 @@ it is built (sign-in, sessions, the Rust crate, the write side), and [`docs/fixt
 debug fixtures and `-ui*` launch flags. Behaviour and data follow the web app (`pubky/franky`); design follows the
 "Pubky SHADCN" Figma library. When those docs and this file disagree with the code, the code wins: fix the doc.
 
+## Platforms and layout
+
+This repository holds Pubky's native apps. The iPhone app ships from it today. The Android app is being built to the
+iPhone app's behaviour; [`docs/feature-parity.md`](docs/feature-parity.md) lists the journeys both must cover.
+
+| Path | Holds |
+|------|-------|
+| Repository root (`PubkyApp*/`, `Packages/`, `Config/`, `project.yml`) | The iOS app. It stays at the root; moving it is a separate, reviewed change. |
+| `android/` | The Android app: Kotlin, Jetpack Compose, Gradle. [`android/README.md`](android/README.md) says what exists. |
+| `rust/pubky-app-specs-ffi/` | The Rust crate both apps call through UniFFI. |
+| `shared/` | Synthetic fixtures and expected results that both apps' tests read. Rules in [`shared/README.md`](shared/README.md). |
+| `docs/` | Architecture, the contracts between the layers, the parity matrix, device acceptance. |
+
+- Setup, Commands, Tests and the simulator check below are the iOS ones. Android's are added to this file in the
+  same PR that adds its Gradle project; until then nothing under `android/` builds.
+- Android follows the iPhone app for behaviour, the web app for product meaning and the Figma library for visual
+  intent. It uses Android's own navigation, system controls and accessibility, not a copy of iOS chrome.
+- A change under `rust/` or `shared/` is a change to every app that consumes it: run each consuming platform's
+  checks, and say in the PR which ones ran.
+- A change to behaviour a user sees on one platform updates that journey's row in `docs/feature-parity.md` in the
+  same PR, or adds a row. A difference between the platforms is recorded there with an owner, never left implicit.
+- A PR for one platform never changes the other's identifiers, URL schemes, signing, distribution setup or version
+  numbers.
+
 ## Setup
 
 - Xcode 27 (27.2 or later) with the iOS 27.2 or later simulator runtime.
