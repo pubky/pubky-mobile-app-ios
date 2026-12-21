@@ -281,10 +281,11 @@ to settle. The emulator checks under "Not verified" confirm them.
 3. **Pick the Ring (decision 1).** If `app.pubkyring` is installed, the Ring request goes to it, even when
    `to.pubky.ring` is installed too. Otherwise it goes to `to.pubky.ring`.
 4. **Tell "not installed" from "installed but cannot sign in".** With `<queries>`, `getPackageInfo` failing means the
-   wallet is not installed. Bitkit installed with an empty `queryIntentActivities(Intent(ACTION_VIEW, link).setPackage("to.bitkit"))`
+   wallet is not installed. Bitkit installed with an empty `queryIntentActivities(Intent(ACTION_VIEW, link).setPackage(<Bitkit ID>))`
    means its sign-in handler is disabled (no pubky, Paykit off, or a key it does not hold). `startActivity` with a
    package that has no matching enabled activity throws `ActivityNotFoundException`. Catch it as "not available", as
-   iOS treats a failed `open`.
+   iOS treats a failed `open`. `<Bitkit ID>` is the Bitkit the build has selected: `to.bitkit`, or `to.bitkit.dev` in a
+   debug build that uses regtest Bitkit (step 9).
 5. **Callbacks are for Ring only.** Register an exported `VIEW` + `DEFAULT` + `BROWSABLE` filter for the callback
    scheme. Keep iOS's shape: `<scheme>://auth/<kind>?attempt=<uuid>`, one query parameter, no `&`. Validate it as
    `AuthCallback` does, and never treat it as evidence of approval. Ring starts it with `FLAG_ACTIVITY_NEW_TASK`, so the
@@ -299,8 +300,9 @@ to settle. The emulator checks under "Not verified" confirm them.
 7. **When the wallet is not there (decision 2).** The app links to the missing wallet's Google Play page, as web does
    on Android: `details?id=to.pubky.ring` for Ring, the listing web uses today (`app.pubkyring` has no Play listing
    yet, see "Pubky Ring on Android"), and `details?id=to.bitkit` for Bitkit. This differs from iOS, which links
-   `https://pubkyring.app/` for Ring and nothing for Bitkit. Whether `to.bitkit.dev` has a Play listing for a debug
-   build to link was not checked.
+   `https://pubkyring.app/` for Ring and nothing for Bitkit. `to.bitkit.dev` has no Play listing:
+   `details?id=to.bitkit.dev` answered HTTP 404 on 21 December 2026. What a debug build that uses it links instead is
+   an open question below.
 8. **When Bitkit cannot sign in (decision 3).** Bitkit installed with its sign-in handler disabled (step 4) gets a short
    message that suggests using Ring, not a Play link and not the generic "not available" state. M3 writes the wording.
 9. **Bitkit in debug builds (decision 4).** Before debug builds send Bitkit requests to `to.bitkit.dev`, M3 checks that
@@ -314,6 +316,9 @@ to settle. The emulator checks under "Not verified" confirm them.
   maintainers. This repository learns the answer through the A2 row owner (Orlando, in
   [`feature-parity.md`](feature-parity.md)). It also settles which Play listing the missing-Ring link names once
   `app.pubkyring` is on Google Play.
+- **The missing-wallet link for regtest Bitkit.** If debug builds end up using `to.bitkit.dev` (decision 4), decision 2's
+  Play link has no page to open: that listing answered HTTP 404 on 21 December 2026. What the link does there affects
+  debug builds only; M3 proposes the answer in its PR.
 - **Sign-up without an invite.** Both wallets accept `signup_grant` with `hs` and an optional `st`. Homegate and invite
   links are not built (decided 21 December 2026, A1), so it is open which homeserver an Android sign-up names and
   whether it needs a token. Decision owner: Orlando (product, A1), before M5.
@@ -358,8 +363,8 @@ MacBook with an ARM64 image. This Linux server has no KVM. Record each result in
   build, which is not released (see "Pubky Ring on Android"); until one exists, the check cannot be run.
 - **Regtest Bitkit in debug builds (decision 4).** On a `to.bitkit.dev` built from source, create a pubky and approve a
   `signin_grant` from the debug app. The approval reaches the debug app through the relay it uses, and the resulting
-  session works against the homeserver it uses. Report the result to the maintainer either way; if it fails, debug
-  builds do not use `to.bitkit.dev`.
+  session works against the homeserver it uses. If the check passes, debug builds use `to.bitkit.dev`; if it fails,
+  bring the result back to the maintainer.
 - **Bitkit cannot sign in (decision 3).** With a Bitkit that has no pubky, and again with Paykit off, the Bitkit button
   shows the message that suggests Ring, and no Play link.
 - **Explicit routing with both installed.** With Ring and an enabled Bitkit installed, a bare implicit `pubkyauth://signin_grant`
