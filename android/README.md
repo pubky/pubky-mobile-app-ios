@@ -1,11 +1,160 @@
 # Pubky for Android
 
-Nothing here builds yet. This directory is where the Android app will live: Kotlin and Jetpack Compose, built with
-Gradle, calling the same Rust crate as the iPhone app (`../rust/pubky-app-specs-ffi/`).
+The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the same Rust crate as the iPhone app
+(`../rust/pubky-app-specs-ffi/`) and do what the iPhone app does, journey by journey, as listed in
+[`../docs/feature-parity.md`](../docs/feature-parity.md). The rules for changes are in [`../AGENTS.md`](../AGENTS.md).
 
-What it must do is the iPhone app's behaviour, journey by journey, as listed in
-[`../docs/feature-parity.md`](../docs/feature-parity.md). The rules for changes are in
-[`../AGENTS.md`](../AGENTS.md).
+## What exists now
 
-The PR that adds the Gradle project replaces this file with the setup steps and the build and test commands, and
-adds Android's sections to `AGENTS.md` and `.gitignore` as `AGENTS.md` lists them under "Platforms and layout".
+- A Gradle project that builds with pinned versions of every tool (see [Pins](#pins)), and a script that installs
+  them on Linux.
+- One screen: a Compose activity showing the app's name, with a stable test tag (`home.appName`). There is no
+  sign-in, no network access, no Rust and no data yet.
+- A JVM unit test, and a Compose UI test that compiles but has only run where an emulator exists (not yet: see
+  [Emulator check](#emulator-check)).
+- CI: the `android-build` job in `../.github/workflows/ci.yml` assembles the debug and minified builds and the
+  instrumentation test APK, runs Android lint and the JVM unit tests. `android` is its required-check gate.
+
+Not yet: the Rust integration (UniFFI bindings, native libraries, JNA, TLS verifier), callback URL schemes and intent
+filters, signing, a launcher icon and the design system's theme.
+
+## Layout
+
+| Path | Holds |
+|------|-------|
+| `app/` | The application. Feature packages under `app.pubky` (`home/`), not a module per feature; shared UI in `ui/`. |
+| `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
+| `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
+| `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
+| `app/src/test/` | JVM unit tests (JUnit 4). |
+| `app/src/androidTest/` | Compose UI tests; they run on an emulator. |
+| `rust-adapter/` | The Android side of the Rust crate. Empty: the next change fills it with the generated bindings (internal to this module) and the native libraries. The app reaches Rust only through it. |
+| `gradle/libs.versions.toml` | Every version: plugins, libraries, SDK levels, build tools, and the NDK and CMake for the next change. |
+| `gradle/verification-metadata.xml` | The SHA-256 of every dependency the build downloads (see [Dependency verification](#dependency-verification)). |
+| `gradle/gradle-daemon-jvm.properties` | The JDK major version the build runs on. |
+
+Package names (`namespace = "app.pubky"`) are independent of the application ID: changing the ID never moves code.
+
+### Build types
+
+| Build type | Application ID | R8 | Signed with | For |
+|------------|----------------|----|-------------|-----|
+| `debug` | `app.pubky.mobile.debug` | off | the local debug key | development; installs beside a release build |
+| `release` | `app.pubky.mobile` | on, with resource shrinking | nothing (unsigned) | the store build, once signing is decided |
+| `minified` | `app.pubky.mobile.minified` | on (copies `release`) | the local debug key | the minified smoke tests that come with the Rust integration |
+
+Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today the only one
+is Compose's test manifest (`ui-test-manifest`).
+
+## Provisional identity
+
+These are the maintainer's decisions and are **not made yet**. Each is set in one place so it is easy to change:
+
+- **Application ID** `app.pubky.mobile` (the iOS bundle ID), with `.debug` and `.minified` suffixes:
+  `applicationId` in `app/build.gradle.kts`. Pubky's Tauri app (`pubky/pubky-app-wrapped`) declares the identifier
+  `app.pubky.apps` in `src-tauri/tauri.conf.json`, which Tauri uses as the Android application ID; it commits no
+  Android project of its own.
+- **Minimum Android version** API 28 (Android 9): `minSdk` in `gradle/libs.versions.toml`. The planned dependencies
+  need at least API 24 (Compose 1.13 and Material 3 1.5 declare `minSdkVersion` 24; `rustls-platform-verifier-android`
+  0.1.1 declares 22; JNA 5.19.1's AAR declares none). API 28 still reaches about 97% of active devices (API 26: about
+  99%; Android Studio's distribution data, `dl.google.com/android/studio/metadata/distributions.json`, read
+  21 December 2026), and gives the session storage of M3 the Keystore features added in Android 9 (StrongBox, keys
+  usable only while the device is unlocked).
+- **Distribution owner** and signing: none. The release build is unsigned and no key is committed.
+- **Callback URL schemes and intent filters**: none registered.
+
+## Setup on Linux (x86_64)
+
+```sh
+scripts/bootstrap-android.sh            # from the repository root; asks you to accept the Android SDK licences
+eval "$(scripts/bootstrap-android.sh --print-env)"   # JAVA_HOME and ANDROID_HOME for this shell
+cd android && ./gradlew assembleDebug
+```
+
+The script needs `curl`, `unzip`, `tar`, `sha1sum` and `sha256sum`, and installs into your home directory only: the
+JDK under `~/.local/jdks`, the SDK under `~/Android/Sdk` (`PUBKY_JDK_DIR` and `PUBKY_ANDROID_SDK` move them). It
+checks every download against a pinned checksum, writes `sdk.dir` into the git-ignored `local.properties`, and keeps
+whatever is already installed at the pinned version, so running it twice is safe. It installs no emulator and no NDK.
+It never needs Xcode or the iOS Rust build, and nothing it installs is needed by the iOS build.
+
+## Setup on Apple Silicon
+
+**Not yet run on a Mac.** These are the same pins as the script, done by hand; a Mac run may change them.
+
+1. JDK: download Temurin `jdk-21.0.13.1+2` for macOS aarch64,
+   `https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz`,
+   check `shasum -a 256` gives `48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14`, and extract it
+   under `~/.local/jdks`. `JAVA_HOME` is then `~/.local/jdks/jdk-21.0.13.1+2/Contents/Home`.
+2. Command-line tools 22.0: download
+   `https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip`, check `shasum -a 1`
+   gives `c4e0dbc53f1a4ce04fc2b11d4e2c4675001a95af` (the checksum Google publishes in its repository manifest), and
+   unzip it so that `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager` exists.
+3. With `JAVA_HOME` set: `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$HOME/Android/Sdk" --licenses`,
+   then `... --install "platforms;android-37.2" "build-tools;37.0.0"`.
+4. `echo "sdk.dir=$HOME/Android/Sdk" > android/local.properties`, then `cd android && ./gradlew assembleDebug`.
+
+`gradle/verification-metadata.xml` already lists the macOS `aapt2` artifact, which AGP picks by host OS.
+
+## Commands
+
+From `android/`, with the environment from `--print-env`:
+
+| What | Command |
+|------|---------|
+| Debug build | `./gradlew assembleDebug` |
+| Minified build (R8) | `./gradlew assembleMinified` |
+| JVM unit tests | `./gradlew testDebugUnitTest` |
+| Android lint (warnings fail) | `./gradlew lint` |
+| Compile the UI tests | `./gradlew assembleDebugAndroidTest` |
+| UI tests on a running emulator | `./gradlew connectedDebugAndroidTest` |
+| What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest` |
+
+## Emulator check
+
+There is no physical Android phone; every Android result is an emulator result, recorded as one. This Linux server
+cannot run an emulator (no KVM). Emulators run on the maintainer's MacBook (ARM64 system image) and, from the Rust
+integration on, on GitHub's Linux runners. Results go in [`../docs/acceptance-android.md`](../docs/acceptance-android.md).
+
+## Pins
+
+Looked up on 21 December 2026 from each project's own source. Where the newest release was not taken, the reason is
+given.
+
+| What | Pin | Source |
+|------|-----|--------|
+| Gradle wrapper | 9.8.1, distribution SHA-256 `dce76f55…dc01f` in `gradle-wrapper.properties`; wrapper JAR SHA-256 `3b8a2577…8e98` | `services.gradle.org/versions/all`. 9.9.4 is newer, but Kotlin 2.5.0 lists Gradle 9.8.1 as its highest fully supported version. |
+| JDK | 21 (Eclipse Temurin 21.0.13.1+2) | `api.adoptium.net`. AGP needs 17 or later; 21 is the LTS Android tooling has run on longest. AGP 9.5's notes list a JDK 25 issue (#553121473). |
+| Android Gradle Plugin | 9.4.1 | Google Maven (`com.android.tools.build:gradle`), `developer.android.com/build/releases`. 9.5.3 is the newest; Kotlin 2.5.0 lists AGP 9.4.1 as its highest fully supported version. AGP 9.4.1 prints a Gradle deprecation (`Configuration.setVisible`, Google issue 565740572) fixed in 9.5. |
+| Kotlin, Compose compiler plugin | 2.5.0 | Maven Central, `kotlinlang.org/docs/releases.html`, `kotlinlang.org/docs/gradle-configure-project.html` (compatibility table). |
+| Compose BOM | 2026.12.00 (Compose UI 1.13.1, Material 3 1.5.0) | Google Maven (`androidx.compose:compose-bom`). |
+| activity-compose | 1.13.1 | Google Maven. |
+| JUnit, AndroidX Test | JUnit 4.13.2, `androidx.test.ext:junit` 1.3.0, `androidx.test:runner` 1.7.0 | Maven Central, Google Maven. |
+| compileSdk, targetSdk | 37.2 (`android-37.2`), 37 | Google's SDK repository manifest (`dl.google.com/android/repository/repository2-3.xml`). API 37 is AGP 9.4's maximum; Compose 1.13.1 requires compileSdk 37.1 or later. |
+| Build tools | 37.0.0 | Same manifest (38.0.0 is a release candidate). |
+| Command-line tools | 22.0 | Same manifest. 23.0 and 24.0 are newer, but their `sdkmanager` hands over to the new Android CLI, which on first run downloads an unversioned binary from `dl.google.com/android/cli/latest/` that no checksum here can cover, and collects usage data unless every call passes `--no-metrics`. |
+| NDK (next change; not installed) | 30.0.16248370 (r30, the current LTS) | `developer.android.com/ndk/downloads`. |
+| CMake (next change; not installed) | 4.4.5 | Google's SDK repository manifest. |
+
+## Dependency verification
+
+Gradle checks every downloaded artifact (JARs, AARs, POMs and Gradle module files, plugins included) against the
+SHA-256 in `gradle/verification-metadata.xml`, and fails the build on a missing or wrong one. Dependency locking was
+not added as well: every direct version is fixed in the catalog, no dependency uses a version range, and the
+checksums already fail the build if any resolved version or artifact changes. Sources and javadoc JARs an IDE fetches
+are trusted without a checksum. The `aapt2` JAR is chosen by host OS, so the macOS and Windows ones were added by hand
+from Google Maven.
+
+After changing any dependency or plugin version, regenerate the file and review its diff:
+
+```sh
+./gradlew --write-verification-metadata sha256 --no-configuration-cache --rerun-tasks \
+  help assembleDebug assembleMinified assembleRelease lint lintMinified testDebugUnitTest assembleDebugAndroidTest
+```
+
+Then add the macOS and Windows `aapt2` entries again if the AGP version changed (Google Maven,
+`com/android/tools/build/aapt2/<version>/aapt2-<version>-{osx,windows}.jar`).
+
+## Never committed
+
+`local.properties`, keystores and signing properties, `build/` and `.gradle/` output, generated UniFFI bindings
+(`uniffi/`), and native libraries (`jniLibs/`, `*.so`). `../.gitignore` lists them.

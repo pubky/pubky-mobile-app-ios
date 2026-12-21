@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window behind Compose. Compose draws everything else from ui/theme/Theme.kt. -->
+    <style name="Theme.Pubky" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

@@ -1,0 +1,88 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+android {
+    // The Kotlin package and R class. Independent of the application ID below: changing the ID never moves code.
+    namespace = "app.pubky"
+    compileSdk {
+        version = release(libs.versions.compileSdk.get().toInt()) {
+            minorApiLevel = libs.versions.compileSdkMinor.get().toInt()
+        }
+    }
+    buildToolsVersion = libs.versions.buildTools.get()
+
+    defaultConfig {
+        // PROVISIONAL, the maintainer has not chosen it: see android/README.md, "Provisional identity". The iOS
+        // bundle ID, used until then. The only place the application ID is set; build types add suffixes to it.
+        applicationId = "app.pubky.mobile"
+        // PROVISIONAL as well (same section of the README); the value lives in gradle/libs.versions.toml.
+        minSdk = libs.versions.minSdk.get().toInt()
+        targetSdk = libs.versions.targetSdk.get().toInt()
+        versionCode = 1
+        versionName = "0.1.0"
+
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    buildTypes {
+        debug {
+            // Installs beside a release build of the same app.
+            applicationIdSuffix = ".debug"
+        }
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // Unsigned: no signing key exists yet, and none is ever committed.
+        }
+        // The release build (R8 on, not debuggable) signed with the local debug key, so it installs on an emulator.
+        // The minified smoke tests of the Rust integration run against it.
+        create("minified") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".minified"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.toVersion(libs.versions.jvmTarget.get())
+        targetCompatibility = JavaVersion.toVersion(libs.versions.jvmTarget.get())
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    lint {
+        // Lint covers the library modules the app depends on, and any warning fails the build.
+        checkDependencies = true
+        warningsAsErrors = true
+        abortOnError = true
+        // Checks whose result changes with the calendar or with new releases, not with this code: they would turn a
+        // green build red without a commit. Versions move only by editing gradle/libs.versions.toml.
+        disable += setOf("GradleDependency", "AndroidGradlePluginVersion", "NewerVersionAvailable", "OldTargetApi")
+    }
+}
+
+dependencies {
+    implementation(project(":rust-adapter"))
+
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.compose.ui)
+    implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.ui.tooling.preview)
+    debugImplementation(libs.androidx.compose.ui.tooling)
+
+    testImplementation(libs.junit)
+
+    androidTestImplementation(platform(libs.androidx.compose.bom))
+    androidTestImplementation(libs.androidx.compose.ui.test.junit4)
+    androidTestImplementation(libs.androidx.test.ext.junit)
+    androidTestImplementation(libs.androidx.test.runner)
+    // The empty activity the Compose test rule hosts its content in; debug-only, never in a release build.
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
+}
