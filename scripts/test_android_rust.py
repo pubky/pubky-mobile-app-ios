@@ -460,6 +460,27 @@ class CheckTestApkTests(unittest.TestCase):
             ],
         )
 
+    def test_a_constructor_must_be_declared_by_the_class_itself(self) -> None:
+        # R8 had dropped kotlin.jvm.internal.Lambda's arity parameter; the runner's lambdas still call <init>(I)V.
+        app = dex_class(
+            "Ljp;", interfaces=("Ljava/io/Serializable;",), methods=(("<init>", "()V"), ("getArity", "()I"))
+        )
+        test = dex_class(
+            "Landroidx/test/X$1;",
+            superclass="Ljp;",
+            methods=(("<init>", "()V"),),
+            code=(
+                "invoke-direct {v0, v1}, Ljp;.<init>:(I)V // method@1",
+                "invoke-direct {v0}, Ljp;.<init>:()V // method@2",
+                "invoke-virtual {v0}, Landroidx/test/X$1;.getArity:()I // method@3",
+                "invoke-direct {v0}, Ljava/lang/Thread;.<init>:(I)V // method@4",
+            ),
+        )
+        self.assertEqual(
+            unresolved_references(parse_dexdump(app), parse_dexdump(test), ["Landroidx/test/"]),
+            ["Landroidx/test/X$1; uses Ljp;.<init>:(I)V, which neither APK defines"],
+        )
+
     def test_ignores_classes_outside_the_prefixes(self) -> None:
         test = dex_class("Landroidx/compose/X;", code=("check-cast v0, Lgone/Y; // type@1",), methods=(("a", "()V"),))
         self.assertEqual(unresolved_references(parse_dexdump(self.APP), parse_dexdump(test), ["Lapp/pubky/"]), [])
