@@ -43,20 +43,20 @@ Package names (`namespace = "app.pubky"`) are independent of the application ID:
 | `release` | `app.pubky.mobile` | on, with resource shrinking | nothing (unsigned) | the store build, once signing is decided |
 | `minified` | `app.pubky.mobile.minified` | on (copies `release`) | the local debug key | the minified smoke tests that come with the Rust integration |
 
-Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today the only one
-is Compose's test manifest (`ui-test-manifest`).
+Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today there are two,
+both from Compose: the preview tooling (`ui-tooling`) and the test manifest (`ui-test-manifest`).
 
-## Provisional identity
+## Identity
 
-These are the maintainer's decisions. Each is set in one place so it is easy to change; the application ID stops
-being changeable at the first store upload.
+These are the maintainer's decisions. Each is set in one place; the application ID stops being changeable at the first
+store upload, and the minimum version can be raised later but not usefully lowered once features rely on it.
 
 - **Application ID** `app.pubky.mobile` (the iOS bundle ID), with `.debug` and `.minified` suffixes. Decided by the
   maintainer on 21 December 2026. Set in
   `applicationId` in `app/build.gradle.kts`. Pubky's Tauri app (`pubky/pubky-app-wrapped`) declares the identifier
   `app.pubky.apps` in `src-tauri/tauri.conf.json`, which Tauri uses as the Android application ID; it commits no
   Android project of its own.
-- **Minimum Android version** API 28 (Android 9), proposed and not yet confirmed: `minSdk` in
+- **Minimum Android version** API 28 (Android 9). Decided by the maintainer on 21 December 2026. Set in `minSdk` in
   `gradle/libs.versions.toml`. The planned dependencies
   need at least API 24 (Compose 1.13 and Material 3 1.5 declare `minSdkVersion` 24; `rustls-platform-verifier-android`
   0.1.1 declares 22; JNA 5.19.1's AAR declares none). API 28 still reaches about 97% of active devices (API 26: about

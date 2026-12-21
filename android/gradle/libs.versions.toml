@@ -8,7 +8,7 @@ agp = "9.4.1"
 kotlin = "2.5.0"
 
 # SDK levels. Compile against Android 17 QPR2 (API 37, minor level 2, SDK platform android-37.2): API 37 is the highest
-# AGP 9.4 supports, and the Compose BOM below needs 37.1 or later. minSdk is provisional (see ../README.md).
+# AGP 9.4 supports, and the Compose BOM below needs 37.1 or later. minSdk is the maintainer's decision (see ../README.md).
 compileSdk = "37"
 compileSdkMinor = "2"
 targetSdk = "37"

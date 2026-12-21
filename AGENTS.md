@@ -151,8 +151,8 @@ For any user-visible change:
 
 ## Android
 
-[`android/README.md`](android/README.md) has the layout, the pins and where each came from, and the provisional
-identity (application ID, minimum Android version) that is the maintainer's to decide.
+[`android/README.md`](android/README.md) has the layout, the pins and where each came from, and the identity
+(application ID, minimum Android version) the maintainer decided.
 
 ### Android setup
 

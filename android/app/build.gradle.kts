@@ -14,10 +14,10 @@ android {
     buildToolsVersion = libs.versions.buildTools.get()
 
     defaultConfig {
-        // The iOS bundle ID, chosen by the maintainer on 21 December 2026 (android/README.md, "Provisional
-        // identity"). The only place the application ID is set; build types add suffixes to it.
+        // The iOS bundle ID, chosen by the maintainer on 21 December 2026 (android/README.md,
+        // "Identity"). The only place the application ID is set; build types add suffixes to it.
         applicationId = "app.pubky.mobile"
-        // PROVISIONAL (same section of the README); the value lives in gradle/libs.versions.toml.
+        // Decided the same day (same section of the README); the value lives in gradle/libs.versions.toml.
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 1
