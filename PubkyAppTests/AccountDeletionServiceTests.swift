@@ -90,7 +90,6 @@ private final class ScriptedListSession: AuthenticatedSession {
 /// The fake homeserver of the viewer, seeded across one or more of the four owned capability trees, and a session.
 private struct Rig: Sendable {
     let sdk = FakePubkySDKClient()
-    let transport = FakeBlobTransport()
     let store = InMemorySessionStore(initial: StoredSession(pubky: owner, sessionSecret: SDKFixtures.sessionSecret))
     let sleeper = RecordedSleep()
 
@@ -108,7 +107,7 @@ private struct Rig: Sendable {
     var writes: SocialWriteService { SocialWriteService(sdk: sdk, store: store, pubky: owner) }
 
     func service() -> AccountDeletionService {
-        AccountDeletionService(writes: writes, transport: transport, sleep: sleeper.sleep)
+        AccountDeletionService(writes: writes, sleep: sleeper.sleep)
     }
 
     /// The URLs DELETEd, in order, failed attempts included.
@@ -260,7 +259,7 @@ struct AccountDeletionServiceTests {
             await holder.install(session)
             let sdk = FakePubkySDKClient()
             let writes = SocialWriteService(sdk: sdk, holder: holder, pubky: owner)
-            let service = AccountDeletionService(writes: writes, transport: FakeBlobTransport(), sleep: { _ in })
+            let service = AccountDeletionService(writes: writes, sleep: { _ in })
             let rig = Rig()
             #expect(await rig.deleteAll(service) == .malformedListing, "\(url)")
             #expect(sdk.writeCalls.isEmpty, "nothing was deleted: \(url)")
@@ -309,7 +308,7 @@ struct AccountDeletionServiceTests {
         let post = "posts/0034A0X7NJ52G.json"
         let rig = Rig([post])
         rig.sdk.failNextWrites(1, forURLsContaining: post)
-        let service = AccountDeletionService(writes: rig.writes, transport: rig.transport, sleep: { _ in throw CancellationError() })
+        let service = AccountDeletionService(writes: rig.writes, sleep: { _ in throw CancellationError() })
 
         #expect(await rig.deleteAll(service) == .cancelled)
         #expect(rig.deletes == [v1PublicDirectory + post], "no second attempt, and profile.json stays")

@@ -44,12 +44,11 @@ private final class ManualBackgroundActivity: BackgroundActivity {
     }
 }
 
-/// A composer over the fake SDK, a fake blob transport and the Nexus fixtures, the way `MainView` wires one. The
-/// viewer has a session and their homeserver resolves, so photo posts upload.
+/// A composer over the fake SDK and the Nexus fixtures, the way `MainView` wires one. The viewer has a session, so
+/// photo posts upload through it.
 @MainActor
 private struct Rig {
     let sdk = FakePubkySDKClient()
-    let transport = FakeBlobTransport()
     let activity = ManualBackgroundActivity()
     let files = PickedFiles()
     let localPosts: LocalPostsModel
@@ -63,12 +62,9 @@ private struct Rig {
         let social = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
         let media = MediaWriteService(
             writes: social,
-            transport: transport,
             preparer: ImagePreparer(outputDirectory: files.directory.appending(path: "out", directoryHint: .isDirectory)),
             sleep: { _ in }
         )
-        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         localPosts = LocalPostsModel(viewer: viewer, repository: repository)
         tagWrites = TagModel(service: social, repository: repository)
         mentions = MentionSearchModel(repository: repository, viewer: viewer, debounce: .zero)
@@ -95,7 +91,7 @@ private struct Rig {
     var postCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/posts/") } }
     var tagCalls: [(method: String, url: String, content: String)] { putCalls.filter { $0.url.contains("/tags/") } }
     var uploadedFileURIs: [String] {
-        transport.putCalls.compactMap(\.upload.v1Filename).map { "pubky://\(viewer)/pub/social/v1/files/\($0)" }
+        sdk.filePutCalls.map(\.url)
     }
 
     var deleteCalls: [(method: String, url: String, content: String)] { sdk.writeCalls.filter { $0.method == "DELETE" } }
@@ -612,7 +608,7 @@ struct ComposerPublishTests {
         #expect(rig.model.phase == .published)
         #expect(rig.postCalls.count == 2 && rig.postCalls[0].url == rig.postCalls[1].url, "the same post again")
         #expect(rig.postCalls[0].content == rig.postCalls[1].content)
-        #expect(rig.transport.putCalls.count == 1, "nothing uploaded again")
+        #expect(rig.sdk.filePutCalls.count == 1, "nothing uploaded again")
         #expect(rig.model.published?.post.attachments.count == 1, "the kept uploads went with it")
     }
 
@@ -979,7 +975,7 @@ struct ComposerPhotoPublishTests {
         await rig.model.publish()
 
         #expect(rig.model.phase == .published)
-        #expect(rig.transport.putCalls.count == 1, "one v1 media upload")
+        #expect(rig.sdk.filePutCalls.count == 1, "one v1 media upload")
         let uploadedURI = try #require(rig.uploadedFileURIs.first)
         let post = try #require(rig.postCalls.first)
         let json = try #require(JSONSerialization.jsonObject(with: Data(post.content.utf8)) as? [String: Any])
@@ -991,7 +987,7 @@ struct ComposerPhotoPublishTests {
         let file = try #require(published.post.attachments.first)
         #expect(file.uri == uploadedURI)
         let local = try #require(rig.localPosts.localFileURL(for: file.uri), "shown at once from a local file")
-        #expect(local == rig.transport.putCalls.first?.upload.fileURL, "the file that was uploaded")
+        #expect(local == rig.sdk.filePutCalls.first?.fileURL, "the file that was uploaded")
         #expect(!PickedFiles.exists(original), "the picked original (it can carry GPS) is gone")
 
         rig.model.cancelPublish()
@@ -1045,13 +1041,13 @@ struct ComposerPhotoPublishTests {
         #expect(rig.model.phase == .published)
         #expect(rig.postCalls.count == 2 && rig.postCalls[0].url != rig.postCalls[1].url, "a new post id")
         #expect(rig.uploadedFileURIs.count == 2 && rig.uploadedFileURIs[0] == rig.uploadedFileURIs[1], "v1 files are content-addressed")
-        #expect(rig.transport.putCalls.map(\.upload.fileURL) == [sanitized.fileURL, sanitized.fileURL], "the same sanitized file, not encoded again")
+        #expect(rig.sdk.filePutCalls.map(\.fileURL) == [sanitized.fileURL, sanitized.fileURL], "the same sanitized file, not encoded again")
     }
 
     @Test func anUploadFailureStartsOverToo() async throws {
         let rig = Rig()
         try await rig.attachPhoto()
-        rig.transport.scriptPuts([.failure(.http(status: 507, contentType: "text/plain", bodyPrefix: ""))])
+        rig.sdk.scriptFilePuts([.server(status: 507)])
         await rig.model.publish()
         #expect(rig.model.errorMessage == ComposeFailure.storageLimitMessage)
         #expect(rig.model.preparedPostID == nil)
@@ -1059,7 +1055,7 @@ struct ComposerPhotoPublishTests {
 
         await rig.model.publish()
         #expect(rig.model.phase == .published)
-        #expect(rig.transport.putCalls.count == 2)
+        #expect(rig.sdk.filePutCalls.count == 2)
     }
 
     @Test func aRetryAfterAnUnknownOutcomeResendsTheSamePostWithoutUploading() async throws {
@@ -1079,7 +1075,7 @@ struct ComposerPhotoPublishTests {
         #expect(rig.postCalls.count == 2)
         #expect(rig.postCalls[0].url == rig.postCalls[1].url && rig.postCalls[1].url.contains("/posts/\(id)/"), "the same post")
         #expect(rig.postCalls[0].content == rig.postCalls[1].content, "with the same JSON")
-        #expect(rig.transport.putCalls.count == 1, "nothing uploaded again")
+        #expect(rig.sdk.filePutCalls.count == 1, "nothing uploaded again")
         #expect(rig.model.published?.post.attachments.count == 1)
     }
 
@@ -1102,12 +1098,12 @@ struct ComposerPhotoPublishTests {
     @Test(.timeLimit(.minutes(1))) func cancellingMidUploadSendsNothingMore() async throws {
         let rig = Rig()
         try await rig.attachPhoto()
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         let publishing = try #require(rig.model.startPublish())
-        await rig.transport.waitUntilPutsHeld(1)
+        await rig.sdk.waitUntilFilePutsHeld(1)
 
         rig.model.cancelPublish()
-        rig.transport.release()
+        rig.sdk.releaseFilePuts()
         await publishing.value
         #expect(rig.postCalls.isEmpty, "no post PUT")
         #expect(rig.model.phase == .failed(.cancelled))
@@ -1118,13 +1114,13 @@ struct ComposerPhotoPublishTests {
         let rig = Rig()
         rig.type("Look")
         try await rig.attachPhoto()
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         let publishing = try #require(rig.model.startPublish())
-        await rig.transport.waitUntilPutsHeld(1)
+        await rig.sdk.waitUntilFilePutsHeld(1)
 
         rig.activity.expire()
         #expect(rig.activity.ended.count == 1, "the activity ends at once")
-        rig.transport.release()
+        rig.sdk.releaseFilePuts()
         await publishing.value
         #expect(rig.postCalls.isEmpty, "nothing more was sent")
         #expect(rig.model.errorMessage == "Could not create post. Try again.", "the generic copy")
@@ -1135,15 +1131,15 @@ struct ComposerPhotoPublishTests {
     @Test(.timeLimit(.minutes(1))) func closingTheSheetMidPublishDeletesTheDraftsFilesWhenItStops() async throws {
         let rig = Rig()
         try await rig.attachPhoto()
-        rig.transport.hold()
+        rig.sdk.holdFilePuts()
         let publishing = try #require(rig.model.startPublish())
-        await rig.transport.waitUntilPutsHeld(1)
+        await rig.sdk.waitUntilFilePutsHeld(1)
         let sanitized = try #require(rig.model.attachments.first?.fileURL)
 
         rig.model.cancelPublish()
         rig.model.discard()
         #expect(PickedFiles.exists(sanitized), "in use until the publish stops")
-        rig.transport.release()
+        rig.sdk.releaseFilePuts()
         await publishing.value
         #expect(!PickedFiles.exists(sanitized))
         #expect(rig.model.attachments.isEmpty)
@@ -1316,10 +1312,9 @@ struct ComposerFileAttachmentTests {
         #expect(post["kind"] as? String == "file")
         let attachments = try #require(post["attachments"] as? [[String: Any]])
         #expect(attachments.first?["name"] as? String == "Report.pdf")
-        let put = try #require(rig.transport.putCalls.first)
-        #expect(put.upload.contentType == "application/pdf")
-        #expect(put.upload.v1Filename?.hasSuffix(".pdf") == true)
-        #expect(try Data(contentsOf: put.upload.fileURL) == bytes, "uploaded byte for byte: a genuine PDF is never sniffed into an image")
+        let put = try #require(rig.sdk.filePutCalls.first)
+        #expect(put.url.hasSuffix(".pdf"))
+        #expect(try Data(contentsOf: put.fileURL) == bytes, "uploaded byte for byte: a genuine PDF is never sniffed into an image")
         let published = try #require(rig.model.published)
         #expect(published.post.attachments.first?.contentType == "application/pdf")
         #expect(published.post.attachments.first?.name == "Report.pdf")
@@ -1347,12 +1342,12 @@ struct ComposerFileAttachmentTests {
         await rig.model.publish()
 
         #expect(rig.model.phase == .published)
-        let put = try #require(rig.transport.putCalls.first)
-        #expect(put.upload.contentType == "image/jpeg")
-        let uploaded = try Data(contentsOf: put.upload.fileURL)
+        let put = try #require(rig.sdk.filePutCalls.first)
+        #expect(rig.model.published?.post.attachments.first?.contentType == "image/jpeg")
+        let uploaded = try Data(contentsOf: put.fileURL)
         #expect(uploaded.range(of: Data("SENTINELMAKE".utf8)) == nil, "the metadata is gone")
-        #expect(TestImages.properties(of: put.upload.fileURL)[kCGImagePropertyGPSDictionary] == nil)
-        #expect(put.upload.v1Filename?.hasSuffix(".jpg") == true)
+        #expect(TestImages.properties(of: put.fileURL)[kCGImagePropertyGPSDictionary] == nil)
+        #expect(put.url.hasSuffix(".jpg"))
         let post = try jsonObject(try #require(rig.postCalls.first).content)
         #expect(post["kind"] as? String == "image")
         let attachments = try #require(post["attachments"] as? [[String: Any]])
@@ -1428,7 +1423,7 @@ struct ComposerFileAttachmentTests {
         await rig.model.publish()
         #expect(rig.model.phase == .published)
         #expect(rig.postCalls.count == 2 && rig.postCalls[0].url == rig.postCalls[1].url, "the same post again, not a duplicate")
-        #expect(rig.transport.putCalls.count == 1, "nothing uploaded again")
+        #expect(rig.sdk.filePutCalls.count == 1, "nothing uploaded again")
     }
 
     @Test func aVideoMakesItAVideoPost() async throws {
@@ -1444,7 +1439,8 @@ struct ComposerFileAttachmentTests {
         #expect(rig.model.phase == .published)
         let post = try jsonObject(try #require(rig.postCalls.first).content)
         #expect(post["kind"] as? String == "video")
-        #expect(Set(rig.transport.putCalls.map(\.upload.contentType)) == ["video/mp4", "image/jpeg"])
+        #expect(rig.sdk.filePutCalls.count == 2)
+        #expect(Set(try #require(rig.model.published).post.attachments.map(\.contentType)) == ["video/mp4", "image/jpeg"])
     }
 
     @Test func removingAFileDeletesOnlyTheScratchCopy() async throws {

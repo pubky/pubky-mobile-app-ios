@@ -9,15 +9,14 @@ enum MediaAttachment: Equatable, Sendable {
     case prepared(PreparedImage)
 }
 
-/// An attachment that reached the homeserver: its blob, its file record, and the local file it came from.
+/// A v1 attachment that reached the homeserver and the local file it came from.
 struct UploadedAttachment: Equatable, Sendable {
     let image: PreparedImage
-    /// `pubky://{owner}/pub/pubky.app/blobs/{id}`.
+    /// The file table uses the same v1 URI for the source bytes and the attachment.
     let blobURI: String
-    /// `pubky://{owner}/pub/pubky.app/files/{id}`: what the post points at.
+    /// The post references `pubky://{owner}/pub/social/v1/files/{hash}.{ext}`.
     let fileURI: String
-    /// The HEAD before the PUT found the blob already there (the same bytes, uploaded before, perhaps by another post):
-    /// a rollback never deletes it.
+    /// True if the file existed or HEAD was inconclusive. A rollback leaves it alone.
     let blobExistedBefore: Bool
 
     var postAttachment: PostAttachment { PostAttachment(uri: fileURI, contentType: image.contentType, name: image.fileName) }
@@ -32,7 +31,7 @@ struct MediaPublishResult: Equatable, Sendable {
 
 /// How a publish with attachments failed (architecture.md, Binary uploads).
 enum MediaPublishError: Error, Equatable, Sendable {
-    /// Nothing to keep: a preparation, the resolution or an upload failed (no sibling is rolled back, as on the web),
+    /// Nothing to keep: a preparation or an upload failed (no sibling is rolled back, as on the web),
     /// or the post was definitely rejected and its uploads were rolled back. A retry runs everything again with new
     /// ids, reusing the sanitized files.
     case failed(ComposeFailure)
@@ -47,18 +46,17 @@ enum MediaPublishError: Error, Equatable, Sendable {
 /// Publishes a post with image attachments (web `PostController.commitCreate` → `FileApplication.commitCreate` →
 /// `PostApplication.commitCreate`; architecture.md, Binary uploads):
 /// 1. The login is pinned once (`SocialWriteService.pinned()`).
-/// 2. Sequentially, before any network: each original is prepared (and reported back, so the caller swaps its draft
-///    item to the sanitized file), then its blob and file record are minted, so file ids are distinct and in order.
-///    The post is prepared then too, with the file URIs in order, as the web builds it before uploading.
-/// 3. When there is something to upload, the owner's storage is resolved, once.
-/// 4. Uploads run two at a time: an unauthenticated HEAD (a blob that was already there is never rolled back), the
-///    blob PUT through the held session, then the file record PUT. Every started upload is awaited. Any failure stops the
-///    publish with no rollback of the others, as on the web's create path.
-/// 5. The post PUT, then its tags. A definite rejection (4xx but 408, or 507) rolls the uploads back; any other
-///    failure keeps everything so the same post can be re-sent. A re-send never rolls back.
+/// 2. Before any network call, prepare each original and report the sanitized file back to the draft.
+///    Build the post with the content-addressed v1 file URIs in attachment order.
+/// 3. Uploads run two at a time, each a HEAD then the file PUT, both through the pinned login's held session: the SDK
+///    sends them to the homeserver that issued the session, over whichever transport its record offers (direct or
+///    ICANN). Only a HEAD the SDK answers as absent (404 or 410) lets a rollback delete the file later. Every started
+///    upload is awaited. Any failure stops the publish with no rollback of the others, as on the web's create path.
+/// 4. The post PUT, then its tags. A definite rejection (4xx but 408, or 507) of this first attempt rolls back the files
+///    that were absent; any other failure keeps everything so the same post can be re-sent. A re-send never rolls back.
 ///
-/// `Task.isCancelled` is checked before every blob, record and post PUT, before each tag and before each rollback
-/// DELETE. A call in flight stops with the task.
+/// `Task.isCancelled` is checked before every HEAD, file and post PUT, before each tag and before each rollback DELETE. A
+/// call in flight stops with the task.
 struct MediaWriteService: Sendable {
     /// At most this many uploads at once.
     static let uploadWidth = 2
@@ -70,9 +68,7 @@ struct MediaWriteService: Sendable {
     private static let logger = Logger(subsystem: "app.pubky.mobile", category: "media")
 
     let writes: SocialWriteService
-    let transport: any BlobTransport
     let preparer: ImagePreparer
-    let policy: TransportSecurityPolicy
     /// The wait between rollback DELETE attempts; tests end it by hand.
     let sleep: DebounceSleep
     /// The file table (web `LocalFileService`): every uploaded record is entered right after its PUT, a rolled-back one
@@ -81,16 +77,12 @@ struct MediaWriteService: Sendable {
 
     init(
         writes: SocialWriteService,
-        transport: any BlobTransport,
         preparer: ImagePreparer = ImagePreparer(),
-        policy: TransportSecurityPolicy = .production,
         sleep: @escaping DebounceSleep = systemSleep,
         files: NexusCache? = nil
     ) {
         self.writes = writes
-        self.transport = transport
         self.preparer = preparer
-        self.policy = policy
         self.sleep = sleep
         self.files = files
     }
@@ -131,7 +123,7 @@ struct MediaWriteService: Sendable {
                 }
                 await onPrepared(index, image)
             }
-            minted.append(try mint(image, with: pinned, after: minted))
+            minted.append(try mint(image, with: pinned))
         }
 
         let post: PreparedPost
@@ -146,18 +138,7 @@ struct MediaWriteService: Sendable {
         }
 
         guard !Task.isCancelled else { throw .cancelled }
-        // No attachments: nothing to upload, so no resolution either (three network calls, and a failure that would
-        // otherwise fail a text-only post).
-        var uploaded: [UploadedAttachment] = []
-        if !minted.isEmpty {
-            let storage: ResolvedStorage
-            do {
-                storage = try await HomeserverStorageResolver(sdk: pinned.sdk, transport: transport, policy: policy).storage(for: pinned.pubky)
-            } catch {
-                throw .failed(.media(.storage(error)))
-            }
-            uploaded = try await upload(minted, storage: storage, writes: pinned)
-        }
+        let uploaded = minted.isEmpty ? [] : try await upload(minted, writes: pinned)
         return try await finish(post, attachments: uploaded, posts: posts, writes: pinned, mayRollBack: true)
     }
 
@@ -178,10 +159,9 @@ struct MediaWriteService: Sendable {
     }
 
     /// Uploads one picture on its own: the profile's avatar (web `FileController.commitCreate`). `input` is prepared
-    /// again on every attempt (the web re-sanitizes its avatar file), its blob and file record are minted, the owner's
-    /// storage is resolved, then HEAD → blob PUT → record PUT. `pinned` is the caller's `pinned()` service, so a save
-    /// runs in one login. Cancellation is checked before the blob and
-    /// record PUTs. Nothing is rolled back: what was uploaded stays. The sanitized file of a failed attempt is deleted
+    /// again on every attempt (the web re-sanitizes its avatar file), its v1 file is minted, then HEAD → file PUT through
+    /// the held session. `pinned` is the caller's `pinned()` service, so a save runs in one login. Cancellation is checked
+    /// before the HEAD and the PUT. Nothing is rolled back: what was uploaded stays. The sanitized file of a failed attempt is deleted
     /// here; a successful one is the caller's (`UploadedAttachment.image`).
     func uploadImage(_ input: URL, with pinned: SocialWriteService) async throws(MediaPublishError) -> UploadedAttachment {
         let image: PreparedImage
@@ -216,16 +196,13 @@ struct MediaWriteService: Sendable {
     /// One v1 media attachment, ready to upload directly to `/pub/social/v1/files/{hash}.{ext}`.
     private struct MintedFile: Sendable {
         let image: PreparedImage
-        let blobID: String
-        let filename: String
-        let contentHash: String
         let fileURI: String
 
         var postAttachment: PostAttachment { PostAttachment(uri: fileURI, contentType: image.contentType, name: image.fileName) }
     }
 
     /// Mints the content-addressed v1 file descriptor (`v1CreateFile`: `/pub/social/v1/files/{hash}.{ext}`).
-    private func mint(_ image: PreparedImage, with writes: SocialWriteService, after _: [MintedFile]) throws(MediaPublishError) -> MintedFile {
+    private func mint(_ image: PreparedImage, with writes: SocialWriteService) throws(MediaPublishError) -> MintedFile {
         let data: Data
         do {
             data = try BlobFile.contents(of: image.fileURL)
@@ -234,39 +211,32 @@ struct MediaWriteService: Sendable {
         }
         do {
             let file = try writes.v1FileObject(data: data, contentType: image.contentType)
-            return MintedFile(image: image, blobID: file.id, filename: file.filename, contentHash: file.contentHash, fileURI: file.url)
+            return MintedFile(image: image, fileURI: file.url)
         } catch {
             throw .failed(.write(error))
         }
     }
 
-    /// `uploadImage`'s steps after the preparation: mint, resolve, then one `uploadOne`.
+    /// `uploadImage`'s steps after the preparation: mint, then one `uploadOne`.
     private func uploadSingle(_ image: PreparedImage, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
         let file: MintedFile
         do {
-            file = try mint(image, with: writes, after: [])
+            file = try mint(image, with: writes)
         } catch {
             return .failure(error)
         }
-        guard !Task.isCancelled else { return .failure(.cancelled) }
-        let storage: ResolvedStorage
-        do {
-            storage = try await HomeserverStorageResolver(sdk: writes.sdk, transport: transport, policy: policy).storage(for: writes.pubky)
-        } catch {
-            return .failure(.failed(.media(.storage(error))))
-        }
-        return await uploadOne(file, storage: storage, writes: writes)
+        return await uploadOne(file, writes: writes)
     }
 
     /// Two at a time; the next starts when one finishes. Every started upload is awaited (web `Promise.allSettled`);
     /// after a failure no new one starts. The first failure in attachment order is thrown.
-    private func upload(_ files: [MintedFile], storage: ResolvedStorage, writes: SocialWriteService) async throws(MediaPublishError) -> [UploadedAttachment] {
+    private func upload(_ files: [MintedFile], writes: SocialWriteService) async throws(MediaPublishError) -> [UploadedAttachment] {
         var results = [Result<UploadedAttachment, MediaPublishError>?](repeating: nil, count: files.count)
         await withTaskGroup(of: (Int, Result<UploadedAttachment, MediaPublishError>).self) { group in
             var next = 0
             while next < min(Self.uploadWidth, files.count) {
                 let started = next
-                group.addTask { (started, await uploadOne(files[started], storage: storage, writes: writes)) }
+                group.addTask { (started, await uploadOne(files[started], writes: writes)) }
                 next += 1
             }
             var failed = false
@@ -275,7 +245,7 @@ struct MediaWriteService: Sendable {
                 if case .failure = result { failed = true }
                 guard !failed, next < files.count else { continue }
                 let started = next
-                group.addTask { (started, await uploadOne(files[started], storage: storage, writes: writes)) }
+                group.addTask { (started, await uploadOne(files[started], writes: writes)) }
                 next += 1
             }
         }
@@ -291,23 +261,16 @@ struct MediaWriteService: Sendable {
         return uploaded
     }
 
-    /// HEAD (unauthenticated), then raw v1 media PUT to `/pub/social/v1/files/{hash}.{ext}` (no separate metadata JSON).
-    private func uploadOne(_ file: MintedFile, storage: ResolvedStorage, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
+    /// HEAD, then the raw v1 media PUT to `/pub/social/v1/files/{hash}.{ext}` (no separate metadata JSON), both through
+    /// `writes`, the pinned login: a sign-out or another account in between stops the PUT with a 401.
+    private func uploadOne(_ file: MintedFile, writes: SocialWriteService) async -> Result<UploadedAttachment, MediaPublishError> {
         guard !Task.isCancelled else { return .failure(.cancelled) }
-        let upload = BlobUpload(
-            owner: writes.pubky,
-            blobID: file.blobID,
-            contentHash: file.contentHash,
-            fileURL: file.image.fileURL,
-            byteCount: Int64(file.image.byteCount),
-            contentType: file.image.contentType,
-            v1Filename: file.filename
-        )
-        // Anything but a 404 counts as "was there before": a rollback must never delete an older post's shared file.
-        let existedBefore = await transport.presence(of: upload, at: storage) != .absent
+        // Only an absent path (404 or 410) may be rolled back: anything else may be an older post's shared file. The HEAD
+        // and the PUT are two requests, so a file another device stores in between is not seen (architecture.md).
+        let existedBefore = await writes.mediaFilePresence(url: file.fileURI) != .absent
         guard !Task.isCancelled else { return .failure(.cancelled) }
         do {
-            _ = try await transport.put(upload, through: writes)
+            _ = try await writes.putMediaFile(url: file.fileURI, fileURL: file.image.fileURL)
         } catch {
             return .failure(error == .cancelled ? .cancelled : .failed(.media(.upload(error))))
         }

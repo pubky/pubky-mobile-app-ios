@@ -29,11 +29,9 @@ final class DeleteAccountModel {
 
     @ObservationIgnored private let viewer: String
     @ObservationIgnored private let writes: SocialWriteService
-    @ObservationIgnored private let transport: any BlobTransport
     @ObservationIgnored private let localProfile: LocalProfileModel
     @ObservationIgnored private let localData: any AccountScopedStore
     @ObservationIgnored private let backgroundActivity: any BackgroundActivity
-    @ObservationIgnored private let policy: TransportSecurityPolicy
     @ObservationIgnored private let sleep: DebounceSleep
     @ObservationIgnored private let onDeleted: @MainActor () async -> Void
     /// The deletion under way.
@@ -43,21 +41,17 @@ final class DeleteAccountModel {
     init(
         viewer: String,
         writes: SocialWriteService,
-        transport: any BlobTransport,
         localProfile: LocalProfileModel,
         localData: any AccountScopedStore,
         backgroundActivity: any BackgroundActivity,
-        policy: TransportSecurityPolicy = .production,
         sleep: @escaping DebounceSleep = systemSleep,
         onDeleted: @escaping @MainActor () async -> Void
     ) {
         self.viewer = viewer
         self.writes = writes
-        self.transport = transport
         self.localProfile = localProfile
         self.localData = localData
         self.backgroundActivity = backgroundActivity
-        self.policy = policy
         self.sleep = sleep
         self.onDeleted = onDeleted
     }
@@ -105,7 +99,7 @@ final class DeleteAccountModel {
             // Web `LocalProfileService.deleteAll()`: the local copy of the account's data goes first.
             await localData.removeAll()
             do throws(AccountDeletionError) {
-                try await AccountDeletionService(writes: pinned, transport: transport, policy: policy, sleep: sleep)
+                try await AccountDeletionService(writes: pinned, sleep: sleep)
                     .deleteAll { [weak self] in self?.progress = $0 }
                 return nil
             } catch {
@@ -134,7 +128,6 @@ final class DeleteAccountModel {
     private static func reason(_ error: AccountDeletionError) -> String {
         switch error {
         case .notSignedIn: "no session"
-        case .storage: "storage not resolved"
         case .listing: "listing failed"
         case .malformedListing: "malformed listing"
         case .delete(let failure): "a delete failed, status \(failure.httpStatus ?? 0)"
@@ -160,7 +153,6 @@ final class DeleteAccountModel {
 struct DeleteAccountFactory {
     let viewer: String
     let writes: SocialWriteService
-    let transport: any BlobTransport
     let localProfile: LocalProfileModel
     let localData: any AccountScopedStore
     let backgroundActivity: any BackgroundActivity
@@ -170,7 +162,6 @@ struct DeleteAccountFactory {
         DeleteAccountModel(
             viewer: viewer,
             writes: writes,
-            transport: transport,
             localProfile: localProfile,
             localData: localData,
             backgroundActivity: backgroundActivity,

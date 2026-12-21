@@ -103,14 +103,25 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         var readHoldAfter: Int?
         var heldReads: [CheckedContinuation<Void, Never>] = []
         var heldReadWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
-        /// PKARR resolution: `getHomeserver` answers per user, `resolveHttps` per key. An unscripted user has no homeserver,
-        /// and unscripted records are a published packet without HTTPS records. The crate fails the lookup for a key with no
-        /// packet at all: script that as `.failure(.unreachable)`.
-        var homeserverResponses: [String: Result<String?, PublicReadError>] = [:]
-        var httpsResponses: [String: Result<[HTTPSRecord], PublicReadError>] = [:]
-        /// Every `getHomeserver` / `resolveHttps` argument, in call order.
-        var homeserverCalls: [String] = []
-        var httpsCalls: [String] = []
+        /// Media files, the session's `exists` (the HEAD before an upload) and `putFile`. A HEAD answers its URL's script,
+        /// else the next of `filePresences`, else whether the URL holds a file: one a file PUT stored and no DELETE removed,
+        /// or one `setPublicFile` seeded.
+        var filePresenceByURL: [String: Result<Bool, SessionCallError>] = [:]
+        var filePresences: [Result<Bool, SessionCallError>] = []
+        var filePresenceCalls: [String] = []
+        /// A file PUT fails with its URL's script, else with the next of `filePutFailures`, else it stores the file.
+        var filePutFailureByURL: [String: SessionCallError] = [:]
+        var filePutFailures: [SessionCallError] = []
+        var storedFiles: Set<String> = []
+        /// HEADs and file PUTs under way, and the most there ever were at once.
+        var fileCallsInFlight = 0
+        var maxFileCallsInFlight = 0
+
+        mutating func beginFileCall() {
+            fileCallsInFlight += 1
+            maxFileCallsInFlight = max(maxFileCallsInFlight, fileCallsInFlight)
+        }
+
         /// Social v1 migration scripting for unit/UI tests and `-uiMigrationGate`.
         var migrationFlagResult: Result<UInt32?, SessionCallError> = .success(SocialMigrationConstants.transformRev)
         var legacySocialDataResult: Result<Bool, SessionCallError> = .success(false)
@@ -123,6 +134,9 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
     }
 
     private let state: OSAllocatedUnfairLock<State>
+    /// Holds file PUTs (`holdFilePuts`) and HEADs (`holdFilePresences`), separately from the text writes' hold.
+    private let filePutGate = FakeGate()
+    private let filePresenceGate = FakeGate()
 
     init(
         startResponse: [String] = SDKFixtures.authorizationURLResponse(),
@@ -289,10 +303,43 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         }
     }
 
+    /// A media file's streamed PUT: recorded, held while `holdFilePuts` is on, then failed as scripted or stored. A task
+    /// cancelled by then stops with `.cancelled`, as the crate's cancel token does. Text writes' scripts do not apply.
     fileprivate func putFile(url: String, fileURL: URL) async throws {
-        state.withLock { $0.filePutCalls.append((url, fileURL)) }
-        await waitWhileWritesHeld()
-        try throwScriptedFailure(for: url)
+        state.withLock { state in
+            state.filePutCalls.append((url, fileURL))
+            state.beginFileCall()
+        }
+        defer { state.withLock { $0.fileCallsInFlight -= 1 } }
+        await filePutGate.pass()
+        // Let the other uploads run, so concurrency shows in `maxFileCallsInFlight`.
+        await Task.yield()
+        guard !Task.isCancelled else { throw SessionCallError.cancelled }
+        let failure = state.withLock { state -> SessionCallError? in
+            if let scripted = state.filePutFailureByURL[url] { return scripted }
+            return state.filePutFailures.isEmpty ? nil : state.filePutFailures.removeFirst()
+        }
+        if let failure { throw failure }
+        state.withLock { _ = $0.storedFiles.insert(url) }
+    }
+
+    /// A media file's HEAD (`AuthenticatedSession.exists`): recorded, held while `holdFilePresences` is on, then answered
+    /// as scripted, or by whether the URL holds a file. Public reads' scripts and holds do not apply.
+    fileprivate func fileExists(url: String) async throws -> Bool {
+        state.withLock { state in
+            state.filePresenceCalls.append(url)
+            state.beginFileCall()
+        }
+        defer { state.withLock { $0.fileCallsInFlight -= 1 } }
+        await filePresenceGate.pass()
+        await Task.yield()
+        guard !Task.isCancelled else { throw SessionCallError.cancelled }
+        let answer = state.withLock { state -> Result<Bool, SessionCallError> in
+            if let scripted = state.filePresenceByURL[url] { return scripted }
+            if !state.filePresences.isEmpty { return state.filePresences.removeFirst() }
+            return .success(state.storedFiles.contains(url) || state.publicFiles[url] != nil)
+        }
+        return try answer.get()
     }
 
     fileprivate func delete(url: String) async throws {
@@ -300,6 +347,7 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         await waitWhileWritesHeld()
         try throwScriptedFailure(for: url)
         state.withLock { state in
+            state.storedFiles.remove(url)
             guard state.storedWriteFragments.contains(where: { url.contains($0) }) else { return }
             state.publicFiles[url] = nil
             let directory = Self.directory(of: url)
@@ -413,41 +461,6 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         }
     }
 
-    func getHomeserver(pubky: String) async throws(PublicReadError) -> String? {
-        let response = state.withLock { state -> Result<String?, PublicReadError> in
-            state.homeserverCalls.append(pubky)
-            return state.homeserverResponses[pubky] ?? .success(nil)
-        }
-        switch response {
-        case .success(let key): return key
-        case .failure(let failure): throw failure
-        }
-    }
-
-    func resolveHttps(publicKey: String) async throws(PublicReadError) -> [HTTPSRecord] {
-        let response = state.withLock { state -> Result<[HTTPSRecord], PublicReadError> in
-            state.httpsCalls.append(publicKey)
-            return state.httpsResponses[publicKey] ?? .success([])
-        }
-        switch response {
-        case .success(let records): return records
-        case .failure(let failure): throw failure
-        }
-    }
-
-    /// Scripts `getHomeserver(pubky:)` (e.g. `SDKFixtures.homeserverResponse()`).
-    func setHomeserverResponse(_ response: Result<String?, PublicReadError>, for pubky: String) {
-        state.withLock { $0.homeserverResponses[pubky] = response }
-    }
-
-    /// Scripts `resolveHttps(publicKey:)` (e.g. `SDKFixtures.httpsRecordsResponse()`).
-    func setHTTPSResponse(_ response: Result<[HTTPSRecord], PublicReadError>, for publicKey: String) {
-        state.withLock { $0.httpsResponses[publicKey] = response }
-    }
-
-    var homeserverCalls: [String] { state.withLock { $0.homeserverCalls } }
-    var httpsCalls: [String] { state.withLock { $0.httpsCalls } }
-
     /// Sets (or with nil removes) one public file for `getPublic`, without a directory listing.
     func setPublicFile(_ content: String?, at url: String) {
         state.withLock { $0.publicFiles[url] = content }
@@ -487,7 +500,8 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
     func setExportFailure(_ failure: SessionCallError?) { state.withLock { $0.exportFailure = failure } }
     /// From now on a flow's `cancel()` leaves its `approve` waiting, so a session can arrive for a cancelled attempt.
     func makeCancelLate() { state.withLock { $0.cancelIsLate = true } }
-    /// The next owned calls (text PUT, file PUT, DELETE) throw these, in order.
+    /// The next owned calls (text PUT, DELETE, authenticated read or listing) throw these, in order. Media files have their
+    /// own scripts (`scriptFilePuts`, `scriptFilePresences`).
     func scriptCallErrors(_ errors: [SessionCallError]) { state.withLock { $0.callErrors = errors } }
 
     /// Resolves the oldest waiting `approve`. Returns false when none is pending.
@@ -594,6 +608,34 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         }
         return state.withLock { $0.heldWrites.count } >= count
     }
+
+    // MARK: Media files
+
+    /// Every media file HEAD's URL, in call order.
+    var filePresenceCalls: [String] { state.withLock { $0.filePresenceCalls } }
+    /// The most media file HEADs and PUTs that were ever under way at once.
+    var maxFileCallsInFlight: Int { state.withLock { $0.maxFileCallsInFlight } }
+    /// What the next media file HEADs answer, in order, ahead of what the fake holds (`true`: a file is there).
+    func scriptFilePresences(_ answers: [Result<Bool, SessionCallError>]) { state.withLock { $0.filePresences = answers } }
+    /// What the HEAD of `url` answers, whatever order the uploads run in.
+    func scriptFilePresence(_ answer: Result<Bool, SessionCallError>, forURL url: String) { state.withLock { $0.filePresenceByURL[url] = answer } }
+    /// The next media file PUTs fail with these, in order.
+    func scriptFilePuts(_ failures: [SessionCallError]) { state.withLock { $0.filePutFailures = failures } }
+    /// The PUT of `url` fails with `failure` (nil: it succeeds), whatever order the uploads run in.
+    func scriptFilePut(_ failure: SessionCallError?, forURL url: String) { state.withLock { $0.filePutFailureByURL[url] = failure } }
+    /// Media file PUTs from now on wait until `releaseFilePuts()`.
+    func holdFilePuts() { filePutGate.close() }
+    /// Suspends until `count` media file PUTs are held; no polling.
+    func waitUntilFilePutsHeld(_ count: Int) async { await filePutGate.waitUntilParked(count) }
+    /// Lets every held media file PUT (and later ones) through.
+    func releaseFilePuts() { filePutGate.open() }
+    var heldFilePutCount: Int { filePutGate.parkedCount }
+    /// Media file HEADs from now on wait until `releaseFilePresences()`.
+    func holdFilePresences() { filePresenceGate.close() }
+    /// Suspends until `count` media file HEADs are held; no polling.
+    func waitUntilFilePresencesHeld(_ count: Int) async { await filePresenceGate.waitUntilParked(count) }
+    /// Lets every held media file HEAD (and later ones) through.
+    func releaseFilePresences() { filePresenceGate.open() }
 
     var migrationRunCalls: Int { state.withLock { $0.migrationRunCalls } }
     var migrationFlagCalls: Int { state.withLock { $0.migrationFlagCalls } }
@@ -737,10 +779,6 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         return items
     }
 
-    fileprivate func sessionExists(url: String) async throws -> Bool {
-        try await sessionGetText(url: url) != nil
-    }
-
     /// Waits until `count` awaits are blocked, or times out.
     func waitForPendingAwaits(_ count: Int, timeout: Duration = .seconds(2)) async -> Bool {
         let deadline = ContinuousClock.now.advanced(by: timeout)
@@ -782,7 +820,7 @@ final class FakeAppSession: AuthenticatedSession {
         try await sdk.sessionList(prefix: fullURL(path), cursor: cursor, limit: limit, reverse: reverse, shallow: shallow)
     }
 
-    func exists(path: String) async throws -> Bool { try await sdk.sessionExists(url: fullURL(path)) }
+    func exists(path: String) async throws -> Bool { try await sdk.fileExists(url: fullURL(path)) }
     func putFile(path: String, fileURL: URL) async throws { try await sdk.putFile(url: fullURL(path), fileURL: fileURL) }
     func delete(path: String) async throws { try await sdk.delete(url: fullURL(path)) }
     func signOut() async throws { try sdk.recordSignOut(secret: secret) }
@@ -918,28 +956,12 @@ enum SDKFixtures {
     /// homeserver.pubky.app's key.
     static let productionHomeserver = "8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty"
 
-    static func homeserverResponse(_ key: String = productionHomeserver) -> Result<String?, PublicReadError> {
-        .success(key)
-    }
-
-    /// `resolveHttps` for homeserver.pubky.app. The records are those of its signed packet read from the
-    /// pkarr.pubky.app relay on 2026-09-30: a direct PubkyTLS endpoint (priority 1, port 6287, empty target) and the
-    /// ICANN one (priority 10, `homeserver.pubky.app`, no port), TTL 3600.
-    static let productionHTTPSRecords = [
-        HTTPSRecord(name: productionHomeserver, priority: 1, target: "", port: 6287),
-        HTTPSRecord(name: productionHomeserver, priority: 10, target: "homeserver.pubky.app"),
-    ]
-
-    static func httpsRecordsResponse(_ records: [HTTPSRecord] = productionHTTPSRecords) -> Result<[HTTPSRecord], PublicReadError> {
-        .success(records)
-    }
-
     /// The fixture viewer's `profile.json` on the fake homeserver, as Nexus has them (`NexusFixtures.userJSON`): one
     /// `bitcoin.org` link, no avatar, status "🌴 Vacationing".
     static let profileJSON = #"{"name":"Satoshi","bio":"","links":[{"title":"bitcoin.org","url":"https://bitcoin.org"}],"status":"🌴 Vacationing"}"#
 
-    /// What `pubky`'s app directory holds on the fake homeserver, for the fake blob transport's listing (an account
-    /// deletion lists it): one file of each kind a journey might write, as `pubky://` URLs.
+    /// What `pubky`'s legacy app directory holds on the fake homeserver, for an account deletion's listing through the
+    /// session: one file of each kind a journey might write, as `pubky://` URLs.
     static func accountListing(for pubky: String = pubky) -> [String] {
         [
             "blobs/F9YN1FRPBR0WHXM88VKZAQ49ER",
@@ -1531,172 +1553,60 @@ final class FakeURLOpener: URLOpener {
     }
 }
 
-/// Scriptable `BlobTransport`: answers from queues (then defaults), records every call, and can hold PUTs so a test
-/// can act while one is in flight.
-final class FakeBlobTransport: BlobTransport {
-    struct PutCall: Equatable, Sendable {
-        let upload: BlobUpload
-        /// The user of the session it went through.
-        let owner: String
-    }
-
-    /// One `listPage` call.
-    struct ListCall: Equatable, Sendable {
-        let owner: String
-        let cursor: String?
-        let limit: Int
-        let route: StorageRoute
-    }
-
+/// Parks callers while closed, so a test can act while a call is in flight: wait until n are parked, then open it. No
+/// polling.
+final class FakeGate: Sendable {
     private struct State {
-        var features: Set<String> = [StorageFeature.pathAddressedStorage]
-        /// When set, `/info` answers this instead of a 200 with `features`.
-        var infoResponse: ProbeResponse?
-        var presences: [BlobPresence] = []
-        var puts: [Result<PutOutcome, BlobTransportError>] = []
-        var featureCalls: [HomeserverEndpoint] = []
-        var presenceCalls: [(upload: BlobUpload, route: StorageRoute)] = []
-        var putCalls: [PutCall] = []
-        /// The directory's files (`pubky://` URLs), served sorted, `limit` at a time after the cursor.
-        var listing: [String] = []
-        /// The next `listPage` calls fail with these, in order, ahead of the listing.
-        var listFailures: [BlobTransportError] = []
-        var listCalls: [ListCall] = []
-        var holdPuts = false
-        var heldPuts: [CheckedContinuation<Void, Never>] = []
-        var heldPutWaiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
-        /// Per blob id, ahead of the queues: parallel uploads take the queues in no fixed order.
-        var presenceByBlob: [String: BlobPresence] = [:]
-        var putByBlob: [String: Result<PutOutcome, BlobTransportError>] = [:]
-        /// HEADs and PUTs under way, and the most there ever were at once.
-        var inFlight = 0
-        var maxInFlight = 0
-
-        mutating func begin() {
-            inFlight += 1
-            maxInFlight = max(maxInFlight, inFlight)
-        }
+        var closed = false
+        var parked: [CheckedContinuation<Void, Never>] = []
+        var waiters: [(count: Int, continuation: CheckedContinuation<Void, Never>)] = []
     }
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    /// A 200 with the scripted features.
-    func info(at endpoint: HomeserverEndpoint) async -> ProbeResponse {
-        state.withLock { state in
-            state.featureCalls.append(endpoint)
-            return state.infoResponse ?? ProbeResponse(status: 200, features: state.features)
-        }
-    }
+    /// Callers from now on park until `open()`.
+    func close() { state.withLock { $0.closed = true } }
 
-    /// Scripted presences in order, then `.absent`, answered as the HEAD a homeserver would send for each.
-    func head(_ upload: BlobUpload, at storage: ResolvedStorage) async -> ProbeResponse {
-        let presence = state.withLock { state -> BlobPresence in
-            state.presenceCalls.append((upload, storage.route))
-            state.begin()
-            if let scripted = state.presenceByBlob[upload.blobID] { return scripted }
-            return state.presences.isEmpty ? .absent : state.presences.removeFirst()
-        }
-        // Let the other uploads run, so concurrency shows in `maxInFlight`.
-        await Task.yield()
-        state.withLock { $0.inFlight -= 1 }
-        switch presence {
-        case .matching: return ProbeResponse(status: 200, etag: "\"\(upload.contentHash)\"")
-        case .absent: return ProbeResponse(status: 404)
-        case .differs: return ProbeResponse(status: 200, etag: "\"another\"")
-        case .unknown: return ProbeResponse(status: 500)
-        }
-    }
-
-    /// Scripted results in order, then `.created`.
-    func put(_ upload: BlobUpload, through writes: SocialWriteService) async throws(BlobTransportError) -> PutOutcome {
-        let call = PutCall(upload: upload, owner: writes.pubky)
-        // Recording, deciding to hold and parking happen under one lock, so a `release()` in between cannot miss it.
+    /// Returns at once while open; parks while closed. Deciding and parking happen under one lock, so an `open()` in
+    /// between cannot miss it.
+    func pass() async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let (proceed, ready) = state.withLock { state -> (Bool, [CheckedContinuation<Void, Never>]) in
-                state.putCalls.append(call)
-                state.begin()
-                guard state.holdPuts else { return (true, []) }
-                state.heldPuts.append(continuation)
-                let held = state.heldPuts.count
-                let ready = state.heldPutWaiters.filter { $0.count <= held }
-                state.heldPutWaiters.removeAll { $0.count <= held }
+                guard state.closed else { return (true, []) }
+                state.parked.append(continuation)
+                let parked = state.parked.count
+                let ready = state.waiters.filter { $0.count <= parked }
+                state.waiters.removeAll { $0.count <= parked }
                 return (false, ready.map(\.continuation))
             }
             ready.forEach { $0.resume() }
             if proceed { continuation.resume() }
         }
-        await Task.yield()
-        defer { state.withLock { $0.inFlight -= 1 } }
-        guard !Task.isCancelled else { throw .cancelled }
-        let result = state.withLock { state -> Result<PutOutcome, BlobTransportError> in
-            if let scripted = state.putByBlob[upload.blobID] { return scripted }
-            return state.puts.isEmpty ? .success(.created) : state.puts.removeFirst()
-        }
-        return try result.get()
     }
 
-    /// A page of `listing` in a homeserver's order: the URLs after `cursor`, ascending, at most `limit`. An empty listing
-    /// is a missing directory, which the homeserver answers with a 404.
-    func listPage(owner: String, cursor: String?, limit: Int, at storage: ResolvedStorage) async throws(BlobTransportError) -> [String] {
-        let result = state.withLock { state -> Result<[String], BlobTransportError> in
-            state.listCalls.append(ListCall(owner: owner, cursor: cursor, limit: limit, route: storage.route))
-            if !state.listFailures.isEmpty { return .failure(state.listFailures.removeFirst()) }
-            if state.listing.isEmpty { return .failure(.http(status: 404, contentType: "text/plain", bodyPrefix: "Directory Not Found")) }
-            let after = state.listing.sorted().filter { cursor == nil || $0 > cursor! }
-            return .success(Array(after.prefix(limit)))
-        }
-        return try result.get()
-    }
-
-    // MARK: Test controls
-
-    func setFeatures(_ features: Set<String>) { state.withLock { $0.features = features } }
-    func scriptInfo(_ response: ProbeResponse) { state.withLock { $0.infoResponse = response } }
-    func scriptPresence(_ answers: [BlobPresence]) { state.withLock { $0.presences = answers } }
-    func scriptPuts(_ results: [Result<PutOutcome, BlobTransportError>]) { state.withLock { $0.puts = results } }
-    /// What the HEAD of one blob answers, whatever order the uploads run in.
-    func scriptPresence(_ presence: BlobPresence, forBlob blobID: String) { state.withLock { $0.presenceByBlob[blobID] = presence } }
-    /// What the PUT of one blob answers, whatever order the uploads run in.
-    func scriptPut(_ result: Result<PutOutcome, BlobTransportError>, forBlob blobID: String) { state.withLock { $0.putByBlob[blobID] = result } }
-
-    /// The most HEADs and PUTs that were ever under way at once.
-    var maxInFlight: Int { state.withLock { $0.maxInFlight } }
-
-    var featureCalls: [HomeserverEndpoint] { state.withLock { $0.featureCalls } }
-    var presenceCalls: [(upload: BlobUpload, route: StorageRoute)] { state.withLock { $0.presenceCalls } }
-    var putCalls: [PutCall] { state.withLock { $0.putCalls } }
-
-    /// The files `listPage` serves (UI fixtures and tests).
-    func setListing(_ listing: [String]) { state.withLock { $0.listing = listing } }
-    /// The next `listPage` calls fail with these, in order.
-    func scriptListingFailures(_ failures: [BlobTransportError]) { state.withLock { $0.listFailures = failures } }
-    var listCalls: [ListCall] { state.withLock { $0.listCalls } }
-    var heldPutCount: Int { state.withLock { $0.heldPuts.count } }
-
-    /// PUTs from now on wait until `release()`.
-    func hold() { state.withLock { $0.holdPuts = true } }
-
-    /// Suspends until `count` PUTs are held; no polling. A test that never gets there is stopped by its time limit.
-    func waitUntilPutsHeld(_ count: Int) async {
+    /// Suspends until `count` callers are parked. A test that never gets there is stopped by its time limit.
+    func waitUntilParked(_ count: Int) async {
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
             let reached = state.withLock { state -> Bool in
-                if state.heldPuts.count >= count { return true }
-                state.heldPutWaiters.append((count, continuation))
+                if state.parked.count >= count { return true }
+                state.waiters.append((count, continuation))
                 return false
             }
             if reached { continuation.resume() }
         }
     }
 
-    /// Lets every held PUT (and later ones) through.
-    func release() {
-        let held = state.withLock { state -> [CheckedContinuation<Void, Never>] in
-            state.holdPuts = false
-            defer { state.heldPuts = [] }
-            return state.heldPuts
+    /// Lets every parked caller (and later ones) through.
+    func open() {
+        let parked = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            state.closed = false
+            defer { state.parked = [] }
+            return state.parked
         }
-        held.forEach { $0.resume() }
+        parked.forEach { $0.resume() }
     }
+
+    var parkedCount: Int { state.withLock { $0.parked.count } }
 }
 
 #endif

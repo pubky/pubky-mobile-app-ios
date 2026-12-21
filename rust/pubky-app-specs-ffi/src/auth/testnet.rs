@@ -2,10 +2,7 @@
 //! and `--test-threads=1`: each test owns the only `pubky_test_*` database. Every account is a fresh random key.
 
 use super::{fixture::{v1_record, v2_record}, *};
-use crate::public_read::{
-    public_get_with_client, public_list_with_client, resolve_homeserver_with_client,
-    resolve_https_records_with_client,
-};
+use crate::public_read::{public_get_with_client, public_list_with_client};
 use pubky::{ClientId, Keypair};
 use pubky_testnet::EphemeralTestnet;
 use std::{
@@ -733,6 +730,79 @@ async fn stats_list_delete_and_owner_check() {
         assert_eq!(address.matches(&owner).count(), 1, "{address}");
     }
 
+    // Swift's `listAll` as an account deletion runs it: pages of `limit` until a short or empty page, each cursor the
+    // last address of the page before, private trees included; then one DELETE per listed address, and the tree is gone.
+    for tree in ["/pub/grant/many/", "/priv/grant/many/"] {
+        let mut written = vec![];
+        for n in 0..7 {
+            let path = format!("{tree}{}/{n:02}", if n % 2 == 0 { "even" } else { "odd" });
+            held.clone()
+                .put_text(path.clone(), "x".into(), CancelToken::new())
+                .await
+                .unwrap();
+            written.push(format!("pubky://{owner}{path}"));
+        }
+        written.sort();
+        let list_all = |limit: u16| {
+            let held = held.clone();
+            async move {
+                let mut all: Vec<String> = vec![];
+                let mut cursor: Option<String> = None;
+                let mut requests = 0;
+                loop {
+                    requests += 1;
+                    let page = match held
+                        .clone()
+                        .list(
+                            tree.into(),
+                            StorageListOptions {
+                                reverse: false,
+                                shallow: false,
+                                limit: Some(limit),
+                                cursor: cursor.clone(),
+                            },
+                            CancelToken::new(),
+                        )
+                        .await
+                    {
+                        Ok(page) => page,
+                        Err(AppError::NotFound) => break,
+                        Err(error) => panic!("{tree}: {error:?}"),
+                    };
+                    let full = page.len() == usize::from(limit);
+                    all.extend(page);
+                    if !full {
+                        break;
+                    }
+                    cursor = all.last().cloned();
+                }
+                (all, requests)
+            }
+        };
+        let (listed, requests) = list_all(3).await;
+        assert_eq!(listed, written, "{tree}");
+        assert_eq!(requests, 3, "{tree}: 3 + 3 + 1");
+        for address in &listed {
+            held.clone()
+                .delete(address.clone(), CancelToken::new())
+                .await
+                .unwrap();
+        }
+        let (left, _) = list_all(3).await;
+        assert!(left.is_empty(), "{tree}: {left:?}");
+        for address in &listed {
+            assert_eq!(
+                held.clone()
+                    .stats(address.clone(), CancelToken::new())
+                    .await
+                    .unwrap()
+                    .map(|_| ()),
+                None,
+                "{address}"
+            );
+        }
+    }
+
     let other = Keypair::random().public_key().z32();
     let refused = held
         .clone()
@@ -1035,57 +1105,6 @@ async fn public_read_list() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
-async fn public_read_homeserver() {
-    let net = testnet().await;
-    let held = signed_in(&net).await;
-    let homeserver = net.homeserver_app().public_key().z32();
-    assert_eq!(
-        resolve_homeserver_with_client(held.pubky(), net.client().unwrap()).await,
-        Ok(Some(homeserver.clone()))
-    );
-    assert_eq!(
-        resolve_homeserver_with_client(format!("pubky{}", held.pubky()), net.client().unwrap())
-            .await,
-        Ok(Some(homeserver))
-    );
-    assert_eq!(
-        resolve_homeserver_with_client(Keypair::random().public_key().z32(), net.client().unwrap())
-            .await,
-        Ok(None)
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[pubky_testnet::test]
-async fn public_read_https_records() {
-    let net = testnet().await;
-    let homeserver = net.homeserver_app().public_key().z32();
-    let records = resolve_https_records_with_client(homeserver.clone(), net.client().unwrap())
-        .await
-        .unwrap();
-    assert_eq!(
-        records
-            .iter()
-            .map(|record| (record.priority, record.target.as_str()))
-            .collect::<Vec<_>>(),
-        vec![(1, ""), (10, "localhost")]
-    );
-    assert!(records.iter().all(|record| record.name == homeserver));
-    assert!(records[0].port.is_some());
-
-    // A key nobody published: the lookup failed, which is not the same as an endpoint-less homeserver.
-    assert_eq!(
-        resolve_https_records_with_client(
-            Keypair::random().public_key().z32(),
-            net.client().unwrap()
-        )
-        .await,
-        Err(AppError::Network)
-    );
-}
-
-#[tokio::test(flavor = "multi_thread")]
-#[pubky_testnet::test]
 async fn social_v1_migration_end_to_end() {
     struct NoopProgress;
     impl crate::social_v1_engine::V1MigrationProgressCallback for NoopProgress {
@@ -1226,6 +1245,16 @@ async fn owned_requests_reach_the_issuer_without_the_owner_record() {
             Ok(Some("issuer".to_string()))
         );
         assert_eq!(issuer_read(&fresh, &session, path).await, Some("issuer".into()));
+        // The HEAD before an upload (`stats`) reaches the issuer as the PUT does: absent first, then the stored file.
+        assert_eq!(
+            session
+                .clone()
+                .stats("/pub/grant/routed.bin".into(), CancelToken::new())
+                .await
+                .map(|stats| stats.is_some()),
+            Ok(false),
+            "stale={stale}"
+        );
         let file = std::env::temp_dir().join(format!("grant-auth-routed-{}", std::process::id()));
         tokio::fs::write(&file, b"streamed").await.unwrap();
         session
@@ -1242,6 +1271,13 @@ async fn owned_requests_reach_the_issuer_without_the_owner_record() {
             issuer_read(&fresh, &session, "/pub/grant/routed.bin").await,
             Some("streamed".into())
         );
+        let stats = session
+            .clone()
+            .stats("/pub/grant/routed.bin".into(), CancelToken::new())
+            .await
+            .unwrap()
+            .expect("the HEAD finds the file the PUT stored at the issuer");
+        assert_eq!(stats.content_length, Some(8));
         assert_eq!(
             session
                 .clone()

@@ -51,6 +51,17 @@ struct PublishedPostVersion: Equatable, Sendable {
     let json: String
 }
 
+/// What the `HEAD` before a media file's first PUT found (`SocialWriteService.mediaFilePresence`). A rollback may delete
+/// only a file that was `.absent`: the path is content-addressed, so a file already there may be another post's.
+enum MediaFilePresence: Equatable, Sendable {
+    /// The SDK's answer for a 404 or a 410: nothing at the path.
+    case absent
+    /// A success status: a file with these bytes is already there.
+    case present
+    /// Any other outcome: an error status, no answer, a cancellation, a sign-out or another account. Treated as there.
+    case unknown
+}
+
 /// Writes social v1 objects to the signed-in user's homeserver: the object is built and validated by
 /// `pubky-social-specs` (`PubkyAppSpecsKit`), then PUT/DELETEd through the held session (`SessionHolder`).
 struct SocialWriteService: Sendable {
@@ -283,7 +294,8 @@ struct SocialWriteService: Sendable {
         return pinned
     }
 
-    /// Streams raw bytes for a v1 media file directly to `/pub/social/v1/files/{hash}.{ext}`.
+    /// `PUT` of a v1 media file's bytes, streamed from `fileURL`, to `/pub/social/v1/files/{hash}.{ext}` (`url`) through the
+    /// held session: one `put_file` call, with the crate's recovery, watchdog and redirect check inside it.
     func putMediaFile(url: String, fileURL: URL) async throws(BlobTransportError) -> PutOutcome {
         do {
             try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
@@ -295,15 +307,17 @@ struct SocialWriteService: Sendable {
         }
     }
 
-    /// Authenticated `HEAD` check for whether a v1 media file already exists at `url`.
-    func mediaFileExists(url: String) async -> Bool {
+    /// Authenticated `HEAD` of a v1 media file before its first PUT, through the held session and the same login as the
+    /// PUT (the SDK's `stats`, which sends it to the homeserver that issued the session). Never throws: only the SDK's
+    /// "absent" (a 404 or a 410) is `.absent`; any error, a cancellation or a login that ended is `.unknown`.
+    func mediaFilePresence(url: String) async -> MediaFilePresence {
         do {
-            return try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
+            let exists = try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
                 try await session.exists(path: url)
             }
+            return exists ? .present : .absent
         } catch {
-            // Anything other than a clean false counts as "may already exist" so rollback never deletes shared media.
-            return true
+            return .unknown
         }
     }
 
@@ -313,25 +327,6 @@ struct SocialWriteService: Sendable {
             return try v1CreateFile(author: pubky, data: data, contentType: contentType)
         } catch {
             throw .invalid(String(describing: error))
-        }
-    }
-
-    /// Streams raw bytes for a media upload through the held session: v1 `/pub/social/v1/files/{v1Filename}` when
-    /// `v1Filename` is set, else legacy `/pub/pubky.app/blobs/{blobID}`.
-    func putBlob(_ upload: BlobUpload) async throws(BlobTransportError) -> PutOutcome {
-        let path: String
-        if let filename = upload.v1Filename {
-            path = v1FileUri(author: upload.owner, filename: filename)
-        } else {
-            path = blobUri(author: upload.owner, blobId: upload.blobID)
-        }
-        do {
-            try await holder.perform(owner: pubky, epoch: pinnedEpoch) { session in
-                try await session.putFile(path: path, fileURL: upload.fileURL)
-            }
-            return .accepted(status: 200)
-        } catch {
-            throw BlobTransportError(sessionFailure: error)
         }
     }
 

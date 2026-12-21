@@ -36,15 +36,13 @@ struct ComposerDraftSuite {
     func remove() { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
 }
 
-/// A composer over the fake SDK, a fake blob transport and the Nexus fixtures, the way `MainView` wires one: the
-/// viewer has a session and their homeserver resolves, so photo posts upload. For the
-/// tests of the article, edit and draft features (`ComposerModelTests` keeps its own, which is not shared).
+/// A composer over the fake SDK and the Nexus fixtures, the way `MainView` wires one: the viewer has a session, so
+/// photo posts upload through it. For the tests of the article, edit and draft features (`ComposerModelTests` keeps its own, which is not shared).
 @MainActor
 struct ComposerTestRig {
     static let viewer = SDKFixtures.pubky
 
     let sdk = FakePubkySDKClient()
-    let transport = FakeBlobTransport()
     let files = ComposerTestFiles()
     let localPosts: LocalPostsModel
     let editedPosts: EditedPostsModel
@@ -58,12 +56,9 @@ struct ComposerTestRig {
         let social = SocialWriteService(sdk: sdk, store: store, pubky: Self.viewer)
         let media = MediaWriteService(
             writes: social,
-            transport: transport,
             preparer: ImagePreparer(outputDirectory: files.directory.appending(path: "out", directoryHint: .isDirectory)),
             sleep: { _ in }
         )
-        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: Self.viewer)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         localPosts = LocalPostsModel(viewer: Self.viewer, repository: repository)
         // A fixed clock, later than the fixtures' posts, so an edit is judged the same on any day.
         editedPosts = EditedPostsModel(viewer: Self.viewer, repository: repository, now: { Date(timeIntervalSince1970: 1_800_000_000) })

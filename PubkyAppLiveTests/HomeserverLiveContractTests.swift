@@ -42,36 +42,20 @@ struct HomeserverLiveContractTests {
         }
     }
 
-    /// The upload session's paged listing (what an account deletion walks): on the resolved route and on the legacy one
-    /// its first page is the public read's, and the cursor pages to the end. Read-only and without a session.
-    @Test func appDirectoryListingMatchesThePublicReadAndPages() async throws {
-        let transport = URLSessionBlobTransport(session: .homeserverUploads(), builder: StorageRequestBuilder(policy: .production))
-        let resolved = try await HomeserverStorageResolver(sdk: sdk, transport: transport).storage(for: Self.account)
-        let legacy = ResolvedStorage(endpoint: resolved.endpoint, features: [])
+    /// The public listing through the SDK, which resolves the homeserver itself (the app keeps no resolver): every entry
+    /// is a file under the directory, at the owner's `pubky://` address once, in ascending order, and one page of the
+    /// homeserver's default size at most. The authenticated, paged `listAll` an account deletion walks is checked
+    /// against a testnet homeserver in the crate (`stats_list_delete_and_owner_check`). Read-only and without a session.
+    @Test func appDirectoryPublicListingIsOrderedAndUnderTheDirectory() async throws {
         let directory = "pubky://\(Self.account)/pub/pubky.app/"
+        let listed = try await sdk.listPublic(url: directory)
 
-        // The public read sends no limit, so it gets the homeserver's default page: the first 100 files.
-        let publicFirstPage = try await sdk.listPublic(url: directory)
-
-        for storage in [resolved, legacy] {
-            let first = try await transport.listPage(owner: Self.account, cursor: nil, limit: 100, at: storage)
-            #expect(first == publicFirstPage, "the first page on \(storage.route), \(first.count) vs the public read's \(publicFirstPage.count)")
+        #expect(!listed.isEmpty, "the live account has files under \(directory)")
+        #expect(listed.count <= 100, "the public read sends no limit, so it gets one default page: \(listed.count)")
+        for url in listed {
+            #expect(url.hasPrefix(directory) && url.utf8.count > directory.utf8.count, "\(url)")
+            #expect(url.components(separatedBy: Self.account).count == 2, "the owner once: \(url)")
         }
-
-        var cursor: String?
-        var total = 0
-        var pages = 0
-        var firstPageSize = 0
-        while pages < 400 {
-            let page = try await transport.listPage(owner: Self.account, cursor: cursor, limit: 500, at: resolved)
-            guard let last = page.last else { break }
-            if let cursor { #expect(last > cursor, "the cursor only grows: \(cursor) then \(last)") }
-            if pages == 0 { firstPageSize = page.count }
-            total += page.count
-            pages += 1
-            cursor = last
-        }
-        #expect(pages < 400, "the listing ended")
-        print("app directory listing: page size honoured \(firstPageSize) of 500 asked, \(total) files in \(pages) page(s)")
+        #expect(listed == listed.sorted() && Set(listed).count == listed.count, "ascending, without repeats")
     }
 }

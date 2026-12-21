@@ -6,8 +6,6 @@ import os
 enum AccountDeletionError: Error, Equatable, Sendable {
     /// No session for the account: nothing was wiped or deleted.
     case notSignedIn
-    /// The homeserver's storage could not be resolved: nothing was deleted.
-    case storage(HomeserverStorageResolver.Failure)
     /// A page of the listing could not be read: nothing was deleted.
     case listing(BlobTransportError)
     /// A listed URL outside the owner's app directory, or a non-empty page that listed nothing new: nothing was deleted.
@@ -22,9 +20,8 @@ enum AccountDeletionError: Error, Equatable, Sendable {
 /// the whole directory, delete it in the web's order, and `profile.json` last. The homeserver account, the key and the
 /// session stay; the caller signs out after.
 ///
-/// The listing goes over the upload session (`BlobTransport.listPage`), unauthenticated; the DELETEs go through the held
-/// session in one login (`writes` is pinned). Nothing is rolled back: a deletion that
-/// stops leaves what is left, and the next one lists that.
+/// The listing and the DELETEs go through the held session in one login (`writes` is pinned). Nothing is rolled back: a
+/// deletion that stops leaves what is left, and the next one lists that.
 struct AccountDeletionService: Sendable {
     /// Web `LIST_DEFAULT_LIMIT`.
     static let listPageLimit = 500
@@ -37,15 +34,11 @@ struct AccountDeletionService: Sendable {
 
     /// Pinned to the account's session.
     let writes: SocialWriteService
-    let transport: any BlobTransport
-    let policy: TransportSecurityPolicy
     /// The wait between DELETE attempts; tests end it by hand.
     let sleep: DebounceSleep
 
-    init(writes: SocialWriteService, transport: any BlobTransport, policy: TransportSecurityPolicy = .production, sleep: @escaping DebounceSleep = systemSleep) {
+    init(writes: SocialWriteService, sleep: @escaping DebounceSleep = systemSleep) {
         self.writes = writes
-        self.transport = transport
-        self.policy = policy
         self.sleep = sleep
     }
 

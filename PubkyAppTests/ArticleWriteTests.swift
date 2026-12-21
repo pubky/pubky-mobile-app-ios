@@ -100,21 +100,18 @@ struct ArticlePreparationTests {
     }
 }
 
-/// The SDK, the blob transport and the session, for a publish that uploads a cover.
+/// The SDK and the session, for a publish that uploads a cover.
 private struct MediaRig {
     let sdk = FakePubkySDKClient()
-    let transport = FakeBlobTransport()
     let store = InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.wellFormedSessionSecret))
     let directory = FileManager.default.temporaryDirectory.appending(path: "ArticleWriteTests-\(UUID().uuidString)", directoryHint: .isDirectory)
 
     init() {
-        sdk.setHomeserverResponse(SDKFixtures.homeserverResponse(), for: viewer)
-        sdk.setHTTPSResponse(SDKFixtures.httpsRecordsResponse(), for: SDKFixtures.productionHomeserver)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
     var service: MediaWriteService {
-        MediaWriteService(writes: SocialWriteService(sdk: sdk, store: store, pubky: viewer), transport: transport)
+        MediaWriteService(writes: SocialWriteService(sdk: sdk, store: store, pubky: viewer))
     }
 
     /// An already-sanitized file, as a retry would hand it over.
@@ -139,7 +136,7 @@ struct ArticleMediaPublishTests {
         )
 
         let uploaded = try #require(result.attachments.first)
-        #expect(rig.transport.putCalls.count == 1, "v1 uploads the cover bytes directly to /pub/social/v1/files/")
+        #expect(rig.sdk.filePutCalls.count == 1, "v1 uploads the cover bytes directly to /pub/social/v1/files/")
         let puts = rig.sdk.writeCalls.filter { $0.method == "PUT" }.map(\.url)
         try #require(puts.count == 2, "the article version, then one tag: \(puts)")
         #expect(puts[0] == result.post.versionURL, "the article first")
@@ -177,6 +174,6 @@ struct ArticleMediaPublishTests {
             return
         }
         #expect(rig.sdk.writeCalls.isEmpty, "no record, no post")
-        #expect(rig.transport.putCalls.isEmpty, "no blob")
+        #expect(rig.sdk.filePutCalls.isEmpty, "no file")
     }
 }
