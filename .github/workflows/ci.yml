@@ -429,9 +429,10 @@ jobs:
           echo "Rust tests succeeded."
 
   # The Android app (android/): the shared Rust crate built for arm64-v8a and x86_64 with its Kotlin bindings and the
-  # libraries' static checks (scripts/build-android-rust.sh), the debug and minified (R8) builds, the instrumentation
-  # test APK (compiled, not run), Android lint and the JVM unit tests. The toolchain comes from
-  # scripts/bootstrap-android.sh, exactly as on a developer's machine. No emulator yet.
+  # libraries' static checks (scripts/build-android-rust.sh), the debug and minified (R8) builds and their native
+  # libraries' checks, the instrumentation test APKs for debug and minified (compiled, not run), Android lint and the
+  # JVM unit tests of both modules. The toolchain comes from scripts/bootstrap-android.sh, exactly as on a developer's
+  # machine. No emulator yet.
   android-build:
     needs: preflight
     if: needs.preflight.outputs.run_android == 'true'
@@ -549,6 +550,18 @@ jobs:
       - name: Assemble debug, minified and the instrumentation tests
         working-directory: android
         run: ./gradlew --stacktrace assembleDebug assembleMinified assembleDebugAndroidTest
+
+      # The instrumentation tests built against the minified (R8) app, as the emulator smoke run installs them.
+      - name: Assemble the minified instrumentation tests
+        working-directory: android
+        run: ./gradlew --stacktrace -Ppubky.testBuildType=minified assembleMinifiedAndroidTest
+
+      # Exactly the expected native libraries per ABI, stored uncompressed on 16 KiB boundaries, 16 KiB LOAD-aligned.
+      - name: Check the APKs' native libraries
+        run: |
+          for apk in android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/minified/app-minified.apk; do
+            python3 -I scripts/android_rust.py check-apk "$apk" arm64-v8a x86_64
+          done
 
       - name: Android lint
         working-directory: android

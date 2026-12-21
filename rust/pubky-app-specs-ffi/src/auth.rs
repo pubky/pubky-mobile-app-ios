@@ -216,8 +216,10 @@ pub(crate) async fn work<T: Send + 'static>(
         .map_err(|_| AppError::Network)?
 }
 
-/// One HTTP client per process: it owns the PKARR cache and the connection pool.
+/// One HTTP client per process: it owns the PKARR cache and the connection pool. None before the platform's TLS verifier
+/// can run (`crate::platform::TLS`, closed on Android until the app initialises it): `AppError::Network` instead.
 pub(crate) fn http_client() -> Result<PubkyHttpClient> {
+    crate::platform::TLS.check()?;
     static CLIENT: OnceLock<PubkyHttpClient> = OnceLock::new();
     if let Some(client) = CLIENT.get() {
         return Ok(client.clone());

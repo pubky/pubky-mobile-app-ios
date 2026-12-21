@@ -40,6 +40,13 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "time", 
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 futures-util = "0.3"
 
+# Android only (src/platform.rs): reqwest's default TLS verifier is rustls-platform-verifier, which on Android calls into
+# the JVM and must be given it and the application context before any TLS. Both pinned exactly to the versions reqwest
+# already brings, so the lockfile resolves the same crates; jni without default features, as the verifier uses it.
+[target.'cfg(target_os = "android")'.dependencies]
+rustls-platform-verifier = "=0.7.0"
+jni = { version = "=0.22.4", default-features = false }
+
 # `src/auth/testnet.rs` runs a local homeserver, DHT and relay, and needs a Postgres role with CREATEDB
 # (`TEST_PUBKY_CONNECTION_STRING`).
 [dev-dependencies]

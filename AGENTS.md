@@ -161,8 +161,8 @@ For any user-visible change:
   `eval "$(scripts/bootstrap-android.sh --print-env)"` sets `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME`. Apple
   Silicon: the manual steps in `android/README.md`, not yet run on a Mac.
 - `scripts/build-android-rust.sh` builds the shared crate for arm64-v8a and x86_64, generates its Kotlin bindings and
-  checks the libraries, into the git-ignored `android/rust-adapter/generated/`. Run it again after any change under
-  `rust/`.
+  checks the libraries, into the git-ignored `android/rust-adapter/generated/`. The Gradle build needs it: run it once
+  per checkout and again after any change under `rust/`.
 - Every version is in `android/gradle/libs.versions.toml` (and the JDK release and command-line tools in the script).
   Change a version there, never in a module's build file, then regenerate `android/gradle/verification-metadata.xml`
   as `android/README.md` ("Dependency verification") says and review its diff.
@@ -179,8 +179,10 @@ From `android/`:
 | Android lint (any warning fails) | `./gradlew lint` |
 | Compile the UI tests | `./gradlew assembleDebugAndroidTest` |
 | UI tests (needs a running emulator) | `./gradlew connectedDebugAndroidTest` |
+| Minified Rust smoke test (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest` |
 
-CI's `android-build` job runs all of these except the last; the `android` job is its stable status check.
+CI's `android-build` job runs all of these except the two that need an emulator; the `android` job is its stable
+status check.
 
 ### Android done means and tests
 

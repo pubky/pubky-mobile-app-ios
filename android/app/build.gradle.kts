@@ -24,7 +24,17 @@ android {
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        // The ABIs the Rust crate is built for (../scripts/build-android-rust.sh). Also drops the other ABIs JNA's AAR
+        // carries (armeabi-v7a, x86).
+        ndk {
+            abiFilters += listOf("arm64-v8a", "x86_64")
+        }
     }
+
+    // Instrumented tests run against debug by default. CI's minified smoke run passes -Ppubky.testBuildType=minified,
+    // which runs them against the R8 build (connectedMinifiedAndroidTest).
+    testBuildType = providers.gradleProperty("pubky.testBuildType").getOrElse("debug")
 
     buildTypes {
         debug {
@@ -44,6 +54,9 @@ android {
             applicationIdSuffix = ".minified"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
+            // What the minified smoke test calls that the app does not use yet, and the test APK's own R8 rules.
+            proguardFiles("proguard-minified.pro")
+            testProguardFiles("proguard-minified-test.pro")
         }
     }
 

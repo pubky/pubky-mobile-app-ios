@@ -15,6 +15,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod platform;
 mod auth;
 mod composer;
 mod public_read;

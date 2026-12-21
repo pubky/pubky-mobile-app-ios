@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Build steps and static checks for the Android side of the shared Rust crate. Standard library only.
 
-    android_rust.py internalize SRC DEST        copy UniFFI's Kotlin bindings, every top-level declaration `internal`
+    android_rust.py internalize SRC DEST        copy UniFFI's Kotlin bindings, every top-level declaration `internal`,
+                                                with error fields named `message` fixed (see fix_message_fields)
     android_rust.py check-libs DIR ABI...       check DIR/<abi>/libpubky_app_specs_ffi.so for each ABI, and nothing else
+    android_rust.py check-apk APK ABI...        check the native libraries an APK packages
 
-scripts/build-android-rust.sh runs both. The checks read the ELF files themselves, so they need no NDK.
+scripts/build-android-rust.sh runs the first two; CI runs check-apk on the debug and minified APKs. The checks read the
+ELF and ZIP files themselves, so they need no NDK.
 
 What a library must be (check-libs):
   - DIR holds exactly one directory per expected ABI, each holding exactly the crate's library;
@@ -13,7 +16,16 @@ What a library must be (check-libs):
     library loads on devices with 16 KiB pages;
   - stripped: no symbol table and no debug sections (the dynamic symbols JNA resolves stay);
   - needing only Android system libraries (never an NDK runtime such as libc++_shared.so, which nothing packages);
-  - exporting UniFFI's contract-version function, which the bindings call first.
+  - exporting UniFFI's contract-version function, which the bindings call first, and the JNI entry point that
+    initialises the TLS verifier (rust-adapter's RustPlatform.nativeInit).
+
+What an APK must hold (check-apk):
+  - under lib/, exactly one directory per expected ABI, each holding exactly APK_LIBRARIES (so a dependency that starts
+    packaging native code fails here until it is reviewed and added);
+  - every native library stored uncompressed, its data starting on a 16 KiB boundary in the file, so the system maps it
+    straight from the APK on 16 KiB-page devices;
+  - every native library an ELF file for its ABI's machine with 16 KiB LOAD alignment; the crate's library also passes
+    every check-libs rule.
 """
 
 from __future__ import annotations
@@ -21,11 +33,18 @@ from __future__ import annotations
 import re
 import struct
 import sys
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
 LIBRARY = "libpubky_app_specs_ffi.so"
+JNA_LIBRARY = "libjnidispatch.so"
+# Every native library the app packages per ABI: the crate's, JNA's, and Compose UI's (androidx.graphics:graphics-path,
+# through androidx.compose.ui:ui-graphics).
+APK_LIBRARIES = frozenset({LIBRARY, JNA_LIBRARY, "libandroidx.graphics.path.so"})
 CONTRACT_SYMBOL = "ffi_pubky_app_specs_ffi_uniffi_contract_version"
+JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_RustPlatform_nativeInit"
+REQUIRED_SYMBOLS = (CONTRACT_SYMBOL, JNI_INIT_SYMBOL)
 PAGE_ALIGNMENT = 16384
 
 # ELF e_machine per Android ABI.
@@ -72,6 +91,23 @@ def internalize_kotlin(source: str) -> str:
     return "".join(lines)
 
 
+# UniFFI 0.25.3's Kotlin for an error variant with a field named `message` (AppError::Validation, SpecsError::Validation)
+# declares that field beside the `message` it overrides from Throwable, which does not compile. The field becomes the
+# override itself; reading and writing it (`value.`message``) are unchanged, and only the Throwable message loses its
+# "message=" prefix.
+_MESSAGE_FIELD = re.compile(
+    r"(\n    class \w+\(\n)"
+    r"        val `message`: String\n"
+    r"(        \) : \w+\(\) \{\n)"
+    r"        override val message\n"
+    r"            get\(\) = \"message=\$\{ `message` \}\"\n"
+)
+
+
+def fix_message_fields(source: str) -> str:
+    return _MESSAGE_FIELD.sub(r"\1        override val `message`: String\n\2", source)
+
+
 def internalize_tree(source: Path, destination: Path) -> list[Path]:
     files = sorted(source.rglob("*.kt"))
     if not files:
@@ -81,7 +117,8 @@ def internalize_tree(source: Path, destination: Path) -> list[Path]:
         target = destination / file.relative_to(source)
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
-            target.write_text(internalize_kotlin(file.read_text(encoding="utf-8")), encoding="utf-8")
+            text = fix_message_fields(file.read_text(encoding="utf-8"))
+            target.write_text(internalize_kotlin(text), encoding="utf-8")
         except CheckError as error:
             raise CheckError(f"{file}: {error}") from None
         written.append(target)
@@ -182,12 +219,7 @@ def parse_elf(data: bytes) -> Elf:
     return Elf(machine, elf_type, segments, sections, needed, defined)
 
 
-def check_library(data: bytes, abi: str) -> list[str]:
-    """Every problem with one packaged copy of the crate's library for `abi`; empty when it passes."""
-    try:
-        elf = parse_elf(data)
-    except CheckError as error:
-        return [str(error)]
+def _check_loadable(elf: Elf, abi: str) -> list[str]:
     problems = []
     if elf.elf_type != 3:
         problems.append(f"not a shared object (e_type {elf.elf_type})")
@@ -202,6 +234,24 @@ def check_library(data: bytes, abi: str) -> list[str]:
             problems.append(f"LOAD segment at offset {segment.offset:#x} is aligned to {align:#x}, not 16 KiB or more")
         elif segment.offset % align != segment.vaddr % align:
             problems.append(f"LOAD segment at offset {segment.offset:#x} is not congruent with {segment.vaddr:#x}")
+    return problems
+
+
+def check_foreign_library(data: bytes, abi: str) -> list[str]:
+    """Problems with a library someone else built (JNA's, Compose's): only what loading it on the device needs."""
+    try:
+        return _check_loadable(parse_elf(data), abi)
+    except CheckError as error:
+        return [str(error)]
+
+
+def check_library(data: bytes, abi: str) -> list[str]:
+    """Every problem with one packaged copy of the crate's library for `abi`; empty when it passes."""
+    try:
+        elf = parse_elf(data)
+    except CheckError as error:
+        return [str(error)]
+    problems = _check_loadable(elf, abi)
     if any(section.type == SHT_SYMTAB for section in elf.sections):
         problems.append("not stripped: has a symbol table")
     debug = sorted(section.name for section in elf.sections if section.name.startswith(".debug"))
@@ -210,8 +260,9 @@ def check_library(data: bytes, abi: str) -> list[str]:
     foreign = sorted(set(elf.needed) - SYSTEM_LIBRARIES)
     if foreign:
         problems.append(f"needs libraries Android does not provide: {', '.join(foreign)}")
-    if CONTRACT_SYMBOL not in elf.defined_symbols:
-        problems.append(f"does not export {CONTRACT_SYMBOL}")
+    for symbol in REQUIRED_SYMBOLS:
+        if symbol not in elf.defined_symbols:
+            problems.append(f"does not export {symbol}")
     return problems
 
 
@@ -239,6 +290,61 @@ def check_libs(directory: Path, abis: list[str]) -> list[str]:
     return problems
 
 
+def _data_offset(apk: zipfile.ZipFile, info: zipfile.ZipInfo) -> int:
+    """Where an entry's bytes start: after its local header, whose name and extra field may differ from the central
+    directory's."""
+    apk.fp.seek(info.header_offset)
+    header = apk.fp.read(30)
+    if len(header) != 30 or header[:4] != b"PK\x03\x04":
+        raise CheckError(f"{info.filename}: no local file header")
+    name_length, extra_length = struct.unpack_from("<HH", header, 26)
+    return info.header_offset + 30 + name_length + extra_length
+
+
+def check_apk(path: Path, abis: list[str]) -> list[str]:
+    """Problems with the native libraries an APK packages; empty when it passes."""
+    unknown = sorted(set(abis) - set(ABI_MACHINES))
+    if unknown:
+        return [f"unsupported ABI: {', '.join(unknown)}"]
+    try:
+        apk = zipfile.ZipFile(path)
+    except (OSError, zipfile.BadZipFile) as error:
+        return [f"{path}: not a readable APK ({error})"]
+    problems = []
+    with apk:
+        native = [info for info in apk.infolist() if info.filename.startswith("lib/") and not info.is_dir()]
+        layout: dict[str, list[str]] = {}
+        for info in native:
+            parts = info.filename.split("/")
+            if len(parts) != 3:
+                problems.append(f"{info.filename}: not lib/<abi>/<library>")
+                continue
+            layout.setdefault(parts[1], []).append(parts[2])
+        if sorted(layout) != sorted(abis):
+            problems.append(f"lib/ holds {sorted(layout)}, expected exactly {sorted(abis)}")
+        expected = sorted(APK_LIBRARIES)
+        for abi in abis:
+            if abi in layout and sorted(layout[abi]) != expected:
+                problems.append(f"lib/{abi}/ holds {sorted(layout[abi])}, expected exactly {expected}")
+        for info in native:
+            parts = info.filename.split("/")
+            if len(parts) != 3 or parts[1] not in ABI_MACHINES:
+                continue
+            abi, name = parts[1], parts[2]
+            if info.compress_type != zipfile.ZIP_STORED:
+                problems.append(f"{info.filename}: compressed; native libraries must be stored")
+            try:
+                offset = _data_offset(apk, info)
+            except CheckError as error:
+                problems.append(str(error))
+                continue
+            if offset % PAGE_ALIGNMENT:
+                problems.append(f"{info.filename}: data at offset {offset:#x} is not 16 KiB aligned")
+            check = check_library if name == LIBRARY else check_foreign_library
+            problems.extend(f"{info.filename}: {problem}" for problem in check(apk.read(info), abi))
+    return problems
+
+
 def main(argv: list[str]) -> int:
     if len(argv) >= 3 and argv[0] == "internalize":
         source, destination = Path(argv[1]), Path(argv[2])
@@ -257,6 +363,15 @@ def main(argv: list[str]) -> int:
         if problems:
             return 1
         print(f"android_rust: {', '.join(abis)} passed (ABI, 16 KiB LOAD alignment, stripped, needed)", file=sys.stderr)
+        return 0
+    if len(argv) >= 3 and argv[0] == "check-apk":
+        apk, abis = Path(argv[1]), argv[2:]
+        problems = check_apk(apk, abis)
+        for problem in problems:
+            print(f"android_rust: {problem}", file=sys.stderr)
+        if problems:
+            return 1
+        print(f"android_rust: {apk.name}: {', '.join(abis)} passed (contents, stored, 16 KiB aligned)", file=sys.stderr)
         return 0
     print(__doc__.split("\n\n")[1], file=sys.stderr)
     return 2

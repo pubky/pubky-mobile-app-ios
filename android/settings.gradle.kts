@@ -14,6 +14,18 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        // rustls-platform-verifier's Kotlin component, only from the Maven directory inside the locked
+        // rustls-platform-verifier-android crate, which ../scripts/build-android-rust.sh stages here. Never from a
+        // remote repository; its checksum is in gradle/verification-metadata.xml like every other artifact.
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "rustlsPlatformVerifier"
+                    url = uri("rust-adapter/generated/maven")
+                }
+            }
+            filter { includeGroup("rustls") }
+        }
         google {
             content {
                 includeGroupByRegex("com\\.android.*")
