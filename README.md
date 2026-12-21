@@ -208,6 +208,7 @@ scripts/bootstrap.sh        Builds PubkyAppSpecsKit (a cargo check, then rust/pu
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
 scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
 scripts/upload-dsyms-to-sentry.sh  Release build phase: uploads dSYMs to Sentry (skips with a warning without a token)
+scripts/bootstrap-android.sh  Installs the Android app's pinned JDK and SDK on Linux (android/README.md)
 rust/pubky-app-specs-ffi/   UniFFI crate over pubky-social-specs (v1 helpers, builders and migrator transforms; the frozen 0.x model) and pubky (grant sessions, public reads); build_ios.sh produces PubkyAppSpecsKit's framework
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored PubkyAppSpecs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)
@@ -240,10 +241,10 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys over the fixtures
 PubkyAppLiveTests/          Live contract checks against Nexus, the homeserver, pubky.app and Homegate (PubkyAppLive scheme)
-android/                    The Android app (Kotlin, Jetpack Compose); android/README.md says what exists so far
+android/                    The Android app (Kotlin, Jetpack Compose, Gradle): one screen so far; android/README.md says what exists
 shared/                     Synthetic fixtures and expected results for both apps' tests (empty so far)
-docs/                       Architecture notes, the debug fixtures and launch flags, the device acceptance record,
-                            the feature parity matrix
+docs/                       Architecture notes, the debug fixtures and launch flags, the iPhone and Android
+                            acceptance records, the feature parity matrix
 workspace.toml              The repositories this one is developed alongside (the web app) and the web commit the
                             parity matrix was written against; scripts/workspace.py finds, clones and reads them
 AGENTS.md                   Rules for changes and PRs (CLAUDE.md links to it)
@@ -262,7 +263,8 @@ type is Inter Tight at the design's sizes, icons are Lucide (same as the web), s
 
 See [`docs/architecture.md`](docs/architecture.md) for how sign-in works, how the app's Rust library is called and
 bumped ("Maintenance"), and the limitations inherited from the pinned SDK.
-[`docs/acceptance.md`](docs/acceptance.md) is the physical-iPhone acceptance record.
+[`docs/acceptance.md`](docs/acceptance.md) is the physical-iPhone acceptance record. [`docs/acceptance-android.md`](docs/acceptance-android.md) is the
+Android emulator record.
 
 ## License
 

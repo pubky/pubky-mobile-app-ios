@@ -475,8 +475,8 @@ class CIPlanUnitTests(unittest.TestCase):
             for cls in owners:
                 self.assertIn(cls, known_classes, f"{path} references unknown UI test class {cls}")
 
-    # Monorepo routing: the Linux Rust job (run_rust_linux) and the Android jobs (run_android, consumed from the next
-    # milestone) next to the Apple jobs above.
+    # Monorepo routing: the Linux Rust job (run_rust_linux) and the Android job (run_android) next to the Apple jobs
+    # above.
 
     def test_docs_only_change_runs_no_platform(self) -> None:
         entries = ci_plan.parse_name_status("M\tREADME.md\nM\tdocs/architecture.md\n")
@@ -527,6 +527,16 @@ class CIPlanUnitTests(unittest.TestCase):
         self.assertFalse(plan.run_project_drift, plan.reasons)
         self.assertEqual(plan.ui_test_mode, "skip", plan.reasons)
         self.assertEqual(plan.ui_shards, [])
+        self.assertTrue(plan.run_android, plan.reasons)
+        self.assertFalse(plan.run_rust_linux, plan.reasons)
+
+    def test_android_bootstrap_script_runs_only_the_android_job(self) -> None:
+        plan = ci_plan.plan_from_entries(
+            ci_plan.parse_name_status("M\tscripts/bootstrap-android.sh\n"), self.ui_inventory
+        )
+        self.assertFalse(plan.run_build_and_unit, plan.reasons)
+        self.assertFalse(plan.run_project_drift, plan.reasons)
+        self.assertEqual(plan.ui_test_mode, "skip", plan.reasons)
         self.assertTrue(plan.run_android, plan.reasons)
         self.assertFalse(plan.run_rust_linux, plan.reasons)
 
@@ -655,6 +665,7 @@ class CIPlanUnitTests(unittest.TestCase):
             with self.subTest(output=output):
                 self.assertIn(f"{output}: ${{{{ steps.plan.outputs.{output} }}}}", workflow)
         self.assertIn("needs.preflight.outputs.run_rust_linux == 'true'", workflow)
+        self.assertIn("needs.preflight.outputs.run_android == 'true'", workflow)
 
     def test_backtest_recent_regression_commits(self) -> None:
         """Backtest against real historical commits in origin/main to verify zero missed regressions."""
