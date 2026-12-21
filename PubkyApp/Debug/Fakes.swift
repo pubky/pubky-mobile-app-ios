@@ -119,6 +119,7 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         var migrationStepDelay: Duration = .zero
         var migrationRunCalls = 0
         var migrationFlagCalls = 0
+        var legacySocialDataCalls = 0
     }
 
     private let state: OSAllocatedUnfairLock<State>
@@ -596,6 +597,7 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
 
     var migrationRunCalls: Int { state.withLock { $0.migrationRunCalls } }
     var migrationFlagCalls: Int { state.withLock { $0.migrationFlagCalls } }
+    var legacySocialDataCalls: Int { state.withLock { $0.legacySocialDataCalls } }
 
     func configureMigration(
         flag: Result<UInt32?, SessionCallError> = .success(nil),
@@ -622,7 +624,10 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
     }
 
     fileprivate func hasLegacySocialData() throws -> Bool {
-        try state.withLock { $0.legacySocialDataResult }.get()
+        try state.withLock { state -> Result<Bool, SessionCallError> in
+            state.legacySocialDataCalls += 1
+            return state.legacySocialDataResult
+        }.get()
     }
 
     fileprivate func runSocialV1Migration(

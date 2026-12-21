@@ -104,6 +104,9 @@ pub(crate) enum PortError {
     TooLarge,
     Unsupported,
     Quota,
+    /// The grant itself was refused (a refresh the homeserver answered 401/404): the only outcome that ends the session.
+    AuthRejected,
+    /// A storage 401 that outlived the crate's replays. Retryable, never a sign-out: the bearer may have been replaced.
     Unauthorized,
     RateLimited,
     Network(String),
@@ -119,7 +122,8 @@ impl PortError {
             PortError::TooLarge => "Object exceeds size limit".into(),
             PortError::Unsupported => "Private storage unsupported".into(),
             PortError::Quota => "Homeserver storage quota exceeded".into(),
-            PortError::Unauthorized => "Session expired".into(),
+            PortError::AuthRejected => "Session expired".into(),
+            PortError::Unauthorized => "Retryable unauthorized".into(),
             PortError::RateLimited => "Rate limited".into(),
             PortError::Rejected(status) => format!("Homeserver rejected request (status {status})"),
             PortError::Network(m) | PortError::Other(m) => m.clone(),
@@ -155,7 +159,8 @@ pub(crate) trait MigrationPort: Send + Sync {
 fn app_error_to_port(err: AppError) -> PortError {
     match err {
         AppError::NotFound => PortError::NotFound,
-        AppError::AuthRejected | AppError::Unauthorized => PortError::Unauthorized,
+        AppError::AuthRejected => PortError::AuthRejected,
+        AppError::Unauthorized => PortError::Unauthorized,
         AppError::RateLimited => PortError::RateLimited,
         AppError::Forbidden => PortError::Unsupported,
         AppError::Server { status: 405 | 501 } => PortError::Unsupported,
@@ -168,7 +173,8 @@ fn app_error_to_port(err: AppError) -> PortError {
     }
 }
 
-/// Production `MigrationPort` backed by a held `AppSession` with stale-bearer recovery.
+/// Production `MigrationPort` backed by a held `AppSession`. Every call is replayable: the SDK refreshes and resends a 401,
+/// and the crate invokes it once more (`AppSession::replay_op`).
 pub(crate) struct SessionPort<'a> {
     session: &'a AppSession,
 }
@@ -192,7 +198,7 @@ impl MigrationPort for SessionPort<'_> {
         Box::pin(async move {
             let owned = self.session.owned_path_for(path).map_err(app_error_to_port)?;
             self.session
-                .recover_op(|| async {
+                .replay_op(|| async {
                     self.session
                         .sdk_session()
                         .storage()
@@ -214,7 +220,7 @@ impl MigrationPort for SessionPort<'_> {
             let owned = self.session.owned_path_for(path).map_err(app_error_to_port)?;
             let outcome = self
                 .session
-                .recover_op(|| async {
+                .replay_op(|| async {
                     let response = match self
                         .session
                         .sdk_session()
@@ -265,7 +271,7 @@ impl MigrationPort for SessionPort<'_> {
         Box::pin(async move {
             let owned = self.session.owned_path_for(path).map_err(app_error_to_port)?;
             self.session
-                .recover_op(|| async {
+                .replay_op(|| async {
                     let transport = self
                         .session
                         .transport_url_for(&owned)
@@ -297,7 +303,7 @@ impl MigrationPort for SessionPort<'_> {
             let cursor_ref = cursor.clone();
             match self
                 .session
-                .recover_op(|| async {
+                .replay_op(|| async {
                     let storage = self.session.sdk_session().storage();
                     let mut builder = storage
                         .list(owned.as_str())
@@ -325,16 +331,21 @@ impl MigrationPort for SessionPort<'_> {
 }
 
 /// Reads `/priv/social/v1/_migrated.json` with `PREFLIGHT_READ_TIMEOUT`.
-/// Returns `Ok(None)` on 404, `Ok(Some(rev))` when readable (`0` if malformed), or `Err` on transport/403/timeout.
+/// Returns `Ok(None)` on 404, `Ok(Some(rev))` when readable (`0` if malformed), or `Err` on transport/403/timeout. Only a
+/// refused grant is `AuthRejected`; a 401 the replays did not clear is the retryable `Unauthorized`.
 pub(crate) async fn read_flag_with_timeout(session: &AppSession) -> Result<Option<u32>> {
-    let port = SessionPort::new(session);
+    read_flag_on(&SessionPort::new(session)).await
+}
+
+async fn read_flag_on<P: MigrationPort>(port: &P) -> Result<Option<u32>> {
     let fut = async {
         match port.get(MIGRATION_FLAG_PATH, FLAG_MAX_BYTES).await {
             Ok(None) => Ok(None),
             Ok(Some(bytes)) => Ok(Some(parse_flag_rev(&bytes))),
             Err(PortError::NotFound) => Ok(None),
             Err(PortError::TooLarge) => Ok(Some(0)),
-            Err(PortError::Unauthorized) => Err(AppError::AuthRejected),
+            Err(PortError::AuthRejected) => Err(AppError::AuthRejected),
+            Err(PortError::Unauthorized) => Err(AppError::Unauthorized),
             Err(PortError::Unsupported) => Err(AppError::Forbidden),
             Err(PortError::RateLimited) => Err(AppError::RateLimited),
             Err(PortError::Network(_)) => Err(AppError::Network),
@@ -351,12 +362,16 @@ pub(crate) async fn read_flag_with_timeout(session: &AppSession) -> Result<Optio
 /// Lists at most 1 entry under `/pub/pubky.app/` with `PREFLIGHT_READ_TIMEOUT`.
 /// 404 or empty listing → `Ok(false)`; non-empty → `Ok(true)`; errors propagate so an error never looks empty.
 pub(crate) async fn has_legacy_data_with_timeout(session: &AppSession) -> Result<bool> {
-    let port = SessionPort::new(session);
+    has_legacy_data_on(&SessionPort::new(session)).await
+}
+
+async fn has_legacy_data_on<P: MigrationPort>(port: &P) -> Result<bool> {
     let fut = async {
         match port.list_page(LEGACY_PREFIX, None, 1).await {
             Ok(entries) => Ok(!entries.is_empty()),
             Err(PortError::NotFound) => Ok(false),
-            Err(PortError::Unauthorized) => Err(AppError::AuthRejected),
+            Err(PortError::AuthRejected) => Err(AppError::AuthRejected),
+            Err(PortError::Unauthorized) => Err(AppError::Unauthorized),
             Err(PortError::Unsupported) => Err(AppError::Forbidden),
             Err(PortError::RateLimited) => Err(AppError::RateLimited),
             Err(PortError::Rejected(status)) => Err(AppError::Server { status }),
@@ -655,7 +670,7 @@ where
                 }
                 .into());
             }
-            Err(PortError::Unauthorized) => {
+            Err(PortError::AuthRejected) => {
                 return Err(Stop {
                     code: "SESSION_EXPIRED",
                     message: "Session expired during migration.".into(),
@@ -663,6 +678,7 @@ where
                 }
                 .into());
             }
+            // A residual 401 is the caller's `io_error` or `IO_ERROR`, which the app retries; never `SESSION_EXPIRED`.
             Err(PortError::RateLimited) => {
                 sleep_or_cancel(backoff, cancel).await?;
                 backoff = (backoff.saturating_mul(2)).min(MAX_BACKOFF_MS);
@@ -1204,6 +1220,8 @@ mod tests {
         priv_unsupported: bool,
         fail_put_path: Option<(String, PortError)>,
         fail_get_path: Option<(String, PortError)>,
+        fail_list_prefix: Option<(String, PortError)>,
+        fail_exists_path: Option<(String, PortError)>,
     }
 
     impl MemoryPort {
@@ -1216,6 +1234,8 @@ mod tests {
                 priv_unsupported: false,
                 fail_put_path: None,
                 fail_get_path: None,
+                fail_list_prefix: None,
+                fail_exists_path: None,
             }
         }
 
@@ -1248,6 +1268,11 @@ mod tests {
             Box::pin(async move {
                 if self.priv_unsupported && path.starts_with("/priv/") {
                     return Err(PortError::Unsupported);
+                }
+                if let Some((ref target, ref err)) = self.fail_exists_path {
+                    if path == target {
+                        return Err(err.clone());
+                    }
                 }
                 Ok(self.files.lock().unwrap().contains_key(&leading_slash(path)))
             })
@@ -1305,6 +1330,11 @@ mod tests {
             Box::pin(async move {
                 if self.priv_unsupported && prefix.starts_with("/priv/") {
                     return Err(PortError::Unsupported);
+                }
+                if let Some((ref target, ref err)) = self.fail_list_prefix {
+                    if prefix == target {
+                        return Err(err.clone());
+                    }
                 }
                 let p = leading_slash(prefix);
                 let files = self.files.lock().unwrap();
@@ -1451,10 +1481,10 @@ mod tests {
         assert_eq!(r.error_code.as_deref(), Some("QUOTA"));
         assert_eq!(r.need_bytes, Some(4096));
 
-        // SESSION_EXPIRED
+        // SESSION_EXPIRED: only a refused grant.
         let mut expired = MemoryPort::new();
         expired.seed("/pub/pubky.app/profile.json", br#"{"name":"Alice"}"#.to_vec());
-        expired.fail_put_path = Some(("/pub/social/v1/profile.json".into(), PortError::Unauthorized));
+        expired.fail_put_path = Some(("/pub/social/v1/profile.json".into(), PortError::AuthRejected));
         let r = run_migration(&expired, false, CancelToken::new(), 0, |_| {}).await;
         assert_eq!(r.status, "aborted");
         assert_eq!(r.error_code.as_deref(), Some("SESSION_EXPIRED"));
@@ -1520,5 +1550,61 @@ mod tests {
         assert_eq!(r.status, "done");
         assert_eq!(r.skipped_count, 1);
         assert!(refused_blob.get_stored(MIGRATION_FLAG_PATH).is_some());
+    }
+
+    /// A storage 401 the replays did not clear is retryable wherever the engine meets it: never `SESSION_EXPIRED`, never a
+    /// written flag, and the next run picks the account up again.
+    #[tokio::test]
+    async fn residual_401_is_retryable_io_error_not_session_expired() {
+        // On an object write: the object is an `io_error`, the run is `incomplete`, no flag.
+        let mut on_put = MemoryPort::new();
+        on_put.seed("/pub/pubky.app/profile.json", br#"{"name":"Alice"}"#.to_vec());
+        on_put.fail_put_path = Some(("/pub/social/v1/profile.json".into(), PortError::Unauthorized));
+        let r = run_migration(&on_put, false, CancelToken::new(), 0, |_| {}).await;
+        assert_eq!(r.status, "incomplete");
+        assert_eq!(r.error_code, None);
+        assert!(on_put.get_stored(MIGRATION_FLAG_PATH).is_none());
+
+        // On the flag probe, a listing or the flag write: `IO_ERROR`, which the app retries.
+        let mut on_probe = MemoryPort::new();
+        on_probe.fail_exists_path = Some((MIGRATION_FLAG_PATH.into(), PortError::Unauthorized));
+        let mut on_list = MemoryPort::new();
+        on_list.fail_list_prefix = Some((LEGACY_PREFIX.into(), PortError::Unauthorized));
+        let mut on_flag = MemoryPort::new();
+        on_flag.fail_put_path = Some((MIGRATION_FLAG_PATH.into(), PortError::Unauthorized));
+        for port in [&on_probe, &on_list, &on_flag] {
+            let r = run_migration(port, false, CancelToken::new(), 0, |_| {}).await;
+            assert_eq!(r.status, "aborted");
+            assert_eq!(r.error_code.as_deref(), Some("IO_ERROR"));
+            assert!(port.get_stored(MIGRATION_FLAG_PATH).is_none());
+        }
+
+        // A refused grant on the same calls is the session's end.
+        let mut refused = MemoryPort::new();
+        refused.fail_list_prefix = Some((LEGACY_PREFIX.into(), PortError::AuthRejected));
+        let r = run_migration(&refused, false, CancelToken::new(), 0, |_| {}).await;
+        assert_eq!(r.error_code.as_deref(), Some("SESSION_EXPIRED"));
+    }
+
+    /// The gate's two preflight reads tell a refused grant from a residual 401, which Swift must not sign out on.
+    #[tokio::test]
+    async fn preflight_probes_keep_a_residual_401_retryable() {
+        let mut flag = MemoryPort::new();
+        flag.fail_get_path = Some((MIGRATION_FLAG_PATH.into(), PortError::Unauthorized));
+        assert_eq!(read_flag_on(&flag).await, Err(AppError::Unauthorized));
+        flag.fail_get_path = Some((MIGRATION_FLAG_PATH.into(), PortError::AuthRejected));
+        assert_eq!(read_flag_on(&flag).await, Err(AppError::AuthRejected));
+
+        let mut legacy = MemoryPort::new();
+        legacy.fail_list_prefix = Some((LEGACY_PREFIX.into(), PortError::Unauthorized));
+        assert_eq!(has_legacy_data_on(&legacy).await, Err(AppError::Unauthorized));
+        legacy.fail_list_prefix = Some((LEGACY_PREFIX.into(), PortError::AuthRejected));
+        assert_eq!(has_legacy_data_on(&legacy).await, Err(AppError::AuthRejected));
+
+        // And the port mapping underneath both.
+        assert_eq!(app_error_to_port(AppError::Unauthorized), PortError::Unauthorized);
+        assert_eq!(app_error_to_port(AppError::AuthRejected), PortError::AuthRejected);
+        assert_eq!(read_flag_on(&MemoryPort::new()).await, Ok(None));
+        assert_eq!(has_legacy_data_on(&MemoryPort::new()).await, Ok(false));
     }
 }

@@ -147,6 +147,7 @@ fn server_error(code: u16) -> pubky::Error {
     pubky::Error::Request(pubky::errors::RequestError::Server {
         status: pubky::StatusCode::from_u16(code).unwrap(),
         message: "SECRET".into(),
+        retry_after: Some(Duration::from_secs(7)),
     })
 }
 
@@ -154,6 +155,109 @@ fn validation_error() -> pubky::Error {
     pubky::Error::Request(pubky::errors::RequestError::Validation {
         message: "SECRET".into(),
     })
+}
+
+/// A real transport error, from a connect to a port nobody listens on.
+async fn transport_error() -> pubky::Error {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    drop(listener);
+    let error = reqwest::Client::new()
+        .get(format!("http://{address}/SECRET"))
+        .send()
+        .await
+        .unwrap_err();
+    pubky::Error::Request(pubky::errors::RequestError::Transport(error))
+}
+
+/// One SDK failure of each kind, made afresh for each mapping (the SDK's errors are not `Clone`).
+async fn sdk_error(kind: &str) -> pubky::Error {
+    use pubky::errors::{AuthError, RedirectDenial, RequestError};
+    match kind {
+        "transport" => transport_error().await,
+        "oversized" => pubky::Error::Request(RequestError::Oversized {
+            limit: 16,
+            label: "SECRET".into(),
+        }),
+        "decode" => pubky::Error::Request(RequestError::DecodeJson {
+            message: "SECRET".into(),
+        }),
+        "pkarr" => pubky::Error::Pkarr(pubky::errors::PkarrError::InvalidRecord(
+            "SECRET".into(),
+        )),
+        "build: request timeout too long" => pubky::Error::Build(
+            PubkyHttpClient::builder()
+                .request_timeout(
+                    pubky::PubkyHttpClientBuilder::MAX_REQUEST_TIMEOUT + Duration::from_millis(1),
+                )
+                .build()
+                .err()
+                .filter(|error| matches!(error, pubky::BuildError::RequestTimeoutTooLong(_)))
+                .expect("a timeout past the maximum fails the build"),
+        ),
+        "parse" => pubky::Error::Parse(reqwest::Url::parse("SECRET").unwrap_err()),
+        "expired request" => pubky::Error::Authentication(AuthError::RequestExpired),
+        "redirect declined" => pubky::Error::Authentication(AuthError::RedirectDeclined(
+            RedirectDenial::AccessDenied,
+        )),
+        "auth validation" => pubky::Error::Authentication(AuthError::Validation("SECRET".into())),
+        "request validation" => validation_error(),
+        status => server_error(status.parse().unwrap()),
+    }
+}
+
+/// Every failure the SDK can report for a stored credential or a storage call, mapped explicitly by both and with
+/// nothing of the SDK's text: validation, oversized, decode, timeout and other transport failures, build failures, each
+/// status, and the rest.
+#[tokio::test]
+async fn every_sdk_failure_maps_explicitly_and_redacted() {
+    use AppError::*;
+    let cases = [
+        // kind, storage_error, restore_error
+        ("transport", Network, Network),
+        ("oversized", Network, Network),
+        ("decode", Network, Network),
+        ("pkarr", Network, Network),
+        ("build: request timeout too long", Network, Network),
+        ("parse", invalid(), invalid()),
+        ("expired request", invalid(), invalid()),
+        ("redirect declined", invalid(), invalid()),
+        ("auth validation", invalid(), AuthRejected),
+        ("request validation", invalid(), AuthRejected),
+        ("401", Unauthorized, AuthRejected),
+        ("403", Forbidden, Forbidden),
+        ("404", NotFound, AuthRejected),
+        ("410", Server { status: 410 }, Server { status: 410 }),
+        ("429", RateLimited, RateLimited),
+        ("500", Server { status: 500 }, Server { status: 500 }),
+    ];
+    for (name, storage, restore) in cases {
+        for (operation, mapped, expected) in [
+            ("storage", storage_error(sdk_error(name).await), storage),
+            ("restore", restore_error(sdk_error(name).await), restore),
+        ] {
+            assert_eq!(mapped, expected, "{operation} {name}");
+            assert!(!format!("{mapped:?}").contains("SECRET"), "{operation} {name}");
+            assert!(!mapped.to_string().contains("SECRET"), "{operation} {name}");
+        }
+    }
+
+    // A timeout is a transport failure like any other.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let held = tokio::spawn(async move { listener.accept().await });
+    let timeout = reqwest::Client::new()
+        .get(format!("http://{address}/SECRET"))
+        .timeout(Duration::from_millis(100))
+        .send()
+        .await
+        .unwrap_err();
+    assert!(timeout.is_timeout());
+    let mapped = storage_error(pubky::Error::Request(
+        pubky::errors::RequestError::Transport(timeout),
+    ));
+    assert_eq!(mapped, Network);
+    held.abort();
 }
 
 #[test]
@@ -198,21 +302,238 @@ fn error_mapping_is_operation_specific_and_redacted() {
     }
 }
 
-#[test]
-fn refresh_mapping() {
-    for status in [None, Some(401), Some(404), Some(503)] {
+/// Only a refresh the homeserver refused (401, 404) ends the grant. No status, a success status (a malformed or truncated
+/// answer can carry a 200) and an oversized answer are a refresh that did not get through: `Network`, and the session
+/// survives.
+#[tokio::test]
+async fn refresh_mapping() {
+    for status in [
+        None,
+        Some(200),
+        Some(204),
+        Some(401),
+        Some(403),
+        Some(404),
+        Some(429),
+        Some(503),
+    ] {
         let error = || {
             pubky::Error::CredentialRefresh(pubky::CredentialRefreshError::Request {
                 status: status.map(|s| pubky::StatusCode::from_u16(s).unwrap()),
             })
         };
         let expected = match status {
-            None => AppError::Network,
+            None | Some(200) | Some(204) => AppError::Network,
+            Some(403) => AppError::Forbidden,
+            Some(429) => AppError::RateLimited,
             Some(503) => AppError::Server { status: 503 },
             _ => AppError::AuthRejected,
         };
-        assert_eq!(storage_error(error()), expected);
-        assert_eq!(restore_error(error()), expected);
+        assert_eq!(storage_error(error()), expected, "{status:?}");
+        assert_eq!(restore_error(error()), expected, "{status:?}");
+    }
+    let oversized =
+        || pubky::Error::CredentialRefresh(pubky::CredentialRefreshError::Oversized { limit: 16 });
+    assert_eq!(storage_error(oversized()), AppError::Network);
+    assert_eq!(restore_error(oversized()), AppError::Network);
+
+    // The session survives such a refresh: the upload ends in a retryable `Network`, and the next call goes through.
+    let metrics = Metrics::default();
+    let mutex = Mutex::new(());
+    let result = recover(
+        &mutex,
+        &metrics,
+        || async { "redacted".to_string() },
+        || async { Err(storage_error(oversized())) },
+        || std::future::ready(unauthorized::<()>()),
+    )
+    .await;
+    assert_eq!(result, Err(AppError::Network));
+    assert_eq!(metrics.forces.load(SeqCst), 0);
+    assert_eq!(
+        recover(
+            &mutex,
+            &metrics,
+            || async { "redacted".to_string() },
+            || async { Ok(()) },
+            || std::future::ready(Ok(())),
+        )
+        .await,
+        Ok(())
+    );
+}
+
+/// A replayable call: the crate invokes the SDK at most twice on a 401, never forcing a refresh, and stops at once on any
+/// other failure. These count invocations of a scripted attempt; what each one sends over HTTP is counted at a real
+/// homeserver in `fixture::replayable_calls_counted_at_the_homeserver`.
+#[tokio::test]
+async fn replay_caps_persistent_401() {
+    for (sequence, expected, invocations) in [
+        (vec![0], Ok(()), 1),
+        (vec![2, 0], Ok(()), 2),
+        (vec![2, 2], Err(AppError::Unauthorized), 2),
+        (vec![2, 2, 2, 2], Err(AppError::Unauthorized), 2),
+        (vec![3], Err(AppError::AuthRejected), 1),
+        (vec![2, 3], Err(AppError::AuthRejected), 2),
+        (vec![4], Err(AppError::Network), 1),
+        (vec![1], Err(AppError::Network), 1),
+        (vec![5], Err(AppError::Cancelled), 1),
+    ] {
+        let metrics = Metrics::default();
+        let calls = AtomicU64::new(0);
+        let mut script = sequence.clone().into_iter();
+        let result = replay(&metrics, || {
+            calls.fetch_add(1, SeqCst);
+            std::future::ready(match script.next().unwrap() {
+                0 => Ok(()),
+                1 => Err(SendError::ConnectionLost),
+                2 => unauthorized(),
+                3 => Err(SendError::App(AppError::AuthRejected)),
+                4 => Err(SendError::App(AppError::Network)),
+                _ => Err(SendError::App(AppError::Cancelled)),
+            })
+        })
+        .await;
+        assert_eq!(result, expected, "{sequence:?}");
+        assert_eq!(calls.load(SeqCst), invocations, "{sequence:?}");
+        assert_eq!(metrics.sends.load(SeqCst), invocations, "{sequence:?}");
+        assert_eq!(metrics.forces.load(SeqCst), 0);
+    }
+}
+
+/// Cancelling a replayable call stops it between and during invocations, without a further send.
+#[tokio::test(flavor = "multi_thread")]
+async fn replay_stops_on_cancel() {
+    let token = CancelToken::new();
+    let started = Arc::new(tokio::sync::Notify::new());
+    let calls = Arc::new(AtomicU64::new(0));
+    let worker = {
+        let token = token.clone();
+        let started = started.clone();
+        let calls = calls.clone();
+        tokio::spawn(work(token, async move {
+            let metrics = Metrics::default();
+            replay(&metrics, || {
+                let started = started.clone();
+                let calls = calls.clone();
+                async move {
+                    calls.fetch_add(1, SeqCst);
+                    started.notify_one();
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    unauthorized::<()>()
+                }
+            })
+            .await
+        }))
+    };
+    started.notified().await;
+    token.cancel();
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(1), worker)
+            .await
+            .unwrap()
+            .unwrap(),
+        Err(AppError::Cancelled)
+    );
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert_eq!(calls.load(SeqCst), 1);
+}
+
+/// The confirmation compares the answered URL with the one the write was sent to, and resolves once more on a mismatch,
+/// so a transport that changed in between (PKARR, a direct endpoint back after an ICANN fallback) is not a redirect.
+#[tokio::test]
+async fn write_confirmation_tolerates_a_changed_destination_once() {
+    let owner = pubky::Keypair::random().public_key();
+    let issuer = pubky::Keypair::random().public_key();
+    let direct = issuer_transport_url(&owner, &issuer, "/pub/pubky.app/posts/1").unwrap();
+    let mut icann = direct.clone();
+    icann.set_host(Some("homeserver.example")).unwrap();
+    let mut elsewhere = direct.clone();
+    elsewhere.set_path("/elsewhere");
+    let unreachable = || async { panic!("a match needs no second resolution") };
+
+    // Answered where it was sent, on either route.
+    assert_eq!(confirm_write_url(&direct, &direct, unreachable()).await, Ok(()));
+    assert_eq!(confirm_write_url(&icann, &icann, unreachable()).await, Ok(()));
+    // Sent on one route, answered on the other, which is where it resolves now.
+    assert_eq!(
+        confirm_write_url(&direct, &icann, async { Ok(icann.clone()) }).await,
+        Ok(())
+    );
+    assert_eq!(
+        confirm_write_url(&icann, &direct, async { Ok(direct.clone()) }).await,
+        Ok(())
+    );
+    // Answered somewhere neither resolution names: a followed redirect.
+    assert_eq!(
+        confirm_write_url(&direct, &elsewhere, async { Ok(direct.clone()) }).await,
+        Err(SendError::App(AppError::Server { status: 300 }))
+    );
+    assert_eq!(
+        confirm_write_url(&direct, &elsewhere, async { Ok(icann.clone()) }).await,
+        Err(SendError::App(AppError::Server { status: 300 }))
+    );
+    // A second resolution that fails is that failure, not a success.
+    assert_eq!(
+        confirm_write_url(&direct, &icann, async { Err(AppError::Network) }).await,
+        Err(SendError::App(AppError::Network))
+    );
+}
+
+/// The transport URL of an owned write: the SDK's own for the owner's resource, with only the host changed to the issuer.
+/// The owner appears once, in the path; names are encoded once; nothing of the owner's PKARR record is involved.
+#[test]
+fn issuer_transport_url_changes_only_the_host() {
+    let owner = pubky::Keypair::random().public_key();
+    let issuer = pubky::Keypair::random().public_key();
+    for (path, encoded) in [
+        ("/pub/pubky.app/posts/1", "/pub/pubky.app/posts/1"),
+        ("/priv/social/v1/_migrated.json", "/priv/social/v1/_migrated.json"),
+        ("/pub/social/v1/files/My File.png", "/pub/social/v1/files/My%20File.png"),
+        ("/pub/a/ü%2F", "/pub/a/%C3%BC%252F"),
+        ("/pub/dir/", "/pub/dir/"),
+    ] {
+        let url = issuer_transport_url(&owner, &issuer, path).unwrap();
+        let sdk = pubky::PubkyResource::new(owner.clone(), path)
+            .unwrap()
+            .to_transport_url()
+            .unwrap();
+        assert_eq!(url.host_str(), Some(issuer.z32().as_str()), "{path}");
+        assert_eq!(url.path(), sdk.path(), "{path}");
+        assert_eq!(url.scheme(), sdk.scheme(), "{path}");
+        assert_eq!(url.path(), format!("/storage/{}{encoded}", owner.z32()), "{path}");
+        assert_eq!(url.as_str().matches(&owner.z32()).count(), 1, "{path}");
+    }
+    for bad in ["/pub/../x", "/pub//x", ""] {
+        assert!(issuer_transport_url(&owner, &issuer, bad).is_err(), "{bad:?}");
+    }
+}
+
+/// SDK 0.20 holds a path's plain name (`ResourcePath::as_str`) and encodes it once, at the transport. An owned path keeps
+/// that plain name, from an absolute path or a `pubky://` address of the owner, and refuses any other owner.
+#[test]
+fn owned_paths_keep_plain_names() {
+    let owner = pubky::Keypair::random().public_key();
+    let other = pubky::Keypair::random().public_key();
+    for plain in [
+        "/pub/social/v1/files/My File.png",
+        "/priv/app.pubky/v1/last_read.json",
+        "/pub/a/ü",
+        "/pub/a/100%25",
+    ] {
+        assert_eq!(owned_path(&owner, plain).unwrap(), plain);
+        assert_eq!(
+            owned_path(&owner, &format!("pubky://{}{plain}", owner.z32())).unwrap(),
+            plain
+        );
+        assert_eq!(
+            owned_path(&owner, &format!("pubky{}{plain}", owner.z32())).unwrap(),
+            plain
+        );
+        assert!(matches!(
+            owned_path(&other, &format!("pubky://{}{plain}", owner.z32())),
+            Err(AppError::Validation { .. })
+        ));
     }
 }
 
@@ -369,7 +690,7 @@ async fn upload_to(
         if !response.status().is_success() {
             return Err(status_error(response.status().as_u16(), false).into());
         }
-        check_final_url(&url, &response)
+        check_final_url(&url, response.url())
     })
     .await
 }
@@ -625,14 +946,7 @@ async fn assert_303_is_an_error(method: pubky::Method, body: Option<&'static str
     let client = PubkyHttpClient::new().unwrap();
     let metrics = Metrics::default();
     let result = tokio::time::timeout(Duration::from_secs(10), async {
-        let result = recover(
-            &Mutex::new(()),
-            &metrics,
-            || async { "redacted".to_string() },
-            || async { panic!("a redirect must not refresh") },
-            || write_to(&client, method.clone(), url.clone(), body),
-        )
-        .await;
+        let result = replay(&metrics, || write_to(&client, method.clone(), url.clone(), body)).await;
         server.await.unwrap();
         result
     })
