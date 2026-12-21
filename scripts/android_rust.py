@@ -296,11 +296,13 @@ def check_library(data: bytes, abi: str) -> list[str]:
 
 
 def check_libs(directory: Path, abis: list[str]) -> list[str]:
-    """Problems with a jniLibs-style directory: exactly `abis`, each a real directory holding exactly the crate's
-    library as a regular file (no symbolic links)."""
+    """Problems with a jniLibs-style directory: a real directory holding exactly `abis`, each a real directory holding
+    exactly the crate's library as a regular file (no symbolic links, the directory itself included)."""
     unknown = sorted(set(abis) - set(ABI_MACHINES))
     if unknown:
         return [f"unsupported ABI: {', '.join(unknown)}"]
+    if directory.is_symlink():
+        return [f"{directory} is a symbolic link"]
     if not directory.is_dir():
         return [f"{directory} is not a directory"]
     problems = []

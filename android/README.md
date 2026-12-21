@@ -157,9 +157,10 @@ checkout (and again after any change under `../rust/`):
 5. copies rustls-platform-verifier's Kotlin component (a local Maven repository inside the
    `rustls-platform-verifier-android` crate) from the crate `cargo metadata --locked` resolves for Android;
 6. checks the stripped libraries (`../scripts/android_rust.py check-libs`): exactly the two ABI directories with one
-   library each, as a real directory and a regular file (a symbolic link is refused, dangling or not); a 64-bit shared
-   object for the right machine; every LOAD segment aligned to 16 KiB or more; no symbol table or debug sections; only
-   Android system libraries needed (`libc`, `libm`, `libdl`, `liblog`, `libandroid`);
+   library each, all real directories and regular files (a symbolic link, the checked directory included, is refused,
+   dangling or not); a 64-bit shared object for the right machine; every LOAD segment aligned to 16 KiB or more; no
+   symbol table or debug sections; only Android system libraries needed (`libc`, `libm`, `libdl`, `liblog`,
+   `libandroid`);
    UniFFI's contract-version function and the JNI entry point (`Java_app_pubky_rustadapter_RustPlatform_nativeInit`)
    exported.
 

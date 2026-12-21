@@ -330,6 +330,22 @@ class CheckLibsTests(unittest.TestCase):
                 [f"{root / 'arm64-v8a'} is a symbolic link", f"{root / 'x86_64' / LIBRARY} is a symbolic link"],
             )
 
+    def test_a_symlink_as_the_directory_itself_is_reported(self) -> None:
+        # Resolving to a layout that passes on its own, and dangling.
+        with tempfile.TemporaryDirectory() as directory:
+            real = self.layout(
+                Path(directory) / "real",
+                {f"arm64-v8a/{LIBRARY}": make_elf(), f"x86_64/{LIBRARY}": make_elf(machine=X86_64)},
+            )
+            self.assertEqual(check_libs(real, ["arm64-v8a", "x86_64"]), [])
+            linked = Path(directory) / "jniLibs"
+            linked.symlink_to(real, target_is_directory=True)
+            dangling = Path(directory) / "dangling"
+            dangling.symlink_to(Path(directory) / "nowhere", target_is_directory=True)
+            for link in (linked, dangling):
+                with self.subTest(link=link.name):
+                    self.assertEqual(check_libs(link, ["arm64-v8a", "x86_64"]), [f"{link} is a symbolic link"])
+
     def test_unsupported_abi_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             self.assertEqual(check_libs(Path(directory), ["armeabi-v7a"]), ["unsupported ABI: armeabi-v7a"])
