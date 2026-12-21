@@ -2,8 +2,8 @@ import Foundation
 import PubkyAppSpecsKit
 import Testing
 
-/// Contract gate for PubkyAppSpecsKit (pubky-app-specs 0.8.1 through UniFFI as a dynamic framework):
-/// ids and paths must match the npm package.
+/// Contract gate for PubkyAppSpecsKit (pubky-social-specs through UniFFI as a dynamic framework; the 0.x builders use
+/// its `legacy_v0` module, the frozen pubky-app-specs 0.8.1 model): ids and paths must match the npm package.
 struct PubkyAppSpecsKitContractTests {
     let author = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy"
     let followee = "ihgjy51fdnaingcp8rum1omfzd6p8bhm7usune41grd97dho5cwy"
@@ -193,7 +193,7 @@ struct PubkyAppSpecsKitContractTests {
         #expect(articleContent(title: "\u{FEFF}T\u{3000}", body: "\u{85}b") == "{\"title\":\"T\",\"body\":\"\u{85}b\"}", "U+FEFF is trimmed, U+0085 is kept")
     }
 
-    // MARK: Social v1 reads (pubky-social-specs 1.0.0-rc.2), the CI-run copy of src/social_v1.rs's vectors
+    // MARK: Social v1 reads (pubky-social-specs 1.0.0), the CI-run copy of src/social_v1.rs's vectors
 
     @Test func v1MediaFilenameIsTheRawFilenameOfV1PublicMediaOnly() {
         let hash = "AKSZ57W2RFKHV1EHK007FQQ8TW"

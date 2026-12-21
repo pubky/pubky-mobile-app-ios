@@ -4,7 +4,7 @@ Native SwiftUI iPhone app for [Pubky](https://pubky.app), built to reach feature
 ([`pubky/franky`](https://github.com/pubky/franky)) while reusing its data model and design system. It signs in
 with [Pubky Ring](https://pubkyring.app/) or [Bitkit](https://bitkit.to/), reads the social graph from Nexus, and
 writes to the user's homeserver:
-objects built by [`pubky-app-specs`](https://github.com/pubky/pubky-app-specs) (and the web's own `settings.json`)
+objects built by [`pubky-social-specs`](https://github.com/pubky/pubky-social-specs) (and the web's own `settings.json`)
 and file bytes (photos, videos, audio and other files), through the app's own Rust crate over the
 [`pubky`](https://github.com/pubky/pubky-homeserver) SDK.
 
@@ -143,13 +143,13 @@ builds unless `Config/Local.xcconfig` sets `SENTRY_DSN`. Unit test runs and the 
 report. On the Mac that archives for TestFlight, set up the dSYM upload once so crash reports are readable:
 `brew install getsentry/tools/sentry-cli && sentry-cli login` (see `scripts/upload-dsyms-to-sentry.sh`).
 
-`PubkyAppSpecsKit` (write-object builders and URI helpers from `pubky-app-specs`, the social v1 builders, URI helpers
-and migration transforms from `pubky-social-specs`, and the grant sessions, owned
+`PubkyAppSpecsKit` (the social v1 builders, URI helpers and migration transforms from `pubky-social-specs`, the 0.x
+builders and URI helpers from its frozen `legacy_v0` model, and the grant sessions, owned
 homeserver requests and public reads over the `pubky` SDK) is built by `bootstrap.sh` from `rust/pubky-app-specs-ffi/` and
 vendored into the ignored `Packages/PubkyAppSpecsKit/Vendor/`. Until it has run, the package cannot resolve and the project
 does not build. It needs Rust and takes a couple of minutes the first time. To add a builder, add a
 `#[uniffi::export]` function to `rust/pubky-app-specs-ffi/src/lib.rs` and run `rust/pubky-app-specs-ffi/build_ios.sh`.
-To track a new `pubky-app-specs` release, bump the version in its `Cargo.toml` and rerun. A new `pubky` release goes through the
+To track a new `pubky-social-specs` release, bump its exact pin in the crate's `Cargo.toml` and rerun. A new `pubky` release goes through the
 checklist in `docs/architecture.md`, "Maintenance". Its integration tests need a local Postgres with a CREATEDB role
 (`TEST_PUBKY_CONNECTION_STRING`).
 
@@ -206,8 +206,8 @@ scripts/bootstrap.sh        Builds PubkyAppSpecsKit (a cargo check, then rust/pu
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
 scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
 scripts/upload-dsyms-to-sentry.sh  Release build phase: uploads dSYMs to Sentry (skips with a warning without a token)
-rust/pubky-app-specs-ffi/   UniFFI crate over pubky-app-specs, pubky-social-specs (v1 helpers, builders and migrator transforms) and pubky (grant sessions, public reads); build_ios.sh produces PubkyAppSpecsKit's framework
-Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored pubky-app-specs dynamic framework
+rust/pubky-app-specs-ffi/   UniFFI crate over pubky-social-specs (v1 helpers, builders and migrator transforms; the frozen 0.x model) and pubky (grant sessions, public reads); build_ios.sh produces PubkyAppSpecsKit's framework
+Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored PubkyAppSpecs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)
   App/                      @main, AppDependencies (live wiring; fixtures in Debug)
   Configuration/            AppConfiguration (Nexus, CDN, web app and Homegate URLs, the sign-up homeserver), FeatureFlags
@@ -245,7 +245,7 @@ AGENTS.md                   Rules for changes and PRs (CLAUDE.md links to it)
 ## How it maps to the web app
 
 The web app is the reference for behaviour and data: Nexus endpoints and query parameters follow its `*.api.ts`
-files, the homeserver paths and JSON follow `pubky-app-specs`, feed filters mirror its `REACH` / `SORT` / `CONTENT`,
+files, the homeserver paths and JSON follow `pubky-social-specs`, feed filters mirror its `REACH` / `SORT` / `CONTENT`,
 notifications reuse its copy, tag colours use the same hash, and settings use its `SettingsState` document and
 "newer wins" rule. When in doubt about a behaviour, read the corresponding franky component first.
 
