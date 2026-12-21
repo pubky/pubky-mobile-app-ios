@@ -603,7 +603,7 @@ final class ComposerModel {
         ComposerDraft(context: context, text: text, isArticle: isArticle, articleTitle: articleTitle, tags: explicitTags, tagDraft: tagDraft)
     }
 
-    /// Keeps what is typed for the next launch (iOS only: the web keeps no draft), or forgets the saved one when nothing
+    /// Keeps what is typed for the next launch (web autosaves the open composer too), or forgets the saved one when nothing
     /// is worth keeping. The view calls it when the app leaves the foreground. Not for an edit, without a store, or once
     /// the homeserver has accepted the post.
     func saveDraft() {
