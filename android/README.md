@@ -8,27 +8,34 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
 
 - A Gradle project that builds with pinned versions of every tool (see [Pins](#pins)), and a script that installs
   them on Linux.
-- One screen: a Compose activity showing the app's name, with a stable test tag (`home.appName`). There is no
-  sign-in and no data yet; nothing the app shows uses the network.
+- The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
+  Material 3's navigation bar, one `NavHost` with a saved back stack per destination, system back and state restored
+  after rotation and process death (`app.pubky.navigation`). Home shows the app's name; the others show one shared
+  "Coming soon" screen. There is no sign-in and no data yet; nothing the app shows uses the network.
+- The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
+  (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
+  spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
+  drawables (ISC licence beside the font's).
 - The shared Rust crate inside the app: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and x86_64
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation) and `PublicReads` (the crate's public reads), which no screen uses
   yet.
-- JVM unit tests (the app container; the adapter's error mapping), a Compose UI test and the Rust smoke test
+- JVM unit tests (the app container, the destinations; the adapter's error mapping), Compose UI tests (the navigation
+  journey, the bottom bar at twice the font size) and the Rust smoke test
   (`RustCrateSmokeTest`), which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
 - CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
   libraries, assembles the debug and minified builds and checks their native libraries, assembles the instrumentation
   test APKs for debug and minified, runs Android lint and the JVM unit tests; `android-emulator` runs the instrumented
   tests on an emulator. `android` is the required-check gate over both.
 
-Not yet: callback URL schemes and intent filters, signing, a launcher icon and the design system's theme.
+Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 
 ## Layout
 
 | Path | Holds |
 |------|-------|
-| `app/` | The application. Feature packages under `app.pubky` (`home/`), not a module per feature; shared UI in `ui/`. |
+| `app/` | The application. Feature packages under `app.pubky` (`home/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
@@ -238,6 +245,7 @@ given.
 | Kotlin, Compose compiler plugin | 2.5.0 | Maven Central, `kotlinlang.org/docs/releases.html`, `kotlinlang.org/docs/gradle-configure-project.html` (compatibility table). |
 | Compose BOM | 2026.12.00 (Compose UI 1.13.1, Material 3 1.5.0) | Google Maven (`androidx.compose:compose-bom`). |
 | activity-compose | 1.13.1 | Google Maven. |
+| Navigation for Compose | 2.10.2 | Google Maven (`androidx.navigation:navigation-compose`), the newest stable. Navigation 3 (1.2.2) leaves saving each destination's back stack to the app. |
 | JUnit, AndroidX Test | JUnit 4.13.2, `androidx.test.ext:junit` 1.3.0, `androidx.test:runner` 1.7.0 | Maven Central, Google Maven. |
 | compileSdk, targetSdk | 37.2 (`android-37.2`), 37 | Google's SDK repository manifest (`dl.google.com/android/repository/repository2-3.xml`). API 37 is AGP 9.4's maximum; Compose 1.13.1 requires compileSdk 37.1 or later. |
 | Build tools | 37.0.0 | Same manifest (38.0.0 is a release candidate). |
