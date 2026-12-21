@@ -8,7 +8,8 @@ Given a Git diff (or explicit --status-file for testing), decides:
   3. ui_test_mode: "skip" | "selected" | "full" for PubkyAppUITests (173 tests, ~63 min serial),
      along with explicit -only-testing targets and optional timing-balanced shards.
   4. run_rust_linux: whether the shared Rust crate's tests run on Linux.
-  5. run_android: whether the Android job (android-build: assemble, lint and JVM unit tests of android/) runs.
+  5. run_android: whether the Android jobs run (android-build: assemble, lint and JVM unit tests of android/;
+     android-emulator: the instrumentation tests on an x86_64 emulator).
 
 The repository is a monorepo. Path classes and the jobs they reach:
   - docs and other non-build files: nothing.
@@ -72,14 +73,16 @@ NON_BUILD_PREFIXES = (
 # unknown and runs every platform.
 ANDROID_PREFIXES = ("android/",)
 # bootstrap-android.sh installs the JDK, Android SDK and NDK the Android job builds with; build-android-rust.sh and
-# android_rust.py build the shared crate for Android and check the result. No other job reads them (the crate's own
-# changes, under rust/, still reach every platform).
+# android_rust.py build the shared crate for Android and check the result; ci-android-emulator.sh runs the emulator
+# job. No other job reads them (the crate's own changes, under rust/, still reach every platform).
 ANDROID_ONLY_EXACT_FILES = frozenset(
     {
         "scripts/bootstrap-android.sh",
         "scripts/build-android-rust.sh",
         "scripts/android_rust.py",
+        "scripts/ci-android-emulator.sh",
         "scripts/test_android_rust.py",
+        "scripts/test_ci_android_emulator.py",
     }
 )
 SHARED_PREFIXES = ("rust/", "shared/")

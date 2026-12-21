@@ -536,6 +536,8 @@ class CIPlanUnitTests(unittest.TestCase):
             "scripts/build-android-rust.sh",
             "scripts/android_rust.py",
             "scripts/test_android_rust.py",
+            "scripts/ci-android-emulator.sh",
+            "scripts/test_ci_android_emulator.py",
         ]:
             with self.subTest(path=path):
                 plan = ci_plan.plan_from_entries(ci_plan.parse_name_status(f"M\t{path}\n"), self.ui_inventory)

@@ -16,13 +16,13 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
   public API so far is `PubkyCore` (initialisation) and `PublicReads` (the crate's public reads), which no screen uses
   yet.
 - JVM unit tests (the app container; the adapter's error mapping), a Compose UI test and the Rust smoke test
-  (`RustCrateSmokeTest`), which compile but have not run on an emulator yet (see [Emulator check](#emulator-check)).
+  (`RustCrateSmokeTest`), which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
 - CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
   libraries, assembles the debug and minified builds and checks their native libraries, assembles the instrumentation
-  test APKs for debug and minified, runs Android lint and the JVM unit tests. `android` is its required-check gate.
+  test APKs for debug and minified, runs Android lint and the JVM unit tests; `android-emulator` runs the instrumented
+  tests on an emulator. `android` is the required-check gate over both.
 
-Not yet: an emulator run in CI, callback URL schemes and intent filters, signing, a launcher icon and the design
-system's theme.
+Not yet: callback URL schemes and intent filters, signing, a launcher icon and the design system's theme.
 
 ## Layout
 
@@ -205,8 +205,23 @@ Linux server.
 ## Emulator check
 
 There is no physical Android phone; every Android result is an emulator result, recorded as one. This Linux server
-cannot run an emulator (no KVM). Emulators run on the maintainer's MacBook (ARM64 system image) and, from the Rust
-integration on, on GitHub's Linux runners. Results go in [`../docs/acceptance-android.md`](../docs/acceptance-android.md).
+cannot run an emulator (no KVM). Emulators run on the maintainer's MacBook (ARM64 system image) and on GitHub's Linux
+runners. Results go in [`../docs/acceptance-android.md`](../docs/acceptance-android.md).
+
+CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub's Linux runner with KVM:
+
+- the image: API 37.2, Google APIs, x86_64 with **16 KiB pages** (`google_apis_ps16k`, r8), on emulator 37.3.10, both
+  pinned by URL, SHA-1 (Google's) and SHA-256. The job fails unless the booted device reports ABI `x86_64` and page
+  size 16384, so loading the native libraries there checks their 16 KiB alignment at run time too;
+- every instrumented test against the debug build, then `RustCrateSmokeTest` against the minified build (R8), then a
+  cold start of the minified app that must still be running after 5 s with no crash record of its own in logcat
+  (`ci-android-emulator.sh crashed`: a crash of another process on the emulator is not blamed on it), with a
+  screenshot. `am instrument` exits 0 whatever happens, so the script reads the runner's own `OK (n tests)` summary;
+- it installs the APKs `android-build` uploaded, and keeps the emulator's log, logcat, the instrumentation output and
+  the screenshot as the `android-emulator-output` artifact for 14 days.
+
+The script refuses to run without a usable `/dev/kvm`, so it never starts an emulator on this server. arm64-v8a is
+built and checked statically only: no ARM64 emulator runs in CI.
 
 ## Pins
 

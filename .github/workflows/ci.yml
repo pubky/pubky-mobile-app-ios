@@ -432,7 +432,7 @@ jobs:
   # libraries' static checks (scripts/build-android-rust.sh), the debug and minified (R8) builds and their native
   # libraries' checks, the instrumentation test APKs for debug and minified (compiled, not run), Android lint and the
   # JVM unit tests of both modules. The toolchain comes from scripts/bootstrap-android.sh, exactly as on a developer's
-  # machine. No emulator yet.
+  # machine. The emulator runs in android-emulator, below.
   android-build:
     needs: preflight
     if: needs.preflight.outputs.run_android == 'true'
@@ -581,6 +581,19 @@ jobs:
         working-directory: android
         run: ./gradlew --stacktrace testDebugUnitTest
 
+      # The emulator job installs these; it builds nothing itself.
+      - name: Upload the APKs for the emulator
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-apks
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/minified/app-minified.apk
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            android/app/build/outputs/apk/androidTest/minified/app-minified-androidTest.apk
+          if-no-files-found: error
+          retention-days: 3
+
       - name: Stop Gradle
         if: always()
         working-directory: android
@@ -606,11 +619,88 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  # Stable status check for branch protection, as rust-linux is for the Rust tests: passes when android-build passed
-  # or was skipped by the plan, and fails when preflight failed or the plan value is missing.
+  # The instrumented tests on an x86_64 emulator with 16 KiB pages (API 37.2, Google APIs), on GitHub's Linux runner
+  # with KVM: every test against the debug build, then the Rust smoke test against the minified (R8) build, then a cold
+  # start of the minified app with a screenshot. Installs the APKs android-build made. scripts/ci-android-emulator.sh
+  # pins and checks the emulator and image. arm64-v8a is not run anywhere in CI (no ARM64 emulator on these runners).
+  android-emulator:
+    needs: [preflight, android-build]
+    if: needs.preflight.outputs.run_android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      PUBKY_EMULATOR_SDK: ${{ github.workspace }}/../android-emulator-sdk
+      PUBKY_EMULATOR_OUT: ${{ github.workspace }}/emulator-output
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the APKs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-apks
+          path: apks
+
+      # GitHub's documented way to let the runner user open /dev/kvm.
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          ls -l /dev/kvm
+
+      - name: Restore the emulator downloads
+        id: emulator-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PUBKY_EMULATOR_SDK }}/.downloads
+          key: android-emulator-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci-android-emulator.sh') }}
+
+      - name: Install the emulator
+        run: scripts/ci-android-emulator.sh install
+
+      - name: Save the emulator downloads
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.emulator-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ env.PUBKY_EMULATOR_SDK }}/.downloads
+          key: ${{ steps.emulator-cache.outputs.cache-primary-key }}
+
+      - name: Boot the emulator
+        run: scripts/ci-android-emulator.sh start
+
+      - name: Instrumented tests against the debug build
+        run: scripts/ci-android-emulator.sh instrument apks/debug/app-debug.apk apks/androidTest/debug/app-debug-androidTest.apk app.pubky.mobile.debug
+
+      - name: Rust smoke test against the minified build
+        run: scripts/ci-android-emulator.sh instrument apks/minified/app-minified.apk apks/androidTest/minified/app-minified-androidTest.apk app.pubky.mobile.minified app.pubky.RustCrateSmokeTest
+
+      - name: Cold start of the minified app
+        run: scripts/ci-android-emulator.sh launch apks/minified/app-minified.apk app.pubky.mobile.minified
+
+      - name: Stop the emulator
+        if: always()
+        run: scripts/ci-android-emulator.sh stop
+
+      - name: Upload the emulator output
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-emulator-output
+          path: ${{ env.PUBKY_EMULATOR_OUT }}
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Stable status check for branch protection, as rust-linux is for the Rust tests: passes when android-build and
+  # android-emulator passed, or were both skipped by the plan, and fails when preflight failed or the plan value is
+  # missing.
   android:
     name: android
-    needs: [preflight, android-build]
+    needs: [preflight, android-build, android-emulator]
     if: always() && !cancelled()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -620,22 +710,23 @@ jobs:
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           RUN_ANDROID: ${{ needs.preflight.outputs.run_android }}
           ANDROID_RESULT: ${{ needs.android-build.result }}
+          EMULATOR_RESULT: ${{ needs.android-emulator.result }}
         run: |
           if [[ "$PREFLIGHT_RESULT" != "success" ]]; then
             echo "::error::preflight did not succeed ($PREFLIGHT_RESULT)."
             exit 1
           fi
-          # Only an explicit "false" from the plan, with the job actually skipped, passes without a build. A missing
+          # Only an explicit "false" from the plan, with both jobs actually skipped, passes without a build. A missing
           # or unexpected plan value falls through and fails.
-          if [[ "$RUN_ANDROID" == "false" && "$ANDROID_RESULT" == "skipped" ]]; then
+          if [[ "$RUN_ANDROID" == "false" && "$ANDROID_RESULT" == "skipped" && "$EMULATOR_RESULT" == "skipped" ]]; then
             echo "Android build skipped per preflight plan."
             exit 0
           fi
-          if [[ "$RUN_ANDROID" != "true" || "$ANDROID_RESULT" != "success" ]]; then
-            echo "::error::android-build did not succeed (plan: '$RUN_ANDROID', result: $ANDROID_RESULT)."
+          if [[ "$RUN_ANDROID" != "true" || "$ANDROID_RESULT" != "success" || "$EMULATOR_RESULT" != "success" ]]; then
+            echo "::error::android-build or android-emulator did not succeed (plan: '$RUN_ANDROID', build: $ANDROID_RESULT, emulator: $EMULATOR_RESULT)."
             exit 1
           fi
-          echo "Android build succeeded."
+          echo "Android build and emulator tests succeeded."
 
   # PubkyApp.xcodeproj is generated from project.yml: fail when they disagree.
   project-drift:
