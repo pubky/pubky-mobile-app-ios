@@ -106,6 +106,7 @@ struct ComposerView: View {
                                 isFocused: $model.isFocused,
                                 placeholder: model.placeholder,
                                 isEditable: model.isEditable,
+                                maxLength: model.textMaxLength,
                                 accessibilityIdentifier: AccessibilityID.composerText
                             )
                             // Centre the first line on the avatar.

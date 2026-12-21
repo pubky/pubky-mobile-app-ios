@@ -33,6 +33,20 @@ struct PostEditTests {
         #expect(rig.model.hasContent, "the prefilled text counts, so closing asks first")
     }
 
+    @Test func anEditOverTheLimitOpensWholeAndOnlyShrinks() throws {
+        // 1001 characters to specs, which accepted it; 2002 UTF-16 units to the composer, over its 2000.
+        let content = String(repeating: "👍", count: 1001)
+        let rig = ComposerTestRig(context: .edit(try ComposerTestRig.ownPost(content: content)))
+        #expect(rig.model.text == content, "never cut")
+        #expect(rig.model.characterCount == 2002 && rig.model.isOverLimit)
+        #expect(!rig.model.canPublish, "Save is blocked while over the limit")
+        #expect(rig.model.postAccessibilityLabel == "Edit, 2 characters over the limit")
+        rig.type(content + "a")
+        #expect(rig.model.text == content, "adding is refused")
+        rig.type(String(repeating: "👍", count: 1000))
+        #expect(rig.model.characterCount == 2000 && rig.model.canPublish, "deleting one emoji brings it to the limit")
+    }
+
     @Test func anArticleEditOpensOnItsTitleAndBody() throws {
         let envelope = SocialWriteService.articleJSON(title: "The title", body: "The body.\n\nSecond paragraph.")
         let rig = ComposerTestRig(context: .edit(try ComposerTestRig.ownPost(content: envelope, kind: "long")))

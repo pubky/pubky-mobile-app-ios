@@ -91,7 +91,7 @@ private struct ComposerToolbar: View {
                 Text(model.counterText)
                     .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
                     .monospacedDigit()
-                    .foregroundStyle(model.isOverLimit ? Color.baseDestructive : Color.baseMutedForeground)
+                    .foregroundStyle(model.isCounterAtLimit ? Color.baseDestructive : Color.baseMutedForeground)
                     .padding(.trailing, Spacing.s3)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(model.counterAccessibilityLabel)

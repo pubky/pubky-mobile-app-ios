@@ -6,7 +6,7 @@ import Testing
 private let mention = "pubky" + SDKFixtures.pubky
 
 struct ComposeCountingTests {
-    /// Rust `content.trim().chars().count()`: Unicode scalars of the trimmed text.
+    /// Rust `content.trim().chars().count()`: Unicode scalars of the trimmed text. What the write path validates with.
     @Test(arguments: [
         ("hello", 5),
         ("", 0),
@@ -23,14 +23,37 @@ struct ComposeCountingTests {
         ("\u{e9}", 1),
     ] as [(String, Int)])
     func countsUnicodeScalarsOfTheTrimmedText(text: String, expected: Int) {
-        #expect(ComposeRules.characterCount(text) == expected)
+        #expect(ComposeRules.specsCharacterCount(text) == expected)
     }
 
     @Test func differsFromGraphemeAndUTF16Counts() {
         let family = "👨‍👩‍👧"
         #expect(family.count == 1, "one grapheme cluster")
         #expect(family.utf16.count == 8)
-        #expect(ComposeRules.characterCount(family) == 5, "what specs counts")
+        #expect(ComposeRules.specsCharacterCount(family) == 5, "what specs counts")
+    }
+
+    /// Web `getEnforcedCharacterCount`: JavaScript `.length` of the text as typed, so UTF-16 units, untrimmed.
+    @Test(arguments: [
+        ("hello", 5),
+        ("", 0),
+        ("  hello \n", 9),
+        ("   \n\t  ", 7),
+        ("👍", 2),
+        ("😀" + String(repeating: "a", count: 1998), 2000),
+        ("🇧🇷", 4),
+        ("👨‍👩‍👧", 8),
+        ("e\u{301}", 2),
+        ("\u{e9}", 1),
+    ] as [(String, Int)])
+    func theComposerCountsUTF16UnitsOfTheUntrimmedText(text: String, expected: Int) {
+        #expect(ComposeRules.length(text) == expected)
+    }
+
+    /// So a post within the composer's limit is always one specs accepts.
+    @Test(arguments: ["hello", "  hello \n", "   ", "👍👍", "🇧🇷 👨‍👩‍👧", "e\u{301}\u{e9}", "\u{00A0}hi\u{3000}"])
+    func theComposerCountIsNeverLowerThanTheSpecsCount(text: String) {
+        #expect(ComposeRules.length(text) >= ComposeRules.specsCharacterCount(text))
     }
 
     @Test func limitsComeFromTheSpecs() throws {
@@ -41,6 +64,63 @@ struct ComposeCountingTests {
         #expect(ComposeRules.postMaxLength == 2000)
         #expect(ComposeRules.maxTags == 5)
         #expect(ComposeRules.maxAttachments == 10)
+    }
+}
+
+/// What of an insertion lands in a field limited to `ComposeRules.postMaxLength` UTF-16 units, as the web's textarea
+/// `maxLength` lets it land: typing stops at the limit, a paste lands the part that fits, a deletion always lands.
+struct ComposeFittingTests {
+    private let limit = ComposeRules.postMaxLength
+    private func a(_ count: Int) -> String { String(repeating: "a", count: count) }
+    private func caret(_ text: String) -> NSRange { NSRange(location: text.utf16.count, length: 0) }
+
+    @Test func typingLandsUntilTheLimitAndNotPastIt() {
+        let at1999 = a(1999)
+        #expect(ComposeRules.fittingReplacement("b", for: caret(at1999), in: at1999, limit: limit) == "b", "1999 + 1 is 2000")
+        let at2000 = a(2000)
+        #expect(ComposeRules.fittingReplacement("b", for: caret(at2000), in: at2000, limit: limit) == nil, "2001 is refused")
+        #expect(ComposeRules.fittingReplacement("b", for: NSRange(location: 0, length: 0), in: at2000, limit: limit) == nil, "anywhere in the text")
+    }
+
+    @Test func aPasteThatWouldRunOverLandsThePartThatFits() {
+        let text = a(1997)
+        #expect(ComposeRules.fittingReplacement("bcdefg", for: caret(text), in: text, limit: limit) == "bcd")
+        #expect(ComposeRules.fittingReplacement("bcd", for: caret(text), in: text, limit: limit) == "bcd", "an exact fit lands whole")
+        let full = a(2000)
+        #expect(ComposeRules.fittingReplacement("xyz", for: NSRange(location: 10, length: 1), in: full, limit: limit) == "x", "over a selection, its room counts")
+    }
+
+    @Test func aCharacterIsNeverSplit() {
+        let oneLeft = a(1999)
+        #expect(ComposeRules.fittingReplacement("😀", for: caret(oneLeft), in: oneLeft, limit: limit) == nil, "an emoji is two units: one left is not enough")
+        let twoLeft = a(1998)
+        #expect(ComposeRules.fittingReplacement("😀", for: caret(twoLeft), in: twoLeft, limit: limit) == "😀")
+        #expect(ComposeRules.fittingReplacement("b😀", for: caret(twoLeft), in: twoLeft, limit: limit) == "b")
+        let threeLeft = a(1997)
+        #expect(ComposeRules.fittingReplacement("👍🏽", for: caret(threeLeft), in: threeLeft, limit: limit) == nil, "nor a skin tone from its emoji")
+        #expect(ComposeRules.fittingReplacement("e\u{301}", for: caret(oneLeft), in: oneLeft, limit: limit) == nil, "nor an accent from its letter")
+    }
+
+    @Test func leadingAndTrailingSpacesCount() {
+        let text = a(1998)
+        #expect(ComposeRules.fittingReplacement("  ", for: caret(text), in: text, limit: limit) == "  ")
+        let full = text + "  "
+        #expect(ComposeRules.fittingReplacement(" ", for: caret(full), in: full, limit: limit) == nil, "a space past the limit is refused too")
+        #expect(ComposeRules.fittingReplacement(" ", for: NSRange(location: 0, length: 0), in: full, limit: limit) == nil)
+    }
+
+    @Test func aDeletionAlwaysLands() {
+        let full = a(2000)
+        #expect(ComposeRules.fittingReplacement("", for: NSRange(location: 1999, length: 1), in: full, limit: limit) == "")
+        let over = a(2010)
+        #expect(ComposeRules.fittingReplacement("", for: NSRange(location: 2009, length: 1), in: over, limit: limit) == "", "over the limit too")
+        #expect(ComposeRules.fittingReplacement("", for: NSRange(location: 0, length: 20), in: over, limit: limit) == "")
+    }
+
+    @Test func overTheLimitNothingMoreLands() {
+        let over = a(2010)
+        #expect(ComposeRules.fittingReplacement("b", for: caret(over), in: over, limit: limit) == nil)
+        #expect(ComposeRules.fittingReplacement("b", for: NSRange(location: 0, length: 5), in: over, limit: limit) == nil, "typing over a selection neither lands nor deletes it")
     }
 }
 

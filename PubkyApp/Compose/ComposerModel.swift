@@ -106,9 +106,22 @@ final class ComposerModel {
     /// Mention autocomplete for this composer; the view reads `suggestions` from it.
     let mentions: MentionSearchModel
 
-    /// The composer text. Editing it drops the prepared post and clears a failure.
+    /// The composer text. Editing it drops the prepared post and clears a failure. It holds at most `textMaxLength`
+    /// UTF-16 units, as the web's field does: a value that grows past it is refused and the text stays as it was. Text
+    /// that opened over the limit (an edit, a restored draft) is kept whole and only shrinks: a deletion lands, an
+    /// addition does not (web's markdown field rule, `InitializedMDXEditor.handleMarkdownTextChange`).
     var text = "" {
-        didSet { if !text.utf16.elementsEqual(oldValue.utf16) { contentDidChange() } }
+        didSet {
+            guard !skipsLengthCheck, !text.utf16.elementsEqual(oldValue.utf16) else { return }
+            let length = ComposeRules.length(text)
+            if length > textMaxLength, length >= ComposeRules.length(oldValue) {
+                skipsLengthCheck = true
+                text = oldValue
+                skipsLengthCheck = false
+            } else {
+                contentDidChange()
+            }
+        }
     }
 
     /// The caret or selection in `text`, UTF-16 like `UITextView`.
@@ -140,7 +153,10 @@ final class ComposerModel {
     /// What was not added from the last picks, one line per reason with counts (web `formatAttachmentRejection`).
     /// Cleared on the next pick, a removal or a publish. Not a publish failure.
     private(set) var attachmentMessage: String?
+    /// The counter's number (web `getEnforcedCharacterCount`): UTF-16 units of the text as typed, untrimmed.
     private(set) var characterCount = 0
+    /// The text has something to say once trimmed, as specs trims it: Post needs it (web `canSubmitPost`).
+    private var hasText = false
     /// The composer writes an article (web `isArticle`): `text` is its markdown body. Set once by `startArticle()`;
     /// there is no way back to a post, as on the web.
     private(set) var isArticle = false
@@ -186,6 +202,8 @@ final class ComposerModel {
     @ObservationIgnored private let intake: AttachmentIntake
     /// `articleTitle` is being put back, or seeded with a title another client wrote: its observer ignores that assignment.
     @ObservationIgnored private var skipsTitleCheck = false
+    /// `text` is being put back, or seeded with text that may be over the limit: its observer ignores that assignment.
+    @ObservationIgnored private var skipsLengthCheck = false
     /// The object built for the current text and tags, kept so a retry re-sends it.
     @ObservationIgnored private var prepared: PreparedPost?
     /// The uploads `prepared` points at when it has photos: a retry re-sends the post without uploading them again.
@@ -248,10 +266,15 @@ final class ComposerModel {
     var isRepost: Bool { context.isRepost }
     var original: TimelinePost? { context.original }
 
-    /// Characters left under the limit, negative once over it. Counted like specs: trimmed Unicode scalars.
+    /// The most `text` holds, in UTF-16 units as the web counts: a post's limit, or an article body's.
+    var textMaxLength: Int { isArticle ? ArticleRules.bodyMaxLength : ComposeRules.postMaxLength }
+    /// Characters left under the limit, negative once over it. Counted as the web does: UTF-16 units, untrimmed.
     var remaining: Int { ComposeRules.postMaxLength - characterCount }
-    /// Past the limit of the post, or of the article's body (counted in UTF-16, as the web does).
+    /// Past the limit of the post, or of the article's body (counted in UTF-16, as the web does). Only text the composer
+    /// opened with can be: typing stops at the limit.
     var isOverLimit: Bool { isArticle ? ArticleRules.length(text) > ArticleRules.bodyMaxLength : remaining < 0 }
+    /// The counter shows the destructive colour: at the limit, where typing stops, or past it (web `count >= max`).
+    var isCounterAtLimit: Bool { remaining <= 0 }
     /// How far past the limit, for VoiceOver; only meaningful while `isOverLimit`.
     private var overLimitBy: Int { isArticle ? ArticleRules.length(text) - ArticleRules.bodyMaxLength : -remaining }
     /// A post always shows its count against the limit, "21/2000" (Figma "New Post"); an article shows a warning under its
@@ -270,13 +293,13 @@ final class ComposerModel {
         guard isEditable, !isLoadingAttachments else { return false }
         if isArticle { return ArticleRules.canPublish(title: articleTitle, body: text) }
         // An edit needs text or files the post keeps; it need not differ from the post (web `canSubmitPost`).
-        if let edited = context.editedPost { return (characterCount > 0 || !(edited.details.attachments ?? []).isEmpty) && !isOverLimit }
-        return (characterCount > 0 || !attachments.isEmpty || isRepost) && !isOverLimit
+        if let edited = context.editedPost { return (hasText || !(edited.details.attachments ?? []).isEmpty) && !isOverLimit }
+        return (hasText || !attachments.isEmpty || isRepost) && !isOverLimit
     }
 
     /// There is something to lose: the sheet asks before discarding and swipe-to-dismiss is off.
     var hasContent: Bool {
-        let typed = characterCount > 0 || !explicitTags.isEmpty || !tagDraft.isEmpty || !attachments.isEmpty
+        let typed = hasText || !explicitTags.isEmpty || !tagDraft.isEmpty || !attachments.isEmpty
         let hasTitle = !articleTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         // The files an edited post keeps count as the web's `existingAttachments` do: clearing the caption of a photo post
         // still has something to lose.
@@ -437,6 +460,11 @@ final class ComposerModel {
     func selectMention(_ user: NexusUserDetails) {
         guard isEditable else { return }
         let result = mentions.select(user, in: text, caret: selection.location)
+        // Web `handleMentionSelect`: a mention that would run past the limit leaves the text alone.
+        guard ComposeRules.length(result.text) <= textMaxLength else {
+            isFocused = true
+            return
+        }
         text = result.text
         selection = NSRange(location: result.caret, length: 0)
         isFocused = true
@@ -450,6 +478,8 @@ final class ComposerModel {
         let range = Self.clamp(selection, toLength: ns.length)
         let needsSpace = range.location > 0 && !Self.isWhitespace(ns.character(at: range.location - 1))
         let inserted = needsSpace ? " @" : "@"
+        // Lands whole or not at all, like a mention: half of " @" starts nothing.
+        guard ComposeRules.fittingReplacement(inserted, for: range, in: text, limit: textMaxLength) == inserted else { return }
         text = ns.replacingCharacters(in: range, with: inserted)
         selection = NSRange(location: range.location + (inserted as NSString).length, length: 0)
         isFocused = true
@@ -517,9 +547,9 @@ final class ComposerModel {
             skipsTitleCheck = true
             articleTitle = article.title
             skipsTitleCheck = false
-            text = article.body
+            seedText(article.body)
         } else {
-            text = post.details.content
+            seedText(post.details.content)
         }
         selection = NSRange(location: text.utf16.count, length: 0)
         // `text` may equal its default (a photo post with no caption), and then its observer did not run.
@@ -598,12 +628,20 @@ final class ComposerModel {
         skipsTitleCheck = true
         articleTitle = draft.articleTitle
         skipsTitleCheck = false
-        text = draft.text
+        seedText(draft.text)
         explicitTags = draft.tags
         tagDraft = draft.tagDraft
         selection = NSRange(location: text.utf16.count, length: 0)
         // A field the draft leaves at its default did not run its observer.
         contentDidChange()
+    }
+
+    /// Opens on `value` whole, even past the limit (a post another client wrote, a draft kept before the limit
+    /// stopped typing): nothing is cut, and the text then only shrinks. The caller runs `contentDidChange`.
+    private func seedText(_ value: String) {
+        skipsLengthCheck = true
+        text = value
+        skipsLengthCheck = false
     }
 
     // MARK: Attachments
@@ -903,7 +941,8 @@ final class ComposerModel {
         dropPrepared()
         if case .failed = phase { phase = .editing }
         articleMessage = nil
-        characterCount = ComposeRules.characterCount(text)
+        characterCount = ComposeRules.length(text)
+        hasText = ComposeRules.specsCharacterCount(text) > 0
         let extracted = isArticle ? ArticleRules.hashtagLabels(inBody: text) : ComposeRules.hashtagLabels(in: text)
         let merged = ComposeRules.mergeTagLabels(explicit: explicitTags, extracted: extracted, max: ComposeRules.maxTags)
         let derived = Array(merged.dropFirst(explicitTags.count))

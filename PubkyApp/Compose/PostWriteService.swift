@@ -107,13 +107,14 @@ struct PostWriteService: Sendable {
     let service: SocialWriteService
 
     /// Builds the object; nothing is written. `.invalid` when the trimmed text is empty (and there are no
-    /// attachments and it is not a repost) or over `ComposeRules.postMaxLength`, when an explicit tag is not a valid
+    /// attachments and it is not a repost) or over `ComposeRules.postMaxLength` as specs counts
+    /// (`specsCharacterCount`: the composer's own count is never lower, so text it allows passes), when an explicit tag is not a valid
     /// label (or there are more than `maxTags`), or when specs rejects the object (more than 10 attachments, say).
     /// `attachments` go into the post in the order given, and decide its kind when the text has no link (web
     /// `inferContentKind`). `original` makes it a repost (web `commitCreate` with `originalPostId`), which may have no
     /// text at all.
     func prepare(content: String, replyingTo parent: (author: String, id: String)?, reposting original: RepostTarget? = nil, explicitTags: [String], attachments: [PostAttachment] = []) throws(SocialWriteError) -> PreparedPost {
-        let count = ComposeRules.characterCount(content)
+        let count = ComposeRules.specsCharacterCount(content)
         guard count > 0 || !attachments.isEmpty || original != nil else { throw .invalid("empty content") }
         guard count <= ComposeRules.postMaxLength else { throw .invalid("content over \(ComposeRules.postMaxLength) characters") }
 
@@ -181,7 +182,7 @@ struct PostWriteService: Sendable {
         guard original.details.author == service.pubky else { throw .invalid("only the author can edit a post") }
         guard let kind = PostKind(wireValue: original.details.kind), kind != .collection else { throw .invalid("unsupported post kind: \(original.details.kind)") }
         let attachments = (original.details.attachments ?? []).isEmpty ? nil : original.details.attachments
-        let count = ComposeRules.characterCount(content)
+        let count = ComposeRules.specsCharacterCount(content)
         guard count > 0 || attachments != nil else { throw .invalid("empty content") }
         if kind != .article {
             guard count <= ComposeRules.postMaxLength else { throw .invalid("content over \(ComposeRules.postMaxLength) characters") }

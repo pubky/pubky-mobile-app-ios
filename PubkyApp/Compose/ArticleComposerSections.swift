@@ -45,6 +45,7 @@ struct ArticleBodySection: View {
                 isFocused: $model.isFocused,
                 placeholder: "Start writing your masterpiece",
                 isEditable: model.isEditable,
+                maxLength: model.textMaxLength,
                 accessibilityIdentifier: AccessibilityID.composerArticleBody
             )
             if let warning = model.articleLengthWarning {
