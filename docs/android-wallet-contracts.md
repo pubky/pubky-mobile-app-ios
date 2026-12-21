@@ -18,7 +18,7 @@ this file.
 | pubky/pubky-ring `main` | Checked for changes since `v2.1` | [`95c0ba9`](https://github.com/pubky/pubky-ring/tree/95c0ba9559ad486d485a91f60502d72908186ab8) (18 December 2026) |
 | [synonymdev/bitkit-android](https://github.com/synonymdev/bitkit-android) | `v3.2.1`, the latest release (21 December 2026), `versionName "3.2.1"`, `versionCode 202` | [`6f354e0`](https://github.com/synonymdev/bitkit-android/tree/6f354e028cc965eedc1db552b87f30a93c3bbdba) |
 | synonymdev/bitkit-android `master` | Checked for changes since `v3.2.1` | [`3277459`](https://github.com/synonymdev/bitkit-android/tree/3277459f10ce27da433f34a054e92da3527194e0) (21 December 2026) |
-| [facebook/react-native](https://github.com/facebook/react-native) | `v0.88.1`, the version Ring `v2.1` pins in `package.json` | [`bac6007`](https://github.com/facebook/react-native/tree/bac6007a74eae72398623dd4e17de4647bf78b5a) |
+| [facebook/react-native](https://github.com/facebook/react-native) | `v0.88.1`, the version Ring `v2.1` pins in `package.json` (the commit the tag points to) | [`c30b7f8`](https://github.com/facebook/react-native/tree/c30b7f86850d47422637a64c70508e7411dbd8ea) |
 | Web app (`pubky/pubky-app`) | The parity baseline in [`workspace.toml`](../workspace.toml) | [`86298dd`](https://github.com/pubky/pubky-app/tree/86298ddaece3e67ee130c9a9a6379eb42f285bb4) |
 
 Neither wallet's Android pubky-auth contract changed between the release and the branch head: on Ring, `main` adds a
@@ -100,21 +100,24 @@ does the following:
 
 Yes, through the x-callback URLs the link carries. Nothing is sent when the link carries none.
 ([RING `src/utils/xCallback.ts`](https://github.com/pubky/pubky-ring/blob/526501341d4b10c7af0208bb68f333cb8cfe93e0/src/utils/xCallback.ts),
-[RING `src/screens/ConfirmAuth.tsx:135-226`](https://github.com/pubky/pubky-ring/blob/526501341d4b10c7af0208bb68f333cb8cfe93e0/src/screens/ConfirmAuth.tsx#L135-L226)):
+[RING `src/screens/ConfirmAuth.tsx:135-226`](https://github.com/pubky/pubky-ring/blob/526501341d4b10c7af0208bb68f333cb8cfe93e0/src/screens/ConfirmAuth.tsx#L135-L226),
+[RING `src/utils/actions/authAction.ts:111-175`](https://github.com/pubky/pubky-ring/blob/526501341d4b10c7af0208bb68f333cb8cfe93e0/src/utils/actions/authAction.ts#L111-L175)). There are two
+paths. Normally Ring shows a confirmation sheet. With auto-auth turned on in Ring, it skips the sheet: there is no
+fade delay, no deny or timeout, and therefore no `x-cancel`.
 
 | Event in Ring | Opens |
 |---------------|-------|
-| Approval succeeded | `x-success`, after the sheet's fade (`FADE_DURATION + 300` ms) |
-| User denies, dismisses the sheet (including Android Back, through `beforeRemove`), or 60 s pass without approval (`CONFIRM_AUTH_TIMEOUT_MS`) | `x-cancel` |
-| `performAuth` returned an error | `x-error` with `errorCode=AUTH_FAILED&errorMessage=…` appended |
-| Approval threw | `x-error` with `errorCode=AUTH_ERROR&errorMessage=…` |
+| Approval succeeded | `x-success`. On the sheet, after its fade (`FADE_DURATION + 300` ms); with auto-auth, at once |
+| On the sheet only: the user denies, dismisses it (including Android Back, through `beforeRemove`), or 60 s pass without approval (`CONFIRM_AUTH_TIMEOUT_MS`) | `x-cancel` |
+| `performAuth` returned an error | `x-error` with `errorCode=AUTH_FAILED&errorMessage=…` appended. On the sheet, **not** for a `DeviceAuthError` (a failed or cancelled device check such as the biometric prompt): Ring shows a toast, or nothing when cancelled, and opens no callback ([`ConfirmAuth.tsx:184-193`](https://github.com/pubky/pubky-ring/blob/526501341d4b10c7af0208bb68f333cb8cfe93e0/src/screens/ConfirmAuth.tsx#L184-L193)). With auto-auth, every error opens it. |
+| Approval threw (on the sheet) | `x-error` with `errorCode=AUTH_ERROR&errorMessage=…` |
 | Sign-up paths | `x-error` with `OFFLINE`, `SIGNUP_FAILED` or `SIGNUP_ERROR` ([RING `src/utils/actions/signupAction.ts`](https://github.com/pubky/pubky-ring/blob/526501341d4b10c7af0208bb68f333cb8cfe93e0/src/utils/actions/signupAction.ts)) |
 
 Ring does not check the callback's scheme or host. It opens whatever URL it was given with React Native's
 `Linking.openURL`, and swallows a failure. On Android, `openURL` starts an implicit `ACTION_VIEW` intent. It adds
 `FLAG_ACTIVITY_NEW_TASK` whenever the resolved package is not Ring itself, which includes when Ring cannot see the target
 under package visibility
-([react-native `IntentModule.kt:117-133`, `:255-279`](https://github.com/facebook/react-native/blob/bac6007a74eae72398623dd4e17de4647bf78b5a/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/modules/intent/IntentModule.kt#L255-L279)).
+([react-native `IntentModule.kt:117-133`, `:255-279`](https://github.com/facebook/react-native/blob/c30b7f86850d47422637a64c70508e7411dbd8ea/packages/react-native/ReactAndroid/src/main/java/com/facebook/react/modules/intent/IntentModule.kt#L255-L279)).
 Ring declares no `<queries>` for our app, and does not need any: `startActivity` with an implicit intent is not filtered by
 package visibility.
 
@@ -160,9 +163,15 @@ and the in-app Paykit setting is on (default `true`,
 So, on Android:
 
 - An installed Bitkit is not always a Bitkit that can sign in. A Bitkit with no pubky, with Paykit off, or with a pubky
-  whose key it does not hold (one it reads from Ring) has no enabled `signin_grant` handler. A request that still
-  reaches it through the scanner gets the toast "Use Pubky Ring: Bitkit can't read the key for this pubky from Pubky
-  Ring" ([BITKIT `AppViewModel.kt:11419-11426`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11419-L11426)).
+  whose key it does not hold (one it reads from Ring) has no enabled `signin_grant` handler. What a request that still
+  reaches Bitkit through its scanner gets depends on which condition fails:
+  - **Paykit off:** a generic scan error ("decoding" title, generic description), with no Pubky-specific message
+    ([BITKIT `AppViewModel.kt:6140-6155`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L6140-L6155)).
+  - **No pubky:** a separate branch. With no identity at all it shows an "identity unavailable" toast, and with a
+    stored identity not yet restored it opens the approval sheet
+    ([`:11399-11403`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11399-L11403)).
+  - **A pubky whose key Bitkit does not hold:** the toast "Use Pubky Ring: Bitkit can't read the key for this pubky
+    from Pubky Ring" ([`:11419-11426`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11419-L11426)).
 - **Bitkit can sign up on Android.** A `signup_grant` link creates a pubky when Bitkit has none, and approves with the
   existing pubky when it has one ([`AppViewModel.kt:11386-11403`](https://github.com/synonymdev/bitkit-android/blob/6f354e028cc965eedc1db552b87f30a93c3bbdba/app/src/main/java/to/bitkit/viewmodels/AppViewModel.kt#L11386-L11403)).
   This differs from iOS, where Bitkit cannot open a sign-up request from a link (parity row A1).
@@ -227,8 +236,12 @@ confirm them.
    unchanged for both wallets, in an `ACTION_VIEW` intent with `setPackage(<wallet ID>)`. When both wallets are
    installed and Bitkit's alias is enabled, both claim `pubkyauth://signin_grant`. An implicit intent would then show
    the system chooser, or follow a default the user saved earlier. This is what web avoids with `package=`.
-2. **Package visibility (API 30+).** `getPackageInfo`, `queryIntentActivities` and `resolveActivity` see only packages
-   the app declares. The manifest needs:
+2. **Package visibility (API 30+).** `getPackageInfo`, `queryIntentActivities` and `resolveActivity` filter out
+   packages the app has not declared. The exception is packages Android makes visible automatically: for example, an
+   app that has started one of ours, or has a content provider we were granted access to
+   ([Android: automatic visibility](https://developer.android.com/training/package-visibility/automatic)). So a wallet
+   can sometimes be visible without a declaration, for instance after it has sent a callback. Do not rely on that.
+   Declare them explicitly. The manifest needs:
 
    ```xml
    <queries>
@@ -274,8 +287,10 @@ confirm them.
   links are not built (decided 21 December 2026, A1), so it is open which homeserver an Android sign-up names and
   whether it needs a token. Owner: the A1 row owner, before M5.
 - **Bitkit networks in debug builds.** Should a debug build target `to.bitkit.dev` (regtest), as web staging does? It
-  matters only if that build's pubky works with the homeserver and relay the debug app uses.
-- **Copy for "Bitkit is installed but cannot sign in".** iOS has no such state, because it cannot detect it.
+  matters only if that build's pubky works with the homeserver and relay the debug app uses. Decision owner: Orlando
+  (product), to settle before M3.
+- **Copy for "Bitkit is installed but cannot sign in", and for an unavailable wallet in general.** iOS has no such
+  state, because it cannot detect it. Decision owner: Orlando (product), to settle before M3.
 
 ## Not verified
 
@@ -305,8 +320,13 @@ MacBook with an ARM64 image. This Linux server has no KVM. Record each result in
 - **Explicit routing with both installed.** With Ring and an enabled Bitkit installed, a bare implicit `pubkyauth://signin_grant`
   intent shows the chooser. That is the reason for `setPackage`. Each signer button opens only its own wallet, even
   after the user saved "Always" for the other in the chooser.
-- **Package visibility.** On API 30 or later, without the `<queries>` entries both wallets are invisible to
-  `getPackageInfo`; with them they are visible. On an API 28 image both are visible without `<queries>`.
+- **Package visibility.** Start from a clean state on an API 30 or later image:
+  - both wallets freshly installed and never opened by the app, and no callback received from either since the app
+    was installed (`adb uninstall` and reinstall the app first);
+  - in that state, a build without the `<queries>` entries cannot see either wallet with `getPackageInfo`, and a build
+    with them can.
+
+  On an API 28 image, both are visible without `<queries>`.
 - **Neither installed.** Both signer buttons reach the chosen fallback (see "Open questions"), with no crash and no
   live attempt left behind.
 - **Manual return.** After Bitkit approves, or after Ring approves without callbacks, switching back through Recents
