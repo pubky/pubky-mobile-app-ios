@@ -9,7 +9,16 @@ import UIKit
 /// binding. A programmatic change is applied to the view without echoing back; a user edit or caret
 /// move writes the bindings. `selection` is a UTF-16 `NSRange`, what `MentionRules` works in, so
 /// after `MentionSearchModel.select` assign the returned text *and* a zero-length range at the
-/// returned caret. Text past any limit is never blocked; the model decides what to do about it.
+/// returned caret.
+///
+/// With a `maxLength` (UTF-16 units, web's textarea `maxLength`), an insertion lands only as far as it fits
+/// (`ComposeRules.fittingReplacement`): typing stops at the limit, a paste lands the part that fits, and a deletion
+/// always lands. Text set from the model may be longer; it is shown whole. An edit the model refuses (text committed
+/// by an input method, which is not checked while it is being composed) is taken back from the view.
+///
+/// Text an input method is still composing (marked text: Pinyin, Romaji, Hangul) stays in the view only. The bindings
+/// get it once it is committed, so the model's limit never cuts a composition short, and a SwiftUI update meanwhile
+/// leaves the view alone. Post commits it first (`ComposerUITextView.commitComposition`).
 ///
 /// It sizes itself to its content (scrolling is off), so put it in a `ScrollView`; it keeps the
 /// caret in view there while typing.
@@ -22,6 +31,8 @@ struct ComposerTextView: UIViewRepresentable {
     var placeholder: String
     /// False makes the text read-only, for the moment a post is being published.
     var isEditable: Bool
+    /// The most an edit may grow the text to, in UTF-16 units; nil for no limit.
+    var maxLength: Int?
     var accessibilityIdentifier: String
 
     init(
@@ -30,6 +41,7 @@ struct ComposerTextView: UIViewRepresentable {
         isFocused: Binding<Bool>,
         placeholder: String,
         isEditable: Bool = true,
+        maxLength: Int? = nil,
         accessibilityIdentifier: String
     ) {
         _text = text
@@ -37,6 +49,7 @@ struct ComposerTextView: UIViewRepresentable {
         _isFocused = isFocused
         self.placeholder = placeholder
         self.isEditable = isEditable
+        self.maxLength = maxLength
         self.accessibilityIdentifier = accessibilityIdentifier
     }
 
@@ -100,13 +113,16 @@ extension ComposerTextView {
             isApplying = true
             defer { isApplying = false }
 
-            if !Self.sameText(textView.text ?? "", parent.text) {
-                textView.text = parent.text
-            }
-            let length = (textView.text ?? "").utf16.count
-            let target = Self.clamp(parent.selection, toLength: length)
-            if textView.selectedRange != target {
-                textView.selectedRange = target
+            // Mid-composition the bindings hold the text from before it: assigning them would end the composition.
+            if textView.markedTextRange == nil {
+                if !Self.sameText(textView.text ?? "", parent.text) {
+                    textView.text = parent.text
+                }
+                let length = (textView.text ?? "").utf16.count
+                let target = Self.clamp(parent.selection, toLength: length)
+                if textView.selectedRange != target {
+                    textView.selectedRange = target
+                }
             }
 
             textView.placeholder = parent.placeholder
@@ -124,6 +140,32 @@ extension ComposerTextView {
         }
 
         // MARK: UITextViewDelegate
+
+        /// Lets an edit land as far as `maxLength` allows. When only part of an insertion fits, that part is put in
+        /// here (through `replace`, so it can be undone) and UIKit's own edit is refused. Text being composed by an
+        /// input method is left alone: the model checks it once it is committed.
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            guard let maxLength = parent.maxLength, textView.markedTextRange == nil else { return true }
+            guard let fitted = ComposeRules.fittingReplacement(text, for: range, in: textView.text ?? "", limit: maxLength) else { return false }
+            if Self.sameText(fitted, text) { return true }
+            guard let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
+                  let end = textView.position(from: start, offset: range.length),
+                  let target = textView.textRange(from: start, to: end)
+            else { return false }
+            textView.replace(target, withText: fitted)
+            // `replace` may report the change itself; writing the same text twice is a no-op.
+            textViewDidChange(textView)
+            // A paste UIKit was refused puts its old selection back once this returns: the caret goes after what landed,
+            // as a browser leaves it, on the next turn.
+            let caret = NSRange(location: range.location + fitted.utf16.count, length: 0)
+            let landed = textView.text ?? ""
+            Task { @MainActor [weak textView] in
+                guard let textView, Self.sameText(textView.text ?? "", landed), textView.selectedRange != caret else { return }
+                textView.selectedRange = caret
+                self.textViewDidChangeSelection(textView)
+            }
+            return false
+        }
 
         func textViewDidChange(_ textView: UITextView) {
             (textView as? ComposerUITextView)?.refreshPlaceholder()
@@ -148,12 +190,22 @@ extension ComposerTextView {
         // MARK: Helpers
 
         /// Writes text and selection together: UIKit reports the selection move of a keystroke
-        /// before or after the change, and the composer must see the pair it will search on.
+        /// before or after the change, and the composer must see the pair it will search on. Nothing is written while
+        /// an input method is composing: the model would refuse letters past its limit and the view would take back
+        /// the composition with them, leaving the phonetic letters typed so far.
         private func pushToBindings(from textView: UITextView) {
-            guard !isApplying else { return }
+            guard !isApplying, textView.markedTextRange == nil else { return }
             let current = textView.text ?? ""
             if !Self.sameText(parent.text, current) {
                 parent.text = current
+                // The model refused the edit: show what it kept, with the caret where it was.
+                if !Self.sameText(parent.text, current) {
+                    isApplying = true
+                    defer { isApplying = false }
+                    textView.text = parent.text
+                    textView.selectedRange = Self.clamp(parent.selection, toLength: parent.text.utf16.count)
+                    return
+                }
             }
             if parent.selection != textView.selectedRange {
                 parent.selection = textView.selectedRange
@@ -214,6 +266,13 @@ final class ComposerUITextView: UITextView {
 
     override var text: String! {
         didSet { refreshPlaceholder() }
+    }
+
+    /// Commits the text an input method is composing, as a browser does when its textarea loses focus to a button.
+    /// Post sends it down the responder chain before publishing, so what is on screen is what is posted.
+    @objc func commitComposition(_ sender: Any?) {
+        guard markedTextRange != nil else { return }
+        unmarkText()
     }
 
     private func configure() {

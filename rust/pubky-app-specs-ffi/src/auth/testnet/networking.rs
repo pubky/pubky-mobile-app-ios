@@ -1,8 +1,9 @@
 //! Discovery and transport with the SDK as shipped (pubky 0.20.0, pkarr 9.0.0): what each claim in
 //! docs/networking.md rests on. Everything runs on the local testnet and loopback. Every client is built from the
 //! testnet's own builders, which replace pkarr's default DHT bootstrap nodes and relays; each test checks those builders
-//! (`testnet_is_local`) and every client it changes (`loopback_only`). The "domain" is `localhost`, resolved by the
-//! system's hosts file, served under a test CA.
+//! (`testnet_is_local`) and every client it changes (`loopback_only`), and refuses to start its testnet in a process that
+//! inherits an HTTP proxy (`proxies_off`). The "domain" is `localhost`, resolved by the system's hosts file, served under
+//! a test CA.
 //!
 //! The test's domain server listens on IPv4 loopback (127.0.0.1) only, so these tests assume `localhost` resolves to
 //! 127.0.0.1. It may resolve to `::1` as well (on the Linux machine these tests were written on it resolves to `::1`
@@ -75,9 +76,12 @@ fn loopback_only(builder: &impl fmt::Debug) {
         (1, 0) => {}
         (0, 1) => {
             for entry in listed(&debug, "relays: Some([") {
+                // A quote or backslash left inside means the list was not split as expected (or holds a URL `Debug`
+                // escaped): never parse what remains, which can read as a loopback URL with another relay in its path.
                 let url = entry
                     .strip_prefix('"')
                     .and_then(|entry| entry.strip_suffix('"'))
+                    .filter(|entry| !entry.contains(['"', '\\']))
                     .and_then(|entry| reqwest::Url::parse(entry).ok())
                     .unwrap_or_else(|| panic!("unreadable relay {entry}: {debug}"));
                 assert!(
@@ -102,9 +106,41 @@ fn listed<'a>(debug: &'a str, field: &str) -> Vec<&'a str> {
     list.split(", ").collect()
 }
 
+/// The variables reqwest reads a proxy from: the SDK, pkarr's relay client and the homeserver all send HTTP through it.
+/// reqwest reads each in upper and lower case. It is built here without its `system-proxy` feature, so it reads no
+/// operating-system proxy setting, only these. `NO_PROXY=*` does not make them safe: reqwest (hyper-util 0.1.20) applies
+/// `*` to domain names only, so requests to 127.0.0.1 would still go to the proxy.
+const PROXY_VARIABLES: [&str; 3] = ["ALL_PROXY", "HTTP_PROXY", "HTTPS_PROXY"];
+
+/// Panics if `env` sets a proxy variable, in any case and with any value, even an empty one. Names only: a proxy URL can
+/// carry credentials, so values are never printed.
+fn no_proxy_variables(env: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>) {
+    let set: Vec<String> = env
+        .into_iter()
+        .map(|(name, _)| name.to_string_lossy().into_owned())
+        .filter(|name| {
+            PROXY_VARIABLES
+                .iter()
+                .any(|proxy| name.eq_ignore_ascii_case(proxy))
+        })
+        .collect();
+    assert!(
+        set.is_empty(),
+        "proxy variables set: {set:?}. Unset them to run these tests (docs/networking.md)"
+    );
+}
+
+/// Called before each test starts its testnet: the process must not inherit a proxy, which would carry requests to
+/// loopback addresses past loopback however the clients are configured.
+fn proxies_off() {
+    no_proxy_variables(std::env::vars_os());
+}
+
 /// Every client in these tests comes from the testnet's client builder (`net.client()`, `net.sdk()`), its PKARR builder
-/// (records published by hand) or the homeserver's own PKARR builder: none of the three reaches past loopback.
+/// (records published by hand) or the homeserver's own PKARR builder: none of the three reaches past loopback. Checks the
+/// environment again, in case a test did not call `proxies_off` before starting its testnet.
 fn testnet_is_local(net: &EphemeralTestnet) {
+    proxies_off();
     loopback_only(&net.client_builder());
     loopback_only(&net.pkarr_client_builder());
     loopback_only(net.homeserver_app().pkarr_builder());
@@ -137,6 +173,35 @@ fn loopback_check_refuses_a_public_relay() {
 #[should_panic(expected = "cannot read the DHT configuration")]
 fn loopback_check_refuses_what_it_cannot_read() {
     loopback_only(&"Config { relays: None }");
+}
+
+/// Relays printed without the space `Debug` puts between entries read as one entry, which, with its outer quotes
+/// stripped, parses as a `localhost` URL with the public relay in its path. The guard refuses it rather than passing.
+#[test]
+#[should_panic(expected = "unreadable relay")]
+fn loopback_check_refuses_relays_it_cannot_split() {
+    loopback_only(&Printed(
+        r#"Config { cache_size: 1, dht: None, relays: Some(["http://localhost:8080/","https://relay.example.com/"]), x: 1 }"#,
+    ));
+}
+
+/// Text whose `Debug` is the text itself, unquoted and unescaped, as a builder's `Debug` prints.
+struct Printed(&'static str);
+
+impl fmt::Debug for Printed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+/// A proxy variable in the environment fails the proxy check, whatever the case of its name.
+#[test]
+#[should_panic(expected = "proxy variables set")]
+fn proxy_check_refuses_a_proxy_in_the_environment() {
+    no_proxy_variables([
+        ("PATH".into(), "/usr/bin".into()),
+        ("Https_Proxy".into(), "http://proxy.example.com:3128".into()),
+    ]);
 }
 
 /// The testnet's client with only the change `f` makes to its PKARR configuration, checked before it is built.
@@ -414,6 +479,7 @@ struct DomainFallback {
 
 impl DomainFallback {
     async fn new() -> Self {
+        proxies_off();
         let homeserver = Keypair::random();
         let net = EphemeralTestnet::builder()
             .keypair(homeserver.clone())
@@ -527,6 +593,7 @@ async fn published_over_dht(net: &EphemeralTestnet) -> (Keypair, String) {
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn dht_only_client_resolves_a_fresh_record() {
+    proxies_off();
     let mut net = testnet().await;
     net.testnet.create_pkarr_relay().await.unwrap();
     testnet_is_local(&net);
@@ -557,6 +624,7 @@ async fn dht_only_client_resolves_a_fresh_record() {
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn relay_only_client_resolves_a_fresh_record() {
+    proxies_off();
     let mut net = testnet().await;
     let relay = net.testnet.create_pkarr_relay().await.unwrap();
     testnet_is_local(&net);
@@ -599,6 +667,7 @@ impl V1MigrationProgressCallback for NoProgress {
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn every_storage_call_works_on_a_homeserver_without_a_domain() {
+    proxies_off();
     let mut config = pubky_homeserver::ConfigToml::minimal_test_config();
     config.pkdns.icann_domain = None;
     let net = EphemeralTestnet::builder()
@@ -877,6 +946,7 @@ async fn unreachable_direct_endpoint_falls_back_to_the_domain() {
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn homeserver_presenting_another_key_is_refused() {
+    proxies_off();
     let net = testnet().await;
     testnet_is_local(&net);
     let counter = mint_counter().await;
@@ -1078,6 +1148,7 @@ async fn domain_fallback_carries_exchange_refresh_write_and_sign_out() {
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn missing_user_record_is_auth_rejected_at_sign_in_and_network_elsewhere() {
+    proxies_off();
     let net = testnet().await;
     testnet_is_local(&net);
     let relay = format!(

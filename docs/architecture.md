@@ -299,7 +299,8 @@ For each `pubky` SDK release:
    SDK now refreshes and resends streamed bodies or refuses redirects; either would replace crate code.
 4. Run the crate's integration tests, in `rust/pubky-app-specs-ffi`:
    `TEST_PUBKY_CONNECTION_STRING=postgres://… CARGO_BUILD_JOBS=2 cargo test --locked -- --test-threads=1 --nocapture` (a
-   local Postgres on loopback with a CREATEDB role), and the memory test alone in a fresh process:
+   local Postgres on loopback with a CREATEDB role, and no proxy variable set: the networking tests fail on one, see
+   [networking.md](networking.md)), and the memory test alone in a fresh process:
    `cargo test --locked --lib auth::tests::memory_sink_100mib -- --exact --test-threads=1 --nocapture`. The legacy cookie
    test makes its cookie with a grant sign-up and a signed `AuthToken` sent to `POST /session` (the SDK no longer has a
    cookie sign-up). `auth::fixture` needs neither Postgres nor a testnet: it serves PubkyTLS on loopback with its own key,
@@ -661,8 +662,14 @@ dylib Xcode 27 will not link.
 
 Hashtags come from `PostContentParser.hashtagLabels(in:)`, the renderer's own tokenizer, so every tag written has a
 visible hashtag behind it and the other way round. Hashtags in inline code are not tags (the parser used to link
-them; the web does not). Length is counted as specs counts it, Unicode scalars of the trimmed text (2000 at most),
-not `String.count`. Typing past the limit is allowed; Post is disabled.
+them; the web does not). The composer counts as the web does (`ComposeRules.length`, web `getEnforcedCharacterCount`):
+UTF-16 units of the untrimmed text, what a browser field's `maxLength` compares, 2000 at most for a post and 50 000 for
+an article body. Typing stops there: `ComposerTextView` lands an insertion only as far as it fits
+(`ComposeRules.fittingReplacement`, cutting between characters so an emoji never splits), and `ComposerModel.text`
+refuses any value that grows past the limit. Text that opens over the limit (an edit, a restored draft) is kept whole
+and only shrinks, as in web's markdown field; Post stays disabled until it fits. The write path still validates with
+specs' own count, Unicode scalars of the trimmed text (`ComposeRules.specsCharacterCount`), which is never higher, so a
+post the composer allows always passes.
 
 `ComposerModel` is one composer's state machine (`editing` → `publishing` → `failed` or `published`) and
 `ComposerView` renders it as the sheet `MainView` presents from the `\.compose` environment action (entry points

@@ -1,8 +1,10 @@
 import Foundation
 
-/// What the open composer had when the app left the foreground (iOS only: the web keeps no draft past a reload). The text,
-/// an article's title, the tags and the tag being typed; never photos (the scratch directory is emptied at launch, and a
-/// kept original can carry GPS). Never an edit.
+/// What the open composer had when the app left the foreground, kept on this device for the next launch: the text, an
+/// article's title, the tags and the tag being typed; never photos (the scratch directory is emptied at launch, and a
+/// kept original can carry GPS). Never an edit, as on the web. The web keeps more: an autosave of the open composer that
+/// a reload restores (`useDraftAutosave`, `DraftApplication.getAutosaveToRestore`), and up to 10 saved drafts per account
+/// that it also writes to the homeserver for other devices.
 struct ComposerDraft: Codable, Equatable, Sendable {
     /// What the composer was for, with the post a reply or repost points at (a `TimelinePost` is `Codable`), so it reopens
     /// on the same post without a request.

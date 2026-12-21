@@ -43,7 +43,8 @@ struct ComposerAccessoryBar: View {
 /// a later milestone). Add image is a menu of Photo Library and Choose File with `postFileAttachments` (the items of
 /// iPhone Safari's own menu for the web's file input), else a plain photo button; it is off at the attachment limit, and
 /// an article has neither it nor `@`. Tags are added in the tags row under the text, which has its own field, so the
-/// toolbar has no tag button. The counter reads "21/2000" on every post and turns destructive over the limit.
+/// toolbar has no tag button. The counter reads "21/2000" on every post and turns destructive at the limit and over it
+/// (`isCounterAtLimit`, web's red at count >= max).
 private struct ComposerToolbar: View {
     @Bindable var model: ComposerModel
     let pickFiles: () -> Void
@@ -91,7 +92,7 @@ private struct ComposerToolbar: View {
                 Text(model.counterText)
                     .font(.custom(PubkyFont.Family.bold, size: 14, relativeTo: .subheadline))
                     .monospacedDigit()
-                    .foregroundStyle(model.isOverLimit ? Color.baseDestructive : Color.baseMutedForeground)
+                    .foregroundStyle(model.isCounterAtLimit ? Color.baseDestructive : Color.baseMutedForeground)
                     .padding(.trailing, Spacing.s3)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(model.counterAccessibilityLabel)

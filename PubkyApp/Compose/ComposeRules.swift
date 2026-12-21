@@ -51,10 +51,38 @@ enum ComposeRules {
     /// `postAttachmentsMaxCount` (web `POST_ATTACHMENT_MAX_FILES`): files on one post.
     static let maxAttachments: Int = specsLimit("postAttachmentsMaxCount") ?? 10
 
-    /// Characters as specs counts them: Rust `content.trim().chars().count()`, i.e. Unicode scalars of the
-    /// trimmed text. Not `String.count` (grapheme clusters: a family emoji is 1, specs counts 5) and not
-    /// UTF-16. Trimming uses the Unicode `White_Space` property, the set of Rust's `char::is_whitespace`.
-    static func characterCount(_ text: String) -> Int {
+    /// What the composer counts and stops at (web `getEnforcedCharacterCount`, the measure of the textarea's
+    /// `maxLength`): JavaScript `.length`, so UTF-16 units of the text as typed, leading and trailing spaces included.
+    /// An emoji is 2, a family emoji 8. Never lower than `specsCharacterCount`, so a post within the limit is one specs
+    /// accepts.
+    static func length(_ text: String) -> Int { text.utf16.count }
+
+    /// What of `replacement` lands when it replaces `range` (UTF-16) of `text` in a field that holds at most `limit`
+    /// units, the way a browser field with `maxLength` lets an insertion land: all of it when it fits, else its longest
+    /// start that fits (a paste that would run over lands the part that fits; a keystroke at the limit lands nothing).
+    /// Unlike a browser, which only keeps a surrogate pair whole, the cut falls between characters (grapheme
+    /// clusters): an emoji with its skin tone, or a letter with its accent, lands whole or not at all. A deletion
+    /// always lands, over the limit too. Nil: nothing of a non-empty `replacement` fits, and the edit is refused
+    /// whole (a selection it would have replaced stays).
+    static func fittingReplacement(_ replacement: String, for range: NSRange, in text: String, limit: Int) -> String? {
+        let room = limit - (length(text) - range.length)
+        if replacement.isEmpty || length(replacement) <= room { return replacement }
+        var fitted = ""
+        var used = 0
+        for character in replacement {
+            let units = character.utf16.count
+            guard used + units <= room else { break }
+            fitted.append(character)
+            used += units
+        }
+        return fitted.isEmpty ? nil : fitted
+    }
+
+    /// Characters as specs counts them, what the write path validates with (`PostWriteService`): Rust
+    /// `content.trim().chars().count()`, i.e. Unicode scalars of the trimmed text. Not `String.count` (grapheme
+    /// clusters: a family emoji is 1, specs counts 5) and not UTF-16, which the composer counts (`length`).
+    /// Trimming uses the Unicode `White_Space` property, the set of Rust's `char::is_whitespace`.
+    static func specsCharacterCount(_ text: String) -> Int {
         let scalars = text.unicodeScalars
         guard let first = scalars.firstIndex(where: { !$0.properties.isWhitespace }),
               let last = scalars.lastIndex(where: { !$0.properties.isWhitespace })
