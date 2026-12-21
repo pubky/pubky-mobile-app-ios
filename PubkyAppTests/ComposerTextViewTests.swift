@@ -248,6 +248,18 @@ struct ComposerTextViewTests {
         #expect(harness.selection.value == NSRange(location: 10, length: 0))
     }
 
+    @Test func theCaretEndsAfterWhatLandedOnceUIKitIsDone() async {
+        let harness = Harness(text: String(repeating: "a", count: 7), selection: NSRange(location: 7, length: 0), maxLength: 10)
+        harness.apply()
+        _ = harness.shouldChange(NSRange(location: 7, length: 0), to: "bcdefg")
+        // UIKit puts back the selection of the paste it was refused.
+        harness.textView.selectedRange = NSRange(location: 7, length: 0)
+        harness.coordinator.textViewDidChangeSelection(harness.textView)
+        for _ in 0..<20 where harness.textView.selectedRange.location != 10 { await Task.yield() }
+        #expect(harness.textView.selectedRange == NSRange(location: 10, length: 0))
+        #expect(harness.selection.value == NSRange(location: 10, length: 0), "and the model follows")
+    }
+
     @Test func anEmojiNeedsRoomForAllOfIt() {
         let harness = Harness(text: String(repeating: "a", count: 9), selection: NSRange(location: 9, length: 0), maxLength: 10)
         harness.apply()

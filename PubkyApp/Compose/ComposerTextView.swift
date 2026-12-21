@@ -148,6 +148,15 @@ extension ComposerTextView {
             textView.replace(target, withText: fitted)
             // `replace` may report the change itself; writing the same text twice is a no-op.
             textViewDidChange(textView)
+            // A paste UIKit was refused puts its old selection back once this returns: the caret goes after what landed,
+            // as a browser leaves it, on the next turn.
+            let caret = NSRange(location: range.location + fitted.utf16.count, length: 0)
+            let landed = textView.text ?? ""
+            Task { @MainActor [weak textView] in
+                guard let textView, Self.sameText(textView.text ?? "", landed), textView.selectedRange != caret else { return }
+                textView.selectedRange = caret
+                self.textViewDidChangeSelection(textView)
+            }
             return false
         }
 
