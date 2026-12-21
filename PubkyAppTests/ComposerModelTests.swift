@@ -56,7 +56,7 @@ private struct Rig {
     let mentions: MentionSearchModel
     let model: ComposerModel
 
-    init(context: ComposeContext = .post, signedIn: Bool = true, author: NexusUserDetails? = nil, loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil, localProfile: LocalProfileModel? = nil, acceptsFiles: Bool = true) {
+    init(context: ComposeContext = .post, signedIn: Bool = true, author: NexusUserDetails? = nil, loadAuthor: (@Sendable () async -> NexusUserDetails?)? = nil, localProfile: LocalProfileModel? = nil, acceptsFiles: Bool = true, draft: ComposerDraft? = nil) {
         let repository = NexusRepository(client: NexusClient(http: FakeHTTPClient(NexusFixtures.responder())), endpoints: NexusEndpoints(configuration: .production), cache: .inMemoryOnly())
         let store = signedIn ? InMemorySessionStore(initial: StoredSession(pubky: viewer, sessionSecret: SDKFixtures.wellFormedSessionSecret)) : InMemorySessionStore()
         let social = SocialWriteService(sdk: sdk, store: store, pubky: viewer)
@@ -69,7 +69,7 @@ private struct Rig {
         tagWrites = TagModel(service: social, repository: repository)
         mentions = MentionSearchModel(repository: repository, viewer: viewer, debounce: .zero)
         let intake = AttachmentIntake(remuxer: VideoRemuxer(outputDirectory: files.directory.appending(path: "remux", directoryHint: .isDirectory)), acceptsFiles: acceptsFiles)
-        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: activity, localPosts: localPosts, mentions: mentions, localProfile: localProfile, tagWrites: tagWrites, author: author, loadAuthor: loadAuthor, intake: intake)
+        model = ComposerModel(context: context, writes: PostWriteService(service: social), media: media, backgroundActivity: activity, localPosts: localPosts, mentions: mentions, localProfile: localProfile, tagWrites: tagWrites, draft: draft, author: author, loadAuthor: loadAuthor, intake: intake)
     }
 
     /// Adds one picked JPEG and waits until it is loaded.
@@ -194,51 +194,150 @@ private func eventually(timeout: Duration = .seconds(5), _ condition: () -> Bool
 
 @MainActor
 struct ComposerLimitTests {
-    @Test func postNeedsSomethingToSayWithinTheLimit() {
+    private let limit = ComposeRules.postMaxLength
+    private func a(_ count: Int) -> String { String(repeating: "a", count: count) }
+    /// A new post's composer reopened on a saved draft of `text`: the way text over the limit can be there on open.
+    private func restored(_ text: String) -> Rig {
+        Rig(draft: ComposerDraft(context: .post, text: text, isArticle: false, articleTitle: "", tags: [], tagDraft: ""))
+    }
+
+    @Test func postNeedsSomethingToSay() {
         let rig = Rig()
         #expect(!rig.model.canPublish, "empty")
         rig.type("   \n  ")
         #expect(!rig.model.canPublish, "whitespace is nothing")
-        #expect(rig.model.characterCount == 0)
         rig.type("  hi  ")
         #expect(rig.model.canPublish)
-        #expect(rig.model.characterCount == 2, "counted on the trimmed text")
-        rig.type(String(repeating: "a", count: ComposeRules.postMaxLength))
-        #expect(rig.model.canPublish, "exactly at the limit")
-        #expect(rig.model.remaining == 0 && !rig.model.isOverLimit)
-        rig.type(String(repeating: "a", count: ComposeRules.postMaxLength + 1))
-        #expect(!rig.model.canPublish)
-        #expect(rig.model.isOverLimit && rig.model.remaining == -1, "typing past the limit is allowed, Post is not")
     }
 
-    @Test func charactersAreCountedLikeSpecsDoes() {
+    @Test func theCountIsUTF16UnitsOfTheTextAsTyped() {
         let rig = Rig()
+        rig.type("   \n  ")
+        #expect(rig.model.characterCount == 6, "leading and trailing spaces count, as on the web")
+        rig.type("  hi  ")
+        #expect(rig.model.characterCount == 6)
         rig.type("👨‍👩‍👧")
-        #expect(rig.model.characterCount == 5, "Unicode scalars, not the one grapheme a reader sees")
+        #expect(rig.model.characterCount == 8, "JavaScript `.length`: every scalar, two units for each emoji")
         rig.type("é" + "e\u{301}")
         #expect(rig.model.characterCount == 3)
-        rig.type(String(repeating: "👍", count: ComposeRules.postMaxLength))
-        #expect(rig.model.canPublish, "an emoji is one character, two UTF-16 units")
+        rig.type("😀" + a(1998))
+        #expect(rig.model.characterCount == limit, "an emoji and 1998 letters reach the limit")
+        #expect(rig.model.canPublish)
+    }
+
+    @Test func typingStopsAtTheLimit() {
+        let rig = Rig()
+        rig.type(a(1999))
+        #expect(rig.model.characterCount == 1999 && rig.model.remaining == 1)
+        rig.type(a(2000))
+        #expect(rig.model.characterCount == 2000 && rig.model.remaining == 0)
+        #expect(rig.model.canPublish, "exactly at the limit")
+        #expect(!rig.model.isOverLimit)
+        rig.type(a(2001))
+        #expect(rig.model.text == a(2000), "2001 is refused: the text stays as it was")
+        #expect(rig.model.characterCount == 2000 && rig.model.canPublish)
+        rig.type(a(1999) + "😀")
+        #expect(rig.model.text == a(2000), "an emoji needs two units of room")
+        rig.type(a(1999) + " ")
+        #expect(rig.model.text == a(1999) + " ", "a trailing space is a unit like any other")
+        rig.type(" " + a(1999) + " ")
+        #expect(rig.model.text == a(1999) + " ", "and a leading one")
+    }
+
+    @Test func deletingWorksAtTheLimit() {
+        let rig = Rig()
+        rig.type(a(2000))
+        rig.type(a(1999))
+        #expect(rig.model.characterCount == 1999)
+        rig.type(a(2000))
+        #expect(rig.model.characterCount == 2000, "and typing again up to it")
+    }
+
+    @Test func aMentionOrAnAtThatWouldRunOverDoesNothing() {
+        let rig = Rig()
+        rig.type(a(2000))
+        rig.model.insertAt()
+        #expect(rig.model.text == a(2000))
+        #expect(rig.model.selection == NSRange(location: 2000, length: 0), "the caret stays")
+        rig.type(a(1999))
+        rig.model.insertAt()
+        #expect(rig.model.text == a(1999), "\" @\" needs two units")
+        rig.type(a(1998) + " ")
+        rig.model.insertAt()
+        #expect(rig.model.text == a(1998) + " @", "\"@\" after a space needs one")
+    }
+
+    @Test(arguments: [true, false])
+    func aMentionThatWouldRunOverLeavesTheTextAlone(focused: Bool) {
+        let user = NexusUserDetails(id: String(repeating: "b", count: 52), name: "Ann", bio: "", image: nil, links: nil, status: nil, indexedAt: 1)
+        // "@An" (3 units) becomes "pubky" + 52 + " " (58): the text grows by 55.
+        let rig = Rig()
+        rig.type(a(1942) + " @An")
+        rig.model.isFocused = focused
+        rig.model.selectMention(user)
+        #expect(rig.model.text == a(1942) + " @An", "2001 would run over")
+        #expect(rig.model.selection == NSRange(location: 1946, length: 0), "the caret stays")
+        #expect(rig.model.isFocused == focused, "focus stays as it was")
+
+        rig.type(a(1941) + " @An")
+        rig.model.selectMention(user)
+        #expect(rig.model.text == a(1941) + " pubky\(user.id) ", "exactly 2000 lands")
+        #expect(rig.model.characterCount == limit)
+        #expect(rig.model.selection == NSRange(location: limit, length: 0))
+    }
+
+    @Test func textOverTheLimitOnOpenIsKeptWhole() {
+        let rig = restored(a(2003))
+        #expect(rig.model.text == a(2003), "never cut")
+        #expect(rig.model.characterCount == 2003 && rig.model.isOverLimit && rig.model.remaining == -3)
+        #expect(!rig.model.canPublish, "Post is blocked while over the limit")
+        rig.type(a(2003) + "b")
+        #expect(rig.model.text == a(2003), "adding is refused")
+        rig.type("b" + a(2002))
+        #expect(rig.model.text == a(2003), "so is replacing a character while still over")
+        rig.type(a(2002))
+        #expect(rig.model.characterCount == 2002, "deleting works")
+        #expect(!rig.model.canPublish)
+        rig.type(a(2000))
+        #expect(rig.model.canPublish && !rig.model.isOverLimit, "back at the limit, Post works")
+        rig.type(a(2001))
+        #expect(rig.model.text == a(2000), "and the limit holds again")
+    }
+
+    @Test func publishingDoesNothingOverTheLimit() async {
+        let rig = restored(a(2001))
+        await rig.model.publish()
+        #expect(rig.sdk.writeCalls.isEmpty)
+        #expect(rig.model.phase == .editing)
     }
 
     @Test func aPostAlwaysShowsItsCountAgainstTheLimit() {
         let rig = Rig()
-        #expect(rig.model.showsCounter && rig.model.counterText == "0/\(ComposeRules.postMaxLength)")
+        #expect(rig.model.showsCounter && rig.model.counterText == "0/\(limit)")
         rig.type("New test")
-        #expect(rig.model.counterText == "8/\(ComposeRules.postMaxLength)")
-        rig.type(String(repeating: "a", count: ComposeRules.postMaxLength + 12))
-        #expect(rig.model.showsCounter && rig.model.remaining == -12)
-        #expect(rig.model.counterText == "\(ComposeRules.postMaxLength + 12)/\(ComposeRules.postMaxLength)")
+        #expect(rig.model.counterText == "8/\(limit)")
+        #expect(!rig.model.isCounterAtLimit)
+        rig.type(a(1999))
+        #expect(!rig.model.isCounterAtLimit)
+        rig.type(a(2000))
+        #expect(rig.model.counterText == "2000/\(limit)")
+        #expect(rig.model.isCounterAtLimit, "destructive at the limit, as the web's counter (`count >= max`)")
+        let over = restored(a(2012))
+        #expect(over.model.counterText == "\(limit + 12)/\(limit)")
+        #expect(over.model.isCounterAtLimit)
     }
 
     @Test func voiceOverReadsTheCounterAndPostByState() {
         let rig = Rig()
-        rig.type(String(repeating: "a", count: ComposeRules.postMaxLength - 7))
+        rig.type(a(limit - 7))
         #expect(rig.model.counterAccessibilityLabel == "7 characters remaining")
         #expect(rig.model.postAccessibilityLabel == "Post")
-        rig.type(String(repeating: "a", count: ComposeRules.postMaxLength + 3))
-        #expect(rig.model.counterAccessibilityLabel == "3 characters over the limit")
-        #expect(rig.model.postAccessibilityLabel == "Post, 3 characters over the limit")
+        rig.type(a(limit))
+        #expect(rig.model.counterAccessibilityLabel == "0 characters remaining")
+        #expect(rig.model.postAccessibilityLabel == "Post")
+        let over = restored(a(limit + 3))
+        #expect(over.model.counterAccessibilityLabel == "3 characters over the limit")
+        #expect(over.model.postAccessibilityLabel == "Post, 3 characters over the limit")
     }
 
     @Test func somethingToLoseIsTextOrTags() {
@@ -706,8 +805,7 @@ struct ComposerPublishTests {
         await rig.model.publish()
         rig.type("   ")
         await rig.model.publish()
-        rig.type(String(repeating: "a", count: ComposeRules.postMaxLength + 1))
-        await rig.model.publish()
+        // Text over the limit: `ComposerLimitTests.publishingDoesNothingOverTheLimit` (it can only arrive on open).
         #expect(rig.sdk.writeCalls.isEmpty)
         #expect(rig.model.phase == .editing)
     }
