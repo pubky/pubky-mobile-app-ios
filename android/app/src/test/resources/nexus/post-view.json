@@ -1,0 +1,24 @@
+{
+  "details": {
+    "id": "0FX0000000003",
+    "content": "A reply",
+    "indexed_at": 1790000007000,
+    "author": "6jrmwematx56c8oknzokx56qdpsp1zitt15n4chozgncbhasewdy",
+    "kind": "short",
+    "uri": "pubky://6jrmwematx56c8oknzokx56qdpsp1zitt15n4chozgncbhasewdy/pub/pubky.app/posts/0FX0000000003",
+    "attachments": []
+  },
+  "counts": {
+    "tags": 0,
+    "unique_tags": 0,
+    "replies": 0,
+    "reposts": 0
+  },
+  "tags": [],
+  "relationships": {
+    "replied": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/posts/0FX0000000001",
+    "reposted": null,
+    "mentioned": []
+  },
+  "bookmark": null
+}

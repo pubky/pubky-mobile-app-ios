@@ -1,0 +1,87 @@
+[
+  {
+    "details": {
+      "id": "0FX0000000005",
+      "content": "The original",
+      "indexed_at": 1789000000000,
+      "author": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76",
+      "kind": "image",
+      "uri": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/posts/0FX0000000005",
+      "attachments": [
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/pubky.app/files/0FX00000000F2",
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/files/H8P8GGZJV3DTG2GEDR6YMPZRTV.jpg"
+      ]
+    },
+    "counts": {
+      "tags": 1,
+      "unique_tags": 1,
+      "replies": 0,
+      "reposts": 0
+    },
+    "tags": [
+      {
+        "label": "nudity",
+        "taggers": [
+          "uoyhfpibib9fzje7e8ytds6zneegyyt8dimgfj5ngxzo9qe94jus"
+        ],
+        "taggers_count": 1
+      }
+    ],
+    "relationships": {
+      "replied": null,
+      "reposted": null,
+      "mentioned": []
+    },
+    "bookmark": null
+  },
+  {
+    "details": {
+      "id": "broken"
+    }
+  },
+  {
+    "details": {
+      "id": "0FX0000000002",
+      "content": "A v1 post with media",
+      "indexed_at": 1790000008000,
+      "author": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76",
+      "kind": "image",
+      "uri": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/posts/0FX0000000002",
+      "attachments": [
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/files/8871ZKDXXQYF62W49MYTGBKTVF.png",
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/files/K8M03SKMSPPEMKZCD1TNHVQ584.mp4",
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/files/8871ZKDXXQYF62W49MYTGBKTVF.png",
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/priv/social/v1/files/SVRW04D1KK45EM4CMHG6SBQ3NE.png"
+      ]
+    },
+    "counts": {
+      "tags": 2,
+      "unique_tags": 2,
+      "replies": 0,
+      "reposts": 0
+    },
+    "tags": [
+      {
+        "label": "nudity",
+        "taggers": [
+          "uoyhfpibib9fzje7e8ytds6zneegyyt8dimgfj5ngxzo9qe94jus"
+        ],
+        "taggers_count": 1
+      },
+      {
+        "label": "pubky",
+        "taggers": [
+          "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw",
+          "6jrmwematx56c8oknzokx56qdpsp1zitt15n4chozgncbhasewdy"
+        ],
+        "taggers_count": 2
+      }
+    ],
+    "relationships": {
+      "replied": null,
+      "reposted": null,
+      "mentioned": []
+    },
+    "bookmark": null
+  }
+]

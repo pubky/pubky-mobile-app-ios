@@ -6,4 +6,5 @@ plugins {
     // on the build classpath, in place of the older one AGP depends on.
     alias(libs.plugins.kotlin.android) apply false
     alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
 }
