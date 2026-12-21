@@ -287,4 +287,35 @@ class NexusRepositoryTest {
         assertEquals(page.posts, doubled.posts)
         assertEquals(1790000002000, page.oldestIndexedAt)
     }
+
+    @Test
+    fun postsByIdsKeepTheFirstOfTwoRecordsForOneId() {
+        val first = Fixtures.postJson(AUTHOR_B, Fixtures.id(5), 2, content = "first")
+        val second = Fixtures.postJson(AUTHOR_B, Fixtures.id(5), 1, content = "second")
+        val (repository, _) = repository { request ->
+            when (request.path) {
+                "/v1/stream/posts/by_ids" -> ok("[$first,$second]")
+                "/v1/stream/users/by_ids" -> ok("[" + Fixtures.userJson(AUTHOR_B, "B") + "]")
+                else -> notFound
+            }
+        }
+
+        val page = run { repository.fetchPosts(listOf(compositeId(AUTHOR_B, 5)), VIEWER) }
+
+        assertEquals(listOf("first"), page.posts.map { it.details.content })
+    }
+
+    @Test
+    fun userDetailsKeepTheFirstOfTwoRecordsForOneId() {
+        val (repository, _) = repository { request ->
+            if (request.path == "/v1/stream/users/by_ids") {
+                ok("[" + Fixtures.userJson(AUTHOR_A, "first") + "," + Fixtures.userJson(AUTHOR_A, "second") + "]")
+            } else {
+                notFound
+            }
+        }
+
+        assertEquals("first", run { repository.fetchUserDetails(listOf(AUTHOR_A), VIEWER) }.getValue(AUTHOR_A).name)
+        assertEquals(listOf("first"), run { repository.userDetails(listOf(AUTHOR_A), VIEWER) }.map { it.name })
+    }
 }

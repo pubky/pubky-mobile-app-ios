@@ -85,7 +85,8 @@ class NexusClient(
         /**
          * Read like Swift's `JSONDecoder` reads the iPhone app's models: unknown keys are ignored, a missing or null
          * optional is null, a null where a default exists takes the default (iOS `decodeIfPresent(…) ?? default`).
-         * Writes leave out null fields, as Swift's synthesised `Encodable` does.
+         * Numbers and booleans must be bare JSON values (StrictJson.kt); unlike Swift, an integral `1.0` is not read as
+         * an integer. Writes leave out null fields, as Swift's synthesised `Encodable` does.
          */
         val json: Json = Json {
             ignoreUnknownKeys = true

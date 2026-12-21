@@ -298,8 +298,11 @@ notifications come in later slices.
   cancelled caller gets its `CancellationException` and the OkHttp call is cancelled; `NexusException.Cancelled` is only
   for a call something else cancelled.
 - JSON is read as Swift's `JSONDecoder` reads it: unknown keys ignored, a malformed array element skipped
-  (`LossyListSerializer`), a null where iOS has a default taking it. A file's `urls` may be an object or a string
-  holding one.
+  (`LossyListSerializer`), a null where iOS has a default taking it, a quoted number or boolean (`"123"`, `"true"`)
+  refused (`StrictJson.kt`). One difference: Swift reads an integral `1.0` as an integer and this does not; Nexus sends
+  plain integers. A file's `urls` may be an object or a string holding one.
+- OkHttp's manifest registers its `PlatformInitializer` with AndroidX Startup's provider, so it runs at app start: it
+  records the application context and picks OkHttp's platform. It makes no request.
 - Endpoints give the same strings as iOS, query encoding included. v1 media URLs are built directly under
   `/v1/static/files/`; only 0.x attachments go to `v0/files/by_ids`. Which v1 URIs name media, and their type, is the
   crate's `v1_media_filename` and `media_type_for_filename`; the repository takes them as `V1MediaNames`, which

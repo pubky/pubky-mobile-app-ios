@@ -15,7 +15,11 @@ data class TimelinePost(
     val details: NexusPostDetails get() = post.details
     val isTombstone: Boolean get() = post.details.isTombstone
 
-    /** A repost with no text and no attachments of its own. */
+    /**
+     * A repost with no text and no attachments of its own. `isBlank` (Kotlin's `Char.isWhitespace`) and iOS's
+     * `.whitespacesAndNewlines` trimming differ on a few Unicode characters; text made only of those is rare enough to
+     * leave as it is.
+     */
     val isPlainRepost: Boolean
         get() = post.relationships.reposted != null && details.content.isBlank() && details.attachments.isNullOrEmpty()
 }
@@ -105,7 +109,8 @@ class NexusRepository(
      */
     suspend fun fetchPosts(compositeIds: List<String>, viewer: String?): TimelinePage {
         val ids = compositeIds.distinct()
-        val found = postsByIds(ids, viewer).associateBy { it.details.compositeId }
+        // The first of a repeated post wins, as on iOS; associateBy alone would keep the last.
+        val found = postsByIds(ids, viewer).distinctBy { it.details.compositeId }.associateBy { it.details.compositeId }
         return TimelinePage(hydrate(ids.mapNotNull { found[it] }, viewer))
     }
 
@@ -122,7 +127,8 @@ class NexusRepository(
     suspend fun fetchUserDetails(pubkys: Collection<String>, viewer: String?): Map<String, NexusUserDetails> {
         val missing = pubkys.toSortedSet().toList()
         if (missing.isEmpty()) return emptyMap()
-        return usersByIds(missing, viewer).associate { it.details.id to it.details }
+        // The first of a repeated user wins, as on iOS: associate alone would keep the last.
+        return usersByIds(missing, viewer).distinctBy { it.details.id }.associate { it.details.id to it.details }
     }
 
     /** Details in the order of [ids]; ids Nexus has no profile for are dropped. */

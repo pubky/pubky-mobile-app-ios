@@ -1,8 +1,11 @@
+@file:UseSerializers(StrictLongSerializer::class, StrictIntSerializer::class, StrictBooleanSerializer::class)
+
 package app.pubky.nexus
 
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
@@ -10,9 +13,10 @@ import kotlinx.serialization.json.JsonTransformingSerializer
 
 // Nexus API response types: the iPhone app's `PubkyApp/Nexus/NexusModels.swift` and `NexusUserDetails`
 // (`PubkyApp/Profile/UserProfile.swift`), which mirror the web app's `nexus.types.ts`. Every wire key is spelled out
-// with @SerialName. A Swift `Int` is 64-bit, so every number here is a Long. A field iOS decodes with a default when it
-// is missing or null has that default here (NexusClient.json coerces a null to it); a Swift optional is a nullable
-// field; every other field is required, as on iOS.
+// with @SerialName. Numbers and booleans must be bare JSON values, as Swift requires (StrictJson.kt; Swift alone
+// also reads an integral `1.0` as an integer). A Swift `Int` is 64-bit, so every number here is a Long. A field iOS
+// decodes with a default when it is missing or null has that default here (NexusClient.json coerces a null to it); a
+// Swift optional is a nullable field; every other field is required, as on iOS.
 
 // Posts
 

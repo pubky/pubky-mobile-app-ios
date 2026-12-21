@@ -140,4 +140,43 @@ class NexusModelsTest {
         )
         for (uri in refused) assertNull(uri, NexusFileDetails.v1Media(uri, CrateRulesV1MediaNames))
     }
+
+    @Test
+    fun quotedNumbersAndBooleansAreRefusedAsSwiftRefusesThem() {
+        val post = Fixtures.postJson(AUTHOR_A, Fixtures.id(1), 123)
+        val user = Fixtures.userJson(AUTHOR_A, "A")
+        val refused = listOf(
+            NexusPost.serializer() to post.replace("\"indexed_at\":123", "\"indexed_at\":\"123\""),
+            NexusPost.serializer() to post.replace("\"replies\":0", "\"replies\":\"0\""),
+            NexusPost.serializer() to post.replace("\"reposts\":0", "\"reposts\":0,\"collections\":\"2\""),
+            NexusPost.serializer() to post.replace("\"kind\":", "\"deleted\":\"true\",\"kind\":"),
+            NexusPost.serializer() to post.replace("\"tags\":[]", "\"tags\":[{\"label\":\"x\",\"taggers\":[],\"taggers_count\":0,\"relationship\":\"false\"}]"),
+            NexusUser.serializer() to user.replace("\"following\":false", "\"following\":\"true\""),
+            NexusUser.serializer() to user.replace("\"friends\":0", "\"friends\":0,\"bookmarks\":\"0\""),
+        )
+        for ((serializer, text) in refused) {
+            check(text != post && text != user) { "the replacement did not apply" }
+            assertThrows(text, SerializationException::class.java) { json.decodeFromString(serializer, text) }
+        }
+        // A bare value still decodes, and a null still takes iOS's default.
+        assertEquals(123L, json.decodeFromString(NexusPost.serializer(), post).details.indexedAt)
+        val nulls = user.replace("\"friends\":0", "\"friends\":0,\"bookmarks\":null")
+        assertEquals(0L, json.decodeFromString(NexusUser.serializer(), nulls).counts.bookmarks)
+        val tag = """{"label":"x","taggers":[],"taggers_count":1,"relationship":null}"""
+        assertFalse(json.decodeFromString(NexusTag.serializer(), tag).relationship)
+        val deleted = post.replace("\"kind\":", "\"deleted\":null,\"kind\":")
+        assertNull(json.decodeFromString(NexusPost.serializer(), deleted).details.deleted)
+        assertEquals(true, json.decodeFromString(NexusPost.serializer(), post.replace("\"kind\":", "\"deleted\":true,\"kind\":")).details.deleted)
+    }
+
+    @Test
+    fun anElementWithAQuotedValueIsDroppedFromAnArray() {
+        val good = Fixtures.userJson(AUTHOR_A, "A")
+        val quotedBool = Fixtures.userJson(AUTHOR_B, "B").replace("\"followed_by\":false", "\"followed_by\":\"false\"")
+        val quotedNumber = Fixtures.userJson(Fixtures.AUTHOR_C, "C").replace("\"indexed_at\":1789500000000", "\"indexed_at\":\"1789500000000\"")
+
+        val users = json.decodeFromString(LossyListSerializer(NexusUser.serializer()), "[$quotedBool,$good,$quotedNumber]")
+
+        assertEquals(listOf(AUTHOR_A), users.map { it.details.id })
+    }
 }
