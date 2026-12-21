@@ -428,14 +428,15 @@ jobs:
           fi
           echo "Rust tests succeeded."
 
-  # The Android app (android/): the debug and minified (R8) builds, the instrumentation test APK (compiled, not run),
-  # Android lint and the JVM unit tests. The toolchain comes from scripts/bootstrap-android.sh, exactly as on a
-  # developer's machine. No emulator yet: instrumented and minified smoke runs arrive with the Rust integration.
+  # The Android app (android/): the shared Rust crate built for arm64-v8a and x86_64 with its Kotlin bindings and the
+  # libraries' static checks (scripts/build-android-rust.sh), the debug and minified (R8) builds, the instrumentation
+  # test APK (compiled, not run), Android lint and the JVM unit tests. The toolchain comes from
+  # scripts/bootstrap-android.sh, exactly as on a developer's machine. No emulator yet.
   android-build:
     needs: preflight
     if: needs.preflight.outputs.run_android == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -476,6 +477,7 @@ jobs:
             echo "JAVA_HOME=$JAVA_HOME"
             echo "ANDROID_HOME=$ANDROID_HOME"
             echo "ANDROID_SDK_ROOT=$ANDROID_HOME"
+            echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
           } >> "$GITHUB_ENV"
           echo "$JAVA_HOME/bin" >> "$GITHUB_PATH"
 
@@ -488,6 +490,50 @@ jobs:
             ~/.local/jdks
             ~/Android/Sdk
           key: ${{ steps.toolchain.outputs.cache-primary-key }}
+
+      - name: Install the Rust toolchain and Android targets
+        working-directory: rust/pubky-app-specs-ffi
+        run: |
+          channel="$(awk -F '"' '/^channel =/ { print $2; exit }' rust-toolchain.toml)"
+          if [[ -z "$channel" ]]; then
+            echo "::error title=Rust toolchain missing::Could not read channel from rust-toolchain.toml"
+            exit 1
+          fi
+          rustup toolchain install "$channel" --profile minimal --no-self-update \
+            --target aarch64-linux-android --target x86_64-linux-android
+          rustc --version
+          cargo --version
+
+      - name: Restore the Cargo cache
+        id: cargo
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/pubky-app-specs-ffi/target
+          key: cargo-android-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/pubky-app-specs-ffi/rust-toolchain.toml', 'rust/pubky-app-specs-ffi/Cargo.lock', 'android/gradle/libs.versions.toml') }}
+          restore-keys: |
+            cargo-android-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      # Both ABIs, the Kotlin bindings from the host bindgen, and the static checks on the stripped libraries.
+      - name: Build the Rust crate for Android
+        env:
+          CARGO_TERM_COLOR: always
+          CARGO_INCREMENTAL: "0"
+        run: scripts/build-android-rust.sh
+
+      - name: Save the Cargo cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cargo.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/pubky-app-specs-ffi/target
+          key: ${{ steps.cargo.outputs.cache-primary-key }}
 
       - name: Restore the Gradle cache
         id: gradle

@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Installs the pinned toolchain for the Android app (android/) on a Linux x86_64 machine, in the user's home directory:
-# a JDK, the Android command-line tools, and the SDK platform and build tools the version catalog names. No sudo, no
+# a JDK, the Android command-line tools, and the SDK platform, build tools and NDK the version catalog names (the NDK
+# cross-compiles the shared Rust crate: scripts/build-android-rust.sh). No sudo, no
 # system packages, no change to shell profiles. Safe to run again: whatever is already installed at the pinned version
 # is kept, and anything half-installed is replaced.
 #
 #   scripts/bootstrap-android.sh                    # install; asks you to accept the Android SDK licences
 #   scripts/bootstrap-android.sh --accept-licenses  # install and accept them unattended (CI)
-#   eval "$(scripts/bootstrap-android.sh --print-env)"   # set JAVA_HOME and ANDROID_HOME in this shell
+#   eval "$(scripts/bootstrap-android.sh --print-env)"   # set JAVA_HOME, ANDROID_HOME and ANDROID_NDK_HOME here
 #
 # Locations (override with the environment):
 #   PUBKY_JDK_DIR      default ~/.local/jdks       the JDK goes in a directory named after its release
@@ -62,6 +63,9 @@ if [[ "$print_env" == true ]]; then
   [[ -d "$sdk_root/platforms" ]] || die "no Android SDK at $sdk_root; run scripts/bootstrap-android.sh first"
   printf 'export JAVA_HOME=%q\n' "$java_home"
   printf 'export ANDROID_HOME=%q\n' "$sdk_root"
+  # The pinned NDK, for scripts/build-android-rust.sh. Absent only before the first run that installs it.
+  ndk_dir="$sdk_root/ndk/$(awk -F '"' '/^\[/ { v = ($0 == "[versions]") } v && $1 ~ /^ndk[[:space:]]*=/ { print $2; exit }' "$catalog")"
+  if [[ -d "$ndk_dir" ]]; then printf 'export ANDROID_NDK_HOME=%q\n' "$ndk_dir"; fi
   printf 'unset ANDROID_SDK_ROOT\n'
   # shellcheck disable=SC2016 # $PATH is expanded by the shell that evaluates this output.
   printf 'export PATH=%q:"$PATH"\n' "$java_home/bin"
@@ -88,7 +92,8 @@ catalog_version() {
 
 compile_sdk="$(catalog_version compileSdk).$(catalog_version compileSdkMinor)"
 build_tools="$(catalog_version buildTools)"
-sdk_packages=("platforms;android-$compile_sdk" "build-tools;$build_tools")
+ndk="$(catalog_version ndk)"
+sdk_packages=("platforms;android-$compile_sdk" "build-tools;$build_tools" "ndk;$ndk")
 
 work="$(mktemp -d)"
 # An extraction in progress, inside the install root so the final move is atomic; removed with $work if the script

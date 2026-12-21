@@ -210,7 +210,8 @@ scripts/bootstrap.sh        Builds PubkyAppSpecsKit (a cargo check, then rust/pu
 scripts/import-lucide-icons.mjs  Adds Lucide icons to Assets.xcassets as template SVGs (Image(.iconName))
 scripts/generate-licence-notices.sh  Licence notices: Settings.bundle (Acknowledgements) and THIRD_PARTY_NOTICES.md
 scripts/upload-dsyms-to-sentry.sh  Release build phase: uploads dSYMs to Sentry (skips with a warning without a token)
-scripts/bootstrap-android.sh  Installs the Android app's pinned JDK and SDK on Linux (android/README.md)
+scripts/bootstrap-android.sh  Installs the Android app's pinned JDK, SDK and NDK on Linux (android/README.md)
+scripts/build-android-rust.sh  Builds rust/pubky-app-specs-ffi for Android (arm64-v8a, x86_64) with Kotlin bindings, and checks the libraries
 rust/pubky-app-specs-ffi/   UniFFI crate over pubky-social-specs (v1 helpers, builders and migrator transforms; the frozen 0.x model) and pubky (grant sessions, public reads); build_ios.sh produces PubkyAppSpecsKit's framework
 Packages/PubkyAppSpecsKit/  Swift 5-mode package wrapping the vendored PubkyAppSpecs dynamic framework
 PubkyApp/                   App target (Swift 6 language mode, strict concurrency)

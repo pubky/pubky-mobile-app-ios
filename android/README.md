@@ -9,14 +9,18 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
 - A Gradle project that builds with pinned versions of every tool (see [Pins](#pins)), and a script that installs
   them on Linux.
 - One screen: a Compose activity showing the app's name, with a stable test tag (`home.appName`). There is no
-  sign-in, no network access, no Rust and no data yet.
+  sign-in, no network access and no data yet.
+- The shared Rust crate built for Android: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and
+  x86_64, generates the Kotlin bindings and checks the libraries (see [The Rust crate](#the-rust-crate)). Nothing in
+  the Gradle build uses them yet.
 - A JVM unit test, and a Compose UI test that compiles but has only run where an emulator exists (not yet: see
   [Emulator check](#emulator-check)).
-- CI: the `android-build` job in `../.github/workflows/ci.yml` assembles the debug and minified builds and the
-  instrumentation test APK, runs Android lint and the JVM unit tests. `android` is its required-check gate.
+- CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and runs its static
+  checks, assembles the debug and minified builds and the instrumentation test APK, runs Android lint and the JVM unit
+  tests. `android` is its required-check gate.
 
-Not yet: the Rust integration (UniFFI bindings, native libraries, JNA, TLS verifier), callback URL schemes and intent
-filters, signing, a launcher icon and the design system's theme.
+Not yet: the Rust libraries and bindings packaged into the app (JNA, the TLS verifier's initialisation, R8 rules),
+callback URL schemes and intent filters, signing, a launcher icon and the design system's theme.
 
 ## Layout
 
@@ -28,8 +32,8 @@ filters, signing, a launcher icon and the design system's theme.
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
 | `app/src/androidTest/` | Compose UI tests; they run on an emulator. |
-| `rust-adapter/` | The Android side of the Rust crate. Empty: the next change fills it with the generated bindings (internal to this module) and the native libraries. The app reaches Rust only through it. |
-| `gradle/libs.versions.toml` | Every version: plugins, libraries, SDK levels, build tools, and the NDK and CMake for the next change. |
+| `rust-adapter/` | The Android side of the Rust crate. No code yet; `../scripts/build-android-rust.sh` stages its inputs in `rust-adapter/generated/` (git-ignored). The app will reach Rust only through it. |
+| `gradle/libs.versions.toml` | Every version: plugins, libraries, SDK levels, build tools and the NDK. |
 | `gradle/verification-metadata.xml` | The SHA-256 of every dependency the build downloads (see [Dependency verification](#dependency-verification)). |
 | `gradle/gradle-daemon-jvm.properties` | The JDK major version the build runs on. |
 
@@ -77,7 +81,8 @@ cd android && ./gradlew assembleDebug
 The script needs `curl`, `unzip`, `tar`, `sha1sum` and `sha256sum`, and installs into your home directory only: the
 JDK under `~/.local/jdks`, the SDK under `~/Android/Sdk` (`PUBKY_JDK_DIR` and `PUBKY_ANDROID_SDK` move them). It
 checks every download against a pinned checksum, writes `sdk.dir` into the git-ignored `local.properties`, and keeps
-whatever is already installed at the pinned version, so running it twice is safe. It installs no emulator and no NDK.
+whatever is already installed at the pinned version, so running it twice is safe. It installs the NDK the catalog pins
+(for the Rust crate) and no emulator.
 It never needs Xcode or the iOS Rust build, and nothing it installs is needed by the iOS build.
 
 ## Setup on Apple Silicon
@@ -93,7 +98,8 @@ It never needs Xcode or the iOS Rust build, and nothing it installs is needed by
    gives `c4e0dbc53f1a4ce04fc2b11d4e2c4675001a95af` (the checksum Google publishes in its repository manifest), and
    unzip it so that `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager` exists.
 3. With `JAVA_HOME` set: `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$HOME/Android/Sdk" --licenses`,
-   then `... --install "platforms;android-37.2" "build-tools;37.0.0"`.
+   then `... --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"`, and
+   `export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/30.0.16248370"`.
 4. `echo "sdk.dir=$HOME/Android/Sdk" > android/local.properties`, then `cd android && ./gradlew assembleDebug`.
 
 `gradle/verification-metadata.xml` already lists the macOS `aapt2` artifact, which AGP picks by host OS.
@@ -111,6 +117,35 @@ From `android/`, with the environment from `--print-env`:
 | Compile the UI tests | `./gradlew assembleDebugAndroidTest` |
 | UI tests on a running emulator | `./gradlew connectedDebugAndroidTest` |
 | What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest` |
+
+## The Rust crate
+
+`../rust/pubky-app-specs-ffi`, the crate the iPhone app uses, built for Android by `../scripts/build-android-rust.sh`
+(from the repository root, after `eval "$(scripts/bootstrap-android.sh --print-env)"`; again after any change under
+`rust/`). Rust 1.99.1, pubky 0.20.0 and UniFFI 0.25.3 are the crate's own pins; nothing here changes them. It:
+
+1. builds the library for `aarch64-linux-android` (arm64-v8a) and `x86_64-linux-android` (x86_64) against API
+   `minSdk` with the pinned NDK's clang. Every setting is scoped to those target triples (`CARGO_TARGET_<TRIPLE>_*`,
+   `CC_<triple>`, `AR_<triple>`), so the host build and the Apple build are untouched; LOAD segments are aligned to
+   16 KiB (`-z max-page-size=16384`);
+2. builds those libraries with `CARGO_PROFILE_RELEASE_STRIP=none`, because UniFFI generates the bindings from the
+   library's metadata; the crate's `strip = "symbols"` stays for every other build;
+3. generates the Kotlin bindings with the crate's own `uniffi-bindgen`, built for the host from the same lockfile (so
+   the same UniFFI), from each ABI's library, and fails unless they are identical; then makes every top-level
+   declaration `internal` (`../scripts/android_rust.py internalize`), so no generated type can leave the
+   `rust-adapter` module. Package `app.pubky.rustadapter.ffi` (`uniffi.toml`, `[bindings.kotlin]`);
+4. strips the copies that will be packaged (`llvm-strip --strip-all`; the dynamic symbols JNA resolves stay): about
+   4.7 MB for arm64-v8a and 5.8 MB for x86_64;
+5. copies rustls-platform-verifier's Kotlin component (a local Maven repository inside the
+   `rustls-platform-verifier-android` crate) from the crate `cargo metadata --locked` resolves for Android;
+6. checks the stripped libraries (`../scripts/android_rust.py check-libs`): exactly the two ABI directories with one
+   library each; a 64-bit shared object for the right machine; every LOAD segment aligned to 16 KiB or more; no symbol
+   table or debug sections; only Android system libraries needed (`libc`, `libm`, `libdl`, `liblog`, `libandroid`);
+   UniFFI's contract-version function exported.
+
+The output goes to `rust-adapter/generated/` (`jniLibs/<abi>/`, `kotlin/`, `maven/`), git-ignored and replaced as a
+whole only when every step passed. `--abi x86_64` builds one ABI; a cold x86_64 build took 81 s on this repository's
+Linux server.
 
 ## Emulator check
 
@@ -135,8 +170,8 @@ given.
 | compileSdk, targetSdk | 37.2 (`android-37.2`), 37 | Google's SDK repository manifest (`dl.google.com/android/repository/repository2-3.xml`). API 37 is AGP 9.4's maximum; Compose 1.13.1 requires compileSdk 37.1 or later. |
 | Build tools | 37.0.0 | Same manifest (38.0.0 is a release candidate). |
 | Command-line tools | 22.0 | Same manifest. 23.0 and 24.0 are newer, but their `sdkmanager` hands over to the new Android CLI, which on first run downloads an unversioned binary from `dl.google.com/android/cli/latest/` that no checksum here can cover, and collects usage data unless every call passes `--no-metrics`. |
-| NDK (next change; not installed) | 30.0.16248370 (r30, the current LTS) | `developer.android.com/ndk/downloads`. |
-| CMake (next change; not installed) | 4.4.5 | Google's SDK repository manifest. |
+| NDK | 30.0.16248370 (r30, the current LTS) | `developer.android.com/ndk/downloads`. Installed by `scripts/bootstrap-android.sh`; `scripts/build-android-rust.sh` refuses any other revision. |
+| CMake (recorded; not installed) | 4.4.5 | Google's SDK repository manifest. The crate's Android build does not need it: `aws-lc-sys` and `ring` compile their C with the NDK's clang through the `cc` crate. |
 
 ## Dependency verification
 
@@ -159,5 +194,5 @@ Then add the macOS and Windows `aapt2` entries again if the AGP version changed 
 
 ## Never committed
 
-`local.properties`, keystores and signing properties, `build/` and `.gradle/` output, generated UniFFI bindings
-(`uniffi/`), and native libraries (`jniLibs/`, `*.so`). `../.gitignore` lists them.
+`local.properties`, keystores and signing properties, `build/` and `.gradle/` output, `rust-adapter/generated/`,
+generated UniFFI bindings (`uniffi/`), and native libraries (`jniLibs/`, `*.so`). `../.gitignore` lists them.

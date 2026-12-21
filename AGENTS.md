@@ -16,7 +16,7 @@ iPhone app's behaviour; [`docs/feature-parity.md`](docs/feature-parity.md) lists
 |------|-------|
 | Repository root (`PubkyApp*/`, `Packages/`, `Config/`, `project.yml`) | The iOS app. It stays at the root; moving it is a separate, reviewed change. |
 | `android/` | The Android app: Kotlin, Jetpack Compose, Gradle. [`android/README.md`](android/README.md) says what exists. |
-| `rust/pubky-app-specs-ffi/` | The Rust crate shared through UniFFI. The iOS app calls it today; the Android bindings arrive with the Rust integration, in `android/rust-adapter/`. |
+| `rust/pubky-app-specs-ffi/` | The Rust crate shared through UniFFI. The iOS app calls it; the Android app gets it through `android/rust-adapter/`, built by `scripts/build-android-rust.sh`. |
 | `shared/` | Synthetic fixtures and expected results for both apps' tests. Empty so far; rules in [`shared/README.md`](shared/README.md). |
 | `docs/` | Architecture, the debug fixtures, the iPhone and Android acceptance records, the feature parity matrix. |
 
@@ -156,10 +156,13 @@ For any user-visible change:
 
 ### Android setup
 
-- Linux x86_64: `scripts/bootstrap-android.sh` installs the pinned JDK, Android command-line tools, SDK platform and
-  build tools into your home directory, checking every download against a pinned checksum; then
-  `eval "$(scripts/bootstrap-android.sh --print-env)"` sets `JAVA_HOME` and `ANDROID_HOME`. Apple Silicon: the manual
-  steps in `android/README.md`, not yet run on a Mac.
+- Linux x86_64: `scripts/bootstrap-android.sh` installs the pinned JDK, Android command-line tools, SDK platform,
+  build tools and NDK into your home directory, checking every download against a pinned checksum; then
+  `eval "$(scripts/bootstrap-android.sh --print-env)"` sets `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME`. Apple
+  Silicon: the manual steps in `android/README.md`, not yet run on a Mac.
+- `scripts/build-android-rust.sh` builds the shared crate for arm64-v8a and x86_64, generates its Kotlin bindings and
+  checks the libraries, into the git-ignored `android/rust-adapter/generated/`. Run it again after any change under
+  `rust/`.
 - Every version is in `android/gradle/libs.versions.toml` (and the JDK release and command-line tools in the script).
   Change a version there, never in a module's build file, then regenerate `android/gradle/verification-metadata.xml`
   as `android/README.md` ("Dependency verification") says and review its diff.
@@ -205,7 +208,8 @@ repository's Linux server cannot run an emulator (no KVM); use the maintainer's 
 ### Android: never committed
 
 `android/local.properties`, keystores (`*.jks`, `*.keystore`, `*.p12`) and signing properties, build output
-(`build/`, `.gradle/`, `.kotlin/`), generated UniFFI bindings (`uniffi/`) and native libraries (`jniLibs/`, `*.so`).
+(`build/`, `.gradle/`, `.kotlin/`), generated UniFFI bindings (`uniffi/`), native libraries (`jniLibs/`, `*.so`) and
+everything in `android/rust-adapter/generated/`.
 `.gitignore` lists them; never force-add one. The Android build never needs Xcode or the iOS Rust build, and
 `scripts/bootstrap.sh` never needs anything `scripts/bootstrap-android.sh` installs.
 

@@ -96,6 +96,10 @@ android/captures/
 *.p12
 android/keystore.properties
 android/signing.properties
+# What scripts/build-android-rust.sh stages for the rust-adapter module: the Rust libraries, the Kotlin bindings and
+# rustls-platform-verifier's Maven repository.
+android/rust-adapter/generated/
+android/rust-adapter/generated.tmp/
 # UniFFI Kotlin bindings (package uniffi.*) and compiled Rust libraries, wherever a build writes them.
 android/**/uniffi/
 android/**/jniLibs/
