@@ -37,7 +37,9 @@ and file bytes (photos, videos, audio and other files), through the app's own Ru
 **Writing (homeserver: JSON and file bytes through the held session in the app's own Rust crate)**
 
 - Compose posts and replies: the Home "+" button, the reply pill on any post and the reply bar on a post's detail
-  open one composer sheet. Text up to 2000 characters (typing past it is allowed, Post is not), `@` mention
+  open one composer sheet. Text up to 2000 characters counted as the web counts them (UTF-16 units, so an emoji
+  is 2, spaces included); typing stops at the limit and a paste lands the part that fits. Text already over it (an
+  edit, a restored draft) is kept whole, can only shrink, and blocks Post until it fits. `@` mention
   autocomplete that writes `pubky<id>` like the web, up to five tags plus the hashtags in the text, and the post
   kind (short, link, video, or image for a post with photos and no link) inferred like the web. The homeserver has
   to accept the post before it shows up; a failure keeps the text and Post retries the same object.

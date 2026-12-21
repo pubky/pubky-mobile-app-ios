@@ -106,6 +106,7 @@ struct ComposerView: View {
                                 isFocused: $model.isFocused,
                                 placeholder: model.placeholder,
                                 isEditable: model.isEditable,
+                                maxLength: model.textMaxLength,
                                 accessibilityIdentifier: AccessibilityID.composerText
                             )
                             // Centre the first line on the avatar.
@@ -328,6 +329,8 @@ private struct ComposerPostButton: View {
 
     var body: some View {
         Button {
+            // Text still being composed by an input method is not in the model until it is committed.
+            UIApplication.shared.sendAction(#selector(ComposerUITextView.commitComposition(_:)), to: nil, from: nil, for: nil)
             model.startPublish()
         } label: {
             Text(model.publishLabel)
