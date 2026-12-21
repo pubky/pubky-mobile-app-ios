@@ -16,6 +16,9 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
   drawables (ISC licence beside the font's).
+- The read-only Nexus client (`app.pubky.nexus`), which nothing calls yet: the iPhone app's Nexus v1 transport, its
+  models and endpoint builders for posts, streams, users and files, post hydration and attachment resolution, with JVM
+  tests over synthetic fixtures (see [Nexus](#nexus)).
 - The shared Rust crate inside the app: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and x86_64
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
@@ -40,6 +43,7 @@ Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 |------|-------|
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
+| `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
@@ -321,6 +325,9 @@ given.
 | JNA | 5.19.1 (the AAR) | Maven Central (`net.java.dev.jna:jna`), the newest release. |
 | kotlinx-coroutines | 1.11.0 | Maven Central. 1.12.0-rc01 is newer, a release candidate. |
 | rustls-platform-verifier (Kotlin) | 0.1.1 | The `rustls-platform-verifier-android` crate in `../rust/pubky-app-specs-ffi/Cargo.lock`; must match it. |
+| OkHttp | 5.5.1 (with Okio 3.18.1 and AndroidX Startup 1.2.0, its dependencies) | Maven Central (`com.squareup.okhttp3:okhttp`), the newest release. The Nexus client's HTTP. |
+| kotlinx.serialization | JSON runtime 1.13.0; compiler plugin 2.5.0 (Kotlin's) | Maven Central (`org.jetbrains.kotlinx:kotlinx-serialization-json`), the newest release. The Nexus client's JSON. |
+| MockWebServer (tests only) | 5.5.1 (`mockwebserver3`) | Maven Central; OkHttp's own test server, at OkHttp's version. |
 
 ## Dependency verification
 
@@ -343,6 +350,30 @@ export GRADLE_USER_HOME="$HOME/.cache/gradle-verification-empty"   # empty, so e
 
 Then add the macOS and Windows `aapt2` entries again if the AGP version changed (Google Maven,
 `com/android/tools/build/aapt2/<version>/aapt2-<version>-{osx,windows}.jar`).
+
+## Nexus
+
+`app.pubky.nexus` reads Nexus, the public, unauthenticated index of Pubky data, as the iPhone app does
+(`../PubkyApp/Nexus/`): `NexusClient` over `OkHttpNexusTransport`, `NexusEndpoints`, the wire models, `FeedFilter`,
+`SocialUri`, and `NexusRepository` for timelines, replies, posts, users and their hydration. Nothing builds it yet: no
+screen, no `AppContainer` entry, so the app makes no Nexus request. The cache, the bootstrap, bookmarks, hot, search and
+notifications come in later slices.
+
+- The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
+  timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
+  cancelled caller gets its `CancellationException` and the OkHttp call is cancelled; `NexusException.Cancelled` is only
+  for a call something else cancelled.
+- JSON is read as Swift's `JSONDecoder` reads it: unknown keys ignored, a malformed array element skipped
+  (`LossyListSerializer`), a null where iOS has a default taking it, a quoted number or boolean (`"123"`, `"true"`)
+  refused (`StrictJson.kt`). One difference: Swift reads an integral `1.0` as an integer and this does not; Nexus sends
+  plain integers. A file's `urls` may be an object or a string holding one.
+- OkHttp's manifest registers its `PlatformInitializer` with AndroidX Startup's provider, so it runs at app start: it
+  records the application context and picks OkHttp's platform. It makes no request.
+- Endpoints give the same strings as iOS, query encoding included. v1 media URLs are built directly under
+  `/v1/static/files/`; only 0.x attachments go to `v0/files/by_ids`. Which v1 URIs name media, and their type, is the
+  crate's `v1_media_filename` and `media_type_for_filename`; the repository takes them as `V1MediaNames`, which
+  `rust-adapter` does not expose yet, and the JVM tests use a stand-in that follows the crate's own tests.
+- R8: kotlinx.serialization and OkHttp ship their own rules; the app adds none.
 
 ## Never committed
 

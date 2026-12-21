@@ -83,7 +83,7 @@ fun PubkyBottomBar(
     }
 }
 
-/** Material 3's navigation bar height (`NavigationBarTokens.ContainerHeight`). */
+/** Material 3's navigation bar height (`NavigationBarTokens.TallContainerHeight`; `ContainerHeight` is 64 dp). */
 private val BAR_MIN_HEIGHT = 80.dp
 
 @Preview
