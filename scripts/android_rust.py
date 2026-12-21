@@ -448,7 +448,11 @@ _OBJECT_METHODS = frozenset(
 
 
 def _defines(classes: dict[str, DexClass], owner: str, member: str, signature: str) -> bool:
-    """Whether `owner` or a class it extends or implements declares the member (the framework is assumed to)."""
+    """Whether `owner` or a class it extends or implements declares the member (the framework is assumed to).
+    Constructors are not inherited: one must be declared by `owner` itself."""
+    if member in ("<init>", "<clinit>"):
+        found = classes.get(owner)
+        return found is None and _is_framework(owner) or found is not None and (member, signature) in found.members
     pending, seen = [owner], set()
     while pending:
         descriptor = pending.pop()
