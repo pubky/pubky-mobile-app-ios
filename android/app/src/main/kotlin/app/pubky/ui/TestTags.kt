@@ -90,6 +90,18 @@ object TestTags {
 
     fun tagger(label: String, pubky: String): String = "profile.tagger.$label.$pubky"
 
+    // The social v1 migration, by iOS's identifiers.
+    const val SCREEN_MIGRATION = "screen.migration"
+    const val MIGRATION_TITLE = "migration.title"
+    const val MIGRATION_BODY = "migration.subtitle"
+    const val MIGRATION_STEP = "migration.progress.phase"
+    const val MIGRATION_COUNT = "migration.progress.count"
+    const val MIGRATION_RESUMED = "migration.progress.resumed"
+    const val MIGRATION_START = "migration.start"
+    const val MIGRATION_RETRY = "migration.retry"
+    const val MIGRATION_CONTINUE = "migration.continue"
+    const val MIGRATION_SIGN_OUT = "migration.signOut"
+
     const val BOTTOM_BAR = "bottomBar"
 
     // Bottom bar items, one per app.pubky.navigation.TopLevelDestination.
