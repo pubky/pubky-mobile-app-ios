@@ -1,5 +1,7 @@
 package app.pubky.nexus
 
+import java.nio.charset.StandardCharsets
+
 /**
  * A stand-in for the crate's `v1_media_filename` and `media_type_for_filename`
  * (`rust/pubky-app-specs-ffi/src/social_v1.rs`), which JVM tests cannot load. It follows the rules of pubky-social-specs
@@ -7,7 +9,7 @@ package app.pubky.nexus
  * z-base32 characters whose 4 padding bits are zero (the last is `y` or `o`, `PubkyId::validate`); a 26-character
  * Crockford hash whose 2 padding bits are zero (the last is one of `048CGMRW`, `validate_hash_id_format`); an extension
  * from the specs' strip set (case-sensitive); and the type of the text after the last dot, `application/octet-stream`
- * otherwise. It is in `src/sharedTest/`, compiled into the JVM tests and the instrumented tests, so
+ * otherwise and, as `V1MediaRules` has it, for a name that is not valid Unicode. It is in `src/sharedTest/`, compiled into the JVM tests and the instrumented tests, so
  * `CrateV1MediaNamesTest` checks on a device that it agrees with the crate ([CrateV1MediaNames]) over
  * [V1MediaNamesCorpus].
  */
@@ -34,5 +36,8 @@ object CrateRulesV1MediaNames : V1MediaNames {
     }
 
     override fun mediaType(filename: String): String =
-        types[filename.substringAfterLast('.')] ?: "application/octet-stream"
+        types[filename.substringAfterLast('.')].takeIf { isUnicode(filename) } ?: "application/octet-stream"
+
+    /** False for a lone surrogate, which has no UTF-8 form: `V1MediaRules` gives such a name no type. */
+    private fun isUnicode(text: String): Boolean = StandardCharsets.UTF_8.newEncoder().canEncode(text)
 }

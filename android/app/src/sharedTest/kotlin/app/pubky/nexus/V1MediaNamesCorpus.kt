@@ -120,5 +120,8 @@ object V1MediaNamesCorpus {
         add(".png")
         add("a.")
         add("a.ü")
+        // A lone surrogate before a known extension is not Unicode, so it has no type; a surrogate pair is.
+        add("\uD800.png")
+        add("😀.png")
     }.distinct()
 }

@@ -142,6 +142,12 @@ class NexusModelsTest {
     }
 
     @Test
+    fun theStandInGivesANameThatIsNotUnicodeNoTypeAsTheAdapterDoes() {
+        assertEquals("application/octet-stream", CrateRulesV1MediaNames.mediaType("\uD800.png"))
+        assertEquals("image/png", CrateRulesV1MediaNames.mediaType("😀.png"))
+    }
+
+    @Test
     fun quotedNumbersAndBooleansAreRefusedAsSwiftRefusesThem() {
         val post = Fixtures.postJson(AUTHOR_A, Fixtures.id(1), 123)
         val user = Fixtures.userJson(AUTHOR_A, "A")
