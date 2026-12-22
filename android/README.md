@@ -10,7 +10,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - A Gradle project that builds with pinned versions of every tool (see [Pins](#pins)), and a script that installs
   them on Linux.
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
-  Material 3's navigation bar, one `NavHost` with a saved back stack per destination, system back and state restored
+  Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
   the app's name in the minified and release builds; the others show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
@@ -935,7 +935,7 @@ Where it departs from iOS:
 - "Tagged as" without tags says "No tags yet", where iOS shows only its "+". A nameless profile's title is "Unnamed", where
   iOS's is empty.
 - The whole card of a person opens them; on iOS only their name row does. Taggers' avatars stand beside each other, not
-  overlapped, each in a 48 dp target of its own, and go under the tag where they do not fit beside it.
+  overlapped, each in a 48 dp target of its own, and go under the tag, at the end, where they do not fit beside it.
 - A first page of tags that fails shows the error with Try again, and the spinner shows until it arrives when the user view
   has no tags; iOS says "No tags yet" in both cases.
 - A tab is at least 48 dp wide, so on a narrow phone the tabs scroll sideways.

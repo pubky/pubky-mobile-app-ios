@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -63,7 +64,7 @@ enum class PubkyButtonSize(val minHeight: Dp, val horizontalPadding: Dp) {
 }
 
 /**
- * A Material button in the Pubky style: a capsule in [variant]'s colours, a bold 14 sp label on up to two lines, and an
+ * A Material button in the Pubky style: a capsule in [variant]'s colours, a label ([labelStyle], bold 14 sp) on up to two lines, and an
  * optional 16 dp icon 8 dp before it. A disabled button is drawn whole at half opacity, as on iOS; pressed feedback is
  * Material's ripple. The label is the button's accessible name, so the icon has no description of its own. [busy] draws a
  * spinner in the icon's place.
@@ -79,6 +80,7 @@ fun PubkyButton(
     enabled: Boolean = true,
     busy: Boolean = false,
     @DrawableRes icon: Int? = null,
+    labelStyle: TextStyle = MaterialTheme.typography.labelLarge,
 ) {
     Button(
         onClick = onClick,
@@ -113,7 +115,7 @@ fun PubkyButton(
         }
         Text(
             text = text,
-            style = MaterialTheme.typography.labelLarge,
+            style = labelStyle,
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
