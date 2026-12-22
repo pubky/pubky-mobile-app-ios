@@ -45,18 +45,34 @@ struct SocialMigrationModelTests {
         #expect(records.read(pubky: SDKFixtures.pubky).isTrusted)
     }
 
-    @Test func failedFlagReadOnRestoreReturnsTemporaryError() async {
+    @Test(arguments: [SessionCallError.network, .recordUnresolved, .homeserverUnreachable])
+    func failedFlagReadOnRestoreReturnsTemporaryError(failure: SessionCallError) async {
         let (records, defaults, suite) = makeRecords()
         defer { defaults.removePersistentDomain(forName: suite) }
 
         let sdk = FakePubkySDKClient()
-        sdk.configureMigration(flag: .failure(.network))
+        sdk.configureMigration(flag: .failure(failure))
         let session = FakeAppSession(pubky: SDKFixtures.pubky, secret: "s", sdk: sdk)
         let model = SocialMigrationModel(pubky: SDKFixtures.pubky, records: records, retryDelays: [])
 
         let outcome = await model.run(session: session, entry: .restore)
         #expect(outcome == .temporaryError(SocialMigrationModel.flagReadFailedMessage))
         #expect(!records.read(pubky: SDKFixtures.pubky).isTrusted)
+    }
+
+    /// A run that ends in a connection failure is run again, and signs nobody out.
+    @Test(arguments: [SessionCallError.network, .recordUnresolved, .homeserverUnreachable])
+    func aRunThatLosesTheHomeserverIsRetried(failure: SessionCallError) async {
+        let (records, defaults, suite) = makeRecords()
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let sdk = FakePubkySDKClient()
+        sdk.configureMigration(flag: .success(nil), hasLegacyData: .success(false), runs: [.failure(failure), .success(.done())])
+        let model = SocialMigrationModel(pubky: SDKFixtures.pubky, records: records, retryDelays: [.zero], sleep: { _ in })
+        let outcome = await model.run(session: FakeAppSession(pubky: SDKFixtures.pubky, secret: "s", sdk: sdk), entry: .signIn)
+        #expect(outcome == .passed)
+        #expect(sdk.migrationRunCalls == 2)
+        #expect(sdk.signOutCalls.isEmpty)
     }
 
     @Test func emptyAccountRunsInlineSilentlyWithoutShowingScreen() async {
@@ -288,10 +304,10 @@ struct SocialMigrationModelTests {
         #expect(sdk.signOutCalls.isEmpty)
     }
 
-    /// The whole restore: a residual 401 on the gate's flag read keeps the Keychain record, revokes nothing and installs
+    /// The whole restore: a residual 401 or a connection failure on the gate's flag read keeps the Keychain record, revokes nothing and installs
     /// nothing (Retry runs it again); a refused grant on the same read clears the record and revokes it.
     @Test func restoreGateSignsOutOnlyOnARefusedGrant() async throws {
-        for failure in [SessionCallError.unauthorized, .authRejected] {
+        for failure in [SessionCallError.unauthorized, .network, .recordUnresolved, .homeserverUnreachable, .authRejected] {
             let (records, defaults, suite) = makeRecords()
             defer { defaults.removePersistentDomain(forName: suite) }
 
@@ -316,7 +332,7 @@ struct SocialMigrationModelTests {
             await model.start()
 
             #expect(await holder.login(owner: SDKFixtures.pubky) == nil, "\(failure)")
-            if failure == .unauthorized {
+            if failure != .authRejected {
                 #expect(model.state == .restoreFailed(message: SocialMigrationModel.flagReadFailedMessage))
                 #expect(try store.read() == .supported(stored))
                 #expect(sdk.signOutCalls.isEmpty)

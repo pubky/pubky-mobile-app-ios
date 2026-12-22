@@ -112,7 +112,11 @@ class MigrationGateTest(private val dispatching: String) {
 
     @Test
     fun aFlagThatCannotBeReadOnARestoreIsNotCheckedAndNothingElseIsAsked() = runTest {
-        for (error in listOf(GrantException.Network(), GrantException.Unauthorized(), GrantException.Server(500))) {
+        val failures = listOf(
+            GrantException.Network(), GrantException.RecordUnresolved(), GrantException.HomeserverUnreachable(),
+            GrantException.Unauthorized(), GrantException.Server(500),
+        )
+        for (error in failures) {
             val run = run(FakeSession().apply { flag = { throw error } }, MigrationEntry.RESTORE)
             assertEnded(MigrationGateResult.NotChecked, run)
             assertEquals(listOf("flag"), run.session.migrationCalls)
@@ -244,6 +248,17 @@ class MigrationGateTest(private val dispatching: String) {
     fun aRunThatEndsWithoutAReportIsRetriedToo() = runTest {
         val session = unmigrated()
         val failures = ArrayDeque(listOf(GrantException.Network(), GrantException.Cancelled(), GrantException.AuthRejected()))
+        session.migrate = { failures.removeFirstOrNull()?.let { throw it } ?: report() }
+        val run = run(session)
+        act(run.gate::startUpdate)
+        advanceTimeBy(22_001)
+        assertEnded(MigrationGateResult.Passed, run)
+    }
+
+    @Test
+    fun aRunThatCannotReachTheHomeserverIsRetried() = runTest {
+        val session = unmigrated()
+        val failures = ArrayDeque(listOf(GrantException.RecordUnresolved(), GrantException.HomeserverUnreachable()))
         session.migrate = { failures.removeFirstOrNull()?.let { throw it } ?: report() }
         val run = run(session)
         act(run.gate::startUpdate)

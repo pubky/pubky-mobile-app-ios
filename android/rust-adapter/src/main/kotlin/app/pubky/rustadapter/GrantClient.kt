@@ -9,8 +9,17 @@ import java.nio.charset.CharacterCodingException
  * Fixed cases with no message, cause or suppressed error, so a secret, a link or a server's text cannot ride along.
  */
 sealed class GrantException : Exception() {
-    /** No answer, or anything else that comes out of the bindings. */
+    /** A connection failure the crate cannot say more about, or anything else that comes out of the bindings. */
     class Network : GrantException()
+
+    /**
+     * No usable discovery record for the user or the homeserver, or nobody answered the lookup. Retryable, as [Network]:
+     * never a sign-out.
+     */
+    class RecordUnresolved : GrantException()
+
+    /** The homeserver was found and did not answer. Retryable, as [Network]: never a sign-out. */
+    class HomeserverUnreachable : GrantException()
 
     /** A 401 after the crate's retries. Retryable: another refresh may have replaced the bearer. Never a sign-out. */
     class Unauthorized : GrantException()
@@ -172,6 +181,8 @@ internal inline fun <T> grantCall(call: () -> T): T = try {
 
 internal fun grantException(error: Exception): GrantException = when (error) {
     is AppException.Network -> GrantException.Network()
+    is AppException.RecordUnresolved -> GrantException.RecordUnresolved()
+    is AppException.HomeserverUnreachable -> GrantException.HomeserverUnreachable()
     is AppException.Unauthorized -> GrantException.Unauthorized()
     is AppException.AuthRejected -> GrantException.AuthRejected()
     is AppException.Forbidden -> GrantException.Forbidden()

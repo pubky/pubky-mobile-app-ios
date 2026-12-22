@@ -118,6 +118,8 @@ async fn lost_connection_recovery_rules() {
         (vec![1, 1, 1, 1], Err(AppError::Network), 4, 1),
         (vec![1, 1, 1, 2], Err(AppError::Unauthorized), 4, 1),
         (vec![1, 3], Err(AppError::Network), 2, 0),
+        (vec![1, 4], Err(AppError::RecordUnresolved), 2, 0),
+        (vec![1, 5], Err(AppError::HomeserverUnreachable), 2, 0),
     ] {
         let metrics = Metrics::default();
         let mutex = Mutex::new(());
@@ -132,7 +134,9 @@ async fn lost_connection_recovery_rules() {
                     0 => Ok(()),
                     1 => Err(SendError::ConnectionLost),
                     2 => unauthorized(),
-                    _ => Err(SendError::App(AppError::Network)),
+                    3 => Err(SendError::App(AppError::Network)),
+                    4 => Err(SendError::App(AppError::RecordUnresolved)),
+                    _ => Err(SendError::App(AppError::HomeserverUnreachable)),
                 })
             },
         )
@@ -214,10 +218,10 @@ async fn every_sdk_failure_maps_explicitly_and_redacted() {
     use AppError::*;
     let cases = [
         // kind, storage_error, restore_error
-        ("transport", Network, Network),
+        ("transport", HomeserverUnreachable, HomeserverUnreachable),
         ("oversized", Network, Network),
         ("decode", Network, Network),
-        ("pkarr", Network, Network),
+        ("pkarr", RecordUnresolved, RecordUnresolved),
         ("build: request timeout too long", Network, Network),
         ("parse", invalid(), invalid()),
         ("expired request", invalid(), invalid()),
@@ -242,7 +246,7 @@ async fn every_sdk_failure_maps_explicitly_and_redacted() {
         }
     }
 
-    // A timeout is a transport failure like any other.
+    // A homeserver that takes the connection and never answers.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let held = tokio::spawn(async move { listener.accept().await });
@@ -256,8 +260,207 @@ async fn every_sdk_failure_maps_explicitly_and_redacted() {
     let mapped = storage_error(pubky::Error::Request(
         pubky::errors::RequestError::Transport(timeout),
     ));
-    assert_eq!(mapped, Network);
+    assert_eq!(mapped, HomeserverUnreachable);
     held.abort();
+}
+
+/// A client whose lookups ask nobody: no relay, and a DHT node that knows only a closed port on loopback.
+fn offline_client() -> PubkyHttpClient {
+    PubkyHttpClient::builder()
+        .pkarr(|pkarr| pkarr.no_relays().bootstrap(&["127.0.0.1:1"]))
+        .build()
+        .unwrap()
+}
+
+fn sdk_transport(error: reqwest::Error) -> pubky::Error {
+    pubky::Error::Request(pubky::errors::RequestError::Transport(error))
+}
+
+/// The failed request's error, by what went wrong: a key host nobody resolves (the SDK's own client, with no DHT node and
+/// no relay to ask), a certificate the client refuses, and a connection closed before the answer's body was complete.
+#[tokio::test]
+async fn transport_failures_are_told_apart_by_type() {
+    let client = offline_client();
+    let host = pubky::Keypair::random().public_key().z32();
+    let unresolved = client
+        .request_async(
+            pubky::Method::GET,
+            format!("https://{host}/info").parse().unwrap(),
+        )
+        .await
+        .unwrap()
+        .send()
+        .await
+        .unwrap_err();
+    let mapped = storage_error(sdk_transport(unresolved));
+    assert_eq!(mapped, AppError::RecordUnresolved);
+    assert!(!format!("{mapped:?} {mapped}").contains(&host));
+
+    use crate::relay_tls::fixture::{client_trusting, serve, VALID};
+    let server = serve(VALID, vec![]).await;
+    let refused = client_trusting(rustls::RootCertStore::empty())
+        .build()
+        .unwrap()
+        .get(server.url())
+        .send()
+        .await
+        .unwrap_err();
+    assert_eq!(
+        storage_error(sdk_transport(refused)),
+        AppError::HomeserverUnreachable
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        headers(&mut socket).await;
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nhalf")
+            .await
+            .unwrap();
+    });
+    let body = reqwest::Client::new()
+        .get(format!("http://{address}/"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap_err();
+    assert_eq!(storage_error(sdk_transport(body)), AppError::Network);
+    server.await.unwrap();
+}
+
+/// A connection refused at `path` of a server nobody runs, and that server's address.
+async fn refused_at(path: &str) -> (reqwest::Url, reqwest::Error) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    drop(listener);
+    let error = reqwest::Client::new()
+        .get(format!("{base}{path}"))
+        .send()
+        .await
+        .unwrap_err();
+    (base.parse().unwrap(), error)
+}
+
+/// While a sign-in is approved, only the exchange's own failure is the homeserver's. The relay's stays `Network`, and so
+/// does one that does not say where it was going.
+#[tokio::test]
+async fn an_approval_tells_the_relay_from_the_homeserver() {
+    let elsewhere: reqwest::Url = "https://relay.test/inbox".parse().unwrap();
+    let exchange = "/auth/grant/session";
+
+    let (_, error) = refused_at(exchange).await;
+    assert_eq!(
+        approval_error(sdk_transport(error), &elsewhere),
+        AppError::HomeserverUnreachable
+    );
+    let (relay, error) = refused_at("/inbox/channel").await;
+    assert_eq!(
+        approval_error(sdk_transport(error), &relay),
+        AppError::Network
+    );
+    let (relay, error) = refused_at(exchange).await;
+    assert_eq!(
+        approval_error(sdk_transport(error), &relay),
+        AppError::Network,
+        "the relay's own server"
+    );
+    let (_, error) = refused_at("/inbox/channel").await;
+    assert_eq!(
+        approval_error(sdk_transport(error), &elsewhere),
+        AppError::Network,
+        "not the exchange"
+    );
+    let (_, error) = refused_at(exchange).await;
+    assert_eq!(
+        approval_error(sdk_transport(error.without_url()), &elsewhere),
+        AppError::Network,
+        "no address"
+    );
+
+    // The user has no homeserver record. The same SDK error is a malformed stored secret at a restore.
+    assert_eq!(
+        approval_error(validation_error(), &elsewhere),
+        AppError::RecordUnresolved
+    );
+    assert_eq!(restore_error(validation_error()), AppError::AuthRejected);
+    // An approval the SDK cannot accept, and a grant the homeserver refuses, are still rejections.
+    for refused in ["auth validation", "401", "404"] {
+        assert_eq!(
+            approval_error(sdk_error(refused).await, &elsewhere),
+            AppError::AuthRejected,
+            "{refused}"
+        );
+    }
+}
+
+/// A relay addressed by a key is refused when the flow starts and when a saved one is restored, so that the SDK's
+/// validation error in an approval has one meaning.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_relay_addressed_by_a_key_is_refused() {
+    let start = |relay: String| {
+        start_with_client(
+            "/pub/:rw".into(),
+            FlowKind::Signin,
+            "pubky.app".into(),
+            relay,
+            XCallback {
+                source: None,
+                success: None,
+                error: None,
+                cancel: None,
+            },
+            offline_client(),
+        )
+    };
+    let key = pubky::Keypair::random().public_key().z32();
+    let hosts = [key.clone(), format!("_pubky.{key}"), format!("pubky{key}")];
+    for host in &hosts {
+        let refused = start(format!("https://{host}/inbox")).await;
+        assert!(
+            matches!(refused, Err(AppError::Validation { .. })),
+            "{refused:?}"
+        );
+    }
+
+    let flow = start("http://127.0.0.1:1/inbox".into()).await.unwrap();
+    let state = flow.clone().save().await.unwrap();
+    flow.cancel().await.unwrap();
+    let restore =
+        |state: String| restore_flow_with_client(state, offline_client());
+    restore(state.clone())
+        .await
+        .unwrap()
+        .cancel()
+        .await
+        .unwrap();
+    for host in &hosts {
+        let keyed = state.replace("127.0.0.1%3A1", host);
+        assert_ne!(keyed, state);
+        let refused = restore(keyed).await;
+        assert!(
+            matches!(refused, Err(AppError::Validation { .. })),
+            "{refused:?}"
+        );
+    }
+}
+
+/// A stored secret that is not one is `AuthRejected`, before any network I/O.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_malformed_stored_secret_is_rejected() {
+    for secret in ["", "garbage", "pubky-grant-credential-v1:a:b:c"] {
+        let restored = restore_with_client(
+            secret.into(),
+            offline_client(),
+            CancelToken::new(),
+        )
+        .await
+        .map(|_| ());
+        assert_eq!(restored, Err(AppError::AuthRejected), "{secret:?}");
+    }
 }
 
 #[test]
@@ -378,6 +581,8 @@ async fn replay_caps_persistent_401() {
         (vec![4], Err(AppError::Network), 1),
         (vec![1], Err(AppError::Network), 1),
         (vec![5], Err(AppError::Cancelled), 1),
+        (vec![6], Err(AppError::RecordUnresolved), 1),
+        (vec![7], Err(AppError::HomeserverUnreachable), 1),
     ] {
         let metrics = Metrics::default();
         let calls = AtomicU64::new(0);
@@ -390,7 +595,9 @@ async fn replay_caps_persistent_401() {
                 2 => unauthorized(),
                 3 => Err(SendError::App(AppError::AuthRejected)),
                 4 => Err(SendError::App(AppError::Network)),
-                _ => Err(SendError::App(AppError::Cancelled)),
+                5 => Err(SendError::App(AppError::Cancelled)),
+                6 => Err(SendError::App(AppError::RecordUnresolved)),
+                _ => Err(SendError::App(AppError::HomeserverUnreachable)),
             })
         })
         .await;

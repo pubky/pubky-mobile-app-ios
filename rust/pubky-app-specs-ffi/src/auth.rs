@@ -34,6 +34,8 @@ const LEGACY_REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error, uniffi::Error)]
 pub enum AppError {
+    /// A failure with nothing more to say about it: the SDK hides its cause (a bearer refresh, a body), or it is not the
+    /// homeserver's (the sign-in relay, a client that could not be built).
     #[error("Network failure")]
     Network,
     /// A 401 on a storage request, after the retries. Retryable, never a sign-out: another refresh may have replaced the
@@ -56,6 +58,15 @@ pub enum AppError {
     Validation { message: String },
     #[error("Cancelled")]
     Cancelled,
+    // New variants go last: the bindings read them by position.
+    /// No usable PKARR record was found for the user or the homeserver: there is none, or nobody answered the lookup, as
+    /// on a phone that is offline. Retryable like `Network`, never terminal.
+    #[error("Record not resolved")]
+    RecordUnresolved,
+    /// The lookup succeeded and the homeserver did not answer: connecting, TLS or a timeout. Retryable like `Network`,
+    /// never terminal.
+    #[error("Homeserver unreachable")]
+    HomeserverUnreachable,
 }
 
 pub(crate) type Result<T> = std::result::Result<T, AppError>;
@@ -92,6 +103,25 @@ fn status_error(status: u16, exchange: bool) -> AppError {
     }
 }
 
+/// A request to a homeserver that got no answer, by the types in its source chain and the SDK's category, never by text.
+fn transport_error(transport: &reqwest::Error) -> AppError {
+    use pubky::{errors::RequestErrorKind, pkarr::extra::reqwest::CouldNotResolveHost};
+    let mut source = std::error::Error::source(transport);
+    while let Some(error) = source {
+        if error.is::<CouldNotResolveHost>() {
+            return AppError::RecordUnresolved;
+        }
+        source = error.source();
+    }
+    match RequestErrorKind::from_transport(transport) {
+        RequestErrorKind::Timeout
+        | RequestErrorKind::Connection
+        | RequestErrorKind::TlsVerification => AppError::HomeserverUnreachable,
+        // `#[non_exhaustive]`. A body, a decode and a connection lost after it was made say nothing about reaching it.
+        _ => AppError::Network,
+    }
+}
+
 /// `force_refresh` and the SDK's own refresh inside a request. Only an exchange the homeserver refused (401, 404) ends the
 /// grant. No status, a success status or an oversized answer is a refresh that did not get through, never a refusal: a
 /// malformed or truncated response can carry a 200, and the session has to survive it.
@@ -107,9 +137,9 @@ fn refresh_error(error: pubky::CredentialRefreshError) -> AppError {
     }
 }
 
-/// Restoring a stored credential, and an approved flow's exchange. A stored token that is malformed, invalid or expired
-/// and a refused exchange end the grant; everything else keeps the credential for a retry. Every variant is named, so an
-/// SDK bump that adds one does not compile until it is mapped here.
+/// Restoring a stored credential, and an approved flow's exchange (`approval_error`). A stored token that is malformed,
+/// invalid or expired and a refused exchange end the grant; everything else keeps the credential for a retry. Every
+/// variant is named, so an SDK bump that adds one does not compile until it is mapped here.
 fn restore_error(error: pubky::Error) -> AppError {
     use pubky::{
         errors::{AuthError, RequestError},
@@ -123,11 +153,10 @@ fn restore_error(error: pubky::Error) -> AppError {
         }
         // No status of the request's own: the server may not have answered, or answered with something unreadable or too
         // large (connect, timeout, TLS, body, decode). The credential stays.
-        Request(
-            RequestError::Transport(_)
-            | RequestError::DecodeJson { .. }
-            | RequestError::Oversized { .. },
-        ) => AppError::Network,
+        Request(RequestError::Transport(transport)) => transport_error(&transport),
+        Request(RequestError::DecodeJson { .. } | RequestError::Oversized { .. }) => {
+            AppError::Network
+        }
         Authentication(
             AuthError::CookieSessionRecord(_)
             | AuthError::VerificationFailed(_)
@@ -136,7 +165,29 @@ fn restore_error(error: pubky::Error) -> AppError {
             | AuthError::RedirectDeclined(_),
         )
         | Parse(_) => invalid(),
-        Pkarr(_) | Build(_) => AppError::Network,
+        Pkarr(_) => AppError::RecordUnresolved,
+        Build(_) => AppError::Network,
+    }
+}
+
+/// `await_approval`, which polls the sign-in relay and then sends the approved grant to the user's homeserver.
+///
+/// - `RequestError::Validation` is the user's missing homeserver record. The SDK's only other source of it here is a relay
+///   addressed by a key, which `GrantAuthFlow::wrapping` refuses. At a restore it is a malformed stored secret instead.
+/// - A transport failure is the homeserver's only when the failed request is the exchange. Any other is the relay's, or
+///   has no URL to tell, and stays `Network`.
+fn approval_error(error: pubky::Error, relay: &reqwest::Url) -> AppError {
+    use pubky::{errors::RequestError, Error::Request};
+    match error {
+        Request(RequestError::Validation { .. }) => AppError::RecordUnresolved,
+        Request(RequestError::Transport(transport))
+            if !transport.url().is_some_and(|url| {
+                url.origin() != relay.origin() && url.path() == "/auth/grant/session"
+            }) =>
+        {
+            AppError::Network
+        }
+        error => restore_error(error),
     }
 }
 
@@ -148,12 +199,12 @@ pub(crate) fn storage_error(error: pubky::Error) -> AppError {
         CredentialRefresh(error) => refresh_error(error),
         Request(RequestError::Server { status, .. }) => status_error(status.as_u16(), false),
         Request(RequestError::Validation { .. }) | Authentication(_) | Parse(_) => invalid(),
-        Request(
-            RequestError::Transport(_)
-            | RequestError::DecodeJson { .. }
-            | RequestError::Oversized { .. },
-        ) => AppError::Network,
-        Pkarr(_) | Build(_) => AppError::Network,
+        Request(RequestError::Transport(transport)) => transport_error(&transport),
+        Request(RequestError::DecodeJson { .. } | RequestError::Oversized { .. }) => {
+            AppError::Network
+        }
+        Pkarr(_) => AppError::RecordUnresolved,
+        Build(_) => AppError::Network,
     }
 }
 
@@ -731,7 +782,8 @@ impl AppSession {
         .await
     }
 
-    /// Authenticated `GET` of a UTF-8 text file under the user's storage (`/pub/...` or `/priv/...`); `None` on 404/410.
+    /// Authenticated `GET` of a UTF-8 text file under the user's storage (`/pub/...` or `/priv/...`). `None` on a
+    /// 404 only: a 410 is `Server { status: 410 }`, unlike `stats`.
     pub async fn get_text(
         self: Arc<Self>,
         path: String,
@@ -1026,6 +1078,8 @@ impl fmt::Debug for FlowKind {
 #[derive(uniffi::Object)]
 pub struct GrantAuthFlow {
     inner: Mutex<Option<pubky::PubkyGrantAuthFlow>>,
+    /// To tell the relay's failures from the homeserver's (`approval_error`).
+    relay: reqwest::Url,
     cancelled: CancellationToken,
 }
 
@@ -1036,11 +1090,26 @@ impl fmt::Debug for GrantAuthFlow {
 }
 
 impl GrantAuthFlow {
-    fn wrapping(flow: pubky::PubkyGrantAuthFlow) -> Arc<Self> {
-        Arc::new(Self {
+    /// Refuses a relay addressed by a key. A relay is an ordinary web server, and the SDK's error for a key it cannot use
+    /// in a relay's URL is the one it gives for a user without a homeserver record (`approval_error`).
+    fn wrapping(flow: pubky::PubkyGrantAuthFlow) -> Result<Arc<Self>> {
+        let relay = flow
+            .authorization_url()
+            .query_pairs()
+            .find(|(name, _)| name == "relay")
+            .and_then(|(_, relay)| reqwest::Url::parse(&relay).ok())
+            .ok_or_else(invalid)?;
+        let host = relay.host_str().unwrap_or_default();
+        let host = host.strip_prefix("_pubky.").unwrap_or(host);
+        if pubky::PublicKey::is_pubky_prefixed(host) || pubky::PublicKey::try_from_z32(host).is_ok()
+        {
+            return Err(invalid());
+        }
+        Ok(Arc::new(Self {
             inner: Mutex::new(Some(flow)),
+            relay,
             cancelled: CancellationToken::new(),
-        })
+        }))
     }
 }
 
@@ -1097,7 +1166,7 @@ impl GrantAuthFlow {
             tokio::select! {
                 biased;
                 _ = self.cancelled.cancelled() => Err(AppError::Cancelled),
-                session = flow.await_approval() => AppSession::from_sdk(session.map_err(restore_error)?).await,
+                session = flow.await_approval() => AppSession::from_sdk(session.map_err(|error| approval_error(error, &self.relay))?).await,
             }
         })
         .await
@@ -1136,7 +1205,7 @@ async fn start_with_client(
         })
         .start()
         .map_err(storage_error)?;
-        Ok(GrantAuthFlow::wrapping(flow))
+        GrantAuthFlow::wrapping(flow)
     })
     .await
 }
@@ -1151,7 +1220,7 @@ async fn restore_flow_with_client(
             client,
         )
         .map_err(storage_error)?;
-        Ok(GrantAuthFlow::wrapping(flow))
+        GrantAuthFlow::wrapping(flow)
     })
     .await
 }

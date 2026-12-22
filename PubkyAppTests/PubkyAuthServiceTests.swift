@@ -222,6 +222,23 @@ struct PubkyAuthServiceTests {
         #expect(h.pendingFlows.record == nil)
     }
 
+    @Test(arguments: [
+        (SDKFixtures.recordUnresolvedMessage, SessionCallError.recordUnresolved),
+        (SDKFixtures.homeserverUnreachableMessage, .homeserverUnreachable),
+    ])
+    func awaitReportsWhichConnectionFailureItWas(message: String, expected: SessionCallError) async throws {
+        let h = Harness()
+        let attempt = try await h.service.beginAttempt()
+        let task = Task { await h.service.awaitApproval(for: attempt) }
+        #expect(await h.sdk.waitForPendingAwaits(1))
+        h.sdk.resolveNextAwait(with: SDKFixtures.errorResponse(message))
+        guard case .failure(let failure) = await task.value else {
+            Issue.record("expected a failure")
+            return
+        }
+        #expect(failure == expected)
+    }
+
     @Test func awaitForNonLiveAttemptIsDiscarded() async throws {
         let h = Harness()
         let attempt = try await h.service.beginAttempt()
@@ -592,7 +609,7 @@ struct PubkyAuthServiceTests {
         #expect(h.sdk.publicReadCalls == [Self.profileURI])
     }
 
-    @Test(arguments: [PublicReadError.status(503), .status(500), .unreachable])
+    @Test(arguments: [PublicReadError.status(503), .status(500), .unreachable, .recordUnresolved, .homeserverUnreachable])
     func profilePresenceIsUnknownForAnyOtherFailure(failure: PublicReadError) async {
         let h = Harness()
         h.sdk.setReadFailure(failure)

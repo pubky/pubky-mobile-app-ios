@@ -20,7 +20,7 @@ enum SocialWriteError: Error, Equatable, Sendable {
     init(sessionFailure error: any Error) {
         switch error as? SessionCallError {
         case .notSignedIn?, .authRejected?: self = .notSignedIn
-        case .network?: self = .homeserver("Could not reach the homeserver")
+        case .network?, .recordUnresolved?, .homeserverUnreachable?: self = .homeserver("Could not reach the homeserver")
         case .unauthorized?: self = .homeserver("The homeserver asked for a newer session. Try again.")
         case .forbidden?: self = .homeserver("\(FFIHTTPStatus.marker)403")
         case .notFound?: self = .homeserver("\(FFIHTTPStatus.marker)404")
@@ -38,7 +38,7 @@ enum SocialWriteError: Error, Equatable, Sendable {
         switch error {
         case .notFound: self = .homeserver("\(FFIHTTPStatus.marker)404")
         case .status(let status): self = .homeserver("\(FFIHTTPStatus.marker)\(status)")
-        case .unreachable: self = .homeserver("Could not reach the homeserver")
+        case .unreachable, .recordUnresolved, .homeserverUnreachable: self = .homeserver("Could not reach the homeserver")
         case .invalid: self = .homeserver("malformed response")
         }
     }

@@ -207,13 +207,15 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
         return FakeAppSession(pubky: pubky, secret: secret, capabilities: capabilities, sdk: self)
     }
 
-    /// A fixture's `["true", message]`: the invalidated message is the refused grant, "Cancelled" a cancellation, others a
-    /// network failure.
+    /// A fixture's `["true", message]`: the invalidated message is the refused grant, "Cancelled" a cancellation, the two
+    /// connection failures their own cases, others a network failure.
     private static func approvalError(_ response: [String]) -> SessionCallError {
         guard response.count == 2 else { return .network }
         switch response[1] {
         case SDKFixtures.invalidatedMessage: return .authRejected
         case SDKFixtures.cancelledMessage: return .cancelled
+        case SDKFixtures.recordUnresolvedMessage: return .recordUnresolved
+        case SDKFixtures.homeserverUnreachableMessage: return .homeserverUnreachable
         default: return .network
         }
     }
@@ -710,6 +712,8 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
             switch failure {
             case .notFound: return nil
             case .unreachable, .invalid: throw SessionCallError.network
+            case .recordUnresolved: throw SessionCallError.recordUnresolved
+            case .homeserverUnreachable: throw SessionCallError.homeserverUnreachable
             case .status(let code): throw SessionCallError.server(status: code)
             }
         }
@@ -746,6 +750,8 @@ final class FakePubkySDKClient: PubkySDKClient, GrantAuthClient {
             switch failure {
             case .notFound: return []
             case .unreachable, .invalid: throw SessionCallError.network
+            case .recordUnresolved: throw SessionCallError.recordUnresolved
+            case .homeserverUnreachable: throw SessionCallError.homeserverUnreachable
             case .status(let code): throw SessionCallError.server(status: code)
             }
         }
@@ -938,6 +944,10 @@ enum SDKFixtures {
     static let invalidatedMessage = "The grant was refused"
     /// A response that means the call was cancelled (`SessionCallError.cancelled`).
     static let cancelledMessage = "Cancelled"
+    /// A response that means no discovery record was found (`SessionCallError.recordUnresolved`).
+    static let recordUnresolvedMessage = "Record not resolved"
+    /// A response that means the homeserver did not answer (`SessionCallError.homeserverUnreachable`).
+    static let homeserverUnreachableMessage = "Homeserver unreachable"
 
     static func authorizationURLResponse(_ url: String = authorizationURL) -> [String] {
         ["false", url]
