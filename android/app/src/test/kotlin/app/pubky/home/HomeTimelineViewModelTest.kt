@@ -1,0 +1,442 @@
+package app.pubky.home
+
+import androidx.lifecycle.SavedStateHandle
+import app.pubky.nexus.CrateRulesV1MediaNames
+import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.FeedReach
+import app.pubky.nexus.FeedSort
+import app.pubky.nexus.Fixtures
+import app.pubky.nexus.NexusCache
+import app.pubky.nexus.NexusClient
+import app.pubky.nexus.NexusConfiguration
+import app.pubky.nexus.NexusEndpoints
+import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusReader
+import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.TimelinePage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.rules.Timeout
+import java.io.File
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Home's state holder against a fake Nexus, the real repository and a real cache in a temporary directory, all on one
+ * test dispatcher: the iPhone app's `FeedPagingRaceTests` and `PagingErrorTests` for the timeline, and the cache states
+ * of `HomeTimelineModel`. Requests are parked with [FakeNexus.hold] to stage what lands when; no test sleeps.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class HomeTimelineViewModelTest {
+    @get:Rule
+    val timeout: Timeout = Timeout.seconds(30)
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val main = StandardTestDispatcher()
+    private var now = 1_800_000_000_000L
+    private lateinit var directory: File
+
+    @Before
+    fun setUp() {
+        Dispatchers.setMain(main)
+        directory = folder.newFolder("nexus-cache")
+    }
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun test(body: suspend TestScope.() -> Unit) = runTest(timeout = 10.seconds) { body() }
+
+    /** A cache as a new process opens it: a new instance over [directory], on the test's dispatcher. */
+    private fun TestScope.cache(): NexusCache =
+        NexusCache(directory, now = { now }, ioDispatcher = StandardTestDispatcher(testScheduler))
+
+    private fun TestScope.holder(
+        nexus: FakeNexus,
+        cache: NexusCache = cache(),
+        viewer: String = Fixtures.VIEWER,
+        filter: FeedFilter = FeedFilter(reach = FeedReach.ALL),
+        saved: SavedStateHandle = SavedStateHandle(),
+    ): HomeTimelineViewModel {
+        val client = NexusClient(nexus, StandardTestDispatcher(testScheduler))
+        val repository = NexusRepository(client, NexusEndpoints(NexusConfiguration.PRODUCTION), CrateRulesV1MediaNames, cache)
+        return HomeTimelineViewModel(NexusReader(viewer, repository), saved, filter)
+    }
+
+    private val HomeTimelineViewModel.ids: List<String> get() = state.value.posts.map { it.id }
+
+    /** A first load that succeeded, leaving the first page cached under [now]. */
+    private fun TestScope.loaded(
+        nexus: FakeNexus = FakeNexus(),
+        cache: NexusCache = cache(),
+        saved: SavedStateHandle = SavedStateHandle(),
+    ): HomeTimelineViewModel {
+        val holder = holder(nexus, cache, saved = saved)
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals(ids("NEW"), holder.ids)
+        return holder
+    }
+
+    // The first page: cache and network
+
+    @Test
+    fun aFreshCacheIsShownWithoutARequest() = test {
+        loaded()
+        now += 4.minutes.inWholeMilliseconds
+        val relaunched = FakeNexus()
+        val holder = holder(relaunched)
+        holder.onAppear()
+        advanceUntilIdle()
+
+        assertEquals(ids("NEW"), holder.ids)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+        assertTrue("a fresh page asks Nexus nothing", relaunched.requests.isEmpty())
+    }
+
+    @Test
+    fun aStaleCacheIsShownWhileItRefreshes() = test {
+        loaded()
+        now += 6.minutes.inWholeMilliseconds
+        val relaunched = FakeNexus(firstPage = { Answer.Body(page("FRESH", 4_000_000)) })
+        relaunched.hold { it.isFirstPage() }
+        val holder = holder(relaunched)
+        holder.onAppear()
+        advanceUntilIdle()
+
+        assertEquals("the stale page shows at once", ids("NEW"), holder.ids)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+        assertTrue(holder.state.value.isRefreshing)
+
+        relaunched.releaseHeld()
+        advanceUntilIdle()
+        assertEquals(ids("FRESH"), holder.ids)
+        assertFalse(holder.state.value.isRefreshing)
+    }
+
+    @Test
+    fun aMissShowsLoadingUntilTheFirstPageLands() = test {
+        val nexus = FakeNexus()
+        nexus.hold { it.isFirstPage() }
+        val holder = holder(nexus)
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals(LoadPhase.Loading, holder.state.value.phase)
+        assertFalse("nothing is shown to refresh under", holder.state.value.isRefreshing)
+
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+        assertEquals(ids("NEW"), holder.ids)
+    }
+
+    @Test
+    fun appearingAgainLoadsNothingMore() = test {
+        val nexus = FakeNexus()
+        val holder = loaded(nexus)
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals(1, nexus.firstPageRequests.size)
+    }
+
+    @Test
+    fun aFailedFirstLoadWithNothingCachedShowsTheErrorAndRetryLoads() = test {
+        val nexus = FakeNexus(firstPage = { count -> if (count == 1) Answer.Failure else Answer.Body(page("NEW", 3_000_000)) })
+        val holder = holder(nexus)
+        holder.onAppear()
+        advanceUntilIdle()
+        val phase = holder.state.value.phase
+        assertTrue("failed with a network error: $phase", phase is LoadPhase.Failed && phase.error is NexusException.Network)
+        assertTrue(holder.state.value.posts.isEmpty())
+
+        holder.retry()
+        advanceUntilIdle()
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+        assertEquals(ids("NEW"), holder.ids)
+    }
+
+    @Test
+    fun aFailedRefreshKeepsThePostsAndReportsTheError() = test {
+        val nexus = FakeNexus()
+        val holder = loaded(nexus)
+        nexus.firstPage = { Answer.Failure }
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals("the posts stay", ids("NEW"), holder.ids)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+        assertTrue(holder.state.value.lastError is NexusException.Network)
+        assertFalse(holder.state.value.isRefreshing)
+
+        nexus.firstPage = { Answer.Body(page("FRESH", 4_000_000)) }
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals(ids("FRESH"), holder.ids)
+        assertNull("a refresh that worked clears the error", holder.state.value.lastError)
+    }
+
+    @Test
+    fun aPullShowsItsRefreshUntilTheAnswerLands() = test {
+        val nexus = FakeNexus()
+        val holder = loaded(nexus)
+        nexus.firstPage = { Answer.Body(page("FRESH", 4_000_000)) }
+        nexus.hold { it.isFirstPage() }
+        holder.refresh()
+        advanceUntilIdle()
+        assertTrue(holder.state.value.isRefreshing)
+        assertEquals(ids("NEW"), holder.ids)
+
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertFalse(holder.state.value.isRefreshing)
+        assertEquals(ids("FRESH"), holder.ids)
+    }
+
+    // Paging
+
+    @Test
+    fun overlappingPagesKeepEveryRowOnce() = test {
+        // The older page starts two posts before the cursor: NEW8 and NEW9 again, then eight new ones.
+        val overlap = (8..9).joinToString(",") { Fixtures.postJson(AUTHOR, "NEW$it", 3_000_000L - it, "NEW $it") }
+        val older = (0..7).joinToString(",") { Fixtures.postJson(AUTHOR, "OLD$it", 1_000_000L - it, "OLD $it") }
+        val nexus = FakeNexus(olderPage = { _, _ -> Answer.Body("[$overlap,$older]") })
+        val holder = loaded(nexus)
+        holder.loadMore()
+        advanceUntilIdle()
+
+        assertEquals(ids("NEW") + ids("OLD", 0..7), holder.ids)
+        assertEquals(holder.ids.size, holder.ids.toSet().size)
+        assertFalse("a full page is not the end, repeats or not", holder.state.value.reachedEnd)
+        assertEquals("the cursor is the last post's time, less one", "2999990", nexus.olderPageRequests.single().queryValue("start"))
+    }
+
+    @Test
+    fun aFullPageOfRepeatsIsNotTheEndAndMakesOneRequestPerAsk() = test {
+        val nexus = FakeNexus(olderPage = { _, _ -> Answer.Body(page("NEW", 3_000_000)) })
+        val holder = loaded(nexus)
+        holder.loadMore()
+        advanceUntilIdle()
+
+        assertEquals("nothing new to add", ids("NEW"), holder.ids)
+        assertFalse(holder.state.value.reachedEnd)
+        assertFalse(holder.state.value.isLoadingMore)
+        assertEquals("one request per ask", 1, nexus.olderPageRequests.size)
+    }
+
+    @Test
+    fun aFailedPageIsNotTheEndAndTheNextAskRetries() = test {
+        val nexus = FakeNexus(olderPage = { count, _ -> if (count == 1) Answer.Failure else Answer.Body(page("OLD", 1_000_000)) })
+        val holder = loaded(nexus)
+        holder.loadMore()
+        advanceUntilIdle()
+        assertTrue(holder.state.value.pagingError is NexusException.Network)
+        assertNull("a page failing is not a failed refresh", holder.state.value.lastError)
+        assertFalse("a failure is not the end of the list", holder.state.value.reachedEnd)
+        assertEquals(ids("NEW"), holder.ids)
+
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(ids("NEW") + ids("OLD"), holder.ids)
+        assertNull(holder.state.value.pagingError)
+        assertEquals(2, nexus.olderPageRequests.size)
+    }
+
+    @Test
+    fun aNewListForgetsThePagingErrorOfTheOldOne() = test {
+        val nexus = FakeNexus(olderPage = { _, _ -> Answer.Failure })
+        val holder = loaded(nexus)
+        holder.loadMore()
+        advanceUntilIdle()
+        assertTrue(holder.state.value.pagingError is NexusException.Network)
+
+        holder.refresh()
+        advanceUntilIdle()
+        assertNull("no retry row under a list that has not failed to page", holder.state.value.pagingError)
+    }
+
+    @Test
+    fun aShortPageIsTheEndAndTheEndIsFinal() = test {
+        val nexus = FakeNexus(olderPage = { _, _ -> Answer.Body(page("LAST", 500, count = 3)) })
+        val holder = loaded(nexus)
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(13, holder.state.value.posts.size)
+        assertTrue(holder.state.value.reachedEnd)
+
+        assertNull("nothing is asked past the end", holder.loadMore())
+        advanceUntilIdle()
+        assertEquals(1, nexus.olderPageRequests.size)
+    }
+
+    @Test
+    fun askingAgainWhileAPageIsOutMakesNoSecondRequest() = test {
+        val nexus = FakeNexus()
+        val holder = loaded(nexus)
+        nexus.hold { it.isOlderPage() }
+        holder.loadMore()
+        advanceUntilIdle()
+        assertNull("the end coming back into view while the page is out asks nothing", holder.loadMore())
+        assertEquals(1, nexus.olderPageRequests.size)
+
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertEquals(ids("NEW") + ids("OLD"), holder.ids)
+        assertFalse(holder.state.value.isLoadingMore)
+        assertNull(holder.state.value.pagingError)
+    }
+
+    @Test
+    fun anOffsetFeedAdvancesByWhatNexusReturnedNotByWhatItKept() = test {
+        // Popularity pages by offset. The second page repeats four posts of the first (the ranking shifted): six are new.
+        val shifted = (6 until 16).joinToString(",", "[", "]") { index ->
+            Fixtures.postJson(AUTHOR, if (index < 10) "NEW$index" else "MORE$index", 3_000_000L - index)
+        }
+        val nexus = FakeNexus(olderPage = { count, _ -> Answer.Body(if (count == 1) shifted else page("OLD", 1_000_000)) })
+        val holder = holder(nexus, filter = FeedFilter(reach = FeedReach.ALL, sort = FeedSort.POPULARITY))
+        holder.onAppear()
+        advanceUntilIdle()
+
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals("the repeats are not listed twice", 16, holder.state.value.posts.size)
+        assertFalse(holder.state.value.reachedEnd)
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(
+            "the second ask skips the 20 Nexus has returned, not the 16 shown",
+            listOf("10", "20"),
+            nexus.olderPageRequests.map { it.queryValue("skip") },
+        )
+    }
+
+    // Races: a page asked for against a list that has been replaced
+
+    @Test
+    fun aPageRequestedBeforeARefreshIsDroppedWhenItLandsAfterIt() = test {
+        val nexus = FakeNexus()
+        val holder = loaded(nexus)
+        nexus.firstPage = { Answer.Body(page("FRESH", 4_000_000)) }
+        nexus.hold { it.isOlderPage() }
+        holder.loadMore()
+        advanceUntilIdle()
+        assertTrue(holder.state.value.isLoadingMore)
+
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals("the refresh replaced the list", ids("FRESH"), holder.ids)
+        assertFalse("the page in flight no longer holds up paging of the new list", holder.state.value.isLoadingMore)
+
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertEquals("the older page was for the old list: appended, it would leave a gap", ids("FRESH"), holder.ids)
+        assertNull(holder.state.value.pagingError)
+        assertFalse(holder.state.value.reachedEnd)
+    }
+
+    @Test
+    fun theNewListCanPageWhileTheStaleRequestIsStillOut() = test {
+        val nexus = FakeNexus()
+        val holder = loaded(nexus)
+        nexus.firstPage = { Answer.Body(page("FRESH", 4_000_000)) }
+        nexus.hold { it.isOlderPage() }
+        holder.loadMore()
+        advanceUntilIdle()
+        holder.refresh()
+        advanceUntilIdle()
+
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals("held, like the first: this one belongs to the new list", 2, nexus.heldCount)
+        assertTrue(holder.state.value.isLoadingMore)
+
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertEquals("one older page, from the new list's own request", ids("FRESH") + ids("OLD"), holder.ids)
+        assertFalse(holder.state.value.isLoadingMore)
+    }
+
+    @Test
+    fun aStalePageThatFailsAfterARefreshShowsNoError() = test {
+        val nexus = FakeNexus(olderPage = { _, _ -> Answer.Failure })
+        val holder = loaded(nexus)
+        nexus.hold { it.isOlderPage() }
+        holder.loadMore()
+        advanceUntilIdle()
+        holder.refresh()
+        advanceUntilIdle()
+
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertNull("nobody is waiting for that page", holder.state.value.pagingError)
+    }
+
+    // Accounts and restarts
+
+    @Test
+    fun anotherAccountSeesNothingOfTheFirstOnesFeedOrScrollPosition() = test {
+        val cache = cache()
+        val saved = SavedStateHandle()
+        val firstNexus = FakeNexus()
+        val first = loaded(firstNexus, cache = cache, saved = saved)
+        first.onScrolled(ScrollAnchor(ids("NEW")[3], 40))
+
+        val nexus = FakeNexus()
+        nexus.hold { it.isFirstPage() }
+        val second = holder(nexus, cache, viewer = Fixtures.AUTHOR_B, saved = saved)
+        assertNull("the scroll position was saved for another account", second.restoredAnchor)
+        second.onAppear()
+        advanceUntilIdle()
+        assertEquals("nothing cached for the first account is shown", LoadPhase.Loading, second.state.value.phase)
+        assertTrue(second.state.value.posts.isEmpty())
+
+        // A holder left over from the first account fetches nothing into the second account's cache.
+        first.refresh()
+        advanceUntilIdle()
+        assertEquals(ids("NEW"), first.ids)
+        assertTrue(first.state.value.lastError is NexusException.Cancelled)
+        assertEquals("only the first load asked Nexus", 1, firstNexus.firstPageRequests.size)
+        val key = NexusRepository.Key.timeline(first.filter, Fixtures.VIEWER)
+        assertNull(cache.read(key, TimelinePage.serializer()))
+    }
+
+    @Test
+    fun aColdOfflineLaunchShowsTheCachedPageAndTheScrollAnchor() = test {
+        val saved = SavedStateHandle()
+        val first = loaded(saved = saved)
+        first.onScrolled(ScrollAnchor(ids("NEW")[3], 40))
+        // The saved state is all that crosses process death: a new holder, a new cache instance, no network.
+        val restored = SavedStateHandle(saved.keys().associateWith { saved.get<Any?>(it) })
+        now += 60.minutes.inWholeMilliseconds
+        val offline = FakeNexus(firstPage = { Answer.Failure }, olderPage = { _, _ -> Answer.Failure })
+        val holder = holder(offline, saved = restored)
+        assertEquals(ScrollAnchor(ids("NEW")[3], 40), holder.restoredAnchor)
+
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals("the stale page shows", ids("NEW"), holder.ids)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+        assertTrue("its refresh failed, and says so", holder.state.value.lastError is NexusException.Network)
+        assertFalse(holder.state.value.isRefreshing)
+
+        holder.consumeRestoredAnchor()
+        assertNull(holder.restoredAnchor)
+    }
+}

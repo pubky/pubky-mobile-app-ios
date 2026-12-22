@@ -16,16 +16,20 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
   drawables (ISC licence beside the font's).
-- The read-only Nexus client (`app.pubky.nexus`), which nothing calls yet: the iPhone app's Nexus v1 transport, its
+- The read-only Nexus client (`app.pubky.nexus`), which no screen calls yet: the iPhone app's Nexus v1 transport, its
   models and endpoint builders for posts, streams, users and files, post hydration and attachment resolution, and the
   iPhone app's account-scoped persistent read cache (`NexusCache`) with the local-first reads on top of it, with JVM
   tests over synthetic fixtures and real temporary directories (see [Nexus](#nexus) and [Nexus cache](#nexus-cache)).
+- Home's state holder (`HomeTimelineViewModel`, see [Home feed](#home-feed)), which no screen shows yet, and in the
+  debug build only a synthetic Nexus behind it with a made-up viewer. Real feeds wait for M3: sign-in, and the mutes
+  and moderation blur that must gate real data, are still missing.
 - The shared Rust crate inside the app: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and x86_64
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation) and `PublicReads` (the crate's public reads), which no screen uses
   yet.
-- JVM unit tests (the app container, the destinations; the adapter's error mapping), Compose UI tests (the navigation
+- JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder and the synthetic feed;
+  the adapter's error mapping), Compose UI tests (the navigation
   journey, the bottom bar at twice the font size) and the Rust smoke test
   (`RustCrateSmokeTest`), which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
 - CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
@@ -50,7 +54,9 @@ Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
+| `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`) and the synthetic Nexus behind Home's feed, in `app.pubky.debug`. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
+| `app/src/testDebug/` | JVM unit tests of `app/src/debug/`. |
 | `app/src/androidTest/` | Compose UI tests and the Rust smoke test; they run on an emulator. |
 | `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the smoke test calls that the app does not use yet, and its test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
@@ -71,8 +77,13 @@ Package names (`namespace = "app.pubky"`) are independent of the application ID:
 | `release` | `app.pubky.mobile` | on, with resource shrinking | nothing (unsigned) | the store build, once signing is decided |
 | `minified` | `app.pubky.mobile.minified` | on (copies `release`, plus `proguard-minified.pro`) | the local debug key | the minified smoke test, `RustCrateSmokeTest` |
 
-Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today there are two,
-both from Compose: the preview tooling (`ui-tooling`) and the test manifest (`ui-test-manifest`).
+Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today that is the
+synthetic feed (`src/debug/`, see [Home feed](#home-feed)) and two dependencies from Compose: the preview tooling
+(`ui-tooling`) and the test manifest (`ui-test-manifest`). Every `assemble` of a variant runs
+`check<Variant>SyntheticFeed` (`app/build.gradle.kts`), which searches the APK's dex files and manifest for what only
+the synthetic feed holds: the minified and release builds fail if they contain any of it, and the debug build fails if
+it lacks any, so the search is known to find what it looks for. Its result is in
+`app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
 
 ## Identity
 
@@ -153,6 +164,7 @@ checkout (and again after any change under `../rust/`):
 | Minified Rust smoke test on a running emulator | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest` |
 | The adapter's instrumented tests on a running emulator (`connectedDebugAndroidTest` runs them too) | `./gradlew :rust-adapter:connectedDebugAndroidTest` |
 | The same with R8 over the adapter's test APK | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
+| Check that only the debug APK holds the synthetic feed | runs with every `assemble…`; alone: `./gradlew checkMinifiedSyntheticFeed` (or `checkDebugSyntheticFeed`, `checkReleaseSyntheticFeed`) |
 | Check an APK's native libraries | `python3 ../scripts/android_rust.py check-apk app/build/outputs/apk/minified/app-minified.apk arm64-v8a x86_64` |
 | What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest`, the minified test APKs (`-Ppubky.testBuildType=minified assembleMinifiedAndroidTest :rust-adapter:assembleReleaseAndroidTest`), `check-test-apk` on both and `check-apk` on the debug and minified APKs |
 
@@ -401,7 +413,8 @@ given.
 | NDK | 30.0.16248370 (r30, the current LTS) | `developer.android.com/ndk/downloads`. Installed by `scripts/bootstrap-android.sh`; `scripts/build-android-rust.sh` refuses any other revision. |
 | CMake (recorded; not installed) | 4.4.5 | Google's SDK repository manifest. The crate's Android build does not need it: `aws-lc-sys` and `ring` compile their C with the NDK's clang through the `cc` crate. |
 | JNA | 5.19.1 (the AAR) | Maven Central (`net.java.dev.jna:jna`), the newest release. |
-| kotlinx-coroutines | 1.11.0 | Maven Central. 1.12.0-rc01 is newer, a release candidate. |
+| kotlinx-coroutines | 1.11.0; `kotlinx-coroutines-test` 1.11.0 (tests only) | Maven Central. 1.12.0-rc01 is newer, a release candidate. The test artifact gives Home's state-holder tests a test dispatcher and virtual time, at the runtime's version. |
+| AndroidX Lifecycle (`lifecycle-viewmodel-compose`, `lifecycle-runtime-compose`) | 2.11.0 | Google Maven (`androidx.lifecycle`). Home's state holder is a `ViewModel` with a `SavedStateHandle`, and the screen collects its state with `collectAsStateWithLifecycle`. 2.11.1 is newer; 2.11.0 is the version activity-compose 1.13.1 and Navigation 2.10.2 already resolve, so declaring it adds no artifact and moves none. |
 | rustls-platform-verifier (Kotlin) | 0.1.1 | The `rustls-platform-verifier-android` crate in `../rust/pubky-app-specs-ffi/Cargo.lock`; must match it. |
 | OkHttp | 5.5.1 (with Okio 3.18.1 and AndroidX Startup 1.2.0, its dependencies) | Maven Central (`com.squareup.okhttp3:okhttp`), the newest release. The Nexus client's HTTP. |
 | kotlinx.serialization | JSON runtime 1.13.0; compiler plugin 2.5.0 (Kotlin's) | Maven Central (`org.jetbrains.kotlinx:kotlinx-serialization-json`), the newest release. The Nexus client's JSON. |
@@ -429,13 +442,54 @@ export GRADLE_USER_HOME="$HOME/.cache/gradle-verification-empty"   # empty, so e
 Then add the macOS and Windows `aapt2` entries again if the AGP version changed (Google Maven,
 `com/android/tools/build/aapt2/<version>/aapt2-<version>-{osx,windows}.jar`).
 
+## Home feed
+
+`app.pubky.home.HomeTimelineViewModel` is the iPhone app's `HomeTimelineModel` for the default stream (everyone, newest
+first), over `NexusRepository` and `NexusCache`. No screen shows it yet; the list and the post card come next. Only the
+debug build supplies a feed (below); the minified and release builds have none, until M3 brings sign-in and the
+protections real feeds need.
+
+- Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
+  shows the loading state; a first load that fails with nothing cached is a failure with a retry; a refresh that fails
+  keeps the posts and reports why.
+- Paging, as iOS: by cursor (`start`) or, for the popularity sort, by how many posts Nexus has returned so far
+  (`skip`); a page shorter than 10 is the end and the end is final; a failed page is reported apart from a failed
+  refresh and is not the end, and the next ask retries it.
+- Races, as iOS's `FeedPagingRaceTests`: a page asked for before the list was replaced is dropped when it lands, and its
+  failure shows nothing; rows stay unique when pages overlap (only new ids are appended); a full page of repeats is not
+  the end; one page request at a time.
+- The holder belongs to one viewer, and a holder whose account is no longer the cache's owner stops (`NexusReader`): it
+  never shows or writes another account's feed. For process death it keeps only a scroll anchor (the top post's id and
+  offset) with the viewer it belongs to, in its `SavedStateHandle`; another account's holder never reads it.
+- Additions iOS does not have: only the current load ends the refreshing state, and the stop above.
+
+### Synthetic feed (debug)
+
+`app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container gives Home's holder a feed read
+through `SyntheticNexus`: a `NexusTransport` that answers the repository's requests itself, so the real repository and
+cache run unchanged and no request leaves the app. Its host is `synthetic-nexus.invalid` (never resolves), its viewer
+is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholder Cy". Its cache is
+`nexus-cache-synthetic/`, beside and apart from the `nexus-cache/` real accounts will use.
+
+- 42 posts, 7 minutes apart from the start of the day (UTC), so a process started later the same day (after process
+  death) answers with the posts its cache holds. Each older page repeats the two posts before its cursor; the last
+  page is short. Among them: tags, a reply, the viewer's own repost, a quote, a long post, an author without a name
+  and one without a profile, a deleted post, links and mentions as text, attachments, and reposts of a deleted and of
+  a missing post.
+- Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
+  first-page request after the first finds one new post on top. Those new posts live only as long as the process.
+- The launch extra `--ei pubky.synthetic.failFirstPages N` makes the next N first-page requests fail.
+
+Verified by JVM tests (`HomeTimelineViewModelTest`, `SyntheticNexusTest`, `AppContainerTest`).
+
 ## Nexus
 
 `app.pubky.nexus` reads Nexus, the public, unauthenticated index of Pubky data, as the iPhone app does
 (`../PubkyApp/Nexus/`): `NexusClient` over `OkHttpNexusTransport`, `NexusEndpoints`, the wire models, `FeedFilter`,
 `SocialUri`, and `NexusRepository` for timelines, replies, posts, users and their hydration, with the cache in front
-([Nexus cache](#nexus-cache)). Nothing builds it yet: no screen, no `AppContainer` entry, so the app makes no Nexus
-request and writes no cache file. The bootstrap, bookmarks, hot, search and notifications come in later slices.
+([Nexus cache](#nexus-cache)). `AppContainer` builds it only when the build supplies a feed (`HomeFeedSource`), which
+only the debug build does, over its synthetic transport ([Home feed](#home-feed)); no screen reads it yet and no build
+makes a Nexus request. The bootstrap, bookmarks, hot, search and notifications come in later slices.
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
@@ -481,6 +535,9 @@ what iOS stores.
   ones without a request. `fetchUserDetails(pubky)` (`v1/user/{id}/details`) is not cached, as on iOS.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
+- `AppContainer` builds the one instance over its directory, once per process, and only in a build with a feed. When
+  Android asks for memory back (`onTrimMemory` at `TRIM_MEMORY_BACKGROUND` and above, and before API 35 at
+  `RUNNING_LOW` and `RUNNING_CRITICAL`), `PubkyApplication` has it run `trimMemory()`, as iOS does on a memory warning.
 
 Where Android departs from iOS, and why:
 
@@ -489,7 +546,8 @@ Where Android departs from iOS, and why:
 - A fetch stores nothing until it has succeeded, then everything in one locked step; one that fails, or is cancelled
   before that step starts, stores nothing, and one whose step has started stores everything. The users it decoded are
   stamped at that step, not on arrival, and a later hydration pass of the same fetch reuses them without a request. iOS
-  stores a fetch's users as soon as they arrive, and its later pass finds them fresh in the cache.
+  stores a fetch's users as soon as they arrive, and its later pass finds them fresh in the cache. Stamping later means
+  those users stay fresh longer than on iOS, by as long as the rest of the fetch took.
 - An answer that arrives after the account changed or the cache was wiped is dropped: each fetch carries the cache's
   `epoch()` from its start, and every change of owner and every wipe moves it on. iOS writes such an answer into the
   next account's cache, under the previous viewer's keys.
