@@ -118,8 +118,10 @@ It never needs Xcode or the iOS Rust build, and nothing it installs is needed by
 
 The same pins as the script, done by hand. First run on a MacBook (Apple M3 Pro, macOS 27.2) on 22 December 2026,
 which corrected these steps (where the command-line tools go, the environment in step 3); the run is recorded in
-[`../docs/acceptance-android.md`](../docs/acceptance-android.md). Every command below ran as shown then, except
-`adb wait-for-device` in the emulator section: that run polled `sys.boot_completed` only (the loop after it).
+[`../docs/acceptance-android.md`](../docs/acceptance-android.md). Every command below ran as shown then, with two
+exceptions in the emulator section: `adb wait-for-device` (that run polled `sys.boot_completed` only, the loop after
+it), and the block that exports `PUBKY_EMULATOR_SDK` and `PUBKY_EMULATOR_OUT`, creates the output directory and runs
+`ci-android-emulator.sh instrument`, which was written after the run and has not been run as shown.
 Everything goes under your home directory: no sudo, no Homebrew, no change to your shell profile or to Xcode. Steps 1
 to 3 take about 4 GB on disk (the JDK 335 MB, the SDK 3.6 GB, most of it the NDK).
 
