@@ -32,8 +32,9 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The shared Rust crate inside the app: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and x86_64
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
-  public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads) and `V1MediaRules` (which
-  v1 URIs name media, and their type), which no screen uses yet.
+  public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads), `V1MediaRules` (which
+  v1 URIs name media, and their type) and `GrantClient` (sign-in, session restore and sign-out; see
+  [Grant client and session holder](#grant-client-and-session-holder)), which no screen uses yet.
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
@@ -42,7 +43,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   libraries, assembles the debug and minified builds and checks their native libraries, assembles the instrumentation
   test APKs for debug and minified (the app's and `rust-adapter`'s), runs Android lint and the JVM unit tests;
   `android-emulator` runs the instrumented tests on an emulator. `android` is the required-check gate over both.
-- Inside the adapter, for the sessions of M3 and called by nothing yet: `withCancelToken` and `RustObjectOwner` (see
+- Inside the adapter, under `GrantClient`: `withCancelToken` and `RustObjectOwner` (see
   [Cancellation and object lifetime](#cancellation-and-object-lifetime)), with their JVM unit tests, and
   `BindingLifetimeTest`, the adapter's own instrumented tests against the real library, which CI runs on the emulator.
 - The crate's test library, in `rust-adapter`'s instrumented test APK only: real TLS handshakes through the platform
@@ -350,9 +351,9 @@ Linux server.
 
 ### Cancellation and object lifetime
 
-M3 will hold the crate's objects (`AppSession`, `GrantAuthFlow`, `V1Migration`, `CancelToken`) and make long calls on
-them. Two internal building blocks in `rust-adapter` cover what the generated bindings leave out; nothing calls them
-yet. What UniFFI 0.25.3's Kotlin does, read from its templates (`ObjectRuntime.kt`, `ObjectTemplate.kt`, `Async.kt`) and
+M3 holds the crate's objects (`AppSession`, `GrantAuthFlow`, `CancelToken`, later `V1Migration`) and makes long calls on
+them. Two internal building blocks in `rust-adapter` cover what the generated bindings leave out; `RustGrantClient` is
+built on them. What UniFFI 0.25.3's Kotlin does, read from its templates (`ObjectRuntime.kt`, `ObjectTemplate.kt`, `Async.kt`) and
 the generated file:
 
 - Each object (`FFIObject`) counts the calls running on it, starting at 1 for the object itself. `destroy()` (also
@@ -845,6 +846,30 @@ Tests: `src/test/` covers the formats, the redaction and every mapping above wit
 files made outside the app's code (`src/test/resources/session/`). `EncryptedStoresKeystoreTest`
 (`src/androidTestDebug/`) runs on the real Android Keystore of the emulator, in the debug build only: until the app uses the stores,
 the minified build has none to test. In-memory stores for other tests are in `src/test/`.
+
+## Grant client and session holder
+
+No shipped build constructs either yet.
+
+**`GrantClient`** (`rust-adapter`) is the app's way to the crate's grant sign-in, iOS's `GrantAuthClient`: start a
+sign-in or restore a saved one (`GrantFlow`: its link, `save`, `approve`, `cancel`), restore a session (`GrantSession`:
+`exportSecret`, `signOut`), and compare capabilities. `RustGrantClient` is the real one, over `withCancelToken` and
+`RustObjectOwner`; tests stand in for the interface. Every failure is a `GrantException`, one case per crate error, with
+no message, cause or suppressed error. As on iOS, anything unexpected from the bindings is `Network`. `Closed` is
+Android's own: a call on an object already closed, which Swift's reference counting never meets. Only a sign-in can be
+started; a sign-up adds a request of its own when it is built.
+
+A session that arrives for a *cancelled coroutine* is closed, not revoked. To end an attempt, call `GrantFlow.cancel` and
+let `approve` return, so that a session which slips past can still be revoked.
+
+**`SessionHolder`** (`app.pubky.session`) owns the one live session, with iOS's login epoch. Every authenticated call runs
+through `perform(login) { session -> … }`, always pinned to a `SessionLogin` (iOS lets a caller leave the epoch out). It
+throws `NotSignedInException` once that login has ended. `AuthRejected` for the current login drops the session; no other
+failure does, and a late one of an earlier login is ignored.
+
+Tests: `GrantExceptionTest` and `SessionHolderTest` (JVM). `RustGrantClientTest` (`rust-adapter/src/androidTest/`) compares
+capabilities through the real library and checks that a crate that is not initialised answers `Network`; it makes no
+flow or session, as that needs a network.
 
 ## Wallet hand-off
 
