@@ -280,7 +280,7 @@ private fun Pills(pubky: String, large: Boolean) {
             variant = PubkyButtonVariant.Secondary,
             size = PubkyButtonSize.Small,
             icon = R.drawable.ic_key_round,
-            modifier = pill.semantics {
+            modifier = pill.testTag(TestTags.PROFILE_COPY).semantics {
                 contentDescription = copy
                 liveRegion = LiveRegionMode.Polite
             },
@@ -291,7 +291,7 @@ private fun Pills(pubky: String, large: Boolean) {
             variant = PubkyButtonVariant.Secondary,
             size = PubkyButtonSize.Small,
             icon = R.drawable.ic_link,
-            modifier = pill.semantics { contentDescription = share },
+            modifier = pill.testTag(TestTags.PROFILE_SHARE).semantics { contentDescription = share },
         )
     }
 }

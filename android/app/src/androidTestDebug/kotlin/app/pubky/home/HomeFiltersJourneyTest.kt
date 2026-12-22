@@ -13,6 +13,7 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.WindowInsets
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -38,6 +39,8 @@ import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
@@ -284,6 +287,28 @@ class HomeFiltersJourneyTest {
         }
         choose("content", FeedKind.FILES.rawValue)
         assertEquals(FeedFilter(kind = FeedKind.FILES), compose.runOnIdle { chosen })
+    }
+
+    @Test
+    fun whatScrollsInTheDrawerStaysBelowTheStatusBar() {
+        val statusBar = 60
+        val open = MutableTransitionState(true)
+        val insets = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBar, 0, 0)).build()
+        compose.setContent {
+            val short = DeviceConfigurationOverride.ForcedSize(DpSize(640.dp, 320.dp)) then DeviceConfigurationOverride.WindowInsets(insets)
+            DeviceConfigurationOverride(short) {
+                PubkyTheme { DrawerContent(open, FeedFilter(), change = {}, close = {}) }
+            }
+        }
+        val drawer = compose.onNodeWithTag(TestTags.FILTER_DRAWER).fetchSemanticsNode().boundsInRoot
+        val title = compose.onNodeWithTag(TestTags.filterSection("reach")).fetchSemanticsNode().boundsInRoot
+        assertTrue("the test's status bar is there: $title", title.top >= drawer.top + statusBar)
+
+        // To the end, where the options before it go on up past the top of the drawer.
+        option("content", FeedKind.FILES.rawValue).performScrollTo().assertIsDisplayed()
+        val shown = FeedKind.entries.map { option("content", it.rawValue).fetchSemanticsNode().boundsInRoot }.filter { it.height > 0f }
+        assertTrue("the first ones are out of sight: $shown", shown.size < FeedKind.entries.size)
+        assertTrue("$shown", shown.all { it.top >= drawer.top + statusBar - 0.5f })
     }
 
     // Helpers

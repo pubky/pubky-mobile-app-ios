@@ -114,6 +114,23 @@ class ProfileListsTest {
         }
     }
 
+    /** As on iOS: the last picture reaches the edge that "+N" and the cards of the other tabs reach. */
+    @Test
+    fun theLastTaggersPictureEndsAtTheRowsEdge() {
+        val label = "tag"
+        val taggers = (1..5).map { "tagger$it" }
+        val tag = """{"label":"$label","taggers":[${taggers.joinToString(",") { "\"$it\"" }}],"taggers_count":5,"relationship":false}"""
+        val holder = ProfileTagsViewModel(reader { url -> if ("/tags" in url) listOf(tag) else emptyList() }, PUBKY)
+        compose.setContent { PubkyTheme { Box(Modifier.requiredWidth(400.dp)) { TaggedList(holder, known(), tags) {} } } }
+        waitFor(TestTags.tagger(label, taggers.last()))
+
+        assertTargets(label, taggers)
+        val last = bounds(TestTags.tagger(label, taggers.last()))
+        // The picture is 28 dp wide, in the middle of its target.
+        val picture = (last.left.value + last.right.value) / 2 + 14
+        assertEquals(bounds(TestTags.profileTag(label)).right.value, picture, 0.5f)
+    }
+
     @Test
     fun aFailedFirstPageOfTagsSaysSoAndItsRetryLoadsThem() {
         var failing = true

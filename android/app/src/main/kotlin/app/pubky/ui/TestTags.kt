@@ -117,6 +117,10 @@ object TestTags {
     const val PROFILE_OVERVIEW = "profile.overview"
     const val PROFILE_NAME = "profile.name"
     const val PROFILE_BIO = "profile.bio"
+
+    /** The pills that copy the pubky and share the profile. */
+    const val PROFILE_COPY = "profile.copy"
+    const val PROFILE_SHARE = "profile.share"
     const val PROFILE_ERROR = "profile.error"
     const val PROFILE_RETRY = "profile.retry"
     const val PROFILE_LINKS_EMPTY = "profile.linksEmpty"
