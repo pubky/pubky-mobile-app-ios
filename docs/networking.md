@@ -327,4 +327,6 @@ with a slot that builds on every call instead of once (the default-policy test);
 `setNetworkPolicy` skipping the checks, and with the policy stored before its client is built (the invalid-policy,
 failed-build and TLS-gate tests); with a replacement built but not put in the slot, and with one left to the next call
 instead of built at once (the replacement test); and with DHT only keeping the relays, and relays only keeping the DHT
-(the two testnet discovery tests).
+(the two testnet discovery tests). The same holds with the client built on the runtime's own worker (the slow-build
+test: the timer never ran while the build was held), with the check on a relay's text removed (the relay test), and with
+a built client not kept in the slot (the test that cancels a caller during its build).
