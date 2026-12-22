@@ -61,7 +61,7 @@ private extension DiagnosticCallError {
     init(generated error: any Error) {
         switch error as? AppError {
         case .Validation?: self = .validation
-        case .Network?: self = .network
+        case .Network?, .RecordUnresolved?, .HomeserverUnreachable?: self = .network
         default: self = .other
         }
     }

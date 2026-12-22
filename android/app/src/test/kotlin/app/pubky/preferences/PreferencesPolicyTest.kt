@@ -17,13 +17,14 @@ import org.junit.Test
 class PreferencesPolicyTest {
     private val state = MutableStateFlow<ViewerPreferencesState>(NotKnown)
 
-    private fun known(blurs: Boolean, vararg mutes: String) = Known("pubky", blurs, mutes.toSet(), isFresh = true)
+    private fun known(blurs: Boolean, vararg mutes: String) = Known("pubky", blurs, mutes.toSet(), isFresh = true, confirmsLinks = blurs)
 
     @Test
     fun itAnswersWhatIsKnown() = runTest {
         state.value = known(blurs = false, "muted")
         val policy = PreferencesPolicy(state, backgroundScope)
         assertFalse(policy.blursModerated)
+        assertFalse(policy.confirmsLinks)
         assertEquals(setOf("muted"), policy.mutedAuthors)
         state.value = known(blurs = true, "muted", "another")
         runCurrent()
@@ -32,7 +33,7 @@ class PreferencesPolicyTest {
     }
 
     @Test
-    fun itBlursWhileNothingIsKnown() = runTest {
+    fun itBlursAndAsksWhileNothingIsKnown() = runTest {
         val policy = PreferencesPolicy(state, backgroundScope)
         for (unknown in listOf(NotKnown, Unavailable)) {
             state.value = known(blurs = false, "muted")
@@ -41,6 +42,7 @@ class PreferencesPolicyTest {
             state.value = unknown
             runCurrent()
             assertTrue("$unknown", policy.blursModerated)
+            assertTrue("$unknown", policy.confirmsLinks)
             assertEquals("$unknown", emptySet<String>(), policy.mutedAuthors)
         }
     }

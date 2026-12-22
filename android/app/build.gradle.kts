@@ -157,7 +157,7 @@ dependencies {
  * manifest of each minified and release APK is searched for strings only that code holds, and the build fails if any is
  * there. The markers are its `.invalid` Nexus host, its cache directory name, a fixture author's name (content, which
  * R8 does not rename), its package, its application class, the scripted account's directory and secret, and, as no other
- * build runs the account engine yet, the relay it signs in through. The debug APK is searched too and must hold all of them,
+ * build runs the account engine yet, the relay it signs in through and the directory of the real feed's pictures. The debug APK is searched too and must hold all of them,
  * so the search is shown to find what it looks for; a variant with no APK to search fails. Runs with every `assemble`
  * of the variant, so CI's `assembleMinified` runs it. It is a search for known strings, not a proof that no other
  * debug code is present.
@@ -218,7 +218,7 @@ abstract class SyntheticFeedCheck : DefaultTask() {
     }
 
     companion object {
-        /** What only the debug build holds: kept in step with SyntheticNexus, DebugPubkyApplication and ScriptedAccount. */
+        /** What only the debug build holds: kept in step with SyntheticNexus, DebugPubkyApplication, ScriptedAccount and RealNexus. */
         val MARKERS = listOf(
             "synthetic-nexus.invalid",
             "nexus-cache-synthetic",
@@ -229,6 +229,8 @@ abstract class SyntheticFeedCheck : DefaultTask() {
             // Not the debug code's own: the sign-in engine's relay (SignInPolicy), as only the debug build has an engine yet.
             "httprelay.pubky.app/inbox",
             "DebugPubkyApplication",
+            // The real feed's pictures (RealNexus): only the debug build has a real feed yet.
+            "real-account-pictures",
         )
     }
 }

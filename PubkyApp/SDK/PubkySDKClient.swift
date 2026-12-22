@@ -6,8 +6,12 @@ enum PublicReadError: Error, Equatable, Sendable {
     case notFound
     /// Any other HTTP status.
     case status(Int)
-    /// No answer: transport, PKARR, body read.
+    /// No answer, and the crate cannot say more: a body read, a client that could not be built.
     case unreachable
+    /// No usable discovery record for the user or the homeserver, or nobody answered the lookup. Never `notFound`.
+    case recordUnresolved
+    /// The homeserver was found and did not answer.
+    case homeserverUnreachable
     /// The SDK refused the address or key, or a listing line.
     case invalid
 }

@@ -27,7 +27,7 @@ import java.io.File
 /**
  * Where Home's posts come from, in a build that has a feed. Only the debug build supplies one: its synthetic Nexus
  * (`src/debug/`), with a made-up viewer and a cache directory of its own. The minified and release builds have none and
- * Home shows the app's name, until the viewer's own settings and mutes, which [policy] stands for, are read in M3.
+ * Home shows the app's name. A signed-in account's feed is not made from this but per login ([app.pubky.account.AccountFeed]).
  */
 class HomeFeedSource(
     /** The account the feed is read as. */
@@ -94,7 +94,15 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
     @Synchronized
     fun pictures(context: Context): Pictures? {
         val source = homeFeedSource ?: return null
-        return builtPictures ?: Pictures(context, PictureUrls(source.configuration), source.pictures).also { builtPictures = it }
+        return builtPictures ?: Pictures(context, PictureUrls(source.configuration, source.v1MediaNames), source.pictures).also { builtPictures = it }
+    }
+
+    private var builtFeed: Feed? = null
+
+    /** What the shell shows; null in a build without a feed. */
+    @Synchronized
+    fun feed(context: Context): Feed? = builtFeed ?: homeReader?.let { reader ->
+        Feed(reader, checkNotNull(protections), pictures(context)).also { builtFeed = it }
     }
 
     fun homeUiState(): HomeUiState = HomeUiState(titleRes = R.string.app_name)
@@ -105,9 +113,12 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
      * is not built for this. Decoded pictures go too, without this: Coil listens for itself.
      */
     fun onTrimMemory(level: Int) {
-        if (!trimsNexusMemory(level) || !nexusCacheHolder.isInitialized()) return
-        val cache = nexusCache ?: return
-        maintenance.launch { cache.trimMemory() }
+        if (nexusCacheHolder.isInitialized()) nexusCache?.let { trimMemory(it, level) }
+    }
+
+    /** The same for a cache built elsewhere. */
+    fun trimMemory(cache: NexusCache, level: Int) {
+        if (trimsNexusMemory(level)) maintenance.launch { cache.trimMemory() }
     }
 
     companion object {

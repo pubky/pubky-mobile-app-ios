@@ -226,8 +226,7 @@ class HomeTimelineViewModel(
             if (error is NexusException.Cancelled) {
                 // The account changed, or something else dropped the request: nothing failed. A list that was loading goes
                 // back to what it showed before, or to not loaded, so that appearing again loads it.
-                val phase = if (before == LoadPhase.Loading) LoadPhase.Idle else before
-                mutableState.update { if (it.phase == LoadPhase.Loading) it.copy(phase = phase) else it }
+                mutableState.update { if (it.phase == LoadPhase.Loading) it.copy(phase = before.unlessLoading()) else it }
                 return
             }
             mutableState.update {

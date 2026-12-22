@@ -14,6 +14,8 @@ class GrantExceptionTest {
     fun everyCrateErrorHasItsOwnCase() {
         val cases = mapOf(
             AppException.Network() to GrantException.Network::class,
+            AppException.RecordUnresolved() to GrantException.RecordUnresolved::class,
+            AppException.HomeserverUnreachable() to GrantException.HomeserverUnreachable::class,
             AppException.Unauthorized() to GrantException.Unauthorized::class,
             AppException.AuthRejected() to GrantException.AuthRejected::class,
             AppException.Forbidden() to GrantException.Forbidden::class,

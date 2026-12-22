@@ -96,6 +96,7 @@ internal object ViewerPreferencesCoding {
                 put("blursModerated", it.blursModerated)
                 put("updatedAt", it.updatedAt)
                 put("version", it.version)
+                put("confirmsLinks", it.confirmsLinks)
             }
         }
         preferences.mutes?.let { mutes -> putJsonArray("mutes") { mutes.forEach { add(it) } } }
@@ -123,5 +124,7 @@ internal object ViewerPreferencesCoding {
         blursModerated = json.boolean("blursModerated") ?: return null,
         updatedAt = json.long("updatedAt") ?: return null,
         version = json.long("version") ?: return null,
+        // Not in the copies of builds that did not read it yet: on, until the homeserver has answered.
+        confirmsLinks = if ("confirmsLinks" in json) json.boolean("confirmsLinks") ?: return null else true,
     )
 }

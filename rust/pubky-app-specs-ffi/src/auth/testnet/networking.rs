@@ -945,7 +945,8 @@ async fn unreachable_direct_endpoint_falls_back_to_the_domain() {
 
 /// Claim 5. A homeserver key whose record points at a server holding a different key (here the testnet's real
 /// homeserver): the PubkyTLS handshake is refused and the SDK reports `TlsVerification`. The crate reports both the public
-/// read and the restore as `Network`. `TlsVerification` is what shows the refusal.
+/// read and the restore as `HomeserverUnreachable`: the lookup succeeded and nothing trusted answered. `TlsVerification` is
+/// what shows the refusal.
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
 async fn homeserver_presenting_another_key_is_refused() {
@@ -1000,7 +1001,7 @@ async fn homeserver_presenting_another_key_is_refused() {
             net.client().unwrap()
         )
         .await,
-        Err(AppError::Network)
+        Err(AppError::HomeserverUnreachable)
     );
     let before = mints(&counter).await;
     assert_eq!(
@@ -1011,7 +1012,7 @@ async fn homeserver_presenting_another_key_is_refused() {
         )
         .await
         .map(|_| ()),
-        Err(AppError::Network)
+        Err(AppError::HomeserverUnreachable)
     );
     // Kept, but proves little: the real homeserver would reject this grant (it names another homeserver, for a user who
     // never signed up there) even if the restore had reached it, so the count would not move either way.
@@ -1142,15 +1143,14 @@ async fn domain_fallback_carries_exchange_refresh_write_and_sign_out() {
     assert_eq!(setup.domain.failed_handshakes(), 0);
 }
 
-/// Claim 7. Missing records, as the crate reports them today. A user key with no record at sign-in: the SDK's exchange
-/// looks up the user's homeserver, finds none and returns a validation error, which `restore_error` maps to
-/// `AuthRejected`, the terminal "grant rejected". The plan expected this and calls it a defect to fix in N1: nothing was
-/// wrong with the grant. A homeserver key with no record at restore (restore goes to the homeserver named in the grant
-/// and never reads the user's record): `Network`, the same as a homeserver that does not answer. A public read of a user
-/// with no record: `Network`, never `NotFound`.
+/// Claim 7. A missing record is `RecordUnresolved` everywhere, never terminal and never `NotFound`. A user key with no
+/// record at sign-in: the SDK's exchange looks up the user's homeserver, finds none and returns a validation error, which
+/// `approval_error` maps. It used to end as `AuthRejected`, the terminal "grant rejected", though nothing was wrong with
+/// the grant. A homeserver key with no record at restore (restore goes to the homeserver named in the grant and never
+/// reads the user's record), and a public read of a user with no record: pkarr's resolver finds no host for the key.
 #[tokio::test(flavor = "multi_thread")]
 #[pubky_testnet::test]
-async fn missing_user_record_is_auth_rejected_at_sign_in_and_network_elsewhere() {
+async fn a_missing_record_is_unresolved_at_sign_in_restore_and_read() {
     proxies_off();
     let net = testnet().await;
     testnet_is_local(&net);
@@ -1217,9 +1217,9 @@ async fn missing_user_record_is_auth_rejected_at_sign_in_and_network_elsewhere()
         start.elapsed().as_millis()
     );
 
-    assert_eq!(sign_in, Err(AppError::AuthRejected));
-    assert_eq!(restore, Err(AppError::Network));
-    assert_eq!(read, Err(AppError::Network));
+    assert_eq!(sign_in, Err(AppError::RecordUnresolved));
+    assert_eq!(restore, Err(AppError::RecordUnresolved));
+    assert_eq!(read, Err(AppError::RecordUnresolved));
 }
 
 mod device;

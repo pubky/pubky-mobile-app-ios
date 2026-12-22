@@ -375,7 +375,7 @@ final class PubkyAuthService {
         } catch SessionCallError.authRejected {
             try? store.delete()
             return .outcome(.invalidated)
-        } catch SessionCallError.network {
+        } catch SessionCallError.network, SessionCallError.recordUnresolved, SessionCallError.homeserverUnreachable {
             return .outcome(.failed(message: "Couldn't reach your homeserver to check the saved session."))
         } catch {
             return .outcome(.failed(message: "The saved session couldn't be checked."))

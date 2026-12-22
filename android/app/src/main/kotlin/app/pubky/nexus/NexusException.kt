@@ -21,8 +21,8 @@ sealed class NexusException(message: String, cause: Throwable? = null) : Excepti
     /** Any other status outside 200–299. */
     class BadStatus(val status: Int) : NexusException("Nexus answered $status")
 
-    /** A 2xx answer whose body is not the expected JSON. */
-    class Decoding(val detail: String, cause: Throwable? = null) : NexusException("Undecodable Nexus answer: $detail", cause)
+    /** A 2xx answer whose body is not the expected JSON. [detail] never quotes it, and there is no cause, as the serializer's does. */
+    class Decoding(val detail: String) : NexusException("Undecodable Nexus answer: $detail")
 
     /** A request body that could not be encoded. */
     class Encoding(cause: Throwable? = null) : NexusException("Could not encode the Nexus request", cause)

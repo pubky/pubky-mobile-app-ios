@@ -86,8 +86,10 @@ class PostPresentationTest {
         val tombstone = post(Fixtures.AUTHOR_B, id = ORIGINAL, deleted = true)
         assertNull(actionTarget(repost(Fixtures.VIEWER, original = tombstone), Fixtures.VIEWER))
         assertNull(actionTarget(repost(Fixtures.VIEWER, original = null), Fixtures.VIEWER))
-        val collection = post(Fixtures.AUTHOR_B, id = ORIGINAL, kind = "collection")
+        val collection = post(Fixtures.AUTHOR_B, id = ORIGINAL, content = "{\"name\":\"A collection\"}", kind = "collection")
         assertNull(actionTarget(repost(Fixtures.VIEWER, original = collection), Fixtures.VIEWER))
+        val malformed = post(Fixtures.AUTHOR_B, id = ORIGINAL, content = "Hello", kind = "collection")
+        assertEquals("a malformed one is a post", malformed.id, actionTarget(repost(Fixtures.VIEWER, original = malformed), Fixtures.VIEWER)?.id)
     }
 
     private fun post(

@@ -25,8 +25,8 @@ class ViewerPreferencesReaderTest {
 
     @Test
     fun thePrivateSettingsComeFirst() = runTest {
-        session.text = { """{"privacy":{"blurCensored":false},"updatedAt":7,"version":2}""" }
-        assertEquals(ViewerSettings(blursModerated = false, updatedAt = 7, version = 2), reader.settings(login))
+        session.text = { """{"privacy":{"blurCensored":false,"showConfirm":false},"updatedAt":7,"version":2}""" }
+        assertEquals(ViewerSettings(blursModerated = false, updatedAt = 7, version = 2, confirmsLinks = false), reader.settings(login))
         assertEquals(listOf("pubky://$PUBKY/priv/app.pubky/v1/settings.json"), session.reads)
         assertEquals(emptyList<String>(), publicReads)
     }
@@ -49,7 +49,11 @@ class ViewerPreferencesReaderTest {
         assertNull(reader.settings(login))
         legacy = { throw PublicReadException.Status(410) }
         assertNull(reader.settings(login))
-        for (failure in listOf(PublicReadException.Unreachable(), PublicReadException.Status(500))) {
+        val failures = listOf(
+            PublicReadException.Unreachable(), PublicReadException.RecordUnresolved(), PublicReadException.HomeserverUnreachable(),
+            PublicReadException.Status(500),
+        )
+        for (failure in failures) {
             legacy = { throw failure }
             assertEquals(failure, runCatching { reader.settings(login) }.exceptionOrNull())
         }
@@ -66,13 +70,13 @@ class ViewerPreferencesReaderTest {
 
     @Test
     fun missingAndUnusableFieldsHaveTheirDefaultsAndUnknownOnesAreIgnored() {
-        val defaults = ViewerSettings(blursModerated = true, updatedAt = 0, version = 1)
+        val defaults = ViewerSettings(blursModerated = true, updatedAt = 0, version = 1, confirmsLinks = true)
         val documents = listOf(
             "{}",
             """{"privacy":{},"language":"en"}""",
             """{"privacy":null,"updatedAt":null,"version":null}""",
             """{"privacy":[],"updatedAt":"7","version":{}}""",
-            """{"privacy":{"blurCensored":"false","later":1}}""",
+            """{"privacy":{"blurCensored":"false","showConfirm":0,"later":1}}""",
         )
         for (text in documents) assertEquals(text, defaults, ViewerSettings.parse(text))
         assertEquals(

@@ -29,6 +29,8 @@ struct PublicReadErrorTests {
         (AppError.Network, .unreachable),
         (AppError.AuthRejected, .unreachable),
         (AppError.Cancelled, .unreachable),
+        (AppError.RecordUnresolved, .recordUnresolved),
+        (AppError.HomeserverUnreachable, .homeserverUnreachable),
         (SomethingElse(), .unreachable),
     ]
 
@@ -42,5 +44,31 @@ struct PublicReadErrorTests {
         let missing = Self.cases.filter { PublicReadError(generated: $0.0) == .notFound }
         #expect(missing.count == 1)
         #expect(missing.first.map { $0.0 is AppError } == true)
+    }
+}
+
+/// What an owned call, a restore or an approval failed with, in app types. Only `authRejected` ends a session.
+struct SessionCallErrorTests {
+    private struct SomethingElse: Error {}
+
+    @Test func everyCrateErrorHasItsOwnCase() {
+        let cases: [(any Error, SessionCallError)] = [
+            (AppError.Network, .network),
+            (AppError.RecordUnresolved, .recordUnresolved),
+            (AppError.HomeserverUnreachable, .homeserverUnreachable),
+            (AppError.Unauthorized, .unauthorized),
+            (AppError.AuthRejected, .authRejected),
+            (AppError.Forbidden, .forbidden),
+            (AppError.NotFound, .notFound),
+            (AppError.RateLimited, .rateLimited),
+            (AppError.Server(status: 410), .server(status: 410)),
+            (AppError.Validation(message: "Invalid input"), .validation("Invalid input")),
+            (AppError.Cancelled, .cancelled),
+            (SessionCallError.recordUnresolved, .recordUnresolved),
+            (SomethingElse(), .network),
+        ]
+        for (error, expected) in cases {
+            #expect(SessionCallError(generated: error) == expected, "\(error)")
+        }
     }
 }

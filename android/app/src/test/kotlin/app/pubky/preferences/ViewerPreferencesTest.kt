@@ -236,11 +236,28 @@ class ViewerPreferencesTest {
     }
 
     @Test
-    fun aCopyIsNotShownWhileTheHomeserverIsAsked() = onProcess { process ->
-        process.store.write(PUBKY, SavedPreferences(ViewerSettings(), emptySet()))
+    fun aCompleteCopyIsKnownAtOnceAndReplacedByTheAnswer() = onProcess { process ->
+        process.store.write(PUBKY, SavedPreferences(ViewerSettings(), setOf(key("saved"))))
         val gate = CompletableDeferred<Unit>()
-        signIn(process, session().apply { listing = { gate.await().let { emptyList() } } })
-        assertEquals(NotKnown, process.state)
+        val session = session()
+        val listing = session.listing
+        session.listing = { gate.await().let { _ -> listing(it) } }
+        signIn(process, session)
+        assertEquals(known("saved", blurs = true, fresh = false), process.state)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(known(), process.state)
+        assertEquals(SavedPreferences(ViewerSettings(false, 1, 1), setOf(key("someone"))), process.store.read(PUBKY))
+    }
+
+    @Test
+    fun aCopyWithoutOneHalfIsNotShownWhileTheHomeserverIsAsked() = onProcess { process ->
+        for (copy in listOf(SavedPreferences(settings = ViewerSettings()), SavedPreferences(mutes = emptySet()))) {
+            process.preferences.removeAll()
+            process.store.write(PUBKY, copy)
+            signIn(process, session().apply { listing = { awaitCancellation() } })
+            assertEquals(NotKnown, process.state)
+        }
     }
 
     @Test
@@ -397,7 +414,7 @@ class ViewerPreferencesTest {
                 listing = { awaitCancellation() }
             },
         )
-        assertEquals(NotKnown, process.state)
+        assertEquals(known(fresh = false), process.state)
         passTheLimit()
         assertEquals(known(fresh = false), process.state)
     }
@@ -437,22 +454,29 @@ class ViewerPreferencesTest {
         assertEquals(SavedPreferences(ViewerSettings(false, 1, 1), setOf(key("someone"))), process.store.read(PUBKY))
     }
 
+    /** Answered while the login that replaced it is the current one: another account's, and the same account's once more. */
     @Test
-    fun anAnswerAfterTheLimitChangesNothingOnceTheLoginHasEnded() = onProcess { process ->
-        val stuck = Stuck()
-        process.legacy = stuck::get
-        signIn(process, session().apply { text = { null } })
-        passTheLimit()
-        process.holder.drop()
-        process.preferences.removeAll()
-        signIn(process, session(OTHER, mutes = listOf("mine"), blurs = true))
-        val other = known("mine", blurs = true, pubky = OTHER)
-        assertEquals(other, process.state)
-        process.holder.drop()
-        process.preferences.removeAll()
-        stuck.answer.complete(document(blurs = false, updatedAt = 9))
-        runCurrent()
-        assertEquals(NotKnown, process.state)
-        assertEquals(0, directory.list()?.size)
+    fun anAnswerAfterTheLimitChangesNothingForTheLoginThatFollowed() = onProcess { process ->
+        for (next in listOf(OTHER, PUBKY)) {
+            val stuck = Stuck()
+            process.legacy = stuck::get
+            signIn(process, session().apply { text = { null } })
+            passTheLimit()
+            assertEquals(1, stuck.requests)
+            process.holder.drop()
+            process.preferences.removeAll()
+            signIn(process, session(next, mutes = listOf("mine"), blurs = true))
+            val current = known("mine", blurs = true, pubky = next)
+            assertEquals(current, process.state)
+
+            // Newer than what is known, so nothing but its login keeps it out.
+            stuck.answer.complete(document(blurs = false, updatedAt = 9))
+            runCurrent()
+            assertEquals(next, current, process.state)
+            assertEquals(SavedPreferences(ViewerSettings(true, 1, 1), setOf(key("mine"))), process.store.read(next))
+            assertEquals(listOf("$next.json"), directory.list()?.toList())
+            process.holder.drop()
+            process.preferences.removeAll()
+        }
     }
 }

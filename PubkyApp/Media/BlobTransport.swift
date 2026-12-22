@@ -35,7 +35,7 @@ enum BlobTransportError: Error, Equatable, Sendable {
     init(sessionFailure error: any Error) {
         switch error as? SessionCallError {
         case .cancelled?: self = .cancelled
-        case .network?: self = .transport(.networkConnectionLost)
+        case .network?, .recordUnresolved?, .homeserverUnreachable?: self = .transport(.networkConnectionLost)
         case .unauthorized?: self = .transport(.userAuthenticationRequired)
         case .notSignedIn?, .authRejected?: self = .http(status: 401, contentType: nil, bodyPrefix: "")
         case .forbidden?: self = .http(status: 403, contentType: nil, bodyPrefix: "")

@@ -61,6 +61,13 @@ object TestTags {
     /** The "+N" of a card that leaves pictures or videos out. */
     const val POST_MEDIA_MORE = "post.mediaMore"
 
+    // The full-screen viewer (iOS's identifiers), and the picture or video on its page, by its file's URI.
+    const val MEDIA_VIEWER = "media.viewer"
+    const val MEDIA_VIEWER_CLOSE = "media.viewer.close"
+    const val MEDIA_VIEWER_COUNTER = "media.viewer.counter"
+
+    fun viewerPage(uri: String): String = "media.viewer.$uri"
+
     // What is drawn in the place of a picture attachment, and an avatar's picture once it is there.
     const val PICTURE_LOADED = "picture.loaded"
     const val PICTURE_LOADING = "picture.loading"
@@ -70,8 +77,27 @@ object TestTags {
     /** What covers a flagged person's picture until it is tapped. */
     const val AVATAR_BLURRED = "avatar.blurred"
 
+    // An article's title, excerpt and cover in a card, and its body on its own screen, whose blocks are tagged by their place.
+    const val ARTICLE_TITLE = "article.title"
+    const val ARTICLE_EXCERPT = "article.excerpt"
+    const val ARTICLE_COVER = "article.cover"
+    const val ARTICLE_BODY = "article.body"
+
+    fun articleBlock(position: Int): String = "article.block.$position"
+
+    // A collection's card: all of it, its cover once there, and its owner's picture.
+    const val COLLECTION_CARD = "collection.card"
+    const val COLLECTION_COVER = "collection.cover"
+    const val COLLECTION_OWNER = "collection.owner"
+
     /** What stands in for a moderated post or collection, in a card or a preview (iOS's identifier). */
     const val POST_MODERATED = "post.moderated"
+
+    // "Leave Pubky?", asked before a web link opens: the question, the address and its two buttons.
+    const val LEAVE = "leave"
+    const val LEAVE_ADDRESS = "leave.address"
+    const val LEAVE_OPEN = "leave.open"
+    const val LEAVE_CANCEL = "leave.cancel"
 
     // A post's detail and its thread.
     const val SCREEN_POST = "screen.postDetail"

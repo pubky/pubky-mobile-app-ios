@@ -131,6 +131,20 @@ class AccountEngineTest(dispatching: String) : EngineTest(dispatching) {
         assertEquals(PendingFlowRead.Absent, pendingFlows.read())
     }
 
+    /** A sign-in whose user has no discovery record, or whose homeserver is down, ends as any connection failure does. */
+    @Test
+    fun aSignInThatCannotReachTheHomeserverEndsLikeAnyFailedWait() {
+        for (failure in listOf(GrantException.RecordUnresolved(), GrantException.HomeserverUnreachable())) {
+            onProcess { p ->
+                launch(p)
+                signIn(p)
+                p.flow.failWith(failure)
+                runCurrent()
+                assertEquals(signedOut(SignInNotice.Failed), p.state)
+            }
+        }
+    }
+
     @Test
     fun anApprovalWithFewerCapabilitiesIsRevokedAndNeverSaved() = onProcess { p ->
         launch(p)
@@ -658,6 +672,13 @@ class AccountEngineTest(dispatching: String) : EngineTest(dispatching) {
         p.client.restoreFlowFailure = GrantException.Network()
         assertEquals(AccountState.RestoreFailed(RestoreFailure.PENDING_SIGN_IN_UNAVAILABLE), launch(p))
         assertTrue(pendingFlows.read() is PendingFlowRead.Found)
+        for (failure in listOf(GrantException.RecordUnresolved(), GrantException.HomeserverUnreachable())) {
+            p.client.restoreFlowFailure = failure
+            p.engine.retryRestore()
+            runCurrent()
+            assertEquals(AccountState.RestoreFailed(RestoreFailure.PENDING_SIGN_IN_UNAVAILABLE), p.state)
+            assertTrue(pendingFlows.read() is PendingFlowRead.Found)
+        }
 
         p.client.restoreFlowFailure = null
         p.engine.retryRestore()
@@ -751,6 +772,13 @@ class AccountEngineTest(dispatching: String) : EngineTest(dispatching) {
         save()
         p.client.restoreFailure = GrantException.Network()
         assertEquals(AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE), launch(p))
+        for (error in listOf(GrantException.RecordUnresolved(), GrantException.HomeserverUnreachable())) {
+            p.client.restoreFailure = error
+            p.engine.retryRestore()
+            runCurrent()
+            assertEquals(AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE), p.state)
+            assertNotNull(saved())
+        }
         val others = listOf(
             GrantException.Unauthorized(), GrantException.Forbidden(), GrantException.NotFound(), GrantException.RateLimited(),
             GrantException.Server(503), GrantException.Invalid(), GrantException.Cancelled(),
@@ -984,7 +1012,11 @@ class AccountEngineTest(dispatching: String) : EngineTest(dispatching) {
     @Test
     fun aRetryableFailureOnACallStaysSignedIn() = onProcess { p ->
         val (state, _) = signedIn(p)
-        for (error in listOf(GrantException.Unauthorized(), GrantException.Network(), GrantException.Server(500), GrantException.Forbidden(), GrantException.RateLimited())) {
+        val failures = listOf(
+            GrantException.Unauthorized(), GrantException.Network(), GrantException.RecordUnresolved(),
+            GrantException.HomeserverUnreachable(), GrantException.Server(500), GrantException.Forbidden(), GrantException.RateLimited(),
+        )
+        for (error in failures) {
             assertTrue(runCatching { p.holder.perform(state.login) { throw error } }.isFailure)
             runCurrent()
             assertEquals(state, p.state)

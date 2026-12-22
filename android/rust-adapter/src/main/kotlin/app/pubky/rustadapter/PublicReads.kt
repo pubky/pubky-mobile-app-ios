@@ -15,8 +15,14 @@ sealed class PublicReadException : Exception() {
     /** Any other HTTP status. */
     class Status(val code: Int) : PublicReadException()
 
-    /** No answer: transport, PKARR, body read, or the crate not yet initialised ([PubkyCore.initialize]). */
+    /** No answer, and the crate cannot say more: a body read, or it is not yet initialised ([PubkyCore.initialize]). */
     class Unreachable : PublicReadException()
+
+    /** No usable discovery record for the user or the homeserver, or nobody answered the lookup. Never [NotFound]. */
+    class RecordUnresolved : PublicReadException()
+
+    /** The homeserver was found and did not answer. */
+    class HomeserverUnreachable : PublicReadException()
 
     /** The address or key was refused before any request. */
     class Invalid : PublicReadException()
@@ -52,6 +58,8 @@ internal fun publicReadException(error: AppException): PublicReadException =
         is AppException.Forbidden -> PublicReadException.Status(403)
         is AppException.RateLimited -> PublicReadException.Status(429)
         is AppException.Validation -> PublicReadException.Invalid()
+        is AppException.RecordUnresolved -> PublicReadException.RecordUnresolved()
+        is AppException.HomeserverUnreachable -> PublicReadException.HomeserverUnreachable()
         is AppException.Network, is AppException.AuthRejected, is AppException.Cancelled ->
             PublicReadException.Unreachable()
     }

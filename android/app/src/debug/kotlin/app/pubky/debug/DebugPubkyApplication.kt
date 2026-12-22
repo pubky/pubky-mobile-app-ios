@@ -11,7 +11,7 @@ import app.pubky.HomeFeedSource
 import app.pubky.MainActivity
 import app.pubky.PubkyApplication
 import app.pubky.account.AccountGraph
-import app.pubky.account.AccountRoute
+import app.pubky.account.AccountShell
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.navigation.PubkyApp
 import app.pubky.nexus.CrateV1MediaNames
@@ -51,7 +51,7 @@ class DebugPubkyApplication : PubkyApplication() {
         val real = realAccount.takeIf { showsRealAccount }
         val scripted = scriptedAccount.takeIf { intent.hasExtra(AccountScript.EXTRA) }
         when {
-            real != null -> AccountRoute(real) { PubkyApp(realShell) }
+            real != null -> AccountShell(real, checkNotNull(real.feed))
             scripted != null -> scripted.Route { PubkyApp(container) }
             else -> PubkyApp(container)
         }
@@ -67,14 +67,15 @@ class DebugPubkyApplication : PubkyApplication() {
     private var realScope: CoroutineScope? = null
     private var showsRealAccount = false
 
-    /** Without a feed: a real account never sees the synthetic one, its viewer or its policy. */
-    private val realShell by lazy { AppContainer() }
+    /** Built with the first real account and kept for the process, also when a test drops the account. */
+    private val realNexus = lazy { RealNexus(this) }
 
     private fun showRealAccount(signsOut: Boolean) {
         showsRealAccount = true
         val scope = realScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { realScope = it }
         val account = realAccount ?: AccountGraph.on(this, scope, container.authCallbacks, container.publicReads).also {
             realAccount = it
+            it.feed = realNexus.value.accountFeed()
             it.engine.start()
         }
         if (signsOut) scope.launch { account.engine.signOutOnceSettled() }
@@ -88,6 +89,7 @@ class DebugPubkyApplication : PubkyApplication() {
         if (forgets) launches.forget()
         showsRealAccount = false
         realScope?.cancel()
+        realAccount?.feed?.end()
         realScope = null
         realAccount = null
         container.authCallbacks.startAnew()
@@ -97,6 +99,11 @@ class DebugPubkyApplication : PubkyApplication() {
     fun dropScriptedAccount() {
         scriptedAccount?.close()
         scriptedAccount = null
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (realNexus.isInitialized()) container.trimMemory(realNexus.value.repository.cache, level)
     }
 
     override fun onCreate() {

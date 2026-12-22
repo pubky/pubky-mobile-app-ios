@@ -90,6 +90,8 @@ class AccountEngine(
     private val accountData: AccountData,
     private val policy: SignInPolicy = SignInPolicy(),
     private val clock: AttemptClock = SystemAttemptClock,
+    /** The cached feed's, beside [accountData]; null without one. */
+    private val feedData: () -> AccountData? = { null },
 ) {
     private class Attempt(val id: UUID, val flow: GrantFlow, val deadline: Long) {
         var timer: Job? = null
@@ -179,7 +181,10 @@ class AccountEngine(
                     forgetSession()
                     AccountState.SignedOut()
                 }
-                is GrantException.Network -> AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE)
+                is GrantException.Network,
+                is GrantException.RecordUnresolved,
+                is GrantException.HomeserverUnreachable,
+                -> AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE)
                 else -> AccountState.RestoreFailed(RestoreFailure.SESSION_NOT_CHECKED)
             }
             return
@@ -210,11 +215,16 @@ class AccountEngine(
         val flow = if (age in 0 until policy.resumeWindowMillis && isForThisEnvironment(record)) {
             try {
                 client.restoreFlow(record.flowState)
-            } catch (_: GrantException.Network) {
-                // The crate sets up its HTTP client before it looks at the saved flow, so this says nothing about the flow.
-                return pendingSignInUnavailable()
-            } catch (_: GrantException) {
-                null
+            } catch (error: GrantException) {
+                when (error) {
+                    // The crate sets up its HTTP client before it looks at the saved flow, so this says nothing about the
+                    // flow.
+                    is GrantException.Network,
+                    is GrantException.RecordUnresolved,
+                    is GrantException.HomeserverUnreachable,
+                    -> return pendingSignInUnavailable()
+                    else -> null
+                }
             }
         } else {
             null
@@ -493,6 +503,7 @@ class AccountEngine(
         _state.value = AccountState.Restoring
         val activated = try {
             accountData.activate(pubky)
+            feedData()?.activate(pubky)
             true
         } catch (error: CancellationException) {
             throw error
@@ -571,11 +582,9 @@ class AccountEngine(
             bestEffort { sessions.delete() }
             bestEffort { pendingFlows.delete() }
             try {
-                accountData.removeAll()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                // Its failure must not end [scope], and the revocation with it.
+                // The failure of one must not keep the other, end [scope], or take the revocation with it.
+                removing { accountData.removeAll() }
+                removing { feedData()?.removeAll() }
             } finally {
                 if (held != null) revoke(held) else if (secret != null) revoke(secret)
             }

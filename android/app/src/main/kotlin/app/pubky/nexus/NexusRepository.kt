@@ -113,7 +113,7 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
  *
  * There must be exactly one live instance per [cache] in the process: [moderatedUsers] holds the flags that could not be
  * saved yet, and activating the account again does not read the older ones on disk. A second instance would start without
- * them and could save its own set over them. `AppContainer` builds the one there is.
+ * them and could save its own set over them. Whoever builds the cache builds the repository with it.
  */
 class NexusRepository(
     private val client: NexusClient,

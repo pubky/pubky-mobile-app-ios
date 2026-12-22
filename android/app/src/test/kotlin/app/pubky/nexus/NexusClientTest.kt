@@ -21,6 +21,7 @@ import mockwebserver3.SocketEffect
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -129,6 +130,27 @@ class NexusClientTest {
         failure<NexusException.Decoding> { client.get(NexusUser.serializer(), url("/v1/user/x")) }
         server.enqueue(MockResponse.Builder().body("{}").build())
         failure<NexusException.Decoding> { client.getLossy(NexusUser.serializer(), url("/v1/stream/users")) }
+    }
+
+    /** Whoever logs the failure must not log what somebody wrote with it. */
+    @Test
+    fun aDecodingFailureQuotesNothingOfTheAnswer() {
+        val secret = "made-up-words-of-somebody"
+        val bodies = listOf("not json $secret", """{"details":"$secret"}""", """{"details":{"id":{"$secret":1}}}""", """{"$secret":1}""")
+        for (body in bodies) {
+            val failures = listOf<suspend () -> Unit>(
+                { client.get(NexusUser.serializer(), url("/v1/user/x")) },
+                { client.getLossy(NexusUser.serializer(), url("/v1/stream/users")) },
+            ).map {
+                server.enqueue(MockResponse.Builder().body(body).build())
+                failure<NexusException.Decoding>(it)
+            }
+            for (failure in failures) {
+                assertTrue(failure.detail, failure.detail.isNotBlank() && secret !in failure.detail)
+                // With its causes and what they suppressed.
+                assertFalse(body, secret in failure.stackTraceToString())
+            }
+        }
     }
 
     @Test

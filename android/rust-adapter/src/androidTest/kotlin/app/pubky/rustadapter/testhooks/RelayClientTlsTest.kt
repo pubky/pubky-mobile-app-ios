@@ -19,8 +19,8 @@ import java.net.InetAddress
  * certificate has the relays' shape: a CRL over `http://` that cleartext rules block, and no OCSP responder.
  * [RelayCertificateShapeTest] shows Android's own revocation check refusing that shape.
  *
- * Never initialises the test library: this client needs neither the JVM nor the device's trust store, and
- * [PlatformTlsTest] must find the TLS gate closed.
+ * This class never initialises the test library: [PlatformTlsTest] must find the TLS gate closed. It does not prove that
+ * the client works without `nativeInit`, because another test in the same process may have called it first.
  */
 @RunWith(AndroidJUnit4::class)
 class RelayClientTlsTest {

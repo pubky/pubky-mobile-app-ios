@@ -89,6 +89,9 @@ class PostDetailViewModelTest {
         var otherParent: String? = post(OTHER_PARENT, "the other parent")
         val requests = mutableListOf<NexusHttpRequest>()
         val failing = mutableSetOf<Kind>()
+
+        /** Requests something other than the holder cancels. */
+        val dropping = mutableSetOf<Kind>()
         private val holding = mutableSetOf<Kind>()
         private val held = mutableListOf<CompletableDeferred<Unit>>()
 
@@ -115,6 +118,7 @@ class PostDetailViewModelTest {
                 Kind.LATER -> laterReplies(request)
                 Kind.USERS -> request.bodyStrings("user_ids").joinToString(",", "[", "]") { Fixtures.userJson(it, "Author") }
             }
+            if (kind in dropping) throw NexusException.Cancelled()
             if (kind in holding) CompletableDeferred<Unit>().also { held += it }.await()
             if (fails) throw IOException("no route to host")
             return if (body == null) notFound else ok(body)
@@ -465,6 +469,27 @@ class PostDetailViewModelTest {
             assertFalse("$state", state.postPhase is LoadPhase.Failed || state.repliesPhase is LoadPhase.Failed || state.parent is ParentState.Failed)
         }
         assertNull(cache.read(NexusRepository.Key.post("$AUTHOR:$POST", Fixtures.VIEWER), TimelinePost.serializer()))
+    }
+
+    @Test
+    fun aThreadWithADroppedRequestLoadsWhenItAppearsAgain() = test {
+        for (dropped in listOf(Kind.POST, Kind.PARENT, Kind.REPLIES)) {
+            directory = folder.newFolder()
+            val nexus = FakeThread(post = post(POST, "the post", replied = PARENT), parent = post(PARENT, "the parent"))
+            nexus.dropping += dropped
+            val holder = opened(nexus)
+            nexus.dropping.clear()
+            holder.onAppear()
+            advanceUntilIdle()
+            assertEquals("$dropped", "the post", holder.content)
+            assertEquals("$dropped", "the parent", holder.parentContent)
+            assertEquals("$dropped", 3, holder.now.replies.size)
+
+            val asked = nexus.requests.size
+            holder.onAppear()
+            advanceUntilIdle()
+            assertEquals("once it is whole", asked, nexus.requests.size)
+        }
     }
 
     @Test

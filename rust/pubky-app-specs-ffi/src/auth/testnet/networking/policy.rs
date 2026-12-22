@@ -183,7 +183,7 @@ async fn after_a_replacement_new_calls_use_the_new_client_and_a_held_session_sig
         .unwrap();
     assert_eq!(
         public_get_with_client(url.clone(), new).await,
-        Err(AppError::Network)
+        Err(AppError::RecordUnresolved)
     );
     assert_eq!(
         public_get_with_client(url.clone(), old.clone()).await,

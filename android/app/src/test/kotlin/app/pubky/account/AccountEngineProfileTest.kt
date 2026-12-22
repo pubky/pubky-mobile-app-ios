@@ -112,7 +112,8 @@ class AccountEngineProfileTest(dispatching: String) : EngineTest(dispatching) {
     fun anyOtherAnswerIsUnknownAndKeepsTheSession() = onProcess { p ->
         val failures = listOf(
             PublicReadException.Unreachable(), PublicReadException.Status(500), PublicReadException.Status(403),
-            PublicReadException.Invalid(), IllegalStateException("Fake"),
+            PublicReadException.Invalid(), IllegalStateException("Fake"), PublicReadException.RecordUnresolved(),
+            PublicReadException.HomeserverUnreachable(),
         )
         p.profile = { throw failures[0] }
         val session = signInTo(p)

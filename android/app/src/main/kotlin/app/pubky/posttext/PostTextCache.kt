@@ -54,18 +54,35 @@ class BoundedCache<K : Any, V : Any>(private val costLimit: Int) {
 }
 
 /**
- * Post text worked out once per content, not once per composition (iOS `PostRenderCache`, its text part). The content
+ * Post text, articles and collections worked out once per content, not once per composition (iOS `PostRenderCache`). The content
  * and the resolver that decides which links stay in the app are the key, so a hit is what a fresh parse would give.
  */
 class PostTextCache(costLimit: Int = COST_LIMIT) {
     private data class Key(val content: String, val resolver: InAppLinkResolver)
 
     private val texts = BoundedCache<Key, RichText>(costLimit)
+    private val articles = BoundedCache<String, Parsed<ArticleContent>>(costLimit)
+    private val collections = BoundedCache<String, Parsed<CollectionContent>>(costLimit)
+    private val bodies = BoundedCache<Key, List<ArticleBlock>>(costLimit)
+
+    /** Content that does not parse is remembered too. */
+    private class Parsed<T>(val value: T?)
 
     val stats: CacheStats get() = texts.stats
 
     fun text(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText =
         texts.value(Key(content, resolver), cost = content.length) { PostContentParser.parse(content, resolver) }
+
+    /** The article in an article's [content]; null when it is malformed. */
+    fun article(content: String): ArticleContent? = articles.value(content, cost = content.length) { Parsed(ArticleContent.parse(content)) }.value
+
+    /** The collection in a collection's [content]; null when it is malformed. */
+    fun collection(content: String): CollectionContent? =
+        collections.value(content, cost = content.length) { Parsed(CollectionContent.parse(content)) }.value
+
+    /** The blocks of an article's [body]. */
+    fun blocks(body: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): List<ArticleBlock> =
+        bodies.value(Key(body, resolver), cost = body.length) { ArticleMarkdown.parse(body, resolver) }
 
     companion object {
         /** iOS's budget, in characters of content: about 200 posts of the longest length. */
