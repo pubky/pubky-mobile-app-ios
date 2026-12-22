@@ -102,6 +102,13 @@ android {
             kotlin.directories.add("src/sharedTest/kotlin")
             resources.directories.add("src/test/resources")
         }
+        // The crate's test library (../scripts/build-android-rust.sh), for the account's testnet run (app.pubky.testnet):
+        // in the debug instrumentation APK only, never in an app APK (scripts/android_rust.py check-apk).
+        if (testBuildType == "debug") {
+            getByName("androidTestDebug") {
+                jniLibs.directories.add(rootDir.resolve("rust-adapter/generated/test-hooks/jniLibs").path)
+            }
+        }
     }
 
     lint {

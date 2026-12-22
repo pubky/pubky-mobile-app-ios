@@ -29,6 +29,9 @@ variables and never prints their values. `NO_PROXY=*` is not enough: reqwest app
 IP addresses. reqwest is built here without its `system-proxy` feature, so no operating-system proxy setting applies.
 `proxy_check_refuses_a_proxy_in_the_environment` shows the check failing.
 
+`networking/device.rs` serves such a testnet to an Android emulator, whose client has the "Relays only" policy with one loopback
+relay; [android/README.md](../android/README.md#the-account-against-a-testnet) says what that run shows.
+
 The `env -u` line above removes the six spellings reqwest reads. The check is stricter than reqwest: it compares names
 without regard to case, so it also fails on a mixed-case name such as `Https_Proxy`, which reqwest ignores. If your
 environment sets one, unset it as well (`env | grep -i _proxy` lists them).

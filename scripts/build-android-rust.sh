@@ -9,7 +9,8 @@
 #   test-hooks/kotlin/app/pubky/rustadapter/ffi/testhooks/*.kt
 #                                              the test library: the same crate with its off-by-default
 #                                              `android-test-hooks` feature (src/test_hooks.rs), and its own bindings;
-#                                              only rust-adapter's instrumented test APK packages them
+#                                              only rust-adapter's instrumented test APK packages the bindings, and
+#                                              only it and the app's debug one the library
 #
 # then runs the static checks on the libraries (scripts/android_rust.py check-libs: ABI, ELF class and machine, 16 KiB
 # LOAD alignment, stripped, needed libraries, no test entry points; check-test-libs: the same for the test library,
@@ -32,7 +33,7 @@ catalog="$repo_root/android/gradle/libs.versions.toml"
 out="$repo_root/android/rust-adapter/generated"
 lib="libpubky_app_specs_ffi.so"
 # The test library: its own name, target directory (so the two builds never overwrite each other's outputs) and
-# bindings package, never packaged into anything but rust-adapter's test APK.
+# bindings package, never packaged into anything but instrumentation APKs (rust-adapter's, the app's debug one).
 test_lib="libpubky_app_specs_ffi_testing.so"
 test_target_dir="target/android-test-hooks"
 test_package="app.pubky.rustadapter.ffi.testhooks"
@@ -44,7 +45,7 @@ abis=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --abi) [[ $# -ge 2 ]] || die "--abi needs a value"; abis+=("$2"); shift 2 ;;
-    -h|--help) sed -n '2,20p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "unknown argument: $1 (see --help)" ;;
   esac
 done

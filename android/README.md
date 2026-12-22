@@ -60,7 +60,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - Inside the adapter, under `GrantClient`: `withCancelToken` and `RustObjectOwner` (see
   [Cancellation and object lifetime](#cancellation-and-object-lifetime)), with their JVM unit tests, and
   `BindingLifetimeTest`, the adapter's own instrumented tests against the real library, which CI runs on the emulator.
-- The crate's test library, in `rust-adapter`'s instrumented test APK only: real TLS handshakes through the platform
+- The crate's test library, in `rust-adapter`'s instrumented test APK: real TLS handshakes through the platform
   verifier and through the relay client against a loopback server, and Rust calling `V1MigrationProgressCallback` back
   into Kotlin, debug and with R8 (see [The test library](#the-test-library-tls-and-callbacks-on-the-device)).
 - The binding contract tests, in `rust-adapter`'s instrumented test APK, debug and with R8: post and article bytes,
@@ -74,7 +74,9 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
   [Viewer preferences](#viewer-preferences)).
 - The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
-  met a real wallet, relay or homeserver yet.
+  met a real wallet, the public relay or a public homeserver yet.
+- A run of that account code against a homeserver that exists only for the run, with a stand-in for the wallet (see
+  [The account against a testnet](#the-account-against-a-testnet)).
 
 Not yet: signing and a launcher icon.
 
@@ -438,8 +440,9 @@ the crate's own Rust tests and the JVM stand-ins.
 Some things cannot be reached through the app's library without a network or a session: a TLS handshake, through
 rustls-platform-verifier or the PKARR relay client, and Rust calling a Kotlin callback. The crate's `android-test-hooks` feature
 (`../rust/pubky-app-specs-ffi/src/test_hooks.rs`, off by default) adds entry points for them, and only
-`../scripts/build-android-rust.sh` turns it on, for `libpubky_app_specs_ffi_testing.so`, which only the adapter's
-instrumented test APK packages (`androidTest` source set). The app's library, its APKs and the iOS framework never
+`../scripts/build-android-rust.sh` turns it on, for `libpubky_app_specs_ffi_testing.so`, which only two instrumentation APKs
+package: the adapter's (`androidTest` source set), with the bindings of its own described here, and the app's debug one, for
+[the account's testnet run](#the-account-against-a-testnet). The app's library, the app's APKs and the iOS framework never
 contain them: the crate compiles them only for an Android target with the feature on, and `check-libs` and
 `check-apk` fail a library or APK that holds any of them (see above); the iOS build and the default bindings are what
 they were without the feature.
@@ -457,6 +460,8 @@ they were without the feature.
   this process.
 - `Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit`: the test library's own JNI `nativeInit`, which
   runs the production one's body against this library's gate and verifier state.
+- `Java_app_pubky_testhooks_TestHooksNetwork_nativeInit` and `…_nativeUseRelay`: the same, and the relay, for the app's
+  testnet run.
 - `test_hooks_drive_migration_progress(count, callback)`: calls `V1MigrationProgressCallback.on_progress` `count` times
   from a worker thread of the crate's runtime, as `AppSession.run_social_v1_migration` does, every field set, then
   drops the callback.
@@ -556,6 +561,8 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
 - it installs the APKs `android-build` uploaded (the app's in `android-apks`, the adapter's test APKs in
   `android-adapter-test-apks`), and keeps the emulator's log, logcat, the instrumentation output and
   the screenshot as the `android-emulator-output` artifact for 14 days.
+
+The script can also run [the account against a testnet](#the-account-against-a-testnet); the job does not do so yet.
 
 The script's `install` and `start` refuse to run without a usable `/dev/kvm` on Linux x86_64, so it never starts an
 emulator on this server (its other commands only drive `adb`). No ARM64
@@ -1406,8 +1413,8 @@ cancels, deadlines and late approvals against slow steps, and relaunches after a
 in-memory stores, a fake grant client and virtual time, and runs twice: with resumptions queued, and run in place as
 `Dispatchers.Main.immediate` does.
 `AccountEngineProfileTest` covers the profile check the same way: every answer, the deadline, the shared read, late answers,
-refusals, the mark, sign-out and process death. `AuthCallbackInboxTest` covers the filter. Nothing here has met a real
-relay, homeserver or wallet.
+refusals, the mark, sign-out and process death. `AuthCallbackInboxTest` covers the filter. They make no request:
+[the testnet run](#the-account-against-a-testnet) has the engine against a homeserver. Nothing here has met a real wallet.
 
 ## Account screens
 
@@ -1559,6 +1566,50 @@ where `force-stop` and `-S` do not.
 | Another account | Sign out, sign in with another test pubky | Home of the second one, nothing open, nothing of the first | not run |
 | Sign-out | The `realSignOut` command above | The sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
 
+### The account against a testnet
+
+`TestnetAccountTest` (`src/androidTestDebug/`, `app.pubky.testnet`) runs `AccountGraph.on` as the debug build does, the engine,
+stores, Keystore, holder, preferences and `RustGrantClient` included, against a pubky homeserver that exists only for the run.
+It leaves out the account's feed, which the debug build adds and which needs Nexus.
+`../scripts/ci-android-emulator.sh testnet` starts that homeserver and runs the test's methods one by one, on the script's own
+emulator and no other device. **No CI job runs it yet.**
+
+```sh
+scripts/ci-android-emulator.sh testnet-build               # the host side; needs Rust
+scripts/ci-android-emulator.sh start                       # needs KVM
+scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk   # needs PostgreSQL's programs
+```
+
+- **The host side** is `serve` in the crate's tests (`../rust/pubky-app-specs-ffi/src/auth/testnet/networking/device.rs`): a
+  homeserver, a DHT, a PKARR relay and an HTTP relay on 127.0.0.1, and a control server that takes one line per connection:
+  make an account, approve a link (the fake signer, which refuses a link through any other relay), cut the homeserver off and
+  bring it back, forget the app's bearers, count bearers and grants, revoke the grants.
+- **The way there** is `adb reverse` with the same port numbers, because the homeserver's record names 127.0.0.1 and a port. It
+  carries TCP only, so the crate asks the PKARR relay and no DHT node. The emulator is in airplane mode with Wi-Fi and mobile data
+  off, and each method first checks that it has no way to another network.
+- **The library.** `TestnetRunner`, a second instrumentation, binds the app's own Rust bindings to the crate's test library
+  before the application is created (UniFFI's `libraryOverride` property) and names the relay. Only that library can be pointed
+  at an `http://` relay, and only one on 127.0.0.1.
+- **One process per method.** Android kills the app's process when an instrumentation ends, without telling the app, and the script
+  force-stops it as well: the next method finds only what is on disk and in the Keystore. It is not a kill in the middle of a write;
+  the JVM tests have those.
+
+| Steps, each going on from the one before | What they show |
+|---|---|
+| `signIn` | The link reaches the wallet, its approval signs in; the session, migration flag, profile mark and preferences are saved, the pending sign-in is gone |
+| … `restoreAfterKill` | The saved session restores with one new bearer and no wallet |
+| … `offlineThenRetry` | With the homeserver out of reach the restore fails as `HOMESERVER_UNREACHABLE` and every record is unchanged; Retry signs in with the same session |
+| … `concurrentRefresh` | Eight reads at once succeed over one new bearer. The homeserver forgets the old one only while at least two of them, sent with it, wait there together |
+| … `revokedWhileSignedIn` | A read after the grant was revoked ends the login and deletes the session; the profile mark, migration flag and preferences stay |
+| `signIn`, `revokedWhileDead` | The same when the grant is revoked before the app starts |
+| `pendingBeforeKill`, `approvedAfterKill` | The new process waits for the same attempt, without a wallet, and the approval that comes then signs in |
+| `signerRefuses` | The link's own `x-cancel` and `x-error` end the attempt with their notices and leave nothing behind |
+| `signIn`, `signOut` | The grant is ended at the homeserver, which refuses the old session; every record and Keystore key is gone |
+
+It proves the app's Kotlin and the crate's source together, against homeserver 0.20.0. It does not prove the shipped library file
+(the test library is built beside it from the same source and profile), the DHT, `https://` relays or the domain fallback on a
+device, the minified build, arm64-v8a, a real wallet, or a real network and its loss.
+
 ## Migration gate
 
 An account whose data is still in the 0.x layout is migrated to social v1 before the app may use it.
@@ -1651,7 +1702,7 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
 
 Tests (`src/test/`): `ViewerPreferencesReaderTest` (paths, the fallback, parsing), `ViewerPreferencesStoreTest`, and
 `ViewerPreferencesTest` (failures and reconnect, restart, account switch, late answers, sign-out). `ListAllPagesTest` in
-`rust-adapter` covers the paging. Nothing here has met a real homeserver.
+`rust-adapter` covers the paging. [The testnet run](#the-account-against-a-testnet) reads both halves from a homeserver.
 
 ## Never committed
 

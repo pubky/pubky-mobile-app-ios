@@ -13,12 +13,18 @@
 #                                               # the same for a library's test APK, which holds the library and
 #                                               # instruments itself: PACKAGE is the test APK's own
 #   scripts/ci-android-emulator.sh launch APP_APK PACKAGE   # cold start the app, check it is alive, take a screenshot
+#   scripts/ci-android-emulator.sh testnet-build            # build the disposable testnet (the crate's tests)
+#   scripts/ci-android-emulator.sh testnet APP_APK TEST_APK # the debug app's account code against that testnet
+#                                               # (app.pubky.testnet, android/README.md): clears the debug app's data
+#                                               # and cuts the emulator off every network but this host's loopback
+#   scripts/ci-android-emulator.sh step-passed CLASS METHOD OUTPUT  # whether `am instrument -r` ran just that, and it passed
 #   scripts/ci-android-emulator.sh stop         # save logcat, stop the emulator
 #   scripts/ci-android-emulator.sh crashed PACKAGE LOGCAT   # print PACKAGE's crash records in LOGCAT; true if any
 #
 # Locations (environment):
 #   PUBKY_EMULATOR_SDK  default ~/android-emulator-sdk   its own SDK root (emulator, platform-tools, system image)
 #   PUBKY_EMULATOR_OUT  default ./emulator-output        logs, instrumentation output and screenshots
+#   PUBKY_POSTGRES_BIN  default the newest /usr/lib/postgresql/*/bin   for testnet's own PostgreSQL cluster
 set -euo pipefail
 
 # --- Pins --------------------------------------------------------------------------------------------------------
@@ -207,6 +213,198 @@ cmd_launch() {
   log "$package is running (pid $pid); screenshot $out/launch-$package.png"
 }
 
+# --- The account against a testnet ---------------------------------------------------------------------------------
+
+TESTNET_APP="app.pubky.mobile.debug"
+TESTNET_CLASS="app.pubky.testnet.TestnetAccountTest"
+TESTNET_RUNNER="app.pubky.testnet.TestnetRunner"
+TESTNET_SERVICE="auth::testnet::networking::device::serve"
+# The test methods, one process each. A name after "+" goes on from what the step before it left on the device; the
+# others start a chain, on a device with no data of the app's.
+TESTNET_STEPS=(
+  signIn +restoreAfterKill +offlineThenRetry +concurrentRefresh +revokedWhileSignedIn
+  signIn +revokedWhileDead
+  pendingBeforeKill +approvedAfterKill
+  signerRefuses
+  signIn +signOut
+)
+
+cmd_testnet_build() {
+  [[ $# -eq 0 ]] || die "testnet-build takes no argument"
+  local crate channel
+  crate="$(cd "$(dirname "${BASH_SOURCE[0]}")/../rust/pubky-app-specs-ffi" && pwd)"
+  mkdir -p "$out"
+  channel="$(awk -F '"' '/^channel =/ { print $2; exit }' "$crate/rust-toolchain.toml")"
+  rustup toolchain install "$channel" --profile minimal --no-self-update >&2
+  # The profile of CI's rust-linux-tests job, whose cache this build reuses.
+  (cd "$crate" && CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only \
+    cargo test --locked --lib --no-run --message-format=json-render-diagnostics) \
+    | python3 -c '
+import json, sys
+found = [a["executable"] for a in map(json.loads, sys.stdin) if a.get("executable") and a["profile"]["test"]]
+sys.exit(f"expected one test binary, found {found}") if len(found) != 1 else print(found[0])' > "$out/testnet-binary.txt"
+  log "built $(cat "$out/testnet-binary.txt")"
+}
+
+# Whether OUTPUT, of `am instrument -r`, says that exactly METHOD of CLASS ran, to its end, and passed. A test that was
+# ignored (-3) or gave up on an assumption (-4), another test, a second one or a crash is no pass.
+cmd_step_passed() {
+  [[ $# -eq 3 ]] || die "step-passed needs CLASS METHOD OUTPUT"
+  tr -d '\r' < "$3" | awk -v class="$1" -v method="$2" '
+    /^INSTRUMENTATION_STATUS: class=/ { c = substr($0, length("INSTRUMENTATION_STATUS: class=") + 1) }
+    /^INSTRUMENTATION_STATUS: test=/ { t = substr($0, length("INSTRUMENTATION_STATUS: test=") + 1) }
+    /^INSTRUMENTATION_STATUS_CODE: / {
+      if ($2 == 1) next  # the start of a test
+      ended++
+      if ($2 == 0 && c == class && t == method) passed++
+    }
+    /^INSTRUMENTATION_CODE: -1$/ { finished = 1 }
+    /Process crashed|INSTRUMENTATION_FAILED|INSTRUMENTATION_ABORTED/ { crashed = 1 }
+    END { exit !(ended == 1 && passed == 1 && finished && !crashed) }'
+}
+
+# The serial of this script's own emulator, which must be the only device there is: `testnet` deletes an app's data and
+# cuts the device off.
+testnet_device() {
+  local devices name
+  devices="$(timeout 20 "$adb" devices | tr -d '\r' | awk 'NR > 1 && NF { print $1 }')"
+  [[ "$devices" =~ ^emulator-[0-9]+$ ]] || die "testnet needs one device, an emulator; found: ${devices:-none}"
+  name="$(timeout 20 "$adb" -s "$devices" emu avd name | tr -d '\r' | awk 'NR == 1')"
+  [[ "$name" == "$AVD_NAME" ]] || die "testnet only runs on the emulator $AVD_NAME, not on '$name'"
+  echo "$devices"
+}
+
+device() { timeout -k 5 120 "$adb" -s "$serial" "$@"; }
+# For what is asked again and again, and for the cleanup.
+quick_device() { timeout -k 2 10 "$adb" -s "$serial" "$@"; }
+
+# Up to SECONDS for a command to succeed, and what its last call takes. A call that can hang needs a limit of its own.
+within() {
+  local deadline=$((SECONDS + $1))
+  shift
+  until "$@"; do
+    (( SECONDS < deadline )) || return 1
+    sleep 0.5
+  done
+}
+
+# Not grep -q, here and below: it ends at the first match, and pipefail makes the broken pipe before it a failure.
+no_default_network() { quick_device shell dumpsys connectivity | tr -d '\r' | grep -x 'Active default network: none' > /dev/null; }
+# The device has to say so: no answer is not "gone".
+app_is_gone() { [[ "$(quick_device shell "pidof $TESTNET_APP || echo gone" | tr -d '\r')" == gone ]]; }
+service_ended() { ! kill -0 "$service" 2> /dev/null; }
+
+testnet_cleanup() {
+  local status=$?
+  set +e
+  # The host first, so that no device keeps it from being stopped.
+  if [[ -n "${service:-}" ]]; then
+    exec {service_stdin}>&-  # the service ends when its stdin does
+    within 20 service_ended || kill -9 "$service"
+  fi
+  [[ -n "${postgres:-}" ]] && "$postgres/pg_ctl" -D "$work/pg" -m immediate -w -t 20 stop > /dev/null
+  [[ -n "${work:-}" ]] && rm -rf "$work"
+  if [[ -n "${serial:-}" ]]; then
+    quick_device shell am force-stop "$TESTNET_APP"
+    quick_device reverse --remove-all
+    quick_device shell svc wifi enable
+    quick_device shell svc data enable
+    quick_device shell cmd connectivity airplane-mode disable
+  fi > /dev/null 2>&1
+  exit "$status"
+}
+
+free_port() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+
+# The testnet's host side: a disposable PostgreSQL cluster on loopback, and the service. Sets control, gate, pkarr_relay
+# and inbox.
+start_testnet() {
+  local binary port name value
+  binary="$(cat "$out/testnet-binary.txt" 2> /dev/null)" && [[ -x "$binary" ]] || die "run '$0 testnet-build' first"
+  # shellcheck disable=SC2012  # version directories
+  local bin="${PUBKY_POSTGRES_BIN:-$(ls -d /usr/lib/postgresql/*/bin 2> /dev/null | sort -V | tail -1)}"
+  [[ -x "$bin/initdb" ]] || die "no PostgreSQL programs in '$bin'"
+  "$bin/initdb" -D "$work/pg" -U postgres -A trust > /dev/null
+  port="$(free_port)"
+  postgres="$bin"  # from here there is a cluster to stop
+  "$bin/pg_ctl" -D "$work/pg" -l "$out/testnet-postgres.log" -w -t 60 \
+    -o "-c listen_addresses=127.0.0.1 -p $port -k $work -c fsync=off" start > /dev/null
+  "$bin/createuser" -h 127.0.0.1 -p "$port" -U postgres --createdb runner
+
+  mkfifo "$work/stdin"
+  TEST_PUBKY_CONNECTION_STRING="postgres://runner@127.0.0.1:$port/postgres" PUBKY_DEVICE_TESTNET_OUT="$work/testnet" \
+    "$binary" --ignored --exact "$TESTNET_SERVICE" --nocapture < "$work/stdin" > "$out/testnet.log" 2>&1 &
+  service=$!
+  exec {service_stdin}> "$work/stdin"  # held open for as long as this script runs
+  service_is_up() { [[ -f "$work/testnet" ]] || service_ended; }
+  within 60 service_is_up && [[ -f "$work/testnet" ]] || { tail -30 "$out/testnet.log" >&2; die "the testnet did not start"; }
+  while IFS='=' read -r name value; do
+    case "$name" in control | gate | pkarr_relay | inbox) printf -v "$name" %s "$value" ;; esac
+  done < "$work/testnet"
+}
+
+cmd_testnet() {
+  [[ $# -eq 2 ]] || die "testnet needs APP_APK TEST_APK"
+  local step method output ended count=0 failed=0 broken="" port
+  local control="" gate="" pkarr_relay="" inbox=""  # start_testnet sets them
+  serial="$(testnet_device)"
+  mkdir -p "$out"
+  work="$(mktemp -d)"
+  trap testnet_cleanup EXIT
+  start_testnet
+
+  device install -r -t "$1" > /dev/null
+  device install -r -t "$2" > /dev/null
+  device shell pm list instrumentation | tr -d '\r' \
+    | grep -x "instrumentation:$TESTNET_APP.test/$TESTNET_RUNNER (target=$TESTNET_APP)" > /dev/null \
+    || die "no instrumentation $TESTNET_RUNNER targets $TESTNET_APP"
+  # The same port numbers on the device: the homeserver's record names 127.0.0.1 and the gate's.
+  for port in "$control" "$gate" "$(url_port "$pkarr_relay")" "$(url_port "$inbox")"; do
+    device reverse "tcp:$port" "tcp:$port" > /dev/null
+  done
+  device shell cmd connectivity airplane-mode enable
+  device shell svc wifi disable
+  device shell svc data disable
+  within 30 no_default_network || die "the emulator still has a network"
+
+  for step in "${TESTNET_STEPS[@]}"; do
+    method="${step#+}"
+    device shell am force-stop "$TESTNET_APP"
+    within 10 app_is_gone || die "$TESTNET_APP is still running"
+    if [[ "$step" == +* ]]; then
+      if [[ -n "$broken" ]]; then
+        echo "NOT RUN  $method (after $broken)" | tee -a "$out/testnet-steps.txt"
+        continue
+      fi
+    else
+      broken=""
+      device shell pm clear "$TESTNET_APP" | grep Success > /dev/null || die "could not clear $TESTNET_APP"
+    fi
+    count=$((count + 1))  # not inside $(…), whose changes are lost
+    output="$out/testnet-$(printf '%02d' "$count")-$method.txt"
+    ended=0
+    device shell am instrument -w -r -e class "$TESTNET_CLASS#$method" \
+      -e testnetControl "$control" -e testnetPkarrRelay "$pkarr_relay" -e testnetInbox "$inbox" \
+      "$TESTNET_APP.test/$TESTNET_RUNNER" > "$output" 2>&1 || ended=$?
+    # Both: a run that was cut off or lost its device after a passing result did not end well.
+    if (( ended == 0 )) && cmd_step_passed "$TESTNET_CLASS" "$method" "$output"; then
+      echo "PASS     $method" | tee -a "$out/testnet-steps.txt"
+    else
+      echo "FAIL     $method (adb ended with $ended)" | tee -a "$out/testnet-steps.txt"
+      sed -n '/stack=/,/^INSTRUMENTATION_STATUS: /p' "$output" | head -15 || true  # head may close the pipe early
+      grep -m1 "Process crashed" "$output" || true
+      broken="$method"
+      failed=1
+    fi
+  done
+  (( failed == 0 )) || die "the account's testnet run failed (see $out/testnet-*.txt)"
+  log "every step passed"
+}
+
+url_port() { sed -E 's|^http://127\.0\.0\.1:([0-9]+).*$|\1|' <<< "$1"; }
+
+# --------------------------------------------------------------------------------------------------------------------
+
 cmd_stop() {
   mkdir -p "$out"
   "$adb" logcat -d > "$out/logcat.txt" 2> /dev/null || true
@@ -219,7 +417,7 @@ cmd_stop() {
   fi
 }
 
-[[ $# -ge 1 ]] || { sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
+[[ $# -ge 1 ]] || { sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2; }
 command="$1"
 shift
 case "$command" in
@@ -230,6 +428,9 @@ case "$command" in
   launch) cmd_launch "$@" ;;
   stop) cmd_stop "$@" ;;
   crashed) cmd_crashed "$@" ;;
-  -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
+  testnet-build) cmd_testnet_build "$@" ;;
+  testnet) cmd_testnet "$@" ;;
+  step-passed) cmd_step_passed "$@" ;;
+  -h|--help) sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' ;;
   *) die "unknown command: $command (see --help)" ;;
 esac

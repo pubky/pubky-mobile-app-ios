@@ -1222,6 +1222,8 @@ async fn a_missing_record_is_unresolved_at_sign_in_restore_and_read() {
     assert_eq!(read, Err(AppError::RecordUnresolved));
 }
 
+mod device;
+
 mod route_report;
 
 mod policy;

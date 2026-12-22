@@ -1,0 +1,448 @@
+package app.pubky.testnet
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.pubky.account.AccountGraph
+import app.pubky.account.AccountState
+import app.pubky.account.ProfileMarkStore
+import app.pubky.account.RestoreFailure
+import app.pubky.account.SignInNotice
+import app.pubky.auth.AuthCallbackInbox
+import app.pubky.auth.AuthSigner
+import app.pubky.auth.RingErrorCode
+import app.pubky.auth.SignInPolicy
+import app.pubky.auth.WalletOpener
+import app.pubky.auth.WalletPlatform
+import app.pubky.migration.MigrationRecord
+import app.pubky.migration.MigrationRecordStore
+import app.pubky.preferences.SavedPreferences
+import app.pubky.preferences.ViewerPreferencesState
+import app.pubky.preferences.ViewerPreferencesStore
+import app.pubky.preferences.ViewerSettings
+import app.pubky.rustadapter.GrantException
+import app.pubky.rustadapter.PublicReads
+import app.pubky.rustadapter.RustGrantClient
+import app.pubky.session.EncryptedPendingFlowStore
+import app.pubky.session.EncryptedSessionStore
+import app.pubky.session.PendingFlowRead
+import app.pubky.session.PendingFlowRecord
+import app.pubky.session.SessionHolder
+import app.pubky.session.SessionRead
+import app.pubky.session.StoredSession
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketTimeoutException
+import java.security.KeyStore
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * The account code as the app runs it, [AccountGraph.on], against a real homeserver that exists only for the run: the engine, the
+ * encrypted stores, the Keystore, the holder, the preferences, [RustGrantClient] and the crate. Only the wallet is a stand-in, and
+ * the link it is given goes to the testnet's signer.
+ *
+ * Each method is one process: `scripts/ci-android-emulator.sh testnet` runs them one by one, in an order its table gives, under
+ * [TestnetRunner]. A method that restores goes on from what the one before it left on the device. Under the ordinary runner they
+ * are skipped.
+ */
+@RunWith(AndroidJUnit4::class)
+class TestnetAccountTest {
+    private val context: Context = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext
+    private val runner by lazy { InstrumentationRegistry.getInstrumentation() as TestnetRunner }
+
+    /** What the app asked a wallet to open. */
+    private val opened = Channel<String>(Channel.UNLIMITED)
+    private val wallet = object : WalletPlatform {
+        override fun isInstalled(packageName: String) = true
+        override fun handles(packageName: String, link: String) = true
+        override fun open(link: String, packageName: String?) = opened.trySend(link).isSuccess
+    }
+
+    private val inbox = AuthCallbackInbox()
+
+    // As DebugPubkyApplication builds it. Never cancelled: the process ends with the method.
+    private val graph by lazy {
+        AccountGraph.on(
+            context,
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+            inbox,
+            PublicReads(),
+            WalletOpener(wallet),
+            SignInPolicy(relay = runner.inbox),
+        )
+    }
+    private val engine get() = graph.engine
+
+    // Stores of the test's own, which only read.
+    private val sessions = EncryptedSessionStore(context)
+    private val pendingFlows = EncryptedPendingFlowStore(context)
+
+    @Before
+    fun onlyAgainstATestnet() {
+        assumeTrue("needs the testnet runner", InstrumentationRegistry.getInstrumentation() is TestnetRunner)
+        // An address reserved for documentation: with no network but loopback there is no way to it, and an error at once.
+        val refusal = try {
+            Socket().use { it.connect(InetSocketAddress(InetAddress.getByName("192.0.2.1"), 9), 2_000) }
+            null
+        } catch (error: IOException) {
+            error
+        }
+        assertTrue("the device has a network: $refusal", refusal != null && refusal !is SocketTimeoutException)
+    }
+
+    // Sign-in, kill, restore
+
+    @Test
+    fun signIn() = step {
+        val account = newAccount()
+        start()
+        state<AccountState.SignedOut>()
+
+        onMain { engine.signIn(AuthSigner.RING) }
+        val waiting = state<AccountState.WaitingForWallet>()
+        val link = openedLink()
+        assertEquals(AccountState.WaitingForWallet(waiting.attempt, AuthSigner.RING, finishing = false), engine.state.value)
+        val pending = pending()!!
+        assertEquals(waiting.attempt, pending.attemptId)
+        assertTrue("the record holds the wallet's link", link == pending.authorizationUrl)
+
+        ask("approve $link")
+        assertEquals(account.pubky, state<AccountState.SignedIn>(SIGN_IN_TIMEOUT).login.owner)
+        assertPreferencesSaved(account)
+        assertAllRecords(account)
+        eventually("the pending sign-in is gone", ::nothingPending)
+        assertEquals("1", ask("grants"))
+    }
+
+    @Test
+    fun restoreAfterKill() = step {
+        val account = currentAccount()
+        val before = assertAllRecords(account)
+        val mints = mints()
+
+        start()
+        assertEquals(account.pubky, state<AccountState.SignedIn>().login.owner)
+        assertPreferencesSaved(account)
+        assertTrue("no wallet was asked", opened.tryReceive().isFailure)
+        assertEquals("one bearer, for the restore", mints + 1, mints())
+        assertEquals(before, records(account))
+        assertEquals("1", ask("grants"))
+    }
+
+    // The homeserver out of reach
+
+    @Test
+    fun offlineThenRetry() = step {
+        val account = currentAccount()
+        val before = assertAllRecords(account)
+        val mints = mints()
+
+        ask("offline")
+        try {
+            start()
+            val failed = state<AccountState.RestoreFailed>()
+            assertEquals(RestoreFailure.HOMESERVER_UNREACHABLE, failed.reason)
+            // While it still says so, and not after the retry, which would write some of them again.
+            assertEquals(before, records(account))
+            assertEquals(failed, engine.state.value)
+        } finally {
+            ask("online")
+        }
+
+        onMain { graph.retry() }
+        assertEquals(account.pubky, state<AccountState.SignedIn>().login.owner)
+        assertPreferencesSaved(account)
+        assertEquals(before, records(account))
+        assertEquals("one bearer, for the retry", mints + 1, mints())
+        assertEquals("1", ask("grants"))
+    }
+
+    // Refresh
+
+    @Test
+    fun concurrentRefresh() = step {
+        val account = currentAccount()
+        val holder = SessionHolder()
+        val login = holder.install(RustGrantClient().restoreSession(session()!!.sessionSecret))
+        val url = "pubky://${account.pubky}/priv/app.pubky/v1/settings.json"
+        assertEquals(SETTINGS, holder.perform(login) { it.getText(url) })
+
+        val mints = mints()
+        // The homeserver keeps every read waiting, and forgets the bearer only once two of them wait together: were the reads
+        // sent one after another, "expire" would fail.
+        ask("hold")
+        val reads = List(CONCURRENT_READS) { async(Dispatchers.Default) { holder.perform(login) { it.getText(url) } } }
+        assertEquals("the homeserver forgot the one bearer", "1", ask("expire"))
+        assertEquals(List(CONCURRENT_READS) { SETTINGS }, reads.awaitAll())
+        assertEquals("one new bearer for all of them", mints + 1, mints())
+        assertTrue(holder.isCurrent(login))
+    }
+
+    // Refusals
+
+    @Test
+    fun revokedWhileSignedIn() = step {
+        val account = currentAccount()
+        start()
+        state<AccountState.SignedIn>()
+        // Nothing is being read any more, so the next read is one that starts after the revocation.
+        assertPreferencesSaved(account)
+        val before = assertAllRecords(account)
+
+        assertEquals("1", ask("revoke"))
+        onMain { graph.onReturn() }
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        assertSessionRefused(account, before)
+    }
+
+    @Test
+    fun revokedWhileDead() = step {
+        val account = currentAccount()
+        val before = assertAllRecords(account)
+        assertEquals("1", ask("revoke"))
+
+        start()
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        assertSessionRefused(account, before)
+    }
+
+    /** The login has ended and its session is deleted; what the engine keeps for the same account's next sign-in is there. */
+    private suspend fun assertSessionRefused(account: Account, before: Records) {
+        eventually("the session is gone") { sessions.read() == SessionRead.Absent && aliases(SESSION_KEYS).isEmpty() }
+        assertEquals(before.copy(session = null), records(account))
+    }
+
+    @Test
+    fun signerRefuses() = step {
+        newAccount()
+        start()
+        state<AccountState.SignedOut>()
+
+        onMain { engine.signIn(AuthSigner.RING) }
+        val cancelLink = Uri.parse(openedLink()).getQueryParameter("x-cancel")!!
+        state<AccountState.WaitingForWallet>()
+        returnFromWallet(cancelLink)
+        assertEquals(AccountState.SignedOut(SignInNotice.Cancelled), state<AccountState.SignedOut>())
+        assertNothingPending()
+
+        onMain { engine.signIn(AuthSigner.RING) }
+        val errorLink = Uri.parse(openedLink()).getQueryParameter("x-error")!!
+        state<AccountState.WaitingForWallet>()
+        returnFromWallet("$errorLink&errorCode=AUTH_FAILED&errorMessage=synthetic")
+        assertEquals(
+            AccountState.SignedOut(SignInNotice.WalletDeclined(RingErrorCode.AUTH_FAILED)),
+            state<AccountState.SignedOut>(),
+        )
+        assertNothingPending()
+        assertEquals("0", ask("grants"))
+    }
+
+    private suspend fun assertNothingPending() {
+        assertTrue("nothing is left of the pending sign-in", nothingPending())
+        assertEquals(emptyList<String>(), aliases("app.pubky."))
+        assertEquals(SessionRead.Absent, sessions.read())
+    }
+
+    /** What the activity does with the intent a wallet returns by. */
+    private suspend fun returnFromWallet(link: String) = onMain { inbox.onNewIntent(Intent(Intent.ACTION_VIEW, Uri.parse(link))) }
+
+    // A sign-in the app is killed during
+
+    @Test
+    fun pendingBeforeKill() = step {
+        newAccount()
+        start()
+        state<AccountState.SignedOut>()
+        onMain { engine.signIn(AuthSigner.RING) }
+        val waiting = state<AccountState.WaitingForWallet>()
+        val link = openedLink()
+        val pending = pending()!!
+        assertEquals(waiting.attempt, pending.attemptId)
+        // Compared without assertEquals, which would print them.
+        assertTrue("the record holds the wallet's link", link == pending.authorizationUrl)
+    }
+
+    @Test
+    fun approvedAfterKill() = step {
+        val account = currentAccount()
+        val pending = pending()!!
+        assertEquals(SessionRead.Absent, sessions.read())
+
+        start()
+        val waiting = state<AccountState.WaitingForWallet>()
+        assertEquals(AccountState.WaitingForWallet(pending.attemptId, signer = null, finishing = true), waiting)
+        assertEquals("0", ask("grants"))
+
+        ask("approve ${pending.authorizationUrl}")
+        assertEquals(account.pubky, state<AccountState.SignedIn>(SIGN_IN_TIMEOUT).login.owner)
+        assertPreferencesSaved(account)
+        assertAllRecords(account)
+        eventually("the pending sign-in is gone", ::nothingPending)
+        assertTrue("no wallet was asked", opened.tryReceive().isFailure)
+        assertEquals("1", ask("grants"))
+    }
+
+    // Sign-out
+
+    @Test
+    fun signOut() = step {
+        val account = currentAccount()
+        start()
+        state<AccountState.SignedIn>()
+        assertPreferencesSaved(account)
+        val secret = assertAllRecords(account).session!!.sessionSecret
+        assertEquals("1", ask("grants"))
+
+        onMain { engine.signOut() }
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        eventually("the homeserver ended the grant") { ask("grants") == "0" }
+        eventually("the device's records are gone") { files().isEmpty() }
+        eventually("their keys are gone") { aliases("app.pubky.").isEmpty() }
+        try {
+            RustGrantClient().restoreSession(secret).close()
+            fail("the old session still restores")
+        } catch (_: GrantException.AuthRejected) {
+            // Ended at the homeserver.
+        }
+    }
+
+    // The testnet
+
+    /** [pubky] has a profile, settings that do not blur, and one muted account. */
+    private class Account(val pubky: String, val muted: String)
+
+    private suspend fun newAccount(): Account = account("account")
+
+    /** The one an earlier process made. */
+    private suspend fun currentAccount(): Account = account("current")
+
+    private suspend fun account(command: String): Account {
+        val (pubky, muted) = ask(command).split(' ')
+        return Account(pubky, muted)
+    }
+
+    private suspend fun ask(command: String): String = withContext(Dispatchers.IO) { runner.control.ask(command) }
+
+    private suspend fun mints(): Int = ask("mints").toInt()
+
+    // The device's records
+
+    /** Everything the app keeps for [Account], but for a pending sign-in. Prints no secret. */
+    private data class Records(
+        val session: StoredSession?,
+        val migration: MigrationRecord,
+        val profileMarked: Boolean,
+        val preferences: SavedPreferences?,
+    )
+
+    /** Null only when there is none: a record that cannot be read is a failure. */
+    private suspend fun session(): StoredSession? = when (val read = sessions.read()) {
+        is SessionRead.Supported -> read.session
+        SessionRead.Absent -> null
+        else -> throw AssertionError("the session: ${read::class.simpleName}")
+    }
+
+    /** As [session]. */
+    private suspend fun pending(): PendingFlowRecord? = when (val read = pendingFlows.read()) {
+        is PendingFlowRead.Found -> read.record
+        PendingFlowRead.Absent -> null
+        else -> throw AssertionError("the pending sign-in: ${read::class.simpleName}")
+    }
+
+    /** Neither the record, nor its file or temporary file, nor its key. */
+    private suspend fun nothingPending(): Boolean =
+        pending() == null && files().none { it.name.startsWith("pending-flow") } && aliases(PENDING_KEYS).isEmpty()
+
+    private suspend fun records(account: Account) = Records(
+        session(),
+        MigrationRecordStore(context).read(account.pubky),
+        ProfileMarkStore(context).isMarked(account.pubky),
+        ViewerPreferencesStore(context).read(account.pubky),
+    )
+
+    private suspend fun assertAllRecords(account: Account): Records = records(account).also {
+        assertEquals(account.pubky, it.session?.pubky)
+        assertTrue("migrated", it.migration.isTrusted(RustGrantClient().migrationRevision()))
+        assertTrue("the profile is marked", it.profileMarked)
+        assertNotNull(it.preferences)
+        assertEquals(1, aliases(SESSION_KEYS).size)
+    }
+
+    /** The homeserver answered both halves, and the copy of that answer is on disk: no read or write of it goes on. */
+    private suspend fun assertPreferencesSaved(account: Account) {
+        val expected =
+            ViewerPreferencesState.Known(account.pubky, blursModerated = false, mutedAuthors = setOf(account.muted), isFresh = true)
+        val known = withTimeoutOrNull(TIMEOUT) { graph.preferences.state.first { it == expected } }
+        assertEquals(expected, known ?: graph.preferences.state.value)
+        val saved = SavedPreferences(ViewerSettings(blursModerated = false, updatedAt = 1, version = 1), setOf(account.muted))
+        eventually("the preferences are saved") { ViewerPreferencesStore(context).read(account.pubky) == saved }
+    }
+
+    /** What is left in the directories of the session, the pending sign-in, the migration, the profile marks and the preferences. */
+    private fun files(): List<File> = listOf("session", "migration", "profile-exists", "viewer-preferences")
+        .flatMap { File(context.noBackupFilesDir, it).listFiles().orEmpty().toList() }
+
+    private fun aliases(prefix: String): List<String> =
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.aliases().toList().filter { it.startsWith(prefix) }
+
+    // Steps and waits
+
+    private fun step(body: suspend CoroutineScope.() -> Unit) = runBlocking(block = body)
+
+    private suspend fun <T> onMain(action: () -> T): T = withContext(Dispatchers.Main) { action() }
+
+    private suspend fun start() = onMain { engine.start() }
+
+    private suspend fun openedLink(): String =
+        withTimeoutOrNull(TIMEOUT) { opened.receive() } ?: throw AssertionError("no wallet was asked")
+
+    /** The first state of type [S] from now on. */
+    private suspend inline fun <reified S : AccountState> state(timeout: Duration = TIMEOUT): S {
+        val found = withTimeoutOrNull(timeout) { engine.state.first { it is S } }
+        return found as S? ?: throw AssertionError("not ${S::class.simpleName} in $timeout: ${engine.state.value}")
+    }
+
+    private suspend fun eventually(what: String, condition: suspend () -> Boolean) {
+        withTimeoutOrNull(TIMEOUT) {
+            while (!condition()) delay(50.milliseconds)
+            true
+        } ?: fail("not in $TIMEOUT: $what")
+    }
+
+    private companion object {
+        val TIMEOUT = 30.seconds
+        val SIGN_IN_TIMEOUT = 60.seconds
+        const val CONCURRENT_READS = 8
+        const val SESSION_KEYS = "app.pubky.session."
+        const val PENDING_KEYS = "app.pubky.pending-flow."
+
+        /** What the testnet writes for every account (`SETTINGS` in device.rs). */
+        const val SETTINGS = """{"privacy":{"blurCensored":false},"updatedAt":1,"version":1}"""
+    }
+}

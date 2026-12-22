@@ -4,6 +4,7 @@ import android.content.Context
 import app.pubky.auth.AndroidWalletPlatform
 import app.pubky.auth.AttemptClock
 import app.pubky.auth.AuthCallbackInbox
+import app.pubky.auth.SignInPolicy
 import app.pubky.auth.SystemAttemptClock
 import app.pubky.auth.WalletOpener
 import app.pubky.migration.MigrationRecordStore
@@ -44,6 +45,7 @@ class AccountGraph(
     /** [PublicReads.get], or a test's stand-in for it. */
     getPublic: suspend (url: String) -> String,
     clock: AttemptClock = SystemAttemptClock,
+    policy: SignInPolicy = SignInPolicy(),
 ) {
     private val holder = SessionHolder()
 
@@ -68,6 +70,7 @@ class AccountGraph(
         profiles = ProfileReader(getPublic),
         profileMarks = profileMarks,
         accountData = preferences,
+        policy = policy,
         clock = clock,
     )
 
@@ -101,18 +104,27 @@ class AccountGraph(
         /**
          * The real one: the crate, the wallets on this device, and every record in its own place. It makes no request until
          * its engine is started and finds something saved, or the user signs in. [inbox] is the one the activity fills.
+         * Only a test against another relay than the public one passes [wallets] and [policy].
          */
-        fun on(context: Context, scope: CoroutineScope, inbox: AuthCallbackInbox, publicReads: PublicReads) = AccountGraph(
+        fun on(
+            context: Context,
+            scope: CoroutineScope,
+            inbox: AuthCallbackInbox,
+            publicReads: PublicReads,
+            wallets: WalletOpener = WalletOpener(AndroidWalletPlatform(context)),
+            policy: SignInPolicy = SignInPolicy(),
+        ) = AccountGraph(
             scope = scope,
             client = RustGrantClient(),
             sessions = EncryptedSessionStore(context),
             pendingFlows = EncryptedPendingFlowStore(context),
-            wallets = WalletOpener(AndroidWalletPlatform(context)),
+            wallets = wallets,
             inbox = inbox,
             migrationRecords = MigrationRecordStore(context),
             profileMarks = ProfileMarkStore(context),
             preferencesStore = ViewerPreferencesStore(context),
             getPublic = publicReads::get,
+            policy = policy,
         )
     }
 }
