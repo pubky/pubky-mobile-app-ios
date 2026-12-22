@@ -1,6 +1,8 @@
 package app.pubky.home
 
+import androidx.compose.ui.unit.IntSize
 import app.pubky.nexus.NexusFileDetails
+import kotlin.math.roundToInt
 
 /**
  * How a post's attachments are laid out: the rules of iOS's `MediaAttachmentsView`, which are the web's `PostAttachments`.
@@ -36,3 +38,13 @@ internal class PostMediaLayout(files: List<NexusFileDetails>, showsAll: Boolean)
 
 internal val NexusFileDetails.isVideo: Boolean get() = contentType.startsWith("video/")
 internal val NexusFileDetails.isAudio: Boolean get() = contentType.startsWith("audio/")
+
+/**
+ * The size of a picture on its own, in pixels: at its [shape] (width over height), as wide as [available] and [maxHeight] allow. Anyone
+ * can post a picture of any shape, so the arithmetic never leaves the two limits, and neither side is less than a pixel.
+ */
+internal fun singlePictureSize(available: Int, maxHeight: Int, shape: Float): IntSize {
+    val width = minOf(available.toFloat(), maxHeight * shape).roundToInt().coerceAtLeast(1)
+    val height = (width / shape).coerceAtMost(maxHeight.toFloat()).roundToInt().coerceAtLeast(1)
+    return IntSize(width, height)
+}

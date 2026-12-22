@@ -16,7 +16,9 @@ import app.pubky.ui.PicturePhase
 import app.pubky.ui.rememberPicture
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -66,8 +68,11 @@ class PicturesTest {
     fun requestsAtTheSameTimeShareOneDownloadWhateverTheirSize() = runBlocking {
         nexus.pictures.gate = CountDownLatch(1)
         val asked = listOf(256, 256, 512, 256).map { async { pictures.load(PictureRequest(slow, it)) } }
-        while (requestsFor(slow) == 0) kotlinx.coroutines.delay(10)
-        nexus.pictures.gate?.countDown()
+        try {
+            withTimeout(10_000) { while (requestsFor(slow) == 0) delay(10) }
+        } finally {
+            nexus.pictures.gate?.countDown()
+        }
         assertTrue(asked.awaitAll().all { it != null })
         assertEquals(1, requestsFor(slow))
     }

@@ -1,5 +1,6 @@
 package app.pubky.home
 
+import androidx.compose.ui.unit.IntSize
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusFileUrls
 import org.junit.Assert.assertEquals
@@ -56,5 +57,18 @@ class PostMediaLayoutTest {
         assertEquals(1, layout.videoCount)
         assertEquals(listOf("song"), layout.audios.map { it.name })
         assertEquals(listOf("notes", "unknown"), layout.others.map { it.name })
+    }
+
+    @Test
+    fun aSinglePictureKeepsItsShapeWithinTheWidthAndTheHeight() {
+        assertEquals("as wide as there is", IntSize(900, 675), singlePictureSize(900, 1000, 4f / 3))
+        assertEquals("as tall as allowed", IntSize(500, 1000), singlePictureSize(900, 1000, 0.5f))
+        assertEquals(IntSize(900, 225), singlePictureSize(900, 1000, 4f))
+    }
+
+    @Test
+    fun aPictureOfAnExtremeShapeStaysWithinTheSameLimitsAndIsNeverNothing() {
+        for (shape in listOf(1024f, 1e9f, Float.MAX_VALUE)) assertEquals("$shape", IntSize(900, 1), singlePictureSize(900, 1000, shape))
+        for (shape in listOf(1f / 1024, 1e-9f, Float.MIN_VALUE)) assertEquals("$shape", IntSize(1, 1000), singlePictureSize(900, 1000, shape))
     }
 }
