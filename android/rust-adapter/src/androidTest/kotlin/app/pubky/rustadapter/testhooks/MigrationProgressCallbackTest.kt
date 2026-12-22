@@ -36,8 +36,11 @@ import org.junit.rules.Timeout
 import org.junit.runner.RunWith
 import java.util.Collections
 import java.util.Locale
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import kotlin.concurrent.thread
 
 /**
  * Rust calling back into Kotlin through the generated bindings: the crate's `V1MigrationProgressCallback`, called from
@@ -87,8 +90,10 @@ class MigrationProgressCallbackTest {
      *
      * The abort is pinned on the callback: [Thrower] tells this process, through a binder this test hands it, just
      * before it throws, so an abort while loading the library or setting the call up fails here; only an exit record made
-     * after this test started counts, so a process ID used again cannot bring in an older record; and the crash dump must
-     * name SIGABRT and carry the callback's own exception as the abort message ([nativeCrash]).
+     * after this test started counts, so a process ID used again cannot bring in an older record; and from Android 12 the
+     * crash dump must name SIGABRT and carry the callback's own exception as the abort message ([nativeCrash]). Android
+     * 11 gives apps no dump: there the record only says SIGABRT, so an unrelated abort after the callback told this
+     * process it was about to throw cannot be told apart from the throw's.
      */
     @Test
     @TargetApi(Build.VERSION_CODES.R)
@@ -206,22 +211,47 @@ class MigrationProgressCallbackTest {
             .filter { it.timestamp >= since }
 
     /**
-     * For a failure's message: every exit record of [pid], and the system's log lines about it since [since] (read as
-     * the shell user, since an app sees only its own). A part that cannot be read says so and never hides the failure.
+     * For a failure's message: every exit record of [pid], and the system's log lines about it since [since]. A part
+     * that cannot be read says so and never hides the failure.
      */
     private fun diagnostics(context: Context, pid: Int, since: Long): String {
         val records = runCatching { exitRecords(context, pid, since).joinToString("\n").ifEmpty { "none" } }
             .getOrElse { "unreadable: $it" }
-        val log = runCatching {
-            val from = "%d.%03d".format(Locale.ROOT, since / 1000, since % 1000)
-            val about = Regex("\\b$pid\\b|DEBUG +: (signal |Abort message)|tombstoned|NativeCrashListener|_native_crash")
-            val output = InstrumentationRegistry.getInstrumentation().uiAutomation
-                .executeShellCommand("logcat -d -b main,system,crash,events -v threadtime -T $from")
-            ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().useLines { lines ->
-                lines.filter(about::containsMatchIn).take(MAX_LOG_LINES).joinToString("\n") { it.take(300) }
-            }.ifEmpty { "nothing" }
-        }.getOrElse { "unreadable: $it" }
-        return "exit records of process $pid:\n$records\nlog about it:\n$log"
+        return "exit records of process $pid:\n$records\nlog about it:\n${logAbout(pid, since)}"
+    }
+
+    /**
+     * The log lines about [pid] since [since], read as the shell user, since an app sees only its own. The shell command
+     * has no timeout of its own, so a thread reads it, for [LOG_SECONDS] at most: past that, its pipe is closed (as soon
+     * as there is one) and the answer says why there is no log.
+     */
+    private fun logAbout(pid: Int, since: Long): String {
+        val pipe = CompletableFuture<ParcelFileDescriptor>()
+        val log = CompletableFuture<String>()
+        thread(isDaemon = true, name = "logcat of $pid") {
+            try {
+                val from = "%d.%03d".format(Locale.ROOT, since / 1000, since % 1000)
+                val about =
+                    Regex("\\b$pid\\b|DEBUG +: (signal |Abort message)|tombstoned|NativeCrashListener|_native_crash")
+                val output = InstrumentationRegistry.getInstrumentation().uiAutomation
+                    .executeShellCommand("logcat -d -b main,system,crash,events -v threadtime -T $from")
+                pipe.complete(output)
+                ParcelFileDescriptor.AutoCloseInputStream(output).bufferedReader().useLines { lines ->
+                    val found = lines.filter(about::containsMatchIn).take(MAX_LOG_LINES)
+                    log.complete(found.joinToString("\n") { it.take(300) }.ifEmpty { "nothing" })
+                }
+            } catch (failure: Throwable) {
+                log.completeExceptionally(failure)
+            }
+        }
+        return try {
+            log.get(LOG_SECONDS, TimeUnit.SECONDS)
+        } catch (_: TimeoutException) {
+            pipe.thenAccept { it.close() }
+            "unreadable: logcat did not finish within $LOG_SECONDS s"
+        } catch (failure: Exception) {
+            "unreadable: $failure"
+        }
     }
 
     private fun report(line: String) {
@@ -232,6 +262,7 @@ class MigrationProgressCallbackTest {
         private const val COUNT = 25
         private const val REPEATS = 200
         private const val WAIT_SECONDS = 30L
+        private const val LOG_SECONDS = 10L
         private const val MAX_RECORDS = 16
         private const val MAX_LOG_LINES = 150
 
