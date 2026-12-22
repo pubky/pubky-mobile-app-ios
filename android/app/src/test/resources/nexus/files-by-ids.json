@@ -1,15 +1,15 @@
 [
   {
     "id": "0FX00000000F1",
-    "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/files/0FX00000000F1",
-    "owner_id": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw",
+    "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/files/0FX00000000F1",
+    "owner_id": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go",
     "indexed_at": 1789400000000,
     "created_at": 1789399999000000,
-    "src": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/blobs/0FX00000000Z1",
+    "src": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/blobs/0FX00000000Z1",
     "name": "photo.png",
     "size": 2048,
     "content_type": "image/png",
-    "urls": "{\"main\":\"5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/0FX00000000F1/main\",\"feed\":\"5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/0FX00000000F1/feed\",\"small\":\"5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/0FX00000000F1/small\"}",
+    "urls": "{\"main\":\"5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/0FX00000000F1/main\",\"feed\":\"5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/0FX00000000F1/feed\",\"small\":\"5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/0FX00000000F1/small\"}",
     "metadata": null
   },
   {
@@ -17,16 +17,16 @@
   },
   {
     "id": "0FX00000000F2",
-    "uri": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/pubky.app/files/0FX00000000F2",
-    "owner_id": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76",
+    "uri": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/pub/pubky.app/files/0FX00000000F2",
+    "owner_id": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o",
     "indexed_at": 1789400000000,
     "created_at": 1789399999000000,
-    "src": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/pubky.app/blobs/0FX00000000Z1",
+    "src": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/pub/pubky.app/blobs/0FX00000000Z1",
     "name": "sound.mp3",
     "size": 2048,
     "content_type": "audio/mpeg",
     "urls": {
-      "main": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/0FX00000000F2/main",
+      "main": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/0FX00000000F2/main",
       "feed": null,
       "small": null
     },

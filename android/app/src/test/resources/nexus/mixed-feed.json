@@ -4,11 +4,11 @@
       "id": "0FX0000000001",
       "content": "Hello from a 0.x post",
       "indexed_at": 1790000009000,
-      "author": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw",
+      "author": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go",
       "kind": "image",
-      "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/posts/0FX0000000001",
+      "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/posts/0FX0000000001",
       "attachments": [
-        "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/files/0FX00000000F1"
+        "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/files/0FX00000000F1"
       ]
     },
     "counts": {
@@ -22,7 +22,7 @@
       {
         "label": "pubky",
         "taggers": [
-          "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76"
+          "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o"
         ],
         "taggers_count": 1
       }
@@ -39,14 +39,14 @@
       "id": "0FX0000000002",
       "content": "A v1 post with media",
       "indexed_at": 1790000008000,
-      "author": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76",
+      "author": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o",
       "kind": "image",
-      "uri": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/posts/0FX0000000002",
+      "uri": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/pub/social/v1/posts/0FX0000000002",
       "attachments": [
-        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/files/8871ZKDXXQYF62W49MYTGBKTVF.png",
-        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/files/K8M03SKMSPPEMKZCD1TNHVQ584.mp4",
-        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/files/8871ZKDXXQYF62W49MYTGBKTVF.png",
-        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/priv/social/v1/files/SVRW04D1KK45EM4CMHG6SBQ3NE.png"
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/pub/social/v1/files/8871ZKDXXQYF62W49MYTGBKTVC.png",
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/pub/social/v1/files/K8M03SKMSPPEMKZCD1TNHVQ584.mp4",
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/pub/social/v1/files/8871ZKDXXQYF62W49MYTGBKTVC.png",
+        "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/priv/social/v1/files/SVRW04D1KK45EM4CMHG6SBQ3NG.png"
       ]
     },
     "counts": {
@@ -66,7 +66,7 @@
       {
         "label": "pubky",
         "taggers": [
-          "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw",
+          "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go",
           "6jrmwematx56c8oknzokx56qdpsp1zitt15n4chozgncbhasewdy"
         ],
         "taggers_count": 2
@@ -97,7 +97,7 @@
     },
     "tags": [],
     "relationships": {
-      "replied": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/posts/0FX0000000001",
+      "replied": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/posts/0FX0000000001",
       "reposted": null,
       "mentioned": []
     },
@@ -108,9 +108,9 @@
       "id": "0FX0000000004",
       "content": "",
       "indexed_at": 1790000006000,
-      "author": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw",
+      "author": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go",
       "kind": "short",
-      "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/social/v1/posts/0FX0000000004",
+      "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/social/v1/posts/0FX0000000004",
       "attachments": []
     },
     "counts": {
@@ -122,7 +122,7 @@
     "tags": [],
     "relationships": {
       "replied": null,
-      "reposted": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/posts/0FX0000000005",
+      "reposted": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/pub/social/v1/posts/0FX0000000005",
       "mentioned": []
     },
     "bookmark": null
@@ -149,7 +149,7 @@
     "tags": [],
     "relationships": {
       "replied": null,
-      "reposted": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/posts/0FX0000000002/0FX00000000E1.json",
+      "reposted": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/pub/social/v1/posts/0FX0000000002/0FX00000000E1.json",
       "mentioned": []
     },
     "bookmark": {
@@ -162,9 +162,9 @@
       "id": "0FX0000000007",
       "content": "",
       "indexed_at": 1790000004000,
-      "author": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76",
+      "author": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o",
       "kind": "short",
-      "uri": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76/pub/social/v1/posts/0FX0000000007",
+      "uri": "pubky://cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o/pub/social/v1/posts/0FX0000000007",
       "attachments": [],
       "deleted": true
     },
@@ -188,11 +188,11 @@
       "id": "0FX0000000001",
       "content": "A later copy that must not win",
       "indexed_at": 1790000009000,
-      "author": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw",
+      "author": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go",
       "kind": "image",
-      "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/posts/0FX0000000001",
+      "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/posts/0FX0000000001",
       "attachments": [
-        "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/files/0FX00000000F1"
+        "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/files/0FX00000000F1"
       ]
     },
     "counts": {
@@ -206,7 +206,7 @@
       {
         "label": "pubky",
         "taggers": [
-          "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76"
+          "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o"
         ],
         "taggers_count": 1
       }
@@ -223,9 +223,9 @@
       "id": "0FX0000000008",
       "content": "[DELETED]",
       "indexed_at": 1790000003000,
-      "author": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw",
+      "author": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go",
       "kind": "short",
-      "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/posts/0FX0000000008",
+      "uri": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/posts/0FX0000000008",
       "attachments": []
     },
     "counts": {
