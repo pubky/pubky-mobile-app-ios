@@ -383,7 +383,7 @@ cmd_testnet() {
       echo "PASS     $method" | tee -a "$out/testnet-steps.txt"
     else
       echo "FAIL     $method" | tee -a "$out/testnet-steps.txt"
-      sed -n '/stack=/,/^INSTRUMENTATION_STATUS: /p' "$output" | head -15
+      sed -n '/stack=/,/^INSTRUMENTATION_STATUS: /p' "$output" | head -15 || true  # head may close the pipe early
       grep -m1 "Process crashed" "$output" || true
       broken="$method"
       failed=1
