@@ -51,7 +51,8 @@ stable status check.
   covers a whole journey.
 - Every element a UI test touches has a test tag in `app.pubky.ui.TestTags`, and the test queries that constant,
   never visible copy. Copy is a string resource, never a literal in Kotlin.
-- Debug-only code and dependencies live in `src/debug/` or `debugImplementation`, never in `src/main/`.
+- Debug-only code and dependencies live in `src/debug/` or `debugImplementation`, never in `src/main/`. The synthetic
+  feed, which the `benchmark` build shares, lives in `src/synthetic/`.
 
 ## Emulator check before an Android PR is ready
 

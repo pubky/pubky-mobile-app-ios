@@ -51,8 +51,13 @@ coil = "3.7.0"
 # screen's lifecycle. 2.11.0 is the version activity-compose and navigation-compose already resolve; declared because the
 # app now calls them directly.
 lifecycle = "2.11.0"
+# :macrobenchmark only, never in the app: Macrobenchmark starts and measures the installed app, UI Automator drives it. Newest stable releases.
+benchmark = "1.5.0"
+uiautomator = "2.4.1"
 
 [libraries]
+androidx-benchmark-macro-junit4 = { module = "androidx.benchmark:benchmark-macro-junit4", version.ref = "benchmark" }
+androidx-test-uiautomator = { module = "androidx.test.uiautomator:uiautomator", version.ref = "uiautomator" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
 androidx-navigation-compose = { module = "androidx.navigation:navigation-compose", version.ref = "navigation" }
 androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
@@ -81,6 +86,7 @@ rustls-platform-verifier = { module = "rustls:rustls-platform-verifier", version
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 android-library = { id = "com.android.library", version.ref = "agp" }
+android-test = { id = "com.android.test", version.ref = "agp" }
 # AGP 9 compiles Kotlin itself ("built-in Kotlin") and brings an older Kotlin Gradle plugin. Declaring this plugin in
 # the root build (never applied) puts Kotlin's own version on the build classpath in its place.
 kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }

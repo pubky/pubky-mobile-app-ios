@@ -25,8 +25,8 @@ import kotlinx.coroutines.launch
 import java.io.File
 
 /**
- * Where Home's posts come from, in a build that has a feed. Only the debug build supplies one: its synthetic Nexus
- * (`src/debug/`), with a made-up viewer and a cache directory of its own. The minified and release builds have none and
+ * Where Home's posts come from, in a build that has a feed. Only the debug and benchmark builds supply one: the synthetic
+ * Nexus (`src/synthetic/`), with a made-up viewer and a cache directory of its own. The minified and release builds have none and
  * Home shows the app's name. A signed-in account's feed is not made from this but per login ([app.pubky.account.AccountFeed]).
  */
 class HomeFeedSource(

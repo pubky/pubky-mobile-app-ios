@@ -1,5 +1,6 @@
 package app.pubky.home
 
+import androidx.activity.compose.ReportDrawn
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -295,6 +296,8 @@ private fun PostList(
     val loadMore: () -> Unit = { holder.loadMore() }
     LoadMoreAtEnd(listState, state.generation, posts.lastOrNull()?.id, state.consumed, loadMore)
 
+    // Only a list with posts gets here: what a launch's time to full display is measured to.
+    ReportDrawn()
     val now = remember(state.generation, state.posts.size) { System.currentTimeMillis() }
     RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
         LazyColumn(
