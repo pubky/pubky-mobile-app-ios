@@ -73,13 +73,16 @@ class NexusClient(
         return withContext(decodeDispatcher) {
             try {
                 json.decodeFromString(deserializer, response.body.decodeToString())
-            } catch (e: SerializationException) {
-                throw NexusException.Decoding(e.message ?: e.toString(), e)
-            } catch (e: IllegalArgumentException) {
-                throw NexusException.Decoding(e.message ?: e.toString(), e)
+            } catch (_: SerializationException) {
+                throw undecodable(deserializer)
+            } catch (_: IllegalArgumentException) {
+                throw undecodable(deserializer)
             }
         }
     }
+
+    /** Names the model only: the serializer's own message quotes the answer, which is what people wrote. */
+    private fun undecodable(deserializer: KSerializer<*>) = NexusException.Decoding(deserializer.descriptor.serialName)
 
     companion object {
         private const val GET = "GET"

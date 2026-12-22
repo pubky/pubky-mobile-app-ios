@@ -1503,13 +1503,16 @@ so stop the app first (`-S`).
 - **One feed per login** (`AccountFeed`, `app.pubky.account`). The cache, its repository and the pictures are one each per process
   (`RealNexus`, `src/debug/`), whatever becomes of the account, the engine or the activity. Each login gets a `NexusReader` and
   `Protections` of its own, the same pubky signing in again too. When a login ends, however it does, its reader is closed and the cache's epoch
-  moves on, so a late answer is neither shown nor stored.
+  moves on, so a late answer of Nexus is neither shown nor stored. (A picture still loading after a refused grant may be kept: pictures are
+  public, are found by their address alone, and stay for the same account anyway.)
 - **What stays on the device** follows iOS's rule for its Nexus cache, here for the pictures too. An explicit sign-out removes the cached feed and pictures. A refused
   grant keeps them for the same account. Another account's sign-in removes them before it is let in. iOS never removes its pictures,
-  neither at sign-out nor for another account.
+  neither at sign-out nor for another account. Removing pictures from the disk is best effort: files that cannot be deleted keep nobody
+  from signing out or in, and that removal is not repeated.
 - **The screens go with the login** (`AccountShell`). Their state holders, back stacks and scroll positions, an open picture, the filter
-  drawer and "Leave Pubky?" are gone when it ends, and the next login starts at Home. Within a login they survive a rotation, and a process
-  death after which the saved session is restored.
+  drawer and "Leave Pubky?" are gone when it ends, and the next login starts at Home. Within a login they survive a rotation. After a process
+  death from which the saved session is restored, the back stacks, the positions and an open filter drawer come back; an open picture and
+  "Leave Pubky?" are closed.
 - **The filter All** sends no `kind`, as iOS does, and hides nothing Nexus answers with. The web app takes collections out of every list but
   Collections, which suggests that Nexus lists them under All; the cards can show them. Not checked against the real Nexus.
 - **`realSignOut`** stands in for Settings, which the shell does not have yet. It waits until the restore has ended, since the engine
@@ -1626,8 +1629,9 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
 | `Known` | Settings and mutes are both known. `isFresh` is false when the last read did not get both, or the first one is still running, and an earlier one stands in. |
 | `Unavailable` | One of them could not be read and was never read before: withhold content, offer `retry()`. |
 
-- A saved copy of both halves is known at once, before the homeserver is asked, as iOS starts from its store, and is replaced by the answer. Until
-  then somebody muted elsewhere since can still be seen, 12 s at most when the homeserver does not answer.
+- A saved copy of both halves is known at once, before the homeserver is asked, as iOS starts from its store, and is replaced by the answer. It
+  stays in use until an answer comes, however long that takes, so somebody muted elsewhere since can be seen until then. The 12 s below bound
+  only the wait for an answer; the next return to the front asks again.
 - A failed read is never "no mutes, blur on". An account that has neither file nor mutes does get that answer.
 - Each half that was read replaces its saved half, whatever became of the other. Saved settings outlive the homeserver's only
   when they are strictly newer (iOS's and web's rule) or the homeserver has none. At the same stamp the homeserver's win,

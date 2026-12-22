@@ -28,8 +28,9 @@ fun AccountShell(graph: AccountGraph, feed: AccountFeed) {
 
 /**
  * The shell over the feed of [state], in the place [around] gives it. All it keeps belongs to the feed: state holders, back stacks,
- * scroll positions, an open picture, drawer or question. They survive a rotation, and a process death when the account's saved
- * session goes on, and are gone when the feed is, so the next login starts at Home.
+ * scroll positions, an open picture, drawer or question. They survive a rotation and are gone when the feed is, so the next login
+ * starts at Home. After a process death, when the account's saved session goes on, what is in the saved state comes back: the stacks,
+ * the positions and the drawer, but neither the picture nor the question.
  */
 @Composable
 internal fun FeedShell(state: AccountFeed.State, around: @Composable (shell: @Composable () -> Unit) -> Unit) {

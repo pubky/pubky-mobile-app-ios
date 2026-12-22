@@ -30,8 +30,10 @@ import app.pubky.session.InMemorySessionStore
 import app.pubky.session.PUBKY
 import app.pubky.session.StoredSession
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -52,6 +54,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
+import kotlin.coroutines.CoroutineContext
 
 private const val OTHER = "synthetic-other"
 
@@ -86,17 +89,34 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         }
     }
 
+    /** The cache's disk: runs on [io], or keeps what it is given while [isHeld]. */
+    private class Disk(private val io: CoroutineDispatcher) : CoroutineDispatcher() {
+        private val held = mutableListOf<() -> Unit>()
+        val heldCount get() = held.size
+        var isHeld = false
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            if (isHeld) held += { io.dispatch(context, block) } else io.dispatch(context, block)
+        }
+
+        fun release() {
+            isHeld = false
+            held.toList().also { held.clear() }.forEach { it() }
+        }
+    }
+
     private inner class Process(test: TestScope) {
         private val io = StandardTestDispatcher(test.testScheduler)
         val scope = CoroutineScope(SupervisorJob() + if (isImmediate) MainLikeDispatcher(io) else io)
         val client = FakeGrantClient()
         val pictures = Pictures()
+        val cacheDisk = Disk(io)
         val copies = ViewerPreferencesStore(disk.root.resolve("viewer-preferences"), io)
         val repository = NexusRepository(
             NexusClient(nexus, io),
             NexusEndpoints(NexusConfiguration.PRODUCTION),
             CrateRulesV1MediaNames,
-            NexusCache(directory, now = { 1_800_000_000_000L }, ioDispatcher = io),
+            NexusCache(directory, now = { 1_800_000_000_000L }, ioDispatcher = cacheDisk),
         )
         val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures)
         val graph = AccountGraph(
@@ -289,6 +309,36 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         assertTrue(home(unused).exceptionOrNull() is NexusException.Cancelled)
         assertEquals(before, cached.toSet())
         assertTrue(process.repository.cache.isOwnedBy(OTHER))
+    }
+
+    /** Its first activation is still at the disk when the login ends, and would hand it the epoch the next login reads under. */
+    @Test
+    fun aLoginThatEndsDuringItsReadersFirstActivationReadsAndStoresNothing() = onProcess { process ->
+        val session = restore(process, session())
+        val first = checkNotNull(process.feed)
+        process.cacheDisk.isHeld = true
+        var hasRun = false
+        val late = process.scope.async {
+            runCatching {
+                first.reader.read { repository, epoch ->
+                    hasRun = true
+                    repository.fetchTimeline(FeedFilter(), first.reader.viewer, epoch)
+                }
+            }
+        }
+        runCurrent()
+        assertEquals("the activation is held", 1, process.cacheDisk.heldCount)
+        refuse(process, session)
+        signIn(process, session())
+
+        process.cacheDisk.release()
+        runCurrent()
+        assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
+        assertFalse(hasRun)
+        assertTrue(nexus.requests.isEmpty())
+        val second = checkNotNull(process.feed)
+        assertNull(second.reader.read { repository, _ -> repository.cachedTimeline(FeedFilter(), PUBKY) }.valueOrNull)
+        assertEquals("the next login reads as ever", ids("NEW"), home(second).getOrThrow())
     }
 
     @Test

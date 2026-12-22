@@ -18,8 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * The signed-in account's feed over the one [repository] (and the one cache and [pictures]) of the process.
  *
  * A [Feed] belongs to one login. It is there once that login's preferences are known, and gone as soon as the login has ended,
- * however it did: its reader is closed and the cache's epoch moves on ([app.pubky.nexus.NexusCache.endReads]), so an answer still
- * out is neither shown nor stored. The next login, of the same account too, gets another reader and other protections. Nothing
+ * however it did: its reader is closed and the cache's epoch moves on ([app.pubky.nexus.NexusCache.endReads]), so an answer of
+ * Nexus still out is neither shown nor stored. The next login, of the same account too, gets another reader and other protections. Nothing
  * asks Nexus before there is a feed.
  *
  * What stays on the device is iOS's rule for its cache: an explicit sign-out removes it ([removeAll]), a refused grant leaves it for
@@ -70,7 +70,11 @@ class AccountFeed(
         _state.value = State(isContinued = false)
     }
 
-    /** Pictures first: what is left of a removal cut short still names its owner, so that the next activation repeats it. */
+    /**
+     * Pictures first: when the process ends during the removal, the cache still names its owner, so that the next activation repeats
+     * it. Removing them from the disk is best effort: files that cannot be deleted keep nobody from signing in, and as the cache then
+     * changes owner, a removal that failed this way is not repeated.
+     */
     override suspend fun activate(pubky: String) {
         if (!repository.cache.isOwnedBy(pubky)) stored?.removeAll()
         repository.activate(pubky)
