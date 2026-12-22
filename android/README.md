@@ -772,7 +772,8 @@ opens web links: those of post text, articles, bios and a profile's Links sectio
   at each tap. Nothing on Android changes it yet.
 - iOS opens pages of pubky.app without asking in one place, a profile's Links section, and so does this. The web app skips the question for
   them everywhere. `mailto:` and `tel:`, which only that section opens, do not ask.
-- The question survives rotation and process death with the shell. The sign-in screen's own links do not ask.
+- The question survives a rotation and closes with the shell, at a login's end say. Its address is never in Android's saved state, since a
+  link can carry an invite or an access token, so it is closed after process death. The sign-in screen's own links do not ask.
 
 Covered by `ExternalLinksTest` (JVM), and by `ExternalLinkGateTest`, `PostTextJourneyTest`, `EnvelopeJourneyTest` and
 `MediaViewerJourneyTest` (emulator).
