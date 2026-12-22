@@ -35,7 +35,7 @@ From `android/`:
 | Android lint (any warning fails) | `./gradlew lint` |
 | Compile the UI tests | `./gradlew assembleDebugAndroidTest` |
 | UI tests and `rust-adapter`'s instrumented tests (needs a running emulator) | `./gradlew connectedDebugAndroidTest` |
-| Minified Rust smoke test (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest` |
+| Minified Rust smoke test and Nexus tests (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest,app.pubky.nexus.CrateV1MediaNamesTest,app.pubky.nexus.NexusDecodingTest` |
 | `rust-adapter`'s instrumented tests with R8 over its test APK (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
 
 CI's `android-build` job runs all of these except the three that need an emulator, and its `android-emulator` job runs
