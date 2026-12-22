@@ -40,7 +40,7 @@ data class PostDetailState(
     val replies: List<TimelinePost> = emptyList(),
     val repliesPhase: LoadPhase = LoadPhase.Idle,
     val isLoadingMore: Boolean = false,
-    /** Nexus answered a short page: there is no later reply to ask for. */
+    /** There is no later reply to ask for: Nexus answered a short page, or one that leaves nothing to go on from. */
     val reachedEnd: Boolean = false,
     /** A page failed; the retry row (or the next ask) tries again. */
     val pagingError: NexusException? = null,

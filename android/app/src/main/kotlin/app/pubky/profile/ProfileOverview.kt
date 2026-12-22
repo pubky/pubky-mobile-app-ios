@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.home.CaptionStyle
 import app.pubky.home.HomeTimelineState
 import app.pubky.home.HomeTimelineViewModel
@@ -108,8 +109,13 @@ internal fun ProfileOverview(
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
 ) {
-    val timeline by posts.state.collectAsStateWithLifecycle()
+    val loaded by posts.state.collectAsStateWithLifecycle()
     LaunchedEffect(posts) { posts.onAppear() }
+    val own = LocalOwnPosts.current
+    LaunchedEffect(own, loaded.posts) { own?.reconcile(loaded.posts) }
+    // With what the viewer has just published on top, and without what they deleted.
+    val listed = own?.listed(loaded.filter, loaded.posts) ?: loaded.posts
+    val timeline = if (listed === loaded.posts) loaded else loaded.copy(posts = listed)
     val listState = rememberLazyListState()
     // A list shown before its rows are in would lose the position it was restored to, after process death.
     val restoring = remember { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0 }

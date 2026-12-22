@@ -151,7 +151,8 @@ class PostDetailViewModelTest {
         seed: TimelinePost? = null,
         reading: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         reader: NexusReader = reader(nexus, cache, viewer),
-    ): PostDetailViewModel = PostDetailViewModel(reader, PostLink.Post(AUTHOR, POST), saved, seed, reading = reading)
+        seedIsLocal: Boolean = false,
+    ): PostDetailViewModel = PostDetailViewModel(reader, PostLink.Post(AUTHOR, POST), saved, seed, reading = reading, seedIsLocal = seedIsLocal)
 
     private fun TestScope.reader(nexus: FakeThread, cache: NexusCache, viewer: String): NexusReader {
         val client = NexusClient(nexus, StandardTestDispatcher(testScheduler))
@@ -244,6 +245,94 @@ class PostDetailViewModelTest {
         assertNull("another post is no seed", holder(nexus, seed = seed.copy(post = seed.post.copy(details = seed.details.copy(id = "OTHER")))).now.post)
     }
 
+    /** iOS `seedIsLocal`: Nexus not knowing the viewer's new post yet is no error, but not knowing any other is. */
+    @Test
+    fun aPostOfTheViewersOwnThatNexusLacksHasNoRepliesUntilNexusHasIt() = test {
+        val seed = checkNotNull(opened(FakeThread()).now.post)
+        cache().removeAll()
+        fun lacking() = FakeThread(post = null).apply { failing += Kind.REPLIES }
+        val other = holder(lacking(), seed = seed).also { it.onAppear() }
+        advanceUntilIdle()
+        assertTrue(other.now.repliesPhase is LoadPhase.Failed)
+
+        val nexus = lacking()
+        val holder = holder(nexus, seed = seed, seedIsLocal = true).also { it.onAppear() }
+        advanceUntilIdle()
+        assertEquals("the post", holder.content)
+        assertEquals(LoadPhase.Loaded to LoadPhase.Loaded, holder.now.postPhase to holder.now.repliesPhase)
+        assertEquals(emptyList<String>(), holder.replyIds)
+
+        // Once Nexus has it, replies that fail are an error again.
+        nexus.post = post(POST, "the post")
+        nexus.hold(Kind.REPLIES)
+        holder.refresh()
+        advanceUntilIdle()
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertTrue(holder.now.repliesPhase is LoadPhase.Failed)
+    }
+
+    /** The two are asked for at once, so a reply request can fail before it is known whether Nexus has the post. */
+    @Test
+    fun whetherMissingRepliesAreAFailureIsDecidedWhenThePostHasBeenLookedUpWhicheverAnswersFirst() = test {
+        val seed = checkNotNull(opened(FakeThread()).now.post)
+        for (last in listOf(Kind.POST, Kind.REPLIES)) for (isKnown in listOf(true, false)) {
+            cache().removeAll()
+            val case = "$last answers last, known to Nexus: $isKnown"
+            val nexus = FakeThread(post = if (isKnown) post(POST, "the post") else null)
+            nexus.failing += Kind.REPLIES
+            nexus.hold(last)
+            val holder = holder(nexus, seed = seed, seedIsLocal = true).also { it.onAppear() }
+            advanceUntilIdle()
+            assertEquals("$case: neither waits to be asked", listOf(1, 1), listOf(nexus.count(Kind.POST), nexus.count(Kind.REPLIES)))
+            assertEquals("$case: not decided yet", LoadPhase.Loading, holder.now.repliesPhase)
+
+            nexus.releaseHeld()
+            advanceUntilIdle()
+            val phase = holder.now.repliesPhase
+            assertTrue("$case: $phase", if (isKnown) phase is LoadPhase.Failed else phase == LoadPhase.Loaded)
+            val rows = rowsOf(holder.now, holder)
+            assertEquals("$case: the reason, or none yet", listOf(ROW_POST, ROW_REPLIES, ROW_STATUS), rows)
+        }
+    }
+
+    @Test
+    fun aLoginThatEndsWhileFailedRepliesWaitForThePostChangesNothing() = test {
+        val seed = checkNotNull(opened(FakeThread()).now.post)
+        cache().removeAll()
+        val nexus = FakeThread().apply { failing += Kind.REPLIES }
+        nexus.hold(Kind.POST)
+        val reader = reader(nexus, cache(), Fixtures.VIEWER)
+        val holder = holder(nexus, seed = seed, reader = reader, seedIsLocal = true).also { it.onAppear() }
+        advanceUntilIdle()
+        val before = holder.now
+        assertEquals("the replies have failed and wait", listOf(1, LoadPhase.Loading), listOf(nexus.count(Kind.REPLIES), before.repliesPhase))
+
+        reader.close()
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertEquals(before, holder.now)
+    }
+
+    /** Then nothing is known of the post, and the thread is loaded again when the screen shows again. */
+    @Test
+    fun aPostLookupThatIsCutShortWhileTheLoginGoesOnDecidesNothingAboutFailedReplies() = test {
+        val seed = checkNotNull(opened(FakeThread()).now.post)
+        cache().removeAll()
+        val nexus = FakeThread()
+        nexus.failing += Kind.REPLIES
+        nexus.dropping += Kind.POST
+        val holder = holder(nexus, seed = seed, seedIsLocal = true).also { it.onAppear() }
+        advanceUntilIdle()
+        assertEquals(LoadPhase.Loading, holder.now.repliesPhase)
+
+        nexus.failing.clear()
+        nexus.dropping.clear()
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals(listOf("R0", "R1", "R2"), holder.replyIds)
+    }
+
     @Test
     fun comingBackAsksForNothing() = test {
         val nexus = FakeThread()
@@ -320,6 +409,39 @@ class PostDetailViewModelTest {
         override fun items(count: Int, key: ((index: Int) -> Any)?, contentType: (index: Int) -> Any?, itemContent: @Composable LazyItemScope.(index: Int) -> Unit) {
             repeat(count) { keys += key?.invoke(it) }
         }
+    }
+
+    private fun rowsOf(shown: PostDetailState, holder: PostDetailViewModel): List<Any?> =
+        Rows().apply { thread(shown, null, PostLinkHandler {}, Fixtures.VIEWER, holder.mentionNames, {}, {}, {}) }.keys
+
+    /** The viewer deleted every loaded reply: what becomes of the next page shows all the same. */
+    @Test
+    fun aPageWhoseRepliesAreAllHiddenStillShowsTheNextOneFailAndItsRetry() = test {
+        val nexus = FakeThread(firstReplies = replies("R", 1_000, 50), laterReplies = { replies("S", 2_000, 1) })
+        val holder = opened(nexus)
+        fun rows() = rowsOf(holder.now.copy(replies = holder.now.replies.filterNot { it.details.id.startsWith("R") }), holder)
+        assertEquals("not empty: there is more to ask for", listOf(ROW_POST, ROW_REPLIES), rows())
+
+        nexus.failing += Kind.LATER
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(ROW_POST, ROW_REPLIES, ROW_PAGING_ERROR), rows())
+
+        nexus.failing.clear()
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(listOf(ROW_POST, ROW_REPLIES, "$AUTHOR:S0"), rows())
+        assertTrue(holder.now.reachedEnd)
+        assertEquals("none are left", listOf(ROW_POST, ROW_REPLIES, ROW_STATUS), rowsOf(holder.now.copy(replies = emptyList()), holder))
+    }
+
+    /** A full page of entries that cannot be read leaves no place to go on from. */
+    @Test
+    fun aFirstPageWithNothingReadableIsTheEnd() = test {
+        val holder = opened(FakeThread(firstReplies = List(50) { "{}" }.joinToString(",", "[", "]")))
+        assertEquals(LoadPhase.Loaded, holder.now.repliesPhase)
+        assertNull(holder.loadMore())
+        assertEquals(listOf(ROW_POST, ROW_REPLIES, ROW_STATUS), rowsOf(holder.now, holder))
     }
 
     @Test

@@ -24,6 +24,7 @@ import androidx.navigation.compose.rememberNavController
 import app.pubky.AppContainer
 import app.pubky.Feed
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
 import app.pubky.home.HomeUiState
@@ -82,6 +83,7 @@ fun PubkyApp(
         LocalPictures provides feed?.pictures,
         LocalProtections provides (feed?.protections ?: LocalProtections.current),
         LocalMediaViewer provides mediaViewer,
+        LocalOwnPosts provides feed?.ownPosts,
     ) {
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
         ExternalLinkGate {

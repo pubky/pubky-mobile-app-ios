@@ -23,9 +23,9 @@ import app.pubky.session.SessionLogin
  * text. One is merged into a list until a loaded list has it ([reconcile]), or its time is up ([OwnPosts]).
  *
  * A count is Nexus's from before the earliest of them plus all of them, or Nexus's count now when that is higher: Nexus's count now plus
- * all of them would take a post twice once Nexus has indexed it and no list has brought it yet. That is what is left where the count
- * from before is not known. So the viewer's own two counts, without a cached profile or an earlier post that knew them, can be one too
- * high until a list brings the post or its time is up, as on iOS.
+ * all of them would take a post twice once Nexus has indexed it and no list has brought it yet. That still happens to the viewer's own
+ * two counts when the count from before is not known (no cached profile, and no earlier post that knew it) or had the post already:
+ * then each outstanding post can be counted twice, until a list brings it or its time is up, as on iOS.
  */
 class PublishedPosts internal constructor(
     private val reader: NexusReader,
@@ -49,6 +49,8 @@ class PublishedPosts internal constructor(
 
     /** In the order they were recorded. */
     private var entries by mutableStateOf(emptyList<Entry>())
+
+    internal val isEmpty: Boolean get() = entries.isEmpty()
 
     private fun current(): List<Entry> {
         if (entries.isEmpty() || !reader.isOpen) return emptyList()

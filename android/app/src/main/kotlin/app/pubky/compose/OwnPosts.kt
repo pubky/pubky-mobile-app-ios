@@ -1,13 +1,18 @@
 package app.pubky.compose
 
+import androidx.compose.runtime.staticCompositionLocalOf
+import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedKind
 import app.pubky.nexus.FeedReach
 import app.pubky.nexus.FeedSort
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusPost
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusRepository.Key
+import app.pubky.nexus.NexusUser
+import app.pubky.nexus.TimelinePost
 import app.pubky.session.SessionLogin
 
 /**
@@ -21,13 +26,70 @@ import app.pubky.session.SessionLogin
  * Nothing records yet: that comes with the composer and the actions of a card.
  */
 class OwnPosts(
-    reader: NexusReader,
+    private val reader: NexusReader,
     login: SessionLogin,
     now: () -> Long = System::currentTimeMillis,
 ) {
     val published = PublishedPosts(reader, login, now)
     val edited = EditedPosts(reader, login, now)
     val deleted = DeletedPosts(reader, published, now)
+
+    /**
+     * [post] as Nexus gave it, as it is now, and the post it reposts too: the edited text, a tombstone where it is deleted, and the
+     * counts with what the viewer added and took away. The same object when nothing applies. Once per post: the counts are not to be
+     * worked out from counts this has given.
+     */
+    fun shown(post: TimelinePost): TimelinePost {
+        if (isEmpty) return post
+        val edited = edited.shown(post)
+        val own = shown(edited.post)
+        val original = edited.original?.let(::shownOriginal)
+        return if (own === edited.post && original === edited.original) edited else edited.copy(post = own, original = original)
+    }
+
+    /** The same for a post drawn inside another. */
+    fun shown(post: EmbeddedPost): EmbeddedPost = shown(post.asTimelinePost()).let { if (it.post === post.post) post else post.copy(post = it.post) }
+
+    private fun shownOriginal(original: EmbeddedPost): EmbeddedPost =
+        shown(original.post).let { if (it === original.post) original else original.copy(post = it) }
+
+    private fun shown(post: NexusPost): NexusPost {
+        if (post.details.isTombstone) return post
+        val asked = TimelinePost(post, attachments = emptyList())
+        if (deleted.isDeleted(asked)) return post.copy(details = post.details.copy(content = "", deleted = true))
+        val replies = deleted.replyCount(published.replyCount(asked), asked.id)
+        val reposts = published.repostCount(asked)
+        val counts = post.counts
+        return if (replies == counts.replies && reposts == counts.reposts) post else post.copy(counts = counts.copy(replies = replies, reposts = reposts))
+    }
+
+    /** [user] with the posts and replies the viewer has now, when it is the viewer. */
+    fun shown(user: NexusUser): NexusUser {
+        if (isEmpty || user.details.id != reader.viewer) return user
+        val counts = user.counts
+        val posts = deleted.ownPostCount(published.ownPostCount(counts.posts))
+        val replies = deleted.ownReplyCount(published.ownReplyCount(counts.replies))
+        return if (posts == counts.posts && replies == counts.replies) user else user.copy(counts = counts.copy(posts = posts, replies = replies))
+    }
+
+    /** The list of [filter], of which Nexus gave [loaded]: with the new posts on top and without the deleted ones. */
+    fun listed(filter: FeedFilter, loaded: List<TimelinePost>): List<TimelinePost> = deleted.visible(published.onTop(filter, loaded).joinedTo(loaded) { own, rest -> own + rest })
+
+    /** The replies to [parentCompositeId], of which Nexus gave [loaded]: with the new ones at the end and without the deleted ones. */
+    fun replies(parentCompositeId: String, loaded: List<TimelinePost>): List<TimelinePost> =
+        deleted.visible(published.replies(parentCompositeId, loaded).joinedTo(loaded) { own, rest -> rest + own })
+
+    /** [loaded] itself when there is nothing to add. */
+    private inline fun List<TimelinePost>.joinedTo(loaded: List<TimelinePost>, join: (List<TimelinePost>, List<TimelinePost>) -> List<TimelinePost>) =
+        if (isEmpty()) loaded else join(this, loaded)
+
+    /** Forgets what [loaded], a list as Nexus gave it, shows that Nexus knows by now. */
+    fun reconcile(loaded: List<TimelinePost>) {
+        published.reconcile(loaded)
+        deleted.reconcile(loaded)
+    }
+
+    private val isEmpty: Boolean get() = published.isEmpty && edited.isEmpty && deleted.isEmpty
 
     companion object {
         /** Longer than Nexus takes: after this its own answer is what is shown. */
@@ -36,6 +98,9 @@ class OwnPosts(
         internal fun isExpired(recordedAt: Long, now: Long): Boolean = now - recordedAt >= LIFETIME_MILLIS
     }
 }
+
+/** The login's [OwnPosts], for the lists and cards; null, or nothing recorded in it, draws what Nexus gave. */
+val LocalOwnPosts = staticCompositionLocalOf<OwnPosts?> { null }
 
 /** `author:id` of the post at [url]. */
 internal fun compositeIdOf(url: String?): String? = url?.let { NexusRepository.compositeIds(listOf(it)).firstOrNull() }

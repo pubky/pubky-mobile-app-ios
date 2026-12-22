@@ -63,6 +63,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.FeedReach
 import app.pubky.nexus.NexusException
@@ -189,7 +190,7 @@ private val FeedReach.emptyDetailRes: Int
 /**
  * The posts of [holder], Home's or a profile's tab (iOS `PostListView`), and their states: loading on first show, the
  * return to a saved position after process death, and the recording of the position for the next one. Posts by authors the viewer
- * muted are left out ([VisibleFeed]).
+ * muted are left out, and what the viewer has just published or deleted is as they left it ([VisibleFeed]).
  */
 @Composable
 internal fun TimelineList(
@@ -225,7 +226,11 @@ private fun ShownList(
     val filter = state.filter
     val listState = rememberLazyListState()
     val muted = LocalProtections.current.mutedAuthors
-    val visible = remember(state, muted) { VisibleFeed(state, muted) }
+    val own = LocalOwnPosts.current
+    val onTop = own?.published?.onTop(filter, state.posts).orEmpty()
+    val removed = own?.deleted?.removedIds.orEmpty()
+    val visible = remember(state, muted, onTop, removed) { VisibleFeed(state, muted, onTop, removed) }
+    LaunchedEffect(own, state.posts) { own?.reconcile(state.posts) }
 
     // Past a hidden last post, page by page, until one that shows ends the list or Nexus has no more. Also when a mute
     // arrives that hides the last post.
@@ -260,7 +265,7 @@ private fun ShownList(
         LoadPhase.Idle, LoadPhase.Loading -> Loading(tags)
         is LoadPhase.Failed -> FailedFirstLoad(phase.error, tags) { holder.retry() }
         LoadPhase.Loaded -> when (val body = visible.body) {
-            VisibleFeed.Body.Posts -> PostList(holder, state, visible.posts, listState, viewer, tags, openPost, openProfile)
+            VisibleFeed.Body.Posts -> PostList(holder, state, visible.posts, onTop.firstOrNull()?.id, listState, viewer, tags, openPost, openProfile)
             VisibleFeed.Body.Empty -> EmptyList(emptyTitle, emptyDetail, tags)
             VisibleFeed.Body.AllMuted -> EmptyList(emptyTitle, stringResource(R.string.home_empty_muted), tags)
             is VisibleFeed.Body.PagingFailed -> FailedFirstLoad(body.error, tags) { holder.loadMore() }
@@ -275,21 +280,24 @@ private fun PostList(
     state: HomeTimelineState,
     /** Those of [state] that are shown. */
     posts: List<TimelinePost>,
+    /** The newest post the viewer has just published, if Nexus has not listed it yet. */
+    newestOwn: String?,
     listState: LazyListState,
     viewer: String,
     tags: ListTags,
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
 ) {
-    // A new list, or a refresh error row, arriving while the very top is shown keeps the very top, so what a refresh
+    // A new list, a post of the viewer's own, or a refresh error row, arriving while the very top is shown keeps the very top, so what a refresh
     // brought, or why it failed, is seen (the list keeps its offset, as iOS's does). Anywhere else the post at the top
     // stays in place when the new list holds it, which is the lazy list's own rule (it follows the row's key); a refresh
     // replaces the list with its first page, so a post further down is no longer there to keep. Runs before the change
     // is measured, so the position read is the one the old rows were shown at.
-    val seen = remember { SeenTop(state.generation, state.lastError) }
+    val seen = remember { SeenTop(state.generation, state.lastError, newestOwn) }
     SideEffect {
-        if (seen.generation != state.generation || seen.error !== state.lastError) {
+        if (seen.generation != state.generation || seen.error !== state.lastError || seen.newestOwn != newestOwn) {
             seen.generation = state.generation
+            seen.newestOwn = newestOwn
             seen.error = state.lastError
             if (listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0) listState.requestScrollToItem(0)
         }
@@ -300,7 +308,7 @@ private fun PostList(
 
     // Only a list with posts gets here: what a launch's time to full display is measured to.
     ReportDrawn()
-    val now = remember(state.generation, state.posts.size) { System.currentTimeMillis() }
+    val now = remember(state.generation, state.posts.size, newestOwn) { System.currentTimeMillis() }
     RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
         LazyColumn(
             state = listState,
@@ -535,8 +543,8 @@ internal fun anchorOf(listState: LazyListState): ScrollAnchor? {
     return ScrollAnchor(post.key as String, 0)
 }
 
-/** The list generation and refresh error [PostList] last saw; not state, as reading or writing it must not recompose. */
-private class SeenTop(var generation: Int, var error: NexusException?)
+/** The list generation, refresh error and newest post of the viewer's own [PostList] last saw; not state, as reading or writing it must not recompose. */
+private class SeenTop(var generation: Int, var error: NexusException?, var newestOwn: String?)
 
 /** Keys and content types of the rows that are not posts (posts are keyed by their composite id, a String). */
 internal enum class RowKey { RefreshError, Post, Paging, PagingError }

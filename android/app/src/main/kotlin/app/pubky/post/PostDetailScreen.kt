@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
+import app.pubky.compose.compositeIdOf
 import app.pubky.home.ArticleEnd
 import app.pubky.home.ArticlePart
 import app.pubky.home.ArticlePartRow
@@ -91,9 +93,10 @@ fun PostDetailRoute(
     modifier: Modifier = Modifier,
 ) {
     val pictureUrls = LocalPictures.current?.urls
+    val own = LocalOwnPosts.current
     key(reader.viewer) {
         val holder: PostDetailViewModel =
-            viewModel(key = "post:${reader.viewer}", factory = PostDetailViewModel.factory(reader, post, pictureUrls, seed))
+            viewModel(key = "post:${reader.viewer}", factory = PostDetailViewModel.factory(reader, post, pictureUrls, seed) { own?.published?.post("${post.author}:${post.id}") })
         PostDetailHost(holder, reader.viewer, openPost, openProfile, back, modifier)
     }
 }
@@ -108,12 +111,19 @@ internal fun PostDetailHost(
     back: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val state by holder.state.collectAsStateWithLifecycle()
+    val loaded by holder.state.collectAsStateWithLifecycle()
+    val own = LocalOwnPosts.current
+    LaunchedEffect(own, loaded.replies) { own?.reconcile(loaded.replies) }
+    // What the viewer has just answered comes after what is loaded, and what they deleted is left out. The holder has neither.
+    val replies = own?.takeIf { loaded.repliesPhase == LoadPhase.Loaded }?.replies(holder.compositeId, loaded.replies) ?: loaded.replies
+    val state = if (replies === loaded.replies) loaded else loaded.copy(replies = replies)
     val listState = rememberLazyListState()
     LaunchedEffect(holder) { holder.onAppear() }
     val protections = LocalProtections.current
-    // A moderated article is a card with a placeholder until its reader asks to see it.
-    val article = state.post?.let { post -> state.article.takeUnless { protections.isBlurred(post.id, post.post.tags) } }
+    // A moderated article is a card with a placeholder until its reader asks to see it, and one the viewer has just deleted is a tombstone.
+    val article = state.post?.let { post ->
+        state.article.takeUnless { protections.isBlurred(post.id, post.post.tags) || own?.deleted?.isDeleted(post) == true }
+    }
     val links = rememberPostLinkHandler(openPost, openProfile)
 
     // As Home's: nothing is recorded until the screen has returned to a restored position.
@@ -150,7 +160,9 @@ internal fun PostDetailHost(
             }
         }
     }
-    LoadMoreAtEnd(listState, state.generation, state.replies.lastOrNull()?.id, state.replies.size) { holder.loadMore() }
+    // The end of what Nexus gave, not of what is shown under it.
+    val lastLoaded = if (loaded.replies.isEmpty()) null else loaded.replies.lastOrNull { own?.deleted?.hides(it) != true }?.id ?: ROW_REPLIES
+    LoadMoreAtEnd(listState, loaded.generation, lastLoaded, loaded.replies.size) { holder.loadMore() }
 }
 
 /**
@@ -174,9 +186,9 @@ internal fun LazyListScope.thread(
         when {
             post != null -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
                 val now = remember(post) { System.currentTimeMillis() }
-                Parent(state.parent, now, mentionNames, openPost, openProfile)
+                Parent(state.parent, post.repliedUri, now, mentionNames, openPost, openProfile)
                 if (article != null) {
-                    ArticleTop(post, article, now, openProfile)
+                    ArticleTop(LocalOwnPosts.current?.shown(post) ?: post, article, now, openProfile)
                 } else {
                     PostCard(post, viewer, now, mentionNames = mentionNames, openPost = openPost, openProfile = openProfile, isExpanded = true)
                 }
@@ -201,7 +213,7 @@ internal fun LazyListScope.thread(
         items(parts.size, key = { articleRow(parts[it]) }, contentType = { parts[it].block.javaClass }) {
             ArticlePartRow(parts[it], isFirst = it == 0, mentionNames, links)
         }
-        item(key = ROW_ARTICLE_END, contentType = ROW_ARTICLE_END) { ArticleEnd(post) }
+        item(key = ROW_ARTICLE_END, contentType = ROW_ARTICLE_END) { ArticleEnd(LocalOwnPosts.current?.shown(post) ?: post) }
     }
     item(key = ROW_REPLIES, contentType = ROW_REPLIES) {
         val title = if (state.replies.isEmpty()) {
@@ -225,21 +237,11 @@ internal fun LazyListScope.thread(
                 Modifier.testTag(TestTags.POST_DETAIL_REPLIES_ERROR).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        LoadPhase.Loaded -> if (state.replies.isEmpty()) {
-            item(key = ROW_STATUS) {
-                Text(
-                    text = stringResource(R.string.post_detail_no_replies),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = PubkyColors.MutedForeground,
-                    modifier = Modifier.padding(vertical = Spacing.s2).testTag(TestTags.POST_DETAIL_REPLIES_EMPTY),
-                )
-            }
-        } else {
-            replies(state, viewer, mentionNames, openPost, openProfile, loadMore)
-        }
+        LoadPhase.Loaded -> replies(state, viewer, mentionNames, openPost, openProfile, loadMore)
     }
 }
 
+/** The loaded replies that are shown, which may be none of them, then what becomes of the next page. */
 private fun LazyListScope.replies(
     state: PostDetailState,
     viewer: String,
@@ -262,26 +264,40 @@ private fun LazyListScope.replies(
                 modifier = Modifier.testTag(TestTags.POST_DETAIL_PAGING_ERROR),
             )
         }
+    } else if (state.replies.isEmpty() && state.reachedEnd) {
+        item(key = ROW_STATUS) {
+            Text(
+                text = stringResource(R.string.post_detail_no_replies),
+                style = MaterialTheme.typography.bodyLarge,
+                color = PubkyColors.MutedForeground,
+                modifier = Modifier.padding(vertical = Spacing.s2).testTag(TestTags.POST_DETAIL_REPLIES_EMPTY),
+            )
+        }
     }
 }
 
 /** What the post replies to: the parent, or why it is not there in the words a reposted post's preview uses. */
 @Composable
 private fun Parent(
-    parent: ParentState,
+    loaded: ParentState,
+    uri: String?,
     now: Long,
     mentionNames: MentionNames,
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
 ) {
-    if (parent == ParentState.None) return
+    if (loaded == ParentState.None) return
+    val own = LocalOwnPosts.current
+    // The viewer's own post that Nexus does not have yet.
+    val local = if (loaded is ParentState.Shown) null else compositeIdOf(uri)?.let { own?.published?.post(it) }
+    val parent = if (local == null) loaded else ParentState.Shown(local.asEmbedded())
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s2)) {
         SectionLabel(stringResource(R.string.post_detail_replying_to))
         val tagged = Modifier.testTag(TestTags.POST_DETAIL_PARENT)
         when (parent) {
             ParentState.None -> Unit
             ParentState.Loading -> SpinnerRow()
-            is ParentState.Shown -> ParentPreview(parent.post, now, mentionNames, openPost, openProfile, tagged)
+            is ParentState.Shown -> ParentPreview(own?.shown(parent.post) ?: parent.post, now, mentionNames, openPost, openProfile, tagged)
             ParentState.Missing -> ParentPreview(null, now, mentionNames, openPost, openProfile, tagged)
             is ParentState.Failed -> StatusText(
                 stringResource(messageFor(parent.error)),

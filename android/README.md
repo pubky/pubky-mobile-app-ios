@@ -1160,7 +1160,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest` and `OwnPostsJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1746,9 +1746,10 @@ when it is read.
   recent-first lists without a tag that would admit it, a reply after the loaded ones. A count is Nexus's from before the
   earliest of them plus all of them, or Nexus's count now when that is higher. `record` is told the replies and reposts from before,
   and takes the viewer's own two counts from their cached profile, or from the post published before this one when that dropped the
-  profile, where iOS then adds to Nexus's count and can count one twice. Without a cached profile, or an earlier post that knew
-  its counts, those two can be one too high until a list brings the post or its 15 minutes are up, as on iOS.
-  When the earlier of two reposts of one post is deleted before Nexus has either, it leaves the count of reposts; on iOS its share stays.
+  profile, where iOS then adds to Nexus's count and can count one twice. Where neither knew the counts, or the cached profile had
+  the post already, each outstanding post can be counted twice in those two, until a list brings it or its 15 minutes are up, as on iOS.
+  When the earlier of two reposts of one post is deleted before Nexus has either, it leaves the count of reposts, where on iOS its share
+  stays; once its own entry has expired or a list brought it, the count is one too high here too, until the later entry goes.
 - **`EditedPosts`** puts the new text on every copy indexed up to the moment the homeserver accepted the edit, a reposted one included.
   A later copy is Nexus's answer, and a tombstone always stays one.
 - **`DeletedPosts`** acts before the request starts and takes it back when that fails or is cancelled. A post with replies, reposts or tags,
@@ -1761,7 +1762,26 @@ under way, or a new one while Nexus is still behind, stores it again, as on iOS.
 nothing is shown, recorded or dropped, and a post prepared in another login is not recorded, where iOS relies on its models
 going away with their screen.
 
-Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, and `AccountFeedTest` for the end of a login (JVM).
+The screens ask it, and with nothing recorded they show the very objects Nexus gave:
+
+- **Cards** take a post as Nexus gave it and show `OwnPosts.shown` of it and of the post it reposts (`LocalOwnPosts`): the edited text,
+  then the counts, or a tombstone. So does what a reply answers, and an article on its own screen. Tags and attachments are untouched,
+  so what is blurred stays blurred. The counts are worked out once, from Nexus's.
+- **Home and a profile's lists** (`VisibleFeed`) put the new posts on top and leave out the deleted ones and those by muted authors, new
+  ones included. The holder keeps only what Nexus gave, so the cursor, the end and the asking for the next page stay its own. A new
+  post that arrives while the very top is shown is seen, as after a refresh; anywhere else the list stays where it is.
+- **A post's own screen** puts new replies after the loaded ones and asks for the next page when the last loaded one is on screen. It
+  opens a post Nexus does not know yet from the viewer's own copy, with "No replies yet." where the replies cannot be loaded, as on
+  iOS. The post and its replies are asked for at once, so replies that fail first wait for the answer about the post: once Nexus has it,
+  that is an error like any other. With every loaded reply deleted, the next page is asked for, with its spinner or its Try again.
+  What a reply answers, which iOS does not show, falls back to that copy too. A post deleted there becomes the placeholder.
+- **The viewer's own profile** counts their new and deleted posts and replies.
+- Each list tells `OwnPosts` what Nexus gave it (`reconcile`) in an effect. As on iOS, a post one list has brought then leaves another that
+  was loaded before, until that one refreshes.
+
+Nothing in any build records yet. Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, `OwnPostsTest`, `VisibleFeedTest`,
+`PostDetailViewModelTest`, and `AccountFeedTest` for the end of a login (JVM); `OwnPostsJourneyTest` records into the synthetic feed
+(emulator).
 
 ### Drafts
 
