@@ -13,6 +13,7 @@ import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.TimelinePage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -416,6 +417,71 @@ class HomeTimelineViewModelTest {
         val key = NexusRepository.Key.timeline(first.filter, Fixtures.VIEWER)
         assertNull(cache.read(key, TimelinePage.serializer()))
     }
+
+    @Test
+    fun aRefreshOrPageThatLandsAfterAnAccountSwitchIsNeitherShownNorStored() = test {
+        val cache = cache()
+        val nexus = FakeNexus(
+            firstPage = { count -> Answer.Body(page(if (count == 1) "NEW" else "NEWER", 3_000_000)) },
+        )
+        val holder = loaded(nexus, cache = cache)
+        nexus.hold { it.isFirstPage() || it.isOlderPage() }
+        holder.refresh()
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(2, nexus.heldCount)
+
+        // Another account takes the cache while both requests are out.
+        cache.activate(Fixtures.AUTHOR_B)
+        nexus.releaseHeld()
+        advanceUntilIdle()
+
+        assertEquals("neither the refresh nor the page is shown", ids("NEW"), holder.ids)
+        assertTrue(holder.state.value.lastError is NexusException.Cancelled)
+        assertNull("a dropped page is not a paging failure", holder.state.value.pagingError)
+        assertFalse(holder.state.value.isRefreshing)
+        assertNull(cache.read(NexusRepository.Key.timeline(holder.filter, Fixtures.VIEWER), TimelinePage.serializer()))
+        assertNull("nor stored", cache.read(NexusRepository.Key.user(AUTHOR), NexusUserDetails.serializer()))
+    }
+
+    @Test
+    fun aSecondProcessDeathBeforeTheReturnKeepsTheSavedPosition() = test {
+        val saved = SavedStateHandle()
+        loaded(saved = saved).onScrolled(ScrollAnchor(ids("NEW")[3], 40))
+        val anchor = ScrollAnchor(ids("NEW")[3], 40)
+
+        // Killed, then restarted offline with an empty cache: the first load fails, and the screen's report of what it
+        // shows then is not where the reader was.
+        val offline = afterProcessDeath(saved)
+        val emptyCache = NexusCache(folder.newFolder(), now = { now }, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val failing = holder(FakeNexus(firstPage = { Answer.Failure }), emptyCache, saved = offline)
+        failing.onAppear()
+        advanceUntilIdle()
+        assertTrue(failing.state.value.phase is LoadPhase.Failed)
+        failing.onScrolled(ScrollAnchor(ids("NEW")[0], 0))
+
+        // Killed again, then restarted with the list showing but the screen not yet back at the anchor.
+        val loading = afterProcessDeath(offline)
+        val shown = holder(FakeNexus(), saved = loading)
+        assertEquals(anchor, shown.restoredAnchor)
+        shown.onAppear()
+        advanceUntilIdle()
+        shown.onScrolled(ScrollAnchor(ids("NEW")[0], 0))
+
+        // Killed a third time: the position is still the one saved before the first.
+        val third = afterProcessDeath(loading)
+        val last = holder(FakeNexus(), saved = third)
+        assertEquals(anchor, last.restoredAnchor)
+
+        // Once the screen has returned to it, scrolling is recorded again.
+        last.consumeRestoredAnchor()
+        last.onScrolled(ScrollAnchor(ids("NEW")[5], 0))
+        assertEquals(ScrollAnchor(ids("NEW")[5], 0), holder(FakeNexus(), saved = afterProcessDeath(third)).restoredAnchor)
+    }
+
+    /** What survives process death: the saved values, in a new handle. */
+    private fun afterProcessDeath(from: SavedStateHandle): SavedStateHandle =
+        SavedStateHandle(from.keys().associateWith { from.get<Any?>(it) })
 
     @Test
     fun aColdOfflineLaunchShowsTheCachedPageAndTheScrollAnchor() = test {

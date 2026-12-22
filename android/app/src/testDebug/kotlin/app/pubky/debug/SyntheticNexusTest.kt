@@ -14,6 +14,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import java.net.URI
 import kotlin.time.Duration.Companion.seconds
 
@@ -28,19 +29,19 @@ class SyntheticNexusTest {
     private val now = 1_800_000_000_000L
 
     /** Home's reads over [nexus], as the debug build wires them, with the cache activated for the synthetic viewer. */
-    private suspend fun repository(nexus: SyntheticNexus): NexusRepository {
-        val source = syntheticHomeFeed(folder.root, nexus)
+    private suspend fun repository(nexus: SyntheticNexus, root: File = folder.root, now: Long = this.now): NexusRepository {
+        val source = syntheticHomeFeed(root, nexus)
         val repository = NexusRepository(
             client = NexusClient(source.transport),
             endpoints = NexusEndpoints(source.configuration),
             v1MediaNames = source.v1MediaNames,
             cache = NexusCache(source.cacheDirectory, now = { now }),
         )
-        return NexusReader(source.viewer, repository).activated()
+        return NexusReader(source.viewer, repository).read { activated, _ -> activated }
     }
 
     private fun source(script: SyntheticNexus.Script = SyntheticNexus.Script(failOlderPages = emptySet(), newPostsPerRefresh = 0)) =
-        SyntheticNexus(clock = { now }, latencyMillis = 0, script = script)
+        SyntheticNexus(origin = now, latencyMillis = 0, script = script)
 
     @Test
     fun itsCacheIsNotTheOneRealAccountsUseAndItsHostNeverResolves() {
@@ -94,13 +95,33 @@ class SyntheticNexusTest {
     }
 
     @Test
-    fun aSourceBuiltLaterTheSameDayAnswersTheSamePostsAsItsCacheHolds() = runTest(timeout = 10.seconds) {
-        val morning = SyntheticNexus(clock = { now }, latencyMillis = 0)
-        val evening = SyntheticNexus(clock = { now + 5 * 3_600_000 }, latencyMillis = 0)
+    fun aProcessStartedAfterMidnightPagesOnFromTheCachedPageWithoutAGap() = runTest(timeout = 10.seconds) {
+        val root = folder.newFolder("cache")
+        val beforeMidnight = 1_798_675_140_000L // 2026-12-30T23:59:00Z
+        val afterMidnight = beforeMidnight + 2 * 60_000
+        val script = { SyntheticNexus.Script(failOlderPages = emptySet(), newPostsPerRefresh = 0) }
         val viewer = SyntheticNexus.VIEWER.id
-        val cached = repository(morning).fetchTimeline(FeedFilter(), viewer).posts
-        val answered = repository(evening).fetchTimeline(FeedFilter(), viewer).posts
-        assertEquals(cached.map { it.id to it.details.indexedAt }, answered.map { it.id to it.details.indexedAt })
+
+        // The first process caches the first page just before midnight, then dies.
+        val first = SyntheticNexus(origin = syntheticOrigin(root, beforeMidnight), latencyMillis = 0, script = script())
+        val cached = repository(first, root, beforeMidnight).fetchTimeline(FeedFilter(), viewer).posts
+
+        // The next one starts after midnight, shows that cached page and pages on from its cursor.
+        val origin = syntheticOrigin(root, afterMidnight)
+        assertEquals("the origin is kept while the cache exists", beforeMidnight, origin)
+        val second = SyntheticNexus(origin = origin, latencyMillis = 0, script = script())
+        val page = repository(second, root, afterMidnight)
+            .fetchMoreTimeline(FeedFilter(), viewer, before = cached.last().details.indexedAt, skip = cached.size)
+
+        assertEquals("the page repeats the cached page's last two posts: no gap", cached.takeLast(2).map { it.id }, page.take(2).map { it.id })
+        assertEquals(second.compositeIds.subList(8, 18), page.map { it.id })
+    }
+
+    @Test
+    fun withoutACacheTheFeedStartsAgainFromNow() {
+        val root = folder.newFolder("fresh")
+        assertEquals(1_000L, syntheticOrigin(root, 1_000L))
+        assertEquals("no cache directory yet: the recorded origin does not apply", 2_000L, syntheticOrigin(root, 2_000L))
     }
 
     @Test

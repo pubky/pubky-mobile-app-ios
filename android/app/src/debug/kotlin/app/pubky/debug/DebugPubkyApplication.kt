@@ -17,7 +17,7 @@ import java.io.File
  * on an empty cache and the failed refresh on a cached one. See android/README.md, "Synthetic feed".
  */
 class DebugPubkyApplication : PubkyApplication() {
-    val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus() }
+    val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir)) }
 
     override fun createContainer(): AppContainer = AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus))
 
@@ -64,3 +64,21 @@ fun syntheticHomeFeed(cacheRoot: File, nexus: SyntheticNexus): HomeFeedSource = 
     v1MediaNames = SyntheticNexus.NO_V1_MEDIA,
     cacheDirectory = File(cacheRoot, SyntheticNexus.CACHE_DIRECTORY_NAME),
 )
+
+/**
+ * The synthetic feed's origin ([SyntheticNexus]'s `origin`): the one recorded beside its cache under [cacheRoot] while
+ * that cache exists, else [now], recorded. A cached page and the source a later process builds then agree on every
+ * timestamp, across midnight and restarts, so paging on from a cached page's cursor finds its place. When the system
+ * purges the cache directory, the feed starts again from the current time.
+ */
+fun syntheticOrigin(cacheRoot: File, now: Long = System.currentTimeMillis()): Long {
+    val record = File(cacheRoot, ORIGIN_FILE_NAME)
+    val cache = File(cacheRoot, SyntheticNexus.CACHE_DIRECTORY_NAME)
+    if (cache.isDirectory) record.takeIf { it.isFile }?.readText()?.trim()?.toLongOrNull()?.let { return it }
+    cacheRoot.mkdirs()
+    record.writeText(now.toString())
+    return now
+}
+
+/** Beside the cache directory, not in it: activating the cache removes every file it does not know. */
+private const val ORIGIN_FILE_NAME = "nexus-cache-synthetic.origin"

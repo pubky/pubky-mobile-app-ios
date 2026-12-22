@@ -100,11 +100,17 @@ class HomeTimelineViewModel(
         return viewModelScope.launch { loadNextPage(requested, before, skip) }
     }
 
-    /** Records the post at the top of the visible list, for [restoredAnchor] after process death. */
-    fun onScrolled(anchor: ScrollAnchor?) {
+    /**
+     * Records the post at the top of the visible list, for [restoredAnchor] after process death. Ignored while a restored
+     * anchor is still to be applied: until the screen has returned to it ([consumeRestoredAnchor]), what it shows (the
+     * loading state, a failed first load, the top of the list before the return) is not where the reader was, and
+     * recording it would lose the saved position at the next process death.
+     */
+    fun onScrolled(anchor: ScrollAnchor) {
+        if (restoredAnchor != null) return
         savedState[KEY_VIEWER] = reader.viewer
-        savedState[KEY_POST] = anchor?.postId
-        savedState[KEY_OFFSET] = anchor?.offset ?: 0
+        savedState[KEY_POST] = anchor.postId
+        savedState[KEY_OFFSET] = anchor.offset
     }
 
     /** The screen has used [restoredAnchor] (or found its post missing): it applies once. */
@@ -133,10 +139,9 @@ class HomeTimelineViewModel(
         try {
             // A pull shows its indicator at once; no cache read comes first.
             if (force) markBusy(showedCache = false)
-            val repository = reader.activated()
             if (!force) {
                 var showedCache = false
-                when (val cached = repository.cachedTimeline(filter, reader.viewer)) {
+                when (val cached = reader.read { repository, _ -> repository.cachedTimeline(filter, reader.viewer) }) {
                     is LocalFirstRead.Fresh -> {
                         apply(cached.value)
                         return
@@ -149,7 +154,8 @@ class HomeTimelineViewModel(
                 }
                 markBusy(showedCache)
             }
-            val page = repository.fetchTimeline(filter, reader.viewer)
+            // Stored, and returned, only while the cache is still this account's ([NexusReader.read]).
+            val page = reader.read { repository, epoch -> repository.fetchTimeline(filter, reader.viewer, epoch) }
             currentCoroutineContext().ensureActive()
             apply(page)
             mutableState.update { it.copy(lastError = null) }
@@ -186,7 +192,9 @@ class HomeTimelineViewModel(
 
     private suspend fun loadNextPage(requested: Int, before: Long, skip: Int) {
         try {
-            val older = reader.activated().fetchMoreTimeline(filter, reader.viewer, before, skip)
+            val older = reader.read { repository, epoch ->
+                repository.fetchMoreTimeline(filter, reader.viewer, before, skip, epoch)
+            }
             // The cursor came from the list as it was when the page was asked for; if a load has replaced it since,
             // this page does not continue the list on screen.
             if (requested != state.value.generation) return

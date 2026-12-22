@@ -114,11 +114,13 @@ dependencies {
 }
 
 /**
- * Proves that the debug build's synthetic feed (src/debug/) is in no other APK: every dex file and the manifest of each
- * minified and release APK is searched for what only that code holds (its `.invalid` Nexus host, its cache directory
- * name, its package and its application class), and the build fails if any is there. The debug APK is searched too and
- * must hold all of them, so the search is shown to find what it looks for. Runs with every `assemble` of the variant,
- * so CI's `assembleMinified` runs it.
+ * A marker-based check that the debug build's synthetic feed (src/debug/) is in no other APK: every dex file and the
+ * manifest of each minified and release APK is searched for strings only that code holds, and the build fails if any is
+ * there. The markers are its `.invalid` Nexus host, its cache directory name, a fixture author's name (content, which
+ * R8 does not rename), its package and its application class. The debug APK is searched too and must hold all of them,
+ * so the search is shown to find what it looks for; a variant with no APK to search fails. Runs with every `assemble`
+ * of the variant, so CI's `assembleMinified` runs it. It is a search for known strings, not a proof that no other
+ * debug code is present.
  */
 abstract class SyntheticFeedCheck : DefaultTask() {
     @get:InputFiles
@@ -139,6 +141,7 @@ abstract class SyntheticFeedCheck : DefaultTask() {
     fun check() {
         val artifacts = loader.get().load(apkDirectory.get())
             ?: throw GradleException("No APK found in ${apkDirectory.get().asFile}")
+        if (artifacts.elements.isEmpty()) throw GradleException("No APK listed in ${apkDirectory.get().asFile}: nothing was searched")
         val lines = mutableListOf<String>()
         for (element in artifacts.elements) {
             val apk = File(element.outputFile)
@@ -176,7 +179,13 @@ abstract class SyntheticFeedCheck : DefaultTask() {
 
     companion object {
         /** What only src/debug/ holds: kept in step with SyntheticNexus and DebugPubkyApplication. */
-        val MARKERS = listOf("synthetic-nexus.invalid", "nexus-cache-synthetic", "app/pubky/debug/", "DebugPubkyApplication")
+        val MARKERS = listOf(
+            "synthetic-nexus.invalid",
+            "nexus-cache-synthetic",
+            "Fixture Ada",
+            "app/pubky/debug/",
+            "DebugPubkyApplication",
+        )
     }
 }
 

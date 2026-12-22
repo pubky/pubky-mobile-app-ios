@@ -80,9 +80,11 @@ Package names (`namespace = "app.pubky"`) are independent of the application ID:
 Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today that is the
 synthetic feed (`src/debug/`, see [Home feed](#home-feed)) and two dependencies from Compose: the preview tooling
 (`ui-tooling`) and the test manifest (`ui-test-manifest`). Every `assemble` of a variant runs
-`check<Variant>SyntheticFeed` (`app/build.gradle.kts`), which searches the APK's dex files and manifest for what only
-the synthetic feed holds: the minified and release builds fail if they contain any of it, and the debug build fails if
-it lacks any, so the search is known to find what it looks for. Its result is in
+`check<Variant>SyntheticFeed` (`app/build.gradle.kts`), a marker-based check: it searches the APK's dex files and
+manifest for strings only the synthetic feed holds (its `.invalid` host, its cache directory name, a fixture author's
+name, which R8 cannot rename, its package and its application class). The minified and release builds fail if they
+contain any marker, the debug build fails if it lacks any, so the search is known to find what it looks for, and a
+variant with no APK to search fails. It finds those strings, not every trace of debug code. Its result is in
 `app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
 
 ## Identity
@@ -444,10 +446,10 @@ Then add the macOS and Windows `aapt2` entries again if the AGP version changed 
 
 ## Home feed
 
-`app.pubky.home.HomeTimelineViewModel` is the iPhone app's `HomeTimelineModel` for the default stream (everyone, newest
-first), over `NexusRepository` and `NexusCache`. No screen shows it yet; the list and the post card come next. Only the
-debug build supplies a feed (below); the minified and release builds have none, until M3 brings sign-in and the
-protections real feeds need.
+`app.pubky.home.HomeTimelineViewModel` is the iPhone app's `HomeTimelineModel` for the default stream (network reach,
+newest first, as `FeedFilter` and iOS default), over `NexusRepository` and `NexusCache`. No screen shows it yet; the
+list and the post card come next. Only the debug build supplies a feed (below); the minified and release builds have
+none, until M3 brings sign-in and the protections real feeds need.
 
 - Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
   shows the loading state; a first load that fails with nothing cached is a failure with a retry; a refresh that fails
@@ -458,9 +460,12 @@ protections real feeds need.
 - Races, as iOS's `FeedPagingRaceTests`: a page asked for before the list was replaced is dropped when it lands, and its
   failure shows nothing; rows stay unique when pages overlap (only new ids are appended); a full page of repeats is not
   the end; one page request at a time.
-- The holder belongs to one viewer, and a holder whose account is no longer the cache's owner stops (`NexusReader`): it
-  never shows or writes another account's feed. For process death it keeps only a scroll anchor (the top post's id and
-  offset) with the viewer it belongs to, in its `SavedStateHandle`; another account's holder never reads it.
+- The holder belongs to one viewer and reads through its `NexusReader`, whose ownership of the cache is the epoch it
+  activated it at. Every fetch commits under that epoch and its result is returned only if the cache still has that
+  owner, so after another account takes the cache nothing the old holder fetches is stored there, `user:` keys included,
+  or shown; the old holder's next read fails as cancelled. For process death it keeps only a scroll anchor (the top
+  post's id and offset) with the viewer it belongs to, in its `SavedStateHandle`; another account's holder never reads
+  it.
 - Additions iOS does not have: only the current load ends the refreshing state, and the stop above.
 
 ### Synthetic feed (debug)
@@ -471,11 +476,11 @@ cache run unchanged and no request leaves the app. Its host is `synthetic-nexus.
 is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholder Cy". Its cache is
 `nexus-cache-synthetic/`, beside and apart from the `nexus-cache/` real accounts will use.
 
-- 42 posts, 7 minutes apart from the start of the day (UTC), so a process started later the same day (after process
-  death) answers with the posts its cache holds. Each older page repeats the two posts before its cursor; the last
-  page is short. Among them: tags, a reply, the viewer's own repost, a quote, a long post, an author without a name
-  and one without a profile, a deleted post, links and mentions as text, attachments, and reposts of a deleted and of
-  a missing post.
+- 42 posts, 7 minutes apart counting back from an origin recorded beside the cache (`nexus-cache-synthetic.origin`) and
+  kept while that cache exists, so a later process, after midnight or days later, answers with the posts its cached page
+  holds and pages on from its cursor. Each older page repeats the two posts before its cursor; the last page is short.
+  Among them: tags, a reply, the viewer's own repost, a quote, a long post, an author without a name and one without a
+  profile, a deleted post, links and mentions as text, attachments, and reposts of a deleted and of a missing post.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - The launch extra `--ei pubky.synthetic.failFirstPages N` makes the next N first-page requests fail.

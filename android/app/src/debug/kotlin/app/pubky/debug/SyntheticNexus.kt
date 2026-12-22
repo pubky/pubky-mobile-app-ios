@@ -31,8 +31,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
  *
- * The feed: [POST_COUNT] posts, newest first, [STEP_MILLIS] apart from the start of the day (UTC) the source was built
- * in, so a process started later the same day, after process death, answers with the posts its cache holds.
+ * The feed: [POST_COUNT] posts, newest first, [STEP_MILLIS] apart counting back from [origin]. The debug app keeps one
+ * origin for as long as its synthetic cache exists ([syntheticOrigin]), so a process started later (after process death,
+ * on another day) answers with the posts the cached page holds and pages on from its cursor without a gap.
  * Each older page starts [OVERLAP] posts before its cursor, so consecutive pages overlap as Nexus's can; the last page is
  * short, which is the end of the list. Among the posts: reposts (plain, quoted, of a deleted original and of one Nexus
  * does not have), a deleted post, a reply, a long post, attachments, tags, links and mentions as text, and authors
@@ -44,7 +45,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * change it.
  */
 class SyntheticNexus(
-    clock: () -> Long = System::currentTimeMillis,
+    /** When the newest post was indexed, in epoch milliseconds; every timestamp of the feed counts from it. */
+    origin: Long = System.currentTimeMillis(),
     /** How long each answer takes, so loading states can be seen; 0 in tests. */
     private val latencyMillis: Long = DEFAULT_LATENCY_MILLIS,
     val script: Script = Script(),
@@ -62,7 +64,7 @@ class SyntheticNexus(
         val olderPageRequests = AtomicInteger(0)
     }
 
-    private val base: Long = clock() / DAY_MILLIS * DAY_MILLIS
+    private val base: Long = origin
     private val feed: List<NexusPost> = buildFeed()
 
     /** Posts that arrived after the first first-page request, newest first. */
@@ -302,7 +304,6 @@ class SyntheticNexus(
         const val OVERLAP = 2
         const val STEP_MILLIS = 7 * 60 * 1000L
         const val DEFAULT_LATENCY_MILLIS = 600L
-        private const val DAY_MILLIS = 24 * 60 * 60 * 1000L
         private const val DELETED_ORIGINAL = 900
         private const val MISSING_ORIGINAL = 901
         private const val ARRIVED_FROM = 1000
