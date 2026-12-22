@@ -242,6 +242,7 @@ class TestnetTests(unittest.TestCase):
             completed = subprocess.run(
                 ["bash", str(SCRIPT), "testnet", "app.apk", "test.apk"], capture_output=True, text=True, env=env, timeout=60
             )
+            self.outputs = sorted(path.name for path in (root / "out").glob("testnet-[0-9]*"))
             return completed, log.read_text().splitlines()
 
     @staticmethod
@@ -277,6 +278,8 @@ class TestnetTests(unittest.TestCase):
             "clear", "signerRefuses",
             "clear", "signIn", "signOut",
         ])
+        ran = [step for step in order if step != "clear"]
+        self.assertEqual(self.outputs, [f"testnet-{n:02d}-{step}.txt" for n, step in enumerate(ran, start=1)])
         for port in (1001, 1002, 1003, 1004):
             self.assertIn(f"-s emulator-5554 reverse tcp:{port} tcp:{port}", calls)
 

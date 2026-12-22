@@ -380,7 +380,8 @@ cmd_testnet() {
       broken=""
       device shell pm clear "$TESTNET_APP" | grep Success > /dev/null || die "could not clear $TESTNET_APP"
     fi
-    output="$out/testnet-$(printf '%02d' $((++count)))-$method.txt"
+    count=$((count + 1))  # not inside $(…), whose changes are lost
+    output="$out/testnet-$(printf '%02d' "$count")-$method.txt"
     ended=0
     device shell am instrument -w -r -e class "$TESTNET_CLASS#$method" \
       -e testnetControl "$control" -e testnetPkarrRelay "$pkarr_relay" -e testnetInbox "$inbox" \

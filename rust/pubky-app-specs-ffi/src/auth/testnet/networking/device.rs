@@ -205,7 +205,7 @@ impl DeviceTestnet {
             admin.storage().put(path, body).await.map_err(fail)?;
         }
         // A device that asks before the relay has found a record on the DHT is told there is none, and a sign-in without a
-        // user record is refused. So an account is handed out once the relay serves both records.
+        // user record fails. So an account is handed out once the relay serves both records.
         for key in [&homeserver, &identity.public_key()] {
             self.served_by_the_relay(key).await?;
         }
@@ -340,8 +340,10 @@ impl DeviceTestnet {
 
     async fn answer(&mut self, line: &str) -> Answer {
         let (command, argument) = line.split_once(' ').unwrap_or((line, ""));
-        // Whatever the command, nothing is held up after it unless it is `hold`.
-        let held = self.held.take();
+        // Any other command may send a request with a bearer itself, which would wait for the lock.
+        if command != "expire" {
+            self.held = None;
+        }
         match command {
             // -> the new account's pubky and the one it muted
             "account" => self.new_account().await,
@@ -354,7 +356,7 @@ impl DeviceTestnet {
             }
             "hold" => self.hold().await,
             // -> how many bearers
-            "expire" => Self::expire(held.ok_or("nothing is held")?).await,
+            "expire" => Self::expire(self.held.take().ok_or("nothing is held")?).await,
             // Every bearer minted so far, by anyone: compare two answers.
             "mints" => Ok(mints(&self.counter).await.to_string()),
             "grants" => Ok(self.app_grants().await?.len().to_string()),
@@ -506,11 +508,18 @@ async fn as_the_device_does() {
 
     let secret = sign_in().await;
     ask(control, "offline").await.unwrap();
-    assert!(matches!(restore(&secret).await, Err(AppError::Network)));
+    assert_eq!(
+        restore(&secret).await.err(),
+        Some(AppError::HomeserverUnreachable)
+    );
     ask(control, "online").await.unwrap();
     let before = number(control, "mints").await;
     let session = restore(&secret).await.unwrap();
     assert_eq!(number(control, "mints").await, before + 1);
+
+    // A held lock ends with the next command, which has a bearer of its own to be looked up.
+    ask(control, "hold").await.unwrap();
+    assert_eq!(number(control, "grants").await, 1);
 
     ask(control, "hold").await.unwrap();
     let reads = futures_util::future::join_all((0..8).map(|_| {

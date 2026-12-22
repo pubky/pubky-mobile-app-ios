@@ -1570,6 +1570,7 @@ where `force-stop` and `-S` do not.
 
 `TestnetAccountTest` (`src/androidTestDebug/`, `app.pubky.testnet`) runs `AccountGraph.on` as the debug build does, the engine,
 stores, Keystore, holder, preferences and `RustGrantClient` included, against a pubky homeserver that exists only for the run.
+It leaves out the account's feed, which the debug build adds and which needs Nexus.
 `../scripts/ci-android-emulator.sh testnet` starts that homeserver and runs the test's methods one by one, on the script's own
 emulator and no other device. **No CI job runs it yet.**
 
