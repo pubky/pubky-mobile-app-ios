@@ -640,7 +640,7 @@ jobs:
   # with KVM: every test against the debug build, then the Rust smoke test and the Nexus tests against the minified (R8)
   # build, then
   # rust-adapter's own tests in its debug test APK and with R8 over it, then a cold start of the minified app with a
-  # screenshot. Installs the APKs android-build made. scripts/ci-android-emulator.sh
+  # screenshot, then the debug build's account code against a testnet on the runner. Installs the APKs android-build made, and builds that testnet. scripts/ci-android-emulator.sh
   # pins and checks the emulator and image. arm64-v8a is not run anywhere in CI (no ARM64 emulator on these runners).
   android-emulator:
     needs: [preflight, android-build]
@@ -669,6 +669,22 @@ jobs:
         with:
           name: android-adapter-test-apks
           path: adapter-apks
+
+      # The host side of the account's testnet run is one of the crate's tests. rust-linux-tests owns and saves this cache.
+      - name: Restore the Cargo cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/pubky-app-specs-ffi/target
+          key: cargo-linux-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust/pubky-app-specs-ffi/rust-toolchain.toml', 'rust/pubky-app-specs-ffi/Cargo.lock') }}
+          restore-keys: |
+            cargo-linux-test-v1-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build the testnet
+        run: scripts/ci-android-emulator.sh testnet-build
 
       # GitHub's documented way to let the runner user open /dev/kvm.
       - name: Enable KVM
@@ -713,6 +729,10 @@ jobs:
 
       - name: Cold start of the minified app
         run: scripts/ci-android-emulator.sh launch apks/minified/app-minified.apk app.pubky.mobile.minified
+
+      # Last: it takes the emulator off every network and clears the debug app's data.
+      - name: The account against a testnet
+        run: scripts/ci-android-emulator.sh testnet apks/debug/app-debug.apk apks/androidTest/debug/app-debug-androidTest.apk
 
       - name: Stop the emulator
         if: always()

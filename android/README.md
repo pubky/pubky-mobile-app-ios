@@ -562,7 +562,8 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
   `android-adapter-test-apks`), and keeps the emulator's log, logcat, the instrumentation output and
   the screenshot as the `android-emulator-output` artifact for 14 days.
 
-The script can also run [the account against a testnet](#the-account-against-a-testnet); the job does not do so yet.
+Last, the job runs [the account against a testnet](#the-account-against-a-testnet), whose host side it builds from
+`rust-linux-tests`' Cargo cache.
 
 The script's `install` and `start` refuse to run without a usable `/dev/kvm` on Linux x86_64, so it never starts an
 emulator on this server (its other commands only drive `adb`). No ARM64
@@ -1572,7 +1573,7 @@ where `force-stop` and `-S` do not.
 stores, Keystore, holder, preferences and `RustGrantClient` included, against a pubky homeserver that exists only for the run.
 It leaves out the account's feed, which the debug build adds and which needs Nexus.
 `../scripts/ci-android-emulator.sh testnet` starts that homeserver and runs the test's methods one by one, on the script's own
-emulator and no other device. **No CI job runs it yet.**
+emulator and no other device. CI's `android-emulator` job runs it last.
 
 ```sh
 scripts/ci-android-emulator.sh testnet-build               # the host side; needs Rust
