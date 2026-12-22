@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
+import app.pubky.home.MentionNames
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
@@ -90,6 +91,9 @@ class ComposerModel(
     }
 
     val mentions = MentionSearch(reader, scope)
+
+    /** Of the people the post that is answered or reposted mentions. */
+    val mentionNames = MentionNames(reader, scope)
 
     var phase: Phase by mutableStateOf(Phase.Editing)
         private set
