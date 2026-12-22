@@ -16,7 +16,7 @@ import java.io.File
  * `--ei pubky.synthetic.failFirstPages N` makes the next N first-page requests fail, which shows the first-load error
  * on an empty cache and the failed refresh on a cached one; `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do
  * the same for the requests for a single post and for a post's first replies, and `pubky.synthetic.failProfiles` for a
- * profile. See android/README.md, "Synthetic feed".
+ * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail. See android/README.md, "Synthetic feed".
  */
 class DebugPubkyApplication : PubkyApplication() {
     val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir)) }
@@ -34,6 +34,7 @@ class DebugPubkyApplication : PubkyApplication() {
             val extras = activity.intent?.extras ?: return
             val script = syntheticNexus.script
             if (extras.containsKey(EXTRA_FAIL_FIRST_PAGES)) script.firstPagesToFail.set(extras.getInt(EXTRA_FAIL_FIRST_PAGES))
+            if (extras.containsKey(EXTRA_FAIL_FILTERS)) script.filtersToFail.set(extras.getInt(EXTRA_FAIL_FILTERS))
             if (extras.containsKey(EXTRA_FAIL_POSTS)) script.postsToFail.set(extras.getInt(EXTRA_FAIL_POSTS))
             if (extras.containsKey(EXTRA_FAIL_PROFILES)) script.profilesToFail.set(extras.getInt(EXTRA_FAIL_PROFILES))
             if (extras.containsKey(EXTRA_FAIL_REPLIES)) script.repliesToFail.set(extras.getInt(EXTRA_FAIL_REPLIES))
@@ -54,6 +55,7 @@ class DebugPubkyApplication : PubkyApplication() {
 
     companion object {
         const val EXTRA_FAIL_FIRST_PAGES = "pubky.synthetic.failFirstPages"
+        const val EXTRA_FAIL_FILTERS = "pubky.synthetic.failFilters"
         const val EXTRA_FAIL_POSTS = "pubky.synthetic.failPosts"
         const val EXTRA_FAIL_PROFILES = "pubky.synthetic.failProfiles"
         const val EXTRA_FAIL_REPLIES = "pubky.synthetic.failReplies"

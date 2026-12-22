@@ -3,6 +3,7 @@ package app.pubky.home
 import androidx.lifecycle.SavedStateHandle
 import app.pubky.nexus.CrateRulesV1MediaNames
 import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.FeedKind
 import app.pubky.nexus.FeedReach
 import app.pubky.nexus.FeedSort
 import app.pubky.nexus.Fixtures
@@ -20,12 +21,14 @@ import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.TimelinePage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -449,6 +452,258 @@ class HomeTimelineViewModelTest {
         nexus.releaseHeld()
         advanceUntilIdle()
         assertNull("nobody is waiting for that page", holder.state.value.pagingError)
+    }
+
+    // Another filter
+
+    private val friends = FeedFilter(reach = FeedReach.FRIENDS)
+
+    /** Friends' first page is FRIEND0…9 and its older page FRIENDOLD0…9; every other stream answers as [FakeNexus] does. */
+    private fun nexusWithFriends() = FakeNexus().apply {
+        stream = { request ->
+            when {
+                request.queryValue("source") != "friends" -> null
+                request.isOlderPage() -> Answer.Body(page("FRIENDOLD", 500_000))
+                else -> Answer.Body(page("FRIEND", 2_000_000))
+            }
+        }
+    }
+
+    private fun NexusHttpRequest.isFor(source: String) = queryValue("source") == source
+
+    @Test
+    fun anotherFilterEmptiesTheListAndLoadsItsOwn() = test {
+        val nexus = nexusWithFriends()
+        val holder = loaded(nexus)
+        nexus.hold { it.isFor("friends") }
+        holder.apply(friends)
+        assertTrue("nothing of the old list stays", holder.state.value.posts.isEmpty())
+        advanceUntilIdle()
+        assertEquals(LoadPhase.Loading, holder.state.value.phase)
+        assertEquals(friends, holder.state.value.filter)
+
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertEquals(ids("FRIEND"), holder.ids)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+    }
+
+    @Test
+    fun theFilterAlreadyShownChangesNothing() = test {
+        val nexus = FakeNexus()
+        val holder = loaded(nexus)
+        val before = holder.state.value
+        holder.apply(FeedFilter(reach = FeedReach.ALL))
+        advanceUntilIdle()
+        assertEquals(before, holder.state.value)
+        assertEquals(1, nexus.firstPageRequests.size)
+    }
+
+    /** The transport here finishes a request whose caller has gone, so the old filter's answer really arrives late. */
+    @Test
+    fun aFirstPageOfThePreviousFilterThatLandsOrFailsLateChangesNothing() = test {
+        for (late in listOf(Answer.Body(page("LATE", 4_000_000)), Answer.Failure)) {
+            directory = folder.newFolder()
+            val nexus = nexusWithFriends()
+            nexus.firstPage = { late }
+            nexus.hold { it.isFor("all") }
+            var finished = 0
+            val transport = object : NexusTransport {
+                override suspend fun execute(request: NexusHttpRequest): NexusHttpResponse = withContext(NonCancellable) {
+                    try {
+                        nexus.execute(request)
+                    } finally {
+                        if (request.isFor("all")) finished += 1
+                    }
+                }
+            }
+            val holder = holder(transport)
+            holder.onAppear()
+            advanceUntilIdle()
+            holder.apply(friends)
+            advanceUntilIdle()
+            assertEquals(ids("FRIEND"), holder.ids)
+            val shown = holder.state.value
+
+            nexus.releaseHeld()
+            advanceUntilIdle()
+            assertEquals("the old answer did arrive", 1, finished)
+            assertEquals(shown, holder.state.value)
+        }
+    }
+
+    @Test
+    fun aLaterPageOfThePreviousFilterThatLandsOrFailsWhileTheNewOneLoadsChangesNothing() = test {
+        for (late in listOf(Answer.Body(page("OLD", 1_000_000)), Answer.Failure)) {
+            directory = folder.newFolder()
+            val nexus = FakeNexus(olderPage = { _, _ -> late })
+            val holder = loaded(nexus)
+            nexus.hold { it.isOlderPage() }
+            holder.loadMore()
+            advanceUntilIdle()
+            holder.apply(friends)
+            // The old page goes, and the new filter's request, not made yet, is held.
+            nexus.releaseHeld()
+            nexus.hold { it.isFor("friends") }
+            advanceUntilIdle()
+            assertEquals(1, nexus.heldCount)
+            assertTrue(holder.state.value.posts.isEmpty())
+            assertEquals(LoadPhase.Loading, holder.state.value.phase)
+            assertNull(holder.state.value.pagingError)
+        }
+    }
+
+    /** iOS `aPageRequestedBeforeAFilterRoundTripIsDroppedEvenThoughTheFilterMatchesAgain`. */
+    @Test
+    fun aLaterPageOfThePreviousFilterIsDroppedEvenWhenItsFilterIsBack() = test {
+        val nexus = nexusWithFriends()
+        val holder = loaded(nexus)
+        nexus.hold { it.isOlderPage() }
+        holder.loadMore()
+        advanceUntilIdle()
+
+        holder.apply(friends)
+        advanceUntilIdle()
+        assertFalse("it does not hold up the new list's paging", holder.state.value.isLoadingMore)
+        holder.apply(FeedFilter(reach = FeedReach.ALL))
+        advanceUntilIdle()
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertEquals(ids("NEW"), holder.ids)
+        assertFalse(holder.state.value.isLoadingMore)
+
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals("and the list pages on", ids("NEW") + ids("OLD"), holder.ids)
+    }
+
+    @Test
+    fun aRefreshAndAnotherFilterCanOverlap() = test {
+        val nexus = nexusWithFriends()
+        val holder = loaded(nexus)
+        nexus.hold { it.isFirstPage() }
+        val pull = holder.refresh()
+        advanceUntilIdle()
+        assertTrue(holder.state.value.isRefreshing)
+
+        // The filter changes while the old list refreshes, and the new list is refreshed while it first loads.
+        holder.apply(friends)
+        advanceUntilIdle()
+        assertTrue("the pull's indicator has nothing left to wait for", pull.isCompleted)
+        assertFalse(holder.state.value.isRefreshing)
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals(LoadPhase.Loading, holder.state.value.phase)
+
+        nexus.firstPage = { Answer.Body(page("FRESH", 4_000_000)) }
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertEquals(ids("FRIEND"), holder.ids)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+        assertFalse(holder.state.value.isRefreshing)
+        assertNull(holder.state.value.lastError)
+    }
+
+    @Test
+    fun aFilterThatFailsToLoadSaysSoAndRetryLoadsIt() = test {
+        val nexus = nexusWithFriends()
+        val holder = loaded(nexus)
+        val answers = nexus.stream
+        nexus.stream = { if (it.isFor("friends")) Answer.Failure else null }
+        holder.apply(friends)
+        advanceUntilIdle()
+        assertTrue(holder.state.value.phase is LoadPhase.Failed)
+        assertTrue("not under the old filter's posts", holder.state.value.posts.isEmpty())
+
+        nexus.stream = answers
+        holder.retry()
+        advanceUntilIdle()
+        assertEquals(ids("FRIEND"), holder.ids)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+    }
+
+    @Test
+    fun anAccountChangeWhileAFilterLoadsShowsAndStoresNothing() = test {
+        for (fails in listOf(false, true)) {
+            directory = folder.newFolder()
+            val cache = cache()
+            val nexus = nexusWithFriends()
+            val holder = loaded(nexus, cache)
+            if (fails) nexus.stream = { Answer.Failure }
+            nexus.hold { it.isFor("friends") }
+            holder.apply(friends)
+            advanceUntilIdle()
+
+            cache.activate(Fixtures.AUTHOR_B)
+            nexus.releaseHeld()
+            advanceUntilIdle()
+            assertTrue(holder.state.value.posts.isEmpty())
+            assertEquals("not told as a failure", LoadPhase.Idle, holder.state.value.phase)
+            assertNull(cache.read(NexusRepository.Key.timeline(friends, Fixtures.VIEWER), TimelinePage.serializer()))
+        }
+    }
+
+    @Test
+    fun goingBackToAnEarlierFilterShowsItsCachedPageFirst() = test {
+        val nexus = nexusWithFriends()
+        val holder = loaded(nexus)
+        holder.apply(friends)
+        advanceUntilIdle()
+        holder.apply(FeedFilter(reach = FeedReach.ALL))
+        advanceUntilIdle()
+        assertEquals(ids("NEW"), holder.ids)
+        assertEquals("fresh: no request", 2, nexus.firstPageRequests.size)
+
+        now += 6.minutes.inWholeMilliseconds
+        nexus.hold { it.isFirstPage() }
+        holder.apply(friends)
+        advanceUntilIdle()
+        assertEquals("stale: shown while it refreshes", ids("FRIEND"), holder.ids)
+        assertTrue(holder.state.value.isRefreshing)
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertFalse(holder.state.value.isRefreshing)
+    }
+
+    @Test
+    fun eachSortPagesItsOwnWayAfterAChange() = test {
+        // Full pages of repeats: by time the first ends the list, by offset the third in a row does.
+        val nexus = FakeNexus(olderPage = { _, _ -> Answer.Body(page("NEW", 3_000_000)) })
+        val holder = loaded(nexus)
+        val popular = FeedFilter(reach = FeedReach.ALL, sort = FeedSort.POPULARITY)
+        for ((filter, skips) in listOf(popular to listOf("10", "20", "30"), FeedFilter(reach = FeedReach.ALL) to listOf(null))) {
+            holder.apply(filter)
+            advanceUntilIdle()
+            nexus.requests.clear()
+            while (holder.loadMore() != null) advanceUntilIdle()
+            assertEquals(skips, nexus.olderPageRequests.map { it.queryValue("skip") })
+        }
+    }
+
+    @Test
+    fun theFilterAndThePlaceInItsListComeBackAfterProcessDeathForTheSameViewerOnly() = test {
+        val chosen = FeedFilter(FeedReach.FRIENDS, FeedSort.POPULARITY, FeedKind.IMAGES)
+        val saved = SavedStateHandle()
+        val holder = loaded(nexusWithFriends(), saved = saved)
+        holder.onScrolled(ScrollAnchor(ids("NEW")[3], 40))
+        holder.apply(chosen)
+        advanceUntilIdle()
+        assertNull("a place in the old list is no place in this one", holder(FakeNexus(), saved = afterProcessDeath(saved)).restoredAnchor)
+        holder.onScrolled(ScrollAnchor(ids("NEW")[4], 0), of = FeedFilter(reach = FeedReach.ALL))
+        assertNull("nor is one seen late", holder(FakeNexus(), saved = afterProcessDeath(saved)).restoredAnchor)
+        holder.onScrolled(ScrollAnchor(ids("FRIEND")[2], 7))
+
+        val offline = FakeNexus(firstPage = { Answer.Failure })
+        val restored = holder(offline, saved = afterProcessDeath(saved))
+        assertEquals(chosen, restored.filter)
+        assertEquals(ScrollAnchor(ids("FRIEND")[2], 7), restored.restoredAnchor)
+        restored.onAppear()
+        advanceUntilIdle()
+        assertEquals("the chosen filter's cached page", ids("FRIEND"), restored.ids)
+        assertTrue(offline.requests.isEmpty())
+
+        val other = holder(FakeNexus(), viewer = Fixtures.AUTHOR_B, saved = afterProcessDeath(saved))
+        assertEquals("another account starts from its own default", FeedFilter(reach = FeedReach.ALL), other.filter)
     }
 
     // Accounts and restarts

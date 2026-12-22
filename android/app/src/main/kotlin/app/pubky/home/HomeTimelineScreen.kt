@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +21,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -32,10 +34,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -44,6 +49,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,6 +60,7 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.nexus.FeedReach
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.posttext.PostLink
@@ -69,16 +76,17 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /**
- * Home with a feed: [reader]'s default stream (the iPhone app's `HomeTimelineView` list, without its filters, drawers and
- * saved-feed tabs, which come later). The holder is keyed by the viewer, so another account never sees this one's
- * holder or its saved scroll position.
+ * Home with a feed: the iPhone app's `HomeTimelineView` list and its filter drawer, without the saved-feed tabs and the
+ * discovery drawer, which come later. It opens on [reader]'s default stream. The holder is keyed by the viewer, so another
+ * account never sees this one's holder or its saved filter and scroll position.
  *
  * What survives what:
  * - Switching bottom-bar destinations and back, and rotation: the holder and its posts (the navigation entry keeps both),
- *   and the scroll position (saved with the entry). Coming back asks for nothing, except a page that failed while the
- *   last post is on screen: the end showing again asks for it, as iOS's last row does when it appears.
- * - Process death: the scroll anchor (the top post's id and offset), never posts. The new holder reads the cached first
- *   page again (fresh: no request; stale: shown while it refreshes), and the list returns to the anchor when that page
+ *   the filter, an open drawer, and the scroll position (saved with the entry). Coming back asks for nothing, except a
+ *   page that failed while the last post is on screen: the end showing again asks for it, as iOS's last row does when it
+ *   appears.
+ * - Process death: the filter and the scroll anchor (the top post's id and offset), never posts. The new holder reads the
+ *   filter's cached first page again (fresh: no request; stale: shown while it refreshes), and the list returns to the anchor when that page
  *   holds it, else to the top. Later pages are not cached, as on iOS.
  */
 @Composable
@@ -110,30 +118,68 @@ internal fun HomeTimelineHost(
     openProfile: (PostLink.Profile) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val state by holder.state.collectAsStateWithLifecycle()
+    var showsFilters by rememberSaveable { mutableStateOf(false) }
+    val filtersButton = remember { FocusRequester() }
     Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
-        // iOS's navbar holds the logo between the filters and discovery buttons; those come with the drawers. The app's
-        // name stands in for the logo and names the screen for TalkBack's headings.
-        Text(
-            text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(horizontal = Spacing.s4, vertical = Spacing.s3)
-                .semantics { heading() },
-        )
+        HomeTopBar(openFilters = { showsFilters = true }, filtersButton)
         TimelineList(
             holder = holder,
             viewer = viewer,
             tags = TestTags.HOME,
             emptyTitle = stringResource(R.string.home_empty_title),
-            emptyDetail = stringResource(R.string.home_empty_network),
+            emptyDetail = stringResource(state.filter.reach.emptyDetailRes),
             openPost = openPost,
             openProfile = openProfile,
         )
     }
+    // A choice applies at once and leaves the drawer open, as on iOS.
+    FilterDrawer(
+        isOpen = showsFilters,
+        filter = state.filter,
+        select = holder::apply,
+        close = { showsFilters = false },
+        onClosed = { filtersButton.requestFocus() },
+    )
 }
+
+/**
+ * iOS's navbar: the filters button, then the app's name, which stands in for the logo and names the screen for TalkBack's
+ * headings. The discovery button on the other side comes with its drawer.
+ */
+@Composable
+private fun HomeTopBar(openFilters: () -> Unit, filtersButton: FocusRequester) {
+    val opens = stringResource(R.string.home_filters_open)
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.s1)) {
+        IconButton(
+            onClick = openFilters,
+            modifier = Modifier
+                .testTag(TestTags.HOME_FILTERS_BUTTON)
+                .focusRequester(filtersButton)
+                // What activating it does; the action itself is the button's.
+                .semantics { onClick(label = opens, action = null) },
+        ) {
+            Icon(painterResource(R.drawable.ic_sliders_horizontal), stringResource(R.string.home_filters), tint = PubkyColors.Foreground)
+        }
+        Text(
+            text = stringResource(R.string.app_name),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            textAlign = TextAlign.Center,
+            // The button's width on the other side too, so the name is centred on the screen.
+            modifier = Modifier.weight(1f).padding(end = 48.dp).padding(vertical = Spacing.s3).semantics { heading() },
+        )
+    }
+}
+
+/** iOS `PostListView.defaultEmptyDetail`. */
+private val FeedReach.emptyDetailRes: Int
+    get() = when (this) {
+        FeedReach.NETWORK -> R.string.home_empty_network
+        FeedReach.FOLLOWING -> R.string.home_empty_following
+        FeedReach.FRIENDS -> R.string.home_empty_friends
+        FeedReach.ME -> R.string.home_empty_me
+        FeedReach.ALL -> R.string.home_empty_all
+    }
 
 /**
  * The posts of [holder], Home's or a profile's tab (iOS `PostListView`), and their states: loading on first show, the
@@ -150,8 +196,28 @@ internal fun TimelineList(
     openProfile: (PostLink.Profile) -> Unit,
 ) {
     val state by holder.state.collectAsStateWithLifecycle()
-    val listState = rememberLazyListState()
     LaunchedEffect(holder) { holder.onAppear() }
+    // Another filter's list starts from its own top, with nothing of the one before it: no position, no pull. Keyed by a
+    // string because a filter's hash differs between processes, and the key is part of where the position is saved.
+    key(state.filter.cacheKeyComponent) {
+        ShownList(holder, state, viewer, tags, emptyTitle, emptyDetail, openPost, openProfile)
+    }
+}
+
+/** The list of one filter. */
+@Composable
+private fun ShownList(
+    holder: HomeTimelineViewModel,
+    state: HomeTimelineState,
+    viewer: String,
+    tags: ListTags,
+    emptyTitle: String,
+    emptyDetail: String,
+    openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
+) {
+    val filter = state.filter
+    val listState = rememberLazyListState()
 
     // Until the list has returned to a saved position (or found its post gone), what it shows is not where the reader
     // was: the loading state, a failed first load, the top of a list before the return. Nothing is recorded until then.
@@ -162,7 +228,7 @@ internal fun TimelineList(
         snapshotFlow { if (restorationSettled) anchorOf(listState) else null }
             .filterNotNull()
             .distinctUntilChanged()
-            .collect { holder.onScrolled(it) }
+            .collect { holder.onScrolled(it, of = filter) }
     }
     // After process death, once the first list shows: back to the anchor if it is there, else the top.
     LaunchedEffect(holder, state.generation) {

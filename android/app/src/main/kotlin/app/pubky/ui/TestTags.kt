@@ -32,6 +32,16 @@ object TestTags {
     val HOME_PAGING_ERROR = HOME.pagingError
     val HOME_PAGING_RETRY = HOME.pagingRetry
 
+    // Home's filters: the button, the drawer, what dims the list beside it, a section's title and an option in it.
+    const val HOME_FILTERS_BUTTON = "home.filters"
+    const val FILTER_DRAWER = "filter.drawer"
+    const val FILTER_SCRIM = "filter.scrim"
+
+    /** By section ("reach", "sort", "content") and the option's `rawValue`. */
+    fun filterSection(section: String): String = "filter.$section"
+
+    fun filterOption(section: String, rawValue: String): String = "filter.$section.$rawValue"
+
     // A post card, by the post's composite id (`author:id`), and its parts.
     fun postCard(compositeId: String): String = "post.card.$compositeId"
 

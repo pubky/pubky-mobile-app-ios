@@ -19,7 +19,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)). Real
   feeds wait for M3: sign-in, and the mutes and moderation blur that must gate real data, are still missing; so are
-  filters and saved feeds, and images and link previews.
+  saved feeds, and images and link previews. The reader chooses the reach, sort and content in the filter drawer (see
+  [Filters](#filters)).
 - Another user's profile, read only, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
   links and lists of people.
@@ -586,8 +587,8 @@ Then add the macOS and Windows `aapt2` entries again if the AGP version changed 
 
 ## Home feed
 
-`app.pubky.home` is the iPhone app's Home for the default stream (network reach, newest first, as `FeedFilter` and iOS
-default): `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
+`app.pubky.home` is the iPhone app's Home. It opens on the default stream (network reach, newest first, as `FeedFilter`
+and iOS default) and lists what its [filters](#filters) say: `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
 states, and `PostCard` is a read-only `PostCardView`. Only the debug build has a feed to show (below); the minified
 and release builds show the app's name on Home, as before, until M3 brings sign-in and the protections real feeds need.
 
@@ -638,8 +639,8 @@ What survives what:
   when a page has failed and the last post is on screen, coming back asks for that page again, as iOS does when the end
   of its list comes back into view. A configuration change restores the position by row, so a refresh that lands
   during the change itself can shift it by the posts it added.
-- Process death: only the scroll anchor, the top post's id and its offset, with the viewer it belongs to (in the
-  holder's `SavedStateHandle`), never posts. The new holder reads the cached first page (fresh: no request; stale: shown
+- Process death: only the filter and the scroll anchor, the top post's id and its offset, with the viewer they belong to
+  (in the holder's `SavedStateHandle`), never posts. The new holder reads that filter's cached first page (fresh: no request; stale: shown
   while it refreshes) and the list returns to the anchor when that page holds it, else to the top. Later pages are not
   cached, as on iOS, so a position past the first page comes back as the top. Until the list has returned (a failed
   first load, the loading state, the top before the return), nothing is recorded over the saved anchor.
@@ -648,6 +649,39 @@ What survives what:
   reader was further down), that post is no longer listed and the list cannot keep it in place; the pages after the
   first are asked for again as the reader goes down, each post once and none skipped. A new list or a refresh error
   that arrives while the very top is shown keeps the very top, so what it brought, or why it failed, is seen.
+
+### Filters
+
+`FilterDrawer.kt` is the iPhone app's `FilterDrawerView` in its `SideDrawer`, opened by the button at the start of Home's
+top bar: Reach (My network, Following, Friends, Me, All), Sort (Recent, Popularity) and Content (All, Posts,
+Collections, Articles, Images, Videos, Links, Files), with iOS's icons and a check mark on the chosen one.
+
+- A choice applies at once and leaves the drawer open, as on iOS. System back, a tap beside the drawer, a swipe towards
+  its edge and TalkBack's dismiss close it. It is a dialog with its own window, so neither the list nor the bottom bar
+  behind it can be reached, which Material's navigation drawer allows.
+- `HomeTimelineViewModel.apply` is iOS's `apply(filter:)`: the old posts go at once, the new filter loads as a first load
+  does (its cached page, else the loading state; the error with Retry when it fails with nothing cached) and starts from its
+  top. Each filter has its own cache entry, under iOS's key. The filter already shown changes nothing.
+- A first page or a later one still out for the old filter is dropped, its failure too, even when the reader has come back
+  to that filter meanwhile; so is a pull's refresh. Popularity pages by offset and recent by time, as above.
+- The empty state's text depends on the reach, as on iOS.
+- Going to a post or a profile and back, another destination, and rotation keep the filter, an open drawer and the place
+  in the list; after process death all three come back too, the place when the cached first page holds it. A normal launch
+  starts from the default: iOS does not save the choice, so neither does this.
+- Accessibility: the button says "Filters" and that it opens them; the section titles are headings; an option is a radio
+  button that says whether it is selected, at least 48 dp high. The first title takes the focus when the drawer opens and
+  the button when it closes; in touch mode a button cannot hold it, and TalkBack's own return to the window it left is
+  relied on, which has not been heard on a device. The drawer scrolls, and is wider at 1.5 times the font size and above.
+
+Where it departs from iOS:
+
+- No saved feeds or their tabs, so nothing outside the drawer names the filter in use, as iOS's first tab does with the
+  reach. No tag filters or discovery drawer.
+- The drawer is 256 dp wide, where iOS's is 224, and its options are at least 48 dp high, Android's smallest target.
+- Android restores the filter after process death; iOS, relaunched, starts from the default.
+
+Covered by `HomeTimelineViewModelTest`, `FeedFilterTest` and `SyntheticNexusTest` (JVM) and by `HomeFiltersJourneyTest`
+(emulator).
 
 ### Post text
 
@@ -803,20 +837,27 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   page; the last is post 2 of the feed and the first has two replies of its own. Post 6 has none. Post 17 answers a
   deleted post and post 18 one this Nexus does not have. The first request for a later page of replies fails once.
 - Profiles: everyone above has one, whose counts match its lists, and so have 20 "Synthetic Follower" accounts. Fixture Ada
-  has 23 followers (three pages), 23 tags (two pages), a bio, a status, links and two collections, which Home's feed does
-  not hold. The author without a name has no bio, links, followers or tags either; the one without a profile is unknown
+  has 23 followers (three pages), 23 tags (two pages), a bio, a status, links and two collections, which Home's feed holds
+  only under the Collections filter. The author without a name has no bio, links, followers or tags either; the one without a profile is unknown
   (404). The first request for a later page of people or tags fails once.
+- Filters: every reach, both sorts and every content list something of their own. The viewer follows Ada and Bo and is
+  friends with Ada; All adds six posts of "Outsider Fay", whom nobody follows; Popularity puts post 5 first and has five
+  pages for My network; and from post 20 on the plain posts take turns at being an image, a video, a link, a file, an
+  article or a note and say so. Collections are listed only when asked for. Me holds the viewer's one repost, so Me with
+  Images is empty.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
   next first-page request fail: on an empty cache (clear the app's storage first) the first-load error, on a cached
   one the failed refresh. `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do the same for the requests for
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
-  does not have it. `pubky.synthetic.failProfiles` does it for a profile. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
+  does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
+  filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
 
 Where Android departs from iOS, and why:
 
-- No navigation bar logo, filters or discovery buttons: the app's name, as a heading, stands in until the drawers come.
+- No navigation bar logo or discovery button: the app's name, as a heading, stands in for the logo. The filters are
+  [above](#filters).
 - The card has no collect pill or menu (no writes yet). It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
 - Attachments are a count, not media, until media previews come. Articles and collections show their raw content; iOS
@@ -829,7 +870,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `HomeFiltersJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
