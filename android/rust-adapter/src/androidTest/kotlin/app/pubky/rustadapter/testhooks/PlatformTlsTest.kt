@@ -107,11 +107,15 @@ class PlatformTlsTest {
     private fun assertRefused(result: TestHooksHttpsResult, server: LoopbackTlsServer, reason: String) {
         assertNull("accepted with status ${result.status}", result.status)
         assertTrue("refused for another reason: ${result.errorChain}", result.errorChain.any { reason in it })
+        // The client refused first; the server's side of that connection ends a moment later.
+        assertTrue("the server's handshake attempt did not end", server.awaitFinished(1, SERVER_WAIT_SECONDS))
+        assertEquals("connections the server accepted", 1, server.accepted.get())
         assertEquals("the server completed a handshake", 0, server.handshakes.get())
     }
 
     companion object {
         private const val TIMEOUT_MS = 30_000uL
+        private const val SERVER_WAIT_SECONDS = 30L
         private val LOOPBACK: InetAddress = InetAddress.getByName("127.0.0.1")
 
         private lateinit var trusted: TestCa

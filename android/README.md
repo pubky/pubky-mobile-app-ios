@@ -188,8 +188,11 @@ checkout (and again after any change under `../rust/`):
    off-by-default `android-test-hooks` feature, in its own target directory (`target/android-test-hooks/`), as
    `libpubky_app_specs_ffi_testing.so` with that SONAME; generates its bindings and moves them to package
    `app.pubky.rustadapter.ffi.testhooks`, loading that library (`internalize --package --library`); and checks it
-   (`check-test-libs`): the same rules, except that it must export the test entry points, so the pattern step 6 checks
-   the shipped libraries against is proven on every build to match the names the feature really exports.
+   (`check-test-libs`): the same rules, except that it must export each test entry point by name (the JNI one and the
+   three UniFFI functions), so the pattern step 6 checks the shipped libraries against is proven on every build to
+   match the names the feature really exports. The feature does nothing outside an Android target: the crate compiles
+   the module only for `target_os = "android"` with the feature on (or its own unit tests), so no iOS or host build
+   can hold it, feature or not.
 
 The output goes to `rust-adapter/generated/` (`jniLibs/<abi>/`, `kotlin/`, `maven/`, `test-hooks/`), git-ignored and
 replaced as a whole only when every step passed. The test library doubles the Rust build; its first build in a checkout
@@ -215,7 +218,10 @@ Linux server.
 - The APKs are checked by `../scripts/android_rust.py check-apk`: per ABI, exactly `libpubky_app_specs_ffi.so`,
   `libjnidispatch.so` and Compose's `libandroidx.graphics.path.so`, each stored uncompressed at a 16 KiB-aligned
   offset and 16 KiB LOAD-aligned for its machine. A dependency that starts packaging native code fails the check until
-  it is added there. `zipalign -c -P 16 -v 4` agrees on the minified APK.
+  it is added there. `zipalign -c -P 16 -v 4` agrees on the minified APK. Nothing of the test library may be in it,
+  whatever a file is called: no native library may export a test entry point or carry the test library's SONAME, and
+  no `classes*.dex` may hold the test bindings' package or the test library's name (`pubky_app_specs_ffi_testing`, a
+  string the bindings load by, which survives R8 when class names do not).
 - `RustCrateSmokeTest` (`app/src/androidTest/`) is the minified smoke test: the crate was initialised at start and
   initialising again is a no-op; a public read of a bad address crosses the bindings asynchronously and comes back as
   `PublicReadException.Invalid`; the verifier's `verifyCertificateChain` is still there after R8. It makes no HTTP
@@ -295,13 +301,18 @@ handshake through rustls-platform-verifier, and Rust calling a Kotlin callback. 
 (`../rust/pubky-app-specs-ffi/src/test_hooks.rs`, off by default) adds entry points for both, and only
 `../scripts/build-android-rust.sh` turns it on, for `libpubky_app_specs_ffi_testing.so`, which only the adapter's
 instrumented test APK packages (`androidTest` source set). The app's library, its APKs and the iOS framework never
-contain them: `check-libs` and `check-apk` fail a library or APK that exports one, and the iOS build and the default
-bindings are what they were without the feature.
+contain them: the crate compiles them only for an Android target with the feature on, and `check-libs` and
+`check-apk` fail a library or APK that holds any of them (see above); the iOS build and the default bindings are what
+they were without the feature.
 
 - `test_hooks_https_get(url, timeout_ms)`: one GET through the crate's TLS gate (the check `http_client()` makes) and a
   reqwest client built as pkarr's relay client builds its own (`reqwest::Client::builder().build()`, pkarr 9.0.0),
   whose TLS is rustls with rustls-platform-verifier. It is the one path in the crate that uses that verifier: pubky
   0.20's own ICANN client uses Mozilla's roots without revocation, and its homeserver client verifies PKARR keys.
+- `test_hooks_tls_gate_open()`: whether this library's TLS gate is open, that is whether its `nativeInit` has run in
+  this process.
+- `Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit`: the test library's own JNI `nativeInit`, which
+  runs the production one's body against this library's gate and verifier state.
 - `test_hooks_drive_migration_progress(count, callback)`: calls `V1MigrationProgressCallback.on_progress` `count` times
   from a worker thread of the crate's runtime, as `AppSession.run_social_v1_migration` does, every field set, then
   drops the callback.
@@ -318,20 +329,24 @@ the user-installed ones (so the verifier trusts user-installed CAs whatever the 
 `PlatformTlsTest` therefore makes the test APK the device owner (`dpm set-device-owner`, run as the shell user through
 `UiAutomation`, which needs a device with no accounts and one user, as a fresh emulator is), installs a CA it made for
 the run with `DevicePolicyManager.installCaCert`, and removes both afterwards (`android:testOnly` lets `dpm
-remove-active-admin` drop the owner). Certificates and keys are made at run time (`TestCertificates.kt`: ECDSA P-256,
+remove-active-admin` drop the owner). If setup fails part-way it undoes what it did before failing, and the clean-up
+fails the run unless the CA is gone and the APK is no longer the device owner (with `dpm`'s output). The `dpm` output is
+read with no timeout of its own in class setup and clean-up, which the per-test timeouts do not cover. Certificates and keys are made at run time (`TestCertificates.kt`: ECDSA P-256,
 the DER written in the test, no dependency), valid from an hour ago for a day, so none can expire in CI.
 
 - `PlatformTlsTest`: before the test library is initialised, the probe answers `AppException.Network` and never
   connects; after a late `nativeInit` in the same process the same call completes a handshake and gets the server's
   204. A certificate for 127.0.0.1 is accepted for that address. An untrusted issuer (`UnknownIssuer`), another host
-  name (`NotValidForName`) and an expired certificate (`Expired`) are refused, and the server sees no completed
-  handshake. The gate opens once per process, so the tests run in name order.
+  name (`NotValidForName`) and an expired certificate (`Expired`) are refused: once the server's side of the
+  connection has ended (a bounded wait), it accepted one connection and completed no handshake. The gate opens once per process, so the tests run in name order.
 - `MigrationProgressCallbackTest`: 25 events and 200 short runs arrive in order with every value (non-ASCII strings,
   `ULong`s past `Long.MAX_VALUE`) on a thread that is not the caller's, and the bindings hold no callback afterwards
   (UniFFI 0.25.3's private handle map, read by reflection). A callback that throws runs in a process of its own
   (`CallbackCrashService`, `:callback_crash`): the bindings catch the exception and report it to Rust as an unexpected
   callback error, UniFFI 0.25.3 panics on it (`on_progress` returns nothing an error could travel in), and the crate's
-  `panic = "abort"` makes that an abort of the whole process; the test records how that process ended.
+  `panic = "abort"` makes that an abort of the whole process; the test records how that process ended. The callback
+  tells the test, through a binder, just before it throws, and only an exit record made after the test started
+  counts, so an abort before the callback ran, or an older process with the same ID, cannot pass it.
 - `RelayCertificateShapeTest`: the verifier's revocation step (which it runs only for chains to a system root, so a
   test CA cannot reach it through the verifier) run as the component runs it, over a chain to a test CA whose server
   certificate has Let's Encrypt's shape since 2025: a CRL distribution point and no OCSP responder.

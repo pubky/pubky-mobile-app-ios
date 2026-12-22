@@ -22,6 +22,7 @@ from android_rust import (  # noqa: E402
     REQUIRED_SYMBOLS,
     TEST_JNI_INIT_SYMBOL,
     TEST_LIBRARY,
+    TEST_UNIFFI_FUNCTIONS,
     TEST_UNIFFI_PREFIX,
     CheckError,
     check_apk,
@@ -269,7 +270,7 @@ class CheckLibraryTests(unittest.TestCase):
 
 
 # What the test library exports on top of the production library's symbols (src/test_hooks.rs).
-TEST_SYMBOLS = REQUIRED_SYMBOLS + (TEST_JNI_INIT_SYMBOL, TEST_UNIFFI_PREFIX + "https_get")
+TEST_SYMBOLS = REQUIRED_SYMBOLS + (TEST_JNI_INIT_SYMBOL,) + TEST_UNIFFI_FUNCTIONS
 
 
 class TestEntryPointTests(unittest.TestCase):
@@ -304,8 +305,18 @@ class TestEntryPointTests(unittest.TestCase):
     def test_the_test_library_must_export_its_entry_points(self) -> None:
         self.assertEqual(
             check_test_library(make_elf(soname=TEST_LIBRARY), "arm64-v8a"),
-            [f"does not export {TEST_JNI_INIT_SYMBOL}", f"exports no UniFFI test function ({TEST_UNIFFI_PREFIX}*)"],
+            [f"does not export {symbol}" for symbol in (TEST_JNI_INIT_SYMBOL,) + TEST_UNIFFI_FUNCTIONS],
         )
+
+    def test_the_test_library_must_export_every_uniffi_test_function(self) -> None:
+        # One function present is not enough: each is required by name.
+        for missing in TEST_UNIFFI_FUNCTIONS:
+            with self.subTest(missing=missing):
+                symbols = tuple(symbol for symbol in TEST_SYMBOLS if symbol != missing)
+                self.assertEqual(
+                    check_test_library(make_elf(symbols=symbols, soname=TEST_LIBRARY), "arm64-v8a"),
+                    [f"does not export {missing}"],
+                )
 
     def test_the_test_library_needs_its_own_soname(self) -> None:
         for soname in (None, LIBRARY):
@@ -342,6 +353,45 @@ class TestEntryPointTests(unittest.TestCase):
             self.assertEqual(len(problems), 1, problems)
             self.assertIn(f"lib/x86_64/{LIBRARY}: exports test entry points", problems[0])
 
+    def test_an_apk_with_test_entry_points_under_another_library_name_fails(self) -> None:
+        # The test library copied in under a name the APK may hold, JNA's: its exports give it away.
+        with tempfile.TemporaryDirectory() as directory:
+            entries = [
+                (name, make_elf(machine=X86_64, symbols=TEST_SYMBOLS) if name.endswith(JNA_LIBRARY) else data)
+                for name, data in apk_entries(("x86_64",))
+            ]
+            problems = check_apk(write_apk(Path(directory) / "app.apk", entries), ["x86_64"])
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(f"lib/x86_64/{JNA_LIBRARY}: exports test entry points", problems[0])
+
+    def test_an_apk_with_the_test_soname_under_another_library_name_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            entries = [
+                (name, make_elf(machine=X86_64, symbols=(), symtab=True, soname=TEST_LIBRARY)
+                 if name.endswith(JNA_LIBRARY) else data)
+                for name, data in apk_entries(("x86_64",))
+            ]
+            problems = check_apk(write_apk(Path(directory) / "app.apk", entries), ["x86_64"])
+            self.assertEqual(problems, [f"lib/x86_64/{JNA_LIBRARY}: has the test library's SONAME {TEST_LIBRARY!r}"])
+
+    def test_an_apk_whose_dex_holds_the_test_bindings_fails(self) -> None:
+        # The production bindings' names, which pass: the test library's name is not a prefix of theirs.
+        clean = b"dex\n039\0Lapp/pubky/rustadapter/ffi/UniffiLib;\0pubky_app_specs_ffi\0"
+        cases = (
+            # R8 renamed the classes; the library name the bindings load survives as a string.
+            (b"pubky_app_specs_ffi_testing\0", "the test library's name"),
+            (b"Lapp/pubky/rustadapter/ffi/testhooks/UniffiLib;\0", "the test bindings' package"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            apk = write_apk(Path(directory) / "clean.apk", apk_entries(("x86_64",)) + [("classes.dex", clean)])
+            self.assertEqual(check_apk(apk, ["x86_64"]), [])
+            for trace, what in cases:
+                with self.subTest(what=what):
+                    entries = apk_entries(("x86_64",)) + [("classes.dex", clean), ("classes2.dex", clean + trace)]
+                    problems = check_apk(write_apk(Path(directory) / "traced.apk", entries), ["x86_64"])
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertTrue(problems[0].startswith(f"classes2.dex: holds {what}"), problems)
+
     def test_an_apk_packaging_the_test_library_fails(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             entries = apk_entries(("x86_64",)) + [
@@ -349,9 +399,13 @@ class TestEntryPointTests(unittest.TestCase):
             ]
             problems = check_apk(write_apk(Path(directory) / "app.apk", entries), ["x86_64"])
             self.assertEqual(
-                problems, [f"lib/x86_64/ holds {sorted(APK_LIBRARIES | {TEST_LIBRARY})}, expected exactly "
-                           f"{sorted(APK_LIBRARIES)}"]
+                problems[0],
+                f"lib/x86_64/ holds {sorted(APK_LIBRARIES | {TEST_LIBRARY})}, expected exactly {sorted(APK_LIBRARIES)}",
             )
+            # And the library itself is reported for what it is, as it would be under any name.
+            self.assertEqual(len(problems), 3, problems)
+            self.assertIn(f"lib/x86_64/{TEST_LIBRARY}: exports test entry points", problems[1])
+            self.assertEqual(problems[2], f"lib/x86_64/{TEST_LIBRARY}: has the test library's SONAME {TEST_LIBRARY!r}")
 
 
 class RetargetKotlinTests(unittest.TestCase):

@@ -9,6 +9,8 @@ import java.net.Socket
 import java.security.KeyStore
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
@@ -28,6 +30,9 @@ internal class LoopbackTlsServer(leaf: TestCa.Leaf) : Closeable {
     val accepted = AtomicInteger()
     val handshakes = AtomicInteger()
     val failures = ConcurrentLinkedQueue<Throwable>()
+
+    /** One permit per accepted connection the server is done with, its handshake completed or failed. */
+    private val finished = Semaphore(0)
 
     init {
         val password = CharArray(0)
@@ -67,9 +72,18 @@ internal class LoopbackTlsServer(leaf: TestCa.Leaf) : Closeable {
                 }
             } catch (error: IOException) {
                 failures.add(error)
+            } finally {
+                finished.release()
             }
         }
     }
+
+    /**
+     * Whether the server finished with [count] accepted connections within [seconds]: a bounded wait, so that what it
+     * counted for them ([handshakes], [failures]) is final. A client can see a refusal before the server does.
+     */
+    fun awaitFinished(count: Int, seconds: Long): Boolean =
+        finished.tryAcquire(count, seconds, TimeUnit.SECONDS).also { if (it) finished.release(count) }
 
     override fun close() {
         socket.close()

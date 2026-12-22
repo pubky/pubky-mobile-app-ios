@@ -15,7 +15,8 @@ name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 
 # Off by default, and never on for a library anyone ships. scripts/build-android-rust.sh turns it on only for the
-# separate test library that rust-adapter's test APK packages (src/test_hooks.rs). It adds no dependency.
+# separate test library that rust-adapter's test APK packages (src/test_hooks.rs). It does nothing outside an Android
+# target (lib.rs gates the module on both), and it adds no dependency.
 [features]
 android-test-hooks = []
 

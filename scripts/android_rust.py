@@ -34,8 +34,9 @@ What a library must be (check-libs):
 
 What the test library must be (check-test-libs): the same, except that it is libpubky_app_specs_ffi_testing.so, its
 SONAME is that name (the two libraries share every UniFFI symbol name, and are told apart by file and SONAME), and it
-must export the test entry points: the test JNI entry point and UniFFI functions matching TEST_HOOKS. So the pattern the
-shipped libraries are checked against is proven, on every build, to match the names the feature really exports.
+must export the test entry points: the test JNI entry point and each of TEST_UNIFFI_FUNCTIONS, every one matching
+TEST_HOOKS. So the pattern the shipped libraries are checked against is proven, on every build, to match the names the
+feature really exports.
 
 What an APK must hold (check-apk):
   - under lib/, exactly one directory per expected ABI, each holding exactly APK_LIBRARIES (so a dependency that starts
@@ -43,7 +44,12 @@ What an APK must hold (check-apk):
   - every native library stored uncompressed, its data starting on a 16 KiB boundary in the file, so the system maps it
     straight from the APK on 16 KiB-page devices;
   - every native library an ELF file for its ABI's machine with 16 KiB LOAD alignment; the crate's library also passes
-    every check-libs rule, so an APK whose library exports a test entry point fails.
+    every check-libs rule;
+  - nothing of the test library, whatever a library is called: no native library exports a name matching TEST_HOOKS
+    or carries the test library's SONAME, and no classes*.dex holds the test bindings' package
+    (TEST_BINDINGS_DESCRIPTOR) or the test library's name (TEST_LIBRARY_NAME, which the bindings load by and which
+    survives R8 as a string even when class names do not). The DEX check is a search of the files' bytes, which hold
+    every class name and string constant as plain (modified) UTF-8.
 
 What a minified instrumentation APK must find (check-test-apk): the instrumentation APK leaves out every library the app
 already has, and runs against the app's copies of them. When R8 has removed one of those classes or members from the
@@ -80,6 +86,13 @@ REQUIRED_SYMBOLS = (CONTRACT_SYMBOL, JNI_INIT_SYMBOL)
 TEST_LIBRARY = "libpubky_app_specs_ffi_testing.so"
 TEST_JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit"
 TEST_UNIFFI_PREFIX = "uniffi_pubky_app_specs_ffi_fn_func_test_hooks_"
+# Every UniFFI function src/test_hooks.rs exports; the test library must export each.
+TEST_UNIFFI_FUNCTIONS = tuple(
+    TEST_UNIFFI_PREFIX + name for name in ("https_get", "tls_gate_open", "drive_migration_progress")
+)
+# What the test bindings leave in a DEX file: their package as a class-name prefix, and the library they load.
+TEST_BINDINGS_DESCRIPTOR = "Lapp/pubky/rustadapter/ffi/testhooks/"
+TEST_LIBRARY_NAME = "pubky_app_specs_ffi_testing"
 # Every name the feature adds matches; no shipped library may export one.
 TEST_HOOKS = re.compile(r"test_?hooks", re.IGNORECASE)
 PAGE_ALIGNMENT = 16384
@@ -326,12 +339,26 @@ def _check_loadable(elf: Elf, abi: str) -> list[str]:
     return problems
 
 
+def _test_hook_exports(elf: Elf) -> list[str]:
+    """An exported test entry point, which no shipped library may have, whatever its name."""
+    hooks = sorted(name for name in elf.exported_names if TEST_HOOKS.search(name))
+    if not hooks:
+        return []
+    shown = ", ".join(hooks[:5]) + (f" and {len(hooks) - 5} more" if len(hooks) > 5 else "")
+    return [f"exports test entry points (the android-test-hooks feature): {shown}"]
+
+
 def check_foreign_library(data: bytes, abi: str) -> list[str]:
-    """Problems with a library someone else built (JNA's, Compose's): only what loading it on the device needs."""
+    """Problems with a library someone else built (JNA's, Compose's): what loading it on the device needs, and no trace
+    of the test library (a copy of it under another name)."""
     try:
-        return _check_loadable(parse_elf(data), abi)
+        elf = parse_elf(data)
     except CheckError as error:
         return [str(error)]
+    problems = _check_loadable(elf, abi) + _test_hook_exports(elf)
+    if elf.soname == TEST_LIBRARY:
+        problems.append(f"has the test library's SONAME {TEST_LIBRARY!r}")
+    return problems
 
 
 def _check_crate_library(elf: Elf, abi: str) -> list[str]:
@@ -357,13 +384,25 @@ def check_library(data: bytes, abi: str) -> list[str]:
         elf = parse_elf(data)
     except CheckError as error:
         return [str(error)]
-    problems = _check_crate_library(elf, abi)
-    hooks = sorted(name for name in elf.exported_names if TEST_HOOKS.search(name))
-    if hooks:
-        shown = ", ".join(hooks[:5]) + (f" and {len(hooks) - 5} more" if len(hooks) > 5 else "")
-        problems.append(f"exports test entry points (the android-test-hooks feature): {shown}")
+    problems = _check_crate_library(elf, abi) + _test_hook_exports(elf)
     if elf.soname not in (None, LIBRARY):
         problems.append(f"has SONAME {elf.soname!r}, not {LIBRARY!r} or none")
+    return problems
+
+
+# An APK's DEX files: classes.dex, classes2.dex, ... at the top level.
+_DEX_FILE = re.compile(r"classes\d*\.dex")
+
+
+def check_dex(name: str, data: bytes) -> list[str]:
+    """Problems with one of an APK's DEX files: any trace of the test bindings."""
+    problems = []
+    for trace, what in (
+        (TEST_BINDINGS_DESCRIPTOR, "the test bindings' package"),
+        (TEST_LIBRARY_NAME, "the test library's name"),
+    ):
+        if trace.encode() in data:
+            problems.append(f"{name}: holds {what} ({trace})")
     return problems
 
 
@@ -374,10 +413,9 @@ def check_test_library(data: bytes, abi: str) -> list[str]:
     except CheckError as error:
         return [str(error)]
     problems = _check_crate_library(elf, abi)
-    if TEST_JNI_INIT_SYMBOL not in elf.exported_functions:
-        problems.append(f"does not export {TEST_JNI_INIT_SYMBOL}")
-    if not any(name.startswith(TEST_UNIFFI_PREFIX) for name in elf.exported_functions):
-        problems.append(f"exports no UniFFI test function ({TEST_UNIFFI_PREFIX}*)")
+    for symbol in (TEST_JNI_INIT_SYMBOL,) + TEST_UNIFFI_FUNCTIONS:
+        if symbol not in elf.exported_functions:
+            problems.append(f"does not export {symbol}")
     unmatched = sorted(
         name for name in elf.exported_functions
         if (name == TEST_JNI_INIT_SYMBOL or name.startswith(TEST_UNIFFI_PREFIX)) and not TEST_HOOKS.search(name)
@@ -482,6 +520,9 @@ def check_apk(path: Path, abis: list[str]) -> list[str]:
                 problems.append(f"{info.filename}: data at offset {offset:#x} is not 16 KiB aligned")
             check = check_library if name == LIBRARY else check_foreign_library
             problems.extend(f"{info.filename}: {problem}" for problem in check(apk.read(info), abi))
+        for info in apk.infolist():
+            if _DEX_FILE.fullmatch(info.filename):
+                problems.extend(check_dex(info.filename, apk.read(info)))
     return problems
 
 

@@ -52,16 +52,14 @@ class TestDeviceAdmin : DeviceAdminReceiver()
  * owner through `dpm` (run as the shell user, as `adb shell dpm` is), installs the CA, and undoes both in [close]. That
  * needs a device with no accounts and one user, as a freshly booted emulator is; [install] fails with `dpm`'s own
  * reason otherwise. The verifier reads the store once per process, at its first verification: install first.
+ *
+ * Nothing is left behind on a failure: [install] undoes what it did before it throws (its own error first, any error
+ * undoing it added as suppressed), and [close] fails unless the CA is gone and this APK is no longer the device owner,
+ * with `dpm`'s output. The `dpm` commands are read to their end with no timeout of their own; the tests' timeouts
+ * cover the test methods, not this class setup.
  */
 internal class DeviceOwnerCa private constructor(private val certificate: X509Certificate) : AutoCloseable {
-    override fun close() {
-        try {
-            policies.uninstallCaCert(admin, certificate.encoded)
-            check(!isInstalled(certificate)) { "the test CA is still installed" }
-        } finally {
-            shell("dpm remove-active-admin ${admin.flattenToShortString()}")
-        }
-    }
+    override fun close() = undo(certificate)
 
     companion object {
         private val instrumentation get() = InstrumentationRegistry.getInstrumentation()
@@ -70,14 +68,49 @@ internal class DeviceOwnerCa private constructor(private val certificate: X509Ce
         private val admin get() = ComponentName(context, TestDeviceAdmin::class.java)
 
         fun install(certificate: X509Certificate): DeviceOwnerCa {
-            if (!policies.isDeviceOwnerApp(context.packageName)) {
-                val output = shell("dpm set-device-owner ${admin.flattenToShortString()}")
-                check(policies.isDeviceOwnerApp(context.packageName)) { "could not become the device owner: $output" }
+            try {
+                if (!isDeviceOwner()) {
+                    val output = shell("dpm set-device-owner ${admin.flattenToShortString()}")
+                    check(isDeviceOwner()) { "could not become the device owner: $output" }
+                }
+                check(policies.installCaCert(admin, certificate.encoded)) { "the device owner could not install the CA" }
+                check(isInstalled(certificate)) { "the CA is not in AndroidCAStore after installing it" }
+                return DeviceOwnerCa(certificate)
+            } catch (failure: Throwable) {
+                try {
+                    undo(certificate)
+                } catch (cleanup: Throwable) {
+                    failure.addSuppressed(cleanup)
+                }
+                throw failure
             }
-            check(policies.installCaCert(admin, certificate.encoded)) { "the device owner could not install the CA" }
-            check(isInstalled(certificate)) { "the CA is not in AndroidCAStore after installing it" }
-            return DeviceOwnerCa(certificate)
         }
+
+        /**
+         * Removes [certificate] (only a device owner can, and only a device owner can have installed it) and this APK's
+         * device ownership; tries both whatever fails, and throws the first failure with any later one suppressed.
+         */
+        private fun undo(certificate: X509Certificate) {
+            var failure: Throwable? = null
+            fun attempt(step: () -> Unit) {
+                try {
+                    step()
+                } catch (error: Throwable) {
+                    failure?.addSuppressed(error) ?: run { failure = error }
+                }
+            }
+            attempt {
+                if (isDeviceOwner()) policies.uninstallCaCert(admin, certificate.encoded)
+                check(!isInstalled(certificate)) { "the test CA is still installed" }
+            }
+            attempt {
+                val output = shell("dpm remove-active-admin ${admin.flattenToShortString()}")
+                check(!isDeviceOwner()) { "still the device owner after dpm remove-active-admin: $output" }
+            }
+            failure?.let { throw it }
+        }
+
+        private fun isDeviceOwner() = policies.isDeviceOwnerApp(context.packageName)
 
         private fun isInstalled(certificate: X509Certificate) =
             KeyStore.getInstance("AndroidCAStore").apply { load(null) }.getCertificateAlias(certificate) != null

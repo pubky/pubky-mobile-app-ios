@@ -82,12 +82,27 @@ class MigrationProgressCallbackTest {
      * unexpected callback error, and UniFFI 0.25.3 turns that into a Rust panic (`on_progress` returns nothing it could
      * carry an error in), which the crate's `panic = "abort"` makes an abort of the whole process. So it runs in a
      * process of its own, [CallbackCrashService]'s, and this test checks how that process ended.
+     *
+     * The abort is pinned on the callback: [Thrower] tells this process, through a binder this test hands it, just
+     * before it throws, so an abort while loading the library or setting the call up fails here; and only an exit record
+     * made after this test started counts, so a process ID used again cannot bring in an older record.
      */
     @Test
     @TargetApi(Build.VERSION_CODES.R)
     fun aKotlinCallbackThatThrowsAbortsItsWholeProcess() {
         assumeTrue("ApplicationExitInfo needs Android 11", Build.VERSION.SDK_INT >= Build.VERSION_CODES.R)
         val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val started = System.currentTimeMillis()
+        val throwing = CountDownLatch(1)
+        val notifier = object : Binder() {
+            override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean =
+                if (code == CallbackCrashService.THROWING) {
+                    throwing.countDown()
+                    true
+                } else {
+                    super.onTransact(code, data, reply, flags)
+                }
+        }
         val connected = CountDownLatch(1)
         var service: IBinder? = null
         val connection = object : ServiceConnection {
@@ -115,11 +130,18 @@ class MigrationProgressCallbackTest {
             val died = CountDownLatch(1)
             binder.linkToDeath({ died.countDown() }, 0)
 
-            binder.transact(CallbackCrashService.RUN, Parcel.obtain(), null, IBinder.FLAG_ONEWAY)
+            val run = Parcel.obtain().apply { writeStrongBinder(notifier) }
+            try {
+                binder.transact(CallbackCrashService.RUN, run, null, IBinder.FLAG_ONEWAY)
+            } finally {
+                run.recycle()
+            }
 
             assertTrue("the process survived a throwing callback", died.await(WAIT_SECONDS, TimeUnit.SECONDS))
-            val exit = exitInfo(context, pid)
+            val exit = exitInfo(context, pid, started)
             report("callback crash process $pid ended: reason ${exit.reason}, status ${exit.status}, ${exit.description}")
+            // The callback was reached, and was about to throw, before the process went: the abort is its throw's.
+            assertEquals("the callback never ran before the process ended", 0L, throwing.count)
             assertEquals("reason (${exit.description})", ApplicationExitInfo.REASON_CRASH_NATIVE, exit.reason)
             assertEquals("signal", OsConstants.SIGABRT, exit.status)
         } finally {
@@ -134,17 +156,19 @@ class MigrationProgressCallbackTest {
      * The record is written in two steps: the native crash report makes it with reason `REASON_CRASH_NATIVE` and
      * status 0, and zygote's wait status for the process sets the signal later (`AppExitInfoTracker`'s
      * `updateExistingExitInfoRecordLocked`). So a crash record counts as complete only once its status is set too; at
-     * the deadline the latest record is returned as it is, for the assertions to report.
+     * the deadline the latest record is returned as it is, for the assertions to report. A record older than [since]
+     * (wall-clock milliseconds, as the record's timestamp) is an earlier process's with the same ID, and never counts.
      */
     @TargetApi(Build.VERSION_CODES.R)
-    private fun exitInfo(context: Context, pid: Int): ApplicationExitInfo {
+    private fun exitInfo(context: Context, pid: Int, since: Long): ApplicationExitInfo {
         val activities = context.getSystemService(ActivityManager::class.java)
         val deadline = SystemClock.elapsedRealtime() + TimeUnit.SECONDS.toMillis(WAIT_SECONDS)
         while (true) {
             val exit = activities.getHistoricalProcessExitReasons(context.packageName, pid, 1).firstOrNull()
+                ?.takeIf { it.timestamp >= since }
             if (exit != null && exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE && exit.status != 0) return exit
             if (SystemClock.elapsedRealtime() > deadline) {
-                return exit ?: throw AssertionError("no exit record for process $pid")
+                return exit ?: throw AssertionError("no exit record for process $pid since this test started")
             }
             SystemClock.sleep(50)
         }
@@ -191,14 +215,26 @@ private class Recorder : V1MigrationProgressCallback {
     }
 }
 
-/** Throws on the first event, as a broken M3 callback would. */
-private class Thrower : V1MigrationProgressCallback {
-    override fun onProgress(progress: V1MigrationProgress): Unit = throw IllegalStateException("thrown by the callback")
+/**
+ * Throws on the first event, as a broken M3 callback would; just before, it tells the test process through [notifier]
+ * (a synchronous call: the test has the signal before the throw).
+ */
+private class Thrower(private val notifier: IBinder) : V1MigrationProgressCallback {
+    override fun onProgress(progress: V1MigrationProgress) {
+        val data = Parcel.obtain()
+        try {
+            notifier.transact(CallbackCrashService.THROWING, data, null, 0)
+        } finally {
+            data.recycle()
+        }
+        throw IllegalStateException("thrown by the callback")
+    }
 }
 
 /**
  * Runs the driver with [Thrower] in its own process (`:callback_crash`, in the test APK's manifest), when asked
- * through its binder: [PID] answers the process ID, [RUN] (one-way) starts the call that aborts the process.
+ * through its binder: [PID] answers the process ID, [RUN] (one-way, carrying the test's binder) starts the call that
+ * aborts the process. [THROWING] is the call [Thrower] makes to the test's binder just before it throws.
  */
 class CallbackCrashService : Service() {
     private val binder = object : Binder() {
@@ -208,8 +244,9 @@ class CallbackCrashService : Service() {
                 true
             }
             RUN -> {
+                val notifier = checkNotNull(data.readStrongBinder()) { "RUN carries the test's binder" }
                 TestHooksPlatform.load()
-                runBlocking { testHooksDriveMigrationProgress(3u, Thrower()) }
+                runBlocking { testHooksDriveMigrationProgress(3u, Thrower(notifier)) }
                 true
             }
             else -> super.onTransact(code, data, reply, flags)
@@ -221,5 +258,6 @@ class CallbackCrashService : Service() {
     companion object {
         const val PID = IBinder.FIRST_CALL_TRANSACTION
         const val RUN = IBinder.FIRST_CALL_TRANSACTION + 1
+        const val THROWING = IBinder.FIRST_CALL_TRANSACTION + 2
     }
 }

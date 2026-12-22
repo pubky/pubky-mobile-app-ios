@@ -1,7 +1,9 @@
 //! Test-only entry points for rust-adapter's instrumented tests on Android: a TLS probe through the relay client's
-//! verification path, and a driver that calls `V1MigrationProgressCallback` from a Rust thread.
+//! verification path, a query of the TLS gate, a driver that calls `V1MigrationProgressCallback` from a Rust thread,
+//! and the test library's own JNI `nativeInit`.
 //!
-//! Compiled only with the off-by-default `android-test-hooks` feature, and into this crate's own unit tests. Only
+//! Compiled only into an Android build with the off-by-default `android-test-hooks` feature (`target_os = "android"`
+//! and the feature, both: on iOS or the host the feature does nothing), and into this crate's own unit tests. Only
 //! `scripts/build-android-rust.sh` turns the feature on, for a second library (`libpubky_app_specs_ffi_testing.so`,
 //! with its own bindings) that only rust-adapter's test APK packages. The app's library, the iOS framework and their
 //! bindings never contain any of it, and `scripts/android_rust.py` fails a shipped library or APK that exports a name
