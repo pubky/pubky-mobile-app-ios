@@ -20,12 +20,18 @@ from android_rust import (  # noqa: E402
     JNI_INIT_SYMBOL,
     LIBRARY,
     REQUIRED_SYMBOLS,
+    TEST_JNI_INIT_SYMBOL,
+    TEST_LIBRARY,
+    TEST_UNIFFI_FUNCTIONS,
+    TEST_UNIFFI_PREFIX,
     CheckError,
     check_apk,
     check_library,
     check_libs,
     check_test_apk,
+    check_test_library,
     internalize_kotlin,
+    retarget_kotlin,
     parse_dexdump,
     unresolved_references,
 )
@@ -42,6 +48,7 @@ def make_elf(
     symtab: bool = False,
     debug: bool = False,
     elf_type: int = 3,
+    soname: str | None = None,
 ) -> bytes:
     """A minimal 64-bit little-endian ELF shared object: LOAD segments and the sections the checks read."""
     dynstr = bytearray(b"\0")
@@ -51,7 +58,10 @@ def make_elf(
         dynstr.extend(text.encode() + b"\0")
         return offset
 
-    dynamic = b"".join(struct.pack("<qQ", 1, add_string(name)) for name in needed) + struct.pack("<qQ", 0, 0)
+    dynamic = b"".join(struct.pack("<qQ", 1, add_string(name)) for name in needed)
+    if soname is not None:
+        dynamic += struct.pack("<qQ", 14, add_string(soname))
+    dynamic += struct.pack("<qQ", 0, 0)
     # A symbol is a name (a default-visibility GLOBAL FUNC) or (name, st_info, st_other, st_shndx).
     entries = [(symbol, 0x12, 0, 1) if isinstance(symbol, str) else symbol for symbol in symbols]
     dynsym = bytes(24) + b"".join(
@@ -257,6 +267,199 @@ class CheckLibraryTests(unittest.TestCase):
         self.assertEqual(check_library(b"not an elf", "arm64-v8a"), ["not an ELF file"])
         self.assertEqual(check_library(b"\x7fELF" + bytes([1, 1]) + bytes(58), "x86_64"),
                          ["not a 64-bit little-endian ELF file"])
+
+
+# What the test library exports on top of the production library's symbols (src/test_hooks.rs).
+TEST_SYMBOLS = REQUIRED_SYMBOLS + (TEST_JNI_INIT_SYMBOL,) + TEST_UNIFFI_FUNCTIONS
+
+
+class TestEntryPointTests(unittest.TestCase):
+    def test_a_shipped_library_exporting_a_test_entry_point_fails(self) -> None:
+        # Functions and data alike (UniFFI's metadata symbols are data), whatever the case of the name.
+        for symbol in (
+            TEST_JNI_INIT_SYMBOL,
+            TEST_UNIFFI_PREFIX + "https_get",
+            ("UNIFFI_META_PUBKY_APP_SPECS_FFI_RECORD_TESTHOOKSHTTPSRESULT", 0x11, 0, 1),
+        ):
+            with self.subTest(symbol=symbol):
+                problems = check_library(make_elf(symbols=REQUIRED_SYMBOLS + (symbol,)), "arm64-v8a")
+                self.assertEqual(len(problems), 1, problems)
+                self.assertIn("exports test entry points (the android-test-hooks feature)", problems[0])
+
+    def test_an_import_or_hidden_symbol_named_like_a_hook_is_not_an_export(self) -> None:
+        for info, other, shndx in ((0x12, 0, 0), (0x12, 2, 1), (0x02, 0, 1)):
+            with self.subTest(info=info, other=other, shndx=shndx):
+                symbols = REQUIRED_SYMBOLS + ((TEST_JNI_INIT_SYMBOL, info, other, shndx),)
+                self.assertEqual(check_library(make_elf(symbols=symbols), "arm64-v8a"), [])
+
+    def test_a_shipped_library_named_as_the_test_library_fails(self) -> None:
+        self.assertEqual(check_library(make_elf(soname=LIBRARY), "arm64-v8a"), [])
+        self.assertEqual(
+            check_library(make_elf(soname=TEST_LIBRARY), "arm64-v8a"),
+            [f"has SONAME {TEST_LIBRARY!r}, not {LIBRARY!r} or none"],
+        )
+
+    def test_the_test_library_passes_with_its_entry_points_and_soname(self) -> None:
+        self.assertEqual(check_test_library(make_elf(symbols=TEST_SYMBOLS, soname=TEST_LIBRARY), "arm64-v8a"), [])
+
+    def test_the_test_library_must_export_its_entry_points(self) -> None:
+        self.assertEqual(
+            check_test_library(make_elf(soname=TEST_LIBRARY), "arm64-v8a"),
+            [f"does not export {symbol}" for symbol in (TEST_JNI_INIT_SYMBOL,) + TEST_UNIFFI_FUNCTIONS],
+        )
+
+    def test_the_test_library_must_export_every_uniffi_test_function(self) -> None:
+        # One function present is not enough: each is required by name.
+        for missing in TEST_UNIFFI_FUNCTIONS:
+            with self.subTest(missing=missing):
+                symbols = tuple(symbol for symbol in TEST_SYMBOLS if symbol != missing)
+                self.assertEqual(
+                    check_test_library(make_elf(symbols=symbols, soname=TEST_LIBRARY), "arm64-v8a"),
+                    [f"does not export {missing}"],
+                )
+
+    def test_the_test_library_needs_its_own_soname(self) -> None:
+        for soname in (None, LIBRARY):
+            with self.subTest(soname=soname):
+                self.assertEqual(
+                    check_test_library(make_elf(symbols=TEST_SYMBOLS, soname=soname), "arm64-v8a"),
+                    [f"has SONAME {soname!r}, not {TEST_LIBRARY!r}"],
+                )
+
+    def test_the_test_library_passes_the_shared_rules_too(self) -> None:
+        problems = check_test_library(make_elf(symbols=TEST_SYMBOLS, soname=TEST_LIBRARY, symtab=True), "x86_64")
+        self.assertIn("not stripped: has a symbol table", problems)
+        self.assertIn("machine 183 is not x86_64's (62)", problems)
+
+    def test_check_test_libs_wants_the_test_library_by_name(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "x86_64").mkdir()
+            (root / "x86_64" / TEST_LIBRARY).write_bytes(
+                make_elf(machine=X86_64, symbols=TEST_SYMBOLS, soname=TEST_LIBRARY)
+            )
+            self.assertEqual(check_libs(root, ["x86_64"], TEST_LIBRARY, check_test_library), [])
+            self.assertEqual(android_rust.main(["check-test-libs", str(root), "x86_64"]), 0)
+            # The production check refuses the same directory: wrong name, and it exports test entry points.
+            self.assertEqual(android_rust.main(["check-libs", str(root), "x86_64"]), 1)
+
+    def test_an_apk_whose_library_exports_a_test_entry_point_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            entries = [
+                (name, make_elf(machine=X86_64, symbols=TEST_SYMBOLS) if name.endswith(LIBRARY) else data)
+                for name, data in apk_entries(("x86_64",))
+            ]
+            problems = check_apk(write_apk(Path(directory) / "app.apk", entries), ["x86_64"])
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(f"lib/x86_64/{LIBRARY}: exports test entry points", problems[0])
+
+    def test_an_apk_with_test_entry_points_under_another_library_name_fails(self) -> None:
+        # The test library copied in under a name the APK may hold, JNA's: its exports give it away.
+        with tempfile.TemporaryDirectory() as directory:
+            entries = [
+                (name, make_elf(machine=X86_64, symbols=TEST_SYMBOLS) if name.endswith(JNA_LIBRARY) else data)
+                for name, data in apk_entries(("x86_64",))
+            ]
+            problems = check_apk(write_apk(Path(directory) / "app.apk", entries), ["x86_64"])
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(f"lib/x86_64/{JNA_LIBRARY}: exports test entry points", problems[0])
+
+    def test_an_apk_with_the_test_soname_under_another_library_name_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            entries = [
+                (name, make_elf(machine=X86_64, symbols=(), symtab=True, soname=TEST_LIBRARY)
+                 if name.endswith(JNA_LIBRARY) else data)
+                for name, data in apk_entries(("x86_64",))
+            ]
+            problems = check_apk(write_apk(Path(directory) / "app.apk", entries), ["x86_64"])
+            self.assertEqual(problems, [f"lib/x86_64/{JNA_LIBRARY}: has the test library's SONAME {TEST_LIBRARY!r}"])
+
+    def test_an_apk_whose_dex_holds_the_test_bindings_fails(self) -> None:
+        # The production bindings' names, which pass: the test library's name is not a prefix of theirs.
+        clean = b"dex\n039\0Lapp/pubky/rustadapter/ffi/UniffiLib;\0pubky_app_specs_ffi\0"
+        cases = (
+            # R8 renamed the classes; the library name the bindings load survives as a string.
+            (b"pubky_app_specs_ffi_testing\0", "the test library's name"),
+            (b"Lapp/pubky/rustadapter/ffi/testhooks/UniffiLib;\0", "the test bindings' package"),
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            apk = write_apk(Path(directory) / "clean.apk", apk_entries(("x86_64",)) + [("classes.dex", clean)])
+            self.assertEqual(check_apk(apk, ["x86_64"]), [])
+            for trace, what in cases:
+                with self.subTest(what=what):
+                    entries = apk_entries(("x86_64",)) + [("classes.dex", clean), ("classes2.dex", clean + trace)]
+                    problems = check_apk(write_apk(Path(directory) / "traced.apk", entries), ["x86_64"])
+                    self.assertEqual(len(problems), 1, problems)
+                    self.assertTrue(problems[0].startswith(f"classes2.dex: holds {what}"), problems)
+
+    def test_an_apk_packaging_the_test_library_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            entries = apk_entries(("x86_64",)) + [
+                (f"lib/x86_64/{TEST_LIBRARY}", make_elf(machine=X86_64, symbols=TEST_SYMBOLS, soname=TEST_LIBRARY))
+            ]
+            problems = check_apk(write_apk(Path(directory) / "app.apk", entries), ["x86_64"])
+            self.assertEqual(
+                problems[0],
+                f"lib/x86_64/ holds {sorted(APK_LIBRARIES | {TEST_LIBRARY})}, expected exactly {sorted(APK_LIBRARIES)}",
+            )
+            # And the library itself is reported for what it is, as it would be under any name.
+            self.assertEqual(len(problems), 3, problems)
+            self.assertIn(f"lib/x86_64/{TEST_LIBRARY}: exports test entry points", problems[1])
+            self.assertEqual(problems[2], f"lib/x86_64/{TEST_LIBRARY}: has the test library's SONAME {TEST_LIBRARY!r}")
+
+
+class RetargetKotlinTests(unittest.TestCase):
+    GENERATED = (
+        "// This file was autogenerated\n"
+        "@file:Suppress(\"NAME_SHADOWING\")\n"
+        "\n"
+        "package app.pubky.rustadapter.ffi;\n"
+        "\n"
+        "private fun findLibraryName(componentName: String): String {\n"
+        "    val libOverride = System.getProperty(\"uniffi.component.$componentName.libraryOverride\")\n"
+        "    if (libOverride != null) {\n"
+        "        return libOverride\n"
+        "    }\n"
+        "    return \"pubky_app_specs_ffi\"\n"
+        "}\n"
+        "internal val INSTANCE = loadIndirect<_UniFFILib>(componentName = \"pubky_app_specs_ffi\")\n"
+        "fun f() = \"pubky_app_specs_ffi_other\"\n"
+    )
+
+    def test_moves_the_package_and_the_library_name(self) -> None:
+        text = retarget_kotlin(self.GENERATED, "app.pubky.rustadapter.ffi.testhooks", "pubky_app_specs_ffi_testing")
+        self.assertIn("\npackage app.pubky.rustadapter.ffi.testhooks\n", text)
+        self.assertIn('    return "pubky_app_specs_ffi_testing"\n', text)
+        self.assertIn('(componentName = "pubky_app_specs_ffi_testing")', text)
+        self.assertNotIn('"pubky_app_specs_ffi"', text)
+        self.assertIn('"pubky_app_specs_ffi_other"', text)
+
+    def test_refuses_what_it_does_not_recognise(self) -> None:
+        for source in (
+            self.GENERATED.replace("package app.pubky.rustadapter.ffi;", "package other"),
+            self.GENERATED.replace("package app.pubky.rustadapter.ffi;\n", ""),
+            self.GENERATED.replace('    return "pubky_app_specs_ffi"\n', ""),
+            self.GENERATED + 'val x = "pubky_app_specs_ffi"\n',
+        ):
+            with self.subTest(source=source), self.assertRaises(CheckError):
+                retarget_kotlin(source, "a.b", "c")
+        for library in ("libpubky_app_specs_ffi_testing.so", "pubky_app_specs_ffi_testing.so", ""):
+            with self.subTest(library=library), self.assertRaises(CheckError):
+                retarget_kotlin(self.GENERATED, "a.b", library)
+
+    def test_internalize_moves_the_file_to_the_new_package(self) -> None:
+        with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as destination:
+            generated = Path(source) / "app" / "pubky" / "rustadapter" / "ffi" / "pubky_app_specs_ffi.kt"
+            generated.parent.mkdir(parents=True)
+            generated.write_text(self.GENERATED)
+            code = android_rust.main([
+                "internalize", "--package", "app.pubky.rustadapter.ffi.testhooks", "--library",
+                "pubky_app_specs_ffi_testing", source, destination,
+            ])
+            self.assertEqual(code, 0)
+            moved = Path(destination) / "app" / "pubky" / "rustadapter" / "ffi" / "testhooks" / "pubky_app_specs_ffi.kt"
+            self.assertIn("internal fun f()", moved.read_text())
+            self.assertEqual([path.name for path in Path(destination).rglob("*.kt")], ["pubky_app_specs_ffi.kt"])
 
 
 class CheckLibsTests(unittest.TestCase):

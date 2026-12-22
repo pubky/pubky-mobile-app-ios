@@ -11,3 +11,11 @@
 # androidx.test carries Error Prone's annotations by name only (the app's test APK gets them from its other
 # dependencies); nothing reads them at run time.
 -dontwarn com.google.errorprone.annotations.**
+# What the test APK's manifest names (the device admin, the crash-process service) and the test library's JNI entry
+# point, whose symbol spells out the class and method. The callbacks the tests pass to Rust are left to R8, as M3's will
+# be: only consumer-rules.pro keeps the bindings they plug into.
+-keep class app.pubky.rustadapter.testhooks.TestDeviceAdmin { <init>(); }
+-keep class app.pubky.rustadapter.testhooks.CallbackCrashService { <init>(); }
+-keepclasseswithmembernames class app.pubky.rustadapter.testhooks.TestHooksPlatform {
+    native <methods>;
+}
