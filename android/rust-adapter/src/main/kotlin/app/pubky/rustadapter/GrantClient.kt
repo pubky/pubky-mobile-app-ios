@@ -1,0 +1,131 @@
+package app.pubky.rustadapter
+
+import app.pubky.rustadapter.ffi.AppException
+import kotlinx.coroutines.CancellationException
+import java.nio.charset.CharacterCodingException
+
+/**
+ * How a grant call failed: iOS `SessionCallError`, from the crate's `AppError` (`rust/pubky-app-specs-ffi/src/auth.rs`).
+ * Fixed cases with no message, cause or suppressed error, so a secret, a link or a server's text cannot ride along.
+ */
+sealed class GrantException : Exception() {
+    /** No answer, or anything else that comes out of the bindings. */
+    class Network : GrantException()
+
+    /** A 401 after the crate's retries. Retryable: another refresh may have replaced the bearer. Never a sign-out. */
+    class Unauthorized : GrantException()
+
+    /** The grant itself is expired, revoked or unusable. The only terminal failure. */
+    class AuthRejected : GrantException()
+    class Forbidden : GrantException()
+    class NotFound : GrantException()
+    class RateLimited : GrantException()
+    class Server(val status: Int) : GrantException()
+
+    /** The crate refused the input. Its text, which is fixed, is dropped. */
+    class Invalid : GrantException()
+
+    /** The flow or the call was cancelled in the crate. A cancelled coroutine gets its own [CancellationException]. */
+    class Cancelled : GrantException()
+
+    /** The [GrantFlow] or [GrantSession] was closed before the call began. */
+    class Closed : GrantException()
+}
+
+/**
+ * What a sign-in asks of the wallet, and the links it opens to come back (`XCallback` in the crate). It prints as
+ * redacted: the links hold the attempt's id, and whoever knows that can cancel the attempt.
+ */
+data class SignInRequest(
+    /** A comma-separated capability list. */
+    val capabilities: String,
+    val clientId: String,
+    val relay: String,
+    /** The requesting app's name, as the wallet shows it. */
+    val source: String,
+    val successLink: String,
+    val errorLink: String,
+    val cancelLink: String,
+) {
+    override fun toString(): String = "SignInRequest(<redacted>)"
+}
+
+/**
+ * The crate's grant sign-in and session restore: iOS `GrantAuthClient`. Every suspending call here, and on what it
+ * returns, throws [GrantException]. An interface so that tests can stand in for the crate; the app's is
+ * [RustGrantClient].
+ */
+interface GrantClient {
+    /** Starts a sign-in. Its relay listener runs from now until the flow is cancelled or closed. */
+    suspend fun startSignIn(request: SignInRequest): GrantFlow
+
+    /** The flow [GrantFlow.save] gave [state] for. */
+    suspend fun restoreFlow(state: String): GrantFlow
+
+    /**
+     * The session [GrantSession.exportSecret] gave [secret] for. One mint, which is also the validation:
+     * [GrantException.AuthRejected] when the grant is malformed, expired or refused.
+     */
+    suspend fun restoreSession(secret: String): GrantSession
+
+    /** Whether [granted] covers every scope and action of the comma-separated [required]. False for malformed input. */
+    fun covers(granted: List<String>, required: String): Boolean
+}
+
+/** One sign-in attempt. [close] it when it is over; that waits for nothing and takes effect once running calls end. */
+interface GrantFlow : AutoCloseable {
+    /** The `pubkyauth://` link for the wallet. Holds the relay secret: never log it. */
+    suspend fun authorizationLink(): String
+
+    /** What [GrantClient.restoreFlow] takes back. Holds the flow's keys: encrypted storage only, never log it. */
+    suspend fun save(): String
+
+    /**
+     * Waits for the wallet's approval and exchanges it for a session. Once, and until [cancel]. A session that arrives
+     * for a cancelled coroutine is closed without being revoked, so to end an attempt call [cancel] and let this return.
+     */
+    suspend fun approve(): GrantSession
+
+    /** Stops the flow, and an [approve] waiting on it, which then throws [GrantException.Cancelled]. */
+    suspend fun cancel()
+}
+
+/** A grant session in memory. [close] frees it once running calls end; it does not sign out. */
+interface GrantSession : AutoCloseable {
+    /** The signed-in user (bare z-base32). */
+    val pubky: String
+
+    /** The capabilities granted, one entry each. */
+    val capabilities: List<String>
+
+    /** What [GrantClient.restoreSession] takes back. A credential: encrypted storage only, never log it. */
+    suspend fun exportSecret(): String
+
+    /** Revokes the grant on the homeserver. */
+    suspend fun signOut()
+}
+
+/** Runs a crate call and lets only [GrantException] and the caller's own cancellation out. */
+internal inline fun <T> grantCall(call: () -> T): T = try {
+    call()
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Exception) {
+    throw grantException(error)
+}
+
+internal fun grantException(error: Exception): GrantException = when (error) {
+    is AppException.Network -> GrantException.Network()
+    is AppException.Unauthorized -> GrantException.Unauthorized()
+    is AppException.AuthRejected -> GrantException.AuthRejected()
+    is AppException.Forbidden -> GrantException.Forbidden()
+    is AppException.NotFound -> GrantException.NotFound()
+    is AppException.RateLimited -> GrantException.RateLimited()
+    is AppException.Server -> GrantException.Server(error.status.toInt())
+    is AppException.Validation -> GrantException.Invalid()
+    is AppException.Cancelled -> GrantException.Cancelled()
+    is RustObjectClosedException -> GrantException.Closed()
+    // A string that is not valid Unicode never reaches Rust.
+    is CharacterCodingException -> GrantException.Invalid()
+    else -> GrantException.Network()
+}
