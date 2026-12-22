@@ -125,6 +125,7 @@ internal fun HomeTimelineHost(holder: HomeTimelineViewModel, viewer: String, mod
         refresh = { holder.refresh().join() },
         retry = { holder.retry() },
         loadMore = { holder.loadMore() },
+        mentionNames = holder.mentionNames,
         modifier = modifier,
     )
 }
@@ -139,6 +140,7 @@ fun HomeTimeline(
     refresh: suspend () -> Unit,
     retry: () -> Unit,
     loadMore: () -> Unit,
+    mentionNames: MentionNames?,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
@@ -157,7 +159,7 @@ fun HomeTimeline(
         when (val phase = state.phase) {
             LoadPhase.Idle, LoadPhase.Loading -> Loading()
             is LoadPhase.Failed -> FailedFirstLoad(phase.error, retry)
-            LoadPhase.Loaded -> if (state.posts.isEmpty()) Empty() else PostList(state, listState, viewer, refresh, loadMore)
+            LoadPhase.Loaded -> if (state.posts.isEmpty()) Empty() else PostList(state, listState, viewer, refresh, loadMore, mentionNames)
         }
     }
 }
@@ -170,6 +172,7 @@ private fun PostList(
     viewer: String?,
     refresh: suspend () -> Unit,
     loadMore: () -> Unit,
+    mentionNames: MentionNames?,
 ) {
     val scope = rememberCoroutineScope()
     // The pull's indicator shows while the pull's own refresh runs, as iOS's `refreshable` does; a refresh of a stale
@@ -245,7 +248,7 @@ private fun PostList(
                 }
             }
             items(state.posts, key = { it.id }, contentType = { RowKey.Post }) { post ->
-                PostCard(post = post, viewer = viewer, now = now)
+                PostCard(post = post, viewer = viewer, now = now, mentionNames = mentionNames)
             }
             when {
                 state.isLoadingMore -> item(key = RowKey.Paging, contentType = RowKey.Paging) {

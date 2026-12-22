@@ -36,8 +36,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * on another day) answers with the posts the cached page holds and pages on from its cursor without a gap.
  * Each older page starts [OVERLAP] posts before its cursor, so consecutive pages overlap as Nexus's can; the last page is
  * short, which is the end of the list. Among the posts: reposts (plain, quoted, of a deleted original and of one Nexus
- * does not have), a deleted post, a reply, a long post, attachments, tags, links and mentions as text, and authors
- * without a name or without a profile. Every name, key and text is invented; the viewer and authors say so.
+ * does not have), a deleted post, a reply, a long post, attachments, tags, and authors without a name or without a
+ * profile; and every case of post text: markdown, code, hashtags, mentions (of an author, of someone looked up for it, of
+ * someone without a profile), web links, addresses that point into Pubky, and other schemes, which stay text. Every
+ * name, key and text is invented; the viewer and authors say so, and every web address is under a reserved domain.
  *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
@@ -210,13 +212,27 @@ class SyntheticNexus(
         add(BO, "", deleted = true, replies = 1)
         add(
             BO,
-            "Links and mentions are plain text here for now: https://example.invalid/synthetic and " +
-                "pk:${CY.id}",
+            "Hello pk:${CY.id}, **bold** and `code #literal` for #synthetic readers: https://www.example.com/a/page?of=links",
             tags = listOf("links" to 1),
         )
         add(ADA, "Two attachments; their previews come in a later slice.", attachments = listOf(fileUri(ADA, "A"), fileUri(ADA, "B")))
         add(CY, "", reposted = postUri(BO, DELETED_ORIGINAL))
         add(BO, "", reposted = postUri(CY, MISSING_ORIGINAL))
+        add(
+            CY,
+            "**Bold**, _italic_, ***both***, ~~struck~~ and `inline code`. An escaped \\*star\\* and 2 * 3 * 4 mark nothing.",
+        )
+        add(
+            ADA,
+            "Mentions: pk:${DEE.id} is looked up for this post, pubky${UNINDEXED.id} has no profile and keeps the short key.",
+        )
+        add(
+            BO,
+            "Two links to one host: https://example.com/first and https://example.com/second. A labelled one keeps its " +
+                "address: [read this](https://labelled.example.com/x). Into Pubky: pubky://${ADA.id}/pub/pubky.app/posts/${postId(1)} " +
+                "and https://pubky.app/search?tags=synthetic",
+        )
+        add(CY, "Never links: tel:+15550100, <pubkyauth://example.invalid?x=1>, javascript:alert(1) and intent://example.invalid#Intent;end")
         while (posts.size < POST_COUNT) {
             val number = posts.size + 1
             val author = AUTHORS_WITH_NAMES[number % AUTHORS_WITH_NAMES.size]
@@ -315,12 +331,15 @@ class SyntheticNexus(
         val ADA = Author(pubky("ada1"), "Fixture Ada")
         val BO = Author(pubky("bo22"), "Sample Bo")
         val CY = Author(pubky("cy33"), "Placeholder Cy")
+
+        /** Mentioned, never an author: the name is known only once it is looked up. */
+        val DEE = Author(pubky("dee4"), "Mentioned Dee")
         val NAMELESS = Author(pubky("nona"), "")
 
         /** Has posts but no profile: users/by_ids leaves it out. */
         val UNINDEXED = Author(pubky("gone"), "")
 
-        private val AUTHORS = listOf(VIEWER, ADA, BO, CY, NAMELESS)
+        private val AUTHORS = listOf(VIEWER, ADA, BO, CY, NAMELESS, DEE)
         private val AUTHORS_WITH_NAMES = listOf(ADA, BO, CY)
 
         fun postId(index: Int): String = String.format(Locale.ROOT, "SYNTHETIC%04d", index)

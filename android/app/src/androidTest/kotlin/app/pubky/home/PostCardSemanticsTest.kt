@@ -1,5 +1,6 @@
 package app.pubky.home
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -84,6 +85,40 @@ class PostCardSemanticsTest {
         )
         // Nothing is said apart from that list, so nothing is read out of order.
         assertFalse(SemanticsProperties.ContentDescription in card)
+    }
+
+    /** A link inside the text is not a stop of its own for TalkBack, so the card offers each address once, by its host. */
+    @Test
+    fun eachWebLinkOfTheTextAndOfTheRepostedPostIsAnActionOfTheCard() {
+        val original = EmbeddedPost(
+            post = post(ORIGINAL_AUTHOR.id, "0000ORIGINAL", ORIGINAL_AT, "At https://example.org/b, tel:+15550100"),
+            author = ORIGINAL_AUTHOR,
+            attachments = emptyList(),
+        )
+        val quote = TimelinePost(
+            post = post(
+                REPOSTER.id,
+                "0000QUOTE",
+                REPOST_AT,
+                "See https://www.example.com/1 https://example.com/2 https://example.org/b #tag pk:${ORIGINAL_AUTHOR.id}",
+                reposted = original.post.details.uri,
+            ),
+            author = REPOSTER,
+            attachments = emptyList(),
+            original = original,
+        )
+        compose.setContent { PubkyTheme { PostCard(post = quote, viewer = null, now = REPOST_AT) } }
+
+        val card = compose.onNodeWithTag(TestTags.postCard(quote.id)).fetchSemanticsNode().config
+        assertEquals(
+            listOf("https://www.example.com/1", "https://example.com/2", "example.org")
+                .map { context.getString(R.string.post_a11y_open_link, it) },
+            card[SemanticsActions.CustomActions].map { it.label },
+        )
+        assertEquals(
+            listOf("See example.com example.com example.org #tag @${shortPubky(ORIGINAL_AUTHOR.id)}", "At example.org, tel:+15550100"),
+            card[SemanticsProperties.Text].map { it.text }.filter { "example" in it },
+        )
     }
 
     private fun dateTime(epochMillis: Long): String =

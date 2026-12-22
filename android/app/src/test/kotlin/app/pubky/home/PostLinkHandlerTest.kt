@@ -1,0 +1,37 @@
+package app.pubky.home
+
+import app.pubky.nexus.Fixtures
+import app.pubky.nexus.NexusPostDetails
+import app.pubky.posttext.PostLink
+import app.pubky.posttext.PostTextCache
+import app.pubky.posttext.RichText
+import app.pubky.posttext.WebUrl
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class PostLinkHandlerTest {
+    @Test
+    fun onlyWebLinksCanBeUsedUntilTheOtherScreensExist() {
+        val opened = mutableListOf<WebUrl>()
+        val handler = PostLinkHandler { opened += it }
+        val url = checkNotNull(WebUrl.parse("https://example.com/a"))
+        checkNotNull(handler.actionFor(PostLink.External(url))).invoke()
+        assertEquals(listOf(url), opened)
+        assertNull(handler.actionFor(PostLink.Profile(Fixtures.AUTHOR_A)))
+        assertNull(handler.actionFor(PostLink.Tag("pubky")))
+        assertNull(handler.actionFor(PostLink.Post(Fixtures.AUTHOR_A, "P1")))
+    }
+
+    @Test
+    fun articlesAndCollectionsStayRaw() {
+        val content = "{\"title\":\"**x**\",\"body\":\"https://example.com\"}"
+        fun shown(kind: String) = postText(
+            NexusPostDetails(id = "P", content = content, indexedAt = 0, author = Fixtures.AUTHOR_A, kind = kind, uri = ""),
+            PostTextCache(),
+        )
+        assertEquals(RichText.plain(content), shown("long"))
+        assertEquals(RichText.plain(content), shown("collection"))
+        assertEquals("{\"title\":\"x\",\"body\":\"example.com\"}", shown("short").text)
+    }
+}
