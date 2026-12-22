@@ -48,6 +48,8 @@ internal class FakeNexus(
     var firstPage: (Int) -> Answer = { Answer.Body(page("NEW", 3_000_000)) },
     var olderPage: (Int, NexusHttpRequest) -> Answer = { _, _ -> Answer.Body(page("OLD", 1_000_000)) },
 ) : NexusTransport {
+    /** Asked first, once the request is let go: the answer for this stream request, or null for [firstPage] or [olderPage]. */
+    var stream: (NexusHttpRequest) -> Answer? = { null }
     val requests = mutableListOf<NexusHttpRequest>()
     private var holding: ((NexusHttpRequest) -> Boolean)? = null
     private val held = mutableListOf<CompletableDeferred<Unit>>()
@@ -79,7 +81,7 @@ internal class FakeNexus(
         }
         return when (request.path) {
             "/v1/stream/posts" -> {
-                val answer = if (request.isOlderPage()) olderPage(++olderPages, request) else firstPage(++firstPages)
+                val answer = stream(request) ?: if (request.isOlderPage()) olderPage(++olderPages, request) else firstPage(++firstPages)
                 when (answer) {
                     is Answer.Body -> ok(answer.json)
                     Answer.Failure -> throw IOException("no route to host")

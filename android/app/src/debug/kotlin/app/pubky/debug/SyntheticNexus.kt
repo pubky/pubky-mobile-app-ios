@@ -1,5 +1,6 @@
 package app.pubky.debug
 
+import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
 import app.pubky.nexus.NexusHttpRequest
@@ -15,6 +16,7 @@ import app.pubky.nexus.NexusUserCounts
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.NexusUserLink
 import app.pubky.nexus.NexusUserRelationship
+import app.pubky.nexus.StreamSource
 import app.pubky.nexus.V1MediaNames
 import kotlinx.coroutines.delay
 import kotlinx.serialization.builtins.ListSerializer
@@ -35,7 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * The feed: [POST_COUNT] posts, newest first, [STEP_MILLIS] apart counting back from [origin]. The debug app keeps one
  * origin for as long as its synthetic cache exists ([syntheticOrigin]), so a process started later (after process death,
  * on another day) answers with the posts the cached page holds and pages on from its cursor without a gap.
- * Each older page starts [OVERLAP] posts before its cursor, so consecutive pages overlap as Nexus's can; the last page is
+ * Each older page asked for by time starts [OVERLAP] posts before its cursor, so consecutive pages overlap as Nexus's can;
+ * one asked for by offset (popularity) starts at that offset. The last page is
  * short, which is the end of the list. Among the posts: reposts (plain, quoted, of a deleted original and of one Nexus
  * does not have), a deleted post, a reply, a long post, attachments, tags, and authors without a name or without a
  * profile; and every case of post text: markdown, code, hashtags, mentions (of an author, of someone looked up for it, of
@@ -50,6 +53,12 @@ import java.util.concurrent.atomic.AtomicInteger
  * [ADA_FOLLOWERS] followers, three pages of them, [ADA_TAGS] tags, two pages, a bio, a status, links of every kind and two
  * collections, which are in no feed but hers. The nameless author has no name, bio, links, tags, followers or anything else but
  * a post. The author without a profile is the pubky this Nexus does not know: 404.
+ *
+ * The filters: reach picks from the people [VIEWER] follows (Ada and Bo) and is friends with (Ada), or adds
+ * [OUTSIDE_POSTS] posts of an author nobody follows; popularity orders by tags, replies and reposts together, so post 5 comes first,
+ * and pages by offset; and the feed's plain posts from [KINDS_FROM] on take turns at being an image, a video, a link, a
+ * file, an article or a note, their text saying which. The collections are listed only when they are asked for. The
+ * viewer's own posts are one repost, so Me with any content but posts is empty.
  *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
@@ -82,7 +91,13 @@ class SyntheticNexus(
         failProfiles: Int = 0,
         /** The ordinals (1 is the first) of the requests for later pages of people or of a profile's tags that fail. */
         val failListPages: Set<Int> = setOf(1),
+        /**
+         * The next this-many first-page requests for another filter than the default fail; not for Me, which asks for what
+         * the viewer's profile does.
+         */
+        failFilters: Int = 0,
     ) {
+        val filtersToFail = AtomicInteger(failFilters)
         val firstPagesToFail = AtomicInteger(failFirstPages)
         val olderPageRequests = AtomicInteger(0)
         val postsToFail = AtomicInteger(failPosts)
@@ -95,10 +110,12 @@ class SyntheticNexus(
     private val base: Long = origin
     private val feed: List<NexusPost> = buildFeed()
 
+    private val outside: List<NexusPost> = outsidePosts()
+
     /** Posts that arrived after the first first-page request, newest first. */
     private var arrived: List<NexusPost> = emptyList()
     private var firstPageRequests = 0
-    private val postsById: Map<String, NexusPost> = withReplies(feed + deletedOriginal() + collections()).associateBy { it.details.compositeId }
+    private val postsById: Map<String, NexusPost> = withReplies(feed + deletedOriginal() + collections() + outside).associateBy { it.details.compositeId }
 
     /** Replies by the URI of the post they answer, oldest first. */
     private val repliesByParent: Map<String, List<NexusPost>> = postsById.values
@@ -111,6 +128,16 @@ class SyntheticNexus(
     /** The composite ids of the whole feed as it stands, newest first: posts that arrived with refreshes, then the rest. */
     val compositeIds: List<String>
         get() = currentFeed().map { it.details.compositeId }
+
+    /** The composite ids [filter] lists for the viewer, in order. */
+    fun listedIds(filter: FeedFilter): List<String> = filter.query(VIEWER.id).let { query ->
+        val posts = if (query.source == StreamSource.AUTHOR) {
+            sorted(authored(query.authorId.orEmpty(), query.source.wire, query.kind), query.sorting.wire)
+        } else {
+            listed(query.source.wire, query.kind, query.sorting.wire)
+        }
+        posts.map { it.details.compositeId }
+    }
 
     /** The composite ids of the replies to the post [compositeId], oldest first. */
     fun replyIds(compositeId: String): List<String> =
@@ -192,17 +219,32 @@ class SyntheticNexus(
 
     /** A page of what one author wrote. It neither fails nor finds new posts: Home's stream alone is scripted. */
     private fun authorStream(query: Map<String, String>): NexusHttpResponse {
-        val posts = authored(query["author_id"].orEmpty(), query["source"].orEmpty(), query["kind"])
+        val posts = sorted(authored(query["author_id"].orEmpty(), query["source"].orEmpty(), query["kind"]), query["sorting"])
         return ok(ListSerializer(NexusPost.serializer()), posts.drop(startOf(query, posts)).take(query["limit"]?.toIntOrNull() ?: PAGE))
     }
 
     private fun authored(author: String, source: String, kind: String?): List<NexusPost> {
-        val all = if (source == "author_replies" || kind == COLLECTION) postsById.values else currentFeed()
+        val all = if (source == "author_replies" || kind == COLLECTION) postsById.values else currentFeed() + outside
         return all.filter { post ->
             post.details.author == author && post.details.deleted != true &&
                 (post.relationships.replied != null) == (source == "author_replies") &&
-                (post.details.kind == COLLECTION) == (kind == COLLECTION)
+                post.isOf(kind)
         }.sortedByDescending { it.details.indexedAt }
+    }
+
+    /** What a stream of [source] (`wot`, `following`, `friends`, `all`) holds of [kind], in the order [sorting] asks for. */
+    private fun listed(source: String, kind: String?, sorting: String?): List<NexusPost> {
+        val all = currentFeed() + postsById.values.filter { it.details.kind == COLLECTION } + if (source == "all") outside else emptyList()
+        val authors = if (source == "following" || source == "friends") related(VIEWER, source).map { it.id } else null
+        return sorted(all.filter { it.isOf(kind) && (authors == null || it.details.author in authors) }, sorting)
+    }
+
+    /** Without a [kind], everything but collections. */
+    private fun NexusPost.isOf(kind: String?): Boolean = if (kind == null) details.kind != COLLECTION else details.kind == kind
+
+    private fun sorted(posts: List<NexusPost>, sorting: String?): List<NexusPost> {
+        val newestFirst = posts.sortedByDescending { it.details.indexedAt }
+        return if (sorting == "total_engagement") newestFirst.sortedByDescending { with(it.counts) { tags + replies + reposts } } else newestFirst
     }
 
     private fun related(person: Author, source: String): List<Author> {
@@ -230,14 +272,16 @@ class SyntheticNexus(
             if (script.olderPageRequests.incrementAndGet() in script.failOlderPages) throw IOException("synthetic page failure")
         } else if (script.firstPagesToFail.failsNext()) {
             throw IOException("synthetic first-page failure")
+        } else if ((query["source"] != "wot" || query["sorting"] != "timeline" || "kind" in query) && script.filtersToFail.failsNext()) {
+            throw IOException("synthetic filter failure")
         } else {
             arrive()
         }
-        val shown = currentFeed()
+        val shown = listed(query["source"].orEmpty(), query["kind"], query["sorting"])
         return ok(ListSerializer(NexusPost.serializer()), shown.drop(startOf(query, shown)).take(limit))
     }
 
-    /** Where in [posts], newest first, the page [query] asks for starts: [OVERLAP] posts before its cursor. */
+    /** Where in [posts], newest first, the page [query] asks for starts: at its offset, or [OVERLAP] posts before its cursor. */
     private fun startOf(query: Map<String, String>, posts: List<NexusPost>): Int {
         query["skip"]?.toIntOrNull()?.let { return it }
         val start = query["start"]?.toLongOrNull() ?: return 0
@@ -300,6 +344,7 @@ class SyntheticNexus(
             replied: String? = null,
             attachments: List<String>? = null,
             deleted: Boolean? = null,
+            kind: String = NOTE,
         ) {
             val index = posts.size + 1
             posts += post(
@@ -314,6 +359,7 @@ class SyntheticNexus(
                 replied = replied,
                 attachments = attachments,
                 deleted = deleted,
+                kind = kind,
             )
         }
         add(
@@ -365,9 +411,12 @@ class SyntheticNexus(
         while (posts.size < POST_COUNT) {
             val number = posts.size + 1
             val author = AUTHORS_WITH_NAMES[number % AUTHORS_WITH_NAMES.size]
+            val kind = if (number < KINDS_FROM) NOTE else KINDS[(number - KINDS_FROM) % KINDS.size]
             add(
                 author,
-                "Synthetic post $number of $POST_COUNT.",
+                if (kind == NOTE) "Synthetic post $number of $POST_COUNT." else "Synthetic $kind post $number of $POST_COUNT.",
+                kind = kind,
+                attachments = if (kind in WITH_FILE) listOf(fileUri(author, "$number")) else null,
                 tags = if (number % 4 == 0) listOf("fixtures" to number % 5 + 1) else emptyList(),
                 replies = number % 3,
                 reposts = number % 2,
@@ -387,6 +436,18 @@ class SyntheticNexus(
             indexedAt = base - (POST_COUNT * 3 + number) * STEP_MILLIS,
             content = """{"name":"Synthetic collection $number","items":["${postUri(ADA, 1)}"]}""",
             kind = COLLECTION,
+        )
+    }
+
+    /** What only the reach All lists: one post of each kind but collections, between the feed's newest posts. */
+    private fun outsidePosts(): List<NexusPost> = KINDS.distinct().mapIndexed { index, kind ->
+        post(
+            author = OUTSIDER,
+            id = postId(OUTSIDE_FROM + index + 1),
+            indexedAt = base - STEP_MILLIS / 2 - index * STEP_MILLIS,
+            content = "A synthetic $kind from outside your network.",
+            attachments = if (kind in WITH_FILE) listOf(fileUri(OUTSIDER, "$index")) else null,
+            kind = kind,
         )
     }
 
@@ -426,7 +487,7 @@ class SyntheticNexus(
         replied: String? = null,
         attachments: List<String>? = null,
         deleted: Boolean? = null,
-        kind: String = "short",
+        kind: String = NOTE,
     ): NexusPost = NexusPost(
         details = NexusPostDetails(
             id = id,
@@ -529,7 +590,15 @@ class SyntheticNexus(
         private const val REPLY_STEP_MILLIS = 1000L
         private const val POST_PATH = "v1/post/"
         private const val USER_PATH = "v1/user/"
+        private const val NOTE = "note"
         private const val COLLECTION = "collection"
+
+        /** The kinds the feed's posts take in turn from [KINDS_FROM] on: seven, so that each of the three authors has every one. */
+        private val KINDS = listOf("image", "video", "link", "file", "article", NOTE, NOTE)
+        private val WITH_FILE = setOf("image", "video", "file")
+        const val KINDS_FROM = 20
+        private const val OUTSIDE_FROM = 700
+        const val OUTSIDE_POSTS = 6
         private const val COLLECTIONS_FROM = 800
         private const val TAGS_IN_USER_VIEW = 5
 
@@ -563,6 +632,9 @@ class SyntheticNexus(
 
         /** Mentioned, never an author: the name is known only once it is looked up. */
         val DEE = Author(pubky("dee4"), "Mentioned Dee")
+
+        /** Nobody follows them: their posts are in the reach All only. */
+        val OUTSIDER = Author(pubky("fay5"), "Outsider Fay")
         val NAMELESS = Author(pubky("nona"), "")
 
         /** Has posts but no profile: users/by_ids leaves it out. */
@@ -573,11 +645,11 @@ class SyntheticNexus(
         private val FANS = (1..20).map { Author(pubky(String.format(Locale.ROOT, "f%03d", it)), "Synthetic Follower $it") }
 
         /** Everyone with a profile. */
-        val PEOPLE = AUTHORS + FANS
+        val PEOPLE = AUTHORS + OUTSIDER + FANS
 
         /** Whom each person follows. */
         private val FOLLOWS: Map<Author, List<Author>> =
-            mapOf(VIEWER to listOf(ADA), ADA to listOf(BO, CY, VIEWER), BO to listOf(ADA), CY to listOf(ADA, BO)) +
+            mapOf(VIEWER to listOf(ADA, BO), ADA to listOf(BO, CY, VIEWER), BO to listOf(ADA), CY to listOf(ADA, BO)) +
                 FANS.associateWith { listOf(ADA) }
 
         private val AUTHORS_WITH_NAMES = listOf(ADA, BO, CY)

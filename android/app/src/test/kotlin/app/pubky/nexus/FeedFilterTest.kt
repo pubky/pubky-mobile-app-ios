@@ -25,6 +25,31 @@ class FeedFilterTest {
         assertEquals(PostStreamQuery(StreamSource.ALL, viewerId = viewer), FeedFilter(reach = FeedReach.ALL).query(viewer))
     }
 
+    /** What iOS's `FeedFilter.query` and `NexusEndpoints` give, written out: every choice the drawer offers. */
+    @Test
+    fun everyChoiceOfTheDrawerMakesIosRequest() {
+        val reaches = mapOf(
+            FeedReach.NETWORK to "source=wot&observer_id=$viewer&viewer_id=$viewer",
+            FeedReach.FOLLOWING to "source=following&observer_id=$viewer&viewer_id=$viewer",
+            FeedReach.FRIENDS to "source=friends&observer_id=$viewer&viewer_id=$viewer",
+            FeedReach.ME to "source=author&viewer_id=$viewer&author_id=$viewer",
+            FeedReach.ALL to "source=all&viewer_id=$viewer",
+        )
+        val sorts = mapOf(FeedSort.RECENT to "&sorting=timeline", FeedSort.POPULARITY to "&sorting=total_engagement")
+        val kinds = mapOf(
+            FeedKind.ALL to "", FeedKind.POSTS to "&kind=note", FeedKind.COLLECTIONS to "&kind=collection",
+            FeedKind.ARTICLES to "&kind=article", FeedKind.IMAGES to "&kind=image", FeedKind.VIDEOS to "&kind=video",
+            FeedKind.LINKS to "&kind=link", FeedKind.FILES to "&kind=file",
+        )
+        val endpoints = NexusEndpoints(NexusConfiguration.PRODUCTION)
+        for (reach in FeedReach.entries) for (sort in FeedSort.entries) for (kind in FeedKind.entries) {
+            assertEquals(
+                "https://nexus.pubky.app/v1/stream/posts?" + reaches[reach] + sorts[sort] + kinds[kind] + "&limit=10",
+                endpoints.postStream(FeedFilter(reach, sort, kind).query(viewer)),
+            )
+        }
+    }
+
     @Test
     fun anAuthorFeedIgnoresReach() {
         assertEquals(PostStreamQuery(StreamSource.AUTHOR, authorId = "a", viewerId = viewer), FeedFilter(reach = FeedReach.FOLLOWING, author = "a").query(viewer))

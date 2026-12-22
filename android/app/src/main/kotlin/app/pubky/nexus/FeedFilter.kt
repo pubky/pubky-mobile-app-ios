@@ -2,7 +2,7 @@ package app.pubky.nexus
 
 // Each enum's rawValue is the iOS case's raw value, spelled out so that R8's renaming never changes a cache key.
 
-/** The filter drawer's reach (iOS `FeedReach`, web `REACH`). Titles are UI copy and come with the drawer. */
+/** The filter drawer's reach (iOS `FeedReach`, web `REACH`). Titles are UI copy, in the drawer. */
 enum class FeedReach(val source: StreamSource, val rawValue: String) {
     NETWORK(StreamSource.WOT, "network"),
     FOLLOWING(StreamSource.FOLLOWING, "following"),

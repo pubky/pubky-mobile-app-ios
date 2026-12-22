@@ -8,6 +8,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.FeedKind
+import app.pubky.nexus.FeedReach
+import app.pubky.nexus.FeedSort
 import app.pubky.nexus.LocalFirstRead
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusPolicy
@@ -26,10 +29,13 @@ import kotlinx.coroutines.launch
 private val TimelinePage.count: Int get() = returned ?: posts.size
 
 /**
- * The Home list: the iPhone app's `HomeTimelineModel` (`PubkyApp/Model/HomeTimelineModel.swift`) for one feed: the
- * default filter, or one author's posts, replies or collections on their profile. A local-first first page, a refresh by
- * pull, and paging by the same cursor rules (`indexed_at` for a recent feed, an offset for a popular one).
+ * The Home list: the iPhone app's `HomeTimelineModel` (`PubkyApp/Model/HomeTimelineModel.swift`) driven by a
+ * [FeedFilter]: Home's, which the reader changes ([apply]), or one author's posts, replies or collections on their
+ * profile. A local-first first page, a refresh by pull, and paging by the same cursor rules (`indexed_at` for a recent
+ * feed, an offset for a popular one).
  *
+ * - Another filter empties the list and loads the new one as a first load is: from the cache, then Nexus. What was still
+ *   out for the filter before it, a first page or a later one, is dropped: neither its posts nor its failure show.
  * - Fresh cache: shown, no request. Stale cache: shown while it refreshes. Miss: [LoadPhase.Loading]. A first load that
  *   fails with nothing cached is [LoadPhase.Failed] with a retry; a refresh that fails keeps the posts and reports
  *   [HomeTimelineState.lastError].
@@ -44,16 +50,20 @@ private val TimelinePage.count: Int get() = returned ?: posts.size
  * Everything runs on the main thread ([viewModelScope]), as iOS's model is `@MainActor`; the repository and cache move
  * their own work off it. One holder belongs to one account ([reader]); the screen keys it by the viewer.
  *
- * Saved state holds only the [ScrollAnchor] and the viewer it belongs to, never posts: after process death a new holder
- * reads the cached first page again and the screen returns to the anchor if that page holds it.
+ * Saved state holds only the filter, the [ScrollAnchor] in its list and the viewer both belong to, never posts: after
+ * process death a new holder reads that filter's cached first page again and the screen returns to the anchor if that page
+ * holds it. Nothing keeps the filter past that: a normal launch starts from the default, as on iOS.
  */
 class HomeTimelineViewModel(
     private val reader: NexusReader,
     private val savedState: SavedStateHandle,
-    val filter: FeedFilter = FeedFilter(),
+    initialFilter: FeedFilter = FeedFilter(),
 ) : ViewModel() {
-    private val mutableState = MutableStateFlow(HomeTimelineState())
+    private val mutableState = MutableStateFlow(HomeTimelineState(filter = restoredFilter(initialFilter)))
     val state: StateFlow<HomeTimelineState> = mutableState.asStateFlow()
+
+    /** What the list shows. */
+    val filter: FeedFilter get() = state.value.filter
 
     /** The names of the people the list's posts mention; it lives as long as the list, across tabs and rotation. */
     val mentionNames = MentionNames(reader, viewModelScope)
@@ -63,11 +73,12 @@ class HomeTimelineViewModel(
     /** Which load owns [HomeTimelineState.isRefreshing]: a load another one replaced must not clear it. */
     private var loadToken = 0
 
-    private val end = PagingEnd(NexusPolicy.POSTS_PER_PAGE, byOffset = filter.pagesByOffset)
+    private var end = pagingEnd()
 
     /**
      * Where a screen rebuilt from saved state (after process death) should return to, once the list shows; null when
-     * there is nothing to return to, it was used, or the saved state belongs to another account.
+     * there is nothing to return to, it was used, the filter has changed since, or the saved state belongs to another
+     * account.
      */
     var restoredAnchor: ScrollAnchor? = readAnchor()
         private set
@@ -77,6 +88,23 @@ class HomeTimelineViewModel(
         if (state.value.phase != LoadPhase.Idle || loadJob?.isActive == true) return
         load(force = false)
     }
+
+    /**
+     * Shows [newFilter]'s list, from its top (iOS `apply(filter:)`); the filter already shown changes nothing. The new
+     * generation is what drops a page still out for the old list, even once the reader has come back to its filter.
+     */
+    fun apply(newFilter: FeedFilter) {
+        if (newFilter == filter) return
+        mutableState.update { HomeTimelineState(filter = newFilter, generation = it.generation + 1) }
+        end = pagingEnd()
+        // The saved position was in the old list.
+        restoredAnchor = null
+        save(anchor = null)
+        load(force = false)
+    }
+
+    /** Shows the list's filter with [change] made to it: to the latest one, whatever the screen has drawn so far. */
+    fun change(change: (FeedFilter) -> FeedFilter) = apply(change(filter))
 
     /**
      * Pull to refresh: asks Nexus whatever the cache holds. Its first page replaces the list, as iOS's `replaceList` does:
@@ -104,26 +132,48 @@ class HomeTimelineViewModel(
         // the posts kept would ask for the overlap again.
         val skip = current.consumed
         mutableState.update { it.copy(isLoadingMore = true, pagingError = null) }
-        return viewModelScope.launch { loadNextPage(requested, before, skip) }
+        return viewModelScope.launch { loadNextPage(current.filter, requested, before, skip) }
     }
 
     /**
      * Records the post at the top of the visible list, for [restoredAnchor] after process death. Ignored while a restored
      * anchor is still to be applied: until the screen has returned to it ([consumeRestoredAnchor]), what it shows (the
      * loading state, a failed first load, the top of the list before the return) is not where the reader was, and
-     * recording it would lose the saved position at the next process death.
+     * recording it would lose the saved position at the next process death. Also ignored when it was seen in the list
+     * [of] a filter that is no longer shown.
      */
-    fun onScrolled(anchor: ScrollAnchor) {
-        if (restoredAnchor != null) return
-        savedState[KEY_VIEWER] = reader.viewer
-        savedState[KEY_POST] = anchor.postId
-        savedState[KEY_OFFSET] = anchor.offset
+    fun onScrolled(anchor: ScrollAnchor, of: FeedFilter = filter) {
+        if (restoredAnchor != null || of != filter) return
+        save(anchor)
     }
 
     /** The screen has used [restoredAnchor] (or found its post missing): it applies once. */
     fun consumeRestoredAnchor() {
         restoredAnchor = null
     }
+
+    /** Everything at once, so that what is saved is always one viewer's, for one filter. */
+    private fun save(anchor: ScrollAnchor?) {
+        savedState[KEY_VIEWER] = reader.viewer
+        savedState[KEY_REACH] = filter.reach.rawValue
+        savedState[KEY_SORT] = filter.sort.rawValue
+        savedState[KEY_KIND] = filter.kind.rawValue
+        savedState[KEY_POST] = anchor?.postId
+        savedState[KEY_OFFSET] = anchor?.offset
+    }
+
+    /** [initial] with the drawer's choices saved for this viewer, if there are any. */
+    private fun restoredFilter(initial: FeedFilter): FeedFilter {
+        if (savedState.get<String>(KEY_VIEWER) != reader.viewer) return initial
+        fun saved(key: String): String? = savedState.get<String>(key)
+        return initial.copy(
+            reach = FeedReach.entries.firstOrNull { it.rawValue == saved(KEY_REACH) } ?: initial.reach,
+            sort = FeedSort.entries.firstOrNull { it.rawValue == saved(KEY_SORT) } ?: initial.sort,
+            kind = FeedKind.entries.firstOrNull { it.rawValue == saved(KEY_KIND) } ?: initial.kind,
+        )
+    }
+
+    private fun pagingEnd() = PagingEnd(NexusPolicy.POSTS_PER_PAGE, byOffset = filter.pagesByOffset)
 
     private fun readAnchor(): ScrollAnchor? {
         // Saved for another account: none of it applies here.
@@ -137,19 +187,23 @@ class HomeTimelineViewModel(
     private fun load(force: Boolean): Job {
         loadJob?.cancel()
         val token = ++loadToken
-        val job = viewModelScope.launch { performLoad(force, token) }
+        val asked = filter
+        val job = viewModelScope.launch { performLoad(asked, force, token) }
         loadJob = job
         return job
     }
 
-    private suspend fun performLoad(force: Boolean, token: Int) {
+    /** Loads [filter]'s first page. Another load, or another filter, cancels this one, and it then changes nothing more. */
+    private suspend fun performLoad(filter: FeedFilter, force: Boolean, token: Int) {
         val before = state.value.phase
         try {
             // A pull shows its indicator at once; no cache read comes first.
             if (force) markBusy(showedCache = false)
             if (!force) {
                 var showedCache = false
-                when (val cached = reader.read { repository, _ -> repository.cachedTimeline(filter, reader.viewer) }) {
+                val cached = reader.read { repository, _ -> repository.cachedTimeline(filter, reader.viewer) }
+                currentCoroutineContext().ensureActive()
+                when (cached) {
                     is LocalFirstRead.Fresh -> {
                         apply(cached.value)
                         return
@@ -206,13 +260,13 @@ class HomeTimelineViewModel(
         }
     }
 
-    private suspend fun loadNextPage(requested: Int, before: Long, skip: Int) {
+    private suspend fun loadNextPage(filter: FeedFilter, requested: Int, before: Long, skip: Int) {
         try {
             val older = reader.read { repository, epoch ->
                 repository.fetchMoreTimeline(filter, reader.viewer, before, skip, epoch)
             }
-            // The cursor came from the list as it was when the page was asked for; if a load has replaced it since,
-            // this page does not continue the list on screen.
+            // The cursor came from the list as it was when the page was asked for; if a load or another filter has
+            // replaced it since, this page does not continue the list on screen.
             if (requested != state.value.generation) return
             val known = state.value.posts.mapTo(HashSet()) { it.id }
             val new = older.posts.filter { it.id !in known }
@@ -242,10 +296,13 @@ class HomeTimelineViewModel(
 
     companion object {
         private const val KEY_VIEWER = "home.viewer"
+        private const val KEY_REACH = "home.reach"
+        private const val KEY_SORT = "home.sort"
+        private const val KEY_KIND = "home.kind"
         private const val KEY_POST = "home.anchorPost"
         private const val KEY_OFFSET = "home.anchorOffset"
 
-        /** The holder for [reader]'s list of [filter], with the saved state of the screen that owns it. */
+        /** The holder for [reader]'s list, [filter]'s at first, with the saved state of the screen that owns it. */
         fun factory(reader: NexusReader, filter: FeedFilter = FeedFilter()): ViewModelProvider.Factory = viewModelFactory {
             initializer { HomeTimelineViewModel(reader, createSavedStateHandle(), filter) }
         }

@@ -345,7 +345,7 @@ class ProfileJourneyTest {
     private fun waitFor(condition: () -> Boolean) = compose.waitUntil(timeoutMillis = 10_000L, condition = condition)
 
     private companion object {
-        /** The feed's posts after this one say "Synthetic post N of 42." and nothing else. */
+        /** The feed's posts after this one say "Synthetic post N of 42.", with their kind if it is not a note, and nothing else. */
         const val PLAIN_FROM = 18
 
         val TITLES = mapOf(

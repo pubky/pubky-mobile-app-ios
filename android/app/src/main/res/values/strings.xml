@@ -17,11 +17,38 @@
     <string name="home_loading">Loading posts…</string>
     <string name="home_empty_title">Nothing here yet</string>
     <string name="home_empty_network">Posts from your network will show up here.</string>
+    <string name="home_empty_following">Posts from people you follow will show up here.</string>
+    <string name="home_empty_friends">Posts from people who follow you back will show up here.</string>
+    <string name="home_empty_me">Your posts will show up here.</string>
+    <string name="home_empty_all">No posts match these filters yet.</string>
     <string name="home_retry">Retry</string>
     <string name="home_paging_failed">Couldn\'t load more.</string>
     <string name="home_paging_retry">Try again</string>
     <!-- The list's accessibility action that does what pulling it down does. -->
     <string name="home_refresh_action">Refresh</string>
+
+    <!-- Home's filter drawer (iOS FilterDrawerView, FeedFilter, SideDrawer), and what its button does, for TalkBack. -->
+    <string name="home_filters">Filters</string>
+    <string name="home_filters_open">Open filters</string>
+    <string name="home_filters_close">Close menu</string>
+    <string name="filter_reach">Reach</string>
+    <string name="filter_reach_network">My network</string>
+    <string name="filter_reach_following">Following</string>
+    <string name="filter_reach_friends">Friends</string>
+    <string name="filter_reach_me">Me</string>
+    <string name="filter_reach_all">All</string>
+    <string name="filter_sort">Sort</string>
+    <string name="filter_sort_recent">Recent</string>
+    <string name="filter_sort_popularity">Popularity</string>
+    <string name="filter_content">Content</string>
+    <string name="filter_content_all">All</string>
+    <string name="filter_content_posts">Posts</string>
+    <string name="filter_content_collections">Collections</string>
+    <string name="filter_content_articles">Articles</string>
+    <string name="filter_content_images">Images</string>
+    <string name="filter_content_videos">Videos</string>
+    <string name="filter_content_links">Links</string>
+    <string name="filter_content_files">Files</string>
 
     <!-- What a failed request says (iOS PostListView.message(for:)). -->
     <string name="error_network">Couldn\'t reach Pubky. Check your connection and try again.</string>

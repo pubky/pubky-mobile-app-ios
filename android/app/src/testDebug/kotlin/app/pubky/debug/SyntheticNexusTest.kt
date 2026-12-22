@@ -1,6 +1,9 @@
 package app.pubky.debug
 
 import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.FeedKind
+import app.pubky.nexus.FeedReach
+import app.pubky.nexus.FeedSort
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusEndpoints
@@ -260,6 +263,50 @@ class SyntheticNexusTest {
         assertEquals(before, nexus.compositeIds)
         assertEquals(nexus.authorIds(SyntheticNexus.ADA).take(10), page.map { it.id })
         assertTrue(runCatching { repository.fetchTimeline(FeedFilter(), SyntheticNexus.VIEWER.id) }.exceptionOrNull() is NexusException.Network)
+    }
+
+    @Test
+    fun everyChoiceOfTheFilterDrawerListsSomethingOfItsOwn() = runTest(timeout = 10.seconds) {
+        val nexus = source()
+        val repository = repository(nexus)
+        val viewer = SyntheticNexus.VIEWER.id
+        suspend fun answered(filter: FeedFilter): List<String> {
+            var page = repository.fetchTimeline(filter, viewer)
+            val ids = page.posts.mapTo(LinkedHashSet()) { it.id }
+            var returned = page.posts.size
+            while (page.returned == SyntheticNexus.PAGE) {
+                page = repository.fetchMoreTimeline(filter, viewer, page.posts.last().details.indexedAt, returned)
+                returned += page.posts.size
+                ids += page.posts.map { it.id }
+            }
+            assertEquals("$filter", nexus.listedIds(filter), ids.toList())
+            return ids.toList()
+        }
+
+        assertEquals("the default is the whole feed", nexus.compositeIds, answered(FeedFilter()))
+        val byReach = FeedReach.entries.map { answered(FeedFilter(reach = it)) }
+        val byKind = FeedKind.entries.map { answered(FeedFilter(kind = it)) }
+        val popular = answered(FeedFilter(sort = FeedSort.POPULARITY))
+        for (lists in listOf(byReach, byKind)) {
+            assertTrue(lists.all { it.isNotEmpty() })
+            assertEquals("no two list the same", lists.size, lists.map { it.toSet() }.toSet().size)
+        }
+        assertEquals("popularity orders the same posts another way", nexus.compositeIds.toSet(), popular.toSet())
+        assertEquals(SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.LONG_THREAD_POST), popular.first())
+        for (reach in listOf(FeedReach.FOLLOWING, FeedReach.FRIENDS, FeedReach.ALL)) {
+            for (kind in FeedKind.entries) assertTrue("$reach $kind", answered(FeedFilter(reach = reach, kind = kind)).isNotEmpty())
+        }
+        assertEquals(emptyList<String>(), answered(FeedFilter(reach = FeedReach.ME, kind = FeedKind.IMAGES)))
+    }
+
+    @Test
+    fun aChangeToAnotherFilterFailsOnceWhenTheScriptSaysSo() = runTest(timeout = 10.seconds) {
+        val repository = repository(source(SyntheticNexus.Script(failFilters = 1, newPostsPerRefresh = 0)))
+        val viewer = SyntheticNexus.VIEWER.id
+        repository.fetchTimeline(FeedFilter(), viewer)
+        val friends = FeedFilter(reach = FeedReach.FRIENDS)
+        assertTrue(runCatching { repository.fetchTimeline(friends, viewer) }.exceptionOrNull() is NexusException.Network)
+        assertTrue(repository.fetchTimeline(friends, viewer).posts.isNotEmpty())
     }
 
     @Test

@@ -1,6 +1,7 @@
 package app.pubky.home
 
 import androidx.compose.runtime.Immutable
+import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.TimelinePost
 
@@ -23,10 +24,12 @@ sealed interface LoadPhase {
  * What the Home list shows: the iPhone app's `HomeTimelineModel` properties, as one value.
  *
  * [posts] has unique ids, newest first as Nexus answered. [generation] moves on every time [posts] is replaced by a new
- * list (a load or a refresh landed), not when a page is appended, so the screen can tell a new list from a longer one.
+ * list (a load or a refresh landed, the filter changed), not when a page is appended, so the screen can tell a new list from a longer one.
  */
 @Immutable
 data class HomeTimelineState(
+    /** What [posts] lists, or will once it has loaded. */
+    val filter: FeedFilter = FeedFilter(),
     val posts: List<TimelinePost> = emptyList(),
     val phase: LoadPhase = LoadPhase.Idle,
     /** A refresh (stale cache or pull) is running while posts are already shown. */
