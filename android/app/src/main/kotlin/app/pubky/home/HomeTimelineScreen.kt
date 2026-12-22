@@ -386,4 +386,4 @@ private fun anchorOf(listState: LazyListState): ScrollAnchor? {
 private class SeenTop(var generation: Int, var error: NexusException?)
 
 /** Keys and content types of the rows that are not posts (posts are keyed by their composite id, a String). */
-private enum class RowKey { RefreshError, Post, Paging, PagingError }
+internal enum class RowKey { RefreshError, Post, Paging, PagingError }

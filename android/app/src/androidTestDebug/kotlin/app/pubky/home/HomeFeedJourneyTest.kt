@@ -16,7 +16,6 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
-import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.text.TextLayoutResult
@@ -70,10 +69,10 @@ class HomeFeedJourneyTest {
         var pageFailed = false
 
         ids.forEach { id ->
-            waitFor { hasKey(id) || exists(TestTags.HOME_PAGING_RETRY) }
+            waitFor { hasKey(id) || hasKey(RowKey.PagingError) }
             if (!hasKey(id)) {
                 pageFailed = true
-                list().performScrollToNode(hasTestTag(TestTags.HOME_PAGING_RETRY))
+                list().performScrollToKey(RowKey.PagingError)
                 compose.onNodeWithTag(TestTags.HOME_PAGING_RETRY).performClick()
                 waitFor { hasKey(id) }
             }
@@ -81,12 +80,12 @@ class HomeFeedJourneyTest {
             list().performScrollToKey(id)
         }
         // Three pages, the failure, its retry and two more, the last one short: the end.
-        waitFor { nexus.script.olderPageRequests.get() == 6 && !exists(TestTags.HOME_PAGING_SPINNER) }
+        waitFor { nexus.script.olderPageRequests.get() == 6 && !hasKey(RowKey.Paging) }
 
         assertTrue("the third page should have failed and been retried", pageFailed)
         // Every post once, in the feed's order, and nothing after them: no spinner, no error.
         ids.forEachIndexed { index, id -> assertEquals(id, index, indexOf(id)) }
-        assertFalse(exists(TestTags.HOME_PAGING_ERROR))
+        assertFalse(hasKey(RowKey.PagingError))
 
         // The end is final: showing the last post again asks for nothing.
         list().performScrollToKey(ids.first())
@@ -190,8 +189,12 @@ class HomeFeedJourneyTest {
         val ids = nexus.compositeIds
         waitFor { exists(TestTags.postCard(ids[0])) }
         list().performScrollToKey(ids[9])
-        waitFor { exists(TestTags.HOME_PAGING_RETRY) }
-        list().performScrollToNode(hasTestTag(TestTags.HOME_PAGING_ERROR))
+        // The error row is added under the last post, below the screen, where the lazy list does not compose it: wait for
+        // its key, then show it. By key, because a search for the node starts from the top of the list, and the end
+        // leaving the screen and coming back would itself ask for the page again.
+        waitFor { hasKey(RowKey.PagingError) }
+        list().performScrollToKey(RowKey.PagingError)
+        compose.onNodeWithTag(TestTags.HOME_PAGING_RETRY).assertIsDisplayed()
         card(ids[9]).assertIsDisplayed()
         assertEquals(1, nexus.script.olderPageRequests.get())
 
@@ -202,7 +205,7 @@ class HomeFeedJourneyTest {
 
         waitFor { hasKey(ids[10]) }
         assertEquals(2, nexus.script.olderPageRequests.get())
-        assertFalse(exists(TestTags.HOME_PAGING_ERROR))
+        assertFalse(hasKey(RowKey.PagingError))
     }
 
     /**
@@ -301,11 +304,27 @@ class HomeFeedJourneyTest {
         authors.forEach { node ->
             val layout = mutableListOf<TextLayoutResult>()
             assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout) == true)
-            assertFalse(layout.single().hasVisualOverflow)
+            assertShownWhole(layout.single())
         }
     }
 
     // Helpers
+
+    /**
+     * All of the text is drawn: no line is ellipsized or wider than the text's own box, the last line ends with the
+     * text, and every line fits the box's height. Not `hasVisualOverflow`: a `Text`'s semantics lay it out again at the
+     * full width it was offered but report the size it took, so a text narrower than its row counts as overflowing.
+     */
+    private fun assertShownWhole(layout: TextLayoutResult) {
+        val text = layout.layoutInput.text
+        assertFalse("$text: more lines than allowed, or cut in height", layout.didOverflowHeight)
+        for (line in 0 until layout.lineCount) {
+            assertFalse("$text: line $line ellipsized", layout.isLineEllipsized(line))
+            // The box is a whole number of pixels.
+            assertTrue("$text: line $line cut", layout.getLineRight(line) - layout.getLineLeft(line) <= layout.size.width + 1f)
+        }
+        assertEquals("$text: its end is not shown", text.length, layout.getLineEnd(layout.lineCount - 1, visibleEnd = true))
+    }
 
     private fun show(script: SyntheticNexus.Script): SyntheticNexus {
         val nexus = SyntheticNexus(latencyMillis = 0, script = script)
@@ -320,14 +339,14 @@ class HomeFeedJourneyTest {
 
     private fun exists(tag: String): Boolean = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 
-    /** The row index of the post [id] in Home's list, composed or not; -1 when the list does not hold it. */
-    private fun indexOf(id: String): Int {
+    /** The index in Home's list of the row [key] (a post's id or a [RowKey]), composed or not; -1 when there is none. */
+    private fun indexOf(key: Any): Int {
         val lists = compose.onAllNodesWithTag(TestTags.HOME_LIST).fetchSemanticsNodes()
         if (lists.isEmpty()) return -1
-        return lists.single().config[SemanticsProperties.IndexForKey](id)
+        return lists.single().config[SemanticsProperties.IndexForKey](key)
     }
 
-    private fun hasKey(id: String): Boolean = indexOf(id) >= 0
+    private fun hasKey(key: Any): Boolean = indexOf(key) >= 0
 
     /** What TalkBack offers in place of the pull: the list's Refresh action. Returns at once; the refresh runs on. */
     private fun refreshByAction() {

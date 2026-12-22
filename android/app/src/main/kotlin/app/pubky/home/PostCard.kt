@@ -69,10 +69,11 @@ fun PostCard(post: TimelinePost, viewer: String?, now: Long, modifier: Modifier 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(PubkyColors.Card, CardShape)
-            .padding(Spacing.s6)
+            // Outside the padding: the item's bounds, which an accessibility service outlines, are the whole card.
+            .testTag(TestTags.postCard(post.id))
             .semantics(mergeDescendants = true) {}
-            .testTag(TestTags.postCard(post.id)),
+            .background(PubkyColors.Card, CardShape)
+            .padding(Spacing.s6),
         verticalArrangement = Arrangement.spacedBy(Spacing.s4),
     ) {
         if (reposted && !deleted) RepostLine()
