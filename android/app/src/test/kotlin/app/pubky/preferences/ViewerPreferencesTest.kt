@@ -1,5 +1,6 @@
 package app.pubky.preferences
 
+import app.pubky.account.MainLikeDispatcher
 import app.pubky.preferences.ViewerPreferencesState.Known
 import app.pubky.preferences.ViewerPreferencesState.NotKnown
 import app.pubky.preferences.ViewerPreferencesState.Unavailable
@@ -10,6 +11,7 @@ import app.pubky.session.PUBKY
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -26,6 +28,9 @@ import org.junit.rules.TemporaryFolder
 
 private const val OTHER = "synthetic-other"
 
+/** A made-up pubky that starts with [name]. */
+internal fun key(name: String) = name.padEnd(52, 'y')
+
 @OptIn(ExperimentalCoroutinesApi::class)
 class ViewerPreferencesTest {
     @get:Rule
@@ -33,8 +38,11 @@ class ViewerPreferencesTest {
     private val directory get() = disk.root.resolve("viewer-preferences")
 
     /** One run of the app over the same disk. */
-    private inner class Process(test: TestScope) {
-        val scope = CoroutineScope(Job() + StandardTestDispatcher(test.testScheduler))
+    private inner class Process(
+        test: TestScope,
+        dispatcher: CoroutineDispatcher = StandardTestDispatcher(test.testScheduler),
+    ) {
+        val scope = CoroutineScope(Job() + dispatcher)
         val holder = SessionHolder()
         val store = ViewerPreferencesStore(directory, StandardTestDispatcher(test.testScheduler))
         var legacy: suspend () -> String = { throw PublicReadException.NotFound() }
@@ -58,7 +66,7 @@ class ViewerPreferencesTest {
         updatedAt: Long = 1,
     ) = FakeSession(pubky).apply {
         text = { document(blurs, updatedAt) }
-        listing = { directory -> mutes.map { "$directory$it.json" } }
+        listing = { directory -> mutes.map { "$directory${key(it)}.json" } }
     }
 
     private fun document(blurs: Boolean, updatedAt: Long) =
@@ -74,7 +82,7 @@ class ViewerPreferencesTest {
         blurs: Boolean = false,
         fresh: Boolean = true,
         pubky: String = PUBKY,
-    ) = Known(pubky, blurs, mutes.toSet(), fresh)
+    ) = Known(pubky, blurs, mutes.mapTo(mutableSetOf(), ::key), fresh)
 
     private fun TestScope.signIn(process: Process, session: FakeSession): SessionLogin {
         val login = process.holder.install(session)
@@ -98,7 +106,7 @@ class ViewerPreferencesTest {
         gate.complete(Unit)
         runCurrent()
         assertEquals(known(), process.state)
-        assertEquals(SavedPreferences(ViewerSettings(false, 1, 1), setOf("someone")), process.store.read(PUBKY))
+        assertEquals(SavedPreferences(ViewerSettings(false, 1, 1), setOf(key("someone"))), process.store.read(PUBKY))
     }
 
     @Test
@@ -115,7 +123,7 @@ class ViewerPreferencesTest {
 
         val gate = CompletableDeferred<Unit>()
         session.text = { gate.await().let { document(blurs = false, updatedAt = 1) } }
-        session.listing = { listOf("${it}someone.json") }
+        session.listing = { listOf("${it}${key("someone")}.json") }
         process.preferences.retry()
         process.preferences.retry()
         runCurrent()
@@ -152,7 +160,7 @@ class ViewerPreferencesTest {
         assertEquals(SavedPreferences(settings = ViewerSettings(false, 1, 1)), process.store.read(PUBKY))
 
         session.goOffline()
-        session.listing = { listOf("${it}someone.json") }
+        session.listing = { listOf("${it}${key("someone")}.json") }
         process.preferences.retry()
         runCurrent()
         assertEquals(known(fresh = false), process.state)
@@ -171,11 +179,55 @@ class ViewerPreferencesTest {
 
         // Reconnected, and muted somebody else on another device meanwhile.
         session.text = { document(blurs = true, updatedAt = 2) }
-        session.listing = { listOf("${it}another.json") }
+        session.listing = { listOf("${it}${key("another")}.json") }
         second.preferences.retry()
         runCurrent()
         assertEquals(known("another", blurs = true), second.state)
         second.scope.cancel()
+    }
+
+    @Test
+    fun aRetryFromInsideTheChangeOfStateStartsNoSecondRead() = runTest {
+        val process = Process(this, MainLikeDispatcher(StandardTestDispatcher(testScheduler)))
+        val session = session().apply { goOffline() }
+        signIn(process, session)
+        assertEquals(Unavailable, process.state)
+
+        var retried = 0
+        process.scope.launch {
+            process.preferences.state.collect {
+                if (it == NotKnown) {
+                    retried += 1
+                    process.preferences.retry()
+                }
+            }
+        }
+        runCurrent()
+        session.reads.clear()
+        process.scope.launch { process.preferences.retry() }
+        runCurrent()
+        assertEquals("the observer ran", 1, retried)
+        assertEquals("settings and mutes once each", 2, session.reads.size)
+        process.scope.cancel()
+    }
+
+    @Test
+    fun malformedSettingsLeaveTheSavedOnes() = onProcess { process ->
+        val session = session(blurs = true)
+        signIn(process, session)
+        session.text = { """{"privacy":{"blurCensored":false},"updatedAt":9,"version":1,"other":{"a":[garbage]}}""" }
+        process.preferences.retry()
+        runCurrent()
+        assertEquals(known(blurs = true, fresh = false), process.state)
+        assertEquals(ViewerSettings(true, 1, 1), process.store.read(PUBKY)?.settings)
+    }
+
+    @Test
+    fun entriesThatAreNoPubkyDoNotWithholdTheMutes() = onProcess { process ->
+        val session = session()
+        session.listing = { listOf("$it.json", "${it}short.json", "${it}notes.txt", "$it${key("someone")}.json") }
+        signIn(process, session)
+        assertEquals(known(), process.state)
     }
 
     @Test
@@ -219,7 +271,7 @@ class ViewerPreferencesTest {
     fun aLateAnswerOfAnotherAccountIsDropped() = onProcess { process ->
         val gate = CompletableDeferred<Unit>()
         // It answers although its login has ended, as a call already on its way does.
-        signIn(process, session(mutes = listOf("theirs")).apply { listing = { gate.await().let { _ -> listOf("${it}theirs.json") } } })
+        signIn(process, session(mutes = listOf("theirs")).apply { listing = { gate.await().let { _ -> listOf("${it}${key("theirs")}.json") } } })
 
         val login = process.holder.install(session(OTHER, mutes = listOf("mine")))
         gate.complete(Unit)
@@ -237,13 +289,13 @@ class ViewerPreferencesTest {
     @Test
     fun aLateAnswerOfAnEarlierLoginToTheSameAccountIsDropped() = onProcess { process ->
         val gate = CompletableDeferred<Unit>()
-        signIn(process, session().apply { listing = { gate.await().let { _ -> listOf("${it}stale.json") } } })
+        signIn(process, session().apply { listing = { gate.await().let { _ -> listOf("${it}${key("stale")}.json") } } })
         signIn(process, session(mutes = listOf("current")))
         assertEquals(known("current"), process.state)
         gate.complete(Unit)
         runCurrent()
         assertEquals(known("current"), process.state)
-        assertEquals(setOf("current"), process.store.read(PUBKY)?.mutes)
+        assertEquals(setOf(key("current")), process.store.read(PUBKY)?.mutes)
     }
 
     @Test
@@ -269,7 +321,7 @@ class ViewerPreferencesTest {
         process.preferences.load(login)
         runCurrent()
         assertEquals(listOf(login), rejected)
-        assertEquals(setOf("someone"), process.store.read(PUBKY)?.mutes)
+        assertEquals(setOf(key("someone")), process.store.read(PUBKY)?.mutes)
     }
 
     @Test
@@ -277,7 +329,7 @@ class ViewerPreferencesTest {
         signIn(process, session())
         process.preferences.activate(PUBKY)
         assertEquals(NotKnown, process.state)
-        assertEquals(setOf("someone"), process.store.read(PUBKY)?.mutes)
+        assertEquals(setOf(key("someone")), process.store.read(PUBKY)?.mutes)
         process.preferences.activate(OTHER)
         assertEquals(null, process.store.read(PUBKY))
     }

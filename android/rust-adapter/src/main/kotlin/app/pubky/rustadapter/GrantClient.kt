@@ -107,7 +107,7 @@ interface GrantSession : AutoCloseable {
     /** Revokes the grant on the homeserver. */
     suspend fun signOut()
 
-    /** A UTF-8 file of the user's under `/pub/` or `/priv/`, by its `pubky://` URL. Null when there is none (404 or 410). */
+    /** A UTF-8 file of the user's under `/pub/` or `/priv/`, by its `pubky://` URL. Null when there is none (404 only). */
     suspend fun getText(url: String): String?
 
     /**

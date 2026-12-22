@@ -1,5 +1,6 @@
 package app.pubky.preferences
 
+import app.pubky.posttext.InAppLinkResolver
 import app.pubky.rustadapter.PublicReadException
 import app.pubky.rustadapter.PublicReads
 import app.pubky.session.SessionHolder
@@ -77,13 +78,16 @@ class ViewerPreferencesReader(
     } catch (_: PublicReadException.NotFound) {
         null
     } catch (error: PublicReadException.Status) {
-        // Gone: the session's reads count it as missing too.
+        // Gone is missing too. The session's read of the v1 file differs: there a 410 is a failure.
         if (error.code == 410) null else throw error
     }
 
-    /** The pubkys the viewer muted, one `{pubky}.json` each. There is no 0.x fallback: the migration moves them. */
+    /**
+     * The pubkys the viewer muted, one `{pubky}.json` each. There is no 0.x fallback: the migration moves them. An entry whose
+     * name is no pubky is ignored, not a failure: it identifies nobody, and one stray file would withhold Home for good.
+     */
     suspend fun mutes(login: SessionLogin): Set<String> =
         holder.perform(login) { it.listAll("pubky://${login.owner}/priv/social/v1/mutes/") }
             .map { it.trimEnd('/').substringAfterLast('/').removeSuffix(".json") }
-            .filterTo(mutableSetOf()) { it.isNotEmpty() }
+            .filterTo(mutableSetOf(), InAppLinkResolver::isPubky)
 }

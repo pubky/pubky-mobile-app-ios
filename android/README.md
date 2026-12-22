@@ -1335,7 +1335,7 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
 | Read | From |
 |------|------|
 | Settings | `/priv/app.pubky/v1/settings.json` through the session; only when that is missing, the public `/pub/pubky.app/settings.json`. Only `privacy.blurCensored`, `updatedAt` and `version` are kept. A missing field has its default (blur on). What is not a JSON object is a failure. |
-| Mutes | The names in `/priv/social/v1/mutes/`, all pages, with no 0.x fallback. No directory is no mutes. |
+| Mutes | The names in `/priv/social/v1/mutes/`, all pages, with no 0.x fallback. No directory is no mutes. A name that is no pubky is ignored. |
 
 | `state` | When |
 |---------|------|

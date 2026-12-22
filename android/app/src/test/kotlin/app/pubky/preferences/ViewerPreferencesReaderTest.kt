@@ -39,7 +39,7 @@ class ViewerPreferencesReaderTest {
 
         session.text = { throw GrantException.Network() }
         assertTrue(runCatching { reader.settings(login) }.exceptionOrNull() is GrantException.Network)
-        session.text = { "[]" }
+        session.text = { """{"privacy":{"blurCensored":false},"other":garbage}""" }
         assertTrue(runCatching { reader.settings(login) }.exceptionOrNull() is MalformedSettingsException)
         assertEquals(1, publicReads.size)
     }
@@ -58,8 +58,8 @@ class ViewerPreferencesReaderTest {
     @Test
     fun mutesAreTheNamesInTheirDirectory() = runTest {
         assertEquals(emptySet<String>(), reader.mutes(login))
-        session.listing = { listOf("${it}someone.json", "${it}another.json") }
-        assertEquals(setOf("someone", "another"), reader.mutes(login))
+        session.listing = { listOf("$it${key("someone")}.json", "$it${key("another")}.json") }
+        assertEquals(setOf(key("someone"), key("another")), reader.mutes(login))
         assertEquals("pubky://$PUBKY/priv/social/v1/mutes/", session.reads.last())
         assertEquals("no 0.x fallback", emptyList<String>(), publicReads)
     }
@@ -84,6 +84,18 @@ class ViewerPreferencesReaderTest {
     @Test
     fun whatIsNotAJsonObjectIsMalformed() {
         for (text in listOf("", "{", "[]", "null", "\"{}\"", "base64:AAAA")) assertNull(text, ViewerSettings.parse(text))
+        for (value in listOf("garbage", "TRUE", "NaN", "01", "+1", "1.", ".5", "0x1", "1e", "[1,{\"a\":nope}]")) {
+            val text = """{"privacy":{"blurCensored":false},"other":$value}"""
+            assertNull(text, ViewerSettings.parse(text))
+        }
+    }
+
+    @Test
+    fun everyKindOfJsonValueIsAllowedInUnknownFields() {
+        for (value in listOf("null", "true", "false", "0", "-0", "-1.5E+3", "2e-7", "\"garbage\"", "[]", "{\"a\":[1,null]}")) {
+            val text = """{"privacy":{"blurCensored":false},"other":$value}"""
+            assertEquals(text, false, ViewerSettings.parse(text)?.blursModerated)
+        }
     }
 
     @Test

@@ -72,8 +72,8 @@ class ViewerPreferences(
             account = Account(login)
         }
         val current = account ?: return
-        if (current.reading?.isActive == true) return
-        // Lazy, so that it is known before anything it causes can call this again.
+        // Not isActive, which a lazy job is only once started: the change of state below may call this again before that.
+        if (current.reading?.isCompleted == false) return
         val reading = scope.launch(start = CoroutineStart.LAZY) { read(current) }
         current.reading = reading
         if (_state.value == ViewerPreferencesState.Unavailable) _state.value = ViewerPreferencesState.NotKnown
