@@ -353,8 +353,8 @@ where
 ///
 /// A force that got no usable answer (`Network`) says nothing about the grant: the homeserver closes the connection it
 /// answered a 401 on when it left the body unread, and the refresh may have been sent on it. The next send goes on inside
-/// the same budget. The force is not spent, and until a refresh gets through a 401 ends as `Network`. Any other failed
-/// force ends the call; only a refused one ends the grant.
+/// the same budget. The force is not spent, and until a refresh gets through, ours or another call's, a 401 ends as
+/// `Network`. Any other failed force ends the call; only a refused one ends the grant.
 async fn recover<T, S, SF, R, RF, A, AF>(
     mutex: &Mutex<()>,
     metrics: &Metrics,
@@ -379,7 +379,8 @@ where
         match attempt().await {
             Ok(value) => return Ok(value),
             Err(SendError::App(AppError::Unauthorized)) => {
-                last = if refresh_lost {
+                // Asked again here: after the last send nothing below tells that another call replaced the bearer.
+                last = if refresh_lost && snapshot().await == before {
                     AppError::Network
                 } else {
                     AppError::Unauthorized
@@ -671,7 +672,7 @@ impl AppSession {
             .map_err(storage_error)
     }
 
-    /// The streamed upload's recovery: mutex, bearer comparison and at most one forced refresh.
+    /// The streamed upload's recovery: mutex, bearer comparison and at most one completed forced refresh.
     async fn recover<T, F, Fut>(&self, attempt: F) -> Result<T>
     where
         F: FnMut() -> Fut,

@@ -197,28 +197,31 @@ async fn lost_refresh_recovery_rules() {
 }
 
 /// A refresh of ours was lost, then another call replaced the bearer: the grant is refreshed, so a later 401 is a 401.
+/// Also when that happened during the fourth and last send, which no refresh of ours follows.
 #[tokio::test]
 async fn a_bearer_replaced_after_a_lost_refresh_counts_as_refreshed() {
-    let metrics = Metrics::default();
-    let bearer = AtomicU64::new(0);
-    let sends = AtomicU64::new(0);
-    let result = recover(
-        &Mutex::new(()),
-        &metrics,
-        || async { bearer.load(SeqCst).to_string() },
-        || async { Err(AppError::Network) },
-        || async {
-            if sends.fetch_add(1, SeqCst) == 2 {
-                bearer.fetch_add(1, SeqCst);
-            }
-            unauthorized::<()>()
-        },
-    )
-    .await;
-    assert_eq!(result, Err(AppError::Unauthorized));
-    assert_eq!(metrics.sends.load(SeqCst), 4);
-    assert_eq!(metrics.skipped.load(SeqCst), 1);
-    assert_eq!(metrics.forces.load(SeqCst), 0);
+    for (replaced_during, skipped) in [(3, 1), (4, 0)] {
+        let metrics = Metrics::default();
+        let bearer = AtomicU64::new(0);
+        let sends = AtomicU64::new(0);
+        let result = recover(
+            &Mutex::new(()),
+            &metrics,
+            || async { bearer.load(SeqCst).to_string() },
+            || async { Err(AppError::Network) },
+            || async {
+                if sends.fetch_add(1, SeqCst) + 1 == replaced_during {
+                    bearer.fetch_add(1, SeqCst);
+                }
+                unauthorized::<()>()
+            },
+        )
+        .await;
+        assert_eq!(result, Err(AppError::Unauthorized), "send {replaced_during}");
+        assert_eq!(metrics.sends.load(SeqCst), 4, "send {replaced_during}");
+        assert_eq!(metrics.skipped.load(SeqCst), skipped, "send {replaced_during}");
+        assert_eq!(metrics.forces.load(SeqCst), 0, "send {replaced_during}");
+    }
 }
 
 fn server_error(code: u16) -> pubky::Error {
