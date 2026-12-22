@@ -44,6 +44,13 @@ data class RichText(val runs: List<RichRun>) {
  * web and Pubky addresses are links; one with any other scheme is plain text. Plain Kotlin, no Android.
  */
 object PostContentParser {
+    /**
+     * The longest content the data model accepts for the kinds shown through this parser, in code points: the crate's
+     * `postNoteContentMaxLength` (`ValidationLimitsContractTest` pins it across the bindings). Articles and collections
+     * have limits of their own and are not parsed here.
+     */
+    const val MAX_CONTENT_CODE_POINTS = 2_000
+
     /** Whitespace as ICU (iOS, and Android's regex engine) reads `\s`; the JVM's own `\s` is ASCII only. */
     private const val SPACE = "\\t\\n\\f\\r\\p{Z}"
 
@@ -55,7 +62,9 @@ object PostContentParser {
     private val PUBKY_URI = Regex("pubky://[a-z0-9]{52}(?:/[^$SPACE]*)?")
     private val MARKDOWN_LINK = Regex("\\[([^\\]]*)\\]\\(([^()$SPACE]*(?:\\([^()]*\\)[^()$SPACE]*)*)\\)")
 
+    /** Content over [MAX_CONTENT_CODE_POINTS], which no valid post has, is shown as it is, so the work here is bounded. */
     fun parse(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {
+        if (isTooLong(content)) return RichText.plain(content)
         val runs = mutableListOf<RichRun>()
         for (run in InlineMarkdown.parse(MARKDOWN_LINK.replace(content, "$1 ($2)"))) {
             if (run.address != null) {
@@ -68,6 +77,9 @@ object PostContentParser {
         }
         return RichText(merged(runs))
     }
+
+    private fun isTooLong(content: String): Boolean =
+        content.length > 2 * MAX_CONTENT_CODE_POINTS || content.codePointCount(0, content.length) > MAX_CONTENT_CODE_POINTS
 
     private class Token(val start: Int, val end: Int, val run: RichRun)
 
@@ -123,13 +135,13 @@ object PostContentParser {
     /** Neighbouring plain runs with the same look as one. Links stay apart, each its own. */
     private fun merged(runs: List<RichRun>): List<RichRun> {
         val merged = mutableListOf<RichRun>()
-        for (run in runs) {
-            val last = merged.lastOrNull()
-            if (last != null && last.link == null && run.link == null && last.marks == run.marks) {
-                merged[merged.lastIndex] = last.copy(text = last.text + run.text)
-            } else {
-                merged += run
-            }
+        var index = 0
+        while (index < runs.size) {
+            val first = runs[index]
+            var end = index + 1
+            while (first.link == null && end < runs.size && runs[end].link == null && runs[end].marks == first.marks) end += 1
+            merged += if (end == index + 1) first else first.copy(text = runs.subList(index, end).joinToString("") { it.text })
+            index = end
         }
         return merged
     }
