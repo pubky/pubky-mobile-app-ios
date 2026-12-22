@@ -116,10 +116,12 @@ It never needs Xcode or the iOS Rust build, and nothing it installs is needed by
 
 ## Setup on Apple Silicon
 
-The same pins as the script, done by hand. Run as written on a MacBook (Apple M3 Pro, macOS 27.2) on 22 December 2026;
-the run is recorded in [`../docs/acceptance-android.md`](../docs/acceptance-android.md). Everything goes under your
-home directory: no sudo, no Homebrew, no change to your shell profile or to Xcode. Steps 1 to 3 take about 4 GB on
-disk (the JDK 335 MB, the SDK 3.6 GB, most of it the NDK).
+The same pins as the script, done by hand. First run on a MacBook (Apple M3 Pro, macOS 27.2) on 22 December 2026,
+which corrected these steps (where the command-line tools go, the environment in step 3); the run is recorded in
+[`../docs/acceptance-android.md`](../docs/acceptance-android.md). Every command below ran as shown then, except
+`adb wait-for-device` in the emulator section: that run polled `sys.boot_completed` only (the loop after it).
+Everything goes under your home directory: no sudo, no Homebrew, no change to your shell profile or to Xcode. Steps 1
+to 3 take about 4 GB on disk (the JDK 335 MB, the SDK 3.6 GB, most of it the NDK).
 
 1. JDK: download Temurin `jdk-21.0.13.1+2` for macOS aarch64,
    `https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz`,
@@ -194,11 +196,22 @@ done
 
 Then run the emulator commands under [Commands](#commands) from `android/`. The script CI uses,
 `../scripts/ci-android-emulator.sh`, refuses `install` and `start` off Linux with KVM, but its `instrument`,
-`instrument-self` and `launch` commands only need `adb` and run on the Mac with `PUBKY_EMULATOR_SDK=$HOME/Android/Sdk`
-(set `PUBKY_EMULATOR_OUT` to a directory under `build/`, as its default `./emulator-output` is not git-ignored): that
-runs exactly CI's steps, with the APKs from `android/*/build/outputs/apk/`, and reads the runner's `OK (n tests)` the
-same way. Stop the emulator with
-`adb emu kill`, and Gradle with `./gradlew --stop`.
+`instrument-self` and `launch` commands only need `adb` and run on the Mac. Only `start` and `stop` create the output
+directory, so create it yourself; its default, `./emulator-output`, is not git-ignored, so put it under
+`android/build/`. From the repository root:
+
+```sh
+export PUBKY_EMULATOR_SDK="$HOME/Android/Sdk"
+export PUBKY_EMULATOR_OUT="$PWD/android/build/emulator-output"
+mkdir -p "$PUBKY_EMULATOR_OUT"
+apk=android/app/build/outputs/apk
+scripts/ci-android-emulator.sh instrument $apk/debug/app-debug.apk \
+  $apk/androidTest/debug/app-debug-androidTest.apk app.pubky.mobile.debug
+```
+
+`instrument-self` and `launch` take the arguments CI's `android-emulator` job gives them (`.github/workflows/ci.yml`),
+with the APKs from `android/*/build/outputs/apk/`; the script reads the runner's `OK (n tests)` as in CI. Stop the
+emulator with `~/Android/Sdk/platform-tools/adb emu kill`, and Gradle with `./gradlew --stop` from `android/`.
 
 ## Commands
 
@@ -441,7 +454,8 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
   `android-adapter-test-apks`), and keeps the emulator's log, logcat, the instrumentation output and
   the screenshot as the `android-emulator-output` artifact for 14 days.
 
-The script refuses to run without a usable `/dev/kvm`, so it never starts an emulator on this server. No ARM64
+The script's `install` and `start` refuse to run without a usable `/dev/kvm` on Linux x86_64, so it never starts an
+emulator on this server (its other commands only drive `adb`). No ARM64
 emulator runs in CI: there, arm64-v8a is built and checked statically only. The same steps run on an arm64-v8a emulator
 on the maintainer's MacBook ([An ARM64 emulator on the Mac](#an-arm64-emulator-on-the-mac)), by hand, with each run
 recorded in the acceptance file.
