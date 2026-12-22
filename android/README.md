@@ -60,6 +60,7 @@ Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
+| `app/src/main/kotlin/app/pubky/posttext/` | Post text as data: the parser, its links and its cache. Plain Kotlin, no Android class. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
 | `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`) and the synthetic Nexus behind Home's feed, in `app.pubky.debug`. |
