@@ -1,6 +1,7 @@
 package app.pubky
 
 import android.content.ComponentCallbacks2
+import app.pubky.auth.AuthCallbackInbox
 import app.pubky.home.HomeUiState
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
@@ -46,6 +47,9 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
      * calls them so far.
      */
     val publicReads: PublicReads by lazy { PublicReads() }
+
+    /** Callback links from Ring, waiting for the sign-in that will read them. */
+    val authCallbacks = AuthCallbackInbox()
 
     private val nexusCacheHolder = lazy { homeFeedSource?.let { NexusCache(it.cacheDirectory) } }
 

@@ -52,7 +52,10 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   media IDs, the validation limits and the crate's typed errors across the generated Kotlin bindings (see
   [Binding contract](#binding-contract-the-crates-data-rules-in-kotlin)).
 
-Not yet: callback URL schemes and intent filters, signing and a launcher icon.
+- The wallet hand-off (`app.pubky.auth`): opening Pubky Ring or Bitkit with an authorization link, and receiving Ring's
+  callback links. No screen uses it yet (see [Wallet hand-off](#wallet-hand-off)).
+
+Not yet: signing and a launcher icon.
 
 ## Layout
 
@@ -66,7 +69,7 @@ Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
 | `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`) and the synthetic Nexus behind Home's feed, in `app.pubky.debug`. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
-| `app/src/testDebug/` | JVM unit tests of `app/src/debug/`. |
+| `app/src/testDebug/` | JVM unit tests of `app/src/debug/`, and those that need the debug build's callback scheme (`AuthCallbackTest`). |
 | `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
 | `app/src/androidTestDebug/` | Compose UI tests of Home's feed, which only the debug build has; the minified test APK leaves them out. |
 | `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
@@ -117,7 +120,8 @@ store upload, and the minimum version can be raised later but not usefully lower
   21 December 2026), and gives the session storage of M3 the Keystore features added in Android 9 (StrongBox, keys
   usable only while the device is unlocked).
 - **Distribution owner** and signing: none. The release build is unsigned and no key is committed.
-- **Callback URL schemes and intent filters**: none registered.
+- **Callback URL schemes**: `pubkyapp` for release, `pubkyapp-debug` for debug and `pubkyapp-minified` for minified, set
+  by `authCallbackScheme` in `app/build.gradle.kts` (see [Wallet hand-off](#wallet-hand-off)).
 
 ## Setup on Linux (x86_64)
 
@@ -841,6 +845,55 @@ Tests: `src/test/` covers the formats, the redaction and every mapping above wit
 files made outside the app's code (`src/test/resources/session/`). `EncryptedStoresKeystoreTest`
 (`src/androidTestDebug/`) runs on the real Android Keystore of the emulator, in the debug build only: until the app uses the stores,
 the minified build has none to test. In-memory stores for other tests are in `src/test/`.
+
+## Wallet hand-off
+
+`app.pubky.auth` is M3's boundary with the wallets, built from
+[`../docs/android-wallet-contracts.md`](../docs/android-wallet-contracts.md). Nothing calls `WalletOpener` or reads
+callbacks yet, so nothing a user sees has changed.
+
+**Opening a wallet.** `WalletOpener.open(signer, link)` sends the SDK's `pubkyauth://` link, unchanged, to one package. For
+Ring that is `app.pubkyring` if installed, otherwise `to.pubky.ring`; for Bitkit, `to.bitkit`.
+
+| Outcome | When |
+|---------|------|
+| `OPENED` | Android started the wallet. It says nothing about approval. |
+| `NOT_INSTALLED` | None of the signer's packages is installed. `openPlayPage(signer)` opens its Google Play page (`to.pubky.ring` or `to.bitkit`) in the Play Store, otherwise in a browser, and returns false when the device has neither. |
+| `CANNOT_SIGN_IN` | Bitkit is installed with no handler for this link: no pubky, Paykit off, or a key it does not hold. |
+| `NOT_AVAILABLE` | The start failed after the checks passed, or an installed Ring has no handler. Ring always declares one, so that Ring is disabled or broken, and "use Ring instead" would be the wrong advice. There is no fallback from a broken `app.pubkyring` to `to.pubky.ring`. |
+
+The link holds a secret. It is in no outcome, exception, log line or saved state of this package.
+
+**Callback links.** `AuthCallbackLinks.link` builds `<scheme>://auth/<success|cancel|error>?attempt=<uuid>`.
+`authCallbackScheme` in `app/build.gradle.kts` sets the manifest's filter and the value Kotlin uses in one call per build
+type. The minified build has a scheme of its own because it installs beside the other two, and a shared scheme would
+make Android ask which app to open.
+
+`AuthCallback.parse` takes exactly that form, plus Ring's `errorCode` and `errorMessage` on an error. It is stricter than
+iOS, which ignores case, a trailing slash, and unknown or repeated parameters: Ring v2.1 sends none of those. The
+message is dropped, and an unknown code becomes `UNKNOWN` without its text. A link over 8 KiB is not read. That is this
+app's own limit: Ring puts none on its message, so an error with a longer one is lost, with the same cost as an overflow
+(below).
+
+**Receiving one.** `MainActivity` is `singleTask`, so a callback reaches the running instance through `onNewIntent`. A
+callback that starts the app is read in `onCreate`; an activity recreated from saved state or relaunched from Recents
+does not read its old intent again. Any app or web page can send a callback, so whoever collects them must ignore every
+attempt but the one waiting, and may only navigate or cancel: the relay's approval alone signs in.
+
+`AppContainer.authCallbacks` (`AuthCallbackInbox`) holds up to eight in memory and delivers each it still holds once. When
+more arrive before anything collects, the oldest is dropped, so a flood from another app can lose Ring's cancel. That
+costs navigation only: the sign-in then ends by the user's own cancel or its deadline. The inbox cannot tell which
+attempt is pending; the sign-in slice must filter by it before buffering (item 5 of "What the Android app needs" in the
+contracts file).
+
+`singleTask` also closes anything opened on top of `MainActivity` in its own task when the app is started again, from the
+launcher or by a callback. A post's web link (`PostText.kt`, the debug build's feed only) opens the browser without
+`FLAG_ACTIVITY_NEW_TASK`, so a browser that stays in this app's task is closed that way; one with a task of its own is
+not. A later in-task picker or browser tab has to allow for it too.
+
+Tests: the wallet choice and every outcome on the JVM (`src/test/`), and the parser with the debug scheme
+(`src/testDebug/`); the merged manifest, the package manager and delivery to the activity on an emulator
+(`src/androidTestDebug/`, debug only, as the minified build has no caller).
 
 ## Never committed
 
