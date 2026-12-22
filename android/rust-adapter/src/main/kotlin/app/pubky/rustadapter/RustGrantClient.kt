@@ -104,6 +104,14 @@ private class RustGrantSession(session: AppSession) : GrantSession {
         }
     }
 
+    override suspend fun putText(url: String, text: String) = grantCall {
+        owner.borrow { session -> withCancelToken { token -> session.putText(url, text, token) } }
+    }
+
+    override suspend fun delete(url: String) = grantCall {
+        owner.borrow { session -> withCancelToken { token -> session.delete(url, token) } }
+    }
+
     override suspend fun readMigrationFlag(): Long? = grantCall {
         owner.borrow { session -> withCancelToken { token -> session.readMigrationFlag(token) } }?.toLong()
     }

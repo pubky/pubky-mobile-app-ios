@@ -16,20 +16,28 @@ import app.pubky.auth.RingErrorCode
 import app.pubky.auth.SignInPolicy
 import app.pubky.auth.WalletOpener
 import app.pubky.auth.WalletPlatform
+import app.pubky.compose.PostWriteService
+import app.pubky.compose.PreparedPost
+import app.pubky.compose.TagOutcome
+import app.pubky.compose.WriteException
 import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationRecordStore
+import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.preferences.SavedPreferences
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.preferences.ViewerPreferencesStore
 import app.pubky.preferences.ViewerSettings
 import app.pubky.rustadapter.GrantException
+import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
+import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.PendingFlowRead
 import app.pubky.session.PendingFlowRecord
 import app.pubky.session.SessionHolder
+import app.pubky.session.SessionLogin
 import app.pubky.session.SessionRead
 import app.pubky.session.StoredSession
 import kotlinx.coroutines.CoroutineScope
@@ -43,6 +51,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
@@ -202,6 +211,100 @@ class TestnetAccountTest {
         assertEquals(List(CONCURRENT_READS) { SETTINGS }, reads.awaitAll())
         assertEquals("one new bearer for all of them", mints + 1, mints())
         assertTrue(holder.isCurrent(login))
+    }
+
+    // Writes: the write service, which no build has, over the session the sign-in saved
+
+    @Test
+    fun publishAndReply() = step {
+        val writer = writer()
+        val post = writer.service.prepare("Synthetic #pubky", explicitTags = listOf("Art"))
+        assertEquals(TagOutcome(listOf("art", "pubky"), emptyList()), writer.service.publishAndTag(post))
+        val reply = writer.service.prepare("Synthetic reply", parent = PostRef(writer.login.owner, post.version.id))
+        writer.service.publish(reply)
+
+        assertEquals(post.version.url, reply.parentUrl)
+        writer.assertStored(post)
+        writer.assertStored(reply)
+        val tags = writer.list("pubky://${writer.login.owner}/pub/social/v1/tags/").map { writer.read(it)!! }
+        assertEquals(
+            setOf("art", "pubky").map { post.version.url to it }.toSet(),
+            tags.map { JSONObject(it) }.map { it.getString("uri") to it.getString("label") }.toSet(),
+        )
+    }
+
+    @Test
+    fun lostAnswerThenRetry() = step {
+        val writer = writer(losesAnswers = 1)
+        val before = writer.list(writer.posts)
+        val post = writer.service.prepare("Synthetic, sent twice")
+        try {
+            writer.service.publish(post)
+            fail("the answer was not lost")
+        } catch (_: WriteException.TryAgain) {
+            writer.assertStored(post)
+        }
+        writer.service.publish(post)
+        writer.assertStored(post)
+        assertEquals("one post more", before.toSet() + post.version.versionUrl, writer.list(writer.posts).toSet())
+    }
+
+    @Test
+    fun editKeepsTheRest() = step {
+        val writer = writer()
+        val first = writer.service.prepare("Caption")
+        // As another client may have written it: with a file, and with a member this app does not know.
+        val file = "pubky://${writer.login.owner}/pub/social/v1/files/1SVY3CGK7BZWH83QEPR6E3NXN4.png"
+        fun stored(content: String) =
+            """{"content":"$content","kind":"image","parent":null,"embed":null,"attachments":[{"uri":"$file","alt":"é"}],"client_ext":[1]}"""
+        writer.holder.perform(writer.login) { it.putText(first.version.versionUrl, stored("Caption")) }
+
+        val edit = writer.service.prepareEdit(PostRef(writer.login.owner, first.version.id), "Edited")
+        writer.service.publish(edit)
+        assertEquals(stored("Edited"), writer.read(edit.version.versionUrl))
+        assertEquals("the version before it stays", stored("Caption"), writer.read(first.version.versionUrl))
+        assertEquals(first.version.url, edit.version.url)
+        assertEquals(setOf(first.version.versionUrl, edit.version.versionUrl), writer.list("${first.version.url}/").toSet())
+    }
+
+    @Test
+    fun deleteLeavesNothing() = step {
+        val writer = writer()
+        val before = writer.list(writer.posts)
+        val post = writer.service.prepare("Synthetic, soon gone")
+        writer.service.publish(post)
+        val ref = PostRef(writer.login.owner, post.version.id)
+        writer.service.publish(writer.service.prepareEdit(ref, "Synthetic, edited first"))
+        assertEquals(2, writer.list("${post.version.url}/").size)
+
+        writer.service.delete(ref.id)
+        assertEquals(emptyList<String>(), writer.list("${post.version.url}/"))
+        assertEquals("the other posts stay", before, writer.list(writer.posts))
+        // As after a lost answer: what is gone is no failure.
+        writer.service.delete(ref.id)
+    }
+
+    /** The write service as the login the device has saved. The first [losesAnswers] PUTs are stored, but seem to fail. */
+    private suspend fun writer(losesAnswers: Int = 0): Writer {
+        val session = RustGrantClient().restoreSession(session()!!.sessionSecret)
+        var left = losesAnswers
+        val holder = SessionHolder()
+        val login = holder.install(object : GrantSession by session {
+            override suspend fun putText(url: String, text: String) {
+                session.putText(url, text)
+                if (left-- > 0) throw GrantException.Network()
+            }
+        })
+        return Writer(holder, login)
+    }
+
+    private class Writer(val holder: SessionHolder, val login: SessionLogin) {
+        val service = PostWriteService(holder, login, RustSocialObjects)
+        val posts = "pubky://${login.owner}/pub/social/v1/posts/"
+
+        suspend fun read(url: String): String? = holder.perform(login) { it.getText(url) }
+        suspend fun list(directory: String): List<String> = holder.perform(login) { it.listAll(directory) }
+        suspend fun assertStored(post: PreparedPost) = assertEquals(post.version.json, read(post.version.versionUrl))
     }
 
     // Refusals

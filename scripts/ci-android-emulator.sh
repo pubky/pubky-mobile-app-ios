@@ -226,6 +226,7 @@ TESTNET_STEPS=(
   signIn +revokedWhileDead
   pendingBeforeKill +approvedAfterKill
   signerRefuses
+  signIn +publishAndReply +lostAnswerThenRetry +editKeepsTheRest +deleteLeavesNothing
   signIn +signOut
 )
 

@@ -1,0 +1,149 @@
+package app.pubky.rustadapter.contract
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import app.pubky.rustadapter.InvalidObjectException
+import app.pubky.rustadapter.PostVersion
+import app.pubky.rustadapter.RustSocialObjects
+import app.pubky.rustadapter.contract.ContractFixtures.AUTHOR
+import app.pubky.rustadapter.contract.ContractFixtures.EMBED
+import app.pubky.rustadapter.contract.ContractFixtures.MEDIA
+import app.pubky.rustadapter.contract.ContractFixtures.OTHER
+import app.pubky.rustadapter.contract.ContractFixtures.PARENT
+import app.pubky.rustadapter.contract.ContractFixtures.mintedAbove
+import app.pubky.rustadapter.contract.ContractFixtures.mintedNow
+import app.pubky.rustadapter.ffi.v1ValidationLimitsJson
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** [RustSocialObjects], the app's way to the crate's builders: each argument arrives where it belongs, and so does each answer. */
+@RunWith(AndroidJUnit4::class)
+class SocialObjectsContractTest {
+    private val objects = RustSocialObjects
+
+    private fun post(content: String, parent: String? = null, embed: String? = null): PostVersion =
+        mintedNow({ listOf(it.id, it.editId) }) { objects.createPost(AUTHOR, content, "note", parent, embed) }
+
+    private fun assertInvalid(what: String, build: () -> Any?) {
+        try {
+            build()
+        } catch (_: InvalidObjectException) {
+            return
+        }
+        fail("$what was built")
+    }
+
+    @Test
+    fun aPostNamesItsParentAndItsEmbed() {
+        val post = post("  Olá 👋\n", PARENT, EMBED)
+        assertEquals("""{"content":"Olá 👋","kind":"note","parent":"$PARENT","embed":"$EMBED","attachments":[]}""", post.json)
+        assertEquals("pubky://$AUTHOR/pub/social/v1/posts/${post.id}", post.url)
+        assertEquals(post.url, objects.postUrl(AUTHOR, post.id))
+        assertEquals("${post.url}/${post.id}.json", post.versionUrl)
+        assertEquals(post.id, post.editId)
+        assertFalse("its text is not printed", "Olá" in post.toString())
+    }
+
+    @Test
+    fun aPlainRepostNeedsNoTextAndAnyOtherPostDoes() {
+        assertEquals("""{"content":"","kind":"note","parent":null,"embed":"$EMBED","attachments":[]}""", post(" ", embed = EMBED).json)
+        assertInvalid("an empty post") { objects.createPost(AUTHOR, " ", "note", null, null) }
+    }
+
+    @Test
+    fun whatTheCrateRefusesIsInvalid() {
+        assertInvalid("text that is not Unicode") { objects.createPost(AUTHOR, "a\uD800b", "note", null, null) }
+        assertInvalid("a kind there is not") { objects.createPost(AUTHOR, "a", "short", null, null) }
+        assertInvalid("a post of nobody's") { objects.createPost("nobody", "a", "note", null, null) }
+        assertInvalid("a long post") { objects.createPost(AUTHOR, "👍".repeat(2_001), "note", null, null) }
+        assertInvalid("an edit of no post") { objects.editPost(AUTHOR, "0035Q4D3H1SF0", "0035Q4D3H1SF0", "{", "a") }
+    }
+
+    @Test
+    fun anEditChangesTheTextAlone() {
+        val created = post("Caption")
+        fun stored(content: String) =
+            """{"content":"$content","kind":"image","parent":"$PARENT","embed":"$EMBED","attachments":[{"uri":"$MEDIA","alt":"é"}],"client_ext":[1]}"""
+        val edited = mintedAbove(created.editId, { it.editId }) {
+            objects.editPost(AUTHOR, created.id, created.editId, stored("Caption"), " Edited ")
+        }
+        assertEquals(stored("Edited"), edited.json)
+        assertEquals(created.id, edited.id)
+        assertEquals(created.url, edited.url)
+        assertEquals("${created.url}/${edited.editId}.json", edited.versionUrl)
+    }
+
+    @Test
+    fun aTagIsOneFilePerTargetAndLabel() {
+        val tag = objects.createTag(AUTHOR, PARENT, " Pubky ")
+        val written = Regex("""\{"uri":"$PARENT","label":"pubky","created_at":[0-9]+\}""")
+        assertTrue("another tag than expected", written.matches(tag.json))
+        assertTrue(tag.url, Regex("pubky://$AUTHOR/pub/social/v1/tags/[0-9A-Z]{26}\\.json").matches(tag.url))
+        assertEquals("written again, it is the same file", tag.url, objects.createTag(AUTHOR, PARENT, "PUBKY").url)
+        assertNotEquals(tag.url, objects.createTag(AUTHOR, EMBED, "pubky").url)
+        assertInvalid("a label of two words") { objects.createTag(AUTHOR, PARENT, "two words") }
+    }
+
+    /** The cases the app's JVM tests rely on, whose stand-in for the crate follows them (`FakeSocialObjects`). */
+    @Test
+    fun aLabelIsTrimmedAndFoldedOrRefused() {
+        for ((label, stored) in listOf(
+            " Bitcoin " to "bitcoin",
+            "Art" to "art",
+            "aÉCOLE" to "aÉcole",
+            "a👀" to "a👀",
+            "pubky.app" to "pubky.app",
+            "c-d" to "c-d",
+            "x".repeat(20) to "x".repeat(20),
+            "x".repeat(21) to null,
+            "two words" to null,
+            "a:b" to null,
+            "a,b" to null,
+            " " to null,
+            "a\uD800" to null,
+        )) assertEquals(label, stored, objects.tagLabel(label))
+    }
+
+    @Test
+    fun aFileIsAVersionOfItsOwnPostOnly() {
+        val post = "0035Q4D3H1SF0"
+        val directory = "pubky://$AUTHOR/pub/social/v1/posts/$post"
+        assertEquals("0035Q4D3H1SF2", objects.editId("$directory/0035Q4D3H1SF2.json", post))
+        val private = objects.privatePostUrl(AUTHOR, post)
+        assertEquals("pubky://$AUTHOR/priv/social/v1/posts/$post", private)
+        assertEquals("0035Q4D3H1SF2", objects.editId("$private/0035Q4D3H1SF2.json", post))
+        for (url in listOf(directory, "$directory/", "pubky://$AUTHOR/pub/social/v1/posts/0035Q4D3H1SF2/$post.json", MEDIA, "x", "\uD800")) {
+            assertNull(url, objects.editId(url, post))
+        }
+    }
+
+    @Test
+    fun aDeletionGoesFromTheOldLayoutThroughTheVersionsOldestFirst() {
+        val post = "0035Q4D3H1SF0"
+        val next = "0035Q4D3H1SF2"
+        val public = "pubky://$AUTHOR/pub/social/v1/posts/$post"
+        val private = "pubky://$AUTHOR/priv/social/v1/posts/$post"
+        val legacy = "pubky://$AUTHOR/pub/pubky.app/posts/$post"
+        assertEquals(
+            listOf(legacy, "$public/$post.json", "$private/$post.json", "$public/$next.json"),
+            objects.postDeletion(AUTHOR, post, listOf("$public/$next.json", "$public/$post.json"), listOf("$private/$post.json")),
+        )
+        assertEquals("nothing listed", listOf(legacy), objects.postDeletion(AUTHOR, post, emptyList(), emptyList()))
+        assertInvalid("another post's file") {
+            objects.postDeletion(AUTHOR, post, listOf("pubky://$AUTHOR/pub/social/v1/posts/$next/$next.json"), emptyList())
+        }
+        assertInvalid("another user's file") {
+            objects.postDeletion(AUTHOR, post, listOf("pubky://$OTHER/pub/social/v1/posts/$post/$post.json"), emptyList())
+        }
+        assertInvalid("no post") { objects.postDeletion(AUTHOR, "", emptyList(), emptyList()) }
+    }
+
+    /** That the limits hold is [ValidationLimitsContractTest]'s. */
+    @Test
+    fun theLimitsAreTheCrates() = assertEquals(v1ValidationLimitsJson(), objects.validationLimitsJson())
+}
