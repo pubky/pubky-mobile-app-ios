@@ -55,6 +55,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 
 - The wallet hand-off (`app.pubky.auth`): opening Pubky Ring or Bitkit with an authorization link, and receiving Ring's
   callback links. No screen uses it yet (see [Wallet hand-off](#wallet-hand-off)).
+- The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state.
+  No build constructs it yet, so no build signs in (see [Account engine](#account-engine)).
 
 Not yet: signing and a launcher icon.
 
@@ -797,8 +799,8 @@ Where Android departs from iOS, and why:
 
 ## Session storage
 
-`app.pubky.session` holds the first piece of M3: where the session and a pending sign-in are kept. Nothing calls it yet,
-so the app creates no key and no file, and R8 removes the package from the minified and release builds. It needs no R8
+`app.pubky.session` holds the first piece of M3: where the session and a pending sign-in are kept. Only the
+[account engine](#account-engine) calls it, and no build constructs that yet, so the app creates no key and no file, and R8 removes the package from the minified and release builds. It needs no R8
 rule: the JSON is read and written by hand, with no generated serializer.
 
 - `SessionStore` / `EncryptedSessionStore`: one `StoredSession` (schema, strategy, pubky, session secret), in the JSON iOS
@@ -849,7 +851,7 @@ the minified build has none to test. In-memory stores for other tests are in `sr
 
 ## Grant client and session holder
 
-No shipped build constructs either yet.
+Only the [account engine](#account-engine) uses them, and no shipped build constructs that yet.
 
 **`GrantClient`** (`rust-adapter`) is the app's way to the crate's grant sign-in, iOS's `GrantAuthClient`: start a
 sign-in or restore a saved one (`GrantFlow`: its link, `save`, `approve`, `cancel`), restore a session (`GrantSession`:
@@ -874,8 +876,9 @@ flow or session, as that needs a network.
 ## Wallet hand-off
 
 `app.pubky.auth` is M3's boundary with the wallets, built from
-[`../docs/android-wallet-contracts.md`](../docs/android-wallet-contracts.md). Nothing calls `WalletOpener` or reads
-callbacks yet, so nothing a user sees has changed.
+[`../docs/android-wallet-contracts.md`](../docs/android-wallet-contracts.md). Only the
+[account engine](#account-engine) calls `WalletOpener` and reads callbacks, and no build constructs it yet, so nothing a
+user sees has changed.
 
 **Opening a wallet.** `WalletOpener.open(signer, link)` sends the SDK's `pubkyauth://` link, unchanged, to one package. For
 Ring that is `app.pubkyring` if installed, otherwise `to.pubky.ring`; for Bitkit, `to.bitkit`.
@@ -896,20 +899,26 @@ make Android ask which app to open.
 
 `AuthCallback.parse` takes exactly that form, plus Ring's `errorCode` and `errorMessage` on an error. It is stricter than
 iOS, which ignores case, a trailing slash, and unknown or repeated parameters: Ring v2.1 sends none of those. The
-message is dropped, and an unknown code becomes `UNKNOWN` without its text. A link over 8 KiB is not read. That is this
-app's own limit: Ring puts none on its message, so an error with a longer one is lost, with the same cost as an overflow
-(below).
+message is dropped, and an unknown code becomes `UNKNOWN` without its text. A link over 8,192 UTF-16 code units is not read. That is this
+app's own limit: Ring puts none on its message, so an error with a longer one is lost. That costs navigation only: the
+sign-in then ends by the user's own cancel or its deadline.
 
 **Receiving one.** `MainActivity` is `singleTask`, so a callback reaches the running instance through `onNewIntent`. A
 callback that starts the app is read in `onCreate`; an activity recreated from saved state or relaunched from Recents
 does not read its old intent again. Any app or web page can send a callback, so whoever collects them must ignore every
 attempt but the one waiting, and may only navigate or cancel: the relay's approval alone signs in.
 
-`AppContainer.authCallbacks` (`AuthCallbackInbox`) holds up to eight in memory and delivers each it still holds once. When
-more arrive before anything collects, the oldest is dropped, so a flood from another app can lose Ring's cancel. That
-costs navigation only: the sign-in then ends by the user's own cancel or its deadline. The inbox cannot tell which
-attempt is pending; the sign-in slice must filter by it before buffering (item 5 of "What the Android app needs" in the
-contracts file).
+`AppContainer.authCallbacks` (`AuthCallbackInbox`) keeps callbacks in memory and delivers each it kept once. What it keeps
+depends on what the engine last told it (`setPending`):
+
+| Told | Kept |
+|------|------|
+| Nothing yet: the launch is still deciding, or (today) no engine runs | The first eight different callbacks; none is delivered until the engine decides. The first, because the one that started the app is Ring's. |
+| A pending attempt | Only that attempt's, so another app's flood cannot push out Ring's cancel. |
+| No pending attempt | One: they are all stale and mean the same. |
+
+What is left: a flood that began before Ring's callback, while the launch is undecided, can still keep it out. That
+costs navigation only, as above.
 
 `singleTask` also closes anything opened on top of `MainActivity` in its own task when the app is started again, from the
 launcher or by a callback. A post's web link (`PostText.kt`, the debug build's feed only) opens the browser without
@@ -919,6 +928,50 @@ not. A later in-task picker or browser tab has to allow for it too.
 Tests: the wallet choice and every outcome on the JVM (`src/test/`), and the parser with the debug scheme
 (`src/testDebug/`); the merged manifest, the package manager and delivery to the activity on an emulator
 (`src/androidTestDebug/`, debug only, as the minified build has no caller).
+
+## Account engine
+
+`AccountEngine` (`app.pubky.account`) joins the stores, the wallet hand-off, the grant client and the session holder: iOS's
+`AppSessionModel` and `PubkyAuthService`. Its reference is `../docs/architecture.md` ("Sign-in: the grant flow", "Session
+restore", "Grant sessions"). **No build constructs it**: not `AppContainer`, `PubkyApplication` or `MainActivity`, so R8
+removes it and the app makes no request. The sign-in screen's slice wires it.
+
+A screen draws `state` (`AccountState`, typed cases with no copy, link or secret) and calls `start`, `retryRestore`,
+`signIn`, `cancelSignIn`, `onForeground` and `signOut`. Each returns at once and does nothing in a state it does not apply
+to. The engine must be given a scope on the main thread, one per process.
+
+- **Sign-in.** One at a time. The record is saved before the wallet opens, and a failed save fails the attempt. Only
+  `GrantFlow.approve` signs in; a callback only moves or ends the attempt it names. The approval's capabilities are
+  checked, its session saved, then checked for eligibility (below), then installed. A cancel wins until the save begins.
+  A session that arrives after its attempt ended is revoked and never saved.
+- **Deadline.** Five minutes on `elapsedRealtime`, which counts sleep. Android's `delay` may not, so the return to the app
+  and an arriving approval check the clock too: an approval past the deadline is revoked even if the timer has not fired.
+- **Launch.** The session's record first, then a pending sign-in's:
+
+  | Session read | Then |
+  |--------------|------|
+  | `Supported` | Restore it. Refused, another pubky's or too few capabilities: the record goes, signed out. Any other failure keeps it: `RestoreFailed`. |
+  | `Absent` | Read the pending sign-in. |
+  | `Unsupported`, `Undecryptable` | `UnusableSession`: kept until an explicit sign-out. |
+  | `Unavailable` | `RestoreFailed(SESSION_STORE_UNAVAILABLE)`: nothing deleted, retry or sign out. |
+
+  | Pending read | Then |
+  |--------------|------|
+  | `Found` | Under three minutes old and for this environment: the same attempt, until three minutes after it began. Otherwise deleted. |
+  | `Absent` | Signed out. |
+  | `Undecryptable` | Deleted, signed out. |
+  | `Unavailable` | `RestoreFailed(PENDING_SIGN_IN_UNAVAILABLE)`: nothing deleted, and callbacks go on waiting. |
+
+- **Eligibility gate.** `EligibilityCheck` is the social v1 migration check, run on the saved session before anything else
+  can use it, on sign-in and on every restore. Only `ELIGIBLE` installs it. `NEEDS_MIGRATION` and `INCONCLUSIVE` keep the
+  record, and a retry restores and checks again. There is no implementation and no default: the migration slice brings it.
+- **Sign-out.** The holder and the state first, then both records and the account's data (`AccountData`, for which nothing
+  exists yet), then the revocation, which nothing waits for. Nothing else calls `AccountData`. A new sign-in waits for
+  deletions still running, so none can take its record.
+
+Tests (`src/test/`): `AccountEngineTest` runs every transition, race and process death over the in-memory stores, a fake
+grant client and virtual time, twice: with resumptions queued, and run in place as `Dispatchers.Main.immediate` does.
+`AuthCallbackInboxTest` covers the filter. Nothing here has met a real relay, homeserver or wallet.
 
 ## Never committed
 

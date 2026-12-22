@@ -290,15 +290,15 @@ to settle. The emulator checks under "Not verified" confirm them.
    scheme. Keep iOS's shape: `<scheme>://auth/<kind>?attempt=<uuid>`, one query parameter, no `&`. Validate it as
    `AuthCallback` does, and never treat it as evidence of approval. Ring starts it with `FLAG_ACTIVITY_NEW_TASK`, so the
    activity's `launchMode` and `onNewIntent` handling must deliver it to the running instance and not stack a second
-   one. Bitkit needs no callback: put no x-callback parameters on Bitkit's link, or accept that it ignores them (not
-   verified on Android).
+   one. Bitkit needs no callback. Settled: its link keeps the x-callback parameters, as on iOS, and the app relies
+   on Bitkit ignoring them (not verified on Android).
 
-   **Required of the sign-in slice: filter by the pending attempt before buffering.** `AuthCallbackInbox` keeps callbacks
-   that arrive before anything reads them, eight at most, dropping the oldest, so a flood from another app can push out
-   Ring's own. Once the pending attempt is known, callbacks for any other must not enter the buffer. Add a regression
-   test: collection is delayed, more callbacks than the buffer holds arrive for other attempts, and Ring's cancel for the
-   pending attempt is still delivered. Until then a lost callback costs navigation only: the sign-in ends by the user's
-   own cancel or its deadline, because only the relay's approval signs in.
+   **Settled: callbacks are filtered by the pending attempt before they are buffered.** The account engine tells
+   `AuthCallbackInbox` which attempt is pending, and callbacks for any other do not enter it, so a flood from another app
+   cannot push out Ring's own. Until the launch has decided, the first eight different callbacks wait for it. A flood that
+   began before Ring's callback, in that moment, can still keep it out; that costs navigation only: the sign-in ends by
+   the user's own cancel or its deadline, because only the relay's approval signs in
+   ([`android/README.md`](../android/README.md), "Wallet hand-off"; `AuthCallbackInboxTest`).
 6. **A debug scheme.** `app.pubky.mobile.debug` installs beside the release build ([`android/README.md`](../android/README.md)).
    If both registered the same callback scheme, Ring's `x-success` would show a chooser. Ring opens any scheme it is
    given, so each build type can register its own, for example `pubkyapp` for release and `pubkyapp-debug` for
