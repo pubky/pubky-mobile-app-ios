@@ -48,8 +48,8 @@ class WebUrl private constructor(
         fun parse(text: String): WebUrl? {
             val match = SHAPE.matchEntire(text) ?: return null
             val (writtenScheme, authority, path, query) = match.destructured
-            // Checked here and not left to the pattern: ignoring case, Android's regex engine (ICU) also takes `ſ`
-            // (U+017F) for an `s`, which the JVM's does not.
+            // Checked here and not left to the pattern: ignoring case, it also takes `ſ` (U+017F) for an `s`, both on
+            // Android's regex engine (ICU) and on the JVM's, where Kotlin's IGNORE_CASE folds Unicode case too.
             val scheme = writtenScheme.lowercase(Locale.ROOT)
             if (scheme != "http" && scheme != "https") return null
             val credentials = authority.substringBeforeLast('@', missingDelimiterValue = "")

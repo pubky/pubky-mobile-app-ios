@@ -60,13 +60,18 @@ object PostContentParser {
     /** `pk:` or `pubky` and 52 characters, after the start or whitespace (web `PUBKY_IDENTIFIER_WITH_PREFIX_SOURCE`). */
     private val MENTION = Regex("(^|[$SPACE])((?:pk:|pubky)[a-z0-9]{52})")
     private val PUBKY_URI = Regex("pubky://[a-z0-9]{52}(?:/[^$SPACE]*)?")
-    private val MARKDOWN_LINK = Regex("\\[([^\\]]*)\\]\\(([^()$SPACE]*(?:\\([^()]*\\)[^()$SPACE]*)*)\\)")
+
+    /**
+     * The `(url)` of a `[text](url)`, which may hold brackets in pairs. The group is possessive (`*+`): the JVM's engine
+     * recurses for each turn of any other kind, and a post holds enough pairs to overflow the stack.
+     */
+    private val LINK_ADDRESS = Regex("\\(([^()$SPACE]*(?:\\([^()]*\\)[^()$SPACE]*)*+)\\)")
 
     /** Content over [MAX_CONTENT_CODE_POINTS], which no valid post has, is shown as it is, so the work here is bounded. */
     fun parse(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {
         if (isTooLong(content)) return RichText.plain(content)
         val runs = mutableListOf<RichRun>()
-        for (run in InlineMarkdown.parse(MARKDOWN_LINK.replace(content, "$1 ($2)"))) {
+        for (run in InlineMarkdown.parse(unfoldLinks(content))) {
             if (run.address != null) {
                 val target = resolver.target(run.address)
                 runs += if (target == null) RichRun(run.text, run.marks) else RichRun(resolver.label(target), link = target)
@@ -76,6 +81,28 @@ object PostContentParser {
             }
         }
         return RichText(merged(runs))
+    }
+
+    /**
+     * [content] with each `[text](url)` as `text (url)`. A label runs from its `[` to the first `]`, so every `[` before
+     * that one `]` stands or falls with it: the first is tried, and the search goes on after the `]`.
+     */
+    private fun unfoldLinks(content: String): String {
+        val unfolded = StringBuilder(content.length)
+        var copied = 0
+        var open = content.indexOf('[')
+        while (open >= 0) {
+            val close = content.indexOf(']', open + 1)
+            if (close < 0) break
+            val address = LINK_ADDRESS.matchAt(content, close + 1)
+            if (address != null) {
+                unfolded.append(content, copied, open).append(content, open + 1, close)
+                    .append(" (").append(address.groupValues[1]).append(')')
+                copied = address.range.last + 1
+            }
+            open = content.indexOf('[', maxOf(copied, close + 1))
+        }
+        return unfolded.append(content, copied, content.length).toString()
     }
 
     private fun isTooLong(content: String): Boolean =

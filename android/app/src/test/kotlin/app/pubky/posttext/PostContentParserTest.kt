@@ -24,6 +24,19 @@ private fun external(address: String) = PostLink.External(checkNotNull(WebUrl.pa
 /** iOS's `PostContentParserTests`, and the hashtag cases of `ComposeRulesTests` that say which text is a hashtag. */
 class PostContentParserTest {
     @Test
+    fun aLabelledLinkIsUnfoldedWhereverItsLabelStarts() {
+        for ((content, shown) in listOf(
+            "[[a](b)" to "[a (b)",
+            "[a] [b](c) [d" to "[a] b (c) [d",
+            "[a](b c) [d](e(f g)h)" to "[a](b c) d (e(f g)h)",
+            "[a](b(c(d))) [](e)" to "[a](b(c(d)))  (e)",
+            "[a]([b](c)" to "[a](b (c)",
+        )) {
+            assertEquals(content, shown, parse(content).text)
+        }
+    }
+
+    @Test
     fun aBareAddressIsShownAsItsHost() {
         assertEquals(
             listOf("github.com" to external("https://www.github.com/pubky/pubky-app-ios")),
@@ -123,6 +136,23 @@ class InlineMarkdownTest {
     private fun runs(content: String) = parse(content).runs.map { it.text to it.marks }
 
     @Test
+    fun aCommentHoldsNoMarkdownAndAnUnclosedOneIsText() {
+        val text = parse("<!-- *a* --> *b* <!-- *c* -- >")
+        assertEquals("<!-- *a* --> b <!-- c -- >", text.text)
+        assertEquals(listOf("b", "c"), text.runs.filter { ITALIC in it.marks }.map { it.text })
+    }
+
+    @Test
+    fun aTagIsShownAsWrittenAndWhatOnlyLooksLikeOneIsMarkdown() {
+        for (tag in listOf("<a>", "<a/>", "<a b>", "<a b = '*c*' d=\"*e*\"\n_f:g.h=*i*/ />", "</a >")) {
+            assertEquals(RichText.plain(tag), parse(tag))
+        }
+        for (notTag in listOf("<a *b*>", "<a b='*c*>", "<a b='c'd=*e*>", "<a b= *c*", "</a *b*>")) {
+            assertEquals(notTag, notTag.replace("*", ""), parse(notTag).text)
+        }
+    }
+
+    @Test
     fun marksNestAndCombine() {
         assertEquals(listOf("both" to setOf(BOLD, ITALIC)), runs("***both***"))
         assertEquals(
@@ -159,10 +189,23 @@ class InlineMarkdownTest {
     /** The longest content a post can have, in the shapes that cost a parser most. */
     @Test
     fun hostileContentAtTheLimitIsParsedAndKept() {
-        for ((name, content) in HOSTILE) {
-            val runs = PostContentParser.parse(content).runs
-            assertTrue(name, runs.isNotEmpty())
-        }
+        val empty = mutableListOf<String>()
+        val overflowed = mutableListOf<String>()
+        // A quarter of the JVM's usual stack: whether a pattern that recurses overflows the usual one depends on how
+        // warm the JVM is.
+        val thread = Thread(null, {
+            for ((name, content) in HOSTILE) {
+                try {
+                    if (parse(content).runs.isEmpty()) empty += name
+                } catch (_: StackOverflowError) {
+                    overflowed += name
+                }
+            }
+        }, "small stack", 256 * 1024)
+        thread.start()
+        thread.join()
+        assertEquals("overflowed", emptyList<String>(), overflowed)
+        assertEquals("lost", emptyList<String>(), empty)
         assertEquals("nothing is lost where nothing is marked", HOSTILE.getValue("brackets"), parse(HOSTILE.getValue("brackets")).text)
     }
 
@@ -187,6 +230,7 @@ private val HOSTILE: Map<String, String> = mapOf(
     "brackets" to "[".repeat(2_000),
     "link labels" to "[a](".repeat(500),
     "parentheses in a link" to "[a](" + "()".repeat(998),
+    "a link of many parentheses" to "[a](" + "(b)".repeat(665) + ")",
     "nested emphasis" to "*a ".repeat(333) + "b" + " a*".repeat(333),
     "nested bold" to "**a".repeat(333) + "b" + "a**".repeat(333),
     "alternating emphasis" to "*a_b".repeat(500),
@@ -195,7 +239,10 @@ private val HOSTILE: Map<String, String> = mapOf(
     "strikethrough of two lengths" to "~a ~~b ".repeat(285),
     "code of growing length" to (1..60).joinToString(" ") { "`".repeat(it) },
     "an unclosed tag" to "<a" + " b".repeat(999),
+    // 1,999 code points: overflowed the JVM's stack when the pattern repeated a group for each attribute.
+    "a tag of many attributes" to "<a" + " b=c".repeat(499) + ">",
     "tags" to "<a b='c'>".repeat(222),
+    "a mail address of many labels" to "<a@b" + ".c".repeat(997) + ">",
     "an unclosed comment" to "<!--".repeat(500),
     "autolinks" to "<a:".repeat(666),
     "references" to "&#1;".repeat(500),
@@ -293,7 +340,7 @@ class LinkSafetyTest {
         }
     }
 
-    /** `ſ` (U+017F) is an `s` to a regex that ignores case on Android; `PostTextOnDeviceTest` runs this on that engine. */
+    /** `ſ` (U+017F) is an `s` to a regex that ignores case; `PostTextOnDeviceTest` runs this on Android's engine. */
     @Test
     fun aSchemeThatOnlyLooksLikeHttpsIsNoLink() {
         assertEquals(null, WebUrl.parse("http\u017F://example.com"))
