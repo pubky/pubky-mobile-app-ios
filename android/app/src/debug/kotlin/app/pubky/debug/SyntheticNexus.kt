@@ -338,8 +338,7 @@ class SyntheticNexus(
         add(BO, "", deleted = true, replies = 1)
         add(
             BO,
-            // Paragraphs keep the words that are not links clear of the touch targets of those that are, which reach over the
-            // line above and below.
+            // In paragraphs, so that at any width the words that are not links stand clear of those that are.
             "Hello pk:${CY.id}, in **bold**.\n\nSome `code #literal` for #synthetic readers.\n\nhttps://www.example.com/a/page?of=links",
             tags = listOf("links" to 1),
         )

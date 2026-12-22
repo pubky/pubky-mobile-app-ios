@@ -598,7 +598,8 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
 - A full page that adds nothing new (`PagingEnd`, the same rule for every paged list): paged by time, the cursor has not
   moved and the same request would bring the same page, so the list ends there. Paged by offset (popularity, people,
   tags), the next page is another one: the list asks for it by itself, without the reader scrolling away and back, and
-  ends after three such pages in a row. iOS ends in neither case, and asks again when the last row comes back into view.
+  ends after three such pages in a row. iOS ends in neither case: when the last row comes back into view it
+  asks for the same page again by time, and for the next one by offset.
 - Races, as iOS's `FeedPagingRaceTests`: a page asked for before the list was replaced is dropped when it lands, and its
   failure shows nothing; rows stay unique when pages overlap (only new ids are appended);
   one ask per list and offset reached, and paging is the screen's, so a row leaving the composition does not cancel it.
@@ -666,6 +667,8 @@ differently.
   its own (`FLAG_ACTIVITY_NEW_TASK`), and a post on its own screen, and a mention or a link to a profile
   opens that profile; a tag has no screen yet, so its text looks like the text around it, takes no taps of its own (a tap
   there opens the card's post, as anywhere on the card) and is not offered to TalkBack.
+- A link takes the taps on its own words only. By default Compose widens it to 48 dp, over the words of the lines above and
+  below; `PostText` turns that off, as Compose's own flag for it, off in foundation 1.13.1, would.
 - `PostTextCache` keeps each parse, by content, within iOS's budget (400,000 characters, least recently used out first).
 - `MentionNames` (in `app.pubky.home`) is iOS's: the mentions on screen are looked up together through the repository's
   cache-first `fetchUserDetails`, as the feed's viewer, and asked for again after 10 minutes, or the next time they are

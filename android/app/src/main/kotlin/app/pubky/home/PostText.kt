@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -15,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
@@ -28,6 +31,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
@@ -157,7 +161,8 @@ internal fun postText(details: NexusPostDetails, cache: PostTextCache): RichText
  *
  * To accessibility services it is the words alone: the card offers its links as actions ([linkActions]), and a link left
  * in the text would be offered a second time. A link, or the part of one, cut off by [maxLines] takes no taps: Compose
- * counts everything after the ellipsis as part of the last line, so it is left out here.
+ * counts everything after the ellipsis as part of the last line, so it is left out here. A link takes the taps on its own
+ * words only ([LinksTakeTheirOwnTaps]).
  */
 @Composable
 internal fun PostText(
@@ -172,15 +177,34 @@ internal fun PostText(
     var shownEnd by remember { mutableIntStateOf(Int.MAX_VALUE) }
     val annotated = remember(named, links, shownEnd) { annotated(named, links, shownEnd) }
     val words = remember(named) { AnnotatedString(named.text) }
-    Text(
-        text = annotated,
-        style = MaterialTheme.typography.bodyLarge,
-        color = PubkyColors.Foreground,
-        maxLines = maxLines,
-        overflow = TextOverflow.Ellipsis,
-        onTextLayout = { shownEnd = it.getLineEnd(it.lineCount - 1, visibleEnd = true) },
-        modifier = modifier.semantics { this.text = words },
-    )
+    LinksTakeTheirOwnTaps {
+        Text(
+            text = annotated,
+            style = MaterialTheme.typography.bodyLarge,
+            color = PubkyColors.Foreground,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            onTextLayout = { shownEnd = it.getLineEnd(it.lineCount - 1, visibleEnd = true) },
+            modifier = modifier.semantics { this.text = words },
+        )
+    }
+}
+
+/**
+ * Compose lays a clickable node over each link and, as for any control smaller than 48 dp, gives it the taps near it too:
+ * on the words of the lines above and below. No minimum target for [text] leaves those taps to the card. It is what
+ * Compose does itself behind `ComposeFoundationFlags.isLinkMinimumTouchTargetSizeZeroEnabled`, off in foundation 1.13.1;
+ * this can go once that is the default.
+ */
+@Composable
+private fun LinksTakeTheirOwnTaps(text: @Composable () -> Unit) {
+    val configuration = LocalViewConfiguration.current
+    val withoutMinimum = remember(configuration) {
+        object : ViewConfiguration by configuration {
+            override val minimumTouchTargetSize: DpSize get() = DpSize.Zero
+        }
+    }
+    CompositionLocalProvider(LocalViewConfiguration provides withoutMinimum, content = text)
 }
 
 @Composable

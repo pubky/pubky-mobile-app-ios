@@ -19,12 +19,14 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -263,6 +265,44 @@ class PostCardSemanticsTest {
             assertTrue("$part holds its links", ".example" in text)
             assertEquals(0, (text as? Spanned)?.getSpans(0, text.length, ClickableSpan::class.java)?.size ?: 0)
         }
+    }
+
+    /** The hashtag has no screen yet, so a tap on it is a tap on the card, however close the mention above it is. */
+    @Test
+    fun aTapOnAHashtagRightUnderAMentionOpensThePostAndOneOnTheMentionItsProfile() {
+        val shown = post(REPOSTER, "pk:${ORIGINAL_AUTHOR.id}\n#tag")
+        val posts = mutableListOf<PostLink.Post>()
+        val profiles = mutableListOf<PostLink.Profile>()
+        compose.setContent {
+            PubkyTheme {
+                Box(Modifier.width(320.dp)) {
+                    PostCard(post = shown, viewer = null, now = REPOST_AT, openPost = { posts += it }, openProfile = { profiles += it })
+                }
+            }
+        }
+        val text = compose.onNodeWithTag(TestTags.POST_TEXT, useUnmergedTree = true)
+        val layout = layoutOf(text)
+        val mention = linkRanges(layout).single()
+        val mentionBox = layout.getPathForRange(mention.start, mention.end).getBounds()
+        val hashtag = layout.layoutInput.text.text.indexOf("#tag").let { it until it + "#tag".length }
+        assertEquals(layout.getLineForOffset(mention.end - 1) + 1, layout.getLineForOffset(hashtag.first))
+
+        // On the upper part of each character, and on its middle.
+        val points = hashtag.map(layout::getBoundingBox).flatMap { listOf(it.center.copy(y = it.top + it.height / 4), it.center) }
+        val reach = with(compose.density) { (48.dp.toPx() - mentionBox.height) / 2 }
+        for (point in points) {
+            assertTrue("under the mention", point.x > mentionBox.left && point.x < mentionBox.right && point.y > mentionBox.bottom)
+        }
+        assertTrue("some within 48 dp of the mention's middle", points.any { it.y - mentionBox.bottom < reach })
+        for (point in points) text.performTouchInput { click(point) }
+        compose.waitForIdle()
+        assertEquals(emptyList<PostLink.Profile>(), profiles)
+        assertEquals(points.map { shown.link }, posts)
+
+        text.performTouchInput { click(mentionBox.center) }
+        compose.waitForIdle()
+        assertEquals(listOf(PostLink.Profile(ORIGINAL_AUTHOR.id)), profiles)
+        assertEquals("the post is not opened as well", points.size, posts.size)
     }
 
     /** The lines are full, with no line break: the case where Compose counts all the hidden text as the last line's. */
