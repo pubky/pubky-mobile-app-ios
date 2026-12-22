@@ -129,8 +129,8 @@ internal fun encodeRecord(record: JsonObject): ByteArray = try {
 }
 
 /**
- * Null for anything but a JSON object in valid UTF-8, as iOS's parser has it. The parser's errors quote their input, so none
- * leaves here.
+ * Requires valid UTF-8 and a JSON object accepted by kotlinx.serialization. Also rejects invalid unquoted primitive values in
+ * the parsed tree. Null for anything else: the parser's errors quote their input, so none leaves here.
  */
 internal fun decodeRecord(bytes: ByteArray): JsonObject? = try {
     (Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject)?.takeIf(::isStrictJson)

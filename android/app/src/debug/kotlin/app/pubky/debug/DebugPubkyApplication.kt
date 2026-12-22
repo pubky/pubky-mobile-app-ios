@@ -10,11 +10,18 @@ import app.pubky.AppContainer
 import app.pubky.HomeFeedSource
 import app.pubky.MainActivity
 import app.pubky.PubkyApplication
+import app.pubky.account.AccountGraph
+import app.pubky.account.AccountRoute
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.navigation.PubkyApp
 import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.V1MediaNames
 import app.pubky.pictures.PictureSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.io.File
 
 /**
@@ -28,6 +35,7 @@ import java.io.File
  * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail. See android/README.md, "Synthetic feed".
  *
  * `--es pubky.account <script>` shows the account's screens over a [ScriptedAccount] instead, with the feed once signed in.
+ * `--es pubky.account real` opens the real account, which later launches remember ([AccountLaunches]).
  */
 class DebugPubkyApplication : PubkyApplication() {
     val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir), withProtected = true) }
@@ -40,8 +48,48 @@ class DebugPubkyApplication : PubkyApplication() {
 
     @Composable
     override fun Content(intent: Intent) {
-        val account = scriptedAccount.takeIf { intent.hasExtra(AccountScript.EXTRA) }
-        if (account == null) PubkyApp(container) else account.Route { PubkyApp(container) }
+        val real = realAccount.takeIf { showsRealAccount }
+        val scripted = scriptedAccount.takeIf { intent.hasExtra(AccountScript.EXTRA) }
+        when {
+            real != null -> AccountRoute(real) { PubkyApp(realShell) }
+            scripted != null -> scripted.Route { PubkyApp(container) }
+            else -> PubkyApp(container)
+        }
+    }
+
+    // The real account
+
+    private val launches by lazy { AccountLaunches(this) }
+
+    /** Built when a launch first shows it and kept for the process, also while a later launch shows something else. */
+    var realAccount: AccountGraph? = null
+        private set
+    private var realScope: CoroutineScope? = null
+    private var showsRealAccount = false
+
+    /** Without a feed: a real account never sees the synthetic one, its viewer or its policy. */
+    private val realShell by lazy { AppContainer() }
+
+    private fun showRealAccount(signsOut: Boolean) {
+        showsRealAccount = true
+        val scope = realScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { realScope = it }
+        val account = realAccount ?: AccountGraph.on(this, scope, container.authCallbacks, container.publicReads).also {
+            realAccount = it
+            it.engine.start()
+        }
+        if (signsOut) scope.launch { account.engine.signOutOnceSettled() }
+    }
+
+    /**
+     * For tests, which share one process: a later real account is built anew. With [forgets] the next launch shows the feed;
+     * without, all is as after a process death.
+     */
+    fun dropRealAccount(forgets: Boolean = true) {
+        if (forgets) launches.forget()
+        showsRealAccount = false
+        realScope?.cancel()
+        realScope = null
+        realAccount = null
     }
 
     /** Also for tests, which leave the next one an app without an account. */
@@ -58,7 +106,7 @@ class DebugPubkyApplication : PubkyApplication() {
     private inner class LaunchExtras : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
             if (activity !is MainActivity) return
-            openAccount(activity.intent, fresh = savedInstanceState == null)
+            openAccount(activity.intent, savedInstanceState)
             if (savedInstanceState != null) return
             val extras = activity.intent?.extras ?: return
             val script = syntheticNexus.script
@@ -70,17 +118,25 @@ class DebugPubkyApplication : PubkyApplication() {
         }
 
         /** A rebuilt activity finds the account it had, unless the process was killed in between: then its records are left. */
-        private fun openAccount(intent: Intent?, fresh: Boolean) {
+        private fun openAccount(intent: Intent?, savedInstanceState: Bundle?) {
+            val fresh = savedInstanceState == null
             if (fresh) dropScriptedAccount()
-            val name = intent?.getStringExtra(AccountScript.EXTRA) ?: return
-            if (scriptedAccount != null) return
-            val script = AccountScript.named(name)
-            if (script == null) {
-                val names = AccountScript.entries.joinToString { it.value }
-                Log.w("ScriptedAccount", "Unknown ${AccountScript.EXTRA}, showing the synthetic feed. It is one of: $names")
-                return
+            showsRealAccount = false
+            when (val launch = launches.choose(intent?.getStringExtra(AccountScript.EXTRA))) {
+                is AccountLaunch.Real -> {
+                    // Opened from Recents it still has the intent of its first launch, whose sign-out is done.
+                    val isRepeat = !fresh || (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+                    showRealAccount(signsOut = launch.signsOut && !isRepeat)
+                }
+                is AccountLaunch.Script -> if (scriptedAccount == null) {
+                    scriptedAccount = ScriptedAccount.on(this@DebugPubkyApplication, launch.script).also { it.start(fresh) }
+                }
+                is AccountLaunch.Feed -> if (launch.unknown != null) {
+                    val names = listOf(AccountLaunches.REAL, AccountLaunches.REAL_SIGN_OUT, AccountLaunches.FEED) +
+                        AccountScript.entries.map { it.value }
+                    Log.w("DebugAccount", "Unknown ${AccountScript.EXTRA}, showing the synthetic feed. It is one of: ${names.joinToString()}")
+                }
             }
-            scriptedAccount = ScriptedAccount.on(this@DebugPubkyApplication, script).also { it.start(fresh) }
         }
 
         override fun onActivityStarted(activity: Activity) = Unit

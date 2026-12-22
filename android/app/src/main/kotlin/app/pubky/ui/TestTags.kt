@@ -155,6 +155,7 @@ object TestTags {
     const val SCREEN_RESTORE_FAILED = "screen.restoreFailed"
     const val SCREEN_UNUSABLE_SESSION = "screen.unusableSession"
     const val SCREEN_PROFILE_MISSING = "screen.profileMissing"
+    const val SCREEN_PREFERENCES_UNAVAILABLE = "screen.preferencesUnavailable"
     const val STATUS_TITLE = "status.title"
     const val STATUS_BODY = "status.body"
     const val STATUS_NOTE = "status.note"

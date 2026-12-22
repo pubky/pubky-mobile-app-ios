@@ -22,19 +22,40 @@ import app.pubky.auth.AuthSigner
 import app.pubky.home.openInBrowser
 import app.pubky.migration.MigrationRoute
 import app.pubky.posttext.WebUrl
+import app.pubky.preferences.ViewerPreferencesState
+import kotlinx.coroutines.flow.StateFlow
 
 /**
- * The account's screens over [engine], and [shell] once signed in: iOS `RootView`. Whoever builds the engine starts it.
- *
- * [openPlayPage] is `WalletOpener.openPlayPage`. Only the debug build shows this, over a scripted account.
+ * The account's screens over [graph], and [shell] once signed in with its preferences known: iOS `RootView`. Whoever builds
+ * the graph starts its engine. Only the debug build shows this.
  */
 @Composable
-fun AccountRoute(engine: AccountEngine, openPlayPage: (AuthSigner) -> Boolean, shell: @Composable () -> Unit) {
+fun AccountRoute(graph: AccountGraph, shell: @Composable () -> Unit) = AccountRoute(
+    engine = graph.engine,
+    preferences = graph.preferences.state,
+    openPlayPage = graph.wallets::openPlayPage,
+    onReturn = graph::onReturn,
+    retry = graph::retry,
+    shell = shell,
+)
+
+/** The same over its parts, which the debug build's scripted account brings one by one. */
+@Composable
+fun AccountRoute(
+    engine: AccountEngine,
+    preferences: StateFlow<ViewerPreferencesState>,
+    openPlayPage: (AuthSigner) -> Boolean,
+    onReturn: () -> Unit,
+    retry: () -> Unit,
+    shell: @Composable () -> Unit,
+) {
     val state by engine.state.collectAsStateWithLifecycle()
+    val known by preferences.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    ReturnEffect(engine::onForeground)
+    ReturnEffect(onReturn)
     AccountRoot(
         state = state,
+        preferences = known,
         signIn = engine::signIn,
         getWallet = { signer ->
             if (!openPlayPage(signer)) {
@@ -45,7 +66,7 @@ fun AccountRoute(engine: AccountEngine, openPlayPage: (AuthSigner) -> Boolean, s
         act = { action ->
             when (action) {
                 StatusAction.CANCEL_SIGN_IN -> engine.cancelSignIn()
-                StatusAction.RETRY -> engine.retryRestore()
+                StatusAction.RETRY -> retry()
                 StatusAction.SIGN_OUT -> engine.signOut()
             }
         },
@@ -54,11 +75,12 @@ fun AccountRoute(engine: AccountEngine, openPlayPage: (AuthSigner) -> Boolean, s
     )
 }
 
-/** One screen for every [state]. */
+/** One screen for every [state]. Signed in, [shell] waits for the account's [preferences]. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun AccountRoot(
     state: AccountState,
+    preferences: ViewerPreferencesState,
     signIn: (AuthSigner) -> Unit,
     getWallet: (AuthSigner) -> Unit,
     openLink: (String) -> Unit,
@@ -68,7 +90,7 @@ fun AccountRoot(
 ) {
     // One call each for the sign-in screen and the status screen, whatever the state behind it, so that a change of state
     // changes the screen instead of replacing it.
-    val status = statusOf(state)
+    val status = statusOf(state, preferences)
     Box(Modifier.semantics { testTagsAsResourceId = true }) {
         if (status != null) StatusScreen(status, act)
         when (state) {
@@ -81,7 +103,7 @@ fun AccountRoot(
             )
             is AccountState.Migrating -> migration()
             // Another account never finds what this one's shell had open.
-            is AccountState.SignedIn -> key(state.login.owner) { shell() }
+            is AccountState.SignedIn -> if (status == null) key(state.login.owner) { shell() }
             AccountState.Launching, AccountState.Restoring, is AccountState.WaitingForWallet,
             is AccountState.RestoreFailed, is AccountState.UnusableSession, is AccountState.ProfileMissing,
             -> Unit
@@ -89,14 +111,22 @@ fun AccountRoot(
     }
 }
 
-/** What the [StatusScreen] says in [state], or null for a state with a screen of its own. */
-internal fun statusOf(state: AccountState): StatusCopy? = when (state) {
+/**
+ * What the [StatusScreen] says in [state], or null for a state with a screen of its own. Signed in, that is the shell, and
+ * only [ViewerPreferencesState.Known] for that very account gives way to it: this is what withholds content.
+ */
+internal fun statusOf(state: AccountState, preferences: ViewerPreferencesState): StatusCopy? = when (state) {
     AccountState.Launching, AccountState.Restoring -> restoringCopy
     is AccountState.WaitingForWallet -> copyOf(state)
     is AccountState.RestoreFailed -> copyOf(state.reason)
     is AccountState.UnusableSession -> copyOf(state.reason)
     is AccountState.ProfileMissing -> profileMissingCopy
-    is AccountState.SignedOut, AccountState.Starting, is AccountState.Migrating, is AccountState.SignedIn -> null
+    is AccountState.SignedIn -> when (preferences) {
+        is ViewerPreferencesState.Known -> if (preferences.pubky == state.login.owner) null else restoringCopy
+        ViewerPreferencesState.NotKnown -> restoringCopy
+        ViewerPreferencesState.Unavailable -> preferencesUnavailableCopy
+    }
+    is AccountState.SignedOut, AccountState.Starting, is AccountState.Migrating -> null
 }
 
 /**
