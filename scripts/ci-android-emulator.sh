@@ -267,16 +267,18 @@ cmd_step_passed() {
 # cuts the device off.
 testnet_device() {
   local devices name
-  devices="$("$adb" devices | tr -d '\r' | awk 'NR > 1 && NF { print $1 }')"
+  devices="$(timeout 20 "$adb" devices | tr -d '\r' | awk 'NR > 1 && NF { print $1 }')"
   [[ "$devices" =~ ^emulator-[0-9]+$ ]] || die "testnet needs one device, an emulator; found: ${devices:-none}"
-  name="$("$adb" -s "$devices" emu avd name | tr -d '\r' | head -1)"
+  name="$(timeout 20 "$adb" -s "$devices" emu avd name | tr -d '\r' | awk 'NR == 1')"
   [[ "$name" == "$AVD_NAME" ]] || die "testnet only runs on the emulator $AVD_NAME, not on '$name'"
   echo "$devices"
 }
 
-device() { "$adb" -s "$serial" "$@"; }
+device() { timeout -k 5 120 "$adb" -s "$serial" "$@"; }
+# For what is asked again and again, and for the cleanup.
+quick_device() { timeout -k 2 10 "$adb" -s "$serial" "$@"; }
 
-# Up to SECONDS for a command to succeed.
+# Up to SECONDS for a command to succeed, and what its last call takes. A call that can hang needs a limit of its own.
 within() {
   local deadline=$((SECONDS + $1))
   shift
@@ -286,26 +288,29 @@ within() {
   done
 }
 
-no_default_network() { device shell dumpsys connectivity | tr -d '\r' | grep -qx 'Active default network: none'; }
-app_is_gone() { [[ -z "$(device shell pidof "$TESTNET_APP" | tr -d '\r')" ]]; }
+# Not grep -q, here and below: it ends at the first match, and pipefail makes the broken pipe before it a failure.
+no_default_network() { quick_device shell dumpsys connectivity | tr -d '\r' | grep -x 'Active default network: none' > /dev/null; }
+# The device has to say so: no answer is not "gone".
+app_is_gone() { [[ "$(quick_device shell "pidof $TESTNET_APP || echo gone" | tr -d '\r')" == gone ]]; }
 service_ended() { ! kill -0 "$service" 2> /dev/null; }
 
 testnet_cleanup() {
   local status=$?
   set +e
-  if [[ -n "${serial:-}" ]]; then
-    device shell am force-stop "$TESTNET_APP"
-    device reverse --remove-all
-    device shell svc wifi enable
-    device shell svc data enable
-    device shell cmd connectivity airplane-mode disable
-  fi > /dev/null 2>&1
+  # The host first, so that no device keeps it from being stopped.
   if [[ -n "${service:-}" ]]; then
     exec {service_stdin}>&-  # the service ends when its stdin does
     within 20 service_ended || kill -9 "$service"
   fi
   [[ -n "${postgres:-}" ]] && "$postgres/pg_ctl" -D "$work/pg" -m immediate -w -t 20 stop > /dev/null
   [[ -n "${work:-}" ]] && rm -rf "$work"
+  if [[ -n "${serial:-}" ]]; then
+    quick_device shell am force-stop "$TESTNET_APP"
+    quick_device reverse --remove-all
+    quick_device shell svc wifi enable
+    quick_device shell svc data enable
+    quick_device shell cmd connectivity airplane-mode disable
+  fi > /dev/null 2>&1
   exit "$status"
 }
 
@@ -340,7 +345,7 @@ start_testnet() {
 
 cmd_testnet() {
   [[ $# -eq 2 ]] || die "testnet needs APP_APK TEST_APK"
-  local step method output count=0 failed=0 broken="" port
+  local step method output ended count=0 failed=0 broken="" port
   local control="" gate="" pkarr_relay="" inbox=""  # start_testnet sets them
   serial="$(testnet_device)"
   mkdir -p "$out"
@@ -351,7 +356,7 @@ cmd_testnet() {
   device install -r -t "$1" > /dev/null
   device install -r -t "$2" > /dev/null
   device shell pm list instrumentation | tr -d '\r' \
-    | grep -qx "instrumentation:$TESTNET_APP.test/$TESTNET_RUNNER (target=$TESTNET_APP)" \
+    | grep -x "instrumentation:$TESTNET_APP.test/$TESTNET_RUNNER (target=$TESTNET_APP)" > /dev/null \
     || die "no instrumentation $TESTNET_RUNNER targets $TESTNET_APP"
   # The same port numbers on the device: the homeserver's record names 127.0.0.1 and the gate's.
   for port in "$control" "$gate" "$(url_port "$pkarr_relay")" "$(url_port "$inbox")"; do
@@ -373,16 +378,18 @@ cmd_testnet() {
       fi
     else
       broken=""
-      device shell pm clear "$TESTNET_APP" | grep -q Success || die "could not clear $TESTNET_APP"
+      device shell pm clear "$TESTNET_APP" | grep Success > /dev/null || die "could not clear $TESTNET_APP"
     fi
     output="$out/testnet-$(printf '%02d' $((++count)))-$method.txt"
-    timeout 120 "$adb" -s "$serial" shell am instrument -w -r -e class "$TESTNET_CLASS#$method" \
+    ended=0
+    device shell am instrument -w -r -e class "$TESTNET_CLASS#$method" \
       -e testnetControl "$control" -e testnetPkarrRelay "$pkarr_relay" -e testnetInbox "$inbox" \
-      "$TESTNET_APP.test/$TESTNET_RUNNER" > "$output" 2>&1 || true  # the output decides
-    if cmd_step_passed "$TESTNET_CLASS" "$method" "$output"; then
+      "$TESTNET_APP.test/$TESTNET_RUNNER" > "$output" 2>&1 || ended=$?
+    # Both: a run that was cut off or lost its device after a passing result did not end well.
+    if (( ended == 0 )) && cmd_step_passed "$TESTNET_CLASS" "$method" "$output"; then
       echo "PASS     $method" | tee -a "$out/testnet-steps.txt"
     else
-      echo "FAIL     $method" | tee -a "$out/testnet-steps.txt"
+      echo "FAIL     $method (adb ended with $ended)" | tee -a "$out/testnet-steps.txt"
       sed -n '/stack=/,/^INSTRUMENTATION_STATUS: /p' "$output" | head -15 || true  # head may close the pipe early
       grep -m1 "Process crashed" "$output" || true
       broken="$method"

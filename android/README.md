@@ -1481,7 +1481,7 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
 | `signIn` | The link reaches the wallet, its approval signs in; the session, migration flag, profile mark and preferences are saved, the pending sign-in is gone |
 | … `restoreAfterKill` | The saved session restores with one new bearer and no wallet |
 | … `offlineThenRetry` | With the homeserver out of reach the restore fails as `HOMESERVER_UNREACHABLE` and every record is unchanged; Retry signs in with the same session |
-| … `concurrentRefresh` | Eight reads at once with a bearer the homeserver has forgotten all succeed, over one new bearer |
+| … `concurrentRefresh` | Eight reads at once succeed over one new bearer. The homeserver forgets the old one only while at least two of them, sent with it, wait there together |
 | … `revokedWhileSignedIn` | A read after the grant was revoked ends the login and deletes the session; the profile mark, migration flag and preferences stay |
 | `signIn`, `revokedWhileDead` | The same when the grant is revoked before the app starts |
 | `pendingBeforeKill`, `approvedAfterKill` | The new process waits for the same attempt, without a wallet, and the approval that comes then signs in |

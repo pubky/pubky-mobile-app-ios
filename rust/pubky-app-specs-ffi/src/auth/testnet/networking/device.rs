@@ -105,6 +105,13 @@ struct Account {
     admin: PubkySession,
 }
 
+/// The homeserver's bearer lookups, held up: a lock on the table it looks every request's bearer up in, for as long as
+/// `connection` lives.
+struct Held {
+    connection: tokio_postgres::Client,
+    grants: Vec<String>,
+}
+
 struct DeviceTestnet {
     net: EphemeralTestnet,
     gate: Gate,
@@ -113,6 +120,7 @@ struct DeviceTestnet {
     pkarr_relay: String,
     inbox: String,
     account: Option<Account>,
+    held: Option<Held>,
 }
 
 type Answer = std::result::Result<String, String>;
@@ -154,6 +162,7 @@ impl DeviceTestnet {
             pkarr_relay,
             inbox,
             account: None,
+            held: None,
         }
     }
 
@@ -186,7 +195,10 @@ impl DeviceTestnet {
             .map_err(fail)?;
         let muted = Keypair::random().public_key().z32();
         for (path, body) in [
-            ("/pub/social/v1/profile.json".to_string(), r#"{"name":"Testnet"}"#),
+            (
+                "/pub/social/v1/profile.json".to_string(),
+                r#"{"name":"Testnet"}"#,
+            ),
             (SETTINGS_PATH.to_string(), SETTINGS),
             (format!("/priv/social/v1/mutes/{muted}.json"), "{}"),
         ] {
@@ -248,19 +260,68 @@ impl DeviceTestnet {
         }
     }
 
-    /// Forgets every bearer the app holds on the current account, as if they had run out. The grants stay.
-    async fn expire(&self) -> Answer {
-        let mut expired = 0;
-        for grant in self.app_grants().await? {
-            expired += self
-                .counter
-                .execute(
-                    "DELETE FROM grant_sessions WHERE grant_id = $1",
-                    &[&grant.to_string()],
+    /// From here every request with a bearer waits in the homeserver, until [`Self::expire`] or any other command.
+    async fn hold(&mut self) -> Answer {
+        // Asked first: this request has a bearer too.
+        let grants = self.app_grants().await?;
+        let name: String = self
+            .counter
+            .query_one("SELECT current_database()::text", &[])
+            .await
+            .map_err(|error| error.to_string())?
+            .get(0);
+        let connection = database(&name).await;
+        connection
+            .batch_execute(
+                "BEGIN; SET LOCAL lock_timeout = '5s'; LOCK TABLE grant_sessions IN ACCESS EXCLUSIVE MODE",
+            )
+            .await
+            .map_err(|error| error.to_string())?;
+        self.held = Some(Held {
+            connection,
+            grants: grants.iter().map(ToString::to_string).collect(),
+        });
+        Ok(String::new())
+    }
+
+    /// Forgets every bearer the app holds on the current account, as if they had run out, but only once two of the
+    /// requests `held` holds up are at the homeserver together: both were sent with the old bearer, and both are refused.
+    /// The grants stay.
+    async fn expire(held: Held) -> Answer {
+        let fail = |error: tokio_postgres::Error| error.to_string();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            // A lookup reads (AccessShareLock), a mint would write. One request waits for one lookup.
+            let waiting: i64 = held
+                .connection
+                .query_one(
+                    "SELECT count(*) FROM pg_locks WHERE relation = 'grant_sessions'::regclass
+                     AND mode = 'AccessShareLock' AND NOT granted",
+                    &[],
                 )
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(fail)?
+                .get(0);
+            if waiting >= 2 {
+                break;
+            }
+            if Instant::now() > deadline {
+                return Err(format!("requests at the homeserver together: {waiting}"));
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
+        let expired = held
+            .connection
+            .execute(
+                "DELETE FROM grant_sessions WHERE grant_id = ANY($1)",
+                &[&held.grants],
+            )
+            .await
+            .map_err(fail)?;
+        held.connection
+            .batch_execute("COMMIT")
+            .await
+            .map_err(fail)?;
         Ok(expired.to_string())
     }
 
@@ -279,6 +340,8 @@ impl DeviceTestnet {
 
     async fn answer(&mut self, line: &str) -> Answer {
         let (command, argument) = line.split_once(' ').unwrap_or((line, ""));
+        // Whatever the command, nothing is held up after it unless it is `hold`.
+        let held = self.held.take();
         match command {
             // -> the new account's pubky and the one it muted
             "account" => self.new_account().await,
@@ -289,7 +352,9 @@ impl DeviceTestnet {
                 self.gate.set(command == "online").await;
                 Ok(String::new())
             }
-            "expire" => self.expire().await,
+            "hold" => self.hold().await,
+            // -> how many bearers
+            "expire" => Self::expire(held.ok_or("nothing is held")?).await,
             // Every bearer minted so far, by anyone: compare two answers.
             "mints" => Ok(mints(&self.counter).await.to_string()),
             "grants" => Ok(self.app_grants().await?.len().to_string()),
@@ -317,7 +382,8 @@ impl DeviceTestnet {
                 Ok(text) => format!("ok {text}\n"),
                 Err(text) => format!("error {}\n", text.replace('\n', " ")),
             };
-            let _ = tokio::time::timeout(LIMIT, socket.get_mut().write_all(answer.as_bytes())).await;
+            let _ =
+                tokio::time::timeout(LIMIT, socket.get_mut().write_all(answer.as_bytes())).await;
         }
     }
 }
@@ -446,13 +512,15 @@ async fn as_the_device_does() {
     let session = restore(&secret).await.unwrap();
     assert_eq!(number(control, "mints").await, before + 1);
 
-    assert_eq!(number(control, "expire").await, 1);
-    let reads = (0..8).map(|_| {
+    ask(control, "hold").await.unwrap();
+    let reads = futures_util::future::join_all((0..8).map(|_| {
         session
             .clone()
             .get_text(SETTINGS_PATH.into(), CancelToken::new())
-    });
-    for read in futures_util::future::join_all(reads).await {
+    }));
+    let (reads, expired) = tokio::join!(reads, ask(control, "expire"));
+    assert_eq!(expired, Ok("1".into()));
+    for read in reads {
         assert_eq!(read, Ok(Some(SETTINGS.into())));
     }
     assert_eq!(number(control, "mints").await, before + 2);
@@ -465,13 +533,19 @@ async fn as_the_device_does() {
             .await,
         Err(AppError::AuthRejected)
     );
-    assert!(matches!(restore(&secret).await, Err(AppError::AuthRejected)));
+    assert!(matches!(
+        restore(&secret).await,
+        Err(AppError::AuthRejected)
+    ));
 
     // A second grant for the sign-out: the first has been revoked already.
     let secret = sign_in().await;
     let session = restore(&secret).await.unwrap();
     session.sign_out(CancelToken::new()).await.unwrap();
     assert_eq!(number(control, "grants").await, 0);
-    assert!(matches!(restore(&secret).await, Err(AppError::AuthRejected)));
+    assert!(matches!(
+        restore(&secret).await,
+        Err(AppError::AuthRejected)
+    ));
     service.abort();
 }

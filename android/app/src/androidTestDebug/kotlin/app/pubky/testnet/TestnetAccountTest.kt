@@ -32,7 +32,6 @@ import app.pubky.session.PendingFlowRecord
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionRead
 import app.pubky.session.StoredSession
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,7 +45,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Assume.assumeTrue
@@ -138,7 +136,7 @@ class TestnetAccountTest {
         assertEquals(account.pubky, state<AccountState.SignedIn>(SIGN_IN_TIMEOUT).login.owner)
         assertPreferencesSaved(account)
         assertAllRecords(account)
-        eventually("the pending sign-in is gone") { pending() == null && aliases(PENDING_KEYS).isEmpty() }
+        eventually("the pending sign-in is gone", ::nothingPending)
         assertEquals("1", ask("grants"))
     }
 
@@ -195,16 +193,12 @@ class TestnetAccountTest {
         val url = "pubky://${account.pubky}/priv/app.pubky/v1/settings.json"
         assertEquals(SETTINGS, holder.perform(login) { it.getText(url) })
 
-        assertEquals("the homeserver forgot the one bearer", "1", ask("expire"))
         val mints = mints()
-        val released = CompletableDeferred<Unit>()
-        val reads = List(CONCURRENT_READS) {
-            async(Dispatchers.Default) {
-                released.await()
-                holder.perform(login) { it.getText(url) }
-            }
-        }
-        released.complete(Unit)
+        // The homeserver keeps every read waiting, and forgets the bearer only once two of them wait together: were the reads
+        // sent one after another, "expire" would fail.
+        ask("hold")
+        val reads = List(CONCURRENT_READS) { async(Dispatchers.Default) { holder.perform(login) { it.getText(url) } } }
+        assertEquals("the homeserver forgot the one bearer", "1", ask("expire"))
         assertEquals(List(CONCURRENT_READS) { SETTINGS }, reads.awaitAll())
         assertEquals("one new bearer for all of them", mints + 1, mints())
         assertTrue(holder.isCurrent(login))
@@ -270,7 +264,7 @@ class TestnetAccountTest {
     }
 
     private suspend fun assertNothingPending() {
-        assertNull(pending())
+        assertTrue("nothing is left of the pending sign-in", nothingPending())
         assertEquals(emptyList<String>(), aliases("app.pubky."))
         assertEquals(SessionRead.Absent, sessions.read())
     }
@@ -309,7 +303,7 @@ class TestnetAccountTest {
         assertEquals(account.pubky, state<AccountState.SignedIn>(SIGN_IN_TIMEOUT).login.owner)
         assertPreferencesSaved(account)
         assertAllRecords(account)
-        eventually("the pending sign-in is gone") { pending() == null && aliases(PENDING_KEYS).isEmpty() }
+        eventually("the pending sign-in is gone", ::nothingPending)
         assertTrue("no wallet was asked", opened.tryReceive().isFailure)
         assertEquals("1", ask("grants"))
     }
@@ -367,9 +361,23 @@ class TestnetAccountTest {
         val preferences: SavedPreferences?,
     )
 
-    private suspend fun session(): StoredSession? = (sessions.read() as? SessionRead.Supported)?.session
+    /** Null only when there is none: a record that cannot be read is a failure. */
+    private suspend fun session(): StoredSession? = when (val read = sessions.read()) {
+        is SessionRead.Supported -> read.session
+        SessionRead.Absent -> null
+        else -> throw AssertionError("the session: ${read::class.simpleName}")
+    }
 
-    private suspend fun pending(): PendingFlowRecord? = (pendingFlows.read() as? PendingFlowRead.Found)?.record
+    /** As [session]. */
+    private suspend fun pending(): PendingFlowRecord? = when (val read = pendingFlows.read()) {
+        is PendingFlowRead.Found -> read.record
+        PendingFlowRead.Absent -> null
+        else -> throw AssertionError("the pending sign-in: ${read::class.simpleName}")
+    }
+
+    /** Neither the record, nor its file or temporary file, nor its key. */
+    private suspend fun nothingPending(): Boolean =
+        pending() == null && files().none { it.name.startsWith("pending-flow") } && aliases(PENDING_KEYS).isEmpty()
 
     private suspend fun records(account: Account) = Records(
         session(),

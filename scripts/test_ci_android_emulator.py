@@ -185,11 +185,14 @@ case "$*" in
   *"pm list instrumentation") printf 'instrumentation:{DEBUG_APP}.test/{TESTNET_RUNNER} (target={DEBUG_APP})\\r\\n' ;;
   *"dumpsys connectivity") printf 'Active default network: %s\\r\\n' "$FAKE_NETWORK" ;;
   *"pm clear"*) echo Success ;;
+  *"pidof"*) echo gone ;;
+  *"reverse --remove-all") [[ -z "$FAKE_HANGS" ]] || exec sleep 300 ;;
   *"am instrument"*)
     call="$*"; method="${{call#*TestnetAccountTest#}}"; method="${{method%% *}}"
     code=0; [[ "$method" == "$FAKE_FAILS" ]] && code=-2
     status="INSTRUMENTATION_STATUS: class={TESTNET_CLASS}\\nINSTRUMENTATION_STATUS: test=$method\\n"
-    printf "${{status}}INSTRUMENTATION_STATUS_CODE: 1\\n${{status}}INSTRUMENTATION_STATUS_CODE: $code\\nINSTRUMENTATION_CODE: -1\\n" ;;
+    printf "${{status}}INSTRUMENTATION_STATUS_CODE: 1\\n${{status}}INSTRUMENTATION_STATUS_CODE: $code\\nINSTRUMENTATION_CODE: -1\\n"
+    [[ "$method" != "$FAKE_EXITS" ]] || exit 42 ;;
 esac
 """
 # The testnet's service: says where it is, and ends with its stdin.
@@ -207,6 +210,8 @@ class TestnetTests(unittest.TestCase):
         avd: str = "pubky-ci",
         fails: str = "",
         network: str = "none",
+        exits: str = "",
+        hangs: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -231,6 +236,8 @@ class TestnetTests(unittest.TestCase):
                 "FAKE_AVD": avd,
                 "FAKE_FAILS": fails,
                 "FAKE_NETWORK": network,
+                "FAKE_EXITS": exits,
+                "FAKE_HANGS": hangs,
             }
             completed = subprocess.run(
                 ["bash", str(SCRIPT), "testnet", "app.apk", "test.apk"], capture_output=True, text=True, env=env, timeout=60
@@ -282,6 +289,18 @@ class TestnetTests(unittest.TestCase):
             "PASS signIn", "PASS revokedWhileDead", "PASS pendingBeforeKill", "PASS approvedAfterKill",
             "PASS signerRefuses", "PASS signIn", "PASS signOut",
         ])
+
+    def test_a_passing_result_from_an_adb_that_failed_is_no_pass(self) -> None:
+        completed, _ = self.run_testnet(exits="signOut")
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(self.steps(completed)[-2:], ["PASS signIn", "FAIL signOut"])
+
+    def test_a_device_that_hangs_does_not_keep_the_host_side_running(self) -> None:
+        completed, calls = self.run_testnet(hangs="yes")
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertLess(calls.index("ended"), calls.index("-s emulator-5554 reverse --remove-all"))
+        # What comes after the call that hung.
+        self.assertIn("-s emulator-5554 shell cmd connectivity airplane-mode disable", calls)
 
 
 if __name__ == "__main__":
