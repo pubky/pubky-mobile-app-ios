@@ -3,6 +3,8 @@ package app.pubky.account
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
+import app.pubky.compose.ComposerDraft
+import app.pubky.compose.ComposerDraftStore
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.preferences.ViewerPreferencesState.Known
@@ -54,6 +56,7 @@ class AccountGraphTest(private val isImmediate: Boolean) {
         val scope = CoroutineScope(SupervisorJob() + if (isImmediate) MainLikeDispatcher(io) else io)
         val client = FakeGrantClient()
         val publicReads = mutableListOf<String>()
+        val drafts = ComposerDraftStore(disk.root.resolve("composer-drafts"), io)
         val graph = AccountGraph(
             scope = scope,
             client = client,
@@ -64,6 +67,7 @@ class AccountGraphTest(private val isImmediate: Boolean) {
             migrationRecords = MigrationRecordStore(disk.root.resolve("migration"), io),
             profileMarks = ProfileMarkStore(disk.root.resolve("profile-exists"), io),
             preferencesStore = ViewerPreferencesStore(disk.root.resolve("viewer-preferences"), io),
+            drafts = drafts,
             getPublic = {
                 publicReads += it
                 if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound()
@@ -267,5 +271,26 @@ class AccountGraphTest(private val isImmediate: Boolean) {
         @JvmStatic
         @Parameterized.Parameters(name = "immediate={0}")
         fun dispatching() = listOf(false, true)
+    }
+
+    @Test
+    fun aDraftStaysWhenTheLoginEndsByItselfAndGoesWithASignOutOrAnotherAccount() = onProcess { process ->
+        val draft = ComposerDraft(ComposerDraft.Target.Post, "unsent")
+        val refused = restore(process, session())
+        process.drafts.write(PUBKY, draft)
+        refused.text = { throw GrantException.AuthRejected() }
+        process.graph.onReturn()
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), process.state)
+        signIn(process, session())
+        assertEquals(draft, process.drafts.read(PUBKY))
+
+        process.graph.engine.signOut()
+        runCurrent()
+        assertNull(process.drafts.read(PUBKY))
+
+        process.drafts.write(PUBKY, draft)
+        signIn(process, session(OTHER))
+        assertNull("as every other record of it", process.drafts.read(PUBKY))
     }
 }

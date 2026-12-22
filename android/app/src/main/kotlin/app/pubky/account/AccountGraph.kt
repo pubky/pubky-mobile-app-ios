@@ -7,6 +7,7 @@ import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.SignInPolicy
 import app.pubky.auth.SystemAttemptClock
 import app.pubky.auth.WalletOpener
+import app.pubky.compose.ComposerDraftStore
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.preferences.PreferencesPolicy
@@ -26,8 +27,8 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 /**
- * The account's parts joined: [engine], and [preferences] as its data, read whenever an account is signed in. One per
- * process, on the main thread, and it lives as long as [scope]: its stores order their work within one instance.
+ * The account's parts joined: [engine], and as its data [preferences], read whenever an account is signed in, and the drafts.
+ * One per process, on the main thread, and it lives as long as [scope]: its stores order their work within one instance.
  *
  * Only the debug build constructs one, when asked to. It is not in [app.pubky.AppContainer], which every build has: the
  * minified and release builds must not contain the engine yet (`check<Variant>SyntheticFeed` in app/build.gradle.kts).
@@ -42,6 +43,7 @@ class AccountGraph(
     migrationRecords: MigrationRecordStore,
     profileMarks: ProfileMarkStore,
     preferencesStore: ViewerPreferencesStore,
+    private val drafts: ComposerDraftStore,
     /** [PublicReads.get], or a test's stand-in for it. */
     getPublic: suspend (url: String) -> String,
     clock: AttemptClock = SystemAttemptClock,
@@ -69,10 +71,26 @@ class AccountGraph(
         migrationRecords = migrationRecords,
         profiles = ProfileReader(getPublic),
         profileMarks = profileMarks,
-        accountData = preferences,
+        accountData = PreferencesAndDrafts(),
         policy = policy,
         clock = clock,
     )
+
+    /** What the engine keeps and removes beside the feed's: a login that ended by itself leaves both for the same account. */
+    private inner class PreferencesAndDrafts : AccountData {
+        override suspend fun activate(pubky: String) {
+            preferences.activate(pubky)
+            drafts.removeOthers(pubky)
+        }
+
+        override suspend fun removeAll() {
+            try {
+                preferences.removeAll()
+            } finally {
+                drafts.removeAll()
+            }
+        }
+    }
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect(::followAccount) }
@@ -123,6 +141,7 @@ class AccountGraph(
             migrationRecords = MigrationRecordStore(context),
             profileMarks = ProfileMarkStore(context),
             preferencesStore = ViewerPreferencesStore(context),
+            drafts = ComposerDraftStore(context),
             getPublic = publicReads::get,
             policy = policy,
         )

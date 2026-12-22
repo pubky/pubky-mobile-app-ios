@@ -75,7 +75,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
   [Viewer preferences](#viewer-preferences)).
 - The write core (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, without a screen. No build
-  constructs it (see [Writing posts](#writing-posts)).
+  constructs it (see [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows
+  it, and one draft per account; nothing records or saves either yet.
 - The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
   met a real wallet, the public relay or a public homeserver yet.
 - A run of that account code against a homeserver that exists only for the run, with a stand-in for the wallet (see
@@ -1407,7 +1408,7 @@ restore", "Grant sessions"). **Only the debug build constructs it**, for a [real
 [scripted](#scripted-account-debug) account: `AppContainer`, `PubkyApplication` and `MainActivity` do not, so R8 removes it from
 the other builds.
 
-`AccountGraph` joins it to everything it needs, and to the [viewer preferences](#viewer-preferences) as its `AccountData`.
+`AccountGraph` joins it to everything it needs, and to the [viewer preferences](#viewer-preferences) and the [drafts](#drafts) as its `AccountData`.
 `AccountGraph.on` is the real one: `RustGrantClient`, the encrypted stores, the wallets on the device, the container's
 callback inbox and every record in its own place. It is in `src/main/` for the other builds to use later, and apart from
 `AppContainer` because every build has that one: the check for the relay's address (see [Build types](#build-types)) would
@@ -1456,7 +1457,7 @@ to. The engine must be given a scope on the main thread, one per process.
   session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
   the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
 - **Sign-out.** The holder and the state first, then the migration's records and the profile marks, both other records and
-  the rest of the account's data (`AccountData.removeAll`, which nothing else calls: the viewer preferences' copies, and the real feed's cache and pictures),
+  the rest of the account's data (`AccountData.removeAll`, which nothing else calls: the viewer preferences' copies, the [drafts](#drafts), and the real feed's cache and pictures),
   then the revocation, which nothing waits for. A new sign-in waits for deletions still running, so none can take its
   record. As on iOS, `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
   `Migrating`, which has `signOutFromMigration`. The migration's records go first, as on iOS, so an app killed later in
@@ -1734,6 +1735,44 @@ Ids, addresses and JSON are the crate's, through `SocialObjects` (`rust-adapter`
 Tests: `ComposeRulesTest` and `PostWriteServiceTest` (JVM, the second over a scripted session and a stand-in for the crate),
 `ComposeRulesDeviceTest` for what Android's ICU decides, `SocialObjectsContractTest`, and
 [the testnet run](#the-account-against-a-testnet).
+
+### What Nexus does not know yet
+
+Nexus indexes a homeserver seconds to minutes late. `OwnPosts` is what the viewer did meanwhile, in memory and part of a login's
+`Feed`: iOS's `LocalPostsModel`, `EditedPostsModel` and `DeletedPostsModel`. Each entry applies for 15 minutes at most, by the clock
+when it is read.
+
+- **`PublishedPosts`** holds a published post as Nexus will report it, until a loaded list has it (`reconcile`). It goes on top of the
+  recent-first lists without a tag that would admit it, a reply after the loaded ones. A count is Nexus's from before the
+  earliest of them plus all of them, or Nexus's count now when that is higher. `record` is told the replies and reposts from before,
+  and takes the viewer's own two counts from their cached profile, or from the post published before this one when that dropped the
+  profile, where iOS then adds to Nexus's count and can count one twice. Without a cached profile, or an earlier post that knew
+  its counts, those two can be one too high until a list brings the post or its 15 minutes are up, as on iOS.
+  When the earlier of two reposts of one post is deleted before Nexus has either, it leaves the count of reposts; on iOS its share stays.
+- **`EditedPosts`** puts the new text on every copy indexed up to the moment the homeserver accepted the edit, a reposted one included.
+  A later copy is Nexus's answer, and a tombstone always stays one.
+- **`DeletedPosts`** acts before the request starts and takes it back when that fails or is cancelled. A post with replies, reposts or tags,
+  the viewer's own that Nexus lacks included, stays as a tombstone; any other leaves the lists and its parent's and the viewer's
+  counts. A second deletion of the same post sends nothing while the first is on its way.
+
+Recording drops the cached pages that show the old state (`NexusCache.remove`), in one step and only while the cache still has the
+epoch of that login; iOS removes them one by one, whoever's the cache is by then. The old state can come back into the cache: a request
+under way, or a new one while Nexus is still behind, stores it again, as on iOS. The overlays, not the cache, are what covers it. Once the login has ended (`NexusReader.isOpen`)
+nothing is shown, recorded or dropped, and a post prepared in another login is not recorded, where iOS relies on its models
+going away with their screen.
+
+Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, and `AccountFeedTest` for the end of a login (JVM).
+
+### Drafts
+
+`ComposerDraftStore` keeps one `ComposerDraft` per account: what it is for (a post, or a reply or repost with that whole post, so that it
+reopens without a request), the text, the tags and the tag being typed. There is none of an edit and no photo in it. One file per account in
+`noBackupFilesDir/composer-drafts`, written as the [viewer preferences](#viewer-preferences) are (`AccountFiles`, which both use).
+A damaged draft, or one that names another account, counts as none. An explicit sign-out removes every draft after the preferences
+and before the cached feed; a login that ended by itself leaves it for the same account. The activation of another account removes it, as
+it does everything kept for the one before; iOS keeps it. Saving and reopening come with the composer.
+
+Tests: `ComposerDraftStoreTest`, and `AccountGraphTest` for the ends of a login.
 
 ## Migration gate
 

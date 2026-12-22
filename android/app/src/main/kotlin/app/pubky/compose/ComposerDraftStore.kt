@@ -1,0 +1,104 @@
+package app.pubky.compose
+
+import android.content.Context
+import app.pubky.nexus.TimelinePost
+import app.pubky.session.AccountFiles
+import app.pubky.session.decodeRecord
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import java.io.File
+
+/**
+ * What a composer had when it was left: iOS `ComposerDraft`, for posts made of text. There is none of an edit, which is made again
+ * from the post, and it holds no photo.
+ */
+data class ComposerDraft(
+    val target: Target,
+    val text: String,
+    val tags: List<String> = emptyList(),
+    /** What was typed as the next tag. */
+    val tagDraft: String = "",
+) {
+    /** What it was for, with the whole post it answers or reposts, so that it opens again without a request. */
+    sealed interface Target {
+        data object Post : Target
+
+        data class Reply(val parent: TimelinePost) : Target {
+            override fun toString(): String = "Reply(<redacted>)"
+        }
+
+        data class Repost(val original: TimelinePost) : Target {
+            override fun toString(): String = "Repost(<redacted>)"
+        }
+    }
+
+    /** Whether anything of it is worth keeping. */
+    val hasContent: Boolean get() = (tags + text + tagDraft).any { ComposeRules.trimmed(it).isNotEmpty() }
+
+    override fun toString(): String = "ComposerDraft(<redacted>)"
+}
+
+/**
+ * The one draft of each account, on this device only. A draft that is damaged, cannot be read or names another account counts as none,
+ * and a write that fails is dropped. One instance per process.
+ *
+ * An explicit sign-out removes every draft ([app.pubky.account.AccountGraph]); a write must not come after it.
+ */
+class ComposerDraftStore(directory: File, ioDispatcher: CoroutineDispatcher = Dispatchers.IO) {
+    /** Under `noBackupFilesDir`, as the session is: left out of cloud backup and device transfer. */
+    constructor(context: Context) : this(File(context.noBackupFilesDir, "composer-drafts"))
+
+    private val files = AccountFiles(directory, ioDispatcher)
+
+    suspend fun read(pubky: String): ComposerDraft? = files.read(pubky) { decode(it, pubky) }
+
+    suspend fun write(pubky: String, draft: ComposerDraft): Unit = files.write(pubky) { encode(draft, pubky) }
+
+    suspend fun remove(pubky: String): Unit = files.remove(pubky)
+
+    suspend fun removeOthers(pubky: String): Unit = files.removeOthers(pubky)
+
+    suspend fun removeAll(): Unit = files.removeAll()
+
+    /** Neither [parent] nor [original] for a post of its own. */
+    @Serializable
+    private class Saved(
+        val pubky: String,
+        val text: String,
+        val tags: List<String>,
+        val tagDraft: String,
+        val parent: TimelinePost? = null,
+        val original: TimelinePost? = null,
+    )
+
+    private companion object {
+        val JSON = Json { ignoreUnknownKeys = true }
+
+        fun encode(draft: ComposerDraft, pubky: String): ByteArray {
+            val parent = (draft.target as? ComposerDraft.Target.Reply)?.parent
+            val original = (draft.target as? ComposerDraft.Target.Repost)?.original
+            val saved = Saved(pubky, draft.text, draft.tags, draft.tagDraft, parent, original)
+            return JSON.encodeToString(Saved.serializer(), saved).encodeToByteArray()
+        }
+
+        fun decode(bytes: ByteArray, pubky: String): ComposerDraft? {
+            val json = decodeRecord(bytes) ?: return null
+            val saved = try {
+                JSON.decodeFromJsonElement(Saved.serializer(), json)
+            } catch (_: SerializationException) {
+                return null
+            }
+            if (saved.pubky != pubky) return null
+            val target = when {
+                saved.parent != null && saved.original != null -> return null
+                saved.parent != null -> ComposerDraft.Target.Reply(saved.parent)
+                saved.original != null -> ComposerDraft.Target.Repost(saved.original)
+                else -> ComposerDraft.Target.Post
+            }
+            return ComposerDraft(target, saved.text, saved.tags, saved.tagDraft)
+        }
+    }
+}

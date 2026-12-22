@@ -300,6 +300,20 @@ class NexusCacheTest {
     }
 
     @Test
+    fun entriesAreDroppedFromMemoryAndDiskWhileTheLoginGoesOn() = test {
+        val (cache, directory) = activeCache()
+        for (key in listOf("a", "b", "c")) cache.put(key, listOf(key))
+        val before = cache.epoch()
+        cache.remove(listOf("a", "b", "none"), before)
+        assertEquals(listOf(null, null, listOf("c")), listOf("a", "b", "c").map { cache.get(it) })
+        assertEquals(1, entryFiles(directory).size)
+
+        cache.endReads()
+        cache.remove(listOf("c"), before)
+        assertEquals("the next login's", listOf("c"), cache.get("c"))
+    }
+
+    @Test
     fun removeAllWipesMemoryAndDiskAndDeactivates() = test {
         val (cache, directory) = activeCache()
         cache.put("k", listOf("a"))

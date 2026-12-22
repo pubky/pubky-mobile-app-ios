@@ -58,7 +58,7 @@ class AccountFeed(
         if (signedIn == null || login != null) return
         if (preferences !is ViewerPreferencesState.Known || preferences.pubky != signedIn.owner) return
         login = signedIn
-        val feed = Feed(NexusReader(signedIn.owner, repository), Protections(rules, policy, repository.moderatedUsers), pictures)
+        val feed = Feed(NexusReader(signedIn.owner, repository), Protections(rules, policy, repository.moderatedUsers), pictures, signedIn)
         _state.value = _state.value.copy(feed = feed)
     }
 

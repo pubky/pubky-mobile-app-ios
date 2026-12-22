@@ -26,10 +26,14 @@ class NexusReader(val viewer: String, val repository: NexusRepository) {
     private val activation = Mutex()
 
     /** The cache's epoch right after this reader activated it; null before. */
+    @Volatile
     private var activatedEpoch: Long? = null
 
     @Volatile
     private var isClosed = false
+
+    /** Whether the login goes on, as far as this reader knows: false for good once it is closed. */
+    val isOpen: Boolean get() = !isClosed && activatedEpoch.let { it == null || it == repository.cache.epoch() }
 
     /** The login has ended; called before the cache's epoch moves on ([NexusCache.endReads]). Also stops a reader that has not read yet, which would otherwise activate the cache for its old account. */
     fun close() {
