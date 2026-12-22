@@ -115,7 +115,7 @@ class OwnPostsJourneyTest {
         val replies = nexus.replyIds(parent)
         show()
         scrollTo(parent)
-        assertTrue(replyCount(replies.size) in spoken(parent))
+        assertTrue(countsReplies(parent, replies.size))
         card(parent).performSemanticsAction(SemanticsActions.OnClick)
         waitFor { exists(TestTags.SCREEN_POST) && !exists(TestTags.SCREEN_HOME) && replies.all { indexOf(TestTags.POST_DETAIL_LIST, it) >= 0 } }
 
@@ -129,11 +129,11 @@ class OwnPostsJourneyTest {
         val heading = compose.onNodeWithTag(TestTags.POST_DETAIL_REPLIES).fetchSemanticsNode().config[SemanticsProperties.Text].single().text
         assertEquals(context.getString(R.string.post_detail_replies_count, replies.size + 1), heading)
         compose.onNodeWithTag(TestTags.POST_DETAIL_LIST).performScrollToKey(ROW_POST)
-        assertTrue(replyCount(replies.size + 1) in spoken(parent))
+        assertTrue(countsReplies(parent, replies.size + 1))
 
         backHome()
         scrollTo(parent)
-        assertTrue(replyCount(replies.size + 1) in spoken(parent))
+        assertTrue(countsReplies(parent, replies.size + 1))
         assertEquals("a reply is not a post of the feed", -1, indexOf(TestTags.HOME_LIST, mine("REPLY")))
     }
 
@@ -274,7 +274,9 @@ class OwnPostsJourneyTest {
         return quote.details.compositeId
     }
 
-    private fun replyCount(count: Int): String = context.resources.getQuantityString(R.plurals.post_a11y_replies, count, count)
+    /** Whether the card of [id] says it has [count] replies, which is a part of its one phrase for the counts. */
+    private fun countsReplies(id: String, count: Int): Boolean =
+        context.resources.getQuantityString(R.plurals.post_a11y_replies, count, count) in spoken(id).last().split(", ")
 
     /** Down Home's list, page by page, to the post [id]. */
     private fun scrollTo(id: String) {

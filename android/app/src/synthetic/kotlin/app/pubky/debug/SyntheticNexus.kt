@@ -376,7 +376,7 @@ class SyntheticNexus(
         ok(ListSerializer(NexusUser.serializer()), ids.distinct().mapNotNull { people[it]?.let(::user) })
 
     private fun posts(ids: List<String>): NexusHttpResponse =
-        ok(ListSerializer(NexusPost.serializer()), ids.mapNotNull { postsById[it] })
+        ok(ListSerializer(NexusPost.serializer()), ids.mapNotNull(::find))
 
     private fun <T> ok(serializer: kotlinx.serialization.KSerializer<T>, value: T): NexusHttpResponse =
         NexusHttpResponse(200, NexusClient.json.encodeToString(serializer, value).encodeToByteArray())
