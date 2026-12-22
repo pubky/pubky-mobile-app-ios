@@ -30,6 +30,7 @@ import app.pubky.navigation.TopLevelDestination
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.PubkyTheme
 import app.pubky.ui.theme.Spacing
+import kotlin.math.ceil
 
 /**
  * Android's bottom navigation for the iPhone app's bottom bar: Material 3's navigation bar in the Pubky colours. The
@@ -70,7 +71,7 @@ fun PubkyBottomBar(
                 )
                 TopLevelDestination.entries.forEachIndexed { index, destination ->
                     // The item takes an equal weight of whatever row it is in, so each has one of its own, of its width.
-                    Row(Modifier.weight(labels.widths[index])) {
+                    Row(Modifier.weight(labels.widths[index].toFloat())) {
                         NavigationBarItem(
                             selected = destination == selected,
                             onClick = { onSelect(destination) },
@@ -95,7 +96,7 @@ fun PubkyBottomBar(
 }
 
 /** The labels' style and each item's width in pixels. */
-private class FittingLabels(val style: TextStyle, val widths: List<Float>)
+private class FittingLabels(val style: TextStyle, val widths: List<Int>)
 
 /**
  * The largest size, up to the system font size's, at which every one of [labels] fits whole in a bar [barWidth] pixels
@@ -110,18 +111,18 @@ private fun fittingLabels(labels: List<String>, barWidth: Int): FittingLabels {
         with(density) {
             val asked = style.fontSize.toPx()
             val least = minOf(asked, style.fontSize.value.dp.toPx())
-            val target = TOUCH_TARGET.toPx()
-            val gap = LABEL_GAP.toPx()
-            fun at(size: Float): Pair<TextStyle, List<Float>> {
+            val target = ceil(TOUCH_TARGET.toPx()).toInt()
+            val gap = LABEL_GAP.roundToPx()
+            fun at(size: Float): Pair<TextStyle, List<Int>> {
                 val sized = style.copy(fontSize = size.toSp(), lineHeight = (size * (style.lineHeight.value / style.fontSize.value)).toSp())
                 return sized to labels.map { label ->
-                    measurer.measure(label, sized, softWrap = false, maxLines = 1).size.width.toFloat()
+                    measurer.measure(label, sized, softWrap = false, maxLines = 1).size.width
                 }
             }
             val step = 0.5.dp.toPx()
             val fitting = generateSequence(asked) { it - step }.takeWhile { it > least }.map(::at)
-                .firstOrNull { (_, widths) -> widths.sumOf { maxOf(target, it + gap).toDouble() } <= barWidth } ?: at(least)
-            FittingLabels(fitting.first, itemWidths(fitting.second, barWidth.toFloat(), target, gap))
+                .firstOrNull { (_, widths) -> widths.sumOf { maxOf(target, it + gap) } <= barWidth } ?: at(least)
+            FittingLabels(fitting.first, itemWidths(fitting.second, barWidth, target, gap))
         }
     }
 }
@@ -129,17 +130,25 @@ private fun fittingLabels(labels: List<String>, barWidth: Int): FittingLabels {
 /**
  * [total] shared between items under [labels] of these widths: equally, except that an item whose label needs more than that,
  * with [gap] to the next, has what it needs. Where there is too little for all of them, the gaps go first and the labels'
- * own width next, so an item is narrower than [target] only where not even that fits for each.
+ * own width next, so an item is narrower than [target] only where not even that fits for each. Whole pixels that add up to
+ * [total], so the row has nothing to round; never 0, which is no weight, in a bar with no room for them.
  */
-internal fun itemWidths(labels: List<Float>, total: Float, target: Float, gap: Float): List<Float> {
-    val spaced = labels.map { maxOf(target, it + gap) }
-    val whole = labels.map { maxOf(target, it) }
-    return when {
-        spaced.sum() < total -> withTheRestShared(spaced, total)
-        whole.sum() <= total -> between(whole, spaced, total)
-        target * labels.size <= total -> between(labels.map { target }, whole, total)
-        else -> labels.map { total / labels.size }
+internal fun itemWidths(labels: List<Int>, total: Int, target: Int, gap: Int): List<Int> {
+    if (total < labels.size) return labels.map { 1 }
+    val spaced = labels.map { maxOf(target, it + gap).toFloat() }
+    val whole = labels.map { maxOf(target, it).toFloat() }
+    val room = total.toFloat()
+    val shares = when {
+        spaced.sum() < room -> withTheRestShared(spaced, room)
+        whole.sum() <= room -> between(whole, spaced, room)
+        target * labels.size <= total -> between(labels.map { target.toFloat() }, whole, room)
+        else -> labels.map { room / labels.size }
     }
+    val widths = shares.map { it.toInt() }.toMutableList()
+    // Only an item above the target can have lost a part of a pixel, unless all are below it.
+    val rounded = shares.indices.filter { shares[it] > target }.ifEmpty { shares.indices.toList() }
+    repeat(total - widths.sum()) { widths[rounded[it % rounded.size]] += 1 }
+    return widths
 }
 
 /** [total], which is more than [needs] take, shared equally except for the items that need more than that. */
