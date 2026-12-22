@@ -27,8 +27,8 @@ private val TimelinePage.count: Int get() = returned ?: posts.size
 
 /**
  * The Home list: the iPhone app's `HomeTimelineModel` (`PubkyApp/Model/HomeTimelineModel.swift`) for one feed: the
- * default filter, or one author's posts, replies or collections on their profile. A local-first first page, a refresh by pull, and paging by the same cursor rules (`indexed_at` for a
- * recent feed, an offset for a popular one).
+ * default filter, or one author's posts, replies or collections on their profile. A local-first first page, a refresh by
+ * pull, and paging by the same cursor rules (`indexed_at` for a recent feed, an offset for a popular one).
  *
  * - Fresh cache: shown, no request. Stale cache: shown while it refreshes. Miss: [LoadPhase.Loading]. A first load that
  *   fails with nothing cached is [LoadPhase.Failed] with a retry; a refresh that fails keeps the posts and reports
@@ -64,8 +64,8 @@ class HomeTimelineViewModel(
     private var loadToken = 0
 
     /**
-     * How many posts Nexus has returned for this list so far, repeats and malformed ones included: the `skip` of the next page of a
-     * popularity feed. Its ranking shifts between requests, so counting only the posts kept would ask for the overlap
+     * How many posts Nexus has returned for this list so far, repeats and malformed ones included: the `skip` of the
+     * next page of a popularity feed. Its ranking shifts between requests, so counting only the posts kept would ask for the overlap
      * again.
      */
     private var consumed = 0
@@ -214,8 +214,8 @@ class HomeTimelineViewModel(
                 current.copy(
                     posts = current.posts + older.posts.filter { it.id !in known },
                     // Only a short page from Nexus is the end, counted before malformed and repeated posts are left
-                    // out: one bad entry in a full page does not end the list, as it does on iOS. A full page that repeats what is shown (its ranking
-                    // shifted) is not, and a failed request is not either.
+                    // out: one bad entry in a full page does not end the list, as it does on iOS. A full page that
+                    // repeats what is shown (its ranking shifted) is not the end, and a failed request is not either.
                     reachedEnd = current.reachedEnd || older.count < NexusPolicy.POSTS_PER_PAGE,
                     lastError = null,
                     pagingError = null,
