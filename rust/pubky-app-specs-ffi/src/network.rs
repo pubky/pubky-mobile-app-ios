@@ -42,13 +42,16 @@ pub enum DiscoveryMode {
 pub struct NetworkPolicy {
     pub discovery: DiscoveryMode,
     /// Relays to ask instead of pkarr's default relays, each an `https://` URL with a host and no user name, password,
-    /// query or fragment. Empty means pkarr's default relays. `DhtOnly` asks no relay, but the list is still checked, so
+    /// query or fragment, written as one (no whitespace, backslash or control character). Empty means pkarr's default
+    /// relays. `DhtOnly` asks no relay, but the list is still checked, so
     /// a settings screen can keep it while the DHT alone is chosen.
     pub relays: Vec<String>,
 }
 
 /// A checked policy, in the form the slot compares and builds from: relay URLs parsed, in their first order without
-/// duplicates, and none kept for `DhtOnly`. Two policies that build the same client are equal.
+/// duplicates, and none kept for `DhtOnly`. Equal policies build the same client. The reverse does not hold: an empty
+/// list and pkarr's default relays listed explicitly build the same client but are different policies, so setting one
+/// after the other builds a new client.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Policy {
     discovery: DiscoveryMode,
@@ -63,9 +66,27 @@ fn invalid_relay() -> AppError {
     }
 }
 
-/// A relay URL the user supplied: `https://`, a host, no credentials, no query or fragment (pkarr appends the key to the
-/// path and its own query). Anything else is `AppError::Validation`.
+/// The text itself, before the URL parser sees it: the parser repairs what a user should not have typed and is not
+/// refused for (`https:relay.example`, `https:///relay.example`, backslashes for slashes) and drops tabs, newlines and
+/// surrounding spaces. So the text must start with `https://` (the scheme in any case), the host must follow at once
+/// (not `/` or `\`), and it may hold no backslash, whitespace or control character anywhere.
+fn well_formed(input: &str) -> bool {
+    let Some((scheme, rest)) = input.get(..8).zip(input.get(8..)) else {
+        return false;
+    };
+    scheme.eq_ignore_ascii_case("https://")
+        && !rest.starts_with(['/', '\\'])
+        && !input
+            .chars()
+            .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
+}
+
+/// A relay URL the user supplied: `https://`, written as such (`well_formed`), with a host, no credentials, no query or
+/// fragment (pkarr appends the key to the path and its own query). Anything else is `AppError::Validation`.
 fn user_relay(input: &str) -> Result<reqwest::Url> {
+    if !well_formed(input) {
+        return Err(invalid_relay());
+    }
     let url = reqwest::Url::parse(input).map_err(|_| invalid_relay())?;
     let acceptable = url.scheme() == "https"
         && url.host_str().is_some_and(|host| !host.is_empty())
@@ -174,7 +195,8 @@ struct SlotState<C> {
 ///
 /// Every build happens under the lock and before anything in the slot changes, and none can be interrupted: a build is
 /// synchronous, with no await inside, so a caller whose task is cancelled either never started one or finished it. The
-/// lock is never held across an await.
+/// lock is never held across an await. A build and a wait for the lock both block their thread, so the app reaches the
+/// slot through `acquire` and `replace`, which run them off the runtime.
 pub(crate) struct ClientSlot<C> {
     state: Mutex<SlotState<C>>,
 }
@@ -258,6 +280,39 @@ pub(crate) fn apply<C: Clone>(
     slot.set(gate, policy, build)
 }
 
+/// Runs `f`, which may block its thread, without holding up the rest of a multi-thread runtime: with
+/// `tokio::task::block_in_place` the worker hands its other tasks to another thread first. Building a client can block
+/// for a while (mainline's `Dht::new` waits for its actor thread, which resolves the default bootstrap host names with a
+/// blocking lookup), and a caller waiting for the slot's lock blocks too. Without this, on the crate's two-worker
+/// runtime one caller building and another waiting would stop every other task: live sessions, timers, cancellation.
+/// Elsewhere (no runtime, or a current-thread one, where `block_in_place` panics) `f` simply runs.
+pub(crate) fn off_the_runtime<T>(f: impl FnOnce() -> T) -> T {
+    use tokio::runtime::{Handle, RuntimeFlavor};
+    match Handle::try_current().map(|handle| handle.runtime_flavor()) {
+        Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
+        _ => f(),
+    }
+}
+
+/// `slot.client`, the lock wait included, off the runtime (`off_the_runtime`).
+pub(crate) fn acquire<C: Clone>(
+    slot: &ClientSlot<C>,
+    gate: &TlsGate,
+    build: impl FnOnce(&Policy) -> Result<C>,
+) -> Result<C> {
+    off_the_runtime(|| slot.client(gate, build))
+}
+
+/// `apply`, the lock wait included, off the runtime (`off_the_runtime`).
+pub(crate) fn replace<C: Clone>(
+    slot: &ClientSlot<C>,
+    gate: &TlsGate,
+    policy: &NetworkPolicy,
+    build: impl FnOnce(&Policy) -> Result<C>,
+) -> Result<()> {
+    off_the_runtime(|| apply(slot, gate, policy, build))
+}
+
 /// The app's one slot.
 static CLIENT: ClientSlot<PubkyHttpClient> = ClientSlot::new();
 
@@ -268,7 +323,7 @@ fn app_client(policy: &Policy) -> Result<PubkyHttpClient> {
 /// The app's current client. None before the platform's TLS verifier can run (`crate::platform::TLS`, closed on Android
 /// until the app initialises it): `AppError::Network` instead.
 pub(crate) fn http_client() -> Result<PubkyHttpClient> {
-    CLIENT.client(&TLS, app_client)
+    acquire(&CLIENT, &TLS, app_client)
 }
 
 /// Sets the app's discovery policy. Call it at start, before the first network call and before a session is restored,
@@ -279,12 +334,15 @@ pub(crate) fn http_client() -> Result<PubkyHttpClient> {
 ///
 /// `AppError::Validation` for a relay that is not acceptable (see `NetworkPolicy::relays`). `AppError::Network` when the
 /// new client cannot be built, or on Android before the TLS verifier is initialised while a client already exists. On
-/// any error the previous policy and client stay. The same policy again changes nothing. Not cancellable: building a
-/// client takes no time worth cancelling.
+/// any error the previous policy and client stay. The same policy again changes nothing.
+///
+/// Not cancellable. Building a client can take a while: the DHT node resolves its bootstrap host names with a blocking
+/// lookup, which the system bounds, not the crate. The build runs to its end once started; it runs off the runtime
+/// (`off_the_runtime`), so the crate's other calls go on meanwhile, and calls that need a client wait for it.
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn set_network_policy(policy: NetworkPolicy) -> Result<()> {
     work(CancelToken::new(), async move {
-        apply(&CLIENT, &TLS, &policy, app_client)
+        replace(&CLIENT, &TLS, &policy, app_client)
     })
     .await
 }
@@ -296,6 +354,7 @@ mod tests {
         atomic::{AtomicUsize, Ordering::SeqCst},
         Arc,
     };
+    use std::time::Duration;
 
     fn policy(discovery: DiscoveryMode, relays: &[&str]) -> NetworkPolicy {
         NetworkPolicy {
@@ -383,6 +442,25 @@ mod tests {
             "https://relay.example.com/?policy=x",
             "https://relay.example.com/#x",
             "pk:relay",
+            // Repaired or trimmed by the URL parser, refused before it.
+            "https:relay.example.com",
+            "https:/relay.example.com",
+            "https:///relay.example.com",
+            "https:\\\\relay.example.com",
+            "https:\\/relay.example.com",
+            "https://\\relay.example.com",
+            "https://relay.example.com\\pkarr",
+            " https://relay.example.com",
+            "https://relay.example.com ",
+            "https://relay.example.com/\n",
+            "https://relay.\texample.com",
+            "https://relay.example.com/pk arr",
+            "https://relay.example.com\u{a0}",
+            "https://relay\u{0}.example.com",
+            "https://relay.example.com/\u{7f}",
+            "https:/",
+            "https:",
+            "https",
         ] {
             for discovery in [
                 DiscoveryMode::Automatic,
@@ -728,6 +806,106 @@ mod tests {
         let last = slot.client(&open(), |p| builds.build(p)).unwrap();
         assert_eq!(last.policy, slot.policy());
         assert_eq!(builds.count(), built, "the last client was already built");
+    }
+
+    /// A build that blocks until the test lets it go, and says when it has started.
+    struct Gate {
+        started: std::sync::mpsc::Sender<()>,
+        release: std::sync::mpsc::Receiver<()>,
+    }
+
+    fn held_build() -> (
+        Gate,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (started, started_rx) = std::sync::mpsc::channel();
+        let (release_tx, release) = std::sync::mpsc::channel();
+        (Gate { started, release }, started_rx, release_tx)
+    }
+
+    impl Gate {
+        fn build(self, builds: &Builds, policy: &Policy) -> Result<Fake> {
+            self.started.send(()).unwrap();
+            self.release.recv().unwrap();
+            builds.build(policy)
+        }
+    }
+
+    const WAIT: Duration = Duration::from_secs(10);
+
+    /// On a runtime shaped like the crate's (two workers), one caller blocked in a build and another blocked on the
+    /// slot's lock still leave the runtime free: a timer and a task unrelated to the slot finish while the build is held.
+    /// Without `off_the_runtime` the two callers would hold both workers and nothing else would run until the build
+    /// ended.
+    #[test]
+    fn a_slow_build_does_not_stall_the_runtime() {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let builds = Arc::new(Builds::default());
+        let slot = Arc::new(ClientSlot::<Fake>::new());
+        let (gate, started, release) = held_build();
+
+        let (b, s) = (builds.clone(), slot.clone());
+        let building = runtime.spawn(async move { acquire(&s, &open(), |p| gate.build(&b, p)) });
+        started.recv_timeout(WAIT).expect("the build started");
+
+        // The second caller is taken by the other worker (it was queued before the unrelated work) and waits for the lock.
+        let (queued, waiting) = std::sync::mpsc::channel();
+        let (b, s) = (builds.clone(), slot.clone());
+        let waiter = runtime.spawn(async move {
+            queued.send(()).unwrap();
+            acquire(&s, &open(), |p| b.build(p))
+        });
+        waiting.recv_timeout(WAIT).expect("the second caller runs");
+
+        let (done, finished) = std::sync::mpsc::channel();
+        runtime.spawn(async move {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::task::yield_now().await;
+            done.send(()).unwrap();
+        });
+        let progressed = finished.recv_timeout(Duration::from_secs(5));
+        release.send(()).unwrap();
+
+        let first = runtime.block_on(building).unwrap().unwrap();
+        let second = runtime.block_on(waiter).unwrap().unwrap();
+        assert!(
+            progressed.is_ok(),
+            "the runtime stalled while one caller built and another waited"
+        );
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(builds.count(), 1);
+    }
+
+    /// A caller cancelled while its build runs: the build runs to its end and the slot keeps that client, which the next
+    /// caller reuses. The cancelled caller gets the client too or `Cancelled`, never a broken slot.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_caller_cancelled_during_its_build_leaves_the_built_client() {
+        let builds = Arc::new(Builds::default());
+        let slot = Arc::new(ClientSlot::<Fake>::new());
+        let (gate, started, release) = held_build();
+        let token = CancelToken::new();
+
+        let (b, s, t) = (builds.clone(), slot.clone(), token.clone());
+        let caller = tokio::spawn(work(t, async move {
+            acquire(&s, &open(), |p| gate.build(&b, p))
+        }));
+        off_the_runtime(|| started.recv_timeout(WAIT)).expect("the build started");
+        token.cancel();
+        release.send(()).unwrap();
+
+        let answer = caller.await.unwrap();
+        assert_eq!(builds.count(), 1);
+        let reused = acquire(&slot, &open(), |p| builds.build(p)).unwrap();
+        assert_eq!(builds.count(), 1, "the finished build is reused");
+        match answer {
+            Ok(client) => assert!(Arc::ptr_eq(&client, &reused)),
+            Err(error) => assert_eq!(error, AppError::Cancelled),
+        }
     }
 
     /// A caller cancelled before its turn never builds; one that started a build finished it. However the cancellations
