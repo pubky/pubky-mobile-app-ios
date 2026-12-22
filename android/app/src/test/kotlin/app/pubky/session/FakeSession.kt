@@ -44,6 +44,13 @@ internal class FakeSession(
     var legacyData: suspend () -> Boolean = { false }
     var migrate: suspend (onProgress: (MigrationProgress) -> Unit) -> MigrationReport = { report() }
 
+    /** What [getText] and [listAll] answer, by URL: nothing stored unless told otherwise. */
+    var text: suspend (url: String) -> String? = { null }
+    var listing: suspend (url: String) -> List<String> = { emptyList() }
+
+    /** The URLs read, in order. */
+    val reads = mutableListOf<String>()
+
     /** The migration calls in order: `flag`, `legacy`, `run`, and `run if empty` for one told to stop on old data. */
     val migrationCalls = mutableListOf<String>()
     var signOuts = 0
@@ -62,6 +69,16 @@ internal class FakeSession(
         signOuts += 1
         signOutGate?.await()
         signOutFailure?.let { throw it }
+    }
+
+    override suspend fun getText(url: String): String? {
+        reads += url
+        return text(url)
+    }
+
+    override suspend fun listAll(url: String): List<String> {
+        reads += url
+        return listing(url)
     }
 
     override suspend fun readMigrationFlag(): Long? {

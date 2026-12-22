@@ -66,6 +66,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state.
   Only the debug build constructs it, over a scripted account, so no build signs in (see
   [Account engine](#account-engine)).
+- The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver. No build constructs it yet (see
+  [Viewer preferences](#viewer-preferences)).
 
 Not yet: signing and a launcher icon.
 
@@ -1032,8 +1034,9 @@ Only the [account engine](#account-engine) uses them, and no shipped build const
 
 **`GrantClient`** (`rust-adapter`) is the app's way to the crate's grant sign-in, iOS's `GrantAuthClient`: start a
 sign-in or restore a saved one (`GrantFlow`: its link, `save`, `approve`, `cancel`), restore a session
-(`GrantSession`: `exportSecret`, `signOut`, and the three calls of the [migration](#migration-gate)), and compare
-capabilities. `RustGrantClient` is the real one, over `withCancelToken` and `RustObjectOwner`; tests stand in for the
+(`GrantSession`: `exportSecret`, `signOut`, the reads `getText` and `listAll`, and the three calls of the
+[migration](#migration-gate)), and compare capabilities. `listAll` is iOS's, page by page until a short one, except that it
+never returns part of a listing: a later page that is a 404, or a cursor that comes back, is a failure. `RustGrantClient` is the real one, over `withCancelToken` and `RustObjectOwner`; tests stand in for the
 interface. Every failure is a `GrantException`, one case per crate error, with no message, cause or suppressed error.
 As on iOS, anything unexpected from the bindings is `Network`. `Closed` is Android's own: a call on an object already
 closed, which Swift's reference counting never meets. Only a sign-in can be started; a sign-up adds a request of its
@@ -1049,7 +1052,7 @@ through `perform(login) { session -> … }`, always pinned to a `SessionLogin` (
 throws `NotSignedInException` once that login has ended. `AuthRejected` for the current login drops the session; no other
 failure does, and a late one of an earlier login is ignored.
 
-Tests: `GrantExceptionTest`, `SocialMigrationTest` and `SessionHolderTest` (JVM). `RustGrantClientTest`
+Tests: `GrantExceptionTest`, `ListAllPagesTest`, `SocialMigrationTest` and `SessionHolderTest` (JVM). `RustGrantClientTest`
 (`rust-adapter/src/androidTest/`) compares capabilities through the real library, reads its transform revision, and
 checks that a crate that is not initialised answers `Network`; it makes no flow or session, as that needs a network.
 
@@ -1160,7 +1163,7 @@ to. The engine must be given a scope on the main thread, one per process.
   session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
   the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
 - **Sign-out.** The holder and the state first, then the migration's records and the profile marks, both other records and
-  the rest of the account's data (`AccountData.removeAll`, for which nothing exists yet and which nothing else calls),
+  the rest of the account's data (`AccountData.removeAll`, which nothing else calls; no build connects any data yet),
   then the revocation, which nothing waits for. A new sign-in waits for deletions still running, so none can take its
   record. As on iOS, `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
   `Migrating`, which has `signOutFromMigration`. The migration's records go first, as on iOS, so an app killed later in
@@ -1174,8 +1177,8 @@ to. The engine must be given a scope on the main thread, one per process.
 
 Once the gate has passed and the session is in the holder, iOS's `becomeAuthenticated`:
 
-1. `AccountData.activate(pubky)`: what is kept for another account goes. Nothing implements it yet. If it throws, which it
-   must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
+1. `AccountData.activate(pubky)`: what is kept for another account goes. [`ViewerPreferences`](#viewer-preferences)
+   implements it; no build connects it yet. If it throws, which it must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
 2. An account with a mark in `ProfileMarkStore` is signed in without a request. The mark is an empty file per pubky in
    `noBackupFilesDir/profile-exists/`. An explicit sign-out removes every mark, a refused grant none, and one that cannot be
    kept costs a read.
@@ -1320,6 +1323,41 @@ stage, callbacks, process death). They stand in for the crate, whose own tests c
 has migrated an account.
 `MigrationScreenTest` (`src/androidTest/`) drives every stage and action of the screen, back, and twice the font size on
 a small display.
+
+## Viewer preferences
+
+`ViewerPreferences` (`app.pubky.preferences`) knows whom the signed-in viewer muted and whether they blur moderated content,
+which a signed-in Home needs before it may show anything. It is the reading half of iOS's `PreferencesModel` and
+`PreferencesSyncService`. **No build constructs it yet**: the slice that connects a real account does, as the engine's
+`AccountData`, and calls `load(login)` once signed in and on each return to the front. **It never writes to the homeserver**: no
+settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
+
+| Read | From |
+|------|------|
+| Settings | `/priv/app.pubky/v1/settings.json` through the session; only when that is missing, the public `/pub/pubky.app/settings.json`. Only `privacy.blurCensored`, `updatedAt` and `version` are kept. A missing field has its default (blur on). What is not a JSON object is a failure. |
+| Mutes | The names in `/priv/social/v1/mutes/`, all pages, with no 0.x fallback. No directory is no mutes. |
+
+| `state` | When |
+|---------|------|
+| `NotKnown` | No account, or its first read (or a retry) is still running, a saved copy or not. |
+| `Known` | Settings and mutes are both known. `isFresh` is false when the last read did not get both and an earlier one stands in. |
+| `Unavailable` | One of them could not be read and was never read before: withhold content, offer `retry()`. |
+
+- A failed read is never "no mutes, blur on". An account that has neither file nor mutes does get that answer.
+- Each half that was read replaces its saved half, whatever became of the other. Saved settings outlive the homeserver's only
+  when they are strictly newer (iOS's and web's rule) or the homeserver has none. At the same stamp the homeserver's win,
+  where iOS keeps its own and pushes them: nothing on Android changes them.
+- The copy (`ViewerPreferencesStore`) is a JSON file per account in `noBackupFilesDir/viewer-preferences/`, replaced
+  atomically. It names its pubky, and one that is damaged or another account's counts as none. It holds no credential, so it
+  is not encrypted. Activating another account removes the others' copies, an explicit sign-out all of them; a refused grant
+  leaves them.
+- An answer counts only while its login is current, in the holder too, so a late one changes neither state nor disk. A
+  refused grant ends the login through `SessionHolder.perform`; nothing here handles it again.
+- There is no deadline of its own: `NotKnown` lasts until the crate's reads answer or fail.
+
+Tests (`src/test/`): `ViewerPreferencesReaderTest` (paths, the fallback, parsing), `ViewerPreferencesStoreTest`, and
+`ViewerPreferencesTest` (failures and reconnect, restart, account switch, late answers, sign-out). `ListAllPagesTest` in
+`rust-adapter` covers the paging. Nothing here has met a real homeserver.
 
 ## Never committed
 

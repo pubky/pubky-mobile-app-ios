@@ -107,6 +107,15 @@ interface GrantSession : AutoCloseable {
     /** Revokes the grant on the homeserver. */
     suspend fun signOut()
 
+    /** A UTF-8 file of the user's under `/pub/` or `/priv/`, by its `pubky://` URL. Null when there is none (404 or 410). */
+    suspend fun getText(url: String): String?
+
+    /**
+     * Everything under a directory of the user's ([url] ends in `/`), as `pubky://` URLs in the homeserver's order. Empty
+     * when there is no such directory. It is all of it or a [GrantException]: never the pages read before a failure.
+     */
+    suspend fun listAll(url: String): List<String>
+
     /** The revision the account's migration flag records: null when there is none, 0 when it cannot be understood. */
     suspend fun readMigrationFlag(): Long?
 
@@ -122,6 +131,34 @@ interface GrantSession : AutoCloseable {
      * throws is dropped. A cancelled caller gets its cancellation once the crate has stopped, and no progress after that.
      */
     suspend fun runSocialV1Migration(stopOnLegacyData: Boolean, onProgress: (MigrationProgress) -> Unit): MigrationReport
+}
+
+/** How many entries a page of [listAllPages] asks for, as on iOS. Homeservers allow up to 1000. */
+internal const val LIST_PAGE_LIMIT = 500
+
+/**
+ * Reads a listing page by page, each from the last entry of the one before: iOS `listAll`. As there, a page shorter than
+ * [LIST_PAGE_LIMIT] is the last one.
+ *
+ * iOS returns what it has when a later page is a 404 or a cursor comes back a second time. Here both are failures, because
+ * the caller could not tell such a list from a complete one.
+ */
+internal suspend fun listAllPages(page: suspend (cursor: String?) -> List<String>): List<String> {
+    val entries = mutableListOf<String>()
+    val cursors = mutableSetOf<String>()
+    var cursor: String? = null
+    while (true) {
+        val next = try {
+            page(cursor)
+        } catch (missing: AppException.NotFound) {
+            if (cursor == null) return emptyList()
+            throw missing
+        }
+        entries += next
+        if (next.size < LIST_PAGE_LIMIT) return entries
+        cursor = next.last()
+        if (!cursors.add(cursor)) throw AppException.Network()
+    }
 }
 
 /** Runs a crate call and lets only [GrantException] and the caller's own cancellation out. */
