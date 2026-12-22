@@ -82,7 +82,7 @@ data class InAppLinkResolver(val appHosts: Set<String>) {
 
         fun isPubky(text: String): Boolean = text.length == 52 && text.all { it in 'a'..'z' || it in '0'..'9' }
 
-        private fun segments(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }.map(::percentDecoded)
+        internal fun segments(path: String): List<String> = path.split('/').filter { it.isNotEmpty() }.map(::percentDecoded)
 
         /** `%XX` as UTF-8; `+` stays a plus, as Foundation reads it. A malformed escape leaves the text as written. */
         private fun percentDecoded(text: String): String {

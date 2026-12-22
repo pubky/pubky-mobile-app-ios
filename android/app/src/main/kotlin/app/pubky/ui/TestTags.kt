@@ -1,5 +1,18 @@
 package app.pubky.ui
 
+/** The tags of one list that loads and pages, and of its states. */
+class ListTags(prefix: String) {
+    val list = "$prefix.list"
+    val loading = "$prefix.loading"
+    val empty = "$prefix.empty"
+    val error = "$prefix.error"
+    val retry = "$prefix.retry"
+    val refreshError = "$prefix.refreshError"
+    val pagingSpinner = "$prefix.pagingSpinner"
+    val pagingError = "$prefix.pagingError"
+    val pagingRetry = "$prefix.pagingRetry"
+}
+
 /**
  * Stable test tags for every element a UI test touches. Tests query these strings, never visible copy. Tags are
  * exposed as resource IDs (see [app.pubky.navigation.PubkyApp]) so UI Automator can find them too.
@@ -8,15 +21,16 @@ object TestTags {
     const val HOME_APP_NAME = "home.appName"
 
     // Home's list and its states.
-    const val HOME_LIST = "home.list"
-    const val HOME_LOADING = "home.loading"
-    const val HOME_EMPTY = "home.empty"
-    const val HOME_ERROR = "home.error"
-    const val HOME_RETRY = "home.retry"
-    const val HOME_REFRESH_ERROR = "home.refreshError"
-    const val HOME_PAGING_SPINNER = "home.pagingSpinner"
-    const val HOME_PAGING_ERROR = "home.pagingError"
-    const val HOME_PAGING_RETRY = "home.pagingRetry"
+    val HOME = ListTags("home")
+    val HOME_LIST = HOME.list
+    val HOME_LOADING = HOME.loading
+    val HOME_EMPTY = HOME.empty
+    val HOME_ERROR = HOME.error
+    val HOME_RETRY = HOME.retry
+    val HOME_REFRESH_ERROR = HOME.refreshError
+    val HOME_PAGING_SPINNER = HOME.pagingSpinner
+    val HOME_PAGING_ERROR = HOME.pagingError
+    val HOME_PAGING_RETRY = HOME.pagingRetry
 
     // A post card, by the post's composite id (`author:id`), and its parts.
     fun postCard(compositeId: String): String = "post.card.$compositeId"
@@ -40,6 +54,38 @@ object TestTags {
     const val POST_DETAIL_REPLIES_ERROR = "postDetail.repliesError"
     const val POST_DETAIL_PAGING_ERROR = "postDetail.pagingError"
     const val POST_DETAIL_PAGING_RETRY = "postDetail.pagingRetry"
+
+    // Another user's profile (`screen.profile` is the bottom bar's destination).
+    const val SCREEN_USER_PROFILE = "screen.userProfile"
+    const val PROFILE_BACK = "profile.back"
+    const val PROFILE_OVERVIEW = "profile.overview"
+    const val PROFILE_NAME = "profile.name"
+    const val PROFILE_BIO = "profile.bio"
+    const val PROFILE_ERROR = "profile.error"
+    const val PROFILE_RETRY = "profile.retry"
+    const val PROFILE_LINKS_EMPTY = "profile.linksEmpty"
+    const val PROFILE_POSTS_EMPTY = "profile.postsEmpty"
+    const val PROFILE_SEE_ALL_TAGS = "profile.seeAllTags"
+    const val PROFILE_SEE_ALL_POSTS = "profile.seeAllPosts"
+
+    /** The heading of a tab other than the overview: its title and count. */
+    const val PROFILE_TAB_TITLE = "profile.tabTitle"
+
+    /** A tab of a profile, by `ProfileTab.rawValue`, and what the list in it is tagged with. */
+    fun profileTab(rawValue: String): String = "profile.tab.$rawValue"
+
+    fun profileList(rawValue: String): ListTags = ListTags("profile.$rawValue")
+
+    /** The link at [position] in a profile's Links section. */
+    fun profileLink(position: Int): String = "profile.link.$position"
+
+    /** Someone in a list of people. */
+    fun userCard(pubky: String): String = "user.card.$pubky"
+
+    /** A tag in the Tagged tab, and one of the people who applied it. */
+    fun profileTag(label: String): String = "profile.tag.$label"
+
+    fun tagger(label: String, pubky: String): String = "profile.tagger.$label.$pubky"
 
     const val BOTTOM_BAR = "bottomBar"
 

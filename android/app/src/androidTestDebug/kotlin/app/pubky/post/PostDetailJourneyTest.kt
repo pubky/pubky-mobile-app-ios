@@ -155,7 +155,7 @@ class PostDetailJourneyTest {
             PostDetailViewModel(reader, PostLink.Post(author, id), saved).onScrolled(ScrollAnchor(target, 0))
             PostDetailViewModel(reader, PostLink.Post(author, id), saved)
         }
-        compose.setContent { PubkyTheme { PostDetailHost(holder, reader.viewer, openPost = {}, back = {}) } }
+        compose.setContent { PubkyTheme { PostDetailHost(holder, reader.viewer, openPost = {}, openProfile = {}, back = {}) } }
 
         waitFor { compose.runOnUiThread { holder.restoredAnchor } == null }
         compose.waitForIdle()

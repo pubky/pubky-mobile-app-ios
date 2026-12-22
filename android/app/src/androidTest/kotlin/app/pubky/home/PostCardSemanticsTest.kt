@@ -184,6 +184,29 @@ class PostCardSemanticsTest {
         assertEquals(listOf(quote.link, original.link, original.link), opened)
     }
 
+    /** The author is offered once, though the text mentions them too, and a tap on them does not open the post. */
+    @Test
+    fun theAuthorAndThePeopleMentionedAreActionsOfTheCardAndTheAuthorTakesTaps() {
+        val shown = post(REPOSTER, "pk:${REPOSTER.id} and pk:${ORIGINAL_AUTHOR.id} say hello.")
+        val posts = mutableListOf<PostLink.Post>()
+        val profiles = mutableListOf<PostLink.Profile>()
+        compose.setContent {
+            PubkyTheme { PostCard(post = shown, viewer = null, now = REPOST_AT, openPost = { posts += it }, openProfile = { profiles += it }) }
+        }
+        // The card is still the one item: the author is no control of its own to a service.
+        val config = compose.onNodeWithTag(TestTags.postCard(shown.id)).fetchSemanticsNode().config
+        assertEquals(context.getString(R.string.post_a11y_open), config[SemanticsActions.OnClick].label)
+        val actions = config[SemanticsActions.CustomActions]
+        assertEquals(
+            listOf(REPOSTER.name, shortPubky(ORIGINAL_AUTHOR.id)).map { context.getString(R.string.post_a11y_open_profile, it) },
+            actions.map { it.label },
+        )
+        compose.runOnUiThread { for (action in actions) action.action() }
+        compose.onNodeWithTag(TestTags.POST_AUTHOR, useUnmergedTree = true).performClick()
+        assertEquals(listOf(REPOSTER.id, ORIGINAL_AUTHOR.id, REPOSTER.id).map { PostLink.Profile(it) }, profiles)
+        assertEquals(emptyList<PostLink.Post>(), posts)
+    }
+
     @Test
     fun thePostOnItsOwnScreenDoesNotOpenItselfAndSaysItsDateAfterItsText() {
         val shown = post(REPOSTER, "The whole text.")
@@ -199,7 +222,7 @@ class PostCardSemanticsTest {
 
     /**
      * What the platform's accessibility node of a card holds, with more links in its two texts than Compose lets an item
-     * have actions (it throws from 32): opening the post, once; opening the reposted post; then the first [MAX_LINK_ACTIONS]
+     * have actions (it throws from 32): opening the post, once; opening the author, and the reposted post; then the first [MAX_LINK_ACTIONS]
      * links, and none of them a second time as a link span.
      */
     @Test
@@ -219,7 +242,7 @@ class PostCardSemanticsTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            PubkyTheme { PostCard(post = quote, viewer = null, now = REPOST_AT, openPost = {}) }
+            PubkyTheme { PostCard(post = quote, viewer = null, now = REPOST_AT, openPost = {}, openProfile = {}) }
         }
 
         fun nodeInfo(id: Int): AccessibilityNodeInfo? =
@@ -229,7 +252,7 @@ class PostCardSemanticsTest {
         val (click, others) = card.actionList.filter { it.label != null }.partition { it.id == AccessibilityNodeInfo.ACTION_CLICK }
         assertEquals(context.getString(R.string.post_a11y_open), click.single().label.toString())
         assertEquals(
-            listOf(context.getString(R.string.post_a11y_open_original)) +
+            listOf(context.getString(R.string.post_a11y_open_profile, REPOSTER.name), context.getString(R.string.post_a11y_open_original)) +
                 (1..MAX_LINK_ACTIONS).map { context.getString(R.string.post_a11y_open_link, "h$it.example") },
             others.map { it.label.toString() },
         )

@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -23,7 +24,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -63,9 +63,9 @@ import java.util.Locale
  * A post in the list, read only: the iPhone app's `PostCardView` (`PubkyApp/Views/Components/PostCardView.swift`) for a
  * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachment count,
  * then the tags and counts. With [openPost] the card is a button that opens its post ([openedPost]); the reposted post
- * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]). Nothing else looks like a
- * control: the author is not a link, the counts are plain figures (iOS's pills are buttons), and the collect pill and
- * post menu, which only act, are left out. No picture is loaded.
+ * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), and with [openProfile] the author
+ * opens their profile. Nothing else looks like a control: the counts are plain figures (iOS's pills are buttons), and the
+ * collect pill and post menu, which only act, are left out. No picture is loaded.
  *
  * [isExpanded] is the post on its own screen: all of its text, the full date and time under it in place of the age, and
  * no opening of itself.
@@ -75,7 +75,7 @@ import java.util.Locale
  * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
- * label says it. Activating the item opens the post. The reposted post and each link in the card's text and the reposted
+ * label says it. Activating the item opens the post. The author, the reposted post and each link in the card's text and the reposted
  * post's, up to [MAX_LINK_ACTIONS] links for the card, are actions of the item and not controls inside it, so TalkBack
  * offers each once.
  */
@@ -90,22 +90,27 @@ fun PostCard(
     textCache: PostTextCache = PostTextCache.shared,
     /** Null leaves the card, and the posts it leads to, without a way to open them. */
     openPost: ((PostLink.Post) -> Unit)? = null,
+    /** Null leaves the author, and the people its text mentions, without a way to open them. */
+    openProfile: ((PostLink.Profile) -> Unit)? = null,
     isExpanded: Boolean = false,
 ) {
     val deleted = post.isTombstone
     val reposted = post.post.relationships.reposted != null
-    val links = rememberPostLinkHandler(openPost)
+    val links = rememberPostLinkHandler(openPost, openProfile)
     val opened = if (isExpanded) null else openedPost(post, viewer)
     val original = if (deleted || !reposted) null else post.original?.asTimelinePost()?.link
     val openOriginal: (() -> Unit)? = if (openPost != null && original != null) ({ openPost(original) }) else null
     val text = if (deleted) null else shownText(post.details, textCache)
     val originalText = if (deleted || !reposted) null else post.original?.let { shownText(it.post.details, textCache) }
-    val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links)
+    val author = PostLink.Profile(post.details.author)
+    val openAuthor: (() -> Unit)? = if (openProfile != null) ({ openProfile(author) }) else null
+    val openAuthorLabel = stringResource(R.string.post_a11y_open_profile, displayName(post) ?: shortPubky(author.pubky))
     val openOriginalLabel = stringResource(R.string.post_a11y_open_original)
-    val actions = if (openOriginal == null || original == opened) {
-        linkActions
-    } else {
-        listOf(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true }) + linkActions
+    val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links, mentionNames, author)
+    val actions = buildList {
+        if (openAuthor != null) add(CustomAccessibilityAction(openAuthorLabel) { openAuthor(); true })
+        if (openOriginal != null && original != opened) add(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true })
+        addAll(linkActions)
     }
     Column(
         modifier = modifier
@@ -126,7 +131,7 @@ fun PostCard(
         verticalArrangement = Arrangement.spacedBy(Spacing.s4),
     ) {
         if (reposted && !deleted) RepostLine()
-        AuthorRow(name = displayName(post), pubky = post.details.author, indexedAt = post.details.indexedAt.takeUnless { isExpanded }, now = now)
+        AuthorRow(displayName(post), pubky = post.details.author, indexedAt = post.details.indexedAt.takeUnless { isExpanded }, now = now, open = openAuthor)
         if (deleted) {
             Text(
                 text = stringResource(if (post.details.kind == "collection") R.string.post_collection_deleted else R.string.post_deleted),
@@ -167,20 +172,6 @@ fun PostCard(
 private fun shownText(details: NexusPostDetails, cache: PostTextCache): RichText? =
     remember(details, cache) { if (details.isTombstone || details.content.isEmpty()) null else postText(details, cache) }
 
-/** The card's links as accessibility actions, the texts' together ([linkActions]). */
-@Composable
-private fun rememberLinkActions(texts: List<RichText>, links: PostLinkHandler): List<CustomAccessibilityAction> {
-    val resources = LocalResources.current
-    return remember(texts, links, resources) {
-        linkActions(texts, links).map { link ->
-            CustomAccessibilityAction(resources.getString(R.string.post_a11y_open_link, link.name)) {
-                link.open()
-                true
-            }
-        }
-    }
-}
-
 /** The repost line above the author: Lucide repeat and "Reposted", bold. */
 @Composable
 private fun RepostLine() {
@@ -193,33 +184,37 @@ private fun RepostLine() {
 /**
  * The author row: avatar, name and short key, and how long ago on the right. At large font sizes the age goes under the
  * author and the name may wrap, instead of truncating the name (iOS reflows at its accessibility sizes). No age without
- * [indexedAt].
+ * [indexedAt]. A tap on the author, not on the empty row beside them, runs [open]; as in [RepostPreview], the control
+ * lies behind the content and without semantics, and the card offers it as an action.
  */
 @Composable
-private fun AuthorRow(name: String?, pubky: String, indexedAt: Long?, now: Long) {
+private fun AuthorRow(name: String?, pubky: String, indexedAt: Long?, now: Long, open: (() -> Unit)?) {
     val reflows = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     val shownName = name ?: stringResource(R.string.post_unnamed)
     val author = @Composable {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
-            Avatar(name = name, size = 40.dp)
-            Column {
-                Text(
-                    text = shownName,
-                    style = NameStyle,
-                    color = PubkyColors.Foreground,
-                    maxLines = if (reflows) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag(TestTags.POST_AUTHOR),
-                )
-                Text(
-                    text = shortPubky(pubky).uppercase(Locale.ROOT),
-                    style = LabelStyle,
-                    color = PubkyColors.MutedForeground,
-                    maxLines = if (reflows) Int.MAX_VALUE else 1,
-                    overflow = TextOverflow.Ellipsis,
-                    // A key read out letter by letter tells a listener nothing the name does not.
-                    modifier = Modifier.clearAndSetSemantics {},
-                )
+        Box {
+            if (open != null) BehindTap(open)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+                Avatar(name = name, size = 40.dp)
+                Column {
+                    Text(
+                        text = shownName,
+                        style = NameStyle,
+                        color = PubkyColors.Foreground,
+                        maxLines = if (reflows) Int.MAX_VALUE else 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag(TestTags.POST_AUTHOR),
+                    )
+                    Text(
+                        text = shortPubky(pubky).uppercase(Locale.ROOT),
+                        style = LabelStyle,
+                        color = PubkyColors.MutedForeground,
+                        maxLines = if (reflows) Int.MAX_VALUE else 1,
+                        overflow = TextOverflow.Ellipsis,
+                        // A key read out letter by letter tells a listener nothing the name does not.
+                        modifier = Modifier.clearAndSetSemantics {},
+                    )
+                }
             }
         }
     }
@@ -250,6 +245,11 @@ private fun Age(indexedAt: Long, now: Long, iconSize: Int) {
     }
 }
 
+/** Takes the taps on the content drawn after it in the same box, unseen by accessibility services. */
+@Composable
+private fun BoxScope.BehindTap(open: () -> Unit) =
+    Box(Modifier.matchParentSize().clearAndSetSemantics {}) { Box(Modifier.fillMaxSize().clickable(onClick = open)) }
+
 /**
  * The reposted post in its card (iOS `RepostPreviewCard`, web `PostPreviewCard`). A tap on it opens it, a deleted one too,
  * whose thread is there; one Nexus does not have leaves the tap to the card. The control lies behind the content, as iOS's
@@ -259,9 +259,7 @@ private fun Age(indexedAt: Long, now: Long, iconSize: Int) {
 @Composable
 private fun RepostPreview(original: EmbeddedPost?, now: Long, open: (() -> Unit)?, text: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth().testTag(TestTags.POST_REPOST_PREVIEW).previewSurface()) {
-        if (open != null) {
-            Box(Modifier.matchParentSize().clearAndSetSemantics {}) { Box(Modifier.fillMaxSize().clickable(onClick = open)) }
-        }
+        if (open != null) BehindTap(open)
         PreviewContent(original, now, text)
     }
 }
@@ -276,12 +274,13 @@ internal fun ParentPreview(
     now: Long,
     mentionNames: MentionNames?,
     openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
     modifier: Modifier = Modifier,
     textCache: PostTextCache = PostTextCache.shared,
 ) {
-    val links = rememberPostLinkHandler(openPost)
+    val links = rememberPostLinkHandler(openPost, openProfile)
     val text = parent?.let { shownText(it.post.details, textCache) }
-    val linkActions = rememberLinkActions(listOfNotNull(text), links)
+    val linkActions = rememberLinkActions(listOfNotNull(text), links, mentionNames)
     val open = parent?.asTimelinePost()?.link
     Box(
         modifier
@@ -380,26 +379,30 @@ private fun AttachmentCount(count: Int) {
  * Labels, not chips: tapping one does nothing yet, so it has no ripple, border or other button cue.
  */
 @Composable
-private fun Tags(tags: List<NexusTag>) {
+internal fun Tags(tags: List<NexusTag>) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s2), verticalArrangement = Arrangement.spacedBy(Spacing.s2)) {
-        for (tag in tags) {
-            val spoken = stringResource(R.string.post_a11y_tag, tag.label, tag.taggersCount.toInt())
-            val colour = remember(tag.label) { tagColour(tag.label) }
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .heightIn(min = 32.dp)
-                    .background(colour, TagShape)
-                    .background(PubkyColors.Background.copy(alpha = 0.7f), TagShape)
-                    .padding(horizontal = Spacing.s3, vertical = 6.dp)
-                    .spokenText(spoken),
-            ) {
-                Text(tag.label, style = TagStyle, color = PubkyColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (tag.taggersCount > 0) {
-                    Text(tag.taggersCount.toString(), style = TagStyle.copy(fontWeight = FontWeight.Medium), color = PubkyColors.Foreground.copy(alpha = 0.5f))
-                }
-            }
+        for (tag in tags) TagLabel(tag)
+    }
+}
+
+/** One tag and its count, as [Tags] draws it. */
+@Composable
+internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier) {
+    val spoken = stringResource(R.string.post_a11y_tag, tag.label, tag.taggersCount.toInt())
+    val colour = remember(tag.label) { tagColour(tag.label) }
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .background(colour, TagShape)
+            .background(PubkyColors.Background.copy(alpha = 0.7f), TagShape)
+            .padding(horizontal = Spacing.s3, vertical = 6.dp)
+            .spokenText(spoken),
+    ) {
+        Text(tag.label, style = TagStyle, color = PubkyColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (tag.taggersCount > 0) {
+            Text(tag.taggersCount.toString(), style = TagStyle.copy(fontWeight = FontWeight.Medium), color = PubkyColors.Foreground.copy(alpha = 0.5f))
         }
     }
 }
@@ -472,22 +475,22 @@ private const val CARD_LINES = 12
 private const val PREVIEW_LINES = 8
 
 /** From one and a half times the default text size the author rows reflow (iOS: its accessibility sizes). */
-private const val REFLOW_FONT_SCALE = 1.5f
+internal const val REFLOW_FONT_SCALE = 1.5f
 
-private val CardShape = RoundedCornerShape(8.dp)
+internal val CardShape = RoundedCornerShape(8.dp)
 private val TagShape = RoundedCornerShape(8.dp)
 
 /** `text-base/bold`: names and the repost line. */
-private val NameStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 24.sp)
+internal val NameStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 24.sp)
 
 /** `PubkyFont.caption`: `text-sm/medium`. */
-private val CaptionStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
+internal val CaptionStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
 
 /** `PubkyFont.label`: `text-xs/medium`, tracked. */
-private val LabelStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 1.2.sp)
+internal val LabelStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 1.2.sp)
 
 /** Tag labels: `text-sm/bold`. */
-private val TagStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp)
+internal val TagStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp)
 
 /** Counts: `text-xs/bold`. */
 private val CountStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp)

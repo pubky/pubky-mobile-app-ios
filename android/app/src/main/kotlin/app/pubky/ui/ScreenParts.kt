@@ -1,0 +1,60 @@
+package app.pubky.ui
+
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.pubky.R
+import app.pubky.ui.theme.InterTight
+import app.pubky.ui.theme.PubkyColors
+import app.pubky.ui.theme.Spacing
+import java.util.Locale
+
+/** The bar of a screen opened on top of another: Back, and the screen's [title] as its heading. */
+@Composable
+internal fun ScreenTopBar(title: String, back: () -> Unit, backTag: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.s1)) {
+        IconButton(onClick = back, modifier = Modifier.testTag(backTag)) {
+            Icon(painterResource(R.drawable.ic_arrow_left), stringResource(R.string.post_detail_back), tint = PubkyColors.Foreground)
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            // The back button's width on the other side too, so the title is centred on the screen.
+            modifier = Modifier.weight(1f).padding(end = 48.dp).semantics { heading() },
+        )
+    }
+}
+
+/** iOS's section label: `PubkyFont.label`, upper case to the eye only. */
+@Composable
+internal fun SectionLabel(title: String, modifier: Modifier = Modifier) {
+    Text(
+        text = title.uppercase(Locale.ROOT),
+        style = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 1.2.sp),
+        color = PubkyColors.MutedForeground,
+        modifier = modifier.semantics { text = AnnotatedString(title) },
+    )
+}

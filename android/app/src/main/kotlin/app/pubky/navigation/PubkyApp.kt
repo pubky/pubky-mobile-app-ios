@@ -25,6 +25,7 @@ import app.pubky.home.homeTimelineHolder
 import app.pubky.home.link
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
+import app.pubky.profile.UserProfileRoute
 import app.pubky.ui.PlaceholderScreen
 import app.pubky.ui.PubkyBottomBar
 import app.pubky.ui.theme.PubkyColors
@@ -38,7 +39,7 @@ import app.pubky.ui.theme.PubkyColors
  * - System back pops the current destination's stack, then returns to Home, then leaves the app.
  * - The navigation controller saves its state in the activity's saved state: rotation and process death restore the
  *   selected destination and every saved back stack. Routes carry no account or content data, only the public address
- *   of an open post ([PostRoute]); Navigation and Compose also save their own UI state there, such as a screen's scroll
+ *   of an open post ([PostRoute]) or profile ([ProfileRoute]); Navigation and Compose also save their own UI state there, such as a screen's scroll
  *   position.
  * - Edge to edge: the scaffold pads the content for the status bar and cutouts, and the bottom bar pads itself for
  *   the system navigation bar.
@@ -50,8 +51,9 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
     val selected = TopLevelDestination.containing(
         backStackEntry?.destination?.hierarchy?.map { it.route } ?: emptySequence(),
     )
-    // One function for the life of the controller, so the cards it is handed to are not redrawn for it.
+    // One function each for the life of the controller, so the cards they are handed to are not redrawn for them.
     val openPost: (PostLink.Post) -> Unit = remember(navController) { { navController.openPost(it) } }
+    val openProfile: (PostLink.Profile) -> Unit = remember(navController) { { navController.openProfile(it) } }
     val reader = container.homeReader
     Scaffold(
         // Tags double as resource IDs, so UI Automator finds what Compose tests find.
@@ -75,7 +77,11 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
                         when (destination) {
                             TopLevelDestination.Home -> {
                                 // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
-                                if (reader != null) HomeTimelineRoute(reader, openPost) else HomeScreen(state = container.homeUiState())
+                                if (reader != null) {
+                                    HomeTimelineRoute(reader, openPost, openProfile)
+                                } else {
+                                    HomeScreen(state = container.homeUiState())
+                                }
                             }
                             else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                         }
@@ -91,6 +97,17 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
                                 post = post,
                                 seed = { feed.state.value.posts.firstOrNull { it.link == post } },
                                 openPost = openPost,
+                                openProfile = openProfile,
+                                back = { navController.back(entry) },
+                            )
+                        }
+                        composable(ProfileRoute.pattern) { entry ->
+                            val profile = ProfileRoute.profile(entry.arguments) ?: return@composable
+                            UserProfileRoute(
+                                reader = reader,
+                                pubky = profile.pubky,
+                                openPost = openPost,
+                                openProfile = openProfile,
                                 back = { navController.back(entry) },
                             )
                         }

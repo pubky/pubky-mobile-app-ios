@@ -19,7 +19,10 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)). Real
   feeds wait for M3: sign-in, and the mutes and moderation blur that must gate real data, are still missing; so are
-  filters and saved feeds, images and link previews, and profiles.
+  filters and saved feeds, and images and link previews.
+- Another user's profile, read only, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
+  and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
+  links and lists of people.
 - A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
   post it answers and its replies with paging, read only, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
@@ -605,16 +608,17 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
 - The card: the repost line, the author's name ("Unnamed" when there is none) with an initial in place of the avatar
   image, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
   reposted post (8 lines) or "Post not found." or the deleted placeholder, an attachment count, tags and counts.
-  A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), and web
-  links and links to posts in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
+  A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), a tap on the
+  author opens their [profile](#profile), and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
   labels and counts are figures.
 - Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
   post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
-  (`PostCardSemanticsTest`). It is a button: activating it opens the post. "Open the original post" is an action of the
-  card, and so is each web or post link in the text, and in the reposted post's ("Open link: example.com", or the whole
-  address when two links share a host; "post by @…", with the post's id when two share an author), and not also a link
-  inside the text. A card offers its first 24 links, so 25 actions at most: Compose fails on an item with 32 or more.
+  (`PostCardSemanticsTest`). It is a button: activating it opens the post. "Open profile of …" for the author
+  and "Open the original post" are actions of the card, and so is each link in the text, and in the reposted post's ("Open
+  link: example.com", or the whole address when two links share a host; "post by @…", with the post's id when two share an
+  author; "Open profile of …" for a mention or a profile link, by name once it is known), and not also a link inside the
+  text. A mention of the card's own author is not offered twice. A card offers its first 24 links, so 26 actions at most: Compose fails on an item with 32 or more.
   Later links can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule
   is 40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
   reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
@@ -655,9 +659,9 @@ differently.
 - A link cut off by the card's line limit takes no taps; it is still among the card's actions for TalkBack.
 - Content over 2,000 code points, the crate's limit for these kinds, is shown as it is, so the parser's work is bounded.
 - What can be tapped is decided in one place, `PostLinkHandler.actionFor`: a web link opens in the browser, in a task of
-  its own (`FLAG_ACTIVITY_NEW_TASK`), and a post on its own screen; a profile or tag has no screen yet, so its text
-  looks like the text around it, takes no taps of its own (a tap there opens the card's post, as anywhere on the card)
-  and is not offered to TalkBack.
+  its own (`FLAG_ACTIVITY_NEW_TASK`), and a post on its own screen, and a mention or a link to a profile
+  opens that profile; a tag has no screen yet, so its text looks like the text around it, takes no taps of its own (a tap
+  there opens the card's post, as anywhere on the card) and is not offered to TalkBack.
 - `PostTextCache` keeps each parse, by content, within iOS's budget (400,000 characters, least recently used out first).
 - `MentionNames` (in `app.pubky.home`) is iOS's: the mentions on screen are looked up together through the repository's
   cache-first `fetchUserDetails`, as the feed's viewer, and asked for again after 10 minutes, or the next time they are
@@ -704,6 +708,7 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
 - Navigation (`PostRoute`): posts open on Home's back stack, each its own entry with its own holder and scroll position, so
   back returns to the same place at every level and asks for nothing. Opening the post already on top does nothing
   (iOS's `Router.push`), so a second quick tap opens nothing more, and a second quick tap on Back goes back once.
+- The author of a post, a mention and a profile link open that [profile](#profile) on the same back stack, to any depth.
 - What a card opens is iOS's rule: its own post, a quote included; the viewer's own plain repost opens the original. The
   reposted post in a card opens itself, a deleted one too; one Nexus does not have leaves the tap to the card.
 - Rotation keeps the back stack, the posts and the positions. After process death the back stack is restored and each
@@ -723,23 +728,49 @@ Where it departs from iOS:
 Covered by `PostDetailViewModelTest` and `NexusRepositoryTest` (JVM) and by `PostDetailJourneyTest`, `PostTextJourneyTest`
 and `PostCardSemanticsTest` (emulator).
 
-### Profile reads
+### Profile
 
-`app.pubky.profile` holds the state of another user's profile, read only: the iPhone app's `UserProfileModel` and
+`app.pubky.profile` is another user's profile, read only: the iPhone app's `UserProfileView` with `UserProfileModel` and
 `ProfileScreenModel` (`ProfileViewModel`, `ProfileTab`), `UserListModel` (`UserListViewModel`: followers, following and
 friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
-`HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does. No screen shows them yet.
+Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug build can reach it.
 
+- The overview: avatar initial, name ("Unnamed" when there is none), short pubky, follower count, "Follows you", the bio
+  with its links, a pill that copies the pubky, one that shares the pubky.app address, and the status; "Tagged as"; the
+  links; and the first posts. The other tabs are titled lists with their counts and iOS's empty texts. Collections show raw
+  content, as on Home.
+- Links in the Links section: a web address opens in the browser, `mailto:` and `tel:` in the mail app and the dialler, and
+  a pubky.app address of a profile or post in the app. Any other scheme has no row.
+- A pubky Nexus does not know says "This content isn't available." with Retry; its tabs still open.
 - The user and the first page of each list of people are cache first, as Home's list is; tags are not cached and do not
-  refresh, as on iOS. Saved state holds the open tab only.
-- People come 10 at a time and tags 20, by offset. The offset and the end count what Nexus returned, as Home's paging does,
-  where iOS counts what it kept. A page asked for before a refresh is dropped, which iOS's list does not do.
+  refresh, as on iOS. A failure shows only where there is nothing to show instead.
+- People come 10 at a time and tags 20, by offset. The offset and the end count what Nexus returned, as Home's paging does.
+  A page asked for before a refresh is dropped.
 - Everything is read through the viewer's `NexusReader`: after an account change nothing late is shown, stored or told as a
   failure.
-- Who applied a tag is looked up by pubky, cache first, at most 100 at a time. A lookup that failed is made again the next
-  time it is asked for; iOS does not ask again.
+- Navigation (`ProfileRoute`): a profile opens on Home's back stack from a card's or an open post's author, a mention or
+  profile link, a person in a list and a tagger, by the rule posts follow: the profile already on top is not opened again.
+  The route holds the pubky only. Coming back, a destination switch and rotation keep the open tab and each tab's list and
+  position, and ask for nothing. After process death the profile and its tab come back and the lists are read again from the
+  cache or Nexus; a position past the first page is not kept.
+- Accessibility: each tab says its title, its count and whether it is selected. A person's card is one button.
 
-Covered by `ProfileViewModelsTest`, `ProfileTabTest` and `SyntheticNexusTest` (JVM).
+Where it departs from iOS:
+
+- No Follow, Mute, Edit profile, Sign out, status picker or tag editing: they write. Tags are labels and have no search
+  button. The avatar does not enlarge, as pictures are not loaded.
+- The viewer's own profile is shown as anyone's, without "You", its own empty texts or Notifications.
+- "Tagged as" without tags says "No tags yet", where iOS shows only its "+". A nameless profile's title is "Unnamed", where
+  iOS's is empty.
+- The whole card of a person opens them; on iOS only their name row does. Taggers' avatars stand beside each other, not
+  overlapped, so each can be tapped.
+- A tab is at least 48 dp wide, so on a narrow phone the tabs scroll sideways.
+- iOS counts the entries it kept, so one bad entry in a full page of people or tags ends its list; it also keeps a page
+  asked for before a refresh. A lookup of taggers that failed is made again here, and not on iOS.
+- A web link opens at once, without "Leave Pubky?", and one whose host a browser would rewrite (`127.1`) has no row.
+
+Covered by `ProfileViewModelsTest`, `ProfileTabTest`, `ProfileLinksTest`, `ProfileStatusTest` and `SyntheticNexusTest` (JVM)
+and by `ProfileJourneyTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
 
 ### Synthetic feed (debug)
 
@@ -773,7 +804,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
 Where Android departs from iOS, and why:
 
 - No navigation bar logo, filters or discovery buttons: the app's name, as a heading, stands in until the drawers come.
-- The card has no collect pill or menu (no profiles or writes yet). It is one accessibility item that opens the post and
+- The card has no collect pill or menu (no writes yet). It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
 - Attachments are a count, not media, until media previews come. Articles and collections show their raw content; iOS
   parses them. Only real data has them, which waits for M3.
@@ -785,7 +816,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `PostTextJourneyTest` and `PostDetailJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus

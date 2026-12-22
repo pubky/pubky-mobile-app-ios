@@ -14,6 +14,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
@@ -40,41 +42,52 @@ import app.pubky.ui.theme.PubkyColors
 
 /**
  * Where tapping a link in post text leads. [actionFor] is the one place that decides which kinds of link can be used: a
- * kind without an action is drawn as the text around it, takes no taps and is not offered to TalkBack. Profiles and tags
- * have no screen yet; the slice that brings one gives its kind an action here.
+ * kind without an action is drawn as the text around it, takes no taps and is not offered to TalkBack. Tags have no
+ * screen yet; the slice that brings it gives them an action here.
  */
 class PostLinkHandler(
     /** Null where no post can be opened. */
     private val openPost: ((PostLink.Post) -> Unit)? = null,
+    /** Null where no profile can be opened. */
+    private val openProfile: ((PostLink.Profile) -> Unit)? = null,
     private val openWeb: (WebUrl) -> Unit,
 ) {
     fun actionFor(link: PostLink): (() -> Unit)? = when (link) {
         is PostLink.External -> ({ openWeb(link.url) })
         is PostLink.Post -> openPost?.let { open -> { open(link) } }
-        is PostLink.Profile, is PostLink.Tag -> null
+        is PostLink.Profile -> openProfile?.let { open -> { open(link) } }
+        is PostLink.Tag -> null
     }
 }
 
-/** A link of a card that TalkBack is offered as an action: what to call it, and what it does. */
-internal class LinkAction(val name: String, val open: () -> Unit)
+/** A link of a card that TalkBack is offered as an action: what to call it, where it leads, and what it does. */
+internal class LinkAction(val name: String, val link: PostLink, val open: () -> Unit)
 
 /**
  * The most links a card offers TalkBack. Compose throws while describing an item with 32 custom actions or more
  * (`AndroidComposeViewAccessibilityDelegateCompat`, ui 1.13.1), and a post of short links can hold hundreds. The card's own
- * action for the post it reposts comes on top.
+ * actions, for its author and for the post it reposts, come on top.
  */
 internal const val MAX_LINK_ACTIONS = 24
 
 /**
  * The usable links of a card's [texts] (its own and the reposted post's, together), once per address and in order, each
  * named by its host, or by its address when another link shares the host; a post by its author, with its id when another
- * link shares the author. Only the first [MAX_LINK_ACTIONS]: the links
- * after them can be tapped but are not offered to TalkBack.
+ * link shares the author; a profile, mentioned or linked, by the name in [mentionNames], else its short pubky, with the pubky when
+ * another shares the name. Only the first [MAX_LINK_ACTIONS]: the links after them can be tapped but are not offered to
+ * TalkBack. Links to [author], whom the card offers itself, are left out.
  */
-internal fun linkActions(texts: List<RichText>, links: PostLinkHandler): List<LinkAction> {
-    val usable = texts.flatMap { it.runs }.mapNotNull { it.link }.distinct()
+internal fun linkActions(
+    texts: List<RichText>,
+    links: PostLinkHandler,
+    mentionNames: Map<String, String> = emptyMap(),
+    author: PostLink.Profile? = null,
+): List<LinkAction> {
+    val usable = texts.flatMap { it.runs }.mapNotNull { it.link }.distinct().filter { it != author }
         .mapNotNull { link -> links.actionFor(link)?.let { link to it } }
-    val names = usable.map { (link, _) -> InAppLinkResolver.PRODUCTION.label(link) }
+    val names = usable.map { (link, _) ->
+        if (link is PostLink.Profile) mentionNames[link.pubky] ?: shortPubky(link.pubky) else InAppLinkResolver.PRODUCTION.label(link)
+    }
     val uses = names.groupingBy { it }.eachCount()
     return usable.take(MAX_LINK_ACTIONS).mapIndexed { index, (link, open) ->
         val name = names[index]
@@ -82,24 +95,49 @@ internal fun linkActions(texts: List<RichText>, links: PostLinkHandler): List<Li
         val distinct = when {
             shared && link is PostLink.External -> link.url.address
             shared && link is PostLink.Post -> "$name, ${link.id}"
+            shared && link is PostLink.Profile -> "$name, ${shortPubky(link.pubky)}"
             else -> name
         }
-        LinkAction(distinct, open)
+        LinkAction(distinct, link, open)
     }
 }
 
-/** The handler for the screen: web links go to the browser, posts to [openPost]. */
+/** The handler for the screen: web links go to the browser, posts to [openPost], mentions and profile links to [openProfile]. */
 @Composable
-internal fun rememberPostLinkHandler(openPost: ((PostLink.Post) -> Unit)?): PostLinkHandler {
+internal fun rememberPostLinkHandler(
+    openPost: ((PostLink.Post) -> Unit)?,
+    openProfile: ((PostLink.Profile) -> Unit)?,
+): PostLinkHandler {
     val context = LocalContext.current
-    return remember(context, openPost) { PostLinkHandler(openPost) { context.openInBrowser(it) } }
+    return remember(context, openPost, openProfile) { PostLinkHandler(openPost, openProfile) { context.openInBrowser(it) } }
+}
+
+/** The links of [texts] as accessibility actions of the item that holds them ([linkActions]). */
+@Composable
+internal fun rememberLinkActions(
+    texts: List<RichText>,
+    links: PostLinkHandler,
+    mentionNames: MentionNames?,
+    author: PostLink.Profile? = null,
+): List<CustomAccessibilityAction> {
+    val resources = LocalResources.current
+    val names = mentionNames?.names?.collectAsStateWithLifecycle()?.value.orEmpty()
+    return remember(texts, links, resources, names, author) {
+        linkActions(texts, links, names, author).map { action ->
+            val label = if (action.link is PostLink.Profile) R.string.post_a11y_open_profile else R.string.post_a11y_open_link
+            CustomAccessibilityAction(resources.getString(label, action.name)) {
+                action.open()
+                true
+            }
+        }
+    }
 }
 
 /**
  * Takes a [WebUrl], so only `http` and `https` addresses ever become an intent. The browser gets a task of its own: inside
  * the app's, it would be closed when the reader comes back from the launcher once the activity is `singleTask`.
  */
-private fun Context.openInBrowser(url: WebUrl) {
+internal fun Context.openInBrowser(url: WebUrl) {
     val intent = Intent(Intent.ACTION_VIEW, url.address.toUri())
         .addCategory(Intent.CATEGORY_BROWSABLE)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
