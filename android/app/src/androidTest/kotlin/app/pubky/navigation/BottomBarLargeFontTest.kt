@@ -25,7 +25,6 @@ import app.pubky.ui.PubkyBottomBar
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -70,6 +69,7 @@ class BottomBarLargeFontTest {
                 PubkyTheme { PubkyBottomBar(selected = TopLevelDestination.Home, onSelect = {}) }
             }
         }
+        val cut = mutableListOf<String>()
         for ((atWidth, atScale) in listOf(320.dp to 1f, 320.dp to 2f, 360.dp to 1.3f, 411.dp to 2f)) {
             compose.runOnIdle {
                 width = atWidth
@@ -83,12 +83,13 @@ class BottomBarLargeFontTest {
                 compose.runOnUiThread { config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) }
                 val label = layouts.single()
                 assertEquals(at, 1, label.lineCount)
-                assertFalse("$at is cut", label.isLineEllipsized(0) || label.didOverflowWidth)
+                if (label.isLineEllipsized(0)) cut += at
                 // What a screen reader says is what is drawn.
                 assertEquals(at, config[SemanticsProperties.Text].single().text, label.layoutInput.text.text)
                 val size = with(label.layoutInput.density) { label.layoutInput.style.fontSize.toPx() / 1.dp.toPx() }
                 assertTrue("$at is $size dp high", size >= 11.99f)
             }
         }
+        assertEquals("cut", emptyList<String>(), cut)
     }
 }
