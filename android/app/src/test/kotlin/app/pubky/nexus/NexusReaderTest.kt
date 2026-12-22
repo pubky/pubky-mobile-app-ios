@@ -1,6 +1,7 @@
 package app.pubky.nexus
 
 import app.pubky.home.AUTHOR
+import app.pubky.home.Answer
 import app.pubky.home.FakeNexus
 import app.pubky.home.isFirstPage
 import app.pubky.home.isOlderPage
@@ -9,6 +10,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -26,6 +30,7 @@ import org.junit.rules.TemporaryFolder
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -130,6 +135,42 @@ class NexusReaderTest {
         assertTrue(refresh.await())
         assertTrue(page.await())
         setup.assertNothingStored()
+    }
+
+    @Test
+    fun aRequestThatFailsAfterTheSwitchIsDroppedNotToldAsAFailure() = runTest(timeout = 10.seconds) {
+        val setup = setup()
+        setup.nexus.firstPage = { Answer.Failure }
+        val before = runCatching { setup.reader.read { repository, epoch -> repository.fetchTimeline(filter, viewer, epoch) } }
+        assertTrue("without a switch the failure is told", before.exceptionOrNull() is NexusException.Network)
+
+        setup.nexus.hold { it.isFirstPage() }
+        val held = async { cancelled { setup.reader.read { repository, epoch -> repository.fetchTimeline(filter, viewer, epoch) } } }
+        advanceUntilIdle()
+        assertEquals(1, setup.nexus.heldCount)
+        setup.cache.activate(next)
+        setup.nexus.releaseHeld()
+
+        assertTrue(held.await())
+    }
+
+    @Test
+    fun aCancelledReadStaysACoroutineCancellationEvenAfterASwitch() = runTest(timeout = 10.seconds) {
+        val setup = setup()
+        var thrown: Throwable? = null
+        val read = launch {
+            try {
+                setup.reader.read { _, _ -> awaitCancellation() }
+            } catch (error: Throwable) {
+                thrown = error
+                throw error
+            }
+        }
+        advanceUntilIdle()
+        setup.cache.activate(next)
+        read.cancelAndJoin()
+
+        assertTrue("$thrown", thrown is CancellationException)
     }
 
     @Test

@@ -15,6 +15,13 @@ enum class StreamSource(val wire: String) {
     AUTHOR_REPLIES("author_replies"),
 }
 
+/** The lists of people `v1/stream/users` answers with that profiles show (iOS `UserStreamSource`). */
+enum class UserStreamSource(val wire: String) {
+    FOLLOWERS("followers"),
+    FOLLOWING("following"),
+    FRIENDS("friends"),
+}
+
 enum class StreamSorting(val wire: String) {
     TIMELINE("timeline"),
     ENGAGEMENT("total_engagement"),
@@ -111,6 +118,16 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
 
     fun userDetails(pubky: String): String = nexus("v1/user/$pubky/details")
 
+    /** A page of the people who follow [userId], whom they follow, or their friends; [skip] is left out of the first. */
+    fun userStream(source: UserStreamSource, userId: String, viewerId: String?, limit: Int, skip: Int? = null): String {
+        val query = listOf("source" to source.wire, "user_id" to userId) + viewerQuery(viewerId) + ("limit" to limit.toString())
+        return nexus("v1/stream/users", if (skip == null) query else query + ("skip" to skip.toString()))
+    }
+
+    /** A page of the profile's tags, most tagged first; the user view carries only the first five. */
+    fun userTags(pubky: String, viewerId: String?, skip: Int, limit: Int): String =
+        nexus("v1/user/$pubky/tags", listOf("skip_tags" to skip.toString(), "limit_tags" to limit.toString()) + viewerQuery(viewerId))
+
     // CDN
 
     /** `{cdn}/avatar/{pubky}?v={indexed_at}`. */
@@ -170,6 +187,15 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
 object NexusPolicy {
     const val POSTS_PER_PAGE = 10
     const val STREAM_MAX_LIMIT = 50
+
+    /** Nexus refuses a `users/by_ids` request with more (web `NEXUS_USERS_BY_IDS_MAX_IDS`). */
+    const val USERS_BY_IDS_MAX = 100
+
+    /** Followers, following and friends. */
+    const val USERS_PER_PAGE = 10
+
+    /** Web `USER_TAGS_PER_PAGE`. */
+    const val USER_TAGS_PER_PAGE = 20
 
     /** Ids per `by_ids` request when resolving repost originals. */
     const val BY_IDS_CHUNK = 20

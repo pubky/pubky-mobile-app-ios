@@ -2,6 +2,7 @@ package app.pubky.nexus
 
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * One account's reads from Nexus: the [viewer] every request and cache key carries, and the [repository] whose cache
@@ -13,7 +14,8 @@ import kotlinx.coroutines.sync.withLock
  * - [read] throws [NexusException.Cancelled] before it starts anything;
  * - a fetch [read] runs commits under the reader's epoch, not the one current when the fetch starts, so a fetch that
  *   starts or is still out after the change stores nothing, `user:` keys (shared by every viewer) included;
- * - a result that comes back after the change is dropped: [read] throws [NexusException.Cancelled] in its place.
+ * - a result or a failure that comes back after the change is dropped: [read] throws [NexusException.Cancelled] in its
+ *   place, so a request that fails late is not told as an error either.
  *
  * A change in the moment after [read] has returned leaves the result with the caller, which shows it to this account's
  * screen only; nothing of it was stored.
@@ -29,11 +31,18 @@ class NexusReader(val viewer: String, val repository: NexusRepository) {
     /**
      * Runs [block] with [repository] and this reader's epoch, which a fetch passes on so that its commit is dropped once
      * the cache has another owner. Returns [block]'s result only when the cache still belongs to this reader afterwards;
-     * otherwise, and when it no longer did before, throws [NexusException.Cancelled]. Activation reads local files only.
+     * otherwise, whether [block] returned or failed, and when it no longer did before, throws [NexusException.Cancelled].
+     * The caller's own cancellation stays a [CancellationException]. Activation reads local files only.
      */
     suspend fun <T> read(block: suspend (repository: NexusRepository, epoch: Long) -> T): T {
         val epoch = ownership()
-        val result = block(repository, epoch)
+        val result = try {
+            block(repository, epoch)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            throw if (repository.cache.epoch() == epoch) e else NexusException.Cancelled()
+        }
         if (repository.cache.epoch() != epoch) throw NexusException.Cancelled()
         return result
     }

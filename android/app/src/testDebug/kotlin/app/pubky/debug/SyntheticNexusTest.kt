@@ -7,9 +7,11 @@ import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.UserStreamSource
 import app.pubky.posttext.PostContentParser
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.TextStyleMark
+import app.pubky.profile.ProfileTab
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -66,7 +68,7 @@ class SyntheticNexusTest {
         val seen = last.map { it.id }.toMutableList()
         var pages = 0
         while (true) {
-            val page = repository.fetchMoreTimeline(FeedFilter(), viewer, before = last.last().details.indexedAt, skip = seen.size)
+            val page = repository.fetchMoreTimeline(FeedFilter(), viewer, before = last.last().details.indexedAt, skip = seen.size).posts
             pages += 1
             assertEquals("each older page repeats the two posts before its cursor", seen.takeLast(2), page.take(2).map { it.id })
             seen += page.map { it.id }.filter { it !in seen }
@@ -114,7 +116,7 @@ class SyntheticNexusTest {
         assertEquals("the origin is kept while the cache exists", beforeMidnight, origin)
         val second = SyntheticNexus(origin = origin, latencyMillis = 0, script = script())
         val page = repository(second, root, afterMidnight)
-            .fetchMoreTimeline(FeedFilter(), viewer, before = cached.last().details.indexedAt, skip = cached.size)
+            .fetchMoreTimeline(FeedFilter(), viewer, before = cached.last().details.indexedAt, skip = cached.size).posts
 
         assertEquals("the page repeats the cached page's last two posts: no gap", cached.takeLast(2).map { it.id }, page.take(2).map { it.id })
         assertEquals(second.compositeIds.subList(8, 18), page.map { it.id })
@@ -176,6 +178,80 @@ class SyntheticNexusTest {
             assertTrue(runCatching { read() }.exceptionOrNull() is NexusException.Network)
             read()
         }
+    }
+
+    @Test
+    fun everyProfileHasTheListsItCounts() = runTest(timeout = 10.seconds) {
+        val nexus = source(SyntheticNexus.Script(failListPages = emptySet(), failOlderPages = emptySet(), newPostsPerRefresh = 0))
+        val repository = repository(nexus)
+        val viewer = SyntheticNexus.VIEWER.id
+        for (person in SyntheticNexus.PEOPLE) {
+            val counts = repository.fetchUser(person.id, viewer).counts
+            for (tab in ProfileTab.entries) {
+                val listed = tab.userSource?.let { source ->
+                    collect { skip -> repository.fetchMoreUsers(source, person.id, viewer, skip).let { it.items.map { user -> user.details.id } to it.returned } }
+                } ?: tab.filter(person.id)?.takeIf { tab != ProfileTab.OVERVIEW }?.let { filter ->
+                    var page = repository.fetchTimeline(filter, viewer)
+                    val ids = page.posts.mapTo(LinkedHashSet()) { it.id }
+                    while (page.returned == SyntheticNexus.PAGE) {
+                        page = repository.fetchMoreTimeline(filter, viewer, page.posts.last().details.indexedAt, ids.size)
+                        ids += page.posts.map { it.id }
+                    }
+                    ids.toList()
+                } ?: if (tab == ProfileTab.TAGGED) {
+                    collect { skip -> repository.fetchUserTags(person.id, viewer, skip).let { it.items.map { tag -> tag.label } to it.returned } }
+                } else {
+                    continue
+                }
+                assertEquals("${person.name} $tab", tab.count(counts), listed.distinct().size.toLong())
+            }
+        }
+        val ada = repository.fetchUser(SyntheticNexus.ADA.id, viewer)
+        assertEquals(SyntheticNexus.ADA_FOLLOWERS.toLong(), ada.counts.followers)
+        assertEquals(SyntheticNexus.ADA_TAGS.toLong(), ada.counts.uniqueTags)
+        assertEquals(SyntheticNexus.ADA_COLLECTIONS.toLong(), ada.counts.collections)
+        assertEquals(0L, repository.fetchUser(SyntheticNexus.NAMELESS.id, viewer).counts.followers)
+        assertTrue(
+            runCatching { repository.fetchUser(SyntheticNexus.UNINDEXED.id, viewer) }.exceptionOrNull() is NexusException.NotFound,
+        )
+    }
+
+    /** Every page of [page], which gives a page's items and how many Nexus returned for the offset it is given. */
+    private suspend fun collect(page: suspend (Int) -> Pair<List<String>, Int>): List<String> {
+        val all = mutableListOf<String>()
+        while (true) {
+            val (items, returned) = page(all.size)
+            all += items
+            if (returned == 0) return all
+        }
+    }
+
+    @Test
+    fun aProfileAndAPageOfPeopleFailOnceWhenTheScriptSaysSo() = runTest(timeout = 10.seconds) {
+        val repository = repository(source(SyntheticNexus.Script(failProfiles = 1, failListPages = setOf(1))))
+        val ada = SyntheticNexus.ADA.id
+        val viewer = SyntheticNexus.VIEWER.id
+        val reads = listOf<suspend () -> Unit>(
+            { repository.fetchUser(ada, viewer) },
+            { repository.fetchMoreUsers(UserStreamSource.FOLLOWERS, ada, viewer, skip = 10) },
+        )
+        for (read in reads) {
+            assertTrue(runCatching { read() }.exceptionOrNull() is NexusException.Network)
+            read()
+        }
+    }
+
+    @Test
+    fun aProfilesPostsNeitherUseUpHomesFailuresNorBringNewPosts() = runTest(timeout = 10.seconds) {
+        val nexus = source(SyntheticNexus.Script(failFirstPages = 1, failOlderPages = setOf(1), newPostsPerRefresh = 1))
+        val repository = repository(nexus)
+        val filter = FeedFilter(author = SyntheticNexus.ADA.id)
+        val before = nexus.compositeIds
+        val page = repository.fetchTimeline(filter, SyntheticNexus.VIEWER.id).posts
+        repository.fetchMoreTimeline(filter, SyntheticNexus.VIEWER.id, page.last().details.indexedAt, page.size)
+        assertEquals(before, nexus.compositeIds)
+        assertEquals(nexus.authorIds(SyntheticNexus.ADA).take(10), page.map { it.id })
+        assertTrue(runCatching { repository.fetchTimeline(FeedFilter(), SyntheticNexus.VIEWER.id) }.exceptionOrNull() is NexusException.Network)
     }
 
     @Test

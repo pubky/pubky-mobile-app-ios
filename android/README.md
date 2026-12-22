@@ -590,14 +590,19 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
   fails keeps the posts and shows why above them. Pull to refresh, and the list's Refresh action for TalkBack.
 - Paging, as iOS: the next page is asked for when the last post is on screen, by cursor (`start`) or, for the popularity
   sort, by how many posts Nexus has returned so far (`skip`); a page shorter than 10 is the end and the end is final; a
-  failed page shows "Couldn't load more." with Try again and is not the end.
+  page's length is what Nexus returned, malformed and repeated entries included (iOS counts what it kept, so one bad entry
+  in a full page ends its list); a failed page shows "Couldn't load more." with Try again and is not the end.
+- A full page that adds nothing new (`PagingEnd`, the same rule for every paged list): paged by time, the cursor has not
+  moved and the same request would bring the same page, so the list ends there. Paged by offset (popularity, people,
+  tags), the next page is another one: the list goes on, and ends after three such pages in a row. iOS ends in neither
+  case, and asks again when the last row comes back into view.
 - Races, as iOS's `FeedPagingRaceTests`: a page asked for before the list was replaced is dropped when it lands, and its
-  failure shows nothing; rows stay unique when pages overlap (only new ids are appended); a full page of repeats is not
-  the end; one ask per list and length, and paging is the screen's, so a row leaving the composition does not cancel it.
+  failure shows nothing; rows stay unique when pages overlap (only new ids are appended);
+  one ask per list and length, and paging is the screen's, so a row leaving the composition does not cancel it.
 - The holder belongs to one viewer and reads through its `NexusReader`, whose ownership of the cache is the epoch it
   activated it at. Every fetch commits under that epoch and its result is returned only if the cache still has that
   owner, so after another account takes the cache nothing the old holder fetches is stored there, `user:` keys included,
-  or shown; the old holder's next read fails as cancelled. For process death it keeps only a scroll anchor (the top
+  or shown, and a request that fails then is not told as a failure; the old holder's next read fails as cancelled. For process death it keeps only a scroll anchor (the top
   post's id and offset) with the viewer it belongs to, in its `SavedStateHandle`; another account's holder never reads
   it.
 
@@ -722,6 +727,25 @@ Where it departs from iOS:
 Covered by `PostDetailViewModelTest` and `NexusRepositoryTest` (JVM) and by `PostDetailJourneyTest`, `PostTextJourneyTest`
 and `PostCardSemanticsTest` (emulator).
 
+### Profile reads
+
+`app.pubky.profile` holds the state of another user's profile, read only: the iPhone app's `UserProfileModel` and
+`ProfileScreenModel` (`ProfileViewModel`, `ProfileTab`), `UserListModel` (`UserListViewModel`: followers, following and
+friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
+`HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does. No screen shows them yet.
+
+- The user and the first page of each list of people are cache first, as Home's list is; tags are not cached and do not
+  refresh, as on iOS. Saved state holds the open tab only.
+- People come 10 at a time and tags 20, by offset. The offset and the end count what Nexus returned, as Home's paging does,
+  where iOS counts what it kept; pages that add nothing new end the list by [Home's rule](#home-feed). A page asked for
+  before a refresh is dropped, which iOS's list does not do.
+- Everything is read through the viewer's `NexusReader`: after an account change nothing late is shown, stored or told as a
+  failure.
+- Who applied a tag is looked up by pubky, cache first, at most 100 at a time. A lookup that failed is made again the next
+  time it is asked for; iOS does not ask again.
+
+Covered by `ProfileViewModelsTest`, `ProfileTabTest` and `SyntheticNexusTest` (JVM).
+
 ### Synthetic feed (debug)
 
 `app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container reads Home through
@@ -739,13 +763,17 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
 - Threads: every post has as many replies as it counts. Post 5 ("Line 1 of a long synthetic post") has 62, more than a
   page; the last is post 2 of the feed and the first has two replies of its own. Post 6 has none. Post 17 answers a
   deleted post and post 18 one this Nexus does not have. The first request for a later page of replies fails once.
+- Profiles: everyone above has one, whose counts match its lists, and so have 20 "Synthetic Follower" accounts. Fixture Ada
+  has 23 followers (three pages), 23 tags (two pages), a bio, a status, links and two collections, which Home's feed does
+  not hold. The author without a name has no bio, links, followers or tags either; the one without a profile is unknown
+  (404). The first request for a later page of people or tags fails once.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
   next first-page request fail: on an empty cache (clear the app's storage first) the first-load error, on a cached
   one the failed refresh. `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do the same for the requests for
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
-  does not have it. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
+  does not have it. `pubky.synthetic.failProfiles` does it for a profile. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
 
 Where Android departs from iOS, and why:
 
@@ -826,7 +854,7 @@ what iOS stores.
   Keys are iOS's strings (`NexusRepository.Key`): every key of an endpoint that takes `viewer_id` carries the viewer
   (`-` for none), and `user:{pubky}` (public profile details) is shared by every viewer. A timeline fetch stores its
   first page (later pages are not stored), a post fetch the post under the id Nexus answered with, a replies fetch the
-  page, a user fetch the view; every fetch also stores the details of each user it decoded, and hydration reuses fresh
+  page, a user fetch the view, a fetch of followers, following or friends its first page (`users:…`, as fresh as a user); every fetch also stores the details of each user it decoded, and hydration reuses fresh
   ones without a request. `fetchUserDetails(pubky)` (`v1/user/{id}/details`) is not cached, as on iOS.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.

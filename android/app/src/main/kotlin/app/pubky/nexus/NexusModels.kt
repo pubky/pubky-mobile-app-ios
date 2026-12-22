@@ -268,5 +268,6 @@ internal object NexusSerializers {
     val post: KSerializer<NexusPost> = NexusPost.serializer()
     val user: KSerializer<NexusUser> = NexusUser.serializer()
     val userDetails: KSerializer<NexusUserDetails> = NexusUserDetails.serializer()
+    val tag: KSerializer<NexusTag> = NexusTag.serializer()
     val file: KSerializer<NexusFileDetails> = NexusFileDetails.serializer()
 }

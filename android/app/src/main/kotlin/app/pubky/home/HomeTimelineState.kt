@@ -32,8 +32,13 @@ data class HomeTimelineState(
     /** A refresh (stale cache or pull) is running while posts are already shown. */
     val isRefreshing: Boolean = false,
     val isLoadingMore: Boolean = false,
-    /** Nexus answered a short page: there is nothing older to ask for. */
+    /** There is nothing older to ask for ([PagingEnd]). */
     val reachedEnd: Boolean = false,
+    /**
+     * How many posts Nexus has returned for this list so far, repeats and malformed ones included. It moves on with every
+     * page, one that adds nothing to [posts] too, so the screen can tell that the next page is another one.
+     */
+    val consumed: Int = 0,
     /** A refresh failed while posts stayed shown. */
     val lastError: NexusException? = null,
     /** A page failed; the list can still page, and the retry row (or the next ask) tries again. */

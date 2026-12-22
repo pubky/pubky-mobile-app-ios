@@ -22,10 +22,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** How many posts Nexus answered with; for a page cached before that was counted, how many it holds. */
+private val TimelinePage.count: Int get() = returned ?: posts.size
+
 /**
- * The Home list: the iPhone app's `HomeTimelineModel` (`PubkyApp/Model/HomeTimelineModel.swift`) for one feed, the
- * default filter. A local-first first page, a refresh by pull, and paging by the same cursor rules (`indexed_at` for a
- * recent feed, an offset for a popular one).
+ * The Home list: the iPhone app's `HomeTimelineModel` (`PubkyApp/Model/HomeTimelineModel.swift`) for one feed: the
+ * default filter, or one author's posts, replies or collections on their profile. A local-first first page, a refresh by
+ * pull, and paging by the same cursor rules (`indexed_at` for a recent feed, an offset for a popular one).
  *
  * - Fresh cache: shown, no request. Stale cache: shown while it refreshes. Miss: [LoadPhase.Loading]. A first load that
  *   fails with nothing cached is [LoadPhase.Failed] with a retry; a refresh that fails keeps the posts and reports
@@ -33,8 +36,8 @@ import kotlinx.coroutines.launch
  * - Every replacement of the list starts a new generation. A page asked for against an earlier list is dropped when it
  *   lands: appended to the new one it would leave a gap (its cursor was the old tail) or repeat what is there. It no
  *   longer holds up paging of the new list, and only the page of the current generation clears the paging flag.
- * - A page keeps only the posts not already listed, so rows stay unique when pages overlap. Only a short page from
- *   Nexus is the end; a full page of repeats is not, and a failed page is not either.
+ * - A page keeps only the posts not already listed, so rows stay unique when pages overlap. A short page from Nexus is
+ *   the end; so are full pages that add nothing new ([PagingEnd]), which iOS asks for again. A failed page is not.
  * - [loadMore] runs the page in this holder's own scope, never the caller's: a row leaving the composition cannot
  *   cancel a page and stall paging.
  *
@@ -60,12 +63,7 @@ class HomeTimelineViewModel(
     /** Which load owns [HomeTimelineState.isRefreshing]: a load another one replaced must not clear it. */
     private var loadToken = 0
 
-    /**
-     * How many posts Nexus has returned for this list so far, repeats included: the `skip` of the next page of a
-     * popularity feed. Its ranking shifts between requests, so counting only the posts kept would ask for the overlap
-     * again.
-     */
-    private var consumed = 0
+    private val end = PagingEnd(NexusPolicy.POSTS_PER_PAGE, byOffset = filter.pagesByOffset)
 
     /**
      * Where a screen rebuilt from saved state (after process death) should return to, once the list shows; null when
@@ -102,7 +100,9 @@ class HomeTimelineViewModel(
         }
         val requested = current.generation
         val before = current.posts.last().details.indexedAt
-        val skip = consumed
+        // What Nexus returned, not what was kept: a popularity feed's ranking shifts between requests, and counting only
+        // the posts kept would ask for the overlap again.
+        val skip = current.consumed
         mutableState.update { it.copy(isLoadingMore = true, pagingError = null) }
         return viewModelScope.launch { loadNextPage(requested, before, skip) }
     }
@@ -143,6 +143,7 @@ class HomeTimelineViewModel(
     }
 
     private suspend fun performLoad(force: Boolean, token: Int) {
+        val before = state.value.phase
         try {
             // A pull shows its indicator at once; no cache read comes first.
             if (force) markBusy(showedCache = false)
@@ -168,6 +169,13 @@ class HomeTimelineViewModel(
             mutableState.update { it.copy(lastError = null) }
         } catch (error: NexusException) {
             currentCoroutineContext().ensureActive()
+            if (error is NexusException.Cancelled) {
+                // The account changed, or something else dropped the request: nothing failed. A list that was loading goes
+                // back to what it showed before, or to not loaded, so that appearing again loads it.
+                val phase = if (before == LoadPhase.Loading) LoadPhase.Idle else before
+                mutableState.update { if (it.phase == LoadPhase.Loading) it.copy(phase = phase) else it }
+                return
+            }
             mutableState.update {
                 if (it.posts.isEmpty()) it.copy(phase = LoadPhase.Failed(error)) else it.copy(lastError = error)
             }
@@ -184,14 +192,15 @@ class HomeTimelineViewModel(
     }
 
     private fun apply(page: TimelinePage) {
-        consumed = page.posts.size
+        val isEnd = end.isFirstPageTheEnd(page.count)
         mutableState.update {
             it.copy(
                 posts = page.posts,
                 generation = it.generation + 1,
                 isLoadingMore = false,
                 pagingError = null,
-                reachedEnd = page.posts.size < NexusPolicy.POSTS_PER_PAGE,
+                reachedEnd = isEnd,
+                consumed = page.count,
                 phase = LoadPhase.Loaded,
             )
         }
@@ -205,14 +214,16 @@ class HomeTimelineViewModel(
             // The cursor came from the list as it was when the page was asked for; if a load has replaced it since,
             // this page does not continue the list on screen.
             if (requested != state.value.generation) return
-            consumed += older.size
-            mutableState.update { current ->
-                val known = current.posts.mapTo(HashSet()) { it.id }
-                current.copy(
-                    posts = current.posts + older.filter { it.id !in known },
-                    // Only a short page from Nexus is the end. A full page that repeats what is shown (its ranking
-                    // shifted) is not, and a failed request is not either.
-                    reachedEnd = current.reachedEnd || older.size < NexusPolicy.POSTS_PER_PAGE,
+            val known = state.value.posts.mapTo(HashSet()) { it.id }
+            val new = older.posts.filter { it.id !in known }
+            // Counted before malformed and repeated posts are left out: one bad entry in a full page does not end the
+            // list, as it does on iOS.
+            val isEnd = end.isEnd(returned = older.count, added = new.size)
+            mutableState.update {
+                it.copy(
+                    posts = it.posts + new,
+                    reachedEnd = isEnd,
+                    consumed = it.consumed + older.count,
                     lastError = null,
                     pagingError = null,
                 )
@@ -234,9 +245,9 @@ class HomeTimelineViewModel(
         private const val KEY_POST = "home.anchorPost"
         private const val KEY_OFFSET = "home.anchorOffset"
 
-        /** The holder for [reader]'s Home, with the saved state of the screen that owns it. */
-        fun factory(reader: NexusReader): ViewModelProvider.Factory = viewModelFactory {
-            initializer { HomeTimelineViewModel(reader, createSavedStateHandle()) }
+        /** The holder for [reader]'s list of [filter], with the saved state of the screen that owns it. */
+        fun factory(reader: NexusReader, filter: FeedFilter = FeedFilter()): ViewModelProvider.Factory = viewModelFactory {
+            initializer { HomeTimelineViewModel(reader, createSavedStateHandle(), filter) }
         }
     }
 }

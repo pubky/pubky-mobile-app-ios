@@ -55,7 +55,7 @@ class MentionNames(
             while (pending.isNotEmpty()) {
                 val batch = pending
                 pending = mutableListOf()
-                batch.chunked(BATCH_LIMIT).forEach { lookUp(it) }
+                batch.chunked(NexusPolicy.USERS_BY_IDS_MAX).forEach { lookUp(it) }
             }
         }
     }
@@ -81,8 +81,5 @@ class MentionNames(
     private companion object {
         /** How long a lookup waits for the rest of the screen's mentions, so they share a request. */
         const val GATHER_MILLIS = 50L
-
-        /** Nexus refuses a `users/by_ids` request with more (web `NEXUS_USERS_BY_IDS_MAX_IDS`). */
-        const val BATCH_LIMIT = 100
     }
 }
