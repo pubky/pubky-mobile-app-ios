@@ -1,10 +1,11 @@
 //! The platform's TLS precondition, and its Android entry point.
 //!
-//! reqwest's default certificate verifier is rustls-platform-verifier. pkarr's relay client uses it, through the one
-//! `http_client()`. On Android the verifier asks the system's trust store through the JVM, and must first be given the
-//! JVM and the application context: a verification before that panics, and with `panic = "abort"` the panic is a crash.
-//! So `http_client()` builds nothing until `TLS` is open, and answers `AppError::Network` instead. Elsewhere the gate
-//! starts open.
+//! reqwest's default certificate verifier is rustls-platform-verifier. pkarr's relay client uses it, through the app's
+//! client (`crate::network`). On Android the verifier asks the system's trust store through the JVM, and must first be
+//! given the JVM and the application context: a verification before that panics, and with `panic = "abort"` the panic
+//! is a crash. So nothing builds a client until `TLS` is open, neither the first one nor a replacement for a new
+//! discovery policy (`ClientSlot::client` and `ClientSlot::set`), nor a discovery probe; each answers
+//! `AppError::Network` instead. Elsewhere the gate starts open.
 //!
 //! The Android app opens it once, from `app.pubky.rustadapter.RustPlatform.nativeInit(context)` (rust-adapter's
 //! `PubkyCore.initialize`), before its first call that can reach the network.

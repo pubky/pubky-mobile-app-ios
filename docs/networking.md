@@ -100,7 +100,7 @@ release mode only.
 
 | Export (Swift name) | What it does |
 |---|---|
-| `routeReport(homeserver:)` | On the app's own client: the homeserver key's HTTPS endpoints, one request started, the transport the SDK chose for it, whether its answer came from another URL, timings. |
+| `routeReport(homeserver:)` | On the app's current client (built with the discovery policy in force): the homeserver key's HTTPS endpoints, one request started, the transport the SDK chose for it, whether its answer came from another URL, timings. |
 | `AppSession.homeserver()` | The key of the homeserver that issued the session, the one every owned request goes to: what to pass to the report. The default homeserver's key stays the caller's to pass. |
 | `createDiscoveryProbe(source:)` | A PKARR client that asks the DHT only (`.dht`, from the default bootstrap nodes) or pkarr's default relays only (`.relays`). |
 | `DiscoveryProbe.resolve(publicKey:)` | One lookup of a key on that source, past every cache (`ResolvePolicy::NetworkOnly`): how it ended, the record's endpoints, the time it took. |
@@ -253,7 +253,8 @@ the client's PKARR cache. An earlier cold run in another process (00:57) also fo
 3. A homeserver presenting another key is `Network` (claim 5). The SDK already classifies it as
    `RequestErrorKind::TlsVerification`; the crate can map that to its own error instead of `Network`.
 4. Discovery modes (DHT only, relays only, custom relays) need only crate code: the SDK's builder options
-   (`no_relays`, `no_dht`, `relays`) already give working clients (claims 1 and 2). This is N1's `NetworkPolicy`.
+   (`no_relays`, `no_dht`, `relays`) already give working clients (claims 1 and 2). This is N1's `NetworkPolicy`, now
+   in the crate (see "Discovery policy" below); no app calls it yet.
 5. A route report can tell direct from domain from a request's URL, but only for requests whose URL the crate sees.
    The crate now has one for its own request (see "Route report and discovery probes" below). A
    public read's response URL has the domain as its host after a fallback and `_pubky.<owner>` over PubkyTLS (claim 4
@@ -272,3 +273,115 @@ the client's PKARR cache. An earlier cold run in another process (00:57) also fo
    relay failures alike; which source answered can be known only when the client has one source (claims 1 and 2).
 3. A distinct error for a user with no record at the grant exchange, rather than a validation error (claim 7, sign-in).
    The crate can work around it (item 1 above), but that rests on reading the SDK's source, not on its API.
+
+## Discovery policy
+
+Stage N1, first part: how the app's client looks records up, chosen by the app. The code is
+`rust/pubky-app-specs-ffi/src/network.rs`, which holds everything about the policy so that it can move if the app adopts
+pubky-core-ffi. No app code calls it yet, so the iPhone and Android apps behave as they did before it. The settings that
+will use it are later stages (N2 on iOS, N4 on Android). It chooses discovery only, never the transport: there is no
+"direct only" (see "What would need a change in the SDK or pkarr", item 1).
+
+| Export (Swift name; Kotlin) | What it is |
+|---|---|
+| `DiscoveryMode` (`.automatic`, `.dhtOnly`, `.relaysOnly`; `AUTOMATIC`, `DHT_ONLY`, `RELAYS_ONLY`) | Where PKARR records are looked up. |
+| `NetworkPolicy(discovery:relays:)` | A mode and a list of relay URLs. An empty list means pkarr's default relays. |
+| `setNetworkPolicy(policy:)` (`setNetworkPolicy`) | Makes the policy the app's. Throws `AppError`; returns nothing. |
+
+| Mode | DHT | Relays |
+|---|---|---|
+| Automatic | pkarr's default bootstrap nodes | the list, or pkarr's defaults (`https://pkarr.pubky.app`, `https://pkarr.pubky.org`) when it is empty |
+| DHT only | pkarr's default bootstrap nodes | none. The list is not used, but it is still checked, so a settings screen can keep it |
+| Relays only | none: no DHT node, no UDP socket for it | the list, or pkarr's defaults when it is empty |
+
+Only the sources change. Bootstrap nodes, timeouts, caches and everything else stay pkarr's and the SDK's defaults.
+
+**Defaults.** With no policy ever set, the client is exactly the SDK's default, `PubkyHttpClient::new()`: automatic,
+pkarr's default bootstrap nodes and default relays, built on first use, one per process. That is what both apps get
+today. `NetworkPolicy(discovery: .automatic, relays: [])` is the same policy, and setting it changes nothing.
+
+**Checks.** Every relay in the list must be an `https://` URL with a host and no user name, password, query or
+fragment, and must be written as one: the text starts with `https://` (the scheme in any case), the host follows at once
+(not `/` or `\`, and no `@` before the path), and it holds no backslash, whitespace or control character anywhere. The
+URL parser would otherwise repair `https:relay.example`, `https:///relay.example` or backslashes, and drop tabs,
+newlines, surrounding spaces and an empty user name or password (`https://@relay.example`). An `@` in the path is fine.
+Anything else is `AppError.validation`, whatever the mode, and nothing changes. The message is fixed text and never
+repeats what was typed. Relays are compared after parsing: two spellings of the same URL, or a repeated one, are one
+relay, and the same relays in another order make another policy. Equal policies build the same client, but not the
+reverse: an empty list and pkarr's two default relays listed explicitly build the same client and are still different
+policies, so setting one after the other builds a new client. There is no limit on the list's length yet; it is decided
+with the settings screen.
+
+**When it takes effect.** The policy is app-wide, not per account, and the crate does not store it: the app keeps it and
+passes it on every launch. The crate holds the client in one slot and never rebuilds it by itself. Each call that needs
+a client takes the one in the slot.
+
+| Case | What `setNetworkPolicy` does |
+|---|---|
+| No client built yet (at start) | Stores the policy and builds nothing. The first call that needs a client builds it with this policy. This is how the app applies its saved policy: before its first network call and before it restores a session. |
+| A client exists, the policy is different | Builds a new client at once and puts it in the slot. Every call that starts afterwards gets the new client. |
+| The same policy as the current one | Nothing: the client and its caches (PKARR records, connections, the SDK's transport choices) stay. |
+| An invalid policy | `AppError.validation`. The previous policy and client stay. |
+| The new client cannot be built | `AppError.network`. The previous policy and client stay; setting it again tries again. |
+| On Android before `RustPlatform.nativeInit` | With no client yet: the policy is stored, nothing is built. With a client (not possible in the app, which initialises first): `AppError.network`, nothing changes. |
+| Several callers at once | The slot has one lock, and every build happens under it before anything in the slot changes. Each call gets either the old client or the new one, whole, and the slot always holds the client of its policy. |
+| A slow build | Building a client can block its thread for a while: the DHT node resolves its bootstrap host names with a blocking lookup, which the system bounds, not the crate. The slot is taken and replaced off the runtime (`tokio::task::block_in_place`), the wait for its lock included, so a caller that builds or waits does not hold up the crate's other calls (live sessions, timers, cancellation). Calls that need a client wait for the build. |
+
+A call or a session that already holds the old client keeps it until it is done with it: a session restored before the
+change, a grant flow started before it (its approval included), a public read or route report in flight. So a sign-out
+still revoking in the background is unaffected, and nothing is swapped under a session in use. That is also why a
+change made while signed in waits for the next launch: until the session is dropped, its requests use the old client
+while new calls (public reads, the route report) use the new one. The app decides when: at once from the sign-in and
+restore-failed screens, so that Retry and Sign in use the new policy in the same process, and at the next launch for a
+change made while signed in. The discovery probes ("Route report and discovery probes") are separate clients, each with
+one source and pkarr's defaults, and the policy does not change them.
+
+`restoreSession` now also takes the app's client under the caller's cancel token, as the restore after it already did:
+a restore cancelled before that point answers `Cancelled` and builds nothing. Taking the client cannot stop half-way (it
+is synchronous, with no await inside), so a cancelled caller never leaves the slot empty, or holding a client of another
+policy, for the callers after it. A caller cancelled while its build runs gets the client or `Cancelled`, and the slot
+keeps the client the build made.
+
+**What it cannot promise.**
+
+- It chooses where records are looked up, not how the homeserver is reached. With a record that has a domain endpoint,
+  the SDK still falls back to the domain when the direct endpoint does not answer (claims 4 and 6), whatever the mode.
+- DHT only needs UDP to reach the DHT. On a network that blocks it, every lookup that needs the DHT fails (a fresh
+  record already in the client's cache can still answer), and nothing falls back to a relay. A DHT node in an app that was in the background may need to recover its socket first; the DHT probe shows that.
+- Relays only depends on the relays answering. A relay sees which keys the app looks up and from which address. It cannot
+  forge a record (records are signed and pkarr checks them), but it can withhold one or serve an older one.
+- Automatic does not say which source answered (claim 2's limit, and the route report's).
+- A failed lookup is still `AppError.network`, in every mode, like a homeserver that does not answer, and a sign-in whose
+  user has no record is still `AuthRejected` (claim 7). The typed errors are the next change.
+- A replacement takes effect for calls that start afterwards, not for anything that holds the old client (above). The
+  old client, with its DHT socket, lives until the last holder lets go of it.
+- The results below come from the local testnet only, as everything in this document. Nothing here ran on a phone or
+  against the public DHT, the default relays or a real homeserver.
+
+What the tests show. Unit tests in `network.rs` (the ordinary set), with no client built and no network: the checks, how
+each mode changes the SDK's builder, and the slot's rules, on a slot of stand-in clients. Testnet tests in
+`auth::testnet::networking::policy`, on a slot of their own whose base is the testnet's builder (the app's slot would
+reach the public network), under the same proxy and loopback guards as the rest of this document. The testnet's relay is
+plain `http://` on loopback, which the exported checks refuse, so the tests that name it use a constructor compiled only
+into the tests.
+
+| What was tested | Result | Test |
+|---|---|---|
+| No policy set. | The app's slot holds the default policy, which leaves the SDK's builder exactly as `PubkyHttpClient::builder()` makes it (default bootstrap, default relays). A slot builds nothing until its first call, then gives every call that one client. | `with_no_policy_set_the_client_is_the_sdks_default_built_once_and_lazily` |
+| Each mode on the SDK's builder. | DHT only: no relays. Relays only: no DHT, and pkarr's default relays or the list. Automatic with a list: the DHT and the list. | `each_mode_changes_only_its_sources` |
+| Relay URLs. | `https://` with a host is accepted, the scheme in any case. `http://`, other schemes, no host, credentials, a query, a fragment, text that is not a URL, and text the URL parser would repair or trim (`https:relay…`, `https:/relay…`, `https:///relay…`, `https://@relay…`, backslashes, spaces, tabs, newlines, a no-break space, control characters) are `Validation`, in every mode. | `only_https_relays_with_a_host_are_accepted`, `a_policy_is_compared_by_the_client_it_builds` |
+| Set before the first client; the same policy again; an invalid policy; a failed build; a failed first build; the TLS gate closed. | As in the table above. | `a_policy_set_before_the_first_client_is_built_with_it`, `setting_the_same_policy_again_keeps_the_client`, `an_invalid_policy_leaves_the_previous_policy_and_client`, `the_exported_entry_point_refuses_an_invalid_policy`, `a_failed_build_leaves_the_previous_policy_and_client`, `a_failed_first_build_is_tried_again`, `nothing_is_built_while_the_tls_gate_is_closed` |
+| A holder of the old client; two writers and six readers at once; 64 callers, a third of them cancelled; a caller cancelled while its build is held, then released. | The holder keeps the old client. Every reader gets a whole client built for a policy that was set, and the slot ends with its policy's client. A cancelled caller builds nothing or finishes its build, and the slot still serves a client; a build cancelled half-way finishes, and its client is the one the next caller gets. | `a_caller_holding_the_old_client_keeps_it`, `concurrent_callers_see_either_the_old_client_or_the_new_one`, `a_cancelled_caller_leaves_the_slot_whole`, `a_caller_cancelled_during_its_build_leaves_the_built_client` |
+| On a two-worker runtime like the crate's, one caller held in a build and another waiting for the lock. | A timer and a task unrelated to the slot finish while the build is held; both callers then get the one client built. | `a_slow_build_does_not_stall_the_runtime` |
+| DHT only, with the testnet's relay running, and a record published over the DHT only. | The client has no relay. It finds the user's homeserver, and a public read succeeds. | `dht_only_policy_resolves_a_fresh_record_with_no_relay` |
+| Relays only, with the testnet's relay as the list. | The client has no DHT and that one relay. It finds the same kind of record through the relay, and a public read succeeds. | `relays_only_policy_resolves_through_the_testnet_relay_without_the_dht` |
+| A session restored on the slot's client, then the policy replaced with relays only through one relay that refuses connections, then with DHT only. | The replacement is built at once. A fresh record is not found on the new client (`Network`) and is found on the old one. The session writes, reads and signs out on the old client, and its grant is then refused (`AuthRejected`). After the second replacement the next client finds the record. | `after_a_replacement_new_calls_use_the_new_client_and_a_held_session_signs_out` |
+
+Each check was seen to fail when the behaviour under it was broken: with the default policy turning off the relays, and
+with a slot that builds on every call instead of once (the default-policy test); with `http://` relays accepted, with
+`setNetworkPolicy` skipping the checks, and with the policy stored before its client is built (the invalid-policy,
+failed-build and TLS-gate tests); with a replacement built but not put in the slot, and with one left to the next call
+instead of built at once (the replacement test); and with DHT only keeping the relays, and relays only keeping the DHT
+(the two testnet discovery tests). The same holds with the client built on the runtime's own worker (the slow-build
+test: the timer never ran while the build was held), with the check on a relay's text removed (the relay test), and with
+a built client not kept in the slot (the test that cancels a caller during its build).

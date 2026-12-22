@@ -18,6 +18,7 @@ uniffi::setup_scaffolding!();
 mod platform;
 mod auth;
 mod composer;
+mod network;
 mod public_read;
 mod route_report;
 mod social_v1;

@@ -1,6 +1,6 @@
 //! The two public reads, through UniFFI: a file and a directory listing.
 //!
-//! Thin glue over the `pubky` SDK, on the crate's one client and with no session. Neither takes a `CancelToken`: a read
+//! Thin glue over the `pubky` SDK, on the app's current client (`crate::network`) and with no session. Neither takes a `CancelToken`: a read
 //! runs to its end, and callers check `Task.isCancelled` after it returns. docs/architecture.md, "Execution", has the
 //! rules. The app resolves no homeserver itself: the SDK does it for these reads, and owned requests go to the issuer
 //! of the held session (`auth.rs`).
@@ -8,7 +8,8 @@
 //! As in `auth.rs`, every error is built from fixed text. `AppError::NotFound` means a real HTTP 404 and nothing else,
 //! because Swift overwrites and empties things on it; a failed PKARR lookup is `Network`.
 
-use crate::auth::{http_client, storage_error, work, AppError, CancelToken, Result};
+use crate::auth::{storage_error, work, AppError, CancelToken, Result};
+use crate::network::http_client;
 use base64::Engine as _;
 use pubky::PubkyHttpClient;
 

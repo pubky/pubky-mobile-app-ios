@@ -2,9 +2,9 @@
 //! measure; nothing the app does to discover, connect, sign in, store or report errors goes through them.
 //! docs/networking.md, "Route report and discovery probes", has what they return and their limits.
 //!
-//! The report runs on the app's one client (`http_client`), so it sees what the app's own requests see: the same PKARR
-//! cache and the SDK's per-host transport choice, cached for 60 s. It also leaves them as any request of the app's
-//! would: a report that ran the SDK's TCP probe leaves that choice cached for the app's next request. It starts one
+//! The report runs on the app's current client (`crate::network::http_client`, built with the app's discovery policy),
+//! so it sees what the app's own requests see: the same PKARR cache and the SDK's per-host transport choice, cached for
+//! 60 s. It also leaves them as any request of the app's would: a report that ran the SDK's TCP probe leaves that choice cached for the app's next request. It starts one
 //! `GET /` to the homeserver with no `Authorization` header and no body. The SDK's client keeps no cookies, so none is
 //! sent either. `/` is not a `/storage/…` path, so the SDK sends no `/info` feature probe for it. The SDK may add a
 //! `pubky-host` header naming the homeserver's key, as it does for any request it sends to a domain.
@@ -26,7 +26,8 @@
 //!
 //! As everywhere in the crate, nothing here logs, and every error is built from fixed text.
 
-use crate::auth::{http_client, invalid, work, AppError, CancelToken, Result};
+use crate::auth::{invalid, work, AppError, CancelToken, Result};
+use crate::network::http_client;
 use crate::platform::{TlsGate, TLS};
 use futures_util::StreamExt;
 use pubky::pkarr::{
@@ -341,9 +342,9 @@ pub(crate) async fn route_report_with_client(
     .await
 }
 
-/// Which way a request to `homeserver` (bare z-base32) goes on the app's client, and how long the lookup and the request
-/// took. Read-only: it starts one unauthenticated `GET /` (the client follows redirects, as for any request), writes
-/// nothing and sends no credential. `AppError::Validation` for a key that is not bare z-base32, `AppError::Network` when
+/// Which way a request to `homeserver` (bare z-base32) goes on the app's current client (the one built with the
+/// discovery policy in force), and how long the lookup and the request took. Read-only: it starts one unauthenticated
+/// `GET /` (the client follows redirects, as for any request), writes nothing and sends no credential. `AppError::Validation` for a key that is not bare z-base32, `AppError::Network` when
 /// the client cannot be built; every network outcome is in the report. Not cancellable: it runs to its end after the
 /// caller's task is cancelled, and the caller ignores a result it no longer wants.
 #[uniffi::export(async_runtime = "tokio")]
@@ -365,8 +366,8 @@ pub(crate) fn probe_builder(
     builder
 }
 
-/// Builds nothing until `gate` is open, as `http_client` does: on Android a relay request before the TLS verifier has
-/// the JVM would crash, and building the DHT binds its socket.
+/// Builds nothing until `gate` is open, as the app's client does (`crate::network`): on Android a relay request before
+/// the TLS verifier has the JVM would crash, and building the DHT binds its socket.
 pub(crate) fn build_probe(
     gate: &TlsGate,
     source: DiscoverySource,
