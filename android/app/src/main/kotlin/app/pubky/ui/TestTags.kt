@@ -150,8 +150,12 @@ object TestTags {
 
     fun tagger(label: String, pubky: String): String = "profile.tagger.$label.$pubky"
 
+    /** How many more applied it. */
+    fun moreTaggers(label: String): String = "profile.moreTaggers.$label"
+
     // The social v1 migration, by iOS's identifiers.
     const val SCREEN_MIGRATION = "screen.migration"
+    const val MIGRATION_LOGO = "migration.logo"
     const val MIGRATION_TITLE = "migration.title"
     const val MIGRATION_BODY = "migration.subtitle"
     const val MIGRATION_STEP = "migration.progress.phase"

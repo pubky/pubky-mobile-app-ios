@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
@@ -129,6 +131,39 @@ class ProfileListsTest {
         // The picture is 28 dp wide, in the middle of its target.
         val picture = (last.left.value + last.right.value) / 2 + 14
         assertEquals(bounds(TestTags.profileTag(label)).right.value, picture, 0.5f)
+    }
+
+    /** Under a tag too long to stand beside, at 320 dp, in both directions, with "+N" after the pictures and without. */
+    @Test
+    fun peopleUnderALongTagStillEndAtTheRowsEdge() {
+        val taggers = (1..5).map { "tagger$it" }
+        val labels = mapOf("a-rather-long-tag" to 5, "another-rather-long-tag" to 12)
+        val answer = labels.map { (label, count) ->
+            """{"label":"$label","taggers":[${taggers.joinToString(",") { "\"$it\"" }}],"taggers_count":$count,"relationship":false}"""
+        }
+        val holder = ProfileTagsViewModel(reader { url -> if ("/tags" in url) answer else emptyList() }, PUBKY)
+        var direction by mutableStateOf(LayoutDirection.Ltr)
+        compose.setContent {
+            CompositionLocalProvider(LocalLayoutDirection provides direction) {
+                PubkyTheme { Box(Modifier.requiredWidth(320.dp)) { TaggedList(holder, known(), tags) {} } }
+            }
+        }
+        for (at in LayoutDirection.entries) {
+            compose.runOnIdle { direction = at }
+            // How far a node's end is inside the row's.
+            fun inside(row: DpRect, node: DpRect): Float =
+                if (at == LayoutDirection.Ltr) (row.right - node.right).value else (node.left - row.left).value
+            for ((label, count) in labels) {
+                waitFor(TestTags.tagger(label, taggers.last()))
+                assertTargets(label, taggers)
+                val row = bounds(TestTags.profileTag(label))
+                val last = bounds(TestTags.tagger(label, taggers.last()))
+                assertTrue("$at: under the tag", last.top >= bounds(TestTags.profileTagLabel(label)).bottom)
+                // A picture ends 10 dp before its target does.
+                val end = if (count > 5) inside(row, bounds(TestTags.moreTaggers(label))) else inside(row, last) + 10
+                assertEquals("$at: $label", 0f, end, 0.6f)
+            }
+        }
     }
 
     @Test

@@ -111,25 +111,39 @@ private fun fittingLabels(labels: List<String>, barWidth: Int): FittingLabels {
             val asked = style.fontSize.toPx()
             val least = minOf(asked, style.fontSize.value.dp.toPx())
             val target = TOUCH_TARGET.toPx()
+            val gap = LABEL_GAP.toPx()
             fun at(size: Float): Pair<TextStyle, List<Float>> {
                 val sized = style.copy(fontSize = size.toSp(), lineHeight = (size * (style.lineHeight.value / style.fontSize.value)).toSp())
                 return sized to labels.map { label ->
-                    val width = measurer.measure(label, sized, softWrap = false, maxLines = 1).size.width
-                    maxOf(target, width + LABEL_GAP.toPx())
+                    measurer.measure(label, sized, softWrap = false, maxLines = 1).size.width.toFloat()
                 }
             }
             val step = 0.5.dp.toPx()
             val fitting = generateSequence(asked) { it - step }.takeWhile { it > least }.map(::at)
-                .firstOrNull { (_, needs) -> needs.sum() <= barWidth } ?: at(least)
-            FittingLabels(fitting.first, itemWidths(fitting.second, barWidth.toFloat()))
+                .firstOrNull { (_, widths) -> widths.sumOf { maxOf(target, it + gap).toDouble() } <= barWidth } ?: at(least)
+            FittingLabels(fitting.first, itemWidths(fitting.second, barWidth.toFloat(), target, gap))
         }
     }
 }
 
-/** [total] shared equally between items, except that one which [needs] more than that has what it needs. */
-internal fun itemWidths(needs: List<Float>, total: Float): List<Float> {
-    // Too little for all of them: the row shares it in proportion.
-    if (needs.sum() >= total) return needs
+/**
+ * [total] shared between items under [labels] of these widths: equally, except that an item whose label needs more than that,
+ * with [gap] to the next, has what it needs. Where there is too little for all of them, the gaps go first and the labels'
+ * own width next, so an item is narrower than [target] only where not even that fits for each.
+ */
+internal fun itemWidths(labels: List<Float>, total: Float, target: Float, gap: Float): List<Float> {
+    val spaced = labels.map { maxOf(target, it + gap) }
+    val whole = labels.map { maxOf(target, it) }
+    return when {
+        spaced.sum() < total -> withTheRestShared(spaced, total)
+        whole.sum() <= total -> between(whole, spaced, total)
+        target * labels.size <= total -> between(labels.map { target }, whole, total)
+        else -> labels.map { total / labels.size }
+    }
+}
+
+/** [total], which is more than [needs] take, shared equally except for the items that need more than that. */
+private fun withTheRestShared(needs: List<Float>, total: Float): List<Float> {
     var share = total / needs.size
     while (true) {
         val (wide, others) = needs.partition { it > share }
@@ -137,6 +151,14 @@ internal fun itemWidths(needs: List<Float>, total: Float): List<Float> {
         if (rest >= share) return needs.map { maxOf(it, share) }
         share = rest
     }
+}
+
+/** [least], and what it leaves of [total] in proportion to how much more each item [wants]. */
+private fun between(least: List<Float>, wants: List<Float>, total: Float): List<Float> {
+    val wanted = wants.sum() - least.sum()
+    if (wanted <= 0f) return least
+    val part = (total - least.sum()) / wanted
+    return least.zip(wants) { one, more -> one + (more - one) * part }
 }
 
 /** Material 3's navigation bar height (`NavigationBarTokens.TallContainerHeight`; `ContainerHeight` is 64 dp). */

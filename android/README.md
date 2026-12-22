@@ -928,7 +928,7 @@ Where it departs from iOS:
 - "Tagged as" without tags says "No tags yet", where iOS shows only its "+". A nameless profile's title is "Unnamed", where
   iOS's is empty.
 - The whole card of a person opens them; on iOS only their name row does. Taggers' avatars stand beside each other, not
-  overlapped, each in a 48 dp target of its own, and go under the tag where they do not fit beside it.
+  overlapped, each in a 48 dp target of its own, and go under the tag, at the end, where they do not fit beside it.
 - A first page of tags that fails shows the error with Try again, and the spinner shows until it arrives when the user view
   has no tags; iOS says "No tags yet" in both cases.
 - A tab is at least 48 dp wide, so on a narrow phone the tabs scroll sideways.

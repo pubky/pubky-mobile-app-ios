@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -103,9 +104,14 @@ fun MigrationScreen(
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.s4, vertical = Spacing.s6),
         ) {
-            Image(painterResource(R.drawable.pubky_logo), contentDescription = stringResource(R.string.migration_logo))
-            // In a column that scrolls, weights share what is left of its minimum height.
-            Spacer(Modifier.heightIn(min = Spacing.s6).weight(1f))
+            Image(
+                painter = painterResource(R.drawable.pubky_logo),
+                contentDescription = stringResource(R.string.migration_logo),
+                modifier = Modifier.testTag(TestTags.MIGRATION_LOGO),
+            )
+            // In a column that scrolls, weights share what is left of its minimum height: nothing, where the stage needs more.
+            Spacer(Modifier.height(Spacing.s6))
+            Spacer(Modifier.weight(1f))
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s4)) {
                 if (stage == MigrationStage.Checking) {
                     CircularProgressIndicator(color = PubkyColors.Brand, modifier = Modifier.clearAndSetSemantics {})

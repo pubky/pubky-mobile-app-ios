@@ -70,7 +70,8 @@ class BottomBarLargeFontTest {
             }
         }
         val cut = mutableListOf<String>()
-        for ((atWidth, atScale) in listOf(320.dp to 1f, 320.dp to 2f, 360.dp to 1.3f, 411.dp to 2f)) {
+        // 304 dp: what insets of 8 dp at each side leave of 320.
+        for ((atWidth, atScale) in listOf(304.dp to 1f, 304.dp to 2f, 320.dp to 1f, 320.dp to 2f, 360.dp to 1.3f, 411.dp to 2f)) {
             compose.runOnIdle {
                 width = atWidth
                 fontScale = atScale
