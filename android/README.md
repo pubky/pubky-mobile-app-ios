@@ -2,7 +2,8 @@
 
 The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the same Rust crate as the iPhone app
 (`../rust/pubky-app-specs-ffi/`) and do what the iPhone app does, journey by journey, as listed in
-[`../docs/feature-parity.md`](../docs/feature-parity.md). The rules for changes are in [`../AGENTS.md`](../AGENTS.md).
+[`../docs/feature-parity.md`](../docs/feature-parity.md). The rules for changes are in [`AGENTS.md`](AGENTS.md), and
+the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 
 ## What exists now
 
