@@ -28,6 +28,8 @@ mod social_v1_migrate;
 // off-by-default `android-test-hooks` feature (never an iOS or host build, feature or not). See the module's docs.
 #[cfg(any(test, all(target_os = "android", feature = "android-test-hooks")))]
 mod test_hooks;
+#[cfg(any(test, target_os = "android"))]
+mod relay_tls;
 
 use base64::Engine as _;
 use pubky_social_specs::legacy_v0::{

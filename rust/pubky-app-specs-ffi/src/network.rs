@@ -17,7 +17,8 @@
 //! rules, the defaults and what the policy cannot promise.
 //!
 //! With no policy ever set, the client is exactly the SDK's default (`PubkyHttpClient::new()`): pkarr's default DHT
-//! bootstrap nodes and its default relays.
+//! bootstrap nodes and its default relays. On Android one thing differs, whatever the policy: relay requests check the
+//! relay's certificate against roots bundled in the library (`crate::relay_tls`).
 //!
 //! Everything about the policy lives in this one module, so that it can move if the app adopts pubky-core-ffi.
 
@@ -181,8 +182,14 @@ impl Policy {
 }
 
 /// A client built from `base` with `policy`. `AppError::Network` when the SDK cannot build it (pkarr's DHT socket, the
-/// HTTP client).
+/// HTTP client). On Android its relay requests go through `crate::relay_tls::relay_client`.
 pub(crate) fn build(base: PubkyHttpClientBuilder, policy: &Policy) -> Result<PubkyHttpClient> {
+    #[cfg(any(test, target_os = "android"))]
+    let base = {
+        let (mut base, relay_client) = (base, crate::relay_tls::relay_client()?);
+        base.pkarr(|pkarr| pkarr.reqwest_client(relay_client));
+        base
+    };
     policy
         .configure(base)?
         .build()
@@ -666,6 +673,43 @@ mod tests {
             &before,
             &slot.client(&open(), |p| builds.build(p)).unwrap()
         ));
+    }
+
+    /// The app's own build function, on a slot of its own, gives pkarr the Android relay client: the first client and the
+    /// one that replaces it for a new policy each read a record from a loopback relay whose certificate only that client
+    /// accepts. Relays only, so no DHT node is started.
+    #[tokio::test]
+    async fn every_client_asks_relays_through_the_relay_client() {
+        use crate::relay_tls::fixture::{
+            client_trusting, roots, serve_record, with_relay_client, ROOT,
+        };
+        let relay_client = client_trusting(roots(ROOT)).build().unwrap();
+        let slot = ClientSlot::new();
+        for replacing in [false, true] {
+            assert_eq!(slot.is_built(), replacing);
+            let (relay, key) = serve_record().await;
+            let policy = Policy::unchecked(DiscoveryMode::RelaysOnly, &[&relay.url()]);
+            let client = with_relay_client(Ok(relay_client.clone()), || {
+                slot.set(&open(), policy, app_client)?;
+                slot.client(&open(), app_client)
+            })
+            .unwrap();
+            let found = client
+                .pkarr()
+                .resolve(&key, pubky::pkarr::ResolvePolicy::NetworkOnly)
+                .await;
+            assert!(found.is_ok(), "replacing: {replacing}: {found:?}");
+            assert!(relay.answered.await.unwrap());
+        }
+    }
+
+    #[test]
+    fn a_relay_client_that_cannot_be_built_is_a_network_error() {
+        let policy = Policy::unchecked(DiscoveryMode::RelaysOnly, &["https://127.0.0.1:1/"]);
+        let built = crate::relay_tls::fixture::with_relay_client(Err(AppError::Network), || {
+            app_client(&policy).map(|_| ())
+        });
+        assert_eq!(built, Err(AppError::Network));
     }
 
     /// The exported entry point refuses before it reaches the app's slot, so this test changes nothing in the process.
