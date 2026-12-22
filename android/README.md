@@ -39,6 +39,9 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The crate's test library, in `rust-adapter`'s instrumented test APK only: real TLS handshakes through the platform
   verifier against a loopback server, and Rust calling `V1MigrationProgressCallback` back into Kotlin, debug and with
   R8 (see [The test library](#the-test-library-tls-and-callbacks-on-the-device)).
+- The binding contract tests, in `rust-adapter`'s instrumented test APK, debug and with R8: post and article bytes,
+  media IDs, the validation limits and the crate's typed errors across the generated Kotlin bindings (see
+  [Binding contract](#binding-contract-the-crates-data-rules-in-kotlin)).
 
 Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 
@@ -117,25 +120,104 @@ It never needs Xcode or the iOS Rust build, and nothing it installs is needed by
 
 ## Setup on Apple Silicon
 
-**Not yet run on a Mac.** These are the same pins as the script, done by hand; a Mac run may change them.
+The same pins as the script, done by hand. First run on a MacBook (Apple M3 Pro, macOS 27.2) on 22 December 2026,
+which corrected these steps (where the command-line tools go, the environment in step 3); the run is recorded in
+[`../docs/acceptance-android.md`](../docs/acceptance-android.md). Every command below ran as shown then, with two
+exceptions in the emulator section: `adb wait-for-device` (that run polled `sys.boot_completed` only, the loop after
+it), and the block that exports `PUBKY_EMULATOR_SDK` and `PUBKY_EMULATOR_OUT`, creates the output directory and runs
+`ci-android-emulator.sh instrument`, which was written after the run and has not been run as shown.
+Everything goes under your home directory: no sudo, no Homebrew, no change to your shell profile or to Xcode. Steps 1
+to 3 take about 4 GB on disk (the JDK 335 MB, the SDK 3.6 GB, most of it the NDK).
 
 1. JDK: download Temurin `jdk-21.0.13.1+2` for macOS aarch64,
    `https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz`,
    check `shasum -a 256` gives `48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14`, and extract it
-   under `~/.local/jdks`. `JAVA_HOME` is then `~/.local/jdks/jdk-21.0.13.1+2/Contents/Home`.
+   with `mkdir -p ~/.local/jdks && tar -xzf <archive> -C ~/.local/jdks`.
 2. Command-line tools 22.0: download
-   `https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip`, check `shasum -a 1`
-   gives `c4e0dbc53f1a4ce04fc2b11d4e2c4675001a95af` (the checksum Google publishes in its repository manifest), and
-   unzip it so that `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager` exists.
-3. With `JAVA_HOME` set: `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$HOME/Android/Sdk" --licenses`,
-   then `... --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"`, and
-   `export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/30.0.16248370"`.
-4. Rust: install [rustup](https://rustup.rs); Python 3.9 or later must be on `PATH`. From the repository root, with
-   `ANDROID_NDK_HOME` set, run `scripts/build-android-rust.sh` (rustup fetches Rust 1.99.1 and the Android targets; the
-   script uses the NDK's `darwin-x86_64` tools).
+   `https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip` and check `shasum -a 1`
+   gives `c4e0dbc53f1a4ce04fc2b11d4e2c4675001a95af` (the checksum Google publishes in its repository manifest). The
+   archive's top directory is `cmdline-tools/`, and sdkmanager must sit under a directory named for its version, so
+   unzip it elsewhere and move that directory into place:
+
+   ```sh
+   mkdir -p ~/Android/Sdk/cmdline-tools
+   unzip -q <archive> -d <empty directory>
+   mv <empty directory>/cmdline-tools ~/Android/Sdk/cmdline-tools/22.0   # .../22.0/bin/sdkmanager now exists
+   ```
+
+3. Set the environment for this shell (every later step needs it; the Linux script's `--print-env` does the same):
+
+   ```sh
+   export JAVA_HOME="$HOME/.local/jdks/jdk-21.0.13.1+2/Contents/Home"
+   export ANDROID_HOME="$HOME/Android/Sdk"
+   export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+   ```
+
+   Then accept the licences and install the packages; sdkmanager checks each download against Google's SHA-1:
+
+   ```sh
+   ~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$ANDROID_HOME" --licenses
+   ~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$ANDROID_HOME" \
+     --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"
+   ```
+
+4. Rust: install [rustup](https://rustup.rs) if you have none (an existing one works); Python 3.9 or later must be on
+   `PATH`. From the repository root run `scripts/build-android-rust.sh` (rustup fetches Rust 1.99.1 and the Android
+   targets; the script uses the NDK's `darwin-x86_64` tools, which are universal binaries and run natively). A cold
+   run took 4 minutes. Its "Unable to auto-format ... using ktlint" warnings are expected: nothing here installs
+   ktlint.
 5. `echo "sdk.dir=$HOME/Android/Sdk" > android/local.properties`, then `cd android && ./gradlew assembleDebug`.
 
 `gradle/verification-metadata.xml` already lists the macOS `aapt2` artifact, which AGP picks by host OS.
+
+### An ARM64 emulator on the Mac
+
+The ARM64 twin of CI's image: API 37.2, Google APIs, arm64-v8a with 16 KiB pages (`google_apis_ps16k`, r8), on
+emulator 37.3.10 (the revision CI pins) with platform-tools 37.0.3. About 10 GB more on disk (the image 8.2 GB, the
+emulator 1.2 GB) and 1.5 GB for the AVD. With the environment from step 3:
+
+```sh
+~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$ANDROID_HOME" \
+  --install "emulator" "platform-tools" "system-images;android-37.2;google_apis_ps16k;arm64-v8a"
+echo no | ~/Android/Sdk/cmdline-tools/22.0/bin/avdmanager create avd -n pubky-arm64 \
+  -k "system-images;android-37.2;google_apis_ps16k;arm64-v8a" -d pixel_6
+```
+
+avdmanager prints "Could not load devices from .../devices.xml" for this image and still creates a complete AVD. To
+match CI's AVD, set `hw.ramSize=4096`, `disk.dataPartition.size=6G` and `hw.keyboard=yes` in
+`~/.android/avd/pubky-arm64.avd/config.ini`. Boot it headless with CI's flags (hardware accelerated through macOS's
+Hypervisor framework; it booted in 25 s), wait for `sys.boot_completed`, then turn animations off as CI does:
+
+```sh
+~/Android/Sdk/emulator/emulator -avd pubky-arm64 -no-window -no-audio -no-boot-anim -no-snapshot \
+  -gpu swiftshader_indirect -camera-back none -camera-front none -accel on &
+~/Android/Sdk/platform-tools/adb wait-for-device
+until [ "$(~/Android/Sdk/platform-tools/adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 5; done
+for s in window_animation_scale transition_animation_scale animator_duration_scale; do
+  ~/Android/Sdk/platform-tools/adb shell settings put global "$s" 0
+done
+~/Android/Sdk/platform-tools/adb shell getprop ro.product.cpu.abi   # arm64-v8a
+~/Android/Sdk/platform-tools/adb shell getconf PAGE_SIZE            # 16384
+```
+
+Then run the emulator commands under [Commands](#commands) from `android/`. The script CI uses,
+`../scripts/ci-android-emulator.sh`, refuses `install` and `start` off Linux with KVM, but its `instrument`,
+`instrument-self` and `launch` commands only need `adb` and run on the Mac. Only `start` and `stop` create the output
+directory, so create it yourself; its default, `./emulator-output`, is not git-ignored, so put it under
+`android/build/`. From the repository root:
+
+```sh
+export PUBKY_EMULATOR_SDK="$HOME/Android/Sdk"
+export PUBKY_EMULATOR_OUT="$PWD/android/build/emulator-output"
+mkdir -p "$PUBKY_EMULATOR_OUT"
+apk=android/app/build/outputs/apk
+scripts/ci-android-emulator.sh instrument $apk/debug/app-debug.apk \
+  $apk/androidTest/debug/app-debug-androidTest.apk app.pubky.mobile.debug
+```
+
+`instrument-self` and `launch` take the arguments CI's `android-emulator` job gives them (`.github/workflows/ci.yml`),
+with the APKs from `android/*/build/outputs/apk/`; the script reads the runner's `OK (n tests)` as in CI. Stop the
+emulator with `~/Android/Sdk/platform-tools/adb emu kill`, and Gradle with `./gradlew --stop` from `android/`.
 
 ## Commands
 
@@ -357,6 +439,39 @@ In the R8 run the callbacks the tests pass are plain classes left to R8, as M3's
 keeps the bindings (the test bindings' package is under `app.pubky.rustadapter.ffi`). `proguard-test.pro` keeps what the
 test manifest names and the test library's JNI method.
 
+### Binding contract: the crate's data rules in Kotlin
+
+A returning user's Android build must write the bytes and IDs the iPhone app writes. The tests in
+`rust-adapter/src/androidTest/kotlin/app/pubky/rustadapter/contract/` call the generated bindings against the app's
+library (loaded, never initialised, as in `BindingLifetimeTest`, so nothing reaches a network) and compare with values
+written into the tests, never with what the call under test returns. CI runs them in the debug test APK and with R8 over
+the whole test APK.
+
+- `PostBytesContractTest`: `v1_create_post`, `v1_edit_post`, `v1_create_article` and `v1_edit_article` give exactly the
+  JSON written in the test, with non-ASCII text, emoji (a skin tone, a ZWJ sequence), line breaks, tabs, quotes,
+  backslashes, U+2028, a control character, attachments, a parent, an embed, a lock and unknown members kept on edit;
+  one case compares the UTF-8 bytes. IDs and paths hold the time, decoded in the test (Crockford base32). A first
+  version's IDs must fall between two clock readings around the call. An edit's ID must be above the head and, by the
+  crate's successor rule, either between the clock readings or, when the clock is not past the head, within one minute
+  above it. A string with a lone surrogate never reaches Rust: the bindings' encoder throws `CharacterCodingException`.
+- `MediaIdsContractTest`: `v1_create_file` and `v1_hash_bytes` for the crate's `[1, 2]` vector and for a zero byte,
+  zero and high bytes, all 256 byte values, two chunks and 1 MiB, against IDs and hashes computed beforehand with a
+  BLAKE3 implementation written apart from the crate; how the declared type picks the extension (case, parameters, an
+  unknown or empty type giving `bin`); empty data refused; `v1_media_filename` and `media_type_for_filename` on the
+  crate's own cases.
+- `ValidationLimitsContractTest`: `v1_validation_limits_json`, read with Android's `org.json`, holds exactly the 34
+  limits of pubky-social-specs 1.0.0 with their values, each a JSON integer (or an array of strings); note content, attachment count, alt and name, article title
+  and body, tag label, profile name and bio are accepted at their limit and refused one past it, measured in code
+  points (every input at and past a limit is characters outside the BMP, so a count of UTF-16 units would differ). Not at the limit: the 100 MiB media cap, the post and object
+  byte caps, and the collection, feed, link and bookmark limits.
+- `TypedErrorsContractTest`: `SpecsError` and `AppError` arrive as their generated variants with their messages
+  intact. `AppError::Validation` (a bad key, refused before the TLS gate) and `AppError::Network` (the closed gate) come
+  from Rust; the variants that need a homeserver or a session are checked on the Kotlin side only, by feeding the
+  bindings' reader the bytes Rust writes for each (`Server`'s `u16` status at 65 535 included).
+
+The expected values were also checked against a host build of the crate through UniFFI's Python bindings before the
+first emulator run; that check is not part of the build.
+
 ## Emulator check
 
 There is no physical Android phone; every Android result is an emulator result, recorded as one. This Linux server
@@ -378,8 +493,11 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
   `android-adapter-test-apks`), and keeps the emulator's log, logcat, the instrumentation output and
   the screenshot as the `android-emulator-output` artifact for 14 days.
 
-The script refuses to run without a usable `/dev/kvm`, so it never starts an emulator on this server. arm64-v8a is
-built and checked statically only: no ARM64 emulator runs in CI.
+The script's `install` and `start` refuse to run without a usable `/dev/kvm` on Linux x86_64, so it never starts an
+emulator on this server (its other commands only drive `adb`). No ARM64
+emulator runs in CI: there, arm64-v8a is built and checked statically only. The same steps run on an arm64-v8a emulator
+on the maintainer's MacBook ([An ARM64 emulator on the Mac](#an-arm64-emulator-on-the-mac)), by hand, with each run
+recorded in the acceptance file.
 
 ## Pins
 

@@ -15,7 +15,7 @@ Paths in this file are from the repository root, and the scripts run from there;
 - Linux x86_64: `scripts/bootstrap-android.sh` installs the pinned JDK, Android command-line tools, SDK platform,
   build tools and NDK into your home directory, checking every download against a pinned checksum; then
   `eval "$(scripts/bootstrap-android.sh --print-env)"` sets `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME`. Apple
-  Silicon: the manual steps in `android/README.md`, not yet run on a Mac.
+  Silicon: the manual steps in `android/README.md` ("Setup on Apple Silicon"), with an ARM64 emulator.
 - `scripts/build-android-rust.sh` builds the shared crate for arm64-v8a and x86_64, generates its Kotlin bindings and
   checks the libraries, into the git-ignored `android/rust-adapter/generated/`. The Gradle build needs it: run it once
   per checkout and again after any change under `rust/`.
