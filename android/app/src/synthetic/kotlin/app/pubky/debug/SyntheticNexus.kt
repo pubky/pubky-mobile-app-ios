@@ -349,6 +349,12 @@ class SyntheticNexus(
     @Synchronized
     private fun currentFeed(): List<NexusPost> = arrived + feed
 
+    /** Nexus has indexed [post], which is in the feed from now on: for tests, as nothing in the app sends it any. */
+    @Synchronized
+    fun index(post: NexusPost) {
+        arrived = listOf(post) + arrived
+    }
+
     @Synchronized
     private fun arrive() {
         firstPageRequests += 1

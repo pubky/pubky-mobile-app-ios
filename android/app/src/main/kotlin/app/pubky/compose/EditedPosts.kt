@@ -25,6 +25,8 @@ class EditedPosts internal constructor(
     /** By composite id. */
     private var entries by mutableStateOf(emptyMap<String, Entry>())
 
+    internal val isEmpty: Boolean get() = entries.isEmpty()
+
     /**
      * The homeserver accepted [edit], made of [original]: call it then, not before. It is in place before this first suspends. Then the
      * cached pages with the old text are dropped.

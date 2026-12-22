@@ -54,4 +54,28 @@ class VisibleFeedTest {
         assertEquals(Body.Paging, VisibleFeed(state(hidden), muted).body)
         assertEquals(failed, (VisibleFeed(state(hidden, error = failed), muted).body as Body.PagingFailed).error)
     }
+
+    @Test
+    fun theViewersNewPostsComeFirstAndTheirDeletedOnesAreLeftOutWithoutMovingTheEnd() {
+        val own = post(AUTHOR_A, "OWN")
+        val state = state(shown, post(AUTHOR_A, "A2"))
+        val visible = VisibleFeed(state, muted, onTop = listOf(own), removed = setOf(shown.id))
+        assertEquals(listOf(own.id, "$AUTHOR_A:A2"), visible.posts.map { it.id })
+        assertFalse(visible.endsHidden)
+
+        // The last loaded post is what paging goes by, whatever is above it.
+        assertTrue(VisibleFeed(state(shown), emptySet(), onTop = listOf(own), removed = setOf(shown.id)).endsHidden)
+        assertFalse(VisibleFeed(state(shown), emptySet(), onTop = listOf(own)).endsHidden)
+    }
+
+    @Test
+    fun aMutedAuthorsPostStaysHiddenInWhatIsPutOnTopToo() {
+        assertEquals(listOf(shown), VisibleFeed(state(shown), muted, onTop = listOf(hidden)).posts)
+    }
+
+    @Test
+    fun aListWhoseEveryPostWasDeletedIsEmptyAndNotMuted() {
+        assertEquals(Body.Empty, VisibleFeed(state(shown, reachedEnd = true), muted, removed = setOf(shown.id)).body)
+        assertEquals(Body.Posts, VisibleFeed(state(reachedEnd = true), muted, onTop = listOf(shown)).body)
+    }
 }

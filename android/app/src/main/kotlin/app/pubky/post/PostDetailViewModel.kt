@@ -45,6 +45,8 @@ import kotlinx.coroutines.withContext
  *   refreshes, a miss as loading. A failure is shown only where there is nothing to show instead; a refresh that fails
  *   leaves what is there, without a word, as on iOS.
  * - [seed] is the post as Home already has it, shown at once while the post itself is read.
+ * - A post the viewer has just published ([seedIsLocal]) may be unknown to Nexus: until it is found there, replies that cannot
+ *   be loaded are none yet, not an error, as on iOS.
  * - An article is read, on [reading], before it shows: a long one would hold the main thread. Until then the post is loading.
  * - The parent (a reply's `replied`) is not on iOS's screen; it is read like the post, under the post's own cache key,
  *   so following it finds it there.
@@ -65,8 +67,10 @@ class PostDetailViewModel(
     /** Where an article's pictures are; without it none is shown. */
     private val pictureUrls: PictureUrls? = null,
     private val reading: CoroutineDispatcher = Dispatchers.Default,
+    /** Whether [seed] is the app's own copy of what the viewer has just published. */
+    private var seedIsLocal: Boolean = false,
 ) : ViewModel() {
-    private val compositeId = "${link.author}:${link.id}"
+    internal val compositeId = "${link.author}:${link.id}"
 
     /** The seed, while it is an article that is still to be read. */
     private var unreadSeed = seed?.takeIf { it.id == compositeId && isArticle(it.details) }
@@ -172,6 +176,7 @@ class PostDetailViewModel(
         var article: OpenArticle? = null
         val cached = cached { repository -> repository.cachedPost(compositeId, reader.viewer).also { article = it.valueOrNull?.let { post -> read(post) } } }
         val post = cached.valueOrNull
+        if (post != null) seedIsLocal = false
         mutableState.update {
             when {
                 post != null -> it.showing(post, article)
@@ -188,6 +193,7 @@ class PostDetailViewModel(
                 repository.fetchPost(link.author, link.id, reader.viewer, epoch).let { it to read(it) }
             }
             currentCoroutineContext().ensureActive()
+            seedIsLocal = false
             mutableState.update { it.showing(post, article) }
         } catch (error: NexusException) {
             currentCoroutineContext().ensureActive()
@@ -261,7 +267,7 @@ class PostDetailViewModel(
                 isIncomplete = true
                 return
             }
-            mutableState.update { if (it.replies.isEmpty()) it.copy(repliesPhase = LoadPhase.Failed(error)) else it }
+            mutableState.update { if (it.replies.isEmpty()) it.copy(repliesPhase = if (seedIsLocal) LoadPhase.Loaded else LoadPhase.Failed(error)) else it }
         }
     }
 
@@ -313,10 +319,20 @@ class PostDetailViewModel(
         private const val KEY_ROW = "post.anchorRow"
         private const val KEY_OFFSET = "post.anchorOffset"
 
-        fun factory(reader: NexusReader, link: PostLink.Post, pictureUrls: PictureUrls?, seed: () -> TimelinePost?): ViewModelProvider.Factory =
-            viewModelFactory {
-                initializer { PostDetailViewModel(reader, link, createSavedStateHandle(), seed(), pictureUrls) }
+        /** [local] is asked for the viewer's own copy when there is no [seed]. */
+        fun factory(
+            reader: NexusReader,
+            link: PostLink.Post,
+            pictureUrls: PictureUrls?,
+            seed: () -> TimelinePost?,
+            local: () -> TimelinePost?,
+        ): ViewModelProvider.Factory = viewModelFactory {
+            initializer {
+                val loaded = seed()
+                val own = if (loaded == null) local() else null
+                PostDetailViewModel(reader, link, createSavedStateHandle(), loaded ?: own, pictureUrls, seedIsLocal = own != null)
             }
+        }
     }
 }
 
@@ -324,4 +340,4 @@ internal val TimelinePost.repliedUri: String? get() = post.relationships.replied
 
 private val TimelinePage.isShort: Boolean get() = (returned ?: posts.size) < NexusPolicy.STREAM_MAX_LIMIT
 
-private fun TimelinePost.asEmbedded() = EmbeddedPost(post, author, attachments)
+internal fun TimelinePost.asEmbedded() = EmbeddedPost(post, author, attachments)

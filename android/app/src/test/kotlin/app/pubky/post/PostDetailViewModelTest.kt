@@ -151,7 +151,8 @@ class PostDetailViewModelTest {
         seed: TimelinePost? = null,
         reading: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         reader: NexusReader = reader(nexus, cache, viewer),
-    ): PostDetailViewModel = PostDetailViewModel(reader, PostLink.Post(AUTHOR, POST), saved, seed, reading = reading)
+        seedIsLocal: Boolean = false,
+    ): PostDetailViewModel = PostDetailViewModel(reader, PostLink.Post(AUTHOR, POST), saved, seed, reading = reading, seedIsLocal = seedIsLocal)
 
     private fun TestScope.reader(nexus: FakeThread, cache: NexusCache, viewer: String): NexusReader {
         val client = NexusClient(nexus, StandardTestDispatcher(testScheduler))
@@ -242,6 +243,33 @@ class PostDetailViewModelTest {
         assertEquals("the post", holder.content)
         assertEquals(LoadPhase.Loaded, holder.now.postPhase)
         assertNull("another post is no seed", holder(nexus, seed = seed.copy(post = seed.post.copy(details = seed.details.copy(id = "OTHER")))).now.post)
+    }
+
+    /** iOS `seedIsLocal`: Nexus not knowing the viewer's new post yet is no error, but not knowing any other is. */
+    @Test
+    fun aPostOfTheViewersOwnThatNexusLacksHasNoRepliesUntilNexusHasIt() = test {
+        val seed = checkNotNull(opened(FakeThread()).now.post)
+        cache().removeAll()
+        fun lacking() = FakeThread(post = null).apply { failing += Kind.REPLIES }
+        val other = holder(lacking(), seed = seed).also { it.onAppear() }
+        advanceUntilIdle()
+        assertTrue(other.now.repliesPhase is LoadPhase.Failed)
+
+        val nexus = lacking()
+        val holder = holder(nexus, seed = seed, seedIsLocal = true).also { it.onAppear() }
+        advanceUntilIdle()
+        assertEquals("the post", holder.content)
+        assertEquals(LoadPhase.Loaded to LoadPhase.Loaded, holder.now.postPhase to holder.now.repliesPhase)
+        assertEquals(emptyList<String>(), holder.replyIds)
+
+        // Once Nexus has it, replies that fail are an error again.
+        nexus.post = post(POST, "the post")
+        nexus.hold(Kind.REPLIES)
+        holder.refresh()
+        advanceUntilIdle()
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertTrue(holder.now.repliesPhase is LoadPhase.Failed)
     }
 
     @Test

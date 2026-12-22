@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.home.HomeTimelineViewModel
 import app.pubky.home.REFLOW_FONT_SCALE
 import app.pubky.home.TimelineList
@@ -79,9 +80,12 @@ fun UserProfileRoute(
     key(reader.viewer) {
         val holder: ProfileViewModel =
             viewModel(key = "profile:${reader.viewer}", factory = ProfileViewModel.factory(reader, pubky))
-        val state by holder.state.collectAsStateWithLifecycle()
+        val loaded by holder.state.collectAsStateWithLifecycle()
         LaunchedEffect(holder) { holder.onAppear() }
-        val user = state.user
+        val own = LocalOwnPosts.current
+        // The viewer's own counts, with what they have just published and deleted.
+        val user = loaded.user?.let { own?.shown(it) ?: it }
+        val state = if (user === loaded.user) loaded else loaded.copy(user = user)
         val tabs = rememberSaveableStateHolder()
         Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_USER_PROFILE)) {
             ScreenTopBar(if (user == null) stringResource(R.string.profile_title) else shownName(user.details), back, TestTags.PROFILE_BACK)

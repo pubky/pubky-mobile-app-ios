@@ -1160,7 +1160,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest` and `OwnPostsJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1758,7 +1758,24 @@ epoch of that login; iOS removes them one by one, whoever's the cache is by then
 nothing is shown, recorded or dropped, and a post prepared in another login is not recorded, where iOS relies on its models
 going away with their screen.
 
-Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, and `AccountFeedTest` for the end of a login (JVM).
+The screens ask it, and with nothing recorded they show the very objects Nexus gave:
+
+- **Cards** take a post as Nexus gave it and show `OwnPosts.shown` of it and of the post it reposts (`LocalOwnPosts`): the edited text,
+  then the counts, or a tombstone. So does what a reply answers, and an article on its own screen. Tags and attachments are untouched,
+  so what is blurred stays blurred. The counts are worked out once, from Nexus's.
+- **Home and a profile's lists** (`VisibleFeed`) put the new posts on top and leave out the deleted ones and those by muted authors, new
+  ones included. The holder keeps only what Nexus gave, so the cursor, the end and the asking for the next page stay its own. A new
+  post that arrives while the very top is shown is seen, as after a refresh; anywhere else the list stays where it is.
+- **A post's own screen** puts new replies after the loaded ones and asks for the next page when the last loaded one is on screen. It
+  opens a post Nexus does not know yet from the viewer's own copy, with "No replies yet." where the replies cannot be loaded, as on
+  iOS; what a reply answers, which iOS does not show, falls back to that copy too. A post deleted there becomes the placeholder.
+- **The viewer's own profile** counts their new and deleted posts and replies.
+- Each list tells `OwnPosts` what Nexus gave it (`reconcile`) in an effect. As on iOS, a post one list has brought then leaves another that
+  was loaded before, until that one refreshes.
+
+Nothing in any build records yet. Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, `OwnPostsTest`, `VisibleFeedTest`,
+`PostDetailViewModelTest`, and `AccountFeedTest` for the end of a login (JVM); `OwnPostsJourneyTest` records into the synthetic feed
+(emulator).
 
 ### Drafts
 

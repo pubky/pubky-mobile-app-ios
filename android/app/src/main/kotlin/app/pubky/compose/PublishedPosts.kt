@@ -48,6 +48,8 @@ class PublishedPosts internal constructor(
     /** In the order they were recorded. */
     private var entries by mutableStateOf(emptyList<Entry>())
 
+    internal val isEmpty: Boolean get() = entries.isEmpty()
+
     private fun current(): List<Entry> {
         if (entries.isEmpty() || !reader.isOpen) return emptyList()
         val at = now()

@@ -23,6 +23,8 @@ class DeletedPosts internal constructor(
     /** By composite id. */
     private var entries by mutableStateOf(emptyMap<String, Entry>())
 
+    internal val isEmpty: Boolean get() = entries.isEmpty()
+
     /** The posts whose deletion is on its way. */
     private var pending by mutableStateOf(emptySet<String>())
 
@@ -47,6 +49,9 @@ class DeletedPosts internal constructor(
 
     /** Whether lists leave [post] out: deleted, and nothing keeps it. */
     fun hides(post: TimelinePost): Boolean = current()[post.id]?.isRemoved == true
+
+    /** The posts lists leave out, by composite id. */
+    val removedIds: Set<String> get() = current().filterValues { it.isRemoved }.keys
 
     fun visible(posts: List<TimelinePost>): List<TimelinePost> {
         val current = current()

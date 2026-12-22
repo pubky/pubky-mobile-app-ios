@@ -43,6 +43,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.moderation.LocalProtections
 import app.pubky.moderation.Protections
 import app.pubky.nexus.EmbeddedPost
@@ -66,6 +67,26 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+
+/**
+ * [post], as Nexus gave it, with what the viewer has done to it since ([app.pubky.compose.OwnPosts.shown]). It is asked here, so a list hands the
+ * post over as it was loaded. The rest is [ShownPostCard]'s.
+ */
+@Composable
+fun PostCard(
+    post: TimelinePost,
+    viewer: String?,
+    now: Long,
+    modifier: Modifier = Modifier,
+    mentionNames: MentionNames? = null,
+    textCache: PostTextCache = PostTextCache.shared,
+    openPost: ((PostLink.Post) -> Unit)? = null,
+    openProfile: ((PostLink.Profile) -> Unit)? = null,
+    isExpanded: Boolean = false,
+) {
+    val shown = LocalOwnPosts.current?.shown(post) ?: post
+    ShownPostCard(shown, viewer, now, modifier, mentionNames, textCache, openPost, openProfile, isExpanded)
+}
 
 /**
  * A post in the list, read only: the iPhone app's `PostCardView` (`PubkyApp/Views/Components/PostCardView.swift`) for a
@@ -94,19 +115,19 @@ import java.util.Locale
  * offers each once.
  */
 @Composable
-fun PostCard(
+private fun ShownPostCard(
     post: TimelinePost,
     viewer: String?,
     now: Long,
-    modifier: Modifier = Modifier,
+    modifier: Modifier,
     /** Null shows every mention as its short pubky. */
-    mentionNames: MentionNames? = null,
-    textCache: PostTextCache = PostTextCache.shared,
+    mentionNames: MentionNames?,
+    textCache: PostTextCache,
     /** Null leaves the card, and the posts it leads to, without a way to open them. */
-    openPost: ((PostLink.Post) -> Unit)? = null,
+    openPost: ((PostLink.Post) -> Unit)?,
     /** Null leaves the author, and the people its text mentions, without a way to open them. */
-    openProfile: ((PostLink.Profile) -> Unit)? = null,
-    isExpanded: Boolean = false,
+    openProfile: ((PostLink.Profile) -> Unit)?,
+    isExpanded: Boolean,
 ) {
     val deleted = post.isTombstone
     val protections = LocalProtections.current
