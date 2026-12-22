@@ -359,9 +359,13 @@ const HASH_CHUNK: usize = 64 * 1024;
 ///
 /// - `AppError::Validation`, with `v1_create_file`'s message, for what that refuses: a bad author, an empty file, one over
 ///   the limit (refused from its size, before it is read).
-/// - `AppError::NotFound` when `path` gives no whole file: nothing there, not a regular file, not readable, or its length
-///   changed while it was read. A change that keeps the length is not noticed, so stage the file first.
+/// - `AppError::NotFound` when `path` gives no whole file: nothing there, not a regular file, not readable, or a length
+///   that changed. A change of length is noticed up to the last read that gives data, and growth also at the end; a
+///   change that keeps the length is not noticed. So stage the file first.
 /// - `AppError::Cancelled` once `cancel` is cancelled. The file is no longer being read when this returns.
+///
+/// A caller that abandons the call has to cancel `cancel`: dropping the future alone leaves the file being read to its
+/// end.
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn v1_create_file_from_path(
     author: String,
@@ -1342,6 +1346,7 @@ mod tests {
         assert_eq!(streamed.size, size);
         assert_eq!(fields(streamed), fields(whole));
         assert!(path_growth < 8 * MIB, "{path_growth} KiB");
-        assert!(bytes_growth >= 100 * MIB, "{bytes_growth} KiB");
+        // Below the file's 100 MiB: resident memory is not counted to the page.
+        assert!(bytes_growth >= 90 * MIB, "{bytes_growth} KiB");
     }
 }
