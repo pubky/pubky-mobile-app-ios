@@ -4,6 +4,7 @@ import app.pubky.nexus.NexusConfiguration
 import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusUserDetails
+import app.pubky.posttext.WebUrl
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -18,6 +19,12 @@ class PictureUrls(configuration: NexusConfiguration) {
 
     /** A picture attachment as a post draws it: the `feed` variant, else `main`. */
     fun attachment(file: NexusFileDetails): String = endpoints.fileUrl(file.urls.feedOrMain)
+
+    /** A file as it was uploaded, which the full-screen viewer shows: the `main` variant. */
+    fun full(file: NexusFileDetails): String = endpoints.fileUrl(file.urls.main)
+
+    /** Where a file opens in the browser: [full], and only where a picture could come from too; else null. */
+    fun download(file: NexusFileDetails): WebUrl? = full(file).takeIf(::allows)?.let(WebUrl::parse)
 
     /** Only `https`, only the configured CDN's host and port, and no user name or password in the address. */
     fun allows(url: String): Boolean {

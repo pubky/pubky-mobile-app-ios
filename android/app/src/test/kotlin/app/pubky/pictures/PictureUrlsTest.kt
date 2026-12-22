@@ -47,6 +47,10 @@ class PictureUrlsTest {
     fun everyAddressBuiltFromWhatNexusSaysIsAllowed() {
         val hostile = listOf("https://attacker.example/x.png", "../../../x", "//attacker.example/a/b", "a@attacker.example/b.png/feed", "a/b?c#d")
         for (path in hostile) assertTrue(path, urls.allows(urls.attachment(file("image/png", path))))
+        for (path in hostile) {
+            val file = file("application/pdf", path).run { copy(urls = urls.copy(main = path)) }
+            assertEquals(path, "cdn.example", urls.download(file)?.host)
+        }
         assertTrue(urls.allows(checkNotNull(urls.avatar(user("../x@attacker.example", image = "yes")))))
     }
 
@@ -63,6 +67,7 @@ class PictureUrlsTest {
         val v1 = checkNotNull(NexusFileDetails.v1Media("pubky://$owner/pub/social/v1/files/$name", CrateRulesV1MediaNames))
         assertEquals("https://cdn.example/v1/static/files/$owner/$name/feed", urls.attachment(v1))
         assertEquals("https://cdn.example/static/files/$owner/0032FILE/feed", urls.attachment(file("image/png", "$owner/0032FILE/feed")))
+        assertEquals("as it was uploaded", "https://cdn.example/v1/static/files/$owner/$name/main", urls.full(v1))
     }
 
     private fun user(id: String, image: String?) = NexusUserDetails(id = id, name = "Someone", image = image, indexedAt = 7)

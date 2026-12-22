@@ -1,5 +1,6 @@
 package app.pubky.home
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.getBoundsInRoot
@@ -8,8 +9,8 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -55,7 +56,7 @@ class MediaJourneyTest {
     }
 
     @Test
-    fun aCardShowsFourPicturesAndTheRestOnThePostsOwnScreenWhereATapOnOneLeads() {
+    fun aCardShowsFourPicturesAndThePostsOwnScreenTheRest() {
         show()
         // Two pictures, one of each file format, and their author's.
         val two = SyntheticNexus.compositeId(SyntheticNexus.ADA, 10)
@@ -71,10 +72,10 @@ class MediaJourneyTest {
         scrollTo(six)
         waitFor { count(TestTags.PICTURE_LOADED, six) == 4 }
         assertEquals(1, count(TestTags.POST_MEDIA_MORE, six))
-        val files = nexus.filesOf(six)
         assertEquals("Cy's own picture is missing", 0, count(TestTags.AVATAR_PICTURE, six))
 
-        inCard(TestTags.media(files[0].uri), six).performClick()
+        // Not with a tap, which on a picture opens the viewer (`MediaViewerJourneyTest`).
+        card(six).performSemanticsAction(SemanticsActions.OnClick)
         waitFor { exists(TestTags.SCREEN_POST) && !exists(TestTags.SCREEN_HOME) }
         waitFor { count(TestTags.PICTURE_LOADED, six) == 6 }
         assertEquals(0, count(TestTags.POST_MEDIA_MORE, six))
