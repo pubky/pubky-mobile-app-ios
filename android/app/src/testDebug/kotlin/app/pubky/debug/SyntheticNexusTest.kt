@@ -7,6 +7,9 @@ import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
+import app.pubky.posttext.PostContentParser
+import app.pubky.posttext.PostLink
+import app.pubky.posttext.TextStyleMark
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -122,6 +125,21 @@ class SyntheticNexusTest {
         val root = folder.newFolder("fresh")
         assertEquals(1_000L, syntheticOrigin(root, 1_000L))
         assertEquals("no cache directory yet: the recorded origin does not apply", 2_000L, syntheticOrigin(root, 2_000L))
+    }
+
+    @Test
+    fun itsPostsShowEveryKindOfTextAndLinkOnlyToReservedDomains() = runTest(timeout = 10.seconds) {
+        val nexus = source()
+        val texts = repository(nexus).fetchPosts(nexus.compositeIds, SyntheticNexus.VIEWER.id).posts
+            .map { PostContentParser.parse(it.details.content) }
+        val runs = texts.flatMap { it.runs }
+        assertEquals(TextStyleMark.entries.toSet(), runs.flatMap { it.marks }.toSet())
+        val links = runs.mapNotNull { it.link }
+        assertTrue(links.any { it is PostLink.Tag } && links.any { it is PostLink.Post })
+        assertTrue(texts.flatMap { it.mentionedPubkys }.containsAll(listOf(SyntheticNexus.CY.id, SyntheticNexus.DEE.id, SyntheticNexus.UNINDEXED.id)))
+        val hosts = links.filterIsInstance<PostLink.External>().map { it.url.host }
+        assertTrue(hosts.isNotEmpty())
+        assertEquals(emptyList<String>(), hosts.filterNot { ".$it".endsWith(".example.com") })
     }
 
     @Test

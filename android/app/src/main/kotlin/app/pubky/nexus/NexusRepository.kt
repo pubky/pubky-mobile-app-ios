@@ -267,9 +267,9 @@ class NexusRepository(
 
     /**
      * Details for a set of users, keyed by pubky: fresh cached details first, then one `users/by_ids` request for the
-     * rest. Unknown ones are left out.
+     * rest. Unknown ones are left out. The answer is stored under [epoch] as [fetchTimeline] stores.
      */
-    suspend fun fetchUserDetails(pubkys: Collection<String>, viewer: String?): Map<String, NexusUserDetails> {
+    suspend fun fetchUserDetails(pubkys: Collection<String>, viewer: String?, epoch: Long? = null): Map<String, NexusUserDetails> {
         val found = HashMap<String, NexusUserDetails>()
         val missing = mutableListOf<String>()
         for (pubky in pubkys.toSortedSet()) {
@@ -277,7 +277,7 @@ class NexusRepository(
             if (fresh != null) found[pubky] = fresh else missing += pubky
         }
         if (missing.isEmpty()) return found
-        val pending = Pending()
+        val pending = epoch?.let { Pending(it) } ?: Pending()
         val users = usersByIds(missing, viewer)
         // The first of a repeated user wins, as on iOS (usersByIds drops the repeats).
         for (user in users) found[user.details.id] = user.details

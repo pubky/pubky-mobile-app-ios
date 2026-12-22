@@ -44,8 +44,13 @@
     <string name="post_age_hours">%dh</string>
     <string name="post_age_days">%dd</string>
 
+    <!-- A web link was tapped and no app on the device opens web pages. -->
+    <string name="post_link_no_browser">No app can open this link.</string>
+
     <!-- What TalkBack says for a card and its parts (iOS's VoiceOver labels). -->
     <string name="post_a11y_tag">Tag %1$s, %2$d</string>
+    <!-- The card's action for a web link in its text: the link's host, or its address when two links share a host. -->
+    <string name="post_a11y_open_link">Open link: %1$s</string>
     <plurals name="post_a11y_tags">
         <item quantity="one">%d tag</item>
         <item quantity="other">%d tags</item>

@@ -52,6 +52,9 @@ class HomeTimelineViewModel(
     private val mutableState = MutableStateFlow(HomeTimelineState())
     val state: StateFlow<HomeTimelineState> = mutableState.asStateFlow()
 
+    /** The names of the people the list's posts mention; it lives as long as the list, across tabs and rotation. */
+    val mentionNames = MentionNames(reader, viewModelScope)
+
     private var loadJob: Job? = null
 
     /** Which load owns [HomeTimelineState.isRefreshing]: a load another one replaced must not clear it. */

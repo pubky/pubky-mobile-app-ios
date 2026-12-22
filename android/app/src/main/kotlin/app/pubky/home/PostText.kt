@@ -1,0 +1,164 @@
+package app.pubky.home
+
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.core.net.toUri
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.pubky.R
+import app.pubky.nexus.NexusPostDetails
+import app.pubky.posttext.InAppLinkResolver
+import app.pubky.posttext.PostLink
+import app.pubky.posttext.PostTextCache
+import app.pubky.posttext.RichText
+import app.pubky.posttext.TextStyleMark
+import app.pubky.posttext.WebUrl
+import app.pubky.ui.theme.PubkyColors
+
+/**
+ * Where tapping a link in post text leads. [actionFor] is the one place that decides which kinds of link can be used: a
+ * kind without an action is drawn as the text around it, takes no taps and is not offered to TalkBack. Profiles, tags
+ * and posts have no screen yet; the slice that brings one gives its kind an action here.
+ */
+class PostLinkHandler(private val openWeb: (WebUrl) -> Unit) {
+    fun actionFor(link: PostLink): (() -> Unit)? = when (link) {
+        is PostLink.External -> ({ openWeb(link.url) })
+        is PostLink.Profile, is PostLink.Tag, is PostLink.Post -> null
+    }
+}
+
+/** A link of a card that TalkBack is offered as an action: what to call it, and what it does. */
+internal class LinkAction(val name: String, val open: () -> Unit)
+
+/**
+ * The most links a card offers TalkBack. Compose throws while describing an item with 32 custom actions or more
+ * (`AndroidComposeViewAccessibilityDelegateCompat`, ui 1.13.1), and a post of short links can hold hundreds.
+ */
+internal const val MAX_LINK_ACTIONS = 24
+
+/**
+ * The usable links of a card's [texts] (its own and the reposted post's, together), once per address and in order, each
+ * named by its host, or by its address when another link shares the host. Only the first [MAX_LINK_ACTIONS]: the links
+ * after them can be tapped but are not offered to TalkBack.
+ */
+internal fun linkActions(texts: List<RichText>, links: PostLinkHandler): List<LinkAction> {
+    val usable = texts.flatMap { it.runs }.mapNotNull { it.link }.distinct()
+        .mapNotNull { link -> links.actionFor(link)?.let { link to it } }
+    val names = usable.map { (link, _) -> InAppLinkResolver.PRODUCTION.label(link) }
+    val uses = names.groupingBy { it }.eachCount()
+    return usable.take(MAX_LINK_ACTIONS).mapIndexed { index, (link, open) ->
+        val shared = uses.getValue(names[index]) > 1
+        LinkAction(if (shared && link is PostLink.External) link.url.address else names[index], open)
+    }
+}
+
+/** The handler for the screen: web links go to the browser. */
+@Composable
+internal fun rememberPostLinkHandler(): PostLinkHandler {
+    val context = LocalContext.current
+    return remember(context) { PostLinkHandler { context.openInBrowser(it) } }
+}
+
+/** Takes a [WebUrl], so only `http` and `https` addresses ever become an intent. */
+private fun Context.openInBrowser(url: WebUrl) {
+    val intent = Intent(Intent.ACTION_VIEW, url.address.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+    try {
+        startActivity(intent)
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(this, R.string.post_link_no_browser, Toast.LENGTH_SHORT).show()
+    }
+}
+
+/** The text to show for a post; articles and collections, whose content is an envelope, stay raw until their own slice. */
+internal fun postText(details: NexusPostDetails, cache: PostTextCache): RichText =
+    if (details.kind == "long" || details.kind == "collection") RichText.plain(details.content) else cache.text(details.content)
+
+/**
+ * A post's text (iOS `PostTextView`): its looks, the names of the people it mentions once known, and its links.
+ *
+ * To accessibility services it is the words alone: the card offers its links as actions ([linkActions]), and a link left
+ * in the text would be offered a second time. A link, or the part of one, cut off by [maxLines] takes no taps: Compose
+ * counts everything after the ellipsis as part of the last line, so it is left out here.
+ */
+@Composable
+internal fun PostText(
+    text: RichText,
+    mentionNames: MentionNames?,
+    links: PostLinkHandler,
+    maxLines: Int,
+    modifier: Modifier = Modifier,
+) {
+    val named = if (mentionNames == null) text else withNames(text, mentionNames)
+    // Known once the text is laid out; dropping the links after it changes no line.
+    var shownEnd by remember { mutableIntStateOf(Int.MAX_VALUE) }
+    val annotated = remember(named, links, shownEnd) { annotated(named, links, shownEnd) }
+    val words = remember(named) { AnnotatedString(named.text) }
+    Text(
+        text = annotated,
+        style = MaterialTheme.typography.bodyLarge,
+        color = PubkyColors.Foreground,
+        maxLines = maxLines,
+        overflow = TextOverflow.Ellipsis,
+        onTextLayout = { shownEnd = it.getLineEnd(it.lineCount - 1, visibleEnd = true) },
+        modifier = modifier.semantics { this.text = words },
+    )
+}
+
+@Composable
+private fun withNames(text: RichText, mentionNames: MentionNames): RichText {
+    val mentioned = remember(text) { text.mentionedPubkys }
+    if (mentioned.isEmpty()) return text
+    LaunchedEffect(mentionNames, mentioned) { mentionNames.request(mentioned) }
+    val names by mentionNames.names.collectAsStateWithLifecycle()
+    return remember(text, names) { text.withMentionNames(names) }
+}
+
+/** [text] to draw, its usable links ending at [shownEnd]. */
+private fun annotated(text: RichText, links: PostLinkHandler, shownEnd: Int): AnnotatedString = buildAnnotatedString {
+    for (run in text.runs) {
+        val start = length
+        append(run.text)
+        val action = run.link?.let(links::actionFor)
+        val end = minOf(length, shownEnd)
+        if (action != null && start < end) addLink(LinkAnnotation.Clickable(LINK_TAG, LinkStyles) { action() }, start, end)
+        if (run.marks.isNotEmpty()) addStyle(spanStyle(run.marks), start, length)
+    }
+}
+
+private fun spanStyle(marks: Set<TextStyleMark>) = SpanStyle(
+    fontWeight = if (TextStyleMark.BOLD in marks) FontWeight.Bold else null,
+    fontStyle = if (TextStyleMark.ITALIC in marks) FontStyle.Italic else null,
+    fontFamily = if (TextStyleMark.CODE in marks) FontFamily.Monospace else null,
+    textDecoration = if (TextStyleMark.STRIKETHROUGH in marks) TextDecoration.LineThrough else null,
+)
+
+private const val LINK_TAG = "post-link"
+
+/** iOS's tint; underlined while a keyboard has it focused. */
+private val LinkStyles = TextLinkStyles(
+    style = SpanStyle(color = PubkyColors.Brand),
+    focusedStyle = SpanStyle(textDecoration = TextDecoration.Underline),
+)

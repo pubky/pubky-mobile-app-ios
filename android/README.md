@@ -16,9 +16,10 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   sign-in and no real data yet, and no build makes a Nexus request.
 - Home's feed, in the debug build only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
-  page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card. Real feeds wait
-  for M3: sign-in, and the mutes and moderation blur that must gate real data, are still missing; so are filters and
-  saved feeds, rich text, mentions and links, images and link previews, post detail, threads and profiles.
+  page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
+  inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)). Real
+  feeds wait for M3: sign-in, and the mutes and moderation blur that must gate real data, are still missing; so are
+  filters and saved feeds, images and link previews, post detail, threads and profiles.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
@@ -597,11 +598,14 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
 - The card: the repost line, the author's name ("Unnamed" when there is none) with an initial in place of the avatar
   image, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
   reposted post (8 lines) or "Post not found." or the deleted placeholder, an attachment count, tags and counts.
-  Nothing on it is a control yet, and nothing looks like one: tags are labels and counts are figures.
+  Only the web links in its text are controls ([Post text](#post-text)), and nothing else looks like one: tags are
+  labels and counts are figures.
 - Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
   post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
-  (`PostCardSemanticsTest`). Errors are polite live regions. Buttons keep their design height (Try again's capsule is
+  (`PostCardSemanticsTest`). Each web link in the text, and in the reposted post's, is an action of the card ("Open
+  link: example.com", or the whole address when two links share a host), and not also a link inside the text. A card
+  offers its first 24: Compose fails on an item with 32 actions or more. Later links can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule is
   40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
   reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
 
@@ -623,6 +627,46 @@ What survives what:
   first are asked for again as the reader goes down, each post once and none skipped. A new list or a refresh error
   that arrives while the very top is shown keeps the very top, so what it brought, or why it failed, is seen.
 
+### Post text
+
+`app.pubky.posttext` turns a short post's content into `RichText` (runs with their looks, destination and mentioned
+pubky), as iOS's `PostContentParser`, `InAppLinkResolver` and `PostRenderCache` do. It is plain Kotlin with no library
+and no Android class, so JVM tests run it; the regular expressions avoid what the JVM's engine and Android's ICU read
+differently.
+
+- Read: bold, italic, strikethrough, inline code, backslash escapes, character references and `<address>` autolinks, by
+  CommonMark's rules; `#tag`; `pk:` and `pubky` mentions; `http://`, `https://` and `www.` addresses, shown as their
+  host; `pubky://` and pubky.app addresses, shown as the profile, post or tag they lead to. `[text](url)` reads
+  `text (url)`, so an address is never hidden. Headings, lists, line breaks and HTML tags stay as typed.
+- Links: `PostLink` has a case for a profile, a tag, a post and a web address, and `WebUrl` can only be made from an
+  `http` or `https` address with a host. Any other scheme is text, and there is no way to pass one to the browser. The
+  host shown is the one the browser goes to: an address whose host a browser would rewrite (`127.1`, `0x7f000001`), an
+  IPv6 literal, a port over 65535 and a host over 253 characters are text.
+- A link cut off by the card's line limit takes no taps; it is still among the card's actions for TalkBack.
+- Content over 2,000 code points, the crate's limit for these kinds, is shown as it is, so the parser's work is bounded.
+- What can be tapped is decided in one place, `PostLinkHandler.actionFor`: a web link opens in the browser; a profile,
+  tag or post has no screen yet, so its text looks like the text around it, takes no taps and is not offered to TalkBack.
+- `PostTextCache` keeps each parse, by content, within iOS's budget (400,000 characters, least recently used out first).
+- `MentionNames` (in `app.pubky.home`) is iOS's: the mentions on screen are looked up together through the repository's
+  cache-first `fetchUserDetails`, as the feed's viewer, and asked for again after 10 minutes, or the next time they are
+  shown after a failure. Until a name is known, or when there is none, the mention shows the short pubky.
+- Articles and collections still show their raw content.
+- Tested on the JVM (`app.pubky.posttext`, `MentionNamesTest`, `PostLinkHandlerTest`) and on the emulator
+  (`PostTextOnDeviceTest` for Android's own regex engine, `PostTextJourneyTest`, `PostCardSemanticsTest`).
+
+Where it departs from iOS:
+
+- A domain typed alone (`example.com`) is text, as on the web; iOS's `NSDataDetector` links it. Where an address ends
+  (punctuation, brackets, quotes) follows GitHub's autolink rule plus CJK punctuation; iOS's detector has rules of its
+  own, compared only on the cases its tests cover.
+- `[text](url "title")` and `[text](<url>)` keep their address in sight. The web does too. iOS's rewriting misses these forms,
+  so by its code the markdown parser then shows the label alone as the link (not run on iOS here).
+- An internationalised host is shown, and opened, in its ASCII form (`xn--…`). What iOS shows was not checked.
+- Common named character references (`&amp;`, `&mdash;`…) are read, not all of HTML's; numeric ones are.
+- Line breaks and spaces inside inline code are kept as typed. What iOS does with them was not checked.
+- A web link opens at once. iOS asks "Leave Pubky?" first unless that setting is off; Android has no settings yet.
+- Text cannot be selected, and the viewer's own mention takes Nexus's name (iOS prefers the profile saved on the device).
+
 ### Synthetic feed (debug)
 
 `app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container reads Home through
@@ -635,7 +679,8 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   kept while that cache exists, so a later process, after midnight or days later, answers with the posts its cached page
   holds and pages on from its cursor. Each older page repeats the two posts before its cursor; the last page is short.
   Among them: tags, a reply, the viewer's own repost, a quote, a long post, an author without a name and one without a
-  profile, a deleted post, links and mentions as text, attachments, and reposts of a deleted and of a missing post.
+  profile, a deleted post, attachments, reposts of a deleted and of a missing post, and each case of
+  [post text](#post-text): markdown, mentions, links under `example.com`, and other schemes that stay text.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
@@ -645,7 +690,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
 Where Android departs from iOS, and why:
 
 - No navigation bar logo, filters or discovery buttons: the app's name, as a heading, stands in until the drawers come.
-- The card is not a button and has no collect pill, menu or links (no post detail, profiles or writes yet), so it is
+- The card is not a button and has no collect pill or menu (no post detail, profiles or writes yet), so it is
   one accessibility item whose text follows the drawing order; iOS's card is a button labelled "Post by …, time",
   then its parts. What TalkBack says for it has not been heard on a device.
 - Attachments are a count, not media, until media previews come. Articles and collections show their raw content; iOS
@@ -656,9 +701,9 @@ Where Android departs from iOS, and why:
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
   changed owner (both above). Counts and the attachment line use plural resources where iOS interpolates a number.
 
-Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `SyntheticNexusTest`,
-`AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
+`MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
+(`HomeFeedJourneyTest` and `PostTextJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus

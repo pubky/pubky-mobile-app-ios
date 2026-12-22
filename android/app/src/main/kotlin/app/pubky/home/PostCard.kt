@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -20,11 +19,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
@@ -35,8 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pubky.R
 import app.pubky.nexus.EmbeddedPost
+import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.PostTextCache
+import app.pubky.posttext.RichText
 import app.pubky.ui.Avatar
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.InterTight
@@ -51,27 +56,40 @@ import java.util.Locale
 /**
  * A post in the list, read only: the iPhone app's `PostCardView` (`PubkyApp/Views/Components/PostCardView.swift`) for a
  * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachment count,
- * then the tags and counts. Nothing on it can be tapped in this slice, so nothing looks like a button: the author is not
- * a link, the counts are plain figures (iOS's pills are buttons), and the collect pill and post menu, which only act, are
- * left out. Text is plain, links and mentions included, and no picture is loaded.
+ * then the tags and counts. Only the web links in the text can be tapped ([PostLinkHandler]), so nothing else looks like
+ * a control: the author is not a link, the counts are plain figures (iOS's pills are buttons), and the collect pill and
+ * post menu, which only act, are left out. No picture is loaded.
  *
  * The card is one accessibility item whose text is one list in the order the card is drawn: the repost line, the author,
  * the date and time, the text, the reposted post (its author, date and time and text), the attachments, each tag and the
  * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
- * label says it.
+ * label says it. Each web link in the card's text and the reposted post's is an action of the item, up to
+ * [MAX_LINK_ACTIONS] for the card, and not a link inside the text, so TalkBack offers each once.
  */
 @Composable
-fun PostCard(post: TimelinePost, viewer: String?, now: Long, modifier: Modifier = Modifier) {
+fun PostCard(
+    post: TimelinePost,
+    viewer: String?,
+    now: Long,
+    modifier: Modifier = Modifier,
+    /** Null shows every mention as its short pubky. */
+    mentionNames: MentionNames? = null,
+    textCache: PostTextCache = PostTextCache.shared,
+) {
     val deleted = post.isTombstone
     val reposted = post.post.relationships.reposted != null
+    val links = rememberPostLinkHandler()
+    val text = if (deleted) null else shownText(post.details, textCache)
+    val originalText = if (deleted || !reposted) null else post.original?.let { shownText(it.post.details, textCache) }
+    val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links)
     Column(
         modifier = modifier
             .fillMaxWidth()
             // Outside the padding: the item's bounds, which an accessibility service outlines, are the whole card.
             .testTag(TestTags.postCard(post.id))
-            .semantics(mergeDescendants = true) {}
+            .semantics(mergeDescendants = true) { if (linkActions.isNotEmpty()) customActions = linkActions }
             .background(PubkyColors.Card, CardShape)
             .padding(Spacing.s6),
         verticalArrangement = Arrangement.spacedBy(Spacing.s4),
@@ -86,17 +104,14 @@ fun PostCard(post: TimelinePost, viewer: String?, now: Long, modifier: Modifier 
                 modifier = Modifier.testTag(TestTags.POST_TOMBSTONE),
             )
         } else {
-            if (post.details.content.isNotEmpty()) {
-                Text(
-                    text = post.details.content,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = PubkyColors.Foreground,
-                    maxLines = CARD_LINES,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag(TestTags.POST_TEXT),
-                )
+            if (text != null) {
+                PostText(text, mentionNames, links, maxLines = CARD_LINES, modifier = Modifier.testTag(TestTags.POST_TEXT))
             }
-            if (reposted) RepostPreview(original = post.original, now = now)
+            if (reposted) {
+                RepostPreview(original = post.original, now = now) {
+                    if (originalText != null) PostText(originalText, mentionNames, links, maxLines = PREVIEW_LINES)
+                }
+            }
             val attachments = post.details.attachments.orEmpty().size
             if (attachments > 0) AttachmentCount(attachments)
             val target = actionTarget(post, viewer)
@@ -107,6 +122,25 @@ fun PostCard(post: TimelinePost, viewer: String?, now: Long, modifier: Modifier 
                     replies = target.post.counts.replies,
                     reposts = target.post.counts.reposts,
                 )
+            }
+        }
+    }
+}
+
+/** A post's text, parsed once per content; null when there is none to show (no content, or deleted). */
+@Composable
+private fun shownText(details: NexusPostDetails, cache: PostTextCache): RichText? =
+    remember(details, cache) { if (details.isTombstone || details.content.isEmpty()) null else postText(details, cache) }
+
+/** The card's links as accessibility actions, the texts' together ([linkActions]). */
+@Composable
+private fun rememberLinkActions(texts: List<RichText>, links: PostLinkHandler): List<CustomAccessibilityAction> {
+    val resources = LocalResources.current
+    return remember(texts, links, resources) {
+        linkActions(texts, links).map { link ->
+            CustomAccessibilityAction(resources.getString(R.string.post_a11y_open_link, link.name)) {
+                link.open()
+                true
             }
         }
     }
@@ -181,11 +215,11 @@ private fun Age(indexedAt: Long, now: Long, iconSize: Int) {
 }
 
 /**
- * The reposted post, nested (iOS `RepostPreviewCard`, web `PostPreviewCard`): its author and age, then its text, on the
+ * The reposted post, nested (iOS `RepostPreviewCard`, web `PostPreviewCard`): its author and age, then its [text], on the
  * muted surface. A deleted original is the deleted line alone; one Nexus does not have says "Post not found.".
  */
 @Composable
-private fun RepostPreview(original: EmbeddedPost?, now: Long) {
+private fun RepostPreview(original: EmbeddedPost?, now: Long, text: @Composable () -> Unit) {
     val box = Modifier
         .fillMaxWidth()
         .background(PubkyColors.Secondary.copy(alpha = 0.5f), CardShape)
@@ -236,15 +270,7 @@ private fun RepostPreview(original: EmbeddedPost?, now: Long) {
                         }
                     }
                 }
-                if (post.details.content.isNotEmpty()) {
-                    Text(
-                        text = post.details.content,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = PubkyColors.Foreground,
-                        maxLines = PREVIEW_LINES,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                text()
                 if (post.attachments.isNotEmpty()) AttachmentCount(post.attachments.size)
             }
         }
