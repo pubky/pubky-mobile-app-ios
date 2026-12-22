@@ -25,11 +25,15 @@ internal data class InlineRun(
 internal object InlineMarkdown {
     private const val ASCII_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
     private val AUTOLINK = Regex("<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\\p{Z}\\p{Cc}<>]*)>")
-    private val EMAIL = Regex("<([A-Za-z0-9.!#$%&'*+/=?^_`\\{|\\}~-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)>")
-    private val HTML = Regex(
+
+    // The repeated groups here are possessive (`*+`): the JVM's engine recurses for each turn of any other kind, and a
+    // post holds enough of them to overflow the stack. What follows each group cannot start another turn, so nothing
+    // that matched without it is lost.
+    private val EMAIL = Regex("<([A-Za-z0-9.!#$%&'*+/=?^_`\\{|\\}~-]+@[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*+)>")
+    private val TAG = Regex(
         "<[A-Za-z][A-Za-z0-9-]*(?:[ \\t\\r\\n]+[A-Za-z_:][A-Za-z0-9_.:-]*" +
-            "(?:[ \\t\\r\\n]*=[ \\t\\r\\n]*(?:[^ \\t\\r\\n\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*[ \\t\\r\\n]*/?>" +
-            "|</[A-Za-z][A-Za-z0-9-]*[ \\t\\r\\n]*>|<!--[\\s\\S]*?-->",
+            "(?:[ \\t\\r\\n]*=[ \\t\\r\\n]*(?:[^ \\t\\r\\n\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*+[ \\t\\r\\n]*/?>" +
+            "|</[A-Za-z][A-Za-z0-9-]*[ \\t\\r\\n]*>",
     )
     private val ENTITY = Regex("&(?:#([0-9]{1,7})|#[xX]([0-9A-Fa-f]{1,6})|([A-Za-z][A-Za-z0-9]{1,31}));")
     private val ENTITIES = mapOf(
@@ -61,6 +65,9 @@ internal object InlineMarkdown {
         /** Addresses by where they start: taken whole, so a `_` or `~` inside one is never emphasis. */
         private val urls = WebUrlFinder.find(source).associateBy { it.start }
         private var index = 0
+
+        /** Set once no `-->` lies ahead: no later `<!--` is searched for one. */
+        private var commentsOver = false
 
         fun parse(): List<InlineRun> {
             while (index < source.length) step()
@@ -123,7 +130,7 @@ internal object InlineMarkdown {
         private fun angle() {
             val address = AUTOLINK.matchAt(source, index)
             val email = if (address == null) EMAIL.matchAt(source, index) else null
-            val html = if (address == null && email == null) HTML.matchAt(source, index) else null
+            val html = if (address == null && email == null) htmlEnd() else null
             when {
                 address != null -> {
                     pieces += Piece(StringBuilder(address.groupValues[1]), address = address.groupValues[1])
@@ -135,11 +142,20 @@ internal object InlineMarkdown {
                     index = email.range.last + 1
                 }
                 html != null -> {
-                    pieces += Piece(StringBuilder(html.value), isHtml = true)
-                    index = html.range.last + 1
+                    pieces += Piece(StringBuilder(source.substring(index, html)), isHtml = true)
+                    index = html
                 }
                 else -> literal("<", 1)
             }
+        }
+
+        /** Where the HTML tag or comment that starts here ends; null when none does. */
+        private fun htmlEnd(): Int? {
+            if (!source.startsWith("<!--", index)) return TAG.matchAt(source, index)?.let { it.range.last + 1 }
+            if (commentsOver) return null
+            val close = source.indexOf("-->", index + 4)
+            commentsOver = close < 0
+            return if (commentsOver) null else close + 3
         }
 
         private fun reference() {

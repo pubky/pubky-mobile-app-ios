@@ -6,10 +6,10 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** What depends on Android's own regex engine (ICU), which the JVM tests of the parser cannot show. */
+/** What depends on the regex engine, on Android's own (ICU): the JVM tests of the parser run on another. */
 @RunWith(AndroidJUnit4::class)
 class PostTextOnDeviceTest {
-    /** Ignoring case, ICU takes `ſ` (U+017F) for an `s`; the JVM's engine does not. */
+    /** A pattern that ignores case takes `ſ` (U+017F) for an `s`, here as on the JVM. */
     @Test
     fun aSchemeThatOnlyLooksLikeHttpsIsNoLink() {
         val address = "http\u017F://example.com"
