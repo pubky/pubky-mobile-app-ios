@@ -74,9 +74,8 @@ class AccountFeedTest(private val isImmediate: Boolean) {
     /** The pages and people cached on disk: everything but the owner's record. */
     private val cached get() = directory.list().orEmpty().filter { it != "owner" }
 
-    /** What the picture cache would hold. */
-    private class Pictures : PictureStore {
-        val kept = mutableSetOf<String>()
+    /** What the picture cache would hold; [kept] is what is on disk, which a later process finds. */
+    private class Pictures(val kept: MutableSet<String> = mutableSetOf()) : PictureStore {
         var isOpen = true
 
         override suspend fun removeAll() {
@@ -105,11 +104,11 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         }
     }
 
-    private inner class Process(test: TestScope) {
+    private inner class Process(test: TestScope, picturesOnDisk: MutableSet<String> = mutableSetOf()) {
         private val io = StandardTestDispatcher(test.testScheduler)
         val scope = CoroutineScope(SupervisorJob() + if (isImmediate) MainLikeDispatcher(io) else io)
         val client = FakeGrantClient()
-        val pictures = Pictures()
+        val pictures = Pictures(picturesOnDisk)
         val cacheDisk = Disk(io)
         val copies = ViewerPreferencesStore(disk.root.resolve("viewer-preferences"), io)
         val repository = NexusRepository(
@@ -304,17 +303,22 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         assertTrue(home(checkNotNull(before.feed)).isSuccess)
         before.pictures.kept += "a picture"
         val asked = nexus.requests.size
+        val stored = cached.toSet()
+        assertTrue(stored.isNotEmpty())
 
-        val relaunched = Process(this)
+        val relaunched = Process(this, before.pictures.kept)
         try {
             relaunched.client.restoreFailure = GrantException.Network()
             restore(relaunched, session())
             assertEquals(AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE), relaunched.graph.engine.state.value)
             assertNull(relaunched.feed)
+            val tried = relaunched.client.restoredSecrets.size
             relaunched.graph.onReturn()
             runCurrent()
-            assertNull("a return to the front does not try again", relaunched.feed)
-            assertTrue("nothing of it is removed", cached.isNotEmpty())
+            assertEquals("a return to the front does not try again", tried, relaunched.client.restoredSecrets.size)
+            assertNull(relaunched.feed)
+            assertEquals("nothing of it is removed", stored, cached.toSet())
+            assertEquals(setOf("a picture"), relaunched.pictures.kept)
 
             relaunched.client.restoreFailure = null
             relaunched.graph.retry()
@@ -323,6 +327,7 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             val reader = checkNotNull(relaunched.feed).reader
             assertEquals(ids("NEW"), reader.read { repository, _ -> repository.cachedTimeline(FeedFilter(), PUBKY) }.valueOrNull?.posts?.map { it.id })
             assertEquals(asked, nexus.requests.size)
+            assertEquals("nor by the login that goes on", setOf("a picture"), relaunched.pictures.kept)
         } finally {
             relaunched.scope.cancel()
         }
