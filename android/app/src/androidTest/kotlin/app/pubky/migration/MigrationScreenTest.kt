@@ -193,11 +193,15 @@ class MigrationScreenTest {
             compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
         }
         go(MigrationStage.Blocked(MigrationBlock.Quota(null)))
+        press(TestTags.MIGRATION_RETRY)
         press(TestTags.MIGRATION_SIGN_OUT)
         go(running(MigrationStep.CHECKING, 100_000, 200_000, resumed = true))
         for (tag in listOf(TestTags.MIGRATION_STEP, TestTags.MIGRATION_COUNT, TestTags.MIGRATION_RESUMED)) {
             compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
         }
-        assertEquals(listOf("sign out"), done)
+        // The longest summary: every part of it.
+        go(MigrationStage.Summary(MigrationSummary(skippedCount = 1_200, droppedProfileImage = 1, droppedProfileLinks = 12)))
+        press(TestTags.MIGRATION_CONTINUE)
+        assertEquals(listOf("retry", "sign out", "acknowledge"), done)
     }
 }
