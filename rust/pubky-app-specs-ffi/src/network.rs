@@ -67,15 +67,19 @@ fn invalid_relay() -> AppError {
 }
 
 /// The text itself, before the URL parser sees it: the parser repairs what a user should not have typed and is not
-/// refused for (`https:relay.example`, `https:///relay.example`, backslashes for slashes) and drops tabs, newlines and
-/// surrounding spaces. So the text must start with `https://` (the scheme in any case), the host must follow at once
-/// (not `/` or `\`), and it may hold no backslash, whitespace or control character anywhere.
+/// refused for (`https:relay.example`, `https:///relay.example`, backslashes for slashes) and drops tabs, newlines,
+/// surrounding spaces and an empty user name or password (`https://@relay.example`, `https://:@relay.example`). So the
+/// text must start with `https://` (the scheme in any case), the host must follow at once (not `/` or `\`, and no `@`
+/// before the first `/`, `?` or `#`), and it may hold no backslash, whitespace or control character anywhere. An `@`
+/// later, in the path, is allowed.
 fn well_formed(input: &str) -> bool {
     let Some((scheme, rest)) = input.get(..8).zip(input.get(8..)) else {
         return false;
     };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
     scheme.eq_ignore_ascii_case("https://")
         && !rest.starts_with(['/', '\\'])
+        && !authority.contains('@')
         && !input
             .chars()
             .any(|c| c == '\\' || c.is_whitespace() || c.is_control())
@@ -286,7 +290,11 @@ pub(crate) fn apply<C: Clone>(
 /// blocking lookup), and a caller waiting for the slot's lock blocks too. Without this, on the crate's two-worker
 /// runtime one caller building and another waiting would stop every other task: live sessions, timers, cancellation.
 /// Elsewhere (no runtime, or a current-thread one, where `block_in_place` panics) `f` simply runs.
-pub(crate) fn off_the_runtime<T>(f: impl FnOnce() -> T) -> T {
+///
+/// Never call it from a `LocalSet` driven by a multi-thread runtime's `block_on`: that reports `MultiThread` too, but
+/// Tokio does not allow `block_in_place` there, so it panics. The app's calls are safe because `work` spawns them on the
+/// crate's own multi-thread runtime.
+fn off_the_runtime<T>(f: impl FnOnce() -> T) -> T {
     use tokio::runtime::{Handle, RuntimeFlavor};
     match Handle::try_current().map(|handle| handle.runtime_flavor()) {
         Ok(RuntimeFlavor::MultiThread) => tokio::task::block_in_place(f),
@@ -422,6 +430,7 @@ mod tests {
             "https://relay.example.com:8443/pkarr/",
             "https://192.0.2.1/",
             "HTTPS://Relay.Example.COM",
+            "https://relay.example.com/path@name",
         ] {
             assert!(
                 Policy::checked(&policy(DiscoveryMode::RelaysOnly, &[relay])).is_ok(),
@@ -443,6 +452,8 @@ mod tests {
             "https://relay.example.com/#x",
             "pk:relay",
             // Repaired or trimmed by the URL parser, refused before it.
+            "https://@relay.example.com",
+            "https://:@relay.example.com",
             "https:relay.example.com",
             "https:/relay.example.com",
             "https:///relay.example.com",
