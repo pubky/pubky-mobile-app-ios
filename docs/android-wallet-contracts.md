@@ -243,7 +243,7 @@ The maintainer decided these on 21 December 2026. M3 builds sign-in from them.
 2. **A wallet is missing:** the app links to that wallet's Google Play page, as web does on Android. This applies to
    Ring and to Bitkit. Decided 21 December 2026.
 3. **Bitkit is installed but cannot sign in:** the app shows a short message that suggests using Ring. The wording is
-   not decided yet; it is written in M3. Decided 21 December 2026.
+   in the sign-in screen's notice (`notice_bitkit_cannot_sign_in_detail`). Decided 21 December 2026.
 4. **Bitkit regtest (`to.bitkit.dev`) in debug builds:** M3 first checks that a regtest Bitkit's pubky works with the
    homeserver and relay the debug app uses. If it does, debug builds use `to.bitkit.dev`. If it does not, the result
    goes back to the maintainer before anything else is built on it. Decided 21 December 2026.
@@ -311,7 +311,7 @@ to settle. The emulator checks under "Not verified" confirm them.
    `details?id=to.bitkit.dev` answered HTTP 404 on 21 December 2026. What a debug build that uses it links instead is
    an open question below.
 8. **When Bitkit cannot sign in (decision 3).** Bitkit installed with its sign-in handler disabled (step 4) gets a short
-   message that suggests using Ring, not a Play link and not the generic "not available" state. M3 writes the wording.
+   message that suggests using Ring, not a Play link and not the generic "not available" state.
 9. **Bitkit in debug builds (decision 4).** Before debug builds send Bitkit requests to `to.bitkit.dev`, M3 checks that
    a regtest Bitkit's pubky works with the homeserver and relay the debug app uses (see "Not verified"). Only if it
    does do debug builds use it, as web staging does. If it does not, the result goes back to the maintainer, and
@@ -383,9 +383,9 @@ MacBook with an ARM64 image. This Linux server has no KVM. Record each result in
     with them can.
 
   On an API 28 image, both are visible without `<queries>`.
-- **Neither installed (decision 2).** Each signer button opens its wallet's Google Play page, with no crash and no live
-  attempt left behind. Regtest Bitkit (`to.bitkit.dev`) is the exception: it has no Play page, and what its button does
-  is an open question above.
+- **Neither installed (decision 2).** Each signer button shows a notice whose link opens that wallet's Google Play page,
+  with no crash and no live attempt left behind. Regtest Bitkit (`to.bitkit.dev`) is the exception: it has no Play page,
+  and what its button does is an open question above.
 - **Manual return.** After Bitkit approves, or after Ring approves without callbacks, switching back through Recents
   and through Back both reach the waiting screen. The approval then arrives from the relay, including after the app's
   process was killed while it waited.

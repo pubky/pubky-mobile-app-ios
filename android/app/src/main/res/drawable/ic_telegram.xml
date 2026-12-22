@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Telegram, the iPhone app's IconTelegram (PubkyApp/Resources/Assets.xcassets), Lucide's "send" outline (assets/licenses/Lucide-LICENSE.txt). Tinted by the component that draws it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:strokeWidth="1.5"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M11 13L2 9L22 2L15 22L11 13ZM22 2L11 13" />
+</vector>

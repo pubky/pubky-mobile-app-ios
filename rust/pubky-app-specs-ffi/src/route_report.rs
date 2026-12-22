@@ -366,14 +366,20 @@ pub(crate) fn probe_builder(
     builder
 }
 
-/// Builds nothing until `gate` is open, as the app's client does (`crate::network`): on Android a relay request before
-/// the TLS verifier has the JVM would crash, and building the DHT binds its socket.
+/// Builds nothing until `gate` is open, as the app's client does (`crate::network`), and building the DHT binds its
+/// socket. On Android its relay requests go through `crate::relay_tls::relay_client`, as the app's client's do.
 pub(crate) fn build_probe(
     gate: &TlsGate,
     source: DiscoverySource,
     builder: &pkarr::ClientBuilder,
 ) -> Result<Arc<DiscoveryProbe>> {
     gate.check()?;
+    #[cfg(any(test, target_os = "android"))]
+    let builder = {
+        let mut builder = builder.clone();
+        builder.reqwest_client(crate::relay_tls::relay_client()?);
+        builder
+    };
     let client = builder.build().map_err(|_| AppError::Network)?;
     Ok(Arc::new(DiscoveryProbe { source, client }))
 }
@@ -490,6 +496,30 @@ mod tests {
             build_probe(&TlsGate::new(false), DiscoverySource::Dht, &builder),
             Err(AppError::Network)
         ));
+    }
+
+    /// The relay probe reads a record from a loopback relay whose certificate only the Android relay client accepts, and
+    /// is not built without that client.
+    #[tokio::test]
+    async fn a_probe_asks_relays_through_the_relay_client() {
+        use crate::relay_tls::fixture::{
+            client_trusting, roots, serve_record, with_relay_client, ROOT,
+        };
+        let (relay, key) = serve_record().await;
+        let mut base = pkarr::Client::builder();
+        base.relays(&[relay.url()]).unwrap();
+        let builder = probe_builder(base, DiscoverySource::Relays);
+        let build = || build_probe(&TLS, DiscoverySource::Relays, &builder);
+
+        assert!(matches!(
+            with_relay_client(Err(AppError::Network), build),
+            Err(AppError::Network)
+        ));
+        let relay_client = client_trusting(roots(ROOT)).build().unwrap();
+        let probe = with_relay_client(Ok(relay_client), build).unwrap();
+        let found = probe.resolve(key.to_z32()).await.unwrap();
+        assert_eq!(found.outcome, ProbeOutcome::Found);
+        assert!(relay.answered.await.unwrap());
     }
 
     fn url(text: &str) -> reqwest::Url {

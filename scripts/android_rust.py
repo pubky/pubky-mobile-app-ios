@@ -88,7 +88,7 @@ TEST_JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_n
 TEST_UNIFFI_PREFIX = "uniffi_pubky_app_specs_ffi_fn_func_test_hooks_"
 # Every UniFFI function src/test_hooks.rs exports; the test library must export each.
 TEST_UNIFFI_FUNCTIONS = tuple(
-    TEST_UNIFFI_PREFIX + name for name in ("https_get", "tls_gate_open", "drive_migration_progress")
+    TEST_UNIFFI_PREFIX + name for name in ("https_get", "relay_get", "tls_gate_open", "drive_migration_progress")
 )
 # What the test bindings leave in a DEX file: their package as a class-name prefix, and the library they load.
 TEST_BINDINGS_DESCRIPTOR = "Lapp/pubky/rustadapter/ffi/testhooks/"

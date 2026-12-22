@@ -4,11 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,7 +15,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -36,30 +33,27 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
 import app.pubky.account.AccountEngine
 import app.pubky.account.AccountState
 import app.pubky.rustadapter.MigrationProgress
 import app.pubky.rustadapter.MigrationStep
+import app.pubky.ui.Panel
 import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.TestTags
-import app.pubky.ui.theme.InterTight
+import app.pubky.ui.theme.CaptionStyle
+import app.pubky.ui.theme.LeadStyle
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.PubkyTheme
 import app.pubky.ui.theme.Spacing
 import java.util.Locale
 import kotlin.math.ceil
 
-/** The migration screen over [engine], while the gate has something to show. Nothing opens it yet. */
+/** The migration screen over [engine], while the gate has something to show. */
 @Composable
 fun MigrationRoute(engine: AccountEngine) {
     val state by engine.state.collectAsStateWithLifecycle()
@@ -198,20 +192,6 @@ private fun ProgressPanel(running: MigrationStage.Running) {
 }
 
 @Composable
-private fun Panel(spacing: Dp, content: @Composable ColumnScope.() -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
-    Column(
-        verticalArrangement = Arrangement.spacedBy(spacing),
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(PubkyColors.Foreground.copy(alpha = 0.05f), shape)
-            .border(1.dp, PubkyColors.Border, shape)
-            .padding(Spacing.s4),
-        content = content,
-    )
-}
-
-@Composable
 private fun Buttons(@StringRes label: Int, tag: String, onClick: () -> Unit, signOut: (() -> Unit)?) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3), modifier = Modifier.padding(top = Spacing.s4)) {
         PubkyButton(
@@ -302,14 +282,6 @@ internal fun megabytes(needBytes: Long?): String {
     val tenths = ceil((needBytes ?: 0) / 100_000.0).toLong().coerceAtLeast(10)
     return if (tenths % 10 == 0L) "${tenths / 10}" else String.format(Locale.ROOT, "%d.%d", tenths / 10, tenths % 10)
 }
-
-/** `PubkyFont.lead`: `text-xl/light`. */
-private val LeadStyle =
-    TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Light, fontSize = 20.sp, lineHeight = 28.sp)
-
-/** `PubkyFont.caption`: `text-sm/medium`. */
-private val CaptionStyle =
-    TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
 
 @Preview(widthDp = 360, heightDp = 720)
 @Preview(widthDp = 360, heightDp = 720, fontScale = 2f)
