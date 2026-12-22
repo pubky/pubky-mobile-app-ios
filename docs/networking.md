@@ -267,7 +267,7 @@ Stage N1, second part. `AppError` splits two cases out of `Network` (`src/auth.r
 |---|---|
 | `RecordUnresolved` | pkarr's `CouldNotResolveHost` in a transport error's source chain, any `Error::Pkarr`, and a sign-in whose user has no homeserver record. |
 | `HomeserverUnreachable` | The lookup succeeded, then connecting failed or timed out, or the TLS handshake was refused (`RequestErrorKind::Connection`, `Timeout`, `TlsVerification`). |
-| `Network` | Everything the crate cannot tell apart: a failed bearer refresh (the SDK redacts it), a body cut short, an upload whose connection was lost or that the crate's own watchdog stopped, the crate's own time limits on the migration's first reads, a client that could not be built, Android's closed TLS gate, and any failure of the sign-in relay. |
+| `Network` | Everything the crate cannot tell apart: a failed bearer refresh (the SDK redacts it), a body cut short, an upload whose connection was lost or that the crate's own watchdog stopped, the crate's own time limits on the migration's first reads, a client that could not be built, Android's closed TLS gate, and transport failures of the sign-in relay. |
 
 None of the three is terminal. The apps keep the credential and the saved session on each of them alike, and show the
 same text for each. Only `AuthRejected` ends a session.
@@ -282,8 +282,9 @@ type covers all three. `approve` reads it with `approval_error`:
   it from two places. One is the exchange's lookup, `Pkdns::require_homeserver_of` (`actors/auth/grant/flow.rs`,
   `exchange_for_credential`), when it finds no packet or a packet with no `_pubky` record. The other is the relay
   listener, for a relay URL addressed by a key (`classify_transport_host` and `prepare_storage_addressing` in
-  `client/http_targets/`). The crate rules the second out: starting or restoring a flow whose relay's host is a key
-  (bare, `pubky`-prefixed or `_pubky.`) is refused as `Validation`.
+  `client/http_targets/`), and only when that relay cannot work: a `pubky`-prefixed host, or a key host with a
+  `/storage/` path. Such a relay also reads as `RecordUnresolved`, which is accepted: it is retryable, and neither app
+  can configure one. An ordinary path on a key's host is not affected.
 - At a restore the same variant is a malformed stored secret, and stays `AuthRejected`.
 
 A bump of the SDK has to check those two places again.

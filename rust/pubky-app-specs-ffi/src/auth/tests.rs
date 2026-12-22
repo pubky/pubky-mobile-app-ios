@@ -397,16 +397,18 @@ async fn an_approval_tells_the_relay_from_the_homeserver() {
     }
 }
 
-/// A relay addressed by a key is refused when the flow starts and when a saved one is restored, so that the SDK's
-/// validation error in an approval has one meaning.
+/// An ordinary relay path on a key's host, bare or `_pubky.`, is a relay like any other: such a flow starts, is saved and
+/// is restored.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_relay_addressed_by_a_key_is_refused() {
-    let start = |relay: String| {
-        start_with_client(
+async fn a_relay_addressed_by_a_key_starts_and_restores() {
+    let key = pubky::Keypair::random().public_key().z32();
+    for host in [key.clone(), format!("_pubky.{key}")] {
+        let relay = format!("https://{host}/inbox");
+        let flow = start_with_client(
             "/pub/:rw".into(),
             FlowKind::Signin,
             "pubky.app".into(),
-            relay,
+            relay.clone(),
             XCallback {
                 source: None,
                 success: None,
@@ -415,36 +417,17 @@ async fn a_relay_addressed_by_a_key_is_refused() {
             },
             offline_client(),
         )
-    };
-    let key = pubky::Keypair::random().public_key().z32();
-    let hosts = [key.clone(), format!("_pubky.{key}"), format!("pubky{key}")];
-    for host in &hosts {
-        let refused = start(format!("https://{host}/inbox")).await;
-        assert!(
-            matches!(refused, Err(AppError::Validation { .. })),
-            "{refused:?}"
-        );
-    }
-
-    let flow = start("http://127.0.0.1:1/inbox".into()).await.unwrap();
-    let state = flow.clone().save().await.unwrap();
-    flow.cancel().await.unwrap();
-    let restore =
-        |state: String| restore_flow_with_client(state, offline_client());
-    restore(state.clone())
-        .await
-        .unwrap()
-        .cancel()
         .await
         .unwrap();
-    for host in &hosts {
-        let keyed = state.replace("127.0.0.1%3A1", host);
-        assert_ne!(keyed, state);
-        let refused = restore(keyed).await;
-        assert!(
-            matches!(refused, Err(AppError::Validation { .. })),
-            "{refused:?}"
-        );
+        assert_eq!(flow.relay.as_str(), relay);
+        let state = flow.clone().save().await.unwrap();
+        flow.cancel().await.unwrap();
+
+        let restored = restore_flow_with_client(state, offline_client())
+            .await
+            .unwrap();
+        assert_eq!(restored.relay.as_str(), relay);
+        restored.cancel().await.unwrap();
     }
 }
 
@@ -452,13 +435,9 @@ async fn a_relay_addressed_by_a_key_is_refused() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_malformed_stored_secret_is_rejected() {
     for secret in ["", "garbage", "pubky-grant-credential-v1:a:b:c"] {
-        let restored = restore_with_client(
-            secret.into(),
-            offline_client(),
-            CancelToken::new(),
-        )
-        .await
-        .map(|_| ());
+        let restored = restore_with_client(secret.into(), offline_client(), CancelToken::new())
+            .await
+            .map(|_| ());
         assert_eq!(restored, Err(AppError::AuthRejected), "{secret:?}");
     }
 }

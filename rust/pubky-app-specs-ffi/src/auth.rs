@@ -172,8 +172,9 @@ fn restore_error(error: pubky::Error) -> AppError {
 
 /// `await_approval`, which polls the sign-in relay and then sends the approved grant to the user's homeserver.
 ///
-/// - `RequestError::Validation` is the user's missing homeserver record. The SDK's only other source of it here is a relay
-///   addressed by a key, which `GrantAuthFlow::wrapping` refuses. At a restore it is a malformed stored secret instead.
+/// - `RequestError::Validation` is the user's missing homeserver record. At a restore it is a malformed stored secret
+///   instead. A relay that cannot work (a `pubky`-prefixed host, or a key host with a `/storage/` path) gives it too and
+///   also reads as `RecordUnresolved`, which is accepted: it is retryable, and neither app can configure such a relay.
 /// - A transport failure is the homeserver's only when the failed request is the exchange. Any other is the relay's, or
 ///   has no URL to tell, and stays `Network`.
 fn approval_error(error: pubky::Error, relay: &reqwest::Url) -> AppError {
@@ -1090,8 +1091,6 @@ impl fmt::Debug for GrantAuthFlow {
 }
 
 impl GrantAuthFlow {
-    /// Refuses a relay addressed by a key. A relay is an ordinary web server, and the SDK's error for a key it cannot use
-    /// in a relay's URL is the one it gives for a user without a homeserver record (`approval_error`).
     fn wrapping(flow: pubky::PubkyGrantAuthFlow) -> Result<Arc<Self>> {
         let relay = flow
             .authorization_url()
@@ -1099,12 +1098,6 @@ impl GrantAuthFlow {
             .find(|(name, _)| name == "relay")
             .and_then(|(_, relay)| reqwest::Url::parse(&relay).ok())
             .ok_or_else(invalid)?;
-        let host = relay.host_str().unwrap_or_default();
-        let host = host.strip_prefix("_pubky.").unwrap_or(host);
-        if pubky::PublicKey::is_pubky_prefixed(host) || pubky::PublicKey::try_from_z32(host).is_ok()
-        {
-            return Err(invalid());
-        }
         Ok(Arc::new(Self {
             inner: Mutex::new(Some(flow)),
             relay,
