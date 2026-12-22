@@ -217,9 +217,10 @@ private fun DrawerPanel(width: Dp, close: () -> Unit, content: @Composable () ->
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                // The panel reaches the screen's edges; what is in it stays clear of the bars and the cutout.
+                // The panel reaches the screen's edges; what is in it stays clear of the bars and the cutout, also while it
+                // scrolls.
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start))
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = Spacing.s6),
         ) { content() }
         Box(Modifier.width(1.dp).fillMaxHeight().background(PubkyColors.Border))

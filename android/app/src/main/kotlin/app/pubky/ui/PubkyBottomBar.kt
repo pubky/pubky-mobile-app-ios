@@ -1,28 +1,35 @@
 package app.pubky.ui
 
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import app.pubky.navigation.TopLevelDestination
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.PubkyTheme
+import app.pubky.ui.theme.Spacing
 
 /**
  * Android's bottom navigation for the iPhone app's bottom bar: Material 3's navigation bar in the Pubky colours. The
@@ -30,8 +37,9 @@ import app.pubky.ui.theme.PubkyTheme
  * with its label as its name and its selected state announced, at least 48 dp in both directions; the bar pads itself
  * above the system navigation bar.
  *
- * Six items is one more than Material recommends. Each still gets a sixth of the width, at least 53 dp on a 320 dp
- * screen; at large font sizes a long label is shortened on screen, and screen readers still read it whole.
+ * Six items is one more than Material recommends, so the labels decide how the width is shared ([itemWidths]): a long one
+ * takes some of what the short ones leave. They grow with the system font size only as far as all six still fit whole;
+ * Material's own bar for views does not let them grow at all.
  */
 @Composable
 fun PubkyBottomBar(
@@ -47,44 +55,97 @@ fun PubkyBottomBar(
         color = PubkyColors.Background,
         contentColor = PubkyColors.Foreground,
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(NavigationBarDefaults.windowInsets)
-                .defaultMinSize(minHeight = BAR_MIN_HEIGHT)
-                .selectableGroup(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = PubkyColors.Foreground,
-                selectedTextColor = PubkyColors.Foreground,
-                indicatorColor = PubkyColors.Secondary,
-                unselectedIconColor = PubkyColors.MutedForeground,
-                unselectedTextColor = PubkyColors.MutedForeground,
-            )
-            TopLevelDestination.entries.forEach { destination ->
-                NavigationBarItem(
-                    selected = destination == selected,
-                    onClick = { onSelect(destination) },
-                    icon = { Icon(painter = painterResource(destination.iconRes), contentDescription = null) },
-                    label = {
-                        Text(
-                            text = stringResource(destination.labelRes),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    },
-                    colors = colors,
-                    modifier = Modifier.testTag(destination.tabTag),
+        BoxWithConstraints(Modifier.fillMaxWidth().windowInsetsPadding(NavigationBarDefaults.windowInsets)) {
+            val labels = fittingLabels(TopLevelDestination.entries.map { stringResource(it.labelRes) }, constraints.maxWidth)
+            Row(
+                modifier = Modifier.fillMaxWidth().defaultMinSize(minHeight = BAR_MIN_HEIGHT).selectableGroup(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = PubkyColors.Foreground,
+                    selectedTextColor = PubkyColors.Foreground,
+                    indicatorColor = PubkyColors.Secondary,
+                    unselectedIconColor = PubkyColors.MutedForeground,
+                    unselectedTextColor = PubkyColors.MutedForeground,
                 )
+                TopLevelDestination.entries.forEachIndexed { index, destination ->
+                    // The item takes an equal weight of whatever row it is in, so each has one of its own, of its width.
+                    Row(Modifier.weight(labels.widths[index])) {
+                        NavigationBarItem(
+                            selected = destination == selected,
+                            onClick = { onSelect(destination) },
+                            icon = { Icon(painter = painterResource(destination.iconRes), contentDescription = null) },
+                            label = {
+                                Text(
+                                    text = stringResource(destination.labelRes),
+                                    style = labels.style,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            },
+                            colors = colors,
+                            modifier = Modifier.testTag(destination.tabTag),
+                        )
+                    }
+                }
             }
         }
     }
 }
 
+/** The labels' style and each item's width in pixels. */
+private class FittingLabels(val style: TextStyle, val widths: List<Float>)
+
+/**
+ * The largest size, up to the system font size's, at which every one of [labels] fits whole in a bar [barWidth] pixels
+ * wide. Never below the default font size's (or the system's, if smaller), where a label that is too long is shortened.
+ */
+@Composable
+private fun fittingLabels(labels: List<String>, barWidth: Int): FittingLabels {
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    val density = LocalDensity.current
+    val style = MaterialTheme.typography.labelMedium
+    return remember(labels, barWidth, density, style, measurer) {
+        with(density) {
+            val asked = style.fontSize.toPx()
+            val least = minOf(asked, style.fontSize.value.dp.toPx())
+            val target = TOUCH_TARGET.toPx()
+            fun at(size: Float): Pair<TextStyle, List<Float>> {
+                val sized = style.copy(fontSize = size.toSp(), lineHeight = (size * (style.lineHeight.value / style.fontSize.value)).toSp())
+                return sized to labels.map { label ->
+                    val width = measurer.measure(label, sized, softWrap = false, maxLines = 1).size.width
+                    maxOf(target, width + LABEL_GAP.toPx())
+                }
+            }
+            val step = 0.5.dp.toPx()
+            val fitting = generateSequence(asked) { it - step }.takeWhile { it > least }.map(::at)
+                .firstOrNull { (_, needs) -> needs.sum() <= barWidth } ?: at(least)
+            FittingLabels(fitting.first, itemWidths(fitting.second, barWidth.toFloat()))
+        }
+    }
+}
+
+/** [total] shared equally between items, except that one which [needs] more than that has what it needs. */
+internal fun itemWidths(needs: List<Float>, total: Float): List<Float> {
+    // Too little for all of them: the row shares it in proportion.
+    if (needs.sum() >= total) return needs
+    var share = total / needs.size
+    while (true) {
+        val (wide, others) = needs.partition { it > share }
+        val rest = (total - wide.sum()) / others.size
+        if (rest >= share) return needs.map { maxOf(it, share) }
+        share = rest
+    }
+}
+
 /** Material 3's navigation bar height (`NavigationBarTokens.TallContainerHeight`; `ContainerHeight` is 64 dp). */
 private val BAR_MIN_HEIGHT = 80.dp
+
+private val TOUCH_TARGET = 48.dp
+
+/** Between two labels beside each other. */
+private val LABEL_GAP = Spacing.s2
 
 @Preview
 @Preview(fontScale = 2f)

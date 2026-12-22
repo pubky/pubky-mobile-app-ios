@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -30,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
@@ -106,7 +108,12 @@ private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, ope
         modifier = Modifier.fillMaxWidth().testTag(TestTags.profileTag(tag.label)),
     ) {
         TagLabel(tag, Modifier.testTag(TestTags.profileTagLabel(tag.label)))
-        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
+        val more = tag.taggersCount - TAGGERS_SHOWN
+        // Without "+N" after it, the last picture ends at the row's edge, as "+N" does; its target goes on past it.
+        FlowRow(
+            itemVerticalAlignment = Alignment.CenterVertically,
+            modifier = if (more > 0) Modifier else Modifier.reachingPastItsEnd((TAGGER_TARGET - TAGGER_PICTURE) / 2),
+        ) {
             for (pubky in tag.taggers.distinct().take(TAGGERS_SHOWN)) {
                 val details = taggers[pubky]
                 val name = details?.let { shownName(it) } ?: shortPubky(pubky)
@@ -121,10 +128,9 @@ private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, ope
                         .clickable(role = Role.Button) { openProfile(PostLink.Profile(pubky)) }
                         .semantics { contentDescription = spoken },
                 ) {
-                    Avatar(name = if (details == null) pubky else details.name.trim().ifEmpty { null }, size = 28.dp, user = details)
+                    Avatar(name = if (details == null) pubky else details.name.trim().ifEmpty { null }, size = TAGGER_PICTURE, user = details)
                 }
             }
-            val more = tag.taggersCount - TAGGERS_SHOWN
             if (more > 0) {
                 val spoken = pluralStringResource(R.plurals.profile_a11y_more_taggers, more.toInt(), more)
                 Text(
@@ -138,5 +144,12 @@ private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, ope
     }
 }
 
+/** Takes [by] less room than it needs, and draws and takes taps over that much of what comes after its end. */
+private fun Modifier.reachingPastItsEnd(by: Dp): Modifier = layout { measurable, constraints ->
+    val placeable = measurable.measure(constraints)
+    layout((placeable.width - by.roundToPx()).coerceAtLeast(0), placeable.height) { placeable.placeRelative(0, 0) }
+}
+
 private val TAGGER_TARGET = 48.dp
+private val TAGGER_PICTURE = 28.dp
 private const val TAGGERS_SHOWN = 5

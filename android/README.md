@@ -10,7 +10,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - A Gradle project that builds with pinned versions of every tool (see [Pins](#pins)), and a script that installs
   them on Linux.
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
-  Material 3's navigation bar, one `NavHost` with a saved back stack per destination, system back and state restored
+  Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
   the app's name in the minified and release builds; the others show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.

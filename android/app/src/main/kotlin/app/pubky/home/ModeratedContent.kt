@@ -42,7 +42,8 @@ internal fun ModeratedContent(kind: String, reveal: () -> Unit) {
                 style = MaterialTheme.typography.bodyLarge,
                 // Where nothing can be blurred the filler only keeps the height: it would be readable.
                 color = if (CAN_BLUR) PubkyColors.SecondaryForeground else Color.Transparent,
-                modifier = Modifier.padding(Spacing.s4).blur(20.dp),
+                // The padding is inside the blur, which is cut at its own bounds: the filler fades out over it, as on iOS.
+                modifier = Modifier.blur(20.dp).padding(Spacing.s4),
             )
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Spacing.s2)) {
                 Icon(

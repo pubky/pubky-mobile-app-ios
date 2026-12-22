@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -24,6 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -170,15 +173,18 @@ private fun ProgressPanel(running: MigrationStage.Running) {
             }
         }
         // Says nothing of its own: the step and the count beside it do.
-        val bar = Modifier.fillMaxWidth().clearAndSetSemantics {}
+        // A plain bar, as on iOS: the track is the bar's background, so Material draws no gap in it, and there is no dot at its end.
+        val bar = Modifier.fillMaxWidth().clip(CircleShape).background(PubkyColors.Secondary).clearAndSetSemantics {}
         if (total > 0) {
             LinearProgressIndicator(
                 progress = { (done.toDouble() / total).coerceAtMost(1.0).toFloat() },
                 modifier = bar,
                 color = PubkyColors.Brand,
+                trackColor = Color.Transparent,
+                drawStopIndicator = {},
             )
         } else {
-            LinearProgressIndicator(modifier = bar, color = PubkyColors.Brand)
+            LinearProgressIndicator(modifier = bar, color = PubkyColors.Brand, trackColor = Color.Transparent)
         }
         if (running.resumed) {
             Text(
