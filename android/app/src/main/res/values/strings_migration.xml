@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The social v1 migration screen, worded as iOS's SocialMigrationView. -->
+<resources>
+    <string name="migration_logo">Pubky</string>
+    <string name="migration_checking_title">Checking your account</string>
+    <string name="migration_checking_body">Preparing your account update.</string>
+    <string name="migration_confirm_title">Ready to update your account.</string>
+    <string name="migration_confirm_body">We’ll automatically transfer your posts, tags, follows, and media.</string>
+    <string name="migration_confirm_duration">This process may take a few minutes, or longer if you have lots of media.</string>
+    <string name="migration_confirm_keep_open">Keep Pubky open and stay connected until it’s done.</string>
+    <string name="migration_start">Start update</string>
+    <string name="migration_sign_out">Sign out</string>
+    <string name="migration_running_title">Updating your account</string>
+    <string name="migration_running_body">Copying your posts, tags, follows and media to the new format. Keep Pubky open.</string>
+    <string name="migration_resumed">Continuing from an earlier run</string>
+    <!-- How many items are done, of all there are. -->
+    <string name="migration_count">%1$d of %2$d</string>
+    <string name="migration_step_listing">Listing your data</string>
+    <string name="migration_step_media_details">Media details</string>
+    <string name="migration_step_media">Media</string>
+    <string name="migration_step_posts">Posts</string>
+    <string name="migration_step_tags">Tags</string>
+    <string name="migration_step_follows">Follows</string>
+    <string name="migration_step_feeds">Feeds</string>
+    <string name="migration_step_bookmarks">Bookmarks</string>
+    <string name="migration_step_muted_users">Muted users</string>
+    <string name="migration_step_profile">Profile</string>
+    <string name="migration_step_copying">Copying your data</string>
+    <string name="migration_step_finishing">Finishing up</string>
+    <string name="migration_step_preparing">Preparing…</string>
+    <string name="migration_incomplete_title">We could not reach your homeserver for some of your data</string>
+    <string name="migration_incomplete_body">Nothing was lost. Retry to continue where it stopped.</string>
+    <string name="migration_quota_title">Your homeserver is out of space</string>
+    <!-- A size in megabytes, e.g. "1.5". -->
+    <string name="migration_quota_body">About %1$s MB more is needed for your media. Free up space or contact your homeserver operator, then retry.</string>
+    <string name="migration_unsupported_title">Your homeserver needs an upgrade</string>
+    <string name="migration_unsupported_body">It does not support private storage yet, which the update needs. Ask its operator to upgrade, then retry.</string>
+    <string name="migration_unexpected_title">Something went wrong</string>
+    <string name="migration_unexpected_body">Retry, or sign out and try again later.</string>
+    <string name="migration_retry">Retry</string>
+    <string name="migration_summary_title">Your account is up to date</string>
+    <!-- The same in English for any number, as on iOS. -->
+    <plurals name="migration_summary_skipped">
+        <item quantity="one">Some items could not be carried over: %d skipped.</item>
+        <item quantity="other">Some items could not be carried over: %d skipped.</item>
+    </plurals>
+    <string name="migration_summary_picture">Your profile picture needs to be set again in Settings.</string>
+    <plurals name="migration_summary_links">
+        <item quantity="one">%d profile link needs to be set again in Settings.</item>
+        <item quantity="other">%d profile links need to be set again in Settings.</item>
+    </plurals>
+    <plurals name="migration_summary_picture_and_links">
+        <item quantity="one">Your profile picture and %d profile link need to be set again in Settings.</item>
+        <item quantity="other">Your profile picture and %d profile links need to be set again in Settings.</item>
+    </plurals>
+    <string name="migration_continue">Continue</string>
+</resources>

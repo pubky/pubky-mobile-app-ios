@@ -1152,10 +1152,18 @@ the first run starts, so it goes on without asking; iOS records it only after a 
 killed during the first run asks again. Killed at the summary, the account is signed in and the summary is not shown
 again.
 
+**The screen** is iOS's `SocialMigrationView`: `MigrationScreen` draws one stage and calls four actions,
+`MigrationRoute` connects it to the engine, and no build opens it yet. Its copy is in `strings_migration.xml`. It scrolls
+when a large font size needs it. System back is taken and does nothing: the way out is to sign out, where a stage offers
+it. TalkBack is told of each new stage and step; the count can be read but is not announced. As on iOS, nothing keeps
+the display awake.
+
 Tests (`src/test/`): `MigrationGateTest` (every outcome, the retries on virtual time, late progress, a crate that is
 slow to stop), `MigrationRecordStoreTest`, and `AccountEngineMigrationTest` (installation, refusals, sign-out in every
 stage, callbacks, process death). They stand in for the crate, whose own tests cover what a run writes: nothing here
 has migrated an account.
+`MigrationScreenTest` (`src/androidTest/`) drives every stage and action of the screen, back, and twice the font size on
+a small display.
 
 ## Never committed
 
