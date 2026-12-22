@@ -203,7 +203,9 @@ API's own limits: `unresolved` says no record or nobody answered, `redirected ==
 final URL is the built URL)", and a probe's time is labelled as the whole query, not the first answer. A run of (a) can
 leave the direct-or-domain choice cached in the app's client for up to 60 s, which the screen says. "Copy as text" puts
 the same lines on the pasteboard, with the build, device and OS: the homeserver's public key, nothing of the session
-(no user key, token or secret).
+(no user key, token or secret). A final URL other than the built one (a redirect's target) is shown and copied as its
+scheme, host and port only, because its user info, path, query or fragment could carry a token; one that cannot be
+parsed is shown as a fixed text, never as the raw string. The built URL is shown as it is.
 
 Settings is shown only to a signed-in user, so on a phone the screen reports on the session's homeserver. The default
 homeserver's case runs in the simulator with `-uiFixture restored -uiLiveNetworkDiagnostics` (`docs/fixtures.md`),

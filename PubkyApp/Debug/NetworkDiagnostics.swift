@@ -223,12 +223,10 @@ final class NetworkDiagnosticsModel {
         guard run == generation else { return }
         report = reportResult
 
-        let dhtResult = await probe(.dht, key: target.key)
-        guard run == generation else { return }
+        guard let dhtResult = await probe(.dht, key: target.key, run: run), run == generation else { return }
         dht = dhtResult
 
-        let relaysResult = await probe(.relays, key: target.key)
-        guard run == generation else { return }
+        guard let relaysResult = await probe(.relays, key: target.key, run: run), run == generation else { return }
         relays = relaysResult
         isRunning = false
     }
@@ -239,9 +237,12 @@ final class NetworkDiagnosticsModel {
         isRunning = false
     }
 
-    private func probe(_ source: ProbeSource, key: String) async -> DiagnosticStep<ProbeRun> {
+    /// Nil when `run` stopped being current while the probe was fetched: no lookup is started for it, so it cannot
+    /// overlap a newer run's timing.
+    private func probe(_ source: ProbeSource, key: String, run: Int) async -> DiagnosticStep<ProbeRun>? {
         do {
             let (kept, created) = try await context.probes.probe(source)
+            guard run == generation else { return nil }
             let result = try await kept.probe.resolve(publicKey: key)
             return .done(ProbeRun(result: result, probeCreatedAt: kept.createdAt, probeIsNew: created))
         } catch {
@@ -332,13 +333,26 @@ enum NetworkDiagnosticsText {
             DiagnosticLine(label: "Endpoints", value: endpoints(report.endpoints, empty: "none found (no record, or nobody answered)")),
             DiagnosticLine(label: "Route", value: route),
             DiagnosticLine(label: "URL", value: report.url ?? "none built"),
-            DiagnosticLine(label: "Final URL", value: report.finalURL ?? "none (no response)"),
+            DiagnosticLine(label: "Final URL", value: finalURL(report)),
             DiagnosticLine(label: "Redirected", value: redirected),
             DiagnosticLine(label: "Status", value: report.status.map(String.init) ?? "none"),
             DiagnosticLine(label: "Failure", value: report.failure?.rawValue ?? "none"),
             DiagnosticLine(label: "Lookup time", value: "\(report.lookupMs) ms"),
             DiagnosticLine(label: "Request time", value: "\(report.requestMs) ms (includes the SDK's own lookup and transport choice)"),
         ]
+    }
+
+    /// The last response's URL. The built URL as it is; another URL (a redirect's target) only as scheme, host and port,
+    /// since its user info, path, query or fragment may carry a token, and a fixed text when it cannot be parsed.
+    static func finalURL(_ report: RouteReportResult) -> String {
+        guard let final = report.finalURL else { return "none (no response)" }
+        if final == report.url { return final }
+        guard let components = URLComponents(string: final), let scheme = components.scheme, let host = components.host, !host.isEmpty else {
+            return "another URL (unreadable, not shown)"
+        }
+        let shownHost = host.contains(":") ? "[\(host)]" : host
+        let port = components.port.map { ":\($0)" } ?? ""
+        return "\(scheme)://\(shownHost)\(port) (another URL: user info, path, query and fragment not shown)"
     }
 
     static func probeLines(_ step: DiagnosticStep<ProbeRun>) -> [DiagnosticLine] {

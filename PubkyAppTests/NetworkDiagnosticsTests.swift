@@ -10,26 +10,56 @@ private func report(_ homeserver: String, status: UInt16 = 200) -> RouteReportRe
     RouteReportResult(homeserver: homeserver, endpoints: [], lookupMs: 1, route: .direct, url: "https://\(homeserver)/", finalURL: "https://\(homeserver)/", redirected: false, status: status, failure: nil, requestMs: 2)
 }
 
-/// Holds each call until the test releases it, in the order they were made. Offline: nothing here touches the network.
+/// Holds each gated call until the test releases it, in the order they were made, and tells a waiting test when a call
+/// is being held. Offline: nothing here touches the network.
 private final class GatedDiagnosticsClient: NetworkDiagnosticsClient, @unchecked Sendable {
+    enum Held { case report, creation }
+
     private let state = OSAllocatedUnfairLock(initialState: State())
 
     private struct State {
         var reports: [CheckedContinuation<RouteReportResult, Never>] = []
+        var creations: [CheckedContinuation<Void, Never>] = []
+        var heldSoFar: [Held: Int] = [:]
+        var waiters: [(kind: Held, count: Int, continuation: CheckedContinuation<Void, Never>)] = []
         var created: [ProbeSource: Int] = [:]
         var createFailures: [ProbeSource: Int] = [:]
         var lookups: [(source: ProbeSource, key: String)] = []
     }
 
     var gatesReports = true
+    var gatesCreation = false
     var probeOutcome: ProbeLookupOutcome = .found
 
     func created(_ source: ProbeSource) -> Int { state.withLock { $0.created[source, default: 0] } }
     var lookups: [(source: ProbeSource, key: String)] { state.withLock { $0.lookups } }
-    var pendingReports: Int { state.withLock { $0.reports.count } }
 
     func failNextCreation(of source: ProbeSource) {
         state.withLock { $0.createFailures[source, default: 0] += 1 }
+    }
+
+    /// Returns once `count` calls of `kind` have been held in all, counting those already released.
+    func waitUntilHeld(_ kind: Held, count: Int) async {
+        await withCheckedContinuation { continuation in
+            let ready = state.withLock { state -> Bool in
+                if state.heldSoFar[kind, default: 0] >= count { return true }
+                state.waiters.append((kind, count, continuation))
+                return false
+            }
+            if ready { continuation.resume() }
+        }
+    }
+
+    private func didHold(_ kind: Held, _ register: @Sendable (inout State) -> Void) {
+        let ready = state.withLock { state -> [CheckedContinuation<Void, Never>] in
+            register(&state)
+            state.heldSoFar[kind, default: 0] += 1
+            let reached = state.heldSoFar[kind]!
+            let ready = state.waiters.filter { $0.kind == kind && $0.count <= reached }.map(\.continuation)
+            state.waiters.removeAll { $0.kind == kind && $0.count <= reached }
+            return ready
+        }
+        ready.forEach { $0.resume() }
     }
 
     /// Answers the oldest held report.
@@ -38,16 +68,28 @@ private final class GatedDiagnosticsClient: NetworkDiagnosticsClient, @unchecked
         next?.resume(returning: report(sessionHomeserver, status: status))
     }
 
+    /// Lets the oldest held probe creation finish.
+    func releaseCreation() {
+        let next = state.withLock { $0.creations.isEmpty ? nil : $0.creations.removeFirst() }
+        next?.resume()
+    }
+
     func routeReport(homeserver: String) async throws(DiagnosticCallError) -> RouteReportResult {
         guard gatesReports else { return report(homeserver) }
         return await withCheckedContinuation { continuation in
-            state.withLock { $0.reports.append(continuation) }
+            didHold(.report) { $0.reports.append(continuation) }
         }
     }
 
     func makeProbe(source: ProbeSource) async throws(DiagnosticCallError) -> any DiagnosticProbe {
-        // A suspension point, so concurrent asks overlap while the first creation is under way.
-        await Task.yield()
+        if gatesCreation {
+            await withCheckedContinuation { continuation in
+                didHold(.creation) { $0.creations.append(continuation) }
+            }
+        } else {
+            // A suspension point, so concurrent asks overlap while the first creation is under way.
+            await Task.yield()
+        }
         let fails = state.withLock { state -> Bool in
             if state.createFailures[source, default: 0] > 0 {
                 state.createFailures[source]! -= 1
@@ -80,12 +122,9 @@ private func context(_ client: GatedDiagnosticsClient, bound: String?) -> Networ
     NetworkDiagnosticsContext(client: client, defaultHomeserver: defaultHomeserver, boundHomeserver: { bound }, environment: "test")
 }
 
+/// A held call that never comes fails the test at the time limit instead of hanging the suite.
 @MainActor
-private func waitUntil(_ condition: () -> Bool) async {
-    for _ in 0..<1_000 where !condition() { await Task.yield() }
-}
-
-@MainActor
+@Suite(.timeLimit(.minutes(1)))
 struct NetworkDiagnosticsTests {
     @Test func signedInRunAsksAboutTheSessionHomeserverThenBothProbes() async {
         let client = GatedDiagnosticsClient()
@@ -123,7 +162,7 @@ struct NetworkDiagnosticsTests {
         let model = NetworkDiagnosticsModel(context: context(client, bound: sessionHomeserver))
 
         let run = Task { await model.run() }
-        await waitUntil { client.pendingReports == 1 }
+        await client.waitUntilHeld(.report, count: 1)
         model.abandon()
         client.releaseReport(status: 200)
         await run.value
@@ -137,9 +176,9 @@ struct NetworkDiagnosticsTests {
         let model = NetworkDiagnosticsModel(context: context(client, bound: sessionHomeserver))
 
         let first = Task { await model.run() }
-        await waitUntil { client.pendingReports == 1 }
+        await client.waitUntilHeld(.report, count: 1)
         let second = Task { await model.run() }
-        await waitUntil { client.pendingReports == 2 }
+        await client.waitUntilHeld(.report, count: 2)
         client.releaseReport(status: 500) // the first run's, now stale
         await first.value
         #expect(model.report == .running)
@@ -148,6 +187,23 @@ struct NetworkDiagnosticsTests {
 
         #expect(model.report == .done(report(sessionHomeserver, status: 200)))
         #expect(client.lookups.count == 2, "only the newer run went on to the probes")
+    }
+
+    @Test func aRunAbandonedWhileItsProbeIsCreatedStartsNoLookup() async {
+        let client = GatedDiagnosticsClient()
+        client.gatesReports = false
+        client.gatesCreation = true
+        let model = NetworkDiagnosticsModel(context: context(client, bound: sessionHomeserver))
+
+        let run = Task { await model.run() }
+        await client.waitUntilHeld(.creation, count: 1)
+        model.abandon()
+        client.releaseCreation()
+        await run.value
+
+        #expect(client.created(.dht) == 1, "the probe is still kept for the process")
+        #expect(client.lookups.isEmpty, "no lookup from a run that is no longer current")
+        #expect(model.dht == .running)
     }
 
     @Test func oneDhtProbePerProcessAcrossRunsScreensAndConcurrentAsks() async throws {
@@ -198,7 +254,7 @@ struct NetworkDiagnosticsTests {
             lookupMs: 15,
             route: .domain("hs.example"),
             url: "https://hs.example/",
-            finalURL: "https://hs.example/landed",
+            finalURL: "https://alice:s3cretpw@target.example:8443/landed/t0kenpath?sig=qu3rytoken#fr4gtoken",
             redirected: true,
             status: 200,
             failure: nil,
@@ -228,7 +284,7 @@ struct NetworkDiagnosticsTests {
         Endpoints: direct 192.0.2.1, 2001:db8::1 port 443; domain hs.example port default
         Route: domain hs.example
         URL: https://hs.example/
-        Final URL: https://hs.example/landed
+        Final URL: https://target.example:8443 (another URL: user info, path, query and fragment not shown)
         Redirected: yes: status and final URL are the redirect target's, not the homeserver's
         Status: 200
         Failure: none
@@ -247,6 +303,9 @@ struct NetworkDiagnosticsTests {
         Notes
         """))
         #expect(text.contains("up to 60 s"))
+        for secret in ["alice", "s3cretpw", "landed", "t0kenpath", "sig=", "qu3rytoken", "fr4gtoken"] {
+            #expect(!text.contains(secret), "a redirect target's \(secret) must not be shown or copied")
+        }
 
         let lines = NetworkDiagnosticsText.reportLines(.done(unresolved))
         #expect(lines.first { $0.label == "Route" }?.value == "unresolved (no record, or nobody answered: the report cannot tell which)")
@@ -254,5 +313,10 @@ struct NetworkDiagnosticsTests {
         #expect(lines.first { $0.label == "Failure" }?.value == "connection")
         let answered = NetworkDiagnosticsText.reportLines(.done(RouteReportResult(homeserver: sessionHomeserver, endpoints: [], lookupMs: 0, route: .direct, url: "u", finalURL: "u", redirected: false, status: 404, failure: nil, requestMs: 0)))
         #expect(answered.first { $0.label == "Redirected" }?.value == "none seen (the final URL is the built URL)")
+        #expect(answered.first { $0.label == "Final URL" }?.value == "u", "the built URL is shown as it is")
+        var unreadable = report
+        unreadable.finalURL = "https://[not-a-host/t0kenpath?sig=qu3rytoken"
+        let unreadableLine = NetworkDiagnosticsText.reportLines(.done(unreadable)).first { $0.label == "Final URL" }?.value
+        #expect(unreadableLine == "another URL (unreadable, not shown)")
     }
 }
