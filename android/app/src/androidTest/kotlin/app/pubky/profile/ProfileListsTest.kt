@@ -1,0 +1,181 @@
+package app.pubky.profile
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredWidth
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.pubky.nexus.NexusCache
+import app.pubky.nexus.NexusClient
+import app.pubky.nexus.NexusConfiguration
+import app.pubky.nexus.NexusEndpoints
+import app.pubky.nexus.NexusHttpResponse
+import app.pubky.nexus.NexusReader
+import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.NexusTransport
+import app.pubky.nexus.NexusUser
+import app.pubky.nexus.UserStreamSource
+import app.pubky.nexus.V1MediaNames
+import app.pubky.ui.TestTags
+import app.pubky.ui.theme.PubkyTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+
+/** A profile's lists alone, over answers written here: what the synthetic Nexus has no reason to answer. */
+@RunWith(AndroidJUnit4::class)
+class ProfileListsTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val directory =
+        File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir, "profile-lists-${UUID.randomUUID()}")
+    private val tags = TestTags.profileList("test")
+
+    @After
+    fun deleteCache() {
+        directory.deleteRecursively()
+    }
+
+    @Test
+    fun aListThatFitsTheScreenGoesPastAFullPageOfRepeatsByItself() {
+        val asked = mutableListOf<String>()
+        val people = UserListViewModel(
+            reader { url ->
+                val skip = Regex("[?&]skip=(\\d+)").find(url)?.groupValues?.get(1) ?: "0"
+                synchronized(asked) { asked += skip }
+                // One person in a full page, the same page again, then someone new in a short one.
+                if (skip == "20") listOf(user("second")) else List(PAGE) { user("first") }
+            },
+            UserStreamSource.FOLLOWERS,
+            PUBKY,
+        )
+        compose.setContent { PubkyTheme { UserList(people, tags, "", "") {} } }
+
+        waitFor(TestTags.userCard("second"))
+        compose.onNodeWithTag(TestTags.userCard("first")).assertIsDisplayed()
+        compose.onNodeWithTag(TestTags.userCard("second")).assertIsDisplayed()
+        compose.waitForIdle()
+        assertEquals(listOf("0", "10", "20"), synchronized(asked) { asked.toList() })
+    }
+
+    @Test
+    fun everyTaggerHasATargetOfItsOwnAndTheTagKeepsItsWidth() {
+        val label = "a-longer-tag"
+        val taggers = (1..5).map { "tagger$it" }
+        val tag = """{"label":"$label","taggers":[${taggers.joinToString(",") { "\"$it\"" }}],"taggers_count":12,"relationship":false}"""
+        val holder = ProfileTagsViewModel(reader { url -> if ("/tags" in url) listOf(tag) else emptyList() }, PUBKY)
+        var width by mutableStateOf(600.dp)
+        var fontScale by mutableStateOf(1f)
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                PubkyTheme { Box(Modifier.requiredWidth(width)) { TaggedList(holder, known(), tags) {} } }
+            }
+        }
+        waitFor(TestTags.tagger(label, taggers.last()))
+        for (scale in listOf(1f, 2f)) {
+            compose.runOnIdle {
+                fontScale = scale
+                width = 600.dp
+            }
+            val wide = bounds(TestTags.profileTagLabel(label))
+            assertTargets(label, taggers)
+            assertTrue("beside the tag", bounds(TestTags.tagger(label, taggers[0])).left >= wide.right)
+
+            compose.runOnIdle { width = 320.dp }
+            val narrow = bounds(TestTags.profileTagLabel(label))
+            assertEquals("the tag is not squeezed at font scale $scale", wide.width.value, narrow.width.value, 1f)
+            assertTargets(label, taggers)
+            assertTrue("under the tag", bounds(TestTags.tagger(label, taggers[0])).top >= narrow.bottom)
+            val row = bounds(TestTags.profileTag(label))
+            assertTrue("inside the row", taggers.all { bounds(TestTags.tagger(label, it)).right.value <= row.right.value + 0.5f })
+        }
+    }
+
+    @Test
+    fun aFailedFirstPageOfTagsSaysSoAndItsRetryLoadsThem() {
+        var failing = true
+        val holder = ProfileTagsViewModel(
+            reader {
+                if (failing) throw IOException("no route to host")
+                listOf("""{"label":"late","taggers":[],"taggers_count":0,"relationship":false}""")
+            },
+            PUBKY,
+        )
+        compose.setContent { PubkyTheme { TaggedList(holder, known(), tags) {} } }
+        waitFor(tags.error)
+        assertTrue(compose.onAllNodesWithTag(tags.empty).fetchSemanticsNodes().isEmpty())
+
+        failing = false
+        compose.onNodeWithTag(tags.retry).performClick()
+        waitFor(TestTags.profileTag("late"))
+    }
+
+    // Helpers
+
+    private fun assertTargets(label: String, taggers: List<String>) {
+        val targets = taggers.map { bounds(TestTags.tagger(label, it)) }
+        for (target in targets) {
+            assertTrue("$target", target.width.value >= 47.5f && target.height.value >= 47.5f)
+        }
+        targets.forEachIndexed { index, one ->
+            for (other in targets.drop(index + 1)) {
+                val apart = one.right.value <= other.left.value + 0.5f || other.right.value <= one.left.value + 0.5f ||
+                    one.bottom.value <= other.top.value + 0.5f || other.bottom.value <= one.top.value + 0.5f
+                assertTrue("$one and $other", apart)
+            }
+        }
+    }
+
+    private fun bounds(tag: String): DpRect = compose.onNodeWithTag(tag).getUnclippedBoundsInRoot()
+
+    private fun waitFor(tag: String) =
+        compose.waitUntil(timeoutMillis = 10_000L) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+
+    /** A user Nexus knows, whose view carries no tags. */
+    private fun known(): NexusUser = NexusClient.json.decodeFromString(NexusUser.serializer(), user(PUBKY))
+
+    private fun user(id: String): String =
+        """{"details":{"id":"$id","name":"Someone","indexed_at":0},""" +
+            """"counts":{"tagged":0,"tags":0,"unique_tags":0,"posts":0,"replies":0,"collections":0,"following":0,""" +
+            """"followers":0,"friends":0},"tags":[],"relationship":{"following":false,"followed_by":false}}"""
+
+    /** Reads whose answers are the entries [answer] gives for a request's address. */
+    private fun reader(answer: (url: String) -> List<String>): NexusReader {
+        val transport = NexusTransport { NexusHttpResponse(200, answer(it.url).joinToString(",", "[", "]").encodeToByteArray()) }
+        val noMedia = object : V1MediaNames {
+            override fun filename(uri: String): String? = null
+
+            override fun mediaType(filename: String): String = "application/octet-stream"
+        }
+        val endpoints = NexusEndpoints(NexusConfiguration("https://nexus.invalid", "https://nexus.invalid/static"))
+        return NexusReader("viewer", NexusRepository(NexusClient(transport), endpoints, noMedia, NexusCache(directory)))
+    }
+
+    private companion object {
+        const val PUBKY = "someone"
+        const val PAGE = 10
+    }
+}

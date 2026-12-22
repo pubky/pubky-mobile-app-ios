@@ -18,6 +18,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.unit.Dp
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
@@ -26,6 +28,8 @@ import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.home.RowKey
 import app.pubky.navigation.PubkyApp
+import app.pubky.navigation.openProfile
+import app.pubky.posttext.PostLink
 import app.pubky.ui.ListTags
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
@@ -166,6 +170,61 @@ class ProfileJourneyTest {
         assertEquals(homeTop, cardIn(TestTags.HOME_LIST, first).assertIsDisplayed().getBoundsInRoot().top)
     }
 
+    @Test
+    fun aPersonInAListAndAProfileLinkOpenThemAndBackReturnsToTheTabAndItsPosition() {
+        val nexus = nexus()
+        compose.setContent { PubkyTheme { PubkyApp(container = container(nexus)) } }
+        show(TestTags.HOME_LIST, adaPost)
+        authorOf(TestTags.HOME_LIST, adaPost).performClick()
+        waitForProfile(ada.name)
+
+        // The third link of hers that has a row: "A friend here", to Bo's profile.
+        val link = TestTags.profileLink(2)
+        compose.onNodeWithTag(TestTags.PROFILE_OVERVIEW).performScrollToKey("links")
+        compose.waitForIdle()
+        val linkTop = compose.onNodeWithTag(link).assertIsDisplayed().getBoundsInRoot().top
+        compose.onNodeWithTag(link).assertContentDescriptionEquals(context.getString(R.string.profile_a11y_open_link, "A friend here"))
+        compose.onNodeWithTag(link).performClick()
+        waitForProfile(SyntheticNexus.BO.name)
+        back()
+        waitForProfileAgain(TestTags.PROFILE_OVERVIEW, link)
+        tab(ProfileTab.OVERVIEW).assertIsSelected()
+        assertEquals(linkTop, compose.onNodeWithTag(link).getBoundsInRoot().top)
+
+        tab(ProfileTab.FOLLOWERS).performScrollTo().performClick()
+        val follower = nexus.peopleIds(ada, "followers")[3]
+        val list = tags(ProfileTab.FOLLOWERS).list
+        waitFor { hasKey(list, follower) }
+        compose.onNodeWithTag(list).performScrollToKey(follower)
+        compose.waitForIdle()
+        val card = TestTags.userCard(follower)
+        val cardTop = compose.onNodeWithTag(card).assertIsDisplayed().getBoundsInRoot().top
+        compose.onNodeWithTag(card).performClick()
+        waitForProfile(SyntheticNexus.PEOPLE.first { it.id == follower }.name)
+        back()
+        waitForProfileAgain(list, card)
+        tab(ProfileTab.FOLLOWERS).assertIsSelected()
+        assertEquals(cardTop, compose.onNodeWithTag(card).getBoundsInRoot().top)
+    }
+
+    @Test
+    fun whatIsNotAPubkyOpensNoProfile() {
+        val nexus = nexus()
+        lateinit var navigation: NavHostController
+        compose.setContent {
+            navigation = rememberNavController()
+            PubkyTheme { PubkyApp(container = container(nexus), navController = navigation) }
+        }
+        waitFor { hasKey(TestTags.HOME_LIST, adaPost) }
+        val home = compose.runOnIdle { navigation.currentBackStackEntry }
+        for (pubky in listOf("", "short", "network")) {
+            compose.runOnIdle { navigation.openProfile(PostLink.Profile(pubky)) }
+            assertEquals("\"$pubky\"", home, compose.runOnIdle { navigation.currentBackStackEntry })
+        }
+        compose.runOnIdle { navigation.openProfile(PostLink.Profile(ada.id)) }
+        waitForProfile(ada.name)
+    }
+
     /** Rotation as the app sees it: a new composition from saved state, over the navigation entries that live on. */
     @Test
     fun aRecreationKeepsTheProfileItsOpenTabAndEveryTabsPositionAndAsksForNothing() {
@@ -247,6 +306,12 @@ class ProfileJourneyTest {
         waitFor { exists(TestTags.PROFILE_NAME) }
         compose.waitForIdle()
         compose.onNodeWithTag(TestTags.PROFILE_NAME).assertTextEquals(name)
+    }
+
+    /** Once one profile alone is shown, with [tag] in its [list]. */
+    private fun waitForProfileAgain(list: String, tag: String) {
+        waitFor { compose.onAllNodesWithTag(list).fetchSemanticsNodes().size == 1 && exists(tag) }
+        compose.waitForIdle()
     }
 
     private fun cardIn(list: String, id: String): SemanticsNodeInteraction =

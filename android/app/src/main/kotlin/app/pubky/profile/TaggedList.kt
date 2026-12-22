@@ -3,11 +3,10 @@ package app.pubky.profile
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -36,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
 import app.pubky.home.CentredState
 import app.pubky.home.EmptyList
+import app.pubky.home.FailedFirstLoad
 import app.pubky.home.LabelStyle
 import app.pubky.home.LoadMoreAtEnd
 import app.pubky.home.TagLabel
@@ -53,8 +53,8 @@ import app.pubky.ui.theme.Spacing
 
 /**
  * The Tagged tab (iOS `TaggedTabView`): every tag with who applied it, a page at a time. The user view's own five tags
- * stand in until the first page arrives. As on iOS it does not refresh, and while the profile itself is not there it
- * waits for it.
+ * stand in until the first page arrives; when it has none, the first page loads, or fails, as any other list's. As on iOS
+ * the tab does not refresh, and while the profile itself is not there it waits for it.
  */
 @Composable
 internal fun TaggedList(holder: ProfileTagsViewModel, user: NexusUser?, tags: ListTags, openProfile: (PostLink.Profile) -> Unit) {
@@ -65,9 +65,11 @@ internal fun TaggedList(holder: ProfileTagsViewModel, user: NexusUser?, tags: Li
     // As the other lists' positions, kept through process death: the first page's rows must be there to return to.
     val listState = rememberLazyListState()
     val restoring = remember { listState.firstVisibleItemIndex > 0 }
+    val failure = state.pagingError
     when {
-        user == null || (restoring && !state.hasLoaded && state.pagingError == null) ->
+        user == null || (!state.hasLoaded && failure == null && (restoring || shown.isEmpty())) ->
             CentredState(tags.loading) { CircularProgressIndicator(color = PubkyColors.Brand) }
+        !state.hasLoaded && failure != null && shown.isEmpty() -> FailedFirstLoad(failure, tags) { holder.loadMore() }
         shown.isEmpty() -> EmptyList(
             stringResource(R.string.profile_tagged_empty_title),
             stringResource(R.string.profile_tagged_empty),
@@ -78,7 +80,7 @@ internal fun TaggedList(holder: ProfileTagsViewModel, user: NexusUser?, tags: Li
             LaunchedEffect(holder, taggers) { holder.loadTaggers(taggers) }
             // The list is not Nexus's until the first page is in, which is asked for already.
             val last = if (state.hasLoaded) shown.last().label else null
-            LoadMoreAtEnd(listState, generation = 0, lastKey = last, count = shown.size) { holder.loadMore() }
+            LoadMoreAtEnd(listState, generation = 0, lastKey = last, progress = state.consumed) { holder.loadMore() }
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = Spacing.s4, vertical = Spacing.s1),
@@ -92,24 +94,29 @@ internal fun TaggedList(holder: ProfileTagsViewModel, user: NexusUser?, tags: Li
     }
 }
 
-/** iOS `TaggedTagRow`: the tag, up to five of the people who applied it, each opening their profile, and how many more. */
+/**
+ * iOS `TaggedTagRow`: the tag, up to five of the people who applied it, each opening their profile, and how many more. The
+ * people go under the tag, on as many lines as they need, where they do not fit beside it.
+ */
 @Composable
 private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, openProfile: (PostLink.Profile) -> Unit) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.s3),
-        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).testTag(TestTags.profileTag(tag.label)),
+    FlowRow(
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().testTag(TestTags.profileTag(tag.label)),
     ) {
-        Box(Modifier.weight(1f)) { TagLabel(tag) }
-        // Beside each other, where iOS overlaps them by 8 pt, so that a tap finds the one it is meant for.
-        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s1), verticalAlignment = Alignment.CenterVertically) {
+        TagLabel(tag, Modifier.testTag(TestTags.profileTagLabel(tag.label)))
+        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
             for (pubky in tag.taggers.distinct().take(TAGGERS_SHOWN)) {
                 val details = taggers[pubky]
                 val name = details?.let { shownName(it) } ?: shortPubky(pubky)
                 val spoken = stringResource(R.string.post_a11y_open_profile, name)
+                // Beside each other, where iOS overlaps them by 8 pt, each in a target of its own.
                 Box(
-                    Modifier
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
                         .testTag(TestTags.tagger(tag.label, pubky))
+                        .size(TAGGER_TARGET)
                         .clip(CircleShape)
                         .clickable(role = Role.Button) { openProfile(PostLink.Profile(pubky)) }
                         .semantics { contentDescription = spoken },
@@ -131,4 +138,5 @@ private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, ope
     }
 }
 
+private val TAGGER_TARGET = 48.dp
 private const val TAGGERS_SHOWN = 5

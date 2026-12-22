@@ -8,6 +8,7 @@ import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.UserStreamSource
+import app.pubky.posttext.InAppLinkResolver
 import app.pubky.posttext.PostContentParser
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.TextStyleMark
@@ -214,6 +215,13 @@ class SyntheticNexusTest {
         assertTrue(
             runCatching { repository.fetchUser(SyntheticNexus.UNINDEXED.id, viewer) }.exceptionOrNull() is NexusException.NotFound,
         )
+    }
+
+    @Test
+    fun everyoneItNamesHasAPubkyAProfileCanBeOpenedFor() {
+        val named = SyntheticNexus.PEOPLE.map { it.id } + source().compositeIds.map { it.substringBefore(':') }
+        assertTrue(SyntheticNexus.UNINDEXED.id in named)
+        assertEquals(emptyList<String>(), named.filterNot(InAppLinkResolver::isPubky))
     }
 
     /** Every page of [page], which gives a page's items and how many Nexus returned for the offset it is given. */

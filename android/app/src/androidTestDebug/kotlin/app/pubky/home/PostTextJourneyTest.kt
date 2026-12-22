@@ -72,7 +72,7 @@ class PostTextJourneyTest {
         show()
         val id = SyntheticNexus.compositeId(SyntheticNexus.BO, 9)
         showPost(id)
-        val shown = "Hello @${SyntheticNexus.CY.name}, bold and code #literal for #synthetic readers: example.com"
+        val shown = "Hello @${SyntheticNexus.CY.name}, in bold.\n\nSome code #literal for #synthetic readers.\n\nexample.com"
         waitFor { textOf(id) == shown }
         text(id).assertIsDisplayed()
 

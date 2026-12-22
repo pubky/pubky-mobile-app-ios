@@ -82,7 +82,7 @@ internal fun UserList(
 private fun People(holder: UserListViewModel, state: UserListState, tags: ListTags, openProfile: (PostLink.Profile) -> Unit) {
     // Made only with the list, so a position restored after process death finds its rows.
     val listState = rememberLazyListState()
-    LoadMoreAtEnd(listState, state.generation, state.users.lastOrNull()?.details?.id, state.users.size) { holder.loadMore() }
+    LoadMoreAtEnd(listState, state.generation, state.users.lastOrNull()?.details?.id, state.consumed) { holder.loadMore() }
     RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
         LazyColumn(
             state = listState,

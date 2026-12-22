@@ -212,7 +212,7 @@ private fun PostList(
     }
 
     val loadMore: () -> Unit = { holder.loadMore() }
-    LoadMoreAtEnd(listState, state.generation, state.posts.lastOrNull()?.id, state.posts.size, loadMore)
+    LoadMoreAtEnd(listState, state.generation, state.posts.lastOrNull()?.id, state.consumed, loadMore)
 
     val now = remember(state.generation, state.posts.size) { System.currentTimeMillis() }
     RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
@@ -276,18 +276,19 @@ internal fun RefreshableList(refresh: suspend () -> Unit, list: @Composable (ref
 
 /**
  * Asks for the next page when the last row of a list, [lastKey], is on screen, by the screen and not by a row: a row leaving
- * the composition cannot take its page with it. One ask per list ([generation]) and length ([count]); a page of repeats is
- * not asked again until the end leaves the screen and comes back.
+ * the composition cannot take its page with it. One ask per list ([generation]) and [progress], how far Nexus has been read:
+ * it moves on with a page that adds no row too, so the page after that one is asked for while the end stays on screen. A page
+ * that failed moves nothing, and is asked for again by its retry row or when the end comes back.
  */
 @Composable
-internal fun LoadMoreAtEnd(listState: LazyListState, generation: Int, lastKey: String?, count: Int, loadMore: () -> Unit) {
-    val latest by rememberUpdatedState(Triple(generation, lastKey, count))
+internal fun LoadMoreAtEnd(listState: LazyListState, generation: Int, lastKey: String?, progress: Int, loadMore: () -> Unit) {
+    val latest by rememberUpdatedState(Triple(generation, lastKey, progress))
     val ask by rememberUpdatedState(loadMore)
     LaunchedEffect(listState) {
         snapshotFlow {
-            val (list, last, length) = latest
+            val (list, last, reached) = latest
             val shown = last != null && listState.layoutInfo.visibleItemsInfo.any { it.key == last }
-            if (shown) list to length else null
+            if (shown) list to reached else null
         }
             .distinctUntilChanged()
             .filterNotNull()

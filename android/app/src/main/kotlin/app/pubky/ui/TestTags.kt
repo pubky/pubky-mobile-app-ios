@@ -85,6 +85,9 @@ object TestTags {
     /** A tag in the Tagged tab, and one of the people who applied it. */
     fun profileTag(label: String): String = "profile.tag.$label"
 
+    /** The tag itself in its row. */
+    fun profileTagLabel(label: String): String = "profile.tagLabel.$label"
+
     fun tagger(label: String, pubky: String): String = "profile.tagger.$label.$pubky"
 
     const val BOTTOM_BAR = "bottomBar"
