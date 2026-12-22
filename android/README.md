@@ -683,10 +683,11 @@ The bootstrap, bookmarks, hot, search and notifications come in later slices.
   `/v1/static/files/`; only 0.x attachments go to `v0/files/by_ids`. Which v1 URIs name media, and their type, is the
   crate's `v1_media_filename` and `media_type_for_filename`; the repository takes them as `V1MediaNames`. In the app
   that is `CrateV1MediaNames`, over `rust-adapter`'s `V1MediaRules` (which turns the one failure the bindings raise
-  for these, a string with a lone surrogate, into "not media" and `application/octet-stream`). No build
-  uses it yet: the debug build's synthetic feed has no v1 media and brings its own names. The JVM tests cannot load the crate and use `CrateRulesV1MediaNames`
-  (`src/sharedTest/`), a stand-in that follows the crate's own checks: a 52-character z-base32 owner ending in `y` or
-  `o`, a 26-character Crockford hash whose two padding bits are zero, no query or fragment.
+  for these, a string with a lone surrogate, into "not media" and `application/octet-stream`). No build uses it yet:
+  the debug build's synthetic feed has no v1 media and brings its own names. The JVM tests cannot load the crate and
+  use `CrateRulesV1MediaNames` (`src/sharedTest/`), a stand-in that follows the crate's own checks: a 52-character
+  z-base32 owner ending in `y` or `o`, a 26-character Crockford hash whose two padding bits are zero, no query or
+  fragment.
   `CrateV1MediaNamesTest` (on the device, debug and minified) shows the two agree on every URI and file name in
   `V1MediaNamesCorpus`, the fixtures' media URIs included. The fixtures' owners and hashes are valid encodings, so
   the crate accepts them too.
