@@ -3,8 +3,8 @@ package app.pubky.home
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -44,8 +44,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -87,6 +90,8 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -187,18 +192,18 @@ private fun Scrim(close: () -> Unit) {
 private fun DrawerPanel(width: Dp, close: () -> Unit, content: @Composable () -> Unit) {
     val title = stringResource(R.string.home_filters)
     val scope = rememberCoroutineScope()
-    val dragged = remember { Animatable(0f) }
+    val drag = remember { PanelDrag() }
     val widthPx = with(LocalDensity.current) { width.toPx() }
     Row(
         Modifier
             .width(width)
             .fillMaxHeight()
-            .offset { IntOffset(dragged.value.roundToInt(), 0) }
+            .offset { IntOffset(drag.offset.roundToInt(), 0) }
             .draggable(
-                state = rememberDraggableState { delta -> scope.launch { dragged.snapTo((dragged.value + delta).coerceAtMost(0f)) } },
+                state = rememberDraggableState(drag::dragBy),
                 orientation = Orientation.Horizontal,
                 reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
-                onDragStopped = { if (isDraggedShut(dragged.value, widthPx)) close() else dragged.animateTo(0f) },
+                onDragStopped = { drag.release(widthPx, scope, close) },
             )
             .testTag(TestTags.FILTER_DRAWER)
             .semantics {
@@ -218,6 +223,34 @@ private fun DrawerPanel(width: Dp, close: () -> Unit, content: @Composable () ->
                 .padding(vertical = Spacing.s6),
         ) { content() }
         Box(Modifier.width(1.dp).fillMaxHeight().background(PubkyColors.Border))
+    }
+}
+
+/**
+ * How far the panel is dragged from its place. A drag moves it at once, with nothing queued: a delta still to be applied
+ * when the finger lifts would be missing from the decision to close, and would stop the return it came after.
+ */
+internal class PanelDrag {
+    /** Negative towards the panel's edge, never past its open place. */
+    var offset by mutableFloatStateOf(0f)
+        private set
+
+    private var returning: Job? = null
+
+    /** Takes over from wherever a return has brought the panel. */
+    fun dragBy(delta: Float) {
+        returning?.cancel()
+        offset = (offset + delta).coerceAtMost(0f)
+    }
+
+    /** The finger lifted: closes a panel [width] wide, or lets it spring back in [scope]. */
+    fun release(width: Float, scope: CoroutineScope, close: () -> Unit) {
+        returning?.cancel()
+        if (isDraggedShut(offset, width)) {
+            close()
+        } else {
+            returning = scope.launch { animate(offset, 0f) { value, _ -> offset = value } }
+        }
     }
 }
 

@@ -320,8 +320,10 @@ class HomeFiltersJourneyTest {
         assertEquals("$filter", (list + LIST_TOP_PADDING).value, first.value, 0.5f)
     }
 
-    private fun firstPageRequests(): Int =
+    /** Under the list's own lock: requests are added from other threads. */
+    private fun firstPageRequests(): Int = synchronized(nexus.requests) {
         nexus.requests.count { "v1/stream/posts?" in it.url && "&start=" !in it.url && "&skip=" !in it.url }
+    }
 
     /** The window that has the focus gets it, as when the reader presses it. */
     private fun pressBack() = instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
