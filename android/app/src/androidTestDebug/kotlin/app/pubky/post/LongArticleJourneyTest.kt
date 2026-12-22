@@ -87,6 +87,11 @@ class LongArticleJourneyTest {
     fun anArticleIsOneCardWithoutSeamsReadFromItsAuthorToItsCounts() {
         compose.setContent { PubkyTheme { PubkyApp(container = container) } }
         val post = open(SyntheticNexus.LONG_TEXT)
+        // Until then the cover holds a spinner, which is an accessibility item of its own.
+        waitFor {
+            compose.onAllNodes(hasTestTag(TestTags.PICTURE_LOADED) and hasAnyAncestor(hasTestTag(TestTags.ARTICLE_COVER)), useUnmergedTree = true)
+                .fetchSemanticsNodes().size == 1
+        }
         val read = tagsIn(list.fetchSemanticsNode())
         val start = listOf(TestTags.postCard(post), TestTags.ARTICLE_TITLE, TestTags.ARTICLE_COVER, TestTags.articleBlock(0), TestTags.articleBlock(1))
         assertEquals(start, read.take(start.size))
