@@ -881,6 +881,8 @@ Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMed
   viewer on it, and so does the "+N", also on a video. The viewer (`app.pubky.media`, iOS's `MediaViewer`) holds every picture and
   video of that post and no other's, one to a page, with "2/3" when there is more than one, and a close button. A video's page says
   what it is and its name.
+- The viewer follows its post while the card it is in is composed: a refresh that changes the attachments changes its pages, and it closes when
+  the picture on screen, or the post, is gone. A card that is scrolled or rotated away, or gone from the list, leaves it as it is.
 - In the viewer a picture is the `main` variant at the largest size step, 2048 pixels. The card's own, still in memory, stands in until
   it is there, and stays if it cannot be had. Both are drawn to fit the page, so nothing jumps.
 - Zoom (`ZoomState`, iOS's limits): pinch from 1 to 4 times, around the fingers; a double tap goes to 2.5 times at that point, or
@@ -929,7 +931,8 @@ The content of an article (kind `article`, or `long` in 0.x) and of a collection
   that place in what the author wrote. No library: it is the block layer over the parser of [post text](#post-text). A body over 50,000 code points, the
   data model's limit, is shown as it is.
 - A `[text](url)` in the body is a link under its text. A text that reads like the address of another host, and an address the app does
-  not follow, has the real one after it: "paypal.com (evil.example)", as on iOS.
+  not follow, has the real one after it: "paypal.com (evil.example)", as on iOS. When these would add more than 50,000 characters, which only
+  thousands of links to one definition can, the body is shown as typed.
 - A collection's card: the library icon and name, the number of posts, the owner's picture, the age, the description and the tags, over its
   cover. A tap opens its post, as any card's does, and one on the owner's picture their profile. It has no counts, as on iOS.
 - Covers and pictures come only from where every picture does (`PictureUrls.allows`).
@@ -945,7 +948,7 @@ Where Android departs from iOS:
 - A table is one line of text to a row, HTML stays as typed and footnotes are not read. A bulleted list inside a numbered one keeps its bullets;
   iOS numbers it.
 - The parts of an open article are separate items for TalkBack. Its links open without "Leave Pubky?", and its text cannot be selected.
-- An excerpt is cut after 1,000 characters, before the three lines are.
+- An excerpt is cut after 1,000 characters, at a space where there is one, before the three lines are.
 
 Covered by `ArticleContentTest`, `ArticleMarkdownTest`, `PostCoversTest`, `PostLinkHandlerTest` and `PostPresentationTest` (JVM) and by
 `EnvelopeJourneyTest` (emulator).

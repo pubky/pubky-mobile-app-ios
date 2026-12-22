@@ -87,11 +87,16 @@ internal fun ArticleCard(
     }
 }
 
-/** What a card shows of [article]'s first paragraph; null when it has none. Cut at a space, well past the lines drawn. */
+/** What a card shows of [article]'s first paragraph; null when it has none. Cut well past the lines drawn, at a space near the cut if there is one. */
 internal fun excerptOf(article: ArticleContent, cache: PostTextCache): RichText? {
     val excerpt = article.excerpt
-    val shown = if (excerpt.length <= EXCERPT_LENGTH) excerpt else excerpt.take(EXCERPT_LENGTH).let { it.take(it.lastIndexOf(' ').coerceAtLeast(0)) }
-    return shown.takeIf { it.isNotEmpty() }?.let(cache::text)
+    if (excerpt.length <= EXCERPT_LENGTH) return excerpt.takeIf { it.isNotEmpty() }?.let(cache::text)
+    val space = excerpt.lastIndexOf(' ', EXCERPT_LENGTH)
+    if (space >= EXCERPT_LENGTH / 2) return cache.text(excerpt.take(space))
+    // No spaces between words, as in Chinese and Japanese.
+    val cut = cache.text(excerpt.take(if (excerpt[EXCERPT_LENGTH - 1].isHighSurrogate()) EXCERPT_LENGTH - 1 else EXCERPT_LENGTH))
+    // An address the cut may have gone through leads elsewhere now.
+    return RichText(cut.runs.mapIndexed { index, run -> if (index == cut.runs.lastIndex) run.copy(link = null, mention = null) else run })
 }
 
 /**

@@ -1,5 +1,6 @@
 package app.pubky.posttext
 
+import app.pubky.home.excerptOf
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -57,6 +58,17 @@ class ArticleContentTest {
         assertEquals("![open](x", article("![open](x").excerpt)
         assertEquals("![a] ", article("![a] ![b](c) ").excerpt + " ")
         assertEquals("", article("").excerpt)
+    }
+
+    @Test
+    fun aLongExcerptIsCutAtASpaceOrWhereThereIsNoneBetweenCharacters() {
+        fun shown(body: String) = excerptOf(article(body), PostTextCache())
+        assertEquals("a".repeat(900), shown("a".repeat(900) + " " + "b".repeat(900))?.text)
+        assertEquals("語".repeat(1_000), shown("語".repeat(1_500))?.text)
+        assertEquals("an early space is no place to cut", 1_000, shown("ab " + "語".repeat(1_500))?.text?.length)
+        assertEquals("no half of a pair", "語" + "😀".repeat(499), shown("語" + "😀".repeat(900))?.text)
+        assertEquals("the cut address is no link", emptyList<PostLink>(), shown("語".repeat(980) + "（https://example.com/" + "a".repeat(500))?.runs?.mapNotNull { it.link })
+        assertNull(shown("# Only a heading"))
     }
 
     @Test

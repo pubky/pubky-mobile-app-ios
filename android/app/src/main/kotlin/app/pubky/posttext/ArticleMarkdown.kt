@@ -31,13 +31,25 @@ object ArticleMarkdown {
     /** The most an article's content may hold (the crate's `articleContentMaxLength`). A longer body is shown as it is. */
     const val MAX_BODY_CODE_POINTS = 50_000
 
+    /**
+     * The most characters the notes after links may add to a body. An address written out with each link cannot reach it; one
+     * definition that thousands of links name can. The body is shown as it is then, its addresses in sight.
+     */
+    private const val MAX_ADDED = 50_000
+
     /** Lists and quotes deeper than this are text: nobody writes them, and each level is a call inside the last. */
     private const val MAX_DEPTH = 16
 
     fun parse(body: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): List<ArticleBlock> {
         if (isTooLong(body)) return listOf(ArticleBlock.Paragraph(RichText.plain(body)))
         val parser = Parser().apply { parse(lines(body), Kind.Text, depth = 0) }
-        return parser.raws.flatMap { raw -> blocks(raw, parser.definitions, resolver) }
+        val links = ArticleLinks(resolver, MAX_ADDED)
+        val blocks = mutableListOf<ArticleBlock>()
+        for (raw in parser.raws) {
+            blocks += blocks(raw, parser.definitions, resolver, links)
+            if (links.isOver) return listOf(ArticleBlock.Paragraph(RichText.plain(body)))
+        }
+        return blocks
     }
 
     /** The address of every image in [body], in order. */
@@ -53,7 +65,7 @@ object ArticleMarkdown {
 
     private fun lines(body: String): List<String> = body.replace("\r\n", "\n").replace('\r', '\n').split('\n')
 
-    private fun blocks(raw: Raw, definitions: Map<String, String>, resolver: InAppLinkResolver): List<ArticleBlock> {
+    private fun blocks(raw: Raw, definitions: Map<String, String>, resolver: InAppLinkResolver, links: ArticleLinks): List<ArticleBlock> {
         when (raw.kind) {
             Kind.Code -> return listOf(ArticleBlock.Code(raw.text))
             Kind.Rule -> return listOf(ArticleBlock.Rule)
@@ -62,7 +74,7 @@ object ArticleMarkdown {
         val blocks = mutableListOf<ArticleBlock>()
         val text = mutableListOf<InlineRun>()
         fun flush() {
-            val shown = PostContentParser.articleText(trimmed(text), resolver)
+            val shown = PostContentParser.articleText(trimmed(text), resolver, links)
             text.clear()
             if (shown.text.isBlank()) return
             blocks += when (val kind = raw.kind) {

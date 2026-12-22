@@ -71,7 +71,10 @@ internal object InlineMarkdown {
     /** A run of `*`, `_` or `~`; [piece] is its index among the pieces, and holds the characters not used up yet. */
     private class Delimiter(val char: Char, val piece: Int, val length: Int, val canOpen: Boolean, val canClose: Boolean) {
         var left = length
-        var active = true
+
+        /** The nearest ones before and after that can still be part of a pair; -1, or their number, when there is none. */
+        var previous = 0
+        var next = 0
     }
 
     /** The runs of [source]; with [labels], those of an article, whose line breaks are all meant. */
@@ -295,27 +298,43 @@ internal object InlineMarkdown {
             index += length
         }
 
-        /** CommonMark's "process emphasis": each closer, first to last, takes the nearest opener that fits it. */
+        /**
+         * CommonMark's "process emphasis": each closer, first to last, takes the nearest opener that fits it. As in its reference
+         * algorithm the delimiters are a chain, and one that cannot be part of a pair any more leaves it, so none is passed over twice.
+         */
         private fun matchDelimiters() {
             // Below these, no opener fits a closer of that kind: keeps a long run of closers from searching again.
             val bottoms = HashMap<List<Any>, Int>()
+            for ((position, delimiter) in delimiters.withIndex()) {
+                delimiter.previous = position - 1
+                delimiter.next = position + 1
+            }
+            // A closer's pairs only take away what is before it, and itself.
             for (closing in delimiters.indices) {
                 val closer = delimiters[closing]
-                while (closer.active && closer.canClose && closer.left > 0) {
+                while (closer.canClose && closer.left > 0) {
                     val kind = listOf(closer.char, closer.canOpen, if (closer.char == '~') closer.length else closer.length % 3)
                     val bottom = bottoms[kind] ?: 0
-                    val opening = (closing - 1 downTo bottom).firstOrNull { fits(delimiters[it], closer) }
-                    if (opening == null) {
+                    var opening = closer.previous
+                    while (opening >= bottom && !fits(delimiters[opening], closer)) opening = delimiters[opening].previous
+                    if (opening < bottom) {
                         bottoms[kind] = closing
                         break
                     }
                     pair(opening, closing)
                 }
+                if (!closer.canOpen || closer.left == 0) remove(closing)
             }
         }
 
+        private fun remove(position: Int) {
+            val delimiter = delimiters[position]
+            delimiters.getOrNull(delimiter.previous)?.next = delimiter.next
+            delimiters.getOrNull(delimiter.next)?.previous = delimiter.previous
+        }
+
         private fun fits(opener: Delimiter, closer: Delimiter): Boolean {
-            if (!opener.active || !opener.canOpen || opener.left == 0 || opener.char != closer.char) return false
+            if (opener.char != closer.char) return false
             if (closer.char == '~') return opener.length == closer.length
             val eitherWay = closer.canOpen || opener.canClose
             return !(eitherWay && closer.length % 3 != 0 && (opener.length + closer.length) % 3 == 0)
@@ -331,11 +350,14 @@ internal object InlineMarkdown {
                 else -> TextStyleMark.ITALIC
             }
             spans += Span(mark, opener.piece + 1, closer.piece)
-            for (between in opening + 1 until closing) delimiters[between].active = false
+            // What stands between the two can be part of no pair.
+            opener.next = closing
+            closer.previous = opening
             for (delimiter in listOf(opener, closer)) {
                 delimiter.left -= used
                 pieces[delimiter.piece].text.setLength(delimiter.left)
             }
+            if (opener.left == 0) remove(opening)
         }
 
         /** Gives the pieces inside each pair its look, in one pass: pairs inside pairs would visit the innermost once for each. */

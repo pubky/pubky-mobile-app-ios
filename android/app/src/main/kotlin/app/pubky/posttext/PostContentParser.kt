@@ -3,6 +3,21 @@ package app.pubky.posttext
 import app.pubky.home.shortPubky
 import app.pubky.nexus.SocialUri
 
+/** The links of one article: where each leads, worked out once per address, and how much they may still add to what its author wrote. */
+internal class ArticleLinks(private val resolver: InAppLinkResolver, private var left: Int) {
+    private val targets = HashMap<String, PostLink?>()
+
+    fun target(address: String): PostLink? = targets.getOrPut(address) { resolver.target(address) }
+
+    val isOver: Boolean get() = left < 0
+
+    /** Whether there is room for [count] characters more, which are then taken. */
+    fun take(count: Int): Boolean {
+        left -= maxOf(0, count)
+        return !isOver
+    }
+}
+
 /** A stretch of post text with one look and one destination. [mention] is the pubky a `pk:` or `pubky` mention names. */
 data class RichRun(
     val text: String,
@@ -78,17 +93,18 @@ object PostContentParser {
     /**
      * [runs] of an article as text to draw (iOS `enrich`, with `allowMarkdownLinks`): as [parse], but `[text](url)` is a link
      * under its own text. A text that is the address itself is shown as its host. Where the text reads like the address of
-     * another host, or the address is one the app does not follow, the real one is said after it, so no label hides it.
+     * another host, or the address is one the app does not follow, the real one is said after it, so no label hides it. Stops once
+     * [links] is over: what it returns then is not to be shown.
      */
-    internal fun articleText(runs: List<InlineRun>, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {
+    internal fun articleText(runs: List<InlineRun>, resolver: InAppLinkResolver, links: ArticleLinks): RichText {
         val shown = mutableListOf<RichRun>()
         var index = 0
-        while (index < runs.size) {
+        while (index < runs.size && !links.isOver) {
             val run = runs[index]
             var end = index + 1
             while (run.label != null && end < runs.size && runs[end].label == run.label) end += 1
             if (run.label != null) {
-                labelled(runs.subList(index, end), run.address.orEmpty(), resolver, into = shown)
+                labelled(runs.subList(index, end), run.address.orEmpty(), resolver, links, into = shown)
             } else {
                 text(run, resolver, into = shown)
             }
@@ -97,16 +113,17 @@ object PostContentParser {
         return RichText(merged(shown))
     }
 
-    private fun labelled(runs: List<InlineRun>, address: String, resolver: InAppLinkResolver, into: MutableList<RichRun>) {
-        val target = resolver.target(address)
+    private fun labelled(runs: List<InlineRun>, address: String, resolver: InAppLinkResolver, links: ArticleLinks, into: MutableList<RichRun>) {
+        val target = links.target(address)
         val label = runs.joinToString("") { it.text }
         if (target != null && (label == address || address == "http://$label" || address == "https://$label" || address == "$label/")) {
-            into += RichRun(resolver.label(target), link = target)
+            val name = resolver.label(target)
+            if (links.take(name.length - label.length)) into += RichRun(name, link = target)
             return
         }
         for (run in runs) into += RichRun(run.text, run.marks, link = target)
         val note = if (target == null) address else (target as? PostLink.External)?.url?.takeIf { isDisguised(label, it) }?.label
-        if (!note.isNullOrEmpty()) into += RichRun(" ($note)", setOf(TextStyleMark.NOTE))
+        if (!note.isNullOrEmpty() && links.take(note.length + 3)) into += RichRun(" ($note)", setOf(TextStyleMark.NOTE))
     }
 
     /** Whether [label] is itself an address, of another host than [url]'s (iOS `disguisedHost`). */

@@ -3,6 +3,9 @@ package app.pubky.home
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -25,9 +28,17 @@ import app.pubky.R
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
+import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.FeedKind
+import app.pubky.nexus.NexusPost
+import app.pubky.nexus.NexusPostCounts
+import app.pubky.nexus.NexusPostDetails
+import app.pubky.nexus.NexusPostRelationships
+import app.pubky.nexus.NexusUserDetails
+import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.ArticleBlock
 import app.pubky.posttext.ArticleMarkdown
+import app.pubky.posttext.PostLink
 import app.pubky.profile.ProfileTab
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
@@ -200,6 +211,40 @@ class EnvelopeJourneyTest {
         waitFor { exists(TestTags.SCREEN_POST) && !exists(TestTags.SCREEN_USER_PROFILE) && exists(TestTags.postCard(first)) }
         assertEquals(1, count(TestTags.COLLECTION_CARD, first))
         assertFalse("nothing to open on its own screen", SemanticsActions.OnClick in card(first).fetchSemanticsNode().config)
+    }
+
+    /** Compose runs the first action with a given label, so the owner of a reposted collection must have one of their own. */
+    @Test
+    fun theOwnerOfARepostedCollectionIsToldApartFromSomeoneOfTheSameNameAndOfferedOnce() {
+        val same = "Same Name"
+        val owner = SyntheticNexus.BO.id
+        var reposter by mutableStateOf(SyntheticNexus.ADA.id)
+        val opened = mutableListOf<PostLink.Profile>()
+        fun user(id: String) = NexusUserDetails(id = id, name = same, bio = "", links = emptyList(), status = null, image = null, indexedAt = 0)
+        fun post(author: String, id: String, kind: String, content: String, reposted: String? = null) = NexusPost(
+            details = NexusPostDetails(id = id, content = content, indexedAt = 0, author = author, kind = kind, uri = "pubky://$author/pub/pubky.app/posts/$id"),
+            counts = NexusPostCounts(tags = 0, uniqueTags = 0, replies = 0, reposts = 0),
+            tags = emptyList(),
+            relationships = NexusPostRelationships(reposted = reposted, mentioned = emptyList()),
+        )
+        val collection = post(owner, "0000COLLECTION", "collection", """{"name":"A collection"}""")
+        compose.setContent {
+            PubkyTheme {
+                val quote = post(reposter, "0000QUOTE", "note", "Words.", reposted = collection.details.uri)
+                val shown = TimelinePost(quote, user(reposter), emptyList(), EmbeddedPost(collection, user(owner), emptyList()))
+                PostCard(post = shown, viewer = null, now = 0, openProfile = { opened += it })
+            }
+        }
+        val profile = context.getString(R.string.post_a11y_open_profile, same)
+        val apart = context.getString(R.string.post_a11y_open_profile, "$same, ${shortPubky(owner)}")
+        val both = actions("$reposter:0000QUOTE")
+        assertEquals(listOf(profile, apart), both.map { it.label })
+        compose.runOnUiThread { both.forEach { it.action() } }
+        assertEquals(listOf(reposter, owner), opened.map { it.pubky })
+
+        compose.runOnUiThread { reposter = owner }
+        compose.waitForIdle()
+        assertEquals("their own collection", listOf(profile), actions("$owner:0000QUOTE").map { it.label })
     }
 
     /** Title, excerpt, cover, name and description are all hidden, and no cover is asked for. */

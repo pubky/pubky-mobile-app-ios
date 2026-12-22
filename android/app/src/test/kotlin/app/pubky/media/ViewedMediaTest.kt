@@ -4,6 +4,7 @@ import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusFileUrls
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class ViewedMediaTest {
@@ -34,10 +35,26 @@ class ViewedMediaTest {
         holder.open(first)
         holder.open(checkNotNull(ViewedMedia.of("other:2", pictures, pictures[1])))
         assertEquals(first, holder.shown)
-        holder.cover("other:2")
+        holder.update("other:2", emptyList())
         assertEquals("another post's", first, holder.shown)
-        holder.cover(POST)
+        holder.update(POST, emptyList())
         assertNull(holder.shown)
+    }
+
+    @Test
+    fun theViewerGoesOnWithWhatItsPostHasNowWhileThePictureOnScreenIsAmongIt() {
+        val holder = MediaViewerHolder()
+        holder.open(checkNotNull(ViewedMedia.of(POST, all, pictures[0])))
+        holder.turnedTo(pictures[2])
+        val opened = holder.shown
+        holder.update(POST, all.toList())
+        assertSame("nothing changed", opened, holder.shown)
+        val replaced = pictures[2].copy(name = "renamed")
+        holder.update(POST, listOf(replaced, pictures[4], notes))
+        assertEquals(listOf(replaced, pictures[4]), holder.shown?.files)
+        assertEquals(0, holder.shown?.start)
+        holder.update(POST, listOf(pictures[4], notes))
+        assertNull("the one on screen is gone", holder.shown)
     }
 
     private companion object {

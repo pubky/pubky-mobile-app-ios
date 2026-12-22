@@ -1,5 +1,6 @@
 package app.pubky.home
 
+import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -111,6 +113,18 @@ fun PostCard(
     // are no links to offer and no mentions to look up; without the media no picture is requested.
     val blurred = !deleted && protections.isBlurred(post.id, post.post.tags)
     val collection = if (deleted) null else collectionOf(post.details, textCache)
+    val article = if (deleted || blurred) null else articleOf(post.details, textCache)
+    // Neither an article nor a collection shows a reposted post, or lists its attachments.
+    val reposted = post.post.relationships.reposted != null && article == null && collection == null
+    val embedded = if (deleted || !reposted) null else post.original?.takeUnless { it.isTombstone }?.asTimelinePost()
+    val originalBlurred = embedded != null && protections.isBlurred(embedded.id, embedded.post.tags)
+    val originalBody = if (originalBlurred) null else embedded?.let { shownBody(it.details, textCache) }
+    // Before any return: a viewer open on the post follows it.
+    val media = rememberMediaOpener(post, hidesMedia = deleted || blurred || article != null || collection != null)
+    val originalMedia = rememberMediaOpener(
+        if (deleted || !reposted) null else post.original?.asTimelinePost(),
+        hidesMedia = embedded == null || originalBlurred || originalBody.isEnvelope,
+    )
     if (collection != null) {
         if (blurred) {
             ModeratedCollection(post.id, modifier) { protections.reveal(post.id) }
@@ -119,32 +133,27 @@ fun PostCard(
         }
         return
     }
-    val article = if (deleted || blurred) null else articleOf(post.details, textCache)
-    // An article shows no reposted post.
-    val reposted = post.post.relationships.reposted != null && article == null
     val links = rememberPostLinkHandler(openPost, openProfile)
     val opened = if (isExpanded) null else openedPost(post, viewer, textCache)
     val original = if (deleted || !reposted) null else post.original?.asTimelinePost()?.link
     val openOriginal: (() -> Unit)? = if (openPost != null && original != null) ({ openPost(original) }) else null
-    val embedded = if (deleted || !reposted) null else post.original?.takeUnless { it.isTombstone }?.asTimelinePost()
-    val originalBlurred = embedded != null && protections.isBlurred(embedded.id, embedded.post.tags)
     val body = if (deleted || blurred) null else shownBody(post.details, textCache)
-    val originalBody = if (originalBlurred) null else embedded?.let { shownBody(it.details, textCache) }
     val author = PostLink.Profile(post.details.author)
     val openAuthor: (() -> Unit)? = if (openProfile != null) ({ openProfile(author) }) else null
     val openAuthorLabel = stringResource(R.string.post_a11y_open_profile, displayName(post) ?: shortPubky(author.pubky))
     val openOriginalLabel = stringResource(R.string.post_a11y_open_original)
     val openOriginalOwner = embedded?.let { ownerOf(it, openProfile) }
-    val openOwnerLabel = embedded?.let { stringResource(R.string.post_a11y_open_profile, displayName(it) ?: shortPubky(it.details.author)) }
     val revealLabel = stringResource(R.string.post_moderated_show)
     val revealOriginalLabel = stringResource(R.string.post_moderated_show_original)
-    val media = rememberMediaOpener(post.takeUnless { deleted || article != null }, blurred)
-    val originalMedia = rememberMediaOpener(embedded.takeUnless { originalBody.isEnvelope }, originalBlurred)
     val files = remember(media, originalMedia) { fileActions(listOfNotNull(media, originalMedia)) }
     // On its own screen each part of an article offers its own links.
     val texts = listOfNotNull(body?.text.takeUnless { article != null && isExpanded }, originalBody?.text)
     val linkActions = rememberLinkActions(texts, links, mentionNames, author, MAX_LINK_ACTIONS - files.size)
     val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded)
+    val offered = remember(texts, links, author, files.size) {
+        setOf(author.pubky) + linkActions(texts, links, author = author, limit = MAX_LINK_ACTIONS - files.size).mapNotNull { (it.link as? PostLink.Profile)?.pubky }
+    }
+    val resources = LocalResources.current
     val actions = buildList {
         if (openAuthor != null) add(CustomAccessibilityAction(openAuthorLabel) { openAuthor(); true })
         if (openOriginal != null && original != opened) add(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true })
@@ -154,7 +163,7 @@ fun PostCard(
         }
         addAll(linkActions)
         addAll(mediaActions)
-        if (originalBody is ShownBody.Collection && embedded != null) ownerAction(embedded, openOriginalOwner, openOwnerLabel, this)
+        if (originalBody is ShownBody.Collection && embedded != null) ownerAction(embedded, openOriginalOwner, offered, resources, this)
     }
     Column(
         modifier = modifier
@@ -251,8 +260,8 @@ private fun OwnCollection(
     openProfile: ((PostLink.Profile) -> Unit)?,
 ) {
     val openOwner = ownerOf(post, openProfile)
-    val label = stringResource(R.string.post_a11y_open_profile, displayName(post) ?: shortPubky(post.details.author))
-    val actions = buildList { ownerAction(post, openOwner, label, this) }
+    val resources = LocalResources.current
+    val actions = buildList { ownerAction(post, openOwner, emptySet(), resources, this) }
     Box(
         modifier
             .fillMaxWidth()
@@ -272,10 +281,14 @@ private fun OwnCollection(
 private fun ownerOf(post: TimelinePost, openProfile: ((PostLink.Profile) -> Unit)?): (() -> Unit)? =
     openProfile?.let { open -> { open(PostLink.Profile(post.details.author)) } }
 
-/** Adds the action that opens the owner of the collection [post], unless [actions] have one called [label] already. */
-private fun ownerAction(post: TimelinePost, open: (() -> Unit)?, label: String?, actions: MutableList<CustomAccessibilityAction>) {
-    if (open == null || label == null || actions.any { it.label == label }) return
-    actions += CustomAccessibilityAction(label) { open(); true }
+/** Adds the action that opens the owner of the collection [post], unless they are among the people [offered] already. */
+private fun ownerAction(post: TimelinePost, open: (() -> Unit)?, offered: Set<String>, resources: Resources, actions: MutableList<CustomAccessibilityAction>) {
+    if (open == null || post.details.author in offered) return
+    val name = displayName(post) ?: shortPubky(post.details.author)
+    fun label(name: String) = resources.getString(R.string.post_a11y_open_profile, name)
+    // Compose runs the first action with a given label: someone else of the same name is told apart, as in [linkActions].
+    val taken = actions.any { it.label == label(name) }
+    actions += CustomAccessibilityAction(label(if (taken) "$name, ${shortPubky(post.details.author)}" else name)) { open(); true }
 }
 
 private fun revealOf(protections: Protections, post: TimelinePost?): (() -> Unit)? = post?.let { { protections.reveal(it.id) } }
@@ -426,13 +439,13 @@ internal fun ParentPreview(
     val reveal = if (shown != null && protections.isBlurred(shown.id, shown.post.tags)) revealOf(protections, shown) else null
     val revealLabel = stringResource(R.string.post_moderated_show)
     val body = if (reveal != null) null else shown?.let { shownBody(it.details, textCache) }
-    val media = rememberMediaOpener(shown.takeUnless { body.isEnvelope }, isCovered = reveal != null)
+    val media = rememberMediaOpener(parent?.asTimelinePost(), hidesMedia = shown == null || reveal != null || body.isEnvelope)
     val files = remember(media) { fileActions(listOfNotNull(media)) }
     val linkActions = rememberLinkActions(listOfNotNull(body?.text), links, mentionNames, limit = MAX_LINK_ACTIONS - files.size)
     val mediaActions = rememberMediaActions(media, original = null, files, isExpanded = false)
     val openOwner = shown?.let { ownerOf(it, openProfile) }
-    val ownerLabel = shown?.let { stringResource(R.string.post_a11y_open_profile, displayName(it) ?: shortPubky(it.details.author)) }
-    val ownerActions = buildList { if (shown != null && body is ShownBody.Collection) ownerAction(shown, openOwner, ownerLabel, this) }
+    val resources = LocalResources.current
+    val ownerActions = buildList { if (shown != null && body is ShownBody.Collection) ownerAction(shown, openOwner, emptySet(), resources, this) }
     val actions = if (reveal != null) listOf(CustomAccessibilityAction(revealLabel) { reveal(); true }) else linkActions + mediaActions + ownerActions
     val open = parent?.asTimelinePost()?.link
     Box(

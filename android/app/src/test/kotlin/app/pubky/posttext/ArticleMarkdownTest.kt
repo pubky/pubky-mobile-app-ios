@@ -109,20 +109,61 @@ class ArticleMarkdownTest {
         assertEquals(emptyList<String>(), outline(" \n\n"))
     }
 
+    /** Ten times what a body holds, so that work that grows with the square of the length cannot pass. */
+    @Test(timeout = 20_000)
+    fun emphasisIsMatchedInProportionToItsLength() {
+        val size = 10 * ArticleMarkdown.MAX_BODY_CODE_POINTS
+        val shapes = mapOf(
+            "runs around openers" to "*".repeat(size / 4) + " _a".repeat(size / 6) + "*".repeat(size / 4),
+            "openers, then single closers" to " *a".repeat(size / 6) + "a* ".repeat(size / 6),
+        )
+        for ((name, text) in shapes) {
+            val started = System.nanoTime()
+            assertTrue(name, InlineMarkdown.parse(text, Labels(emptyMap())).isNotEmpty())
+            val millis = (System.nanoTime() - started) / 1_000_000
+            assertTrue("$name: $millis ms", millis < 2_000)
+        }
+    }
+
+    /** Thousands of links to one definition would each write its address out: the body is then what its author typed. */
+    @Test
+    fun linksThatWouldAddMoreThanABodyHoldsLeaveItAsTyped() {
+        val unsupported = "[x]: ftp://" + "y".repeat(1_900) + "\n\n"
+        val disguised = "[paypal.com]: https://" + "e".repeat(50) + ".example/\n\n"
+        for ((definition, reference) in listOf(unsupported to "[x] ", disguised to "[paypal.com] ")) {
+            val few = outline(definition + reference.repeat(3)).single()
+            assertEquals(3, few.split(" (").size - 1)
+            val count = (ArticleMarkdown.MAX_BODY_CODE_POINTS - definition.length) / reference.length
+            val body = definition + reference.repeat(count)
+            assertEquals(listOf("p $body"), outline(body))
+            assertEquals("across blocks too", listOf("p " + body.replace(" [", "\n\n[")), outline(body.replace(" [", "\n\n[")))
+        }
+        // An address written with each link is there to begin with.
+        val written = "[x](ftp://example.com/abcdef) ".repeat(1_600)
+        assertEquals(1_600, outline(written).single().split("(ftp://example.com/abcdef)").size - 1)
+    }
+
     /** Anyone can publish these, and a card reads them while it is drawn: the work must stay in proportion to the length. */
     @Test(timeout = 20_000)
     fun hostileBodiesAreReadInReasonableTime() {
         val size = ArticleMarkdown.MAX_BODY_CODE_POINTS
         val patterns = listOf("[", "![", "[a](", "![a](", "[[a](b)", "[a](b \"", "[a]", "> ", "- ", "*a ", "*a* ", "`a``", "<a b=\"", "&", "[a]: b\n", "- a\n", "\\", "(", "_*", "1. ", "\t", "a\n\n", "|-\n")
-        for (pattern in patterns) {
-            val body = pattern.repeat(size / pattern.length)
+        val third = size / 3
+        val bodies = patterns.associateWith { it.repeat(size / it.length) } + mapOf(
+            "runs around openers" to "*".repeat(third) + " _a".repeat(third / 3) + "*".repeat(third),
+            "one opener, then runs" to "a" + "*".repeat(third) + "b _a".repeat(third / 4) + " a*".repeat(third / 3),
+            "openers, then single closers" to " *a".repeat(size / 6) + "a* ".repeat(size / 6),
+            "single closers among openers" to " _a".repeat(size / 6) + " a*".repeat(size / 6),
+            "a run opened, closed one by one" to "*".repeat(third) + "a* ".repeat(third / 2),
+        )
+        for ((name, body) in bodies) {
             for (text in listOf(body, "$body&")) {
                 val started = System.nanoTime()
                 val article = ArticleContent("t", text)
                 ArticleMarkdown.parse(text)
                 article.excerpt
                 val millis = (System.nanoTime() - started) / 1_000_000
-                assertTrue("${pattern.trim()}: $millis ms", millis < 3_000)
+                assertTrue("${name.trim()}: $millis ms", millis < 3_000)
             }
         }
     }
