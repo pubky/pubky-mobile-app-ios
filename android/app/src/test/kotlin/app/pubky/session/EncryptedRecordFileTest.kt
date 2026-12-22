@@ -116,6 +116,21 @@ class EncryptedRecordFileTest {
         assertTrue("reading deletes nothing", sessionFile.exists() && pendingFile.exists())
     }
 
+    /** Complete records but for one byte that is not UTF-8: refused, not read with the byte replaced. */
+    @Test
+    fun aDecryptedRecordThatIsNotUtf8CannotBeInterpreted() = runBlocking {
+        fun invalid(record: ByteArray, value: String) = record.also {
+            it[it.toString(Charsets.ISO_8859_1).indexOf(value)] = 0xff.toByte()
+        }
+        EncryptedRecordFile(directory, RecordPurpose.SESSION, keys)
+            .write(invalid(SessionRecordCoding.encode(testSession), "synthetic-secret"))
+        EncryptedRecordFile(directory, RecordPurpose.PENDING_FLOW, keys)
+            .write(invalid(PendingFlowCoding.encode(testPendingFlow), "synthetic-flow-state"))
+
+        assertEquals(PendingFlowRead.Absent, pending.read())
+        assertEquals(SessionRead.Unsupported(null, null), sessions.read())
+    }
+
     @Test
     fun anyChangedOrMissingByteIsDamageAndTheFileStays() = runBlocking {
         sessions.write(testSession)
@@ -229,6 +244,22 @@ class EncryptedRecordFileTest {
         assertEquals(SessionRead.Supported(testSession), sessions.read())
     }
 
+    @Test
+    fun aKeyThatCannotBeLoadedRightNowIsTryAgainAndFailsTheWriteWithoutTouchingTheRecord() = runBlocking {
+        sessions.write(testSession)
+        val file = sessionFile.readBytes()
+        val before = keys.keys.toMap()
+        keys.loadError = ProviderException("no answer")
+        assertTrue(sessions.read() is SessionRead.Unavailable)
+        val failure = writeFailure { sessions.write(StoredSession("other", "other")) }
+        assertEquals(StoreFailure.Source.KEYSTORE, failure.source)
+        assertArrayEquals(file, sessionFile.readBytes())
+        assertEquals(before, keys.keys)
+
+        keys.loadError = null
+        assertEquals(SessionRead.Supported(testSession), sessions.read())
+    }
+
     /** The key looks gone, the write takes a new one and fails: the old record must survive if the old key comes back. */
     @Test
     fun aWriteWithANewKeyThatFailsKeepsTheOldRecordAndDropsTheNewKey() = runBlocking {
@@ -267,12 +298,20 @@ class EncryptedRecordFileTest {
     }
 
     @Test
-    fun aDeleteSucceedsOnceTheFileIsGoneAndFailsWhileItIsNot() = runBlocking {
+    fun aDeleteWhoseKeyCleanupFailsSucceedsAndTheNextOneRemovesTheLeftoverKeys() = runBlocking {
         sessions.write(testSession)
         keys.deleteError = IOException("no answer")
         sessions.delete()
-        assertEquals("the record is gone though its key is not", SessionRead.Absent, sessions.read())
+        assertEquals(SessionRead.Absent, sessions.read())
+        assertEquals("the key is left over", 1, keys.keys.size)
 
+        keys.deleteError = null
+        sessions.delete()
+        assertEquals(emptySet<String>(), keys.keys.keys)
+    }
+
+    @Test
+    fun aDeleteFailsWhileTheFileIsStillThere() = runBlocking {
         File(sessionFile, "child").mkdirs()
         assertEquals(StoreFailure.Source.FILE, writeFailure { sessions.delete() }.source)
     }

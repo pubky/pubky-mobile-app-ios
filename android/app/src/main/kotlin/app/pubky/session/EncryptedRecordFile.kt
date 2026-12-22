@@ -119,8 +119,8 @@ internal class EncryptedRecordFile(
     }
 
     /**
-     * The file first: once it is gone there is no record, whatever happens next. Its keys follow, so that a copy of the
-     * file cannot be read either; a key that cannot be deleted now goes with the next delete.
+     * The file first: once it is gone there is no record, whatever happens next. Its keys follow, best effort, so that a
+     * copy of the file cannot be read either; a key that cannot be deleted now goes with the next delete that can.
      */
     suspend fun delete(): Unit = locked {
         try {
@@ -183,7 +183,10 @@ internal class EncryptedRecordFile(
         syncDirectory()
     }
 
-    /** Makes a rename or delete survive a power cut. The change has already happened, so failing here undoes nothing. */
+    /**
+     * Asks for a rename or delete to reach the disk now, so that a power cut is less likely to undo it. Best effort: the
+     * change has already happened, and an error here is ignored, so this is no guarantee.
+     */
     private fun syncDirectory() = bestEffort {
         FileChannel.open(directory.toPath(), StandardOpenOption.READ).use { it.force(true) }
     }

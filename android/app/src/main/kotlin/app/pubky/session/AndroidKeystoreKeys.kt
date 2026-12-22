@@ -17,9 +17,17 @@ internal class AndroidKeystoreKeys : KeySource {
     override fun load(name: String): SecretKey? {
         val keystore = open()
         keystore.secretKey(name)?.let { return it }
-        // From Android 12 on, null means the Keystore answered "no such key". Before that it also means the Keystore did
-        // not answer at all. Deleting a name that never exists changes nothing, but throws when there is no answer, so
-        // it tells the two apart; the second look is for a key that was there all along.
+        // From Android 12 on, null means the Keystore answered "no such key". Before that, a lookup the service did not
+        // answer is null too. Deleting a name that never exists changes nothing, but throws when there is no answer.
+        //
+        // All three calls use this one KeyStore instance on purpose. In Android 9, 10 and 11 an instance keeps the one
+        // connection (binder) it got from load(), and a connection whose service died never works again. So a probe that
+        // succeeds proves the service had not died at the first lookup either, and that first null was its answer: a
+        // crash or restart of the service, at any point here, cannot make an existing key look lost. A new instance per
+        // call would lose that proof.
+        //
+        // What remains: a failure that leaves the connection working, hitting both lookups but not the probe between
+        // them. Even then nothing is deleted, so a later read can still find the key.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return null
         keystore.deleteEntry(PROBE)
         return keystore.secretKey(name)

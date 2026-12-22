@@ -742,10 +742,12 @@ rule: the JSON is read and written by hand, with no generated serializer.
 - Each store is one file in `noBackupFilesDir/session/`, encrypted with AES-256-GCM under a key generated in the Android
   Keystore. The layout is in `EncryptedRecordFile`; the header, which names the file's purpose and its key, is
   authenticated, so one file cannot stand in for the other.
-- A write goes to a temporary file, is synced and is renamed over the record. It reuses the record's key and, when that
-  key is gone, makes a new one under a new name. It never generates over an existing name: Android 9 to 11 delete the old
-  key first, so a failure there would lose a record that was still readable.
-- Reading changes nothing. `delete()` removes the file, then its keys.
+- A write goes to a temporary file, is synced and is renamed over the record. Syncing the directory after a rename or a
+  delete is best effort, so a power cut just then may still bring the previous state back. A write reuses the record's
+  key and, when that key is gone, makes a new one under a new name. It never generates over an existing name: Android 9
+  to 11 delete the old key first, so a failure there would lose a record that was still readable.
+- Reading changes nothing. `delete()` succeeds once the file is gone. Removing its keys after that is best effort:
+  any left over go with the next delete that can remove them.
 
 What a read reports, and from which errors:
 
@@ -760,7 +762,7 @@ What a read reports, and from which errors:
 An unknown error is "try again" because the other mistake signs the user out. The cost: before Android 13 a corrupted key
 has no public code, so it stays "try again" for good, and the caller must still offer signing out. Before Android 12,
 `KeyStore.getKey` also answers null when the Keystore service does not respond; `AndroidKeystoreKeys.load` tells that
-apart from a missing key.
+apart from a missing key (its comment has the reasoning, from the source of Android 9, 10 and 11).
 
 **Not tied to the device being unlocked**, which iOS's record is (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
 [`setUnlockedDeviceRequired`](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setUnlockedDeviceRequired(boolean))

@@ -126,9 +126,11 @@ internal fun encodeRecord(record: JsonObject): ByteArray = try {
     throw SessionStoreException(StoreFailure(StoreFailure.Source.ENCODING, error.javaClass.simpleName))
 }
 
-/** Null for anything but a JSON object. The parser's errors quote their input, so none leaves here. */
+/** Null for anything but a JSON object in valid UTF-8. The parser's errors quote their input, so none leaves here. */
 internal fun decodeRecord(bytes: ByteArray): JsonObject? = try {
-    Json.parseToJsonElement(bytes.decodeToString()) as? JsonObject
+    Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject
+} catch (_: CharacterCodingException) {
+    null
 } catch (_: SerializationException) {
     null
 }
