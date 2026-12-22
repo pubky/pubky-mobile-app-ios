@@ -1,0 +1,136 @@
+package app.pubky.posttext
+
+import app.pubky.home.shortPubky
+import app.pubky.nexus.SocialUri
+
+/** A stretch of post text with one look and one destination. [mention] is the pubky a `pk:` or `pubky` mention names. */
+data class RichRun(
+    val text: String,
+    val marks: Set<TextStyleMark> = emptySet(),
+    val link: PostLink? = null,
+    val mention: String? = null,
+)
+
+/**
+ * Post text ready to draw: iOS's `AttributedString` of a post, as plain data. Every link found is kept with its
+ * destination, whether or not the app can open that kind yet.
+ */
+data class RichText(val runs: List<RichRun>) {
+    /** What is shown, without its looks. */
+    val text: String get() = runs.joinToString("") { it.text }
+
+    /** The pubkys the mentions name, in order of appearance, each once (iOS `mentionedPubkys`). */
+    val mentionedPubkys: List<String> get() = runs.mapNotNull { it.mention }.distinct()
+
+    /**
+     * The same text with each mention whose pubky has a name in [names] shown as `@name`, the name as it is (iOS
+     * `applyingMentionNames`, web `PostMentions`). The others keep the short pubky.
+     */
+    fun withMentionNames(names: Map<String, String>): RichText {
+        if (runs.none { it.mention in names }) return this
+        return RichText(runs.map { run -> names[run.mention]?.let { run.copy(text = "@$it") } ?: run })
+    }
+
+    companion object {
+        /** [text] as it is, nothing read into it. */
+        fun plain(text: String): RichText = RichText(if (text.isEmpty()) emptyList() else listOf(RichRun(text)))
+    }
+}
+
+/**
+ * Turns a short post's content into [RichText], as iOS's `PostContentParser` and the web's `PostText` do: inline
+ * markdown; hashtags; `pk:`/`pubky` mentions; bare web addresses shown as their host; addresses that point into Pubky
+ * shown as their destination. `[text](url)` is not honoured: it reads `text (url)`, so the address stays in sight. Only
+ * web and Pubky addresses are links; one with any other scheme is plain text. Plain Kotlin, no Android.
+ */
+object PostContentParser {
+    /** Whitespace as ICU (iOS, and Android's regex engine) reads `\s`; the JVM's own `\s` is ASCII only. */
+    private const val SPACE = "\\t\\n\\f\\r\\p{Z}"
+
+    /** `#tag` after the start or whitespace; the label stops at a comma, a colon or whitespace (specs `tagInvalidChars`). */
+    private val HASHTAG = Regex("(^|[$SPACE])(#[a-zA-Z0-9][^,:$SPACE]*)")
+
+    /** `pk:` or `pubky` and 52 characters, after the start or whitespace (web `PUBKY_IDENTIFIER_WITH_PREFIX_SOURCE`). */
+    private val MENTION = Regex("(^|[$SPACE])((?:pk:|pubky)[a-z0-9]{52})")
+    private val PUBKY_URI = Regex("pubky://[a-z0-9]{52}(?:/[^$SPACE]*)?")
+    private val MARKDOWN_LINK = Regex("\\[([^\\]]*)\\]\\(([^()$SPACE]*(?:\\([^()]*\\)[^()$SPACE]*)*)\\)")
+
+    fun parse(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {
+        val runs = mutableListOf<RichRun>()
+        for (run in InlineMarkdown.parse(MARKDOWN_LINK.replace(content, "$1 ($2)"))) {
+            if (run.address != null) {
+                val target = resolver.target(run.address)
+                runs += if (target == null) RichRun(run.text, run.marks) else RichRun(resolver.label(target), link = target)
+            } else {
+                // Code is literal: `#tag` inside backticks is not a hashtag. Addresses in it are links, as on iOS.
+                linkify(run, resolver, hashtags = TextStyleMark.CODE !in run.marks, into = runs)
+            }
+        }
+        return RichText(merged(runs))
+    }
+
+    private class Token(val start: Int, val end: Int, val run: RichRun)
+
+    /** Appends [run] with its tokens as runs of their own. A token has no marks, as on iOS: `**#tag**` is not bold. */
+    private fun linkify(run: InlineRun, resolver: InAppLinkResolver, hashtags: Boolean, into: MutableList<RichRun>) {
+        var cursor = 0
+        // Earliest first; what overlaps an earlier one is dropped (an address wins over a hashtag inside it).
+        for (token in tokens(run.text, resolver, hashtags).sortedBy { it.start }) {
+            if (token.start < cursor) continue
+            if (token.start > cursor) into += RichRun(run.text.substring(cursor, token.start), run.marks)
+            into += token.run
+            cursor = token.end
+        }
+        if (cursor < run.text.length) into += RichRun(run.text.substring(cursor), run.marks)
+    }
+
+    private fun tokens(text: String, resolver: InAppLinkResolver, hashtags: Boolean): List<Token> {
+        val tokens = mutableListOf<Token>()
+        for (found in WebUrlFinder.find(text)) {
+            val target = resolver.target(found.url)
+            tokens += Token(found.start, found.end, RichRun(resolver.label(target), link = target))
+        }
+        for (match in PUBKY_URI.findAll(text)) {
+            val target = resolver.target(match.value)
+            // Another Pubky app's data: shortened, and no link.
+            val shown = if (target == null) compactPubkyUri(match.value) else resolver.label(target)
+            tokens += Token(match.range.first, match.range.last + 1, RichRun(shown, link = target))
+        }
+        for (match in MENTION.findAll(text)) {
+            val group = match.groups[2]!!
+            val pubky = group.value.removePrefix(if (group.value.startsWith("pk:")) "pk:" else "pubky")
+            tokens += Token(
+                group.range.first,
+                group.range.last + 1,
+                RichRun("@" + shortPubky(pubky), link = PostLink.Profile(pubky), mention = pubky),
+            )
+        }
+        if (hashtags) {
+            for (match in HASHTAG.findAll(text)) {
+                val group = match.groups[2]!!
+                tokens += Token(group.range.first, group.range.last + 1, RichRun(group.value, link = PostLink.Tag(group.value.drop(1))))
+            }
+        }
+        return tokens
+    }
+
+    /** `pubky://3jubj…4rjo/pub/loopky/decks/…` (iOS `compactPubkyURI`). */
+    private fun compactPubkyUri(uri: String): String {
+        val parts = SocialUri.parse(uri) ?: return uri
+        return "pubky://" + shortPubky(parts.authority) + parts.path
+    }
+
+    /** Neighbouring plain runs with the same look as one. Links stay apart, each its own. */
+    private fun merged(runs: List<RichRun>): List<RichRun> {
+        val merged = mutableListOf<RichRun>()
+        for (run in runs) {
+            val last = merged.lastOrNull()
+            if (last != null && last.link == null && run.link == null && last.marks == run.marks) {
+                merged[merged.lastIndex] = last.copy(text = last.text + run.text)
+            } else {
+                merged += run
+            }
+        }
+        return merged
+    }
+}
