@@ -28,13 +28,13 @@ enum class MigrationStep {
     MUTED_USERS,
     PROFILE,
 
-    /** Copying, in no pass this build knows. */
+    /** Copying, in a pass this build does not know. */
     COPYING,
 
     /** `flag`: the account is being marked as migrated, last. */
     FINISHING,
 
-    /** A phase this build does not know. */
+    /** A phase this build does not know, or copying without a pass. */
     PREPARING,
 }
 
@@ -110,6 +110,7 @@ internal fun migrationProgress(progress: V1MigrationProgress) = MigrationProgres
             "bookmarks" -> MigrationStep.BOOKMARKS
             "mutes" -> MigrationStep.MUTED_USERS
             "profile" -> MigrationStep.PROFILE
+            null -> MigrationStep.PREPARING
             else -> MigrationStep.COPYING
         }
         "flag" -> MigrationStep.FINISHING

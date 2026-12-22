@@ -51,6 +51,8 @@ class MigrationRecordStoreTest {
             "", "{", "[]", "{}",
             "{$good,\"migratedRev\":\"4\"}",
             "{$good,\"lastDone\":-1}",
+            "{$good,\"migratedRev\":-1}",
+            "{$good,\"migratedRev\":4294967296}",
             "{${good.replace("true", "1")}}",
             "{${good.replace("\"droppedProfileLinks\":0,", "")}}",
         )
@@ -62,6 +64,10 @@ class MigrationRecordStoreTest {
         }
         file.writeText("{$good,\"lastDone\":null,\"addedLater\":1}")
         assertEquals(MigrationRecord(confirmedRun = true), store().read(PUBKY))
+
+        // The largest iOS reads: a UInt32 for the revision, more for a count.
+        file.writeText("{$good,\"migratedRev\":4294967295,\"lastDone\":4294967296}")
+        assertEquals(MigrationRecord(4294967295, confirmedRun = true, lastDone = 4294967296), store().read(PUBKY))
 
         file.delete()
         file.mkdir()

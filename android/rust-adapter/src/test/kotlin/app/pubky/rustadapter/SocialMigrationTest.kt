@@ -53,7 +53,7 @@ class SocialMigrationTest {
         assertEquals(MigrationStep.LISTING, step("listing"))
         assertEquals(MigrationStep.FINISHING, step("flag"))
         assertEquals(MigrationStep.PREPARING, step("something new"))
-        assertEquals(MigrationStep.COPYING, step("migrating"))
+        assertEquals(MigrationStep.PREPARING, step("migrating"))
         assertEquals(MigrationStep.COPYING, step("migrating", "something new"))
         // The crate's passes, in its order (`BUCKETS` in social_v1_engine.rs).
         val passes = listOf("files", "blobs", "posts", "tags", "follows", "feeds", "bookmarks", "mutes", "profile")

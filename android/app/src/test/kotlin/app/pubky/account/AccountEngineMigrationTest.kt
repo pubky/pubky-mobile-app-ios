@@ -6,14 +6,17 @@ import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationStage
 import app.pubky.migration.MigrationSummary
 import app.pubky.rustadapter.GrantException
+import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.MigrationOutcome
 import app.pubky.rustadapter.MigrationProgress
 import app.pubky.rustadapter.MigrationReport
 import app.pubky.rustadapter.MigrationStep
 import app.pubky.session.FakeSession
 import app.pubky.session.PUBKY
+import app.pubky.session.PendingFlowStore
 import app.pubky.session.REVISION
 import app.pubky.session.SECRET
+import app.pubky.session.SessionStore
 import app.pubky.session.StoredSession
 import app.pubky.session.report
 import kotlinx.coroutines.CompletableDeferred
@@ -69,9 +72,19 @@ class AccountEngineMigrationTest(dispatching: String) : EngineTest(dispatching) 
 
     @Test
     fun theGateRunsOnTheSavedSessionAndOnlyThenInstallsThatSessionOnce() = onProcess { p ->
-        val session = signInTo(p, unmigrated { report(skipped = 1) })
+        val session = unmigrated { report(skipped = 1) }
+        // What the gate's very first step finds.
+        val savedAtTheFlag = mutableListOf<StoredSession?>()
+        val heldAtTheFlag = mutableListOf<GrantSession?>()
+        session.flag = {
+            savedAtTheFlag += saved()
+            heldAtTheFlag += p.holder.drop()
+            null
+        }
+        signInTo(p, session)
         assertEquals(AccountState.Migrating(PUBKY, MigrationStage.Confirm), p.state)
-        assertEquals("saved before the gate", StoredSession(PUBKY, session.secret), saved())
+        assertEquals("saved before the gate", listOf(StoredSession(PUBKY, session.secret)), savedAtTheFlag)
+        assertEquals("not installed before the gate", listOf(null), heldAtTheFlag)
         assertNull("nothing can use it", p.holder.drop())
 
         act(p.engine::startMigration)
@@ -107,13 +120,19 @@ class AccountEngineMigrationTest(dispatching: String) : EngineTest(dispatching) 
     @Test
     fun aGateThatCannotCheckARestoreKeepsTheRecordForARetry() = onProcess { p ->
         save()
-        val offline = FakeSession().apply { flag = { throw GrantException.Network() } }
-        p.client.restored = { offline }
-        assertEquals(AccountState.RestoreFailed(RestoreFailure.MIGRATION_NOT_CHECKED), launch(p))
-        assertNotNull(saved())
-        assertTrue(offline.closed)
-        assertEquals("not revoked", 0, offline.signOuts)
-        assertNull(p.holder.drop())
+        val record = saved()
+        // The launch and then a retry.
+        for (attempt in listOf(p.engine::start, p.engine::retryRestore)) {
+            val offline = FakeSession().apply { flag = { throw GrantException.Network() } }
+            p.client.restored = { offline }
+            act(attempt)
+            assertEquals(AccountState.RestoreFailed(RestoreFailure.MIGRATION_NOT_CHECKED), p.state)
+            assertEquals(listOf("flag"), offline.migrationCalls)
+            assertEquals(record, saved())
+            assertTrue(offline.closed)
+            assertEquals("not revoked", 0, offline.signOuts)
+            assertNull(p.holder.drop())
+        }
 
         p.client.restored = { FakeSession() }
         act(p.engine::retryRestore)
@@ -143,6 +162,7 @@ class AccountEngineMigrationTest(dispatching: String) : EngineTest(dispatching) 
             assertNull(saved())
             assertDiscarded(session)
             assertEquals(0, p.removedAccountData)
+            assertEquals(notice == SignInNotice.Expired, p.records.read(PUBKY).confirmedRun)
             assertNull(p.holder.drop())
             p.records.removeAll()
             p.kill()
@@ -288,6 +308,104 @@ class AccountEngineMigrationTest(dispatching: String) : EngineTest(dispatching) 
     }
 
     // Killed
+
+    /** How a deletion of the sign-out is caught by the kill. */
+    private enum class Caught { BEFORE, AFTER }
+
+    /**
+     * Signs in, agrees to the update, signs out and is killed there. [caughtAt] is the deletion it is
+     * killed at: the session's (`session`), the pending sign-in's (`pending`) or the other account data's (`data`).
+     */
+    private suspend fun TestScope.killedDuringSignOut(caughtAt: String, caught: Caught) {
+        var signingOut = false
+        suspend fun step(name: String, delete: suspend () -> Unit) {
+            val here = signingOut && name == caughtAt
+            if (here && caught == Caught.BEFORE) awaitCancellation()
+            delete()
+            if (here) awaitCancellation()
+        }
+        val p = Process(
+            this,
+            pending = object : PendingFlowStore by pendingFlows {
+                override suspend fun delete() = step("pending") { pendingFlows.delete() }
+            },
+            sessionStore = object : SessionStore by sessions {
+                override suspend fun delete() = step("session") { sessions.delete() }
+            },
+        )
+        p.removeAccountData = { step("data") {} }
+        signInTo(p, unmigrated { awaitCancellation() })
+        act(p.engine::startMigration)
+        assertTrue("agreed", p.records.read(PUBKY).confirmedRun)
+        signingOut = true
+        act(p.engine::signOutFromMigration)
+        assertEquals(signedOut(), p.state)
+        p.kill()
+        runCurrent()
+    }
+
+    /** The next launch restores what is left of the session, or signs in to the same account. */
+    private fun TestScope.assertAskedAgainAtTheNextLaunch(name: String, restores: Boolean) {
+        val session = unmigrated()
+        val next = relaunch(session)
+        if (!restores) {
+            assertEquals(name, signedOut(), next.state)
+            signIn(next)
+            approve(next, session)
+        }
+        assertEquals(name, AccountState.Migrating(PUBKY, MigrationStage.Confirm), next.state)
+        assertFalse(name, "run" in session.migrationCalls)
+        act(next.engine::signOutFromMigration)
+        next.kill()
+    }
+
+    @Test
+    fun aSignOutKilledAtAnyLaterDeletionNeverLeavesTheAgreementBehind() = runTest {
+        for (step in listOf("session", "pending", "data")) {
+            for (caught in Caught.entries) {
+                killedDuringSignOut(step, caught)
+                assertAskedAgainAtTheNextLaunch("$step $caught", restores = step == "session" && caught == Caught.BEFORE)
+            }
+        }
+    }
+
+    @Test
+    fun aSignOutRemovesTheAgreementWithoutWaitingForAnEarlierDeletion() = runTest {
+        var stuck = false
+        val p = Process(
+            this,
+            pending = object : PendingFlowStore by pendingFlows {
+                override suspend fun delete() = if (stuck) awaitCancellation() else pendingFlows.delete()
+            },
+        )
+        launch(p)
+        signIn(p)
+        // The approval deletes the pending sign-in, and that hangs.
+        stuck = true
+        approve(p, unmigrated { awaitCancellation() })
+        act(p.engine::startMigration)
+        assertTrue("agreed", p.records.read(PUBKY).confirmedRun)
+        act(p.engine::signOutFromMigration)
+        assertNotNull("its turn has not come", saved())
+        p.kill()
+        runCurrent()
+        assertAskedAgainAtTheNextLaunch("stuck", restores = true)
+    }
+
+    @Test
+    fun aRecordWithARevisionTooLargeForIosDoesNotLetTheAccountThrough() = runTest {
+        save()
+        val directory = disk.root.resolve("migration").apply { mkdirs() }
+        directory.resolve("$PUBKY.json").writeText(
+            """{"migratedRev":4294967296,"confirmedRun":true,"droppedProfileImage":0,"droppedProfileLinks":0,""" +
+                """"pendingProfileNotice":false}""",
+        )
+        val session = unmigrated()
+        val p = relaunch(session)
+        assertEquals("the whole record is void", AccountState.Migrating(PUBKY, MigrationStage.Confirm), p.state)
+        assertEquals(listOf("flag", "legacy"), session.migrationCalls)
+        p.kill()
+    }
 
     @Test
     fun aProcessKilledAtAnyStageIsPickedUpByTheNextLaunch() = runTest {

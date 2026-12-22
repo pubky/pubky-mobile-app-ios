@@ -35,6 +35,7 @@ import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
+import java.io.File
 
 /**
  * The engine over fakes and virtual time. Every test runs twice: with each resumption queued, and with each run at once
@@ -57,6 +58,7 @@ abstract class EngineTest(private val dispatching: String) {
         pending: PendingFlowStore = pendingFlows,
         sessionStore: SessionStore = sessions,
         parent: Job = SupervisorJob(),
+        recordsDirectory: File = disk.root.resolve("migration"),
     ) {
         private val dispatcher: CoroutineDispatcher =
             StandardTestDispatcher(test.testScheduler).let { if (dispatching == QUEUED) it else MainLikeDispatcher(it) }
@@ -68,7 +70,7 @@ abstract class EngineTest(private val dispatching: String) {
         val holder = SessionHolder()
         var removedAccountData = 0
         var removeAccountData: suspend () -> Unit = {}
-        val records = MigrationRecordStore(disk.root.resolve("migration"), StandardTestDispatcher(test.testScheduler))
+        val records = MigrationRecordStore(recordsDirectory, StandardTestDispatcher(test.testScheduler))
         val seen = mutableListOf<AccountState>()
 
         /** Runs as the screen would, inside the change of state when resumptions run in place. */
@@ -84,7 +86,6 @@ abstract class EngineTest(private val dispatching: String) {
             migrationRecords = records,
             accountData = {
                 removedAccountData += 1
-                records.removeAll()
                 removeAccountData()
             },
             policy = policy,
