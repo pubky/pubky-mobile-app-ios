@@ -110,6 +110,10 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
  * that commit, not of their arrival: a fetch that fails, or is cancelled before its commit starts, writes nothing; one
  * whose commit has started writes everything, never a part; and one that finishes after the cache changed owner or was
  * wiped is dropped ([NexusCache.epoch]). Within one fetch, a user already decoded is not asked for again.
+ *
+ * There must be exactly one live instance per [cache] in the process: [moderatedUsers] holds the flags that could not be
+ * saved yet, and activating the account again does not read the older ones on disk. A second instance would start without
+ * them and could save its own set over them. `AppContainer` builds the one there is.
  */
 class NexusRepository(
     private val client: NexusClient,
