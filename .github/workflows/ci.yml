@@ -565,7 +565,7 @@ jobs:
           python3 -I scripts/android_rust.py check-test-apk "$ANDROID_HOME/build-tools/$build_tools/dexdump" \
             android/app/build/outputs/apk/minified/app-minified.apk \
             android/app/build/outputs/apk/androidTest/minified/app-minified-androidTest.apk \
-            Landroidx/test/ Lorg/junit/ Ljunit/ Lorg/hamcrest/ Lapp/pubky/RustCrateSmokeTest
+            Landroidx/test/ Lorg/junit/ Ljunit/ Lorg/hamcrest/ Lapp/pubky/RustCrateSmokeTest Lapp/pubky/nexus/
           # rust-adapter's test APK holds the module itself: what its runner, JUnit and tests use must be in it.
           adapter_tests=android/rust-adapter/build/outputs/apk/androidTest/release/rust-adapter-release-androidTest.apk
           python3 -I scripts/android_rust.py check-test-apk "$ANDROID_HOME/build-tools/$build_tools/dexdump" \
@@ -637,7 +637,8 @@ jobs:
           retention-days: 7
 
   # The instrumented tests on an x86_64 emulator with 16 KiB pages (API 37.2, Google APIs), on GitHub's Linux runner
-  # with KVM: every test against the debug build, then the Rust smoke test against the minified (R8) build, then
+  # with KVM: every test against the debug build, then the Rust smoke test and the Nexus tests against the minified (R8)
+  # build, then
   # rust-adapter's own tests in its debug test APK and with R8 over it, then a cold start of the minified app with a
   # screenshot. Installs the APKs android-build made. scripts/ci-android-emulator.sh
   # pins and checks the emulator and image. arm64-v8a is not run anywhere in CI (no ARM64 emulator on these runners).
@@ -700,8 +701,9 @@ jobs:
       - name: Instrumented tests against the debug build
         run: scripts/ci-android-emulator.sh instrument apks/debug/app-debug.apk apks/androidTest/debug/app-debug-androidTest.apk app.pubky.mobile.debug
 
-      - name: Rust smoke test against the minified build
-        run: scripts/ci-android-emulator.sh instrument apks/minified/app-minified.apk apks/androidTest/minified/app-minified-androidTest.apk app.pubky.mobile.minified app.pubky.RustCrateSmokeTest
+      # The Rust smoke test, the crate's media names against the JVM tests' stand-in, and Nexus decoding, after R8.
+      - name: Rust smoke test and Nexus decoding against the minified build
+        run: scripts/ci-android-emulator.sh instrument apks/minified/app-minified.apk apks/androidTest/minified/app-minified-androidTest.apk app.pubky.mobile.minified app.pubky.RustCrateSmokeTest,app.pubky.nexus.CrateV1MediaNamesTest,app.pubky.nexus.NexusDecodingTest
 
       - name: rust-adapter's tests against its debug build
         run: scripts/ci-android-emulator.sh instrument-self adapter-apks/debug/rust-adapter-debug-androidTest.apk app.pubky.rustadapter.test

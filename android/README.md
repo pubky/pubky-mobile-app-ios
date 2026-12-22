@@ -31,11 +31,11 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The shared Rust crate inside the app: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and x86_64
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
-  public API so far is `PubkyCore` (initialisation) and `PublicReads` (the crate's public reads), which no screen uses
-  yet.
+  public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads) and `V1MediaRules` (which
+  v1 URIs name media, and their type), which no screen uses yet.
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
-  font size, and, debug only, Home's journeys) and the Rust smoke test
+  font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
   (`RustCrateSmokeTest`), which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
 - CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
   libraries, assembles the debug and minified builds and checks their native libraries, assembles the instrumentation
@@ -65,9 +65,10 @@ Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 | `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`) and the synthetic Nexus behind Home's feed, in `app.pubky.debug`. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
 | `app/src/testDebug/` | JVM unit tests of `app/src/debug/`. |
-| `app/src/androidTest/` | Compose UI tests and the Rust smoke test; they run on an emulator, against the debug build and (the smoke test) the minified one. |
+| `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
 | `app/src/androidTestDebug/` | Compose UI tests of Home's feed, which only the debug build has; the minified test APK leaves them out. |
-| `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the smoke test calls that the app does not use yet, and its test APK's rules. |
+| `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
+| `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the minified tests call that the app does not use yet, and their test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
 | `rust-adapter/src/test/` | The adapter's JVM unit tests. |
 | `rust-adapter/src/androidTest/` | The adapter's instrumented tests: they reach its internal API and the generated bindings, so they live in the module and run from its own test APK, which holds the module. `kotlin/app/pubky/rustadapter/testhooks/` drives the test library; the test APK's own manifest and resources (a device admin, a service in a process of its own, a network security config) are here too, never in the app. |
@@ -84,7 +85,7 @@ Package names (`namespace = "app.pubky"`) are independent of the application ID:
 |------------|----------------|----|-------------|-----|
 | `debug` | `app.pubky.mobile.debug` | off | the local debug key | development; installs beside a release build |
 | `release` | `app.pubky.mobile` | on, with resource shrinking | nothing (unsigned) | the store build, once signing is decided |
-| `minified` | `app.pubky.mobile.minified` | on (copies `release`, plus `proguard-minified.pro`) | the local debug key | the minified smoke test, `RustCrateSmokeTest` |
+| `minified` | `app.pubky.mobile.minified` | on (copies `release`, plus `proguard-minified.pro`) | the local debug key | the minified tests: `RustCrateSmokeTest`, `CrateV1MediaNamesTest`, `NexusDecodingTest` |
 
 Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today that is the
 synthetic feed (`src/debug/`, see [Home feed](#home-feed)) and two dependencies from Compose: the preview tooling
@@ -251,7 +252,7 @@ checkout (and again after any change under `../rust/`):
 | Compile the UI tests | `./gradlew assembleDebugAndroidTest` |
 | UI tests on a running emulator | `./gradlew connectedDebugAndroidTest` |
 | Compile the tests against the minified build | `./gradlew -Ppubky.testBuildType=minified assembleMinifiedAndroidTest` |
-| Minified Rust smoke test on a running emulator | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest` |
+| Minified Rust smoke test and Nexus tests on a running emulator | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest,app.pubky.nexus.CrateV1MediaNamesTest,app.pubky.nexus.NexusDecodingTest` |
 | The adapter's instrumented tests on a running emulator (`connectedDebugAndroidTest` runs them too) | `./gradlew :rust-adapter:connectedDebugAndroidTest` |
 | The same with R8 over the adapter's test APK | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
 | Check that only the debug APK holds the synthetic feed | runs with every `assemble…`; alone: `./gradlew checkMinifiedSyntheticFeed` (or `checkDebugSyntheticFeed`, `checkReleaseSyntheticFeed`) |
@@ -502,7 +503,8 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
 - the image: API 37.2, Google APIs, x86_64 with **16 KiB pages** (`google_apis_ps16k`, r8), on emulator 37.3.10, both
   pinned by URL, SHA-1 (Google's) and SHA-256. The job fails unless the booted device reports ABI `x86_64` and page
   size 16384, so loading the native libraries there checks their 16 KiB alignment at run time too;
-- every instrumented test against the debug build, then `RustCrateSmokeTest` against the minified build (R8), then
+- every instrumented test against the debug build, then `RustCrateSmokeTest`, `CrateV1MediaNamesTest` and
+  `NexusDecodingTest` against the minified build (R8), then
   `rust-adapter`'s own test APK twice (`ci-android-emulator.sh instrument-self`, as it instruments itself): debug, and
   release with R8 over the whole test APK (`androidTest.enableMinification`; consumer-rules.pro and
   `proguard-test.pro`), then a cold start of the minified app that must still be running after 5 s with no crash record of its own in logcat
@@ -679,9 +681,21 @@ The bootstrap, bookmarks, hot, search and notifications come in later slices.
   records the application context and picks OkHttp's platform. It makes no request.
 - Endpoints give the same strings as iOS, query encoding included. v1 media URLs are built directly under
   `/v1/static/files/`; only 0.x attachments go to `v0/files/by_ids`. Which v1 URIs name media, and their type, is the
-  crate's `v1_media_filename` and `media_type_for_filename`; the repository takes them as `V1MediaNames`, which
-  `rust-adapter` does not expose yet, and the JVM tests use a stand-in that follows the crate's own tests.
-- R8: kotlinx.serialization and OkHttp ship their own rules; the app adds none.
+  crate's `v1_media_filename` and `media_type_for_filename`; the repository takes them as `V1MediaNames`. In the app
+  that is `CrateV1MediaNames`, over `rust-adapter`'s `V1MediaRules` (which turns the one failure the bindings raise
+  for these, a string with a lone surrogate, into "not media" and `application/octet-stream`). No build uses it yet:
+  the debug build's synthetic feed has no v1 media and brings its own names. The JVM tests cannot load the crate and
+  use `CrateRulesV1MediaNames` (`src/sharedTest/`), a stand-in that follows the crate's own checks: a 52-character
+  z-base32 owner ending in `y` or `o`, a 26-character Crockford hash whose two padding bits are zero, no query or
+  fragment.
+  `CrateV1MediaNamesTest` (on the device, debug and minified) shows the two agree on every URI and file name in
+  `V1MediaNamesCorpus`, the fixtures' media URIs included. The fixtures' owners and hashes are valid encodings, so
+  the crate accepts them too.
+- `NexusDecodingTest` (on the device, debug and minified) runs `NexusRepository` over the JVM tests' synthetic fixtures
+  with the crate's rules, to show the models still decode after R8.
+- R8: kotlinx.serialization and OkHttp ship their own rules; the app adds none for the release build. The minified
+  build keeps `app.pubky.nexus`'s public API (`proguard-minified.pro`), because only the debug build's Home uses it and
+  its tests run against the app's copy.
 
 ### Nexus cache
 

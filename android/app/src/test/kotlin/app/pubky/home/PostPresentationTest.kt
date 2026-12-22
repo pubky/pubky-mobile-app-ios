@@ -27,7 +27,7 @@ class PostPresentationTest {
 
     @Test
     fun aShortPubkyKeepsTheFirstFiveAndLastFour() {
-        assertEquals("5gew1…o9gw", shortPubky(Fixtures.AUTHOR_A))
+        assertEquals("5gew1…o9go", shortPubky(Fixtures.AUTHOR_A))
         assertEquals("twelve-chars", shortPubky("twelve-chars"))
     }
 

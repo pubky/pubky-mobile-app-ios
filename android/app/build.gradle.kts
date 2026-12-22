@@ -74,6 +74,18 @@ android {
         compose = true
     }
 
+    sourceSets {
+        // src/sharedTest/: the JVM tests' stand-in for the crate's media rules and its inputs, which the instrumented
+        // CrateV1MediaNamesTest compares with the crate. The instrumented Nexus tests read the JVM tests' fixtures.
+        getByName("test") {
+            kotlin.directories.add("src/sharedTest/kotlin")
+        }
+        getByName("androidTest") {
+            kotlin.directories.add("src/sharedTest/kotlin")
+            resources.directories.add("src/test/resources")
+        }
+    }
+
     lint {
         // Lint covers the library modules the app depends on, and any warning fails the build.
         checkDependencies = true

@@ -1,10 +1,10 @@
 [
   {
     "details": {
-      "id": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw",
+      "id": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go",
       "name": "Fixture Author A",
       "bio": "Writes synthetic posts.",
-      "image": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/files/0FX00000000A1",
+      "image": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/files/0FX00000000A1",
       "links": [
         {
           "title": "Example",
@@ -39,7 +39,7 @@
   },
   {
     "details": {
-      "id": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76",
+      "id": "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o",
       "name": "Fixture Author B",
       "bio": "",
       "image": null,
@@ -102,10 +102,10 @@
   },
   {
     "details": {
-      "id": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw",
+      "id": "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go",
       "name": "A later copy that must not win",
       "bio": "Writes synthetic posts.",
-      "image": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw/pub/pubky.app/files/0FX00000000A1",
+      "image": "pubky://5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go/pub/pubky.app/files/0FX00000000A1",
       "links": [
         {
           "title": "Example",

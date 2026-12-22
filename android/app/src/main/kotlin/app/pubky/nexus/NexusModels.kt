@@ -231,7 +231,8 @@ data class NexusFileDetails(
 /**
  * Which v1 URIs name media the data model accepts, and the type a filename stands for: the shared crate's
  * `v1_media_filename` and `media_type_for_filename` (`rust/pubky-app-specs-ffi/src/social_v1.rs`), which the iPhone app
- * calls directly. The adapter does not expose them to the app yet, so the repository takes them as this interface.
+ * calls directly. The repository takes them as this interface: [CrateV1MediaNames] in the app, a stand-in in the JVM
+ * tests, which cannot load the crate.
  */
 interface V1MediaNames {
     /** The `{hash}.{ext}` filename of a v1 public media URI, or null for anything else. */

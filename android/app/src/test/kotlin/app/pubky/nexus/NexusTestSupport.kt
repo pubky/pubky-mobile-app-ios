@@ -15,16 +15,16 @@ import java.util.Collections
  * them. Every pubky, id and hash was generated for these tests; none is a real account, post or file.
  */
 object Fixtures {
-    const val AUTHOR_A = "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9gw"
-    const val AUTHOR_B = "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo76"
+    const val AUTHOR_A = "5gew1966n75ruspnjftqu36g8hig7wb93ftoy5kmqp314bdwo9go"
+    const val AUTHOR_B = "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o"
     const val AUTHOR_C = "6jrmwematx56c8oknzokx56qdpsp1zitt15n4chozgncbhasewdy"
     const val MODERATOR = "uoyhfpibib9fzje7e8ytds6zneegyyt8dimgfj5ngxzo9qe94jus"
     const val VIEWER = "jnpcbe96u1ota9zzk9hh1u1ie1esjyym1akqkjat5j16f4uki9rg"
 
-    const val HASH_1 = "8871ZKDXXQYF62W49MYTGBKTVF"
+    const val HASH_1 = "8871ZKDXXQYF62W49MYTGBKTVC"
     const val HASH_2 = "K8M03SKMSPPEMKZCD1TNHVQ584"
-    const val HASH_3 = "SVRW04D1KK45EM4CMHG6SBQ3NE"
-    const val HASH_4 = "H8P8GGZJV3DTG2GEDR6YMPZRTV"
+    const val HASH_3 = "SVRW04D1KK45EM4CMHG6SBQ3NG"
+    const val HASH_4 = "H8P8GGZJV3DTG2GEDR6YMPZRTW"
 
     fun id(n: Int): String = "0FX000000000$n"
 
@@ -68,37 +68,6 @@ object Fixtures {
             """"indexed_at":1789500000000},"counts":{"tagged":0,"tags":0,"unique_tags":0,"posts":0,"replies":0,""" +
             """"collections":0,"following":0,"followers":0,"friends":0},"tags":[],""" +
             """"relationship":{"following":false,"followed_by":false}}"""
-}
-
-/**
- * A stand-in for the crate's `v1_media_filename` and `media_type_for_filename`
- * (`rust/pubky-app-specs-ffi/src/social_v1.rs`), which JVM tests cannot load. It follows what the crate's own tests
- * pin: public `/pub/social/v1/files/{hash}.{ext}` only, a 26-character Crockford hash, an extension from the specs'
- * strip set (case-sensitive), and the type of the text after the last dot, `application/octet-stream` otherwise.
- */
-object CrateRulesV1MediaNames : V1MediaNames {
-    private val types = linkedMapOf(
-        "jpg" to "image/jpeg", "png" to "image/png", "gif" to "image/gif", "webp" to "image/webp",
-        "svg" to "image/svg+xml", "csv" to "text/csv", "mp4" to "video/mp4", "mpeg" to "video/mpeg",
-        "mp3" to "audio/mpeg", "wav" to "audio/wav", "pdf" to "application/pdf", "json" to "application/json",
-        "xml" to "application/xml", "zip" to "application/zip", "js" to "application/javascript",
-        "css" to "text/css", "html" to "text/html", "txt" to "text/plain",
-    )
-    private val extensions = types.keys + "bin"
-    private val owner = Regex("[ybndrfg8ejkmcpqxot1uwisza345h769]{52}")
-    private val hash = Regex("[0-9A-HJKMNP-TV-Z]{26}")
-
-    override fun filename(uri: String): String? {
-        val parts = SocialUri.parse(uri) ?: return null
-        if (!uri.startsWith("pubky://") || !owner.matches(parts.authority)) return null
-        val name = parts.path.removePrefix("/pub/social/v1/files/").takeIf { it != parts.path } ?: return null
-        val dot = name.indexOf('.')
-        if (dot < 0 || '/' in name) return null
-        return name.takeIf { hash.matches(name.substring(0, dot)) && name.substring(dot + 1) in extensions }
-    }
-
-    override fun mediaType(filename: String): String =
-        types[filename.substringAfterLast('.')] ?: "application/octet-stream"
 }
 
 /** A [NexusTransport] that records every request and answers from [responder]. */
