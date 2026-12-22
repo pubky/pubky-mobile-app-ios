@@ -49,10 +49,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
+import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.PostLink
 import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
@@ -77,12 +81,19 @@ import kotlinx.coroutines.launch
  *   holds it, else to the top. Later pages are not cached, as on iOS.
  */
 @Composable
-fun HomeTimelineRoute(reader: NexusReader, modifier: Modifier = Modifier) {
+fun HomeTimelineRoute(reader: NexusReader, openPost: (PostLink.Post) -> Unit, modifier: Modifier = Modifier) {
     key(reader.viewer) {
-        val holder: HomeTimelineViewModel = viewModel(key = "home:${reader.viewer}", factory = HomeTimelineViewModel.factory(reader))
-        HomeTimelineHost(holder = holder, viewer = reader.viewer, modifier = modifier)
+        HomeTimelineHost(holder = homeTimelineHolder(reader), viewer = reader.viewer, openPost = openPost, modifier = modifier)
     }
 }
+
+/** [reader]'s Home holder in [owner], Home's own navigation entry: the one Home shows, or will show. */
+@Composable
+internal fun homeTimelineHolder(
+    reader: NexusReader,
+    owner: ViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current),
+): HomeTimelineViewModel =
+    viewModel(viewModelStoreOwner = owner, key = "home:${reader.viewer}", factory = HomeTimelineViewModel.factory(reader))
 
 /**
  * The screen over [holder]: loading on first show, the return to a saved position after process death, and the
@@ -90,7 +101,12 @@ fun HomeTimelineRoute(reader: NexusReader, modifier: Modifier = Modifier) {
  * saved state.
  */
 @Composable
-internal fun HomeTimelineHost(holder: HomeTimelineViewModel, viewer: String, modifier: Modifier = Modifier) {
+internal fun HomeTimelineHost(
+    holder: HomeTimelineViewModel,
+    viewer: String,
+    openPost: (PostLink.Post) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val state by holder.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     LaunchedEffect(holder) { holder.onAppear() }
@@ -126,12 +142,12 @@ internal fun HomeTimelineHost(holder: HomeTimelineViewModel, viewer: String, mod
         retry = { holder.retry() },
         loadMore = { holder.loadMore() },
         mentionNames = holder.mentionNames,
+        openPost = openPost,
         modifier = modifier,
     )
 }
 
 /** The screen for [state]; [refresh] returns once the refresh has finished, as iOS's `refreshable` awaits it. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeTimeline(
     state: HomeTimelineState,
@@ -141,6 +157,7 @@ fun HomeTimeline(
     retry: () -> Unit,
     loadMore: () -> Unit,
     mentionNames: MentionNames?,
+    openPost: (PostLink.Post) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
@@ -159,12 +176,15 @@ fun HomeTimeline(
         when (val phase = state.phase) {
             LoadPhase.Idle, LoadPhase.Loading -> Loading()
             is LoadPhase.Failed -> FailedFirstLoad(phase.error, retry)
-            LoadPhase.Loaded -> if (state.posts.isEmpty()) Empty() else PostList(state, listState, viewer, refresh, loadMore, mentionNames)
+            LoadPhase.Loaded -> if (state.posts.isEmpty()) {
+                Empty()
+            } else {
+                PostList(state, listState, viewer, refresh, loadMore, mentionNames, openPost)
+            }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PostList(
     state: HomeTimelineState,
@@ -173,25 +193,8 @@ private fun PostList(
     refresh: suspend () -> Unit,
     loadMore: () -> Unit,
     mentionNames: MentionNames?,
+    openPost: (PostLink.Post) -> Unit,
 ) {
-    val scope = rememberCoroutineScope()
-    // The pull's indicator shows while the pull's own refresh runs, as iOS's `refreshable` does; a refresh of a stale
-    // cache runs without it.
-    var pulling by remember { mutableStateOf(false) }
-    val pull: () -> Unit = {
-        if (!pulling) {
-            pulling = true
-            scope.launch {
-                try {
-                    refresh()
-                } finally {
-                    pulling = false
-                }
-            }
-        }
-    }
-    val refreshLabel = stringResource(R.string.home_refresh_action)
-
     // A new list, or a refresh error row, arriving while the very top is shown keeps the very top, so what a refresh
     // brought, or why it failed, is seen (the list keeps its offset, as iOS's does). Anywhere else the post at the top
     // stays in place when the new list holds it, which is the lazy list's own rule (it follows the row's key); a refresh
@@ -206,24 +209,10 @@ private fun PostList(
         }
     }
 
-    // Paging is asked for when the last post is on screen, by this screen and not by a row: a row leaving the
-    // composition cannot take its page with it. One ask per list and length; a page of repeats is not asked again
-    // until the end leaves the screen and comes back.
-    val latest by rememberUpdatedState(state)
-    LaunchedEffect(listState) {
-        snapshotFlow {
-            val current = latest
-            val last = current.posts.lastOrNull()?.id
-            val shown = last != null && listState.layoutInfo.visibleItemsInfo.any { it.key == last }
-            if (shown) current.generation to current.posts.size else null
-        }
-            .distinctUntilChanged()
-            .filterNotNull()
-            .collect { loadMore() }
-    }
+    LoadMoreAtEnd(listState, state.generation, state.posts, loadMore)
 
     val now = remember(state.generation, state.posts.size) { System.currentTimeMillis() }
-    PullToRefreshBox(isRefreshing = pulling, onRefresh = pull, modifier = Modifier.fillMaxSize()) {
+    RefreshableList(refresh) { refreshAction ->
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = Spacing.s4, vertical = 6.dp),
@@ -231,8 +220,7 @@ private fun PostList(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag(TestTags.HOME_LIST)
-                // Pulling is a gesture TalkBack cannot make: the same refresh as an action.
-                .semantics { customActions = listOf(CustomAccessibilityAction(refreshLabel) { pull(); true }) },
+                .semantics { customActions = listOf(refreshAction) },
         ) {
             state.lastError?.let { error ->
                 item(key = RowKey.RefreshError, contentType = RowKey.RefreshError) {
@@ -248,32 +236,85 @@ private fun PostList(
                 }
             }
             items(state.posts, key = { it.id }, contentType = { RowKey.Post }) { post ->
-                PostCard(post = post, viewer = viewer, now = now, mentionNames = mentionNames)
+                PostCard(post = post, viewer = viewer, now = now, mentionNames = mentionNames, openPost = openPost)
             }
             when {
                 state.isLoadingMore -> item(key = RowKey.Paging, contentType = RowKey.Paging) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.s3).testTag(TestTags.HOME_PAGING_SPINNER),
-                    ) {
-                        CircularProgressIndicator(color = PubkyColors.Brand)
-                    }
+                    SpinnerRow(Modifier.testTag(TestTags.HOME_PAGING_SPINNER))
                 }
                 state.pagingError != null -> item(key = RowKey.PagingError, contentType = RowKey.PagingError) {
-                    PagingRetryRow(loadMore)
+                    PagingRetryRow(loadMore, retryTag = TestTags.HOME_PAGING_RETRY, modifier = Modifier.testTag(TestTags.HOME_PAGING_ERROR))
                 }
             }
         }
     }
 }
 
+/**
+ * A list that can be pulled to [refresh], and the same refresh as an accessibility action for [list] to offer: pulling is
+ * a gesture TalkBack cannot make. The pull's indicator shows while the pull's own refresh runs, as iOS's `refreshable` does;
+ * a refresh of a stale cache runs without it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun RefreshableList(refresh: suspend () -> Unit, list: @Composable (refreshAction: CustomAccessibilityAction) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var pulling by remember { mutableStateOf(false) }
+    val pull: () -> Unit = {
+        if (!pulling) {
+            pulling = true
+            scope.launch {
+                try {
+                    refresh()
+                } finally {
+                    pulling = false
+                }
+            }
+        }
+    }
+    val refreshLabel = stringResource(R.string.home_refresh_action)
+    PullToRefreshBox(isRefreshing = pulling, onRefresh = pull, modifier = Modifier.fillMaxSize()) {
+        list(CustomAccessibilityAction(refreshLabel) { pull(); true })
+    }
+}
+
+/**
+ * Asks for the next page when the last of [posts] is on screen, by the screen and not by a row: a row leaving the
+ * composition cannot take its page with it. One ask per list ([generation]) and length; a page of repeats is not asked
+ * again until the end leaves the screen and comes back.
+ */
+@Composable
+internal fun LoadMoreAtEnd(listState: LazyListState, generation: Int, posts: List<TimelinePost>, loadMore: () -> Unit) {
+    val latest by rememberUpdatedState(generation to posts)
+    val ask by rememberUpdatedState(loadMore)
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val (list, current) = latest
+            val last = current.lastOrNull()?.id
+            val shown = last != null && listState.layoutInfo.visibleItemsInfo.any { it.key == last }
+            if (shown) list to current.size else null
+        }
+            .distinctUntilChanged()
+            .filterNotNull()
+            .collect { ask() }
+    }
+}
+
+/** A spinner on a row of its own, for a part of a list that is loading. */
+@Composable
+internal fun SpinnerRow(modifier: Modifier = Modifier) {
+    Box(contentAlignment = Alignment.Center, modifier = modifier.fillMaxWidth().padding(vertical = Spacing.s3)) {
+        CircularProgressIndicator(color = PubkyColors.Brand)
+    }
+}
+
 /** iOS `PagingRetryRow`: the list is not over; the button asks again (so does the end coming back into view). */
 @Composable
-private fun PagingRetryRow(retry: () -> Unit) {
+internal fun PagingRetryRow(retry: () -> Unit, retryTag: String, modifier: Modifier = Modifier) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.s2),
-        modifier = Modifier.fillMaxWidth().padding(vertical = Spacing.s3).testTag(TestTags.HOME_PAGING_ERROR),
+        modifier = modifier.fillMaxWidth().padding(vertical = Spacing.s3),
     ) {
         Text(
             text = stringResource(R.string.home_paging_failed),
@@ -288,7 +329,7 @@ private fun PagingRetryRow(retry: () -> Unit) {
             variant = PubkyButtonVariant.Outline,
             size = PubkyButtonSize.Small,
             fullWidth = false,
-            modifier = Modifier.testTag(TestTags.HOME_PAGING_RETRY),
+            modifier = Modifier.testTag(retryTag),
         )
     }
 }
@@ -375,8 +416,8 @@ fun messageFor(error: NexusException): Int = when (error) {
         R.string.error_generic
 }
 
-/** The first post on screen and how far it is scrolled past; null when no post is on screen. */
-private fun anchorOf(listState: LazyListState): ScrollAnchor? {
+/** The first post (or other row keyed by a String) on screen and how far it is scrolled past; null when no post is on screen. */
+internal fun anchorOf(listState: LazyListState): ScrollAnchor? {
     val visible = listState.layoutInfo.visibleItemsInfo
     val first = visible.firstOrNull { it.index == listState.firstVisibleItemIndex }
     (first?.key as? String)?.let { return ScrollAnchor(it, listState.firstVisibleItemScrollOffset) }

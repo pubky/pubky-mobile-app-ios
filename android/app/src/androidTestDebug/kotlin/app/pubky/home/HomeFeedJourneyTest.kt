@@ -226,7 +226,7 @@ class HomeFeedJourneyTest {
         val savedAnchor = { compose.runOnUiThread { HomeTimelineViewModel(reader, copyOf(saved)).restoredAnchor } }
         // The rebuilt holder starts from those values, and saves into the same place.
         val holder = compose.runOnUiThread { HomeTimelineViewModel(reader, saved) }
-        compose.setContent { PubkyTheme { HomeTimelineHost(holder = holder, viewer = reader.viewer) } }
+        compose.setContent { PubkyTheme { HomeTimelineHost(holder = holder, viewer = reader.viewer, openPost = {}) } }
 
         waitFor { exists(TestTags.HOME_RETRY) }
         assertEquals(ScrollAnchor(ids[1], 0), savedAnchor())

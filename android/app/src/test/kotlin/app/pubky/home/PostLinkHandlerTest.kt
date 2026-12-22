@@ -13,15 +13,19 @@ import org.junit.Test
 
 class PostLinkHandlerTest {
     @Test
-    fun onlyWebLinksCanBeUsedUntilTheOtherScreensExist() {
+    fun webAndPostLinksCanBeUsedUntilTheOtherScreensExist() {
         val opened = mutableListOf<WebUrl>()
-        val handler = PostLinkHandler { opened += it }
+        val posts = mutableListOf<PostLink.Post>()
+        val handler = PostLinkHandler(openPost = { posts += it }) { opened += it }
         val url = checkNotNull(WebUrl.parse("https://example.com/a"))
         checkNotNull(handler.actionFor(PostLink.External(url))).invoke()
         assertEquals(listOf(url), opened)
         assertNull(handler.actionFor(PostLink.Profile(Fixtures.AUTHOR_A)))
         assertNull(handler.actionFor(PostLink.Tag("pubky")))
-        assertNull(handler.actionFor(PostLink.Post(Fixtures.AUTHOR_A, "P1")))
+        val post = PostLink.Post(Fixtures.AUTHOR_A, "P1")
+        checkNotNull(handler.actionFor(post)).invoke()
+        assertEquals(listOf(post), posts)
+        assertNull("where no post can be opened", PostLinkHandler { opened += it }.actionFor(post))
     }
 
     @Test

@@ -57,6 +57,17 @@ class PostPresentationTest {
     }
 
     @Test
+    fun aCardOpensThePostItsCountsBelongToElseItsOwn() {
+        val original = post(Fixtures.AUTHOR_B, id = ORIGINAL)
+        val own = repost(Fixtures.VIEWER, original = original)
+        assertEquals("the viewer's plain repost", original.link, openedPost(own, Fixtures.VIEWER))
+        val theirs = repost(Fixtures.AUTHOR_C, original = original)
+        assertEquals("another user's repost", theirs.link, openedPost(theirs, Fixtures.VIEWER))
+        val orphan = repost(Fixtures.VIEWER, original = null)
+        assertEquals("a repost of a missing post", orphan.link, openedPost(orphan, Fixtures.VIEWER))
+    }
+
+    @Test
     fun everyOtherPostShowsItsOwn() {
         val original = post(Fixtures.AUTHOR_B, id = ORIGINAL)
         val theirs = repost(Fixtures.AUTHOR_C, original = original)

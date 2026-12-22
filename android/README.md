@@ -19,7 +19,9 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)). Real
   feeds wait for M3: sign-in, and the mutes and moderation blur that must gate real data, are still missing; so are
-  filters and saved feeds, images and link previews, post detail, threads and profiles.
+  filters and saved feeds, images and link previews, and profiles.
+- A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
+  post it answers and its replies with paging, read only, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
@@ -58,7 +60,7 @@ Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 
 | Path | Holds |
 |------|-------|
-| `app/` | The application. Feature packages under `app.pubky` (`home/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
+| `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/posttext/` | Post text as data: the parser, its links and its cache. Plain Kotlin, no Android class. |
@@ -68,7 +70,7 @@ Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 | `app/src/test/` | JVM unit tests (JUnit 4). |
 | `app/src/testDebug/` | JVM unit tests of `app/src/debug/`. |
 | `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
-| `app/src/androidTestDebug/` | Compose UI tests of Home's feed, which only the debug build has; the minified test APK leaves them out. |
+| `app/src/androidTestDebug/` | Compose UI tests of Home's feed and of threads, which only the debug build has; the minified test APK leaves them out. |
 | `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
 | `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the minified tests call that the app does not use yet, and their test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
@@ -598,14 +600,16 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
 - The card: the repost line, the author's name ("Unnamed" when there is none) with an initial in place of the avatar
   image, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
   reposted post (8 lines) or "Post not found." or the deleted placeholder, an attachment count, tags and counts.
-  Only the web links in its text are controls ([Post text](#post-text)), and nothing else looks like one: tags are
+  A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), and web
+  links and links to posts in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
   labels and counts are figures.
 - Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
   post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
-  (`PostCardSemanticsTest`). Each web link in the text, and in the reposted post's, is an action of the card ("Open
-  link: example.com", or the whole address when two links share a host), and not also a link inside the text. A card
-  offers its first 24: Compose fails on an item with 32 actions or more. Later links can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule is
+  (`PostCardSemanticsTest`). It is a button: activating it opens the post. "Open the original post" is an action of the
+  card, and so is each web or post link in the text, and in the reposted post's ("Open link: example.com", or the whole
+  address when two links share a host), and not also a link inside the text. A card offers its first 24 links, so 25
+  actions at most: Compose fails on an item with 32 or more. Later links can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule is
   40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
   reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
 
@@ -644,8 +648,9 @@ differently.
   IPv6 literal, a port over 65535 and a host over 253 characters are text.
 - A link cut off by the card's line limit takes no taps; it is still among the card's actions for TalkBack.
 - Content over 2,000 code points, the crate's limit for these kinds, is shown as it is, so the parser's work is bounded.
-- What can be tapped is decided in one place, `PostLinkHandler.actionFor`: a web link opens in the browser; a profile,
-  tag or post has no screen yet, so its text looks like the text around it, takes no taps and is not offered to TalkBack.
+- What can be tapped is decided in one place, `PostLinkHandler.actionFor`: a web link opens in the browser and a post on
+  its own screen; a profile or tag has no screen yet, so its text looks like the text around it, takes no taps of its own
+  (a tap there opens the card's post, as anywhere on the card) and is not offered to TalkBack.
 - `PostTextCache` keeps each parse, by content, within iOS's budget (400,000 characters, least recently used out first).
 - `MentionNames` (in `app.pubky.home`) is iOS's: the mentions on screen are looked up together through the repository's
   cache-first `fetchUserDetails`, as the feed's viewer, and asked for again after 10 minutes, or the next time they are
@@ -667,6 +672,46 @@ Where it departs from iOS:
 - A web link opens at once. iOS asks "Leave Pubky?" first unless that setting is off; Android has no settings yet.
 - Text cannot be selected, and the viewer's own mention takes Nexus's name (iOS prefers the profile saved on the device).
 
+### Post detail
+
+`app.pubky.post` is the iPhone app's `PostDetailView` and `PostDetailModel`, read only: `PostDetailViewModel` loads the
+thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as only its Home has cards.
+
+- What it shows: under "Replying to", the post a reply answers, drawn as a reposted post is; the post with all its text and
+  its full date and time under it; then "Replies · N", N being the replies loaded, oldest first, or "No replies yet.". A
+  deleted post keeps its thread under the deleted placeholder. A deleted parent shows the same placeholder and can be
+  opened; a parent Nexus does not have shows "Post not found." and cannot.
+- Loading: the post, its parent and its replies are each cache first (fresh: no request; stale: shown while it refreshes),
+  and the cached post and replies show before the first request. A post Home has loaded shows at once. A failure shows only where
+  there is nothing to show instead; a refresh that fails leaves what is there without a word. Pull to refresh, or the
+  list's Refresh action, is the retry, as on iOS: the errors have no button.
+- Paging: replies come 50 at a time, the next page when the last reply is on screen, from one past the time the last reply
+  was indexed (`end`, the web's cursor for an ascending stream). Home's rules hold: a page asked for before a refresh is
+  dropped, repeats are left out, only a short page is the end, a failed one shows "Couldn't load more." with Try again.
+- Accounts: the holder reads through the viewer's `NexusReader`, so after another account takes the cache nothing late is
+  shown or stored, as on Home.
+- Navigation (`PostRoute`): posts open on Home's back stack, each its own entry with its own holder and scroll position, so
+  back returns to the same place at every level and asks for nothing. Opening the post already on top does nothing
+  (iOS's `Router.push`), so a second quick tap opens nothing more, and a second quick tap on Back goes back once.
+- What a card opens is iOS's rule: its own post, a quote included; the viewer's own plain repost opens the original. The
+  reposted post in a card opens itself, a deleted one too; one Nexus does not have leaves the tap to the card.
+- Rotation keeps the back stack, the posts and the positions. After process death the back stack is restored and each
+  thread is read again from the cache or Nexus, returning to the row at the top when the first page of replies holds it.
+
+Where it departs from iOS:
+
+- No reply bar, tags to add, bookmark, repost or menu: they write, and come with the write side.
+- iOS's detail does not show what a reply answers, and stops at 50 replies. The parent and the later pages are additions,
+  asked for by R3's acceptance scenario and this slice. The web shows the ancestors as a breadcrumb and the replies as a
+  tree; here each level is its own screen.
+- The parent is read after the post it belongs to and shares its row, so it does not arrive out of sight above it.
+- iOS asks for the post, then the replies; here both are asked for at once.
+- The reposted post is a separate button for VoiceOver; here it is an action of the card's one item.
+- Articles and collections open as ordinary posts with raw content.
+
+Covered by `PostDetailViewModelTest` and `NexusRepositoryTest` (JVM) and by `PostDetailJourneyTest`, `PostTextJourneyTest`
+and `PostCardSemanticsTest` (emulator).
+
 ### Synthetic feed (debug)
 
 `app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container reads Home through
@@ -681,18 +726,22 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   Among them: tags, a reply, the viewer's own repost, a quote, a long post, an author without a name and one without a
   profile, a deleted post, attachments, reposts of a deleted and of a missing post, and each case of
   [post text](#post-text): markdown, mentions, links under `example.com`, and other schemes that stay text.
+- Threads: every post has as many replies as it counts. Post 5 ("Line 1 of a long synthetic post") has 62, more than a
+  page; the last is post 2 of the feed and the first has two replies of its own. Post 6 has none. Post 17 answers a
+  deleted post and post 18 one this Nexus does not have. The first request for a later page of replies fails once.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
   next first-page request fail: on an empty cache (clear the app's storage first) the first-load error, on a cached
-  one the failed refresh.
+  one the failed refresh. `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do the same for the requests for
+  a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
+  does not have it. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
 
 Where Android departs from iOS, and why:
 
 - No navigation bar logo, filters or discovery buttons: the app's name, as a heading, stands in until the drawers come.
-- The card is not a button and has no collect pill or menu (no post detail, profiles or writes yet), so it is
-  one accessibility item whose text follows the drawing order; iOS's card is a button labelled "Post by …, time",
-  then its parts. What TalkBack says for it has not been heard on a device.
+- The card has no collect pill or menu (no profiles or writes yet). It is one accessibility item that opens the post and
+  whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
 - Attachments are a count, not media, until media previews come. Articles and collections show their raw content; iOS
   parses them. Only real data has them, which waits for M3.
 - Which post a card's tags and counts belong to treats an original of kind `collection` as a collection by its kind
@@ -703,7 +752,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest` and `PostTextJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `PostTextJourneyTest` and `PostDetailJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
