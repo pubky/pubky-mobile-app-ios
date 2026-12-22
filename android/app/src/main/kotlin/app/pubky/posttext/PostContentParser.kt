@@ -85,6 +85,11 @@ object PostContentParser {
     /** Content over [MAX_CONTENT_CODE_POINTS], which no valid post has, is shown as it is, so the work here is bounded. */
     fun parse(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {
         if (isTooLong(content)) return RichText.plain(content)
+        return read(content, resolver)
+    }
+
+    /** [parse] whatever the length, for a part of an article, which has a limit of its own. */
+    internal fun read(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {
         val runs = mutableListOf<RichRun>()
         for (run in InlineMarkdown.parse(unfoldLinks(content))) text(run, resolver, into = runs)
         return RichText(merged(runs))

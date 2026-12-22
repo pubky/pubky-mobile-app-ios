@@ -125,7 +125,7 @@ class ArticleMarkdownTest {
         }
     }
 
-    /** Thousands of links to one definition would each write its address out: the body is then what its author typed. */
+    /** Repeated links to one definition would each write its address out: the body is then what its author typed. */
     @Test
     fun linksThatWouldAddMoreThanABodyHoldsLeaveItAsTyped() {
         val unsupported = "[x]: ftp://" + "y".repeat(1_900) + "\n\n"
@@ -136,8 +136,13 @@ class ArticleMarkdownTest {
             val count = (ArticleMarkdown.MAX_BODY_CODE_POINTS - definition.length) / reference.length
             val body = definition + reference.repeat(count)
             assertEquals(listOf("p $body"), outline(body))
-            assertEquals("across blocks too", listOf("p " + body.replace(" [", "\n\n[")), outline(body.replace(" [", "\n\n[")))
         }
+        // Blocks that each stay under what may be added, 19,000 characters of it in each, and go over it together.
+        fun blocks(count: Int) = unsupported + List(count) { "[x] ".repeat(10).trim() }.joinToString("\n\n")
+        assertEquals(2, outline(blocks(2)).size)
+        val three = blocks(3)
+        assertTrue(three.length <= ArticleMarkdown.MAX_BODY_CODE_POINTS)
+        assertEquals("p $three", outline(three).single())
         // An address written with each link is there to begin with.
         val written = "[x](ftp://example.com/abcdef) ".repeat(1_600)
         assertEquals(1_600, outline(written).single().split("(ftp://example.com/abcdef)").size - 1)

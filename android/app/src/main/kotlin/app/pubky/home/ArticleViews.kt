@@ -47,6 +47,7 @@ import app.pubky.nexus.NexusPostDetails
 import app.pubky.pictures.LocalPictures
 import app.pubky.posttext.ArticleBlock
 import app.pubky.posttext.ArticleContent
+import app.pubky.posttext.PostContentParser
 import app.pubky.posttext.PostTextCache
 import app.pubky.posttext.RichText
 import app.pubky.ui.TestTags
@@ -94,9 +95,14 @@ internal fun excerptOf(article: ArticleContent, cache: PostTextCache): RichText?
     val space = excerpt.lastIndexOf(' ', EXCERPT_LENGTH)
     if (space >= EXCERPT_LENGTH / 2) return cache.text(excerpt.take(space))
     // No spaces between words, as in Chinese and Japanese.
-    val cut = cache.text(excerpt.take(if (excerpt[EXCERPT_LENGTH - 1].isHighSurrogate()) EXCERPT_LENGTH - 1 else EXCERPT_LENGTH))
-    // An address the cut may have gone through leads elsewhere now.
-    return RichText(cut.runs.mapIndexed { index, run -> if (index == cut.runs.lastIndex) run.copy(link = null, mention = null) else run })
+    val end = if (excerpt[EXCERPT_LENGTH - 1].isHighSurrogate()) EXCERPT_LENGTH - 1 else EXCERPT_LENGTH
+    val cut = cache.text(excerpt.take(end))
+    if (cut.runs.none { it.link != null }) return cut
+    // An address or a mention the cut goes through would lead elsewhere: a link stays only if it is the same one in the text up to
+    // the next space, which ends any of them.
+    val whole = PostContentParser.read(excerpt.take(excerpt.indexOf(' ', end).takeIf { it >= 0 } ?: excerpt.length)).runs.mapNotNull { it.link }
+    var position = 0
+    return RichText(cut.runs.map { run -> if (run.link == null || run.link == whole.getOrNull(position++)) run else run.copy(link = null, mention = null) })
 }
 
 /**

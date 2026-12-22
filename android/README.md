@@ -931,8 +931,8 @@ The content of an article (kind `article`, or `long` in 0.x) and of a collection
   that place in what the author wrote. No library: it is the block layer over the parser of [post text](#post-text). A body over 50,000 code points, the
   data model's limit, is shown as it is.
 - A `[text](url)` in the body is a link under its text. A text that reads like the address of another host, and an address the app does
-  not follow, has the real one after it: "paypal.com (evil.example)", as on iOS. When these would add more than 50,000 characters, which only
-  thousands of links to one definition can, the body is shown as typed.
+  not follow, has the real one after it: "paypal.com (evil.example)", as on iOS. When these would add more than 50,000 characters, which
+  repeated links to one long address can, the body is shown as typed.
 - A collection's card: the library icon and name, the number of posts, the owner's picture, the age, the description and the tags, over its
   cover. A tap opens its post, as any card's does, and one on the owner's picture their profile. It has no counts, as on iOS.
 - Covers and pictures come only from where every picture does (`PictureUrls.allows`).

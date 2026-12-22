@@ -32,8 +32,8 @@ object ArticleMarkdown {
     const val MAX_BODY_CODE_POINTS = 50_000
 
     /**
-     * The most characters the notes after links may add to a body. An address written out with each link cannot reach it; one
-     * definition that thousands of links name can. The body is shown as it is then, its addresses in sight.
+     * The most characters the notes after links may add to a body. An address written out with each link cannot reach it;
+     * repeated links to one definition with a long address can. The body is shown as it is then, its addresses in sight.
      */
     private const val MAX_ADDED = 50_000
 

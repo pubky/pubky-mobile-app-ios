@@ -67,8 +67,40 @@ class ArticleContentTest {
         assertEquals("語".repeat(1_000), shown("語".repeat(1_500))?.text)
         assertEquals("an early space is no place to cut", 1_000, shown("ab " + "語".repeat(1_500))?.text?.length)
         assertEquals("no half of a pair", "語" + "😀".repeat(499), shown("語" + "😀".repeat(900))?.text)
-        assertEquals("the cut address is no link", emptyList<PostLink>(), shown("語".repeat(980) + "（https://example.com/" + "a".repeat(500))?.runs?.mapNotNull { it.link })
         assertNull(shown("# Only a heading"))
+    }
+
+    /** Else the excerpt would link to another address than the article does, even on another host. */
+    @Test
+    fun anAddressOrMentionTheCutGoesThroughIsNoLinkAndOneBeforeItIs() {
+        /** The links of an excerpt cut between [before] and [after]. */
+        fun links(before: String, after: String) =
+            checkNotNull(excerptOf(article("語".repeat(1_000 - before.length) + before + after + "語".repeat(100)), PostTextCache())).runs.mapNotNull { it.link }
+        fun web(address: String) = PostLink.External(checkNotNull(WebUrl.parse(address)))
+        val through = listOf(
+            "（https://example.com" to "/path",
+            "（https://example.com." to "other.example/path",
+            "（https://example.com/a?" to "b=1",
+            "（https://example.com/a?b=1&" to "c=2",
+            "（https://example.com/a," to "b",
+            "（https://example.com/a!" to "b",
+            "（https://example.com/a_(b)" to "_c",
+            "（https://example.com/a)" to "/b",
+            "**（https://example.com.**" to "other.example/path",
+            "（[text](https://example.com." to "other.example/path)",
+            "（https:\\//example.com." to "other.example/path",
+            "\u3000pk:" + "y".repeat(51) to "o",
+            "（pubky://" + "y".repeat(52) + "/pub/pubky.app/posts/0000" to "000000000",
+        )
+        for ((before, after) in through) {
+            assertEquals("$before|$after", emptyList<PostLink>(), links(before, after))
+            val earlier = "（https://first.example/x）語"
+            assertEquals("the one before $before|$after", listOf(web("https://first.example/x")), links(earlier + before, after))
+        }
+        assertEquals(listOf(web("https://example.com/a")), links("（https://example.com/a", "）"))
+        assertEquals(listOf(web("https://example.com/a")), links("（https://example.com/a）", ""))
+        assertEquals(listOf(web("https://example.com/a")), links("（https://example.com/a", ". Then"))
+        assertEquals(listOf(PostLink.Profile("y".repeat(52))), links("\u3000pk:" + "y".repeat(52), "。"))
     }
 
     @Test
