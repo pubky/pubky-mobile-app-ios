@@ -17,6 +17,9 @@ internal class FakeGrantClient : GrantClient {
     var restoreFlowFailure: GrantException? = null
     var restoreFailure: GrantException? = null
 
+    /** Holds [restoreSession] until completed. */
+    var restoreGate: CompletableDeferred<Unit>? = null
+
     /** Applied to each flow as it is made. */
     var configureFlow: (FakeFlow) -> Unit = {}
 
@@ -42,6 +45,7 @@ internal class FakeGrantClient : GrantClient {
 
     override suspend fun restoreSession(secret: String): GrantSession {
         restoredSecrets += secret
+        restoreGate?.await()
         restoreFailure?.let { throw it }
         return restored(secret)
     }

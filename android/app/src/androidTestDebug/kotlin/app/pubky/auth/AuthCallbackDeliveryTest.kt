@@ -121,9 +121,9 @@ class AuthCallbackDeliveryTest {
     fun aMalformedCallbackIsDropped() {
         val running = launch()
         send("${AuthCallbackLinks.SCHEME}://${AuthCallbackLinks.HOST}/success?attempt=$attempt&pubky=someone")
-        // The next good one is the first to arrive.
-        send(AuthCallbackLinks.link(AuthCallbackKind.SUCCESS, attempt))
-        assertEquals(AuthCallback.Success(attempt), nextCallback())
+        // The next good one is the first to arrive. Another kind, as a repeated success would be dropped by the inbox.
+        send(AuthCallbackLinks.link(AuthCallbackKind.CANCEL, attempt))
+        assertEquals(AuthCallback.Cancel(attempt), nextCallback())
         assertNull(nextCallback(timeoutMillis = 500))
         assertSame(running, resumedActivity())
     }

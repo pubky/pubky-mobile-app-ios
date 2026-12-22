@@ -54,7 +54,10 @@ fun interface EligibilityCheck {
 
 /** Data the app keeps for accounts beside the session. None exists yet. */
 fun interface AccountData {
-    /** Removes every account's. Called for an explicit sign-out and nothing else; local work only. */
+    /**
+     * Removes every account's. Called for an explicit sign-out and nothing else; local work only. An implementation handles
+     * its own failures and must not throw.
+     */
     suspend fun removeAll()
 }
 
@@ -168,37 +171,35 @@ class AccountEngine(
         val record = when (val read = pendingFlows.read()) {
             is PendingFlowRead.Found -> read.record
             PendingFlowRead.Absent -> return noPendingSignIn()
-            is PendingFlowRead.Undecryptable -> {
-                forgetPendingSignIn()
-                return noPendingSignIn()
-            }
-            is PendingFlowRead.Unavailable -> {
-                // Still undecided: callbacks go on waiting for a retry that can read it.
-                _state.value = AccountState.RestoreFailed(RestoreFailure.PENDING_SIGN_IN_UNAVAILABLE)
-                return
-            }
+            is PendingFlowRead.Undecryptable -> return forgetPendingThenSignedOut()
+            is PendingFlowRead.Unavailable -> return pendingSignInUnavailable()
         }
         val age = clock.wallMillis() - record.createdAt
         val deadline = clock.elapsedMillis() + policy.resumeWindowMillis - age
         val flow = if (age in 0 until policy.resumeWindowMillis && isForThisEnvironment(record)) {
             try {
                 client.restoreFlow(record.flowState)
+            } catch (_: GrantException.Network) {
+                // The crate sets up its HTTP client before it looks at the saved flow, so this says nothing about the flow.
+                return pendingSignInUnavailable()
             } catch (_: GrantException) {
                 null
             }
         } else {
             null
         }
-        if (flow == null) {
-            forgetPendingSignIn()
-            return noPendingSignIn()
-        }
+        if (flow == null) return forgetPendingThenSignedOut()
         begin(Attempt(record.attemptId, flow, deadline), signer = null, finishing = true)
     }
 
-    private fun noPendingSignIn() {
-        _state.value = AccountState.SignedOut()
+    private fun noPendingSignIn(notice: SignInNotice? = null) {
+        _state.value = AccountState.SignedOut(notice)
         inbox.setPending(null)
+    }
+
+    /** Still undecided: the record stays, and callbacks go on waiting for a retry. */
+    private fun pendingSignInUnavailable() {
+        _state.value = AccountState.RestoreFailed(RestoreFailure.PENDING_SIGN_IN_UNAVAILABLE)
     }
 
     /** No Android build saves a sign-up yet, so one is not this build's either. */
@@ -244,7 +245,8 @@ class AccountEngine(
             if (error !is GrantException && error !is SessionStoreException) throw error
             cancel(flow)
             flow.close()
-            _state.value = AccountState.SignedOut(SignInNotice.Failed)
+            // A write can fail after its file is in place.
+            forgetPendingThenSignedOut(SignInNotice.Failed)
             return@act
         }
 
@@ -298,14 +300,15 @@ class AccountEngine(
         return true
     }
 
-    /** Whatever [attempt] still brings is discarded ([awaitApproval]). */
+    /**
+     * Nothing can revive [attempt] from here, and whatever it still brings is discarded ([awaitApproval]). Until the state
+     * says signed out no action applies, and its callbacks are dropped.
+     */
     private fun end(attempt: Attempt, notice: SignInNotice) {
         live = null
         attempt.timer?.cancel()
         scope.launch { cancel(attempt.flow) }
-        forgetPendingSignIn()
-        _state.value = AccountState.SignedOut(notice)
-        inbox.setPending(null)
+        forgetPendingThenSignedOut(notice)
     }
 
     private fun receive(callback: AuthCallback) {
@@ -365,7 +368,7 @@ class AccountEngine(
         try {
             sessions.write(StoredSession(session.pubky, secret))
         } catch (_: SessionStoreException) {
-            _state.value = AccountState.SignedOut(SignInNotice.SessionNotSaved)
+            forgetPendingThenSignedOut(SignInNotice.SessionNotSaved)
             revoke(session)
             return
         }
@@ -416,7 +419,12 @@ class AccountEngine(
 
     // Sign-out
 
-    /** Signed out at once and never held up by the network: the grant is revoked, best effort, after everything local. */
+    /**
+     * Signed out at once and never held up by the network: the grant is revoked, best effort, after everything local.
+     *
+     * As on iOS it does nothing in [AccountState.Starting], [AccountState.WaitingForWallet] (which has [cancelSignIn]) and
+     * [AccountState.Restoring], nor in [AccountState.Launching] and [AccountState.SignedOut].
+     */
     fun signOut() = act {
         when (_state.value) {
             is AccountState.SignedIn, is AccountState.RestoreFailed, is AccountState.UnusableSession,
@@ -430,8 +438,11 @@ class AccountEngine(
             val secret = if (held == null) (sessions.read() as? SessionRead.Supported)?.session?.sessionSecret else null
             bestEffort { sessions.delete() }
             bestEffort { pendingFlows.delete() }
-            accountData.removeAll()
-            if (held != null) revoke(held) else if (secret != null) revoke(secret)
+            try {
+                accountData.removeAll()
+            } finally {
+                if (held != null) revoke(held) else if (secret != null) revoke(secret)
+            }
         }
     }
 
@@ -475,6 +486,15 @@ class AccountEngine(
     private fun forgetSession() = cleaningUp { bestEffort { sessions.delete() } }
 
     private fun forgetPendingSignIn() = cleaningUp { bestEffort { pendingFlows.delete() } }
+
+    /**
+     * Signed out only once the deletion was attempted, as on iOS. The other way round, an app killed in between would resume
+     * at its next launch a sign-in the user was told had ended.
+     */
+    private fun forgetPendingThenSignedOut(notice: SignInNotice? = null) = cleaningUp {
+        bestEffort { pendingFlows.delete() }
+        noPendingSignIn(notice)
+    }
 
     private fun cleaningUp(work: suspend () -> Unit) {
         val previous = cleanUp

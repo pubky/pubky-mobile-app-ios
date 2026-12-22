@@ -944,6 +944,9 @@ to. The engine must be given a scope on the main thread, one per process.
   `GrantFlow.approve` signs in; a callback only moves or ends the attempt it names. The approval's capabilities are
   checked, its session saved, then checked for eligibility (below), then installed. A cancel wins until the save begins.
   A session that arrives after its attempt ended is revoked and never saved.
+- **The end of an attempt.** No approval counts from that moment, but the state says signed out only after the deletion of
+  its record was attempted, as on iOS: an app killed in between must not resume what the user was told had ended. Until
+  then actions and callbacks do nothing. A deletion that fails does not hold it up.
 - **Deadline.** Five minutes on `elapsedRealtime`, which counts sleep. Android's `delay` may not, so the return to the app
   and an arriving approval check the clock too: an approval past the deadline is revoked even if the timer has not fired.
 - **Launch.** The session's record first, then a pending sign-in's:
@@ -957,20 +960,28 @@ to. The engine must be given a scope on the main thread, one per process.
 
   | Pending read | Then |
   |--------------|------|
-  | `Found` | Under three minutes old and for this environment: the same attempt, until three minutes after it began. Otherwise deleted. |
+  | `Found` | Under three minutes old and for this environment: the same attempt, until three minutes after it began. Otherwise, or when the crate refuses the saved flow, deleted. |
+  | `Found`, and restoring the flow fails with `Network` | As `Unavailable`: the crate has not looked at the saved flow yet. A retry after the three minutes deletes it. |
   | `Absent` | Signed out. |
   | `Undecryptable` | Deleted, signed out. |
   | `Unavailable` | `RestoreFailed(PENDING_SIGN_IN_UNAVAILABLE)`: nothing deleted, and callbacks go on waiting. |
+
+  The record's age is by the wall clock, as on iOS: a clock set back while the app is dead can lengthen the three minutes,
+  and a record from the future is deleted.
 
 - **Eligibility gate.** `EligibilityCheck` is the social v1 migration check, run on the saved session before anything else
   can use it, on sign-in and on every restore. Only `ELIGIBLE` installs it. `NEEDS_MIGRATION` and `INCONCLUSIVE` keep the
   record, and a retry restores and checks again. There is no implementation and no default: the migration slice brings it.
 - **Sign-out.** The holder and the state first, then both records and the account's data (`AccountData`, for which nothing
   exists yet), then the revocation, which nothing waits for. Nothing else calls `AccountData`. A new sign-in waits for
-  deletions still running, so none can take its record.
+  deletions still running, so none can take its record. As on iOS, `signOut` does nothing in `Starting`,
+  `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, the eligibility check included. So the migration slice
+  must bring its own sign-out for while its gate is on screen, as iOS does with `signOutFromMigration`.
 
-Tests (`src/test/`): `AccountEngineTest` runs every transition, race and process death over the in-memory stores, a fake
-grant client and virtual time, twice: with resumptions queued, and run in place as `Dispatchers.Main.immediate` does.
+Tests (`src/test/`): `AccountEngineTest` covers sign-in, restore, the eligibility gate and sign-out with their failures,
+cancels, deadlines and late approvals against slow steps, and relaunches after a simulated process death. It uses the
+in-memory stores, a fake grant client and virtual time, and runs twice: with resumptions queued, and run in place as
+`Dispatchers.Main.immediate` does.
 `AuthCallbackInboxTest` covers the filter. Nothing here has met a real relay, homeserver or wallet.
 
 ## Never committed

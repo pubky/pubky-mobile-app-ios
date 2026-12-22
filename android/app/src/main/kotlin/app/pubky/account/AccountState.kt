@@ -76,7 +76,10 @@ enum class RestoreFailure {
     /** The saved session cannot be read right now. It may stay so: what to offer then is an open product question. */
     SESSION_STORE_UNAVAILABLE,
 
-    /** There is no saved session, and whether a sign-in is pending cannot be read right now. */
+    /**
+     * There is no saved session, and a pending sign-in cannot be read or resumed right now. Its record is kept: a retry
+     * resumes it, or deletes it once its time has passed.
+     */
     PENDING_SIGN_IN_UNAVAILABLE,
     HOMESERVER_UNREACHABLE,
 

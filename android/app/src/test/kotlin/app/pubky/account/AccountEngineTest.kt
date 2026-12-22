@@ -22,15 +22,19 @@ import app.pubky.session.RecordLoss
 import app.pubky.session.SECRET
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionRead
+import app.pubky.session.SessionStore
+import app.pubky.session.SessionStoreException
 import app.pubky.session.StoreFailure
 import app.pubky.session.StoredSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -47,6 +51,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 import java.util.UUID
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The engine over fakes and virtual time. Every test runs twice: with each resumption queued, and with each run at once
@@ -62,23 +68,29 @@ class AccountEngineTest(private val dispatching: String) {
     private val sessions = InMemorySessionStore()
     private val pendingFlows = InMemoryPendingFlowStore()
 
-    private inner class Process(test: TestScope, private val pending: PendingFlowStore = pendingFlows) {
+    private inner class Process(
+        test: TestScope,
+        pending: PendingFlowStore = pendingFlows,
+        sessionStore: SessionStore = sessions,
+        onUncaught: CoroutineContext = EmptyCoroutineContext,
+    ) {
         private val dispatcher: CoroutineDispatcher =
             StandardTestDispatcher(test.testScheduler).let { if (dispatching == QUEUED) it else MainLikeDispatcher(it) }
-        val scope = CoroutineScope(SupervisorJob() + dispatcher)
+        val scope = CoroutineScope(SupervisorJob() + dispatcher + onUncaught)
         val clock = FakeClock { test.currentTime }
         val client = FakeGrantClient()
         val wallets = FakeWallets()
         val inbox = AuthCallbackInbox()
         val holder = SessionHolder()
         var removedAccountData = 0
+        var removeAccountData: suspend () -> Unit = {}
         var check: suspend (FakeSession) -> Eligibility = { Eligibility.ELIGIBLE }
         val checked = mutableListOf<FakeSession>()
         val seen = mutableListOf<AccountState>()
         val engine = AccountEngine(
             scope = scope,
             client = client,
-            sessions = sessions,
+            sessions = sessionStore,
             pendingFlows = pending,
             holder = holder,
             wallets = WalletOpener(wallets),
@@ -87,7 +99,10 @@ class AccountEngineTest(private val dispatching: String) {
                 checked += session as FakeSession
                 check(session)
             },
-            accountData = { removedAccountData += 1 },
+            accountData = {
+                removedAccountData += 1
+                removeAccountData()
+            },
             policy = policy,
             clock = clock,
         )
@@ -103,8 +118,12 @@ class AccountEngineTest(private val dispatching: String) {
     }
 
     /** Runs [body] on one process and ends it, whose timers would otherwise be waited for. */
-    private fun onProcess(pending: PendingFlowStore = pendingFlows, body: suspend TestScope.(Process) -> Unit) = runTest {
-        val process = Process(this, pending)
+    private fun onProcess(
+        pending: PendingFlowStore = pendingFlows,
+        sessionStore: SessionStore = sessions,
+        body: suspend TestScope.(Process) -> Unit,
+    ) = runTest {
+        val process = Process(this, pending, sessionStore)
         try {
             body(process)
         } finally {
@@ -314,18 +333,182 @@ class AccountEngineTest(private val dispatching: String) {
     }
 
     @Test
-    fun aCancelOnceTheSessionIsBeingSavedAndCheckedComesTooLate() = onProcess { p ->
+    fun aCancelOnceTheSessionIsBeingSavedAndCheckedComesTooLate() {
+        val writing = CompletableDeferred<Unit>()
+        val slow = object : SessionStore by sessions {
+            override suspend fun write(session: StoredSession) {
+                writing.await()
+                sessions.write(session)
+            }
+        }
+        onProcess(sessionStore = slow) { p ->
+            launch(p)
+            signIn(p)
+            val gate = CompletableDeferred<Eligibility>()
+            p.check = { gate.await() }
+            approve(p)
+            p.engine.cancelSignIn()
+            runCurrent()
+            assertEquals(AccountState.Restoring, p.state)
+            assertNull(saved())
+
+            writing.complete(Unit)
+            runCurrent()
+            assertNotNull(saved())
+            assertEquals(1, p.checked.size)
+            p.engine.cancelSignIn()
+            runCurrent()
+            assertEquals(AccountState.Restoring, p.state)
+
+            gate.complete(Eligibility.ELIGIBLE)
+            runCurrent()
+            assertTrue(p.state is AccountState.SignedIn)
+        }
+    }
+
+    /** [store], whose deletions wait for [deleting]. */
+    private fun slowToDelete(deleting: CompletableDeferred<Unit>, store: PendingFlowStore = pendingFlows) =
+        object : PendingFlowStore by store {
+            override suspend fun delete() {
+                deleting.await()
+                store.delete()
+            }
+        }
+
+    /** [end] ends the attempt; until its record is gone the state is [during] and nothing the user or a wallet does counts. */
+    private fun endsOnlyOnceItsRecordIsGone(
+        notice: SignInNotice,
+        approvalMayStillCome: Boolean = true,
+        during: (AccountState) -> Boolean = { it is AccountState.WaitingForWallet },
+        pending: PendingFlowStore = pendingFlows,
+        end: suspend TestScope.(Process) -> Unit,
+    ) {
+        val deleting = CompletableDeferred<Unit>()
+        onProcess(slowToDelete(deleting, pending)) { p ->
+            launch(p)
+            p.client.configureFlow = { it.cancelComesTooLate = true }
+            end(p)
+            runCurrent()
+            val ending = p.state
+            assertTrue("$ending", during(ending))
+            val flows = p.client.flows.size
+            val attempt = (pendingFlows.read() as PendingFlowRead.Found).record.attemptId
+
+            p.engine.cancelSignIn()
+            p.engine.signIn(AuthSigner.BITKIT)
+            p.engine.signOut()
+            p.engine.retryRestore()
+            p.engine.onForeground()
+            callback(p, AuthCallback.Success(attempt))
+            callback(p, AuthCallback.Error(attempt, RingErrorCode.AUTH_FAILED))
+            p.clock.asleep += policy.attemptTimeoutMillis
+            p.engine.onForeground()
+            advanceTimeBy(policy.attemptTimeoutMillis + 1)
+            val late = FakeSession()
+            p.flow.approveWith(late)
+            runCurrent()
+            assertEquals(ending, p.state)
+            assertEquals(flows, p.client.flows.size)
+            assertNull(saved())
+            if (approvalMayStillCome) assertDiscarded(late)
+
+            deleting.complete(Unit)
+            runCurrent()
+            assertEquals(signedOut(notice), p.state)
+            assertEquals(PendingFlowRead.Absent, pendingFlows.read())
+        }
+    }
+
+    @Test
+    fun aCancelledSignInIsSignedOutOnlyOnceItsRecordIsGone() = endsOnlyOnceItsRecordIsGone(SignInNotice.Cancelled) { p ->
+        signIn(p)
+        p.engine.cancelSignIn()
+    }
+
+    @Test
+    fun aSignInTheWalletEndedIsSignedOutOnlyOnceItsRecordIsGone() {
+        endsOnlyOnceItsRecordIsGone(SignInNotice.Cancelled) { p -> callback(p, AuthCallback.Cancel(signIn(p).attempt)) }
+        endsOnlyOnceItsRecordIsGone(SignInNotice.WalletDeclined(RingErrorCode.UNKNOWN)) { p ->
+            callback(p, AuthCallback.Error(signIn(p).attempt, RingErrorCode.UNKNOWN))
+        }
+        endsOnlyOnceItsRecordIsGone(SignInNotice.WalletNotOpened(AuthSigner.RING, WalletOpenOutcome.NOT_INSTALLED)) { p ->
+            p.wallets.installed = false
+            p.engine.signIn(AuthSigner.RING)
+        }
+    }
+
+    @Test
+    fun anExpiredSignInIsSignedOutOnlyOnceItsRecordIsGone() {
+        endsOnlyOnceItsRecordIsGone(SignInNotice.Expired) { p ->
+            signIn(p)
+            advanceTimeBy(policy.attemptTimeoutMillis + 1)
+        }
+        endsOnlyOnceItsRecordIsGone(SignInNotice.Expired) { p ->
+            signIn(p)
+            p.clock.asleep = policy.attemptTimeoutMillis
+            p.engine.onForeground()
+        }
+    }
+
+    @Test
+    fun aFailedSignInIsSignedOutOnlyOnceItsRecordIsGone() {
+        endsOnlyOnceItsRecordIsGone(SignInNotice.Failed, approvalMayStillCome = false) { p ->
+            signIn(p)
+            p.flow.failWith(GrantException.Network())
+        }
+        endsOnlyOnceItsRecordIsGone(SignInNotice.InsufficientPermissions, approvalMayStillCome = false) { p ->
+            signIn(p)
+            approve(p, FakeSession(capabilities = emptyList()))
+        }
+        endsOnlyOnceItsRecordIsGone(
+            SignInNotice.SessionNotSaved,
+            approvalMayStillCome = false,
+            during = { it == AccountState.Restoring },
+        ) { p ->
+            signIn(p)
+            sessions.nextWriteFailure = failure
+            approve(p)
+        }
+        val failsOnceWritten = object : PendingFlowStore by pendingFlows {
+            override suspend fun write(record: PendingFlowRecord) {
+                pendingFlows.write(record)
+                throw SessionStoreException(failure)
+            }
+        }
+        endsOnlyOnceItsRecordIsGone(
+            SignInNotice.Failed,
+            approvalMayStillCome = false,
+            during = { it == AccountState.Starting },
+            pending = failsOnceWritten,
+        ) { p -> p.engine.signIn(AuthSigner.RING) }
+    }
+
+    @Test
+    fun aDeletionThatFailsStillEndsTheAttempt() = onProcess { p ->
         launch(p)
         signIn(p)
-        val gate = CompletableDeferred<Eligibility>()
-        p.check = { gate.await() }
-        approve(p)
+        pendingFlows.nextDeleteFailure = failure
         p.engine.cancelSignIn()
         runCurrent()
-        assertEquals(AccountState.Restoring, p.state)
-        gate.complete(Eligibility.ELIGIBLE)
+        assertEquals(signedOut(SignInNotice.Cancelled), p.state)
+        assertTrue(pendingFlows.read() is PendingFlowRead.Found)
+    }
+
+    @Test
+    fun aSignInBegunTheMomentTheLastOneEndedKeepsItsCallbacks() = onProcess { p ->
+        launch(p)
+        signIn(p)
+        p.scope.launch {
+            p.engine.state.first { it is AccountState.SignedOut }
+            p.engine.signIn(AuthSigner.BITKIT)
+        }
         runCurrent()
-        assertTrue(p.state is AccountState.SignedIn)
+        p.engine.cancelSignIn()
+        runCurrent()
+        val next = p.state as AccountState.WaitingForWallet
+        assertTrue(pendingFlows.read() is PendingFlowRead.Found)
+        callback(p, AuthCallback.Success(next.attempt))
+        assertEquals(next.copy(finishing = true), p.state)
     }
 
     @Test
@@ -522,6 +705,56 @@ class AccountEngineTest(private val dispatching: String) {
         val p = Process(this)
         p.client.restoreFlowFailure = GrantException.Invalid()
         assertEquals(signedOut(), launch(p))
+        assertEquals(PendingFlowRead.Absent, pendingFlows.read())
+        p.kill()
+    }
+
+    @Test
+    fun aSavedFlowThatIsRefusedIsSignedOutOnlyOnceItsRecordIsGone() = runTest {
+        killedDuringSignIn()
+        val deleting = CompletableDeferred<Unit>()
+        val p = Process(this, slowToDelete(deleting))
+        p.client.restoreFlowFailure = GrantException.Invalid()
+        assertEquals(AccountState.Restoring, launch(p))
+        deleting.complete(Unit)
+        runCurrent()
+        assertEquals(signedOut(), p.state)
+        p.kill()
+    }
+
+    @Test
+    fun aSavedFlowTheNetworkFailsIsKeptWithItsCallbacksForARetry() = runTest {
+        val attempt = killedDuringSignIn()
+        val p = Process(this)
+        p.inbox.offer(AuthCallback.Cancel(attempt))
+        p.client.restoreFlowFailure = GrantException.Network()
+        assertEquals(AccountState.RestoreFailed(RestoreFailure.PENDING_SIGN_IN_UNAVAILABLE), launch(p))
+        assertTrue(pendingFlows.read() is PendingFlowRead.Found)
+
+        p.client.restoreFlowFailure = null
+        p.engine.retryRestore()
+        runCurrent()
+        assertTrue("resumed, then cancelled", p.flow.cancelled)
+        assertEquals("the callback waited too", signedOut(SignInNotice.Cancelled), p.state)
+        p.kill()
+    }
+
+    @Test
+    fun aSavedFlowTheNetworkFailsUntilItsTimeHasPassedIsDeleted() = runTest {
+        val attempt = killedDuringSignIn()
+        val p = Process(this)
+        p.client.restoreFlowFailure = GrantException.Network()
+        launch(p)
+        advanceTimeBy(policy.resumeWindowMillis - 1)
+        p.engine.retryRestore()
+        runCurrent()
+        assertEquals(AccountState.RestoreFailed(RestoreFailure.PENDING_SIGN_IN_UNAVAILABLE), p.state)
+        assertEquals(attempt, (pendingFlows.read() as PendingFlowRead.Found).record.attemptId)
+
+        advanceTimeBy(1)
+        p.engine.retryRestore()
+        runCurrent()
+        assertEquals(signedOut(), p.state)
         assertEquals(PendingFlowRead.Absent, pendingFlows.read())
         p.kill()
     }
@@ -767,6 +1000,53 @@ class AccountEngineTest(private val dispatching: String) {
     }
 
     @Test
+    fun signingOutRevokesEvenWhenRemovingAccountDataThrows() = runTest {
+        val uncaught = mutableListOf<Throwable>()
+        val p = Process(this, onUncaught = CoroutineExceptionHandler { _, error -> uncaught += error })
+        val (_, session) = signedIn(p)
+        p.removeAccountData = { throw IllegalStateException("Fake") }
+        p.engine.signOut()
+        runCurrent()
+        assertDiscarded(session)
+        assertNull(saved())
+        assertEquals("not hidden", 1, uncaught.size)
+        p.kill()
+    }
+
+    @Test
+    fun signingOutWhileBusyDoesNothing() = onProcess { p ->
+        launch(p)
+        val waiting = signIn(p)
+        p.engine.signOut()
+        runCurrent()
+        assertEquals(waiting, p.state)
+        assertTrue(pendingFlows.read() is PendingFlowRead.Found)
+
+        val checking = CompletableDeferred<Eligibility>()
+        p.check = { checking.await() }
+        approve(p)
+        p.engine.signOut()
+        runCurrent()
+        assertEquals(AccountState.Restoring, p.state)
+        checking.complete(Eligibility.INCONCLUSIVE)
+        runCurrent()
+        assertNotNull(saved())
+
+        val restoring = CompletableDeferred<Unit>()
+        p.client.restoreGate = restoring
+        p.check = { Eligibility.ELIGIBLE }
+        p.engine.retryRestore()
+        p.engine.signOut()
+        runCurrent()
+        assertEquals(AccountState.Restoring, p.state)
+        restoring.complete(Unit)
+        runCurrent()
+        assertTrue(p.state is AccountState.SignedIn)
+        assertNotNull(saved())
+        assertEquals(0, p.removedAccountData)
+    }
+
+    @Test
     fun signingOutAfterAFailedRestoreRevokesFromTheSavedSecret() = onProcess { p ->
         save()
         p.client.restoreFailure = GrantException.Network()
@@ -827,16 +1107,11 @@ class AccountEngineTest(private val dispatching: String) {
     @Test
     fun aDeletionStillRunningNeverTakesTheNextAttemptsRecord() {
         val deleting = CompletableDeferred<Unit>()
-        val slow = object : PendingFlowStore by pendingFlows {
-            override suspend fun delete() {
-                deleting.await()
-                pendingFlows.delete()
-            }
-        }
-        onProcess(slow) { p ->
-            launch(p)
-            signIn(p)
-            p.engine.cancelSignIn()
+        onProcess(slowToDelete(deleting)) { p ->
+            signedIn(p)
+            p.engine.signOut()
+            runCurrent()
+            assertEquals("signed out at once", signedOut(), p.state)
             p.engine.signIn(AuthSigner.RING)
             runCurrent()
             assertEquals(AccountState.Starting, p.state)
