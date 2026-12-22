@@ -1,0 +1,311 @@
+package app.pubky.account
+
+import app.pubky.Feed
+import app.pubky.auth.AuthCallbackInbox
+import app.pubky.auth.AuthSigner
+import app.pubky.auth.WalletOpener
+import app.pubky.home.AUTHOR
+import app.pubky.home.FakeNexus
+import app.pubky.home.ids
+import app.pubky.home.queryValue
+import app.pubky.migration.MigrationRecordStore
+import app.pubky.moderation.ModerationRules
+import app.pubky.nexus.CrateRulesV1MediaNames
+import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.NexusCache
+import app.pubky.nexus.NexusClient
+import app.pubky.nexus.NexusConfiguration
+import app.pubky.nexus.NexusEndpoints
+import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusRepository
+import app.pubky.pictures.PictureStore
+import app.pubky.preferences.SavedPreferences
+import app.pubky.preferences.ViewerPreferencesStore
+import app.pubky.preferences.ViewerSettings
+import app.pubky.rustadapter.GrantException
+import app.pubky.rustadapter.PublicReadException
+import app.pubky.session.FakeSession
+import app.pubky.session.InMemoryPendingFlowStore
+import app.pubky.session.InMemorySessionStore
+import app.pubky.session.PUBKY
+import app.pubky.session.StoredSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.junit.runners.Parameterized
+
+private const val OTHER = "synthetic-other"
+
+/**
+ * The account's feed joined to the engine and the preferences, over the real cache and repository, a scripted Nexus and made-up
+ * sessions; each test runs with both dispatchers, as [AccountGraphTest]'s do.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(Parameterized::class)
+class AccountFeedTest(private val isImmediate: Boolean) {
+    @get:Rule
+    val disk = TemporaryFolder()
+    private val sessions = InMemorySessionStore()
+    private val nexus = FakeNexus()
+    private val directory get() = disk.root.resolve("nexus-cache")
+
+    /** The pages and people cached on disk: everything but the owner's record. */
+    private val cached get() = directory.list().orEmpty().filter { it != "owner" }
+
+    /** What the picture cache would hold. */
+    private class Pictures : PictureStore {
+        val kept = mutableSetOf<String>()
+        var isOpen = true
+
+        override suspend fun removeAll() {
+            isOpen = false
+            kept.clear()
+        }
+
+        override fun open() {
+            isOpen = true
+        }
+    }
+
+    private inner class Process(test: TestScope) {
+        private val io = StandardTestDispatcher(test.testScheduler)
+        val scope = CoroutineScope(SupervisorJob() + if (isImmediate) MainLikeDispatcher(io) else io)
+        val client = FakeGrantClient()
+        val pictures = Pictures()
+        val copies = ViewerPreferencesStore(disk.root.resolve("viewer-preferences"), io)
+        val repository = NexusRepository(
+            NexusClient(nexus, io),
+            NexusEndpoints(NexusConfiguration.PRODUCTION),
+            CrateRulesV1MediaNames,
+            NexusCache(directory, now = { 1_800_000_000_000L }, ioDispatcher = io),
+        )
+        val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures)
+        val graph = AccountGraph(
+            scope = scope,
+            client = client,
+            sessions = sessions,
+            pendingFlows = InMemoryPendingFlowStore(),
+            wallets = WalletOpener(FakeWallets()),
+            inbox = AuthCallbackInbox(),
+            migrationRecords = MigrationRecordStore(disk.root.resolve("migration"), io),
+            profileMarks = ProfileMarkStore(disk.root.resolve("profile-exists"), io),
+            preferencesStore = copies,
+            getPublic = { if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound() },
+            clock = FakeClock { test.currentTime },
+        ).also { it.feed = feeds }
+        val feed: Feed? get() = feeds.state.value.feed
+        val isContinued get() = feeds.state.value.isContinued
+    }
+
+    private fun onProcess(body: suspend TestScope.(Process) -> Unit) = runTest {
+        val process = Process(this)
+        try {
+            body(process)
+        } finally {
+            process.scope.cancel()
+        }
+    }
+
+    private fun session(pubky: String = PUBKY, vararg mutes: String) = FakeSession(pubky).apply {
+        text = { """{"privacy":{"blurCensored":false},"updatedAt":1,"version":1}""" }
+        listing = { directory -> mutes.map { "$directory$it.json" } }
+    }
+
+    private suspend fun TestScope.restore(process: Process, session: FakeSession): FakeSession {
+        sessions.write(StoredSession(session.pubky, session.secret))
+        process.client.restored = { session }
+        process.graph.engine.start()
+        runCurrent()
+        return session
+    }
+
+    private fun TestScope.signIn(process: Process, session: FakeSession): FakeSession {
+        process.graph.engine.signIn(AuthSigner.RING)
+        runCurrent()
+        process.client.flows.last().approveWith(session)
+        runCurrent()
+        return session
+    }
+
+    /** The homeserver refuses the grant at the next read. */
+    private fun TestScope.refuse(process: Process, session: FakeSession) {
+        session.text = { throw GrantException.AuthRejected() }
+        process.graph.onReturn()
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), process.graph.engine.state.value)
+    }
+
+    /** Home's first page as [feed] reads it, or what it threw. */
+    private suspend fun home(feed: Feed): Result<List<String>> = try {
+        Result.success(feed.reader.read { repository, epoch -> repository.fetchTimeline(FeedFilter(), feed.reader.viewer, epoch) }.posts.map { it.id })
+    } catch (error: NexusException) {
+        Result.failure(error)
+    }
+
+    @Test
+    fun nexusIsAskedNothingBeforeThePreferencesAreKnownAndThenAsTheViewer() = onProcess { process ->
+        val gate = CompletableDeferred<Unit>()
+        val session = session().apply { listing = { gate.await().let { _ -> listOf("$it$AUTHOR.json") } } }
+        restore(process, session)
+        assertTrue(process.graph.engine.state.value is AccountState.SignedIn)
+        assertNull(process.feed)
+        assertTrue(nexus.requests.isEmpty())
+
+        gate.complete(Unit)
+        runCurrent()
+        val feed = checkNotNull(process.feed)
+        assertTrue("a feed asks when it is read", nexus.requests.isEmpty())
+        assertEquals(PUBKY, feed.reader.viewer)
+        assertEquals(setOf(AUTHOR), feed.protections.mutedAuthors)
+        assertEquals(ids("NEW"), home(feed).getOrThrow())
+        assertEquals(PUBKY, nexus.firstPageRequests.single().queryValue("viewer_id"))
+    }
+
+    @Test
+    fun preferencesThatCannotBeReadGiveNoFeed() = onProcess { process ->
+        restore(process, session().apply { listing = { throw GrantException.Network() } })
+        assertTrue(process.graph.engine.state.value is AccountState.SignedIn)
+        assertNull(process.feed)
+        assertTrue(nexus.requests.isEmpty())
+    }
+
+    @Test
+    fun theSavedCopyGivesTheFeedAtOnceAndTheHomeserversAnswerChangesItInPlace() = onProcess { process ->
+        process.copies.write(PUBKY, SavedPreferences(ViewerSettings(), setOf("saved")))
+        val gate = CompletableDeferred<Unit>()
+        restore(process, session().apply { listing = { gate.await().let { _ -> listOf("$it$AUTHOR.json") } } })
+        val feed = checkNotNull(process.feed)
+        assertEquals(setOf("saved"), feed.protections.mutedAuthors)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertSame(feed, process.feed)
+        assertEquals(setOf(AUTHOR), feed.protections.mutedAuthors)
+    }
+
+    @Test
+    fun aSignOutRemovesTheFeedAndPicturesAndALateAnswerIsNeitherShownNorStored() = onProcess { process ->
+        restore(process, session())
+        val feed = checkNotNull(process.feed)
+        assertTrue(home(feed).isSuccess)
+        process.pictures.kept += "a picture"
+        assertTrue(cached.isNotEmpty())
+        nexus.hold { true }
+        val late = process.scope.async { home(feed) }
+        runCurrent()
+
+        process.graph.engine.signOut()
+        runCurrent()
+        assertNull(process.feed)
+        assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+        assertEquals(emptySet<String>(), process.pictures.kept)
+        assertFalse("nor can the old screen load one now", process.pictures.isOpen)
+
+        nexus.releaseHeld()
+        runCurrent()
+        assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
+        assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+    }
+
+    /** After a refused grant, so that nothing but the end of the login separates the two: the cache stays the account's. */
+    @Test
+    fun theSameAccountSigningInAgainStartsWithNothingOfItsLastLogin() = onProcess { process ->
+        val session = restore(process, session())
+        val first = checkNotNull(process.feed)
+        first.protections.reveal("a:1")
+        nexus.hold { true }
+        val late = process.scope.async { home(first) }
+        runCurrent()
+        refuse(process, session)
+        assertNull(process.feed)
+
+        signIn(process, session())
+        val second = checkNotNull(process.feed)
+        assertNotSame(first.reader, second.reader)
+        assertNotSame(first.protections, second.protections)
+        assertNotSame(first.id, second.id)
+        nexus.releaseHeld()
+        runCurrent()
+        assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
+        assertNull("not stored for the new login", second.reader.read { repository, _ -> repository.cachedTimeline(FeedFilter(), PUBKY) }.valueOrNull)
+
+        assertTrue(home(first).exceptionOrNull() is NexusException.Cancelled)
+        assertEquals(ids("NEW"), home(second).getOrThrow())
+    }
+
+    @Test
+    fun aRefusedGrantKeepsTheCacheForTheSameAccountAndAnotherAccountRemovesIt() = onProcess { process ->
+        val first = restore(process, session())
+        assertTrue(home(checkNotNull(process.feed)).isSuccess)
+        process.pictures.kept += "a picture"
+        refuse(process, first)
+        assertNull(process.feed)
+        assertTrue(cached.isNotEmpty())
+
+        val again = signIn(process, session())
+        assertEquals(ids("NEW"), checkNotNull(process.feed).reader.read { repository, _ -> repository.cachedTimeline(FeedFilter(), PUBKY) }.valueOrNull?.posts?.map { it.id })
+        assertEquals(setOf("a picture"), process.pictures.kept)
+        refuse(process, again)
+
+        val entries = cached.toSet()
+        signIn(process, session(OTHER, AUTHOR))
+        assertEquals(OTHER, process.feed?.reader?.viewer)
+        assertEquals(setOf(AUTHOR), process.feed?.protections?.mutedAuthors)
+        assertEquals(emptySet<String>(), process.pictures.kept)
+        assertTrue(process.pictures.isOpen)
+        // The one file that may have the same name is the new account's own record of flagged people.
+        assertTrue("${cached.size}", cached.size <= 1 && entries.size > 1)
+        assertEquals(1, nexus.firstPageRequests.size)
+    }
+
+    /** It has not activated the cache yet, and must not take it back for its account once another has it. */
+    @Test
+    fun aReaderFirstUsedAfterItsLoginEndedLeavesTheNextAccountsCacheAlone() = onProcess { process ->
+        val session = restore(process, session())
+        val unused = checkNotNull(process.feed)
+        refuse(process, session)
+        signIn(process, session(OTHER))
+        assertTrue(home(checkNotNull(process.feed)).isSuccess)
+        val before = cached.toSet()
+        assertTrue(home(unused).exceptionOrNull() is NexusException.Cancelled)
+        assertEquals(before, cached.toSet())
+        assertTrue(process.repository.cache.isOwnedBy(OTHER))
+    }
+
+    @Test
+    fun onlyARestoredLoginGoesOnWithTheScreensOfTheProcessBefore() = onProcess { process ->
+        val session = restore(process, session())
+        assertTrue(process.isContinued)
+        assertNotNull(process.feed)
+        refuse(process, session)
+        assertFalse(process.isContinued)
+        signIn(process, session())
+        assertNotNull(process.feed)
+        assertFalse(process.isContinued)
+    }
+
+    companion object {
+        @JvmStatic
+        @Parameterized.Parameters(name = "immediate={0}")
+        fun dispatching() = listOf(false, true)
+    }
+}

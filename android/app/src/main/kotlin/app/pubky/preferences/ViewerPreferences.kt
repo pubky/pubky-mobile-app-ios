@@ -20,7 +20,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /** Whether the app may show the viewer other people's content, and how. Only [Known] says yes. */
 sealed interface ViewerPreferencesState {
-    /** No account, or its first read is still running. */
+    /** No account, or its first read is still running and no complete copy was saved. */
     data object NotKnown : ViewerPreferencesState
 
     data class Known(
@@ -28,7 +28,7 @@ sealed interface ViewerPreferencesState {
         val pubky: String,
         val blursModerated: Boolean,
         val mutedAuthors: Set<String>,
-        /** The last read got all of it. False: some or all of it is what an earlier read left. */
+        /** The last read got all of it. False: some or all of it is what an earlier read left, also while the first read runs. */
         val isFresh: Boolean,
         /** Whether "Leave Pubky?" is asked before a web link opens. */
         val confirmsLinks: Boolean = true,
@@ -42,8 +42,8 @@ sealed interface ViewerPreferencesState {
  * Whom the signed-in viewer muted, whether they blur moderated content and whether links ask before they open: the reading half of iOS `PreferencesModel`. It
  * never writes to the homeserver, where iOS's sync also pushes the settings.
  *
- * The homeserver is asked first. This device's copy stands in for whatever could not be read, per half (settings, mutes),
- * and a failed read, or one without an answer within [READ_TIMEOUT], is never taken for "no mutes, blur on". An account that has neither file nor mutes does get that answer:
+ * This device's copy of both halves (settings, mutes) is known at once and replaced when the homeserver has answered, as iOS starts
+ * from its store. One with a half missing waits for the answer, and then stands in for what could not be read. A failed read, or one without an answer within [READ_TIMEOUT], is never taken for "no mutes, blur on". An account that has neither file nor mutes does get that answer:
  * the homeserver said so.
  *
  * As [app.pubky.account.AccountEngine] it needs a [scope] that runs one thing at a time (the main thread), on which it is
@@ -122,6 +122,10 @@ class ViewerPreferences(
             if (!isCurrent(of)) return
             copy?.let { of.known = it }
             of.hasReadCopy = true
+            // Shown at once, as iOS starts from its store, and replaced by what the homeserver says.
+            stateOf(of, isFresh = false)?.let { _state.value = it }
+            // Whoever saw that may have ended the login.
+            if (!isCurrent(of)) return
         }
 
         val settings = of.settings.takeUnless { it?.isCompleted == true }
@@ -157,11 +161,14 @@ class ViewerPreferences(
         // Before the state, whose observers may end the login: the write is then already ahead of the removal.
         val known = of.known
         if (hasNews) scope.launch(start = CoroutineStart.UNDISPATCHED) { store.write(pubky, known) }
-        _state.value = if (known.settings != null && known.mutes != null) {
-            ViewerPreferencesState.Known(pubky, known.settings.blursModerated, known.mutes, isFresh, known.settings.confirmsLinks)
-        } else {
-            ViewerPreferencesState.Unavailable
-        }
+        _state.value = stateOf(of, isFresh) ?: ViewerPreferencesState.Unavailable
+    }
+
+    /** Null while a half has never been read. */
+    private fun stateOf(of: Account, isFresh: Boolean): ViewerPreferencesState.Known? {
+        val settings = of.known.settings ?: return null
+        val mutes = of.known.mutes ?: return null
+        return ViewerPreferencesState.Known(of.login.owner, settings.blursModerated, mutes, isFresh, settings.confirmsLinks)
     }
 
     /**

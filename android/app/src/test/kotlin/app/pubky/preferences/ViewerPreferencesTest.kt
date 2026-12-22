@@ -236,11 +236,28 @@ class ViewerPreferencesTest {
     }
 
     @Test
-    fun aCopyIsNotShownWhileTheHomeserverIsAsked() = onProcess { process ->
-        process.store.write(PUBKY, SavedPreferences(ViewerSettings(), emptySet()))
+    fun aCompleteCopyIsKnownAtOnceAndReplacedByTheAnswer() = onProcess { process ->
+        process.store.write(PUBKY, SavedPreferences(ViewerSettings(), setOf(key("saved"))))
         val gate = CompletableDeferred<Unit>()
-        signIn(process, session().apply { listing = { gate.await().let { emptyList() } } })
-        assertEquals(NotKnown, process.state)
+        val session = session()
+        val listing = session.listing
+        session.listing = { gate.await().let { _ -> listing(it) } }
+        signIn(process, session)
+        assertEquals(known("saved", blurs = true, fresh = false), process.state)
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(known(), process.state)
+        assertEquals(SavedPreferences(ViewerSettings(false, 1, 1), setOf(key("someone"))), process.store.read(PUBKY))
+    }
+
+    @Test
+    fun aCopyWithoutOneHalfIsNotShownWhileTheHomeserverIsAsked() = onProcess { process ->
+        for (copy in listOf(SavedPreferences(settings = ViewerSettings()), SavedPreferences(mutes = emptySet()))) {
+            process.preferences.removeAll()
+            process.store.write(PUBKY, copy)
+            signIn(process, session().apply { listing = { awaitCancellation() } })
+            assertEquals(NotKnown, process.state)
+        }
     }
 
     @Test
@@ -397,7 +414,7 @@ class ViewerPreferencesTest {
                 listing = { awaitCancellation() }
             },
         )
-        assertEquals(NotKnown, process.state)
+        assertEquals(known(fresh = false), process.state)
         passTheLimit()
         assertEquals(known(fresh = false), process.state)
     }

@@ -22,8 +22,11 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import app.pubky.AppContainer
+import app.pubky.Feed
+import app.pubky.R
 import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
+import app.pubky.home.HomeUiState
 import app.pubky.home.homeTimelineHolder
 import app.pubky.home.link
 import app.pubky.media.LocalMediaViewer
@@ -37,6 +40,11 @@ import app.pubky.profile.UserProfileRoute
 import app.pubky.ui.PlaceholderScreen
 import app.pubky.ui.PubkyBottomBar
 import app.pubky.ui.theme.PubkyColors
+
+/** The shell of a build whose [container] has the feed, or none. */
+@Composable
+fun PubkyApp(container: AppContainer, navController: NavHostController = rememberNavController()) =
+    PubkyApp(container.feed(LocalContext.current), navController, container.homeUiState())
 
 /**
  * The app's shell: one [NavHost] with a graph per [TopLevelDestination], and the bottom bar under it.
@@ -54,7 +62,12 @@ import app.pubky.ui.theme.PubkyColors
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-fun PubkyApp(container: AppContainer, navController: NavHostController = rememberNavController()) {
+fun PubkyApp(
+    /** Null shows the app's name on Home. */
+    feed: Feed?,
+    navController: NavHostController = rememberNavController(),
+    withoutFeed: HomeUiState = HomeUiState(R.string.app_name),
+) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val selected = TopLevelDestination.containing(
         backStackEntry?.destination?.hierarchy?.map { it.route } ?: emptySequence(),
@@ -62,12 +75,12 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
     // One function each for the life of the controller, so the cards they are handed to are not redrawn for them.
     val openPost: (PostLink.Post) -> Unit = remember(navController) { { navController.openPost(it) } }
     val openProfile: (PostLink.Profile) -> Unit = remember(navController) { { navController.openProfile(it) } }
-    val reader = container.homeReader
+    val reader = feed?.reader
     // One account's pictures never stay open over another's feed.
     val mediaViewer = viewModel(key = "mediaViewer:${reader?.viewer}") { MediaViewerHolder() }
     CompositionLocalProvider(
-        LocalPictures provides container.pictures(LocalContext.current),
-        LocalProtections provides (container.protections ?: LocalProtections.current),
+        LocalPictures provides feed?.pictures,
+        LocalProtections provides (feed?.protections ?: LocalProtections.current),
         LocalMediaViewer provides mediaViewer,
     ) {
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
@@ -97,7 +110,7 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
                                         if (reader != null) {
                                             HomeTimelineRoute(reader, openPost, openProfile)
                                         } else {
-                                            HomeScreen(state = container.homeUiState())
+                                            HomeScreen(state = withoutFeed)
                                         }
                                     }
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
