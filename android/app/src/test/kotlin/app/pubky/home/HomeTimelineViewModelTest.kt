@@ -489,6 +489,14 @@ class HomeTimelineViewModelTest {
     }
 
     @Test
+    fun aSecondChangeRightAfterTheFirstKeepsIt() = test {
+        val holder = loaded()
+        holder.change { it.copy(reach = FeedReach.FOLLOWING) }
+        holder.change { it.copy(sort = FeedSort.POPULARITY) }
+        assertEquals(FeedFilter(FeedReach.FOLLOWING, FeedSort.POPULARITY), holder.filter)
+    }
+
+    @Test
     fun theFilterAlreadyShownChangesNothing() = test {
         val nexus = FakeNexus()
         val holder = loaded(nexus)

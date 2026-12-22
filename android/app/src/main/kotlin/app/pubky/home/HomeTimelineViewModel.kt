@@ -103,6 +103,9 @@ class HomeTimelineViewModel(
         load(force = false)
     }
 
+    /** Shows the list's filter with [change] made to it: to the latest one, whatever the screen has drawn so far. */
+    fun change(change: (FeedFilter) -> FeedFilter) = apply(change(filter))
+
     /**
      * Pull to refresh: asks Nexus whatever the cache holds. Its first page replaces the list, as iOS's `replaceList` does:
      * pages loaded before are dropped, and asked for again as the reader pages down. Whether the post being read stays

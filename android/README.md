@@ -610,9 +610,9 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
 - The holder belongs to one viewer and reads through its `NexusReader`, whose ownership of the cache is the epoch it
   activated it at. Every fetch commits under that epoch and its result is returned only if the cache still has that
   owner, so after another account takes the cache nothing the old holder fetches is stored there, `user:` keys included,
-  or shown, and a request that fails then is not told as a failure; the old holder's next read fails as cancelled. For process death it keeps only a scroll anchor (the top
-  post's id and offset) with the viewer it belongs to, in its `SavedStateHandle`; another account's holder never reads
-  it.
+  or shown, and a request that fails then is not told as a failure; the old holder's next read fails as cancelled. For process death it keeps
+  only the filter and a scroll anchor (the top post's id and offset) with the viewer they belong to, in its
+  `SavedStateHandle`; another account's holder never reads them.
 
 - The card: the repost line, the author's name ("Unnamed" when there is none) with an initial in place of the avatar
   image, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
@@ -829,7 +829,8 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
 
 - 42 posts, 7 minutes apart counting back from an origin recorded beside the cache (`nexus-cache-synthetic.origin`) and
   kept while that cache exists, so a later process, after midnight or days later, answers with the posts its cached page
-  holds and pages on from its cursor. Each older page repeats the two posts before its cursor; the last page is short.
+  holds and pages on from its cursor. Each older page asked for by time repeats the two posts before
+  its cursor; one asked for by offset (Popularity) starts at that offset and repeats none. The last page is short.
   Among them: tags, a reply, the viewer's own repost, a quote, a long post, an author without a name and one without a
   profile, a deleted post, attachments, reposts of a deleted and of a missing post, and each case of
   [post text](#post-text): markdown, mentions, links under `example.com`, and other schemes that stay text.
@@ -861,7 +862,8 @@ Where Android departs from iOS, and why:
 - The card has no collect pill or menu (no writes yet). It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
 - Attachments are a count, not media, until media previews come. Articles and collections show their raw content; iOS
-  parses them. Only real data has them, which waits for M3.
+  parses them. The synthetic feed's articles are plain text and its collections an
+  envelope of their own; real ones wait for M3.
 - Which post a card's tags and counts belong to treats an original of kind `collection` as a collection by its kind
   alone; iOS also checks that its content parses as one.
 - The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.

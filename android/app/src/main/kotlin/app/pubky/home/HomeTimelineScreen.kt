@@ -137,7 +137,7 @@ internal fun HomeTimelineHost(
     FilterDrawer(
         isOpen = showsFilters,
         filter = state.filter,
-        select = holder::apply,
+        change = holder::change,
         close = { showsFilters = false },
         onClosed = { filtersButton.requestFocus() },
     )

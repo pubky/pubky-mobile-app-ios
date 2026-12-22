@@ -69,6 +69,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -91,7 +92,8 @@ import kotlin.math.roundToInt
 
 /**
  * The iPhone app's filter drawer (`FilterDrawerView` in a `SideDrawer`): Reach, Sort and Content, sliding in from the
- * start edge over the dimmed screen. [select] is called with the whole new filter at each choice.
+ * start edge over the dimmed screen. [change] is given what each choice
+ * changes, not a whole filter: a second choice can come before [filter] has caught up with the first, and must keep it.
  *
  * It is a dialog, a window of its own, and not Material's navigation drawer, which leaves the screen and the bottom bar
  * within TalkBack's reach and is announced as the navigation menu. So system back closes it, nothing behind it can be
@@ -102,7 +104,7 @@ import kotlin.math.roundToInt
 internal fun FilterDrawer(
     isOpen: Boolean,
     filter: FeedFilter,
-    select: (FeedFilter) -> Unit,
+    change: ((FeedFilter) -> FeedFilter) -> Unit,
     close: () -> Unit,
     onClosed: () -> Unit,
 ) {
@@ -128,14 +130,19 @@ internal fun FilterDrawer(
             window?.setDimAmount(0f)
             window?.setWindowAnimations(0)
         }
-        DrawerContent(shown, filter, select, close)
+        DrawerContent(shown, filter, change, close)
     }
 }
 
 /** The drawer and what dims the screen beside it. Split from [FilterDrawer] so a test can size it: a dialog ignores a test's. */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-internal fun DrawerContent(shown: MutableTransitionState<Boolean>, filter: FeedFilter, select: (FeedFilter) -> Unit, close: () -> Unit) {
+internal fun DrawerContent(
+    shown: MutableTransitionState<Boolean>,
+    filter: FeedFilter,
+    change: ((FeedFilter) -> FeedFilter) -> Unit,
+    close: () -> Unit,
+) {
     val transition = rememberTransition(shown, label = "filters")
     // Another window than the app's, so it says again that tags double as resource IDs.
     BoxWithConstraints(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
@@ -152,7 +159,7 @@ internal fun DrawerContent(shown: MutableTransitionState<Boolean>, filter: FeedF
             enter = slideInHorizontally(tween(SLIDE_MILLIS)) { away * it },
             exit = slideOutHorizontally(tween(SLIDE_MILLIS)) { away * it },
         ) {
-            DrawerPanel(close, Modifier.width(width)) { FilterSections(filter, select) }
+            DrawerPanel(width, close) { FilterSections(filter, change) }
         }
     }
 }
@@ -177,20 +184,21 @@ private fun Scrim(close: () -> Unit) {
 
 /** The panel at the start edge: its content scrolls, and dragging it a third of its width towards the edge closes it. */
 @Composable
-private fun DrawerPanel(close: () -> Unit, modifier: Modifier, content: @Composable () -> Unit) {
+private fun DrawerPanel(width: Dp, close: () -> Unit, content: @Composable () -> Unit) {
     val title = stringResource(R.string.home_filters)
     val scope = rememberCoroutineScope()
     val dragged = remember { Animatable(0f) }
-    val third = with(LocalDensity.current) { 80.dp.toPx() }
+    val widthPx = with(LocalDensity.current) { width.toPx() }
     Row(
-        modifier
+        Modifier
+            .width(width)
             .fillMaxHeight()
             .offset { IntOffset(dragged.value.roundToInt(), 0) }
             .draggable(
                 state = rememberDraggableState { delta -> scope.launch { dragged.snapTo((dragged.value + delta).coerceAtMost(0f)) } },
                 orientation = Orientation.Horizontal,
                 reverseDirection = LocalLayoutDirection.current == LayoutDirection.Rtl,
-                onDragStopped = { if (dragged.value < -third) close() else dragged.animateTo(0f) },
+                onDragStopped = { if (isDraggedShut(dragged.value, widthPx)) close() else dragged.animateTo(0f) },
             )
             .testTag(TestTags.FILTER_DRAWER)
             .semantics {
@@ -213,24 +221,27 @@ private fun DrawerPanel(close: () -> Unit, modifier: Modifier, content: @Composa
     }
 }
 
+/** Whether a panel [width] wide, let go [dragged] from its place (negative towards its edge), closes: iOS's rule. */
+internal fun isDraggedShut(dragged: Float, width: Float): Boolean = dragged < -width / 3
+
 @Composable
-private fun FilterSections(filter: FeedFilter, select: (FeedFilter) -> Unit) {
+private fun FilterSections(filter: FeedFilter, change: ((FeedFilter) -> FeedFilter) -> Unit) {
     // The first title takes the focus as the drawer opens, so TalkBack and a keyboard start there.
     val start = remember { FocusRequester() }
     LaunchedEffect(start) { start.requestFocus() }
     Section("reach", R.string.filter_reach, start) {
         for (reach in FeedReach.entries) {
-            Option("reach", reach.rawValue, reach.titleRes, reach.iconRes, filter.reach == reach) { select(filter.copy(reach = reach)) }
+            Option("reach", reach.rawValue, reach.titleRes, reach.iconRes, filter.reach == reach) { change { it.copy(reach = reach) } }
         }
     }
     Section("sort", R.string.filter_sort) {
         for (sort in FeedSort.entries) {
-            Option("sort", sort.rawValue, sort.titleRes, sort.iconRes, filter.sort == sort) { select(filter.copy(sort = sort)) }
+            Option("sort", sort.rawValue, sort.titleRes, sort.iconRes, filter.sort == sort) { change { it.copy(sort = sort) } }
         }
     }
     Section("content", R.string.filter_content) {
         for (kind in FeedKind.entries) {
-            Option("content", kind.rawValue, kind.titleRes, kind.iconRes, filter.kind == kind) { select(filter.copy(kind = kind)) }
+            Option("content", kind.rawValue, kind.titleRes, kind.iconRes, filter.kind == kind) { change { it.copy(kind = kind) } }
         }
     }
 }

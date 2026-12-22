@@ -37,7 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * The feed: [POST_COUNT] posts, newest first, [STEP_MILLIS] apart counting back from [origin]. The debug app keeps one
  * origin for as long as its synthetic cache exists ([syntheticOrigin]), so a process started later (after process death,
  * on another day) answers with the posts the cached page holds and pages on from its cursor without a gap.
- * Each older page starts [OVERLAP] posts before its cursor, so consecutive pages overlap as Nexus's can; the last page is
+ * Each older page asked for by time starts [OVERLAP] posts before its cursor, so consecutive pages overlap as Nexus's can;
+ * one asked for by offset (popularity) starts at that offset. The last page is
  * short, which is the end of the list. Among the posts: reposts (plain, quoted, of a deleted original and of one Nexus
  * does not have), a deleted post, a reply, a long post, attachments, tags, and authors without a name or without a
  * profile; and every case of post text: markdown, code, hashtags, mentions (of an author, of someone looked up for it, of
@@ -280,7 +281,7 @@ class SyntheticNexus(
         return ok(ListSerializer(NexusPost.serializer()), shown.drop(startOf(query, shown)).take(limit))
     }
 
-    /** Where in [posts], newest first, the page [query] asks for starts: [OVERLAP] posts before its cursor. */
+    /** Where in [posts], newest first, the page [query] asks for starts: at its offset, or [OVERLAP] posts before its cursor. */
     private fun startOf(query: Map<String, String>, posts: List<NexusPost>): Int {
         query["skip"]?.toIntOrNull()?.let { return it }
         val start = query["start"]?.toLongOrNull() ?: return 0

@@ -19,8 +19,10 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertLeftPositionInRootIsEqualTo
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -33,6 +35,7 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -129,6 +132,76 @@ class HomeFiltersJourneyTest {
         assertEquals(top, card(target).getBoundsInRoot().top)
     }
 
+    /** Two taps can land before the drawer is drawn again: the second must not undo the first. */
+    @Test
+    fun twoChoicesBeforeTheDrawerIsDrawnAgainBothApply() {
+        compose.setContent { PubkyTheme { PubkyApp(container = container) } }
+        waitForList(FeedFilter())
+        openDrawer()
+        val taps = listOf(option("reach", FeedReach.FOLLOWING.rawValue), option("sort", FeedSort.POPULARITY.rawValue))
+            .map { checkNotNull(it.fetchSemanticsNode().config[SemanticsActions.OnClick].action) }
+        // In one go on the main thread, so nothing is recomposed in between.
+        compose.runOnUiThread { taps.forEach { it() } }
+
+        waitForList(FeedFilter(reach = FeedReach.FOLLOWING, sort = FeedSort.POPULARITY))
+        option("reach", FeedReach.FOLLOWING.rawValue).assertIsSelected()
+        option("sort", FeedSort.POPULARITY.rawValue).assertIsSelected()
+    }
+
+    @Test
+    fun anotherFilterStartsFromItsTopAndSoDoesOneAlreadyCached() {
+        compose.setContent { PubkyTheme { PubkyApp(container = container) } }
+        val recent = FeedFilter()
+        val popular = FeedFilter(sort = FeedSort.POPULARITY)
+        waitForList(recent)
+        openDrawer()
+
+        scrollWellDown(recent)
+        choose("sort", FeedSort.POPULARITY.rawValue)
+        waitForList(popular)
+        assertAtTheTop(popular)
+
+        scrollWellDown(popular)
+        val firstPages = firstPageRequests()
+        choose("sort", FeedSort.RECENT.rawValue)
+        waitForList(recent)
+        assertAtTheTop(recent)
+        assertEquals("shown from the cache", firstPages, firstPageRequests())
+    }
+
+    @Test
+    fun aSwipeClosesTheDrawerOnlyPastAThirdOfItsWidth() = swipesAcrossAThird(fontScale = 1f, width = 256.dp)
+
+    @Test
+    fun aSwipeClosesTheWiderDrawerOfLargeFontsOnlyPastAThirdOfItsWidth() = swipesAcrossAThird(fontScale = 2f, width = 360.dp)
+
+    private fun swipesAcrossAThird(fontScale: Float, width: Dp) {
+        var closed = 0
+        val open = MutableTransitionState(true)
+        compose.setContent {
+            val sized = DeviceConfigurationOverride.ForcedSize(DpSize(640.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(fontScale)
+            DeviceConfigurationOverride(sized) {
+                PubkyTheme { DrawerContent(open, FeedFilter(), change = {}, close = { closed += 1 }) }
+            }
+        }
+        val drawer = compose.onNodeWithTag(TestTags.FILTER_DRAWER).assertWidthIsEqualTo(width)
+        // The drag starts once the finger has gone the touch slop.
+        fun swipe(distance: Dp) {
+            drawer.performTouchInput {
+                down(center)
+                moveBy(Offset(-viewConfiguration.touchSlop - distance.toPx(), 0f))
+                up()
+            }
+            compose.waitForIdle()
+        }
+
+        swipe(width / 3 - 4.dp)
+        assertEquals("just short of a third", 0, compose.runOnIdle { closed })
+        drawer.assertLeftPositionInRootIsEqualTo(0.dp)
+        swipe(width / 3 + 4.dp)
+        assertEquals("just past it", 1, compose.runOnIdle { closed })
+    }
+
     /** Rotation as the app sees it: a new composition from saved state, over the navigation entry that lives on. */
     @Test
     fun aRecreationKeepsTheFilterTheOpenDrawerAndThePlaceAndAsksForNothing() {
@@ -200,12 +273,12 @@ class HomeFiltersJourneyTest {
 
     @Test
     fun theLastOptionCanBeReachedInLandscapeAtTwiceTheFontSize() {
-        var chosen: FeedFilter? = null
+        var chosen = FeedFilter()
         val open = MutableTransitionState(true)
         compose.setContent {
             val shortAndLarge = DeviceConfigurationOverride.ForcedSize(DpSize(640.dp, 320.dp)) then DeviceConfigurationOverride.FontScale(2f)
             DeviceConfigurationOverride(shortAndLarge) {
-                PubkyTheme { DrawerContent(open, FeedFilter(), select = { chosen = it }, close = {}) }
+                PubkyTheme { DrawerContent(open, FeedFilter(), change = { chosen = it(chosen) }, close = {}) }
             }
         }
         choose("content", FeedKind.FILES.rawValue)
@@ -234,6 +307,22 @@ class HomeFiltersJourneyTest {
         waitFor { ids.indices.all { indexOf(ids[it]) == it } && exists(TestTags.postCard(ids.first())) }
     }
 
+    private fun scrollWellDown(filter: FeedFilter) {
+        compose.onNodeWithTag(TestTags.HOME_LIST).performScrollToKey(nexus.listedIds(filter)[8])
+        compose.waitForIdle()
+    }
+
+    /** The first card is whole, right under the list's top padding. */
+    private fun assertAtTheTop(filter: FeedFilter) {
+        compose.waitForIdle()
+        val list = compose.onNodeWithTag(TestTags.HOME_LIST).getBoundsInRoot().top
+        val first = card(nexus.listedIds(filter).first()).getBoundsInRoot().top
+        assertEquals("$filter", (list + LIST_TOP_PADDING).value, first.value, 0.5f)
+    }
+
+    private fun firstPageRequests(): Int =
+        nexus.requests.count { "v1/stream/posts?" in it.url && "&start=" !in it.url && "&skip=" !in it.url }
+
     /** The window that has the focus gets it, as when the reader presses it. */
     private fun pressBack() = instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
 
@@ -250,5 +339,8 @@ class HomeFiltersJourneyTest {
     private companion object {
         /** The feed's posts whose text is one plain line. */
         val PLAIN = 19..SyntheticNexus.POST_COUNT
+
+        /** `PostList`'s vertical content padding. */
+        val LIST_TOP_PADDING = 6.dp
     }
 }
