@@ -210,13 +210,20 @@ pub(crate) fn storage_error(error: pubky::Error) -> AppError {
 }
 
 /// A lost connection on an upload may hide a 401 (`SendError::ConnectionLost`). A connect error may not: nothing was
-/// sent, so a phone without a network makes no extra round of attempts. Matches the `io::Error` kind, never its text.
+/// sent, so a phone without a network makes no extra round of attempts. Matches types and kinds, never text: an
+/// `io::Error`, or hyper's `IncompleteMessage`, a connection closed cleanly before any answer, which carries none.
 fn connection_lost(transport: &reqwest::Error) -> bool {
     if transport.is_connect() {
         return false;
     }
     let mut source = std::error::Error::source(transport);
     while let Some(error) = source {
+        if error
+            .downcast_ref::<hyper::Error>()
+            .is_some_and(hyper::Error::is_incomplete_message)
+        {
+            return true;
+        }
         if let Some(io) = error.downcast_ref::<std::io::Error>() {
             use std::io::ErrorKind::*;
             if matches!(
@@ -342,8 +349,12 @@ where
 /// A 401 is retried once as it is: the usual cause is a refresh running at the same moment, whose credential lock the
 /// retry waits for. A second one forces a refresh of the same credential, under `mutex`, and only if the bearer is still
 /// the one that failed; if it changed the force is skipped without spending the call's one force. `snapshot` is a hint:
-/// the SDK may refresh after it and send a newer bearer. Sends stop at `MAX_SENDS`, ending in a retryable error. Only a
-/// refused force is terminal.
+/// the SDK may refresh after it and send a newer bearer. Sends stop at `MAX_SENDS`, ending in a retryable error.
+///
+/// A force that got no usable answer (`Network`) says nothing about the grant: the homeserver closes the connection it
+/// answered a 401 on when it left the body unread, and the refresh may have been sent on it. The next send goes on inside
+/// the same budget. The force is not spent, and until a refresh gets through a 401 ends as `Network`. Any other failed
+/// force ends the call; only a refused one ends the grant.
 async fn recover<T, S, SF, R, RF, A, AF>(
     mutex: &Mutex<()>,
     metrics: &Metrics,
@@ -360,6 +371,7 @@ where
     AF: Future<Output = std::result::Result<T, SendError>>,
 {
     let mut forced = false;
+    let mut refresh_lost = false;
     let mut last = AppError::Unauthorized;
     for send in 0..MAX_SENDS {
         let before = snapshot().await;
@@ -367,7 +379,11 @@ where
         match attempt().await {
             Ok(value) => return Ok(value),
             Err(SendError::App(AppError::Unauthorized)) => {
-                last = AppError::Unauthorized;
+                last = if refresh_lost {
+                    AppError::Network
+                } else {
+                    AppError::Unauthorized
+                };
                 inc(&metrics.unauthorized);
             }
             Err(SendError::ConnectionLost) => last = AppError::Network,
@@ -380,11 +396,18 @@ where
         if send >= 1 && !forced {
             let _guard = mutex.lock().await;
             if snapshot().await != before {
+                refresh_lost = false;
                 inc(&metrics.skipped);
             } else {
-                refresh().await?;
-                forced = true;
-                inc(&metrics.forces);
+                match refresh().await {
+                    Ok(()) => {
+                        refresh_lost = false;
+                        forced = true;
+                        inc(&metrics.forces);
+                    }
+                    Err(AppError::Network) => refresh_lost = true,
+                    Err(error) => return Err(error),
+                }
             }
         }
     }

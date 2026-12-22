@@ -270,7 +270,12 @@ session is in memory and recovery never reads the Keychain.
    on every send is 4 and 2, then `Unauthorized`; a refused refresh is `AuthRejected` after 1 storage request.
 2. A streamed upload (`put_file`, which the SDK cannot resend) keeps the crate's recovery (`recover`): a 401 is retried once
    on the same session; a second 401 forces a refresh of the same credential, under a mutex, only if the bearer is still the
-   one that failed. At most one force and four sends; the file is re-streamed from disk.
+   one that failed. At most one completed force and four sends; the file is re-streamed from disk. A force that got no
+   usable answer (`Network`) does not end the upload: the homeserver may have closed the connection under it (see "Lost
+   connections on uploads"). The next send goes on inside the same four, and the SDK refreshes again before it sends. If
+   that refresh does not get through either, the upload ends there as `Network`, so a phone that lost its network makes one
+   more attempt, bounded by `before_body` (60 s), and not the whole round. Repeating a refresh whose answer was lost is
+   safe: each exchange carries a fresh proof and replaces the grant's bearer. A refused force is still `AuthRejected`.
 3. A storage 401 is **never terminal**: the bearer a call sent may have been superseded while it was in flight. It ends in a
    retryable `Unauthorized`. In the social v1 migration it is a retryable `IO_ERROR`, never `SESSION_EXPIRED`, and the gate
    shows a temporary error instead of signing out.
@@ -292,10 +297,13 @@ reported as a redirect. That fails closed: the caller sees an error and retries 
 reports a success for a write that went elsewhere.
 
 **Lost connections on uploads.** The homeserver authenticates before reading a body, answers 401 and closes with unread data,
-so the client can see the reset instead of the answer. In `put_file` only, a transport error whose source chain holds an
-`io::Error` of kind `BrokenPipe`, `ConnectionReset`, `ConnectionAborted` or `UnexpectedEof` takes the 401's path, inside the
-same budget, and ends as `Network` at the cap. A failed lookup or connect returns at once (`RecordUnresolved` or
-`HomeserverUnreachable`), so a phone without a network makes no extra round of attempts.
+so the client can see the reset instead of the answer. The 401 does not say `Connection: close`: a client that had already
+written the whole body reuses the connection, and its next request, the forced refresh or the next send, can go out just as
+it closes. In `put_file` only, a transport error whose source chain holds an `io::Error` of kind `BrokenPipe`,
+`ConnectionReset`, `ConnectionAborted` or `UnexpectedEof`, or hyper's `IncompleteMessage` (closed cleanly before any
+answer), takes the 401's path, inside the same budget, and ends as `Network` at the cap. Replayable calls have no such
+recovery: a large text write whose SDK refresh is lost this way still ends as `Network`. A failed lookup or connect returns
+at once (`RecordUnresolved` or `HomeserverUnreachable`), so a phone without a network makes no extra round of attempts.
 
 **Errors.** Typed per operation in the crate, from fixed text only: `Network`, `Unauthorized`, `AuthRejected`,
 `Forbidden`, `NotFound`, `RateLimited`, `Server{status}`, `Validation{message}`, `Cancelled`, `RecordUnresolved`,

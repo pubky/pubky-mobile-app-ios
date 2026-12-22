@@ -45,6 +45,9 @@ reqwest = { version = "0.13", default-features = false, features = ["stream"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "time", "net", "sync", "io-util"] }
 tokio-util = { version = "0.7", features = ["io", "rt"] }
 futures-util = "0.3"
+# Only names a type: `connection_lost` (src/auth.rs) reads hyper's `IncompleteMessage` out of a reqwest error, so this has
+# to be the hyper reqwest uses. No features of its own: it adds no crate and no feature to any build.
+hyper = { version = "1", default-features = false }
 
 # Android only (src/platform.rs): reqwest's default TLS verifier is rustls-platform-verifier, which on Android calls into
 # the JVM and must be given it and the application context before any TLS. No client the app builds there uses it any
