@@ -283,6 +283,37 @@ class ProfileViewModelsTest {
     }
 
     @Test
+    fun peopleAndTagsGoPastRepeatsAndEndAfterThreePagesOfThemInARow() = test {
+        // By offset: the first page, two pages that repeat it, one with something new, then repeats for good.
+        fun <T> paged(first: T, new: T): (NexusHttpRequest) -> T =
+            { if ((it.queryValue("skip") ?: it.queryValue("skip_tags"))?.toInt() in setOf(30, 60)) new else first }
+        val nexus = FakeProfileNexus(paged(people(0..9), people(10..19)))
+        val list = UserListViewModel(app(nexus).reader, UserStreamSource.FOLLOWERS, pubky).also { it.onAppear() }
+        advanceUntilIdle()
+        for (page in 1..6) {
+            assertFalse("before page $page", list.state.value.reachedEnd)
+            list.loadMore()
+            advanceUntilIdle()
+            assertEquals("the screen sees each page", 10 + page * 10, list.state.value.consumed)
+        }
+        // Skip 60 repeats what skip 30 brought.
+        assertEquals((0..19).map { "person$it" }, list.state.value.users.map { it.details.id })
+        assertTrue(list.state.value.reachedEnd)
+        assertNull(list.loadMore())
+
+        nexus.answer = paged(tags(0..19), tags(20..39))
+        val tagged = ProfileTagsViewModel(app(nexus).reader, pubky).also { it.onAppear() }
+        advanceUntilIdle()
+        for (page in 1..5) {
+            assertFalse("before page $page", tagged.state.value.reachedEnd)
+            tagged.loadMore()
+            advanceUntilIdle()
+            assertEquals(20 + page * 20, tagged.state.value.consumed)
+        }
+        assertEquals((0..39).map { "t$it" }, tagged.state.value.tags.map { it.label })
+    }
+
+    @Test
     fun aPageAskedForBeforeARefreshIsDropped() = test {
         val nexus = FakeProfileNexus { if (it.queryValue("skip") == null) people(0..9) else people(10..19) }
         val holder = UserListViewModel(app(nexus).reader, UserStreamSource.FOLLOWERS, pubky)

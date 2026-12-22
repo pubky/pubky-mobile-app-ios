@@ -185,7 +185,7 @@ class SyntheticNexusTest {
         val nexus = source(SyntheticNexus.Script(failListPages = emptySet(), failOlderPages = emptySet(), newPostsPerRefresh = 0))
         val repository = repository(nexus)
         val viewer = SyntheticNexus.VIEWER.id
-        for (person in listOf(SyntheticNexus.ADA, SyntheticNexus.BO, SyntheticNexus.CY, SyntheticNexus.NAMELESS, SyntheticNexus.VIEWER)) {
+        for (person in SyntheticNexus.PEOPLE) {
             val counts = repository.fetchUser(person.id, viewer).counts
             for (tab in ProfileTab.entries) {
                 val listed = tab.userSource?.let { source ->

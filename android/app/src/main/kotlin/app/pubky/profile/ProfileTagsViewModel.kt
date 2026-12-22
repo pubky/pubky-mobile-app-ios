@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import app.pubky.home.PagingEnd
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusPolicy
 import app.pubky.nexus.NexusReader
@@ -25,7 +26,10 @@ data class ProfileTagsState(
     /** Whether the first page has arrived; until then the tab shows the user view's tags. */
     val hasLoaded: Boolean = false,
     val isLoadingMore: Boolean = false,
+    /** There are no further tags to ask for ([PagingEnd]). */
     val reachedEnd: Boolean = false,
+    /** How many tags Nexus has returned so far, the next page's offset; see Home's `consumed`. */
+    val consumed: Int = 0,
     /** A page failed; the retry row (or the next ask) tries again. */
     val pagingError: NexusException? = null,
     /** The people behind the taggers' pubkys, as far as they are looked up and known. */
@@ -41,8 +45,7 @@ class ProfileTagsViewModel(private val reader: NexusReader, private val pubky: S
     private val mutableState = MutableStateFlow(ProfileTagsState())
     val state: StateFlow<ProfileTagsState> = mutableState.asStateFlow()
 
-    /** How many tags Nexus has returned: the next page's offset. */
-    private var consumed = 0
+    private val end = PagingEnd(NexusPolicy.USER_TAGS_PER_PAGE, byOffset = true)
 
     /** Taggers looked up, or being looked up. */
     private val requested = HashSet<String>()
@@ -57,20 +60,17 @@ class ProfileTagsViewModel(private val reader: NexusReader, private val pubky: S
         val current = state.value
         if (current.isLoadingMore || current.reachedEnd) return null
         mutableState.update { it.copy(isLoadingMore = true, pagingError = null) }
-        return viewModelScope.launch { loadNextPage() }
+        return viewModelScope.launch { loadNextPage(current.consumed) }
     }
 
-    private suspend fun loadNextPage() {
+    private suspend fun loadNextPage(skip: Int) {
         try {
-            val page = reader.read { repository, _ -> repository.fetchUserTags(pubky, reader.viewer, consumed) }
-            consumed += page.returned
-            mutableState.update { current ->
-                val known = current.tags.mapTo(HashSet()) { it.label }
-                current.copy(
-                    tags = current.tags + page.items.filter { it.label !in known },
-                    hasLoaded = true,
-                    reachedEnd = page.returned < NexusPolicy.USER_TAGS_PER_PAGE,
-                )
+            val page = reader.read { repository, _ -> repository.fetchUserTags(pubky, reader.viewer, skip) }
+            val known = state.value.tags.mapTo(HashSet()) { it.label }
+            val new = page.items.filter { it.label !in known }
+            val isEnd = end.isEnd(page.returned, added = new.size)
+            mutableState.update {
+                it.copy(tags = it.tags + new, hasLoaded = true, reachedEnd = isEnd, consumed = it.consumed + page.returned)
             }
         } catch (error: NexusException) {
             if (error !is NexusException.Cancelled) mutableState.update { it.copy(pagingError = error) }

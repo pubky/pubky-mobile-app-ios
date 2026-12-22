@@ -595,9 +595,13 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
   sort, by how many posts Nexus has returned so far (`skip`); a page shorter than 10 is the end and the end is final; a
   page's length is what Nexus returned, malformed and repeated entries included (iOS counts what it kept, so one bad entry
   in a full page ends its list); a failed page shows "Couldn't load more." with Try again and is not the end.
+- A full page that adds nothing new (`PagingEnd`, the same rule for every paged list): paged by time, the cursor has not
+  moved and the same request would bring the same page, so the list ends there. Paged by offset (popularity, people,
+  tags), the next page is another one: the list asks for it by itself, without the reader scrolling away and back, and
+  ends after three such pages in a row. iOS ends in neither case, and asks again when the last row comes back into view.
 - Races, as iOS's `FeedPagingRaceTests`: a page asked for before the list was replaced is dropped when it lands, and its
-  failure shows nothing; rows stay unique when pages overlap (only new ids are appended); a full page of repeats is not
-  the end; one ask per list and length, and paging is the screen's, so a row leaving the composition does not cancel it.
+  failure shows nothing; rows stay unique when pages overlap (only new ids are appended);
+  one ask per list and offset reached, and paging is the screen's, so a row leaving the composition does not cancel it.
 - The holder belongs to one viewer and reads through its `NexusReader`, whose ownership of the cache is the epoch it
   activated it at. Every fetch commits under that epoch and its result is returned only if the cache still has that
   owner, so after another account takes the cache nothing the old holder fetches is stored there, `user:` keys included,
@@ -744,12 +748,13 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 - A pubky Nexus does not know says "This content isn't available." with Retry; its tabs still open.
 - The user and the first page of each list of people are cache first, as Home's list is; tags are not cached and do not
   refresh, as on iOS. A failure shows only where there is nothing to show instead.
-- People come 10 at a time and tags 20, by offset. The offset and the end count what Nexus returned, as Home's paging does.
-  A page asked for before a refresh is dropped.
+- People come 10 at a time and tags 20, by offset. The offset and the end count what Nexus returned, as Home's paging does,
+  and pages that add nothing new end the list by [Home's rule](#home-feed). A page asked for before a refresh is dropped.
 - Everything is read through the viewer's `NexusReader`: after an account change nothing late is shown, stored or told as a
   failure.
 - Navigation (`ProfileRoute`): a profile opens on Home's back stack from a card's or an open post's author, a mention or
-  profile link, a person in a list and a tagger, by the rule posts follow: the profile already on top is not opened again.
+  profile link, a person in a list and a tagger, by the rule posts follow: the profile already on top is not opened again,
+  and an address that is not a pubky opens nothing.
   The route holds the pubky only. Coming back, a destination switch and rotation keep the open tab and each tab's list and
   position, and ask for nothing. After process death the profile and its tab come back and the lists are read again from the
   cache or Nexus; a position past the first page is not kept.
@@ -763,14 +768,16 @@ Where it departs from iOS:
 - "Tagged as" without tags says "No tags yet", where iOS shows only its "+". A nameless profile's title is "Unnamed", where
   iOS's is empty.
 - The whole card of a person opens them; on iOS only their name row does. Taggers' avatars stand beside each other, not
-  overlapped, so each can be tapped.
+  overlapped, each in a 48 dp target of its own, and go under the tag where they do not fit beside it.
+- A first page of tags that fails shows the error with Try again, and the spinner shows until it arrives when the user view
+  has no tags; iOS says "No tags yet" in both cases.
 - A tab is at least 48 dp wide, so on a narrow phone the tabs scroll sideways.
 - iOS counts the entries it kept, so one bad entry in a full page of people or tags ends its list; it also keeps a page
   asked for before a refresh. A lookup of taggers that failed is made again here, and not on iOS.
 - A web link opens at once, without "Leave Pubky?", and one whose host a browser would rewrite (`127.1`) has no row.
 
 Covered by `ProfileViewModelsTest`, `ProfileTabTest`, `ProfileLinksTest`, `ProfileStatusTest` and `SyntheticNexusTest` (JVM)
-and by `ProfileJourneyTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
+and by `ProfileJourneyTest`, `ProfileListsTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
 
 ### Synthetic feed (debug)
 
