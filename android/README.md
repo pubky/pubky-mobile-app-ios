@@ -807,7 +807,8 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
 - What a card opens is iOS's rule: its own post, a quote included; the viewer's own plain repost opens the original. The
   reposted post in a card opens itself, a deleted one too; one Nexus does not have leaves the tap to the card.
 - Rotation keeps the back stack, the posts and the positions. After process death the back stack is restored and each
-  thread is read again from the cache or Nexus, returning to the row at the top when the first page of replies holds it.
+  thread is read again from the cache or Nexus, returning to the row at the top. A place in the
+  post or its article does not wait for the replies, which may fail; one among them waits until the first page is there, and has to be on it.
 
 Where it departs from iOS:
 
