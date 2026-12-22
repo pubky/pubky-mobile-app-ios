@@ -134,7 +134,10 @@ class LongArticleJourneyTest {
 
         waitFor { compose.runOnUiThread { holder.restoredAnchor } == null && exists(TestTags.articleBlock(5_000)) }
         compose.waitForIdle()
-        assertEquals(LIST_TOP, block(5_000).getBoundsInRoot().top - list.getBoundsInRoot().top)
+        // In whole pixels, as it is laid out.
+        with(compose.density) {
+            assertEquals(LIST_TOP.roundToPx(), (block(5_000).getBoundsInRoot().top - list.getBoundsInRoot().top).roundToPx())
+        }
     }
 
     /** Opens the article [number] from Home; its composite id. */
