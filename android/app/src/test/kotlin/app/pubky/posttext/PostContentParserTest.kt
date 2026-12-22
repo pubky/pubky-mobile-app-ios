@@ -9,6 +9,7 @@ import app.pubky.posttext.TextStyleMark.STRIKETHROUGH
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.FutureTask
 
 private const val PUBKY = Fixtures.AUTHOR_A
 private const val OTHER = Fixtures.AUTHOR_B
@@ -193,7 +194,7 @@ class InlineMarkdownTest {
         val overflowed = mutableListOf<String>()
         // A quarter of the JVM's usual stack: whether a pattern that recurses overflows the usual one depends on how
         // warm the JVM is.
-        val thread = Thread(null, {
+        val work = FutureTask {
             for ((name, content) in HOSTILE) {
                 try {
                     if (parse(content).runs.isEmpty()) empty += name
@@ -201,9 +202,10 @@ class InlineMarkdownTest {
                     overflowed += name
                 }
             }
-        }, "small stack", 256 * 1024)
-        thread.start()
-        thread.join()
+        }
+        Thread(null, work, "small stack", 256 * 1024).start()
+        // Rethrows anything else the thread threw, which joining it would lose.
+        work.get()
         assertEquals("overflowed", emptyList<String>(), overflowed)
         assertEquals("lost", emptyList<String>(), empty)
         assertEquals("nothing is lost where nothing is marked", HOSTILE.getValue("brackets"), parse(HOSTILE.getValue("brackets")).text)
