@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -27,12 +26,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pubky.R
@@ -102,9 +103,11 @@ private fun SinglePicture(file: NexusFileDetails) {
     }
     val place = Modifier
         .testTag(TestTags.media(file.uri))
-        .widthIn(max = SINGLE_MAX_HEIGHT * shape)
-        .fillMaxWidth()
-        .aspectRatio(shape)
+        .layout { measurable, constraints ->
+            val size = singlePictureSize(constraints.maxWidth, SINGLE_MAX_HEIGHT.roundToPx(), shape)
+            val placeable = measurable.measure(Constraints.fixed(size.width, size.height))
+            layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+        }
         .clip(CardShape)
     // A picture with transparent parts shows the card through them, as on iOS; only the placeholder has a fill.
     Picture(phase, ContentScale.Fit, if (phase is PicturePhase.Loaded) place else place.background(PubkyColors.Secondary))

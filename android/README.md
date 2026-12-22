@@ -849,7 +849,8 @@ Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMed
   whole at its own shape, at most 384 dp tall; several pictures and videos in two columns of 208 dp tiles, an odd last one
   across both; at most four in a card, "+N" on the last, and all of them on the post's own screen (`PostMediaLayout`). A
   picture's place is held while it loads and when it fails, at the shape it had when last seen, else at 16:10. A single
-  picture not seen before takes its own shape when it arrives, as on iOS: Nexus does not say what that is.
+  picture not seen before takes its own shape when it arrives, as on iOS: Nexus does not say what that is. A picture of an
+  extreme shape is a line within the same width and height (`singlePictureSize`).
 - A video is a tile with its name, an audio file and any other file a row with its name, and its size when Nexus knows it
   (0.x files only). None can be played or opened yet, so none has a Play button or a download arrow. Nothing in the media is
   a control: a tap on a picture does what a tap on the card does.
@@ -864,7 +865,7 @@ Where Android departs from iOS: no full-screen viewer, player or opening of file
 shown from the device, as there is no publishing; the place of a picture seen before is held at its own shape.
 
 Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLoadsTest`, `PostMediaLayoutTest` and
-`SyntheticNexusTest` (JVM) and by `PicturesTest` and `MediaJourneyTest` (emulator).
+`SyntheticNexusTest` (JVM) and by `PicturesTest`, `SinglePictureTest` and `MediaJourneyTest` (emulator).
 
 ### Moderation and mutes
 
