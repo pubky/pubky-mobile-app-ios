@@ -44,7 +44,7 @@ struct RouteReportResult: Equatable, Sendable {
 /// The one source a probe asks (the crate's `DiscoverySource`).
 enum ProbeSource: String, CaseIterable, Sendable {
     case dht = "DHT"
-    case relays = "relays"
+    case relays
 }
 
 /// How a probe's lookup ended (the crate's `ProbeOutcome`, pkarr's meanings).
