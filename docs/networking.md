@@ -312,3 +312,10 @@ into the tests.
 | DHT only, with the testnet's relay running, and a record published over the DHT only. | The client has no relay. It finds the user's homeserver, and a public read succeeds. | `dht_only_policy_resolves_a_fresh_record_with_no_relay` |
 | Relays only, with the testnet's relay as the list. | The client has no DHT and that one relay. It finds the same kind of record through the relay, and a public read succeeds. | `relays_only_policy_resolves_through_the_testnet_relay_without_the_dht` |
 | A session restored on the slot's client, then the policy replaced with relays only through one relay that refuses connections, then with DHT only. | The replacement is built at once. A fresh record is not found on the new client (`Network`) and is found on the old one. The session writes, reads and signs out on the old client, and its grant is then refused (`AuthRejected`). After the second replacement the next client finds the record. | `after_a_replacement_new_calls_use_the_new_client_and_a_held_session_signs_out` |
+
+Each check was seen to fail when the behaviour under it was broken: with the default policy turning off the relays, and
+with a slot that builds on every call instead of once (the default-policy test); with `http://` relays accepted, with
+`setNetworkPolicy` skipping the checks, and with the policy stored before its client is built (the invalid-policy,
+failed-build and TLS-gate tests); with a replacement built but not put in the slot, and with one left to the next call
+instead of built at once (the replacement test); and with DHT only keeping the relays, and relays only keeping the DHT
+(the two testnet discovery tests).
