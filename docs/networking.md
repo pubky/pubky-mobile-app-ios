@@ -4,10 +4,12 @@ How the app finds a homeserver (PKARR over the Mainline DHT or a PKARR relay) an
 key, or the fallback to a domain), measured with the SDK as the app ships it: `pubky` 0.20.0 and `pkarr` 9.0.0. These
 are the crate tests of stage N0 of the native networking plan. No behaviour of the app changed to get them.
 
-**Scope of these results.** Every result below comes from a local test network on one Linux machine: pubky-testnet
-0.20.0's DHT, PKARR relay, HTTP relay and homeserver, all on loopback. The "domain" is `localhost`, served over HTTPS
-under a test CA. Nothing here was run on a phone, on Wi-Fi or mobile data, or against the public DHT, public relays or a
-real homeserver. Timings from loopback say nothing about real networks and are not recorded as results.
+**Scope of these results.** Every crate test result below comes from a local test network on one Linux machine:
+pubky-testnet 0.20.0's DHT, PKARR relay, HTTP relay and homeserver, all on loopback. The "domain" is `localhost`, served
+over HTTPS under a test CA. None of the crate tests ran on a phone, on Wi-Fi or mobile data, or against the public DHT,
+public relays or a real homeserver, and timings from loopback say nothing about real networks and are not recorded as
+results. The only results from the real network are the simulator runs of the debug screen, recorded under "Network
+diagnostics screen" below.
 
 The tests are in `rust/pubky-app-specs-ffi/src/auth/testnet/networking.rs` and, for the route report and the discovery
 probes, `networking/route_report.rs`, in the `auth::testnet::` set that the `rust-linux` CI job runs on one thread with
@@ -93,7 +95,8 @@ plain-HTTP listener, as a reverse proxy in front of a real homeserver would.
 
 Read-only diagnostics in `rust/pubky-app-specs-ffi/src/route_report.rs`, for a debug screen and later the network
 settings. They measure only: nothing the app does to discover, connect, sign in, store or report errors uses them, and
-no app code calls them yet. They are always compiled, because the library is built in release mode only.
+only the Debug network diagnostics screen calls them (below). They are always compiled, because the library is built in
+release mode only.
 
 | Export (Swift name) | What it does |
 |---|---|
@@ -172,8 +175,59 @@ Each negative check was seen to fail: with a bearer added to the report's reques
 `/storage/…` path (the domain then received `GET /info` first), with `Unresolved` replaced by the built URL's route, with
 every probe outcome reported as found, with the route read from the final URL, with the redirect hidden, with the two
 sources swapped in `probe_builder`, and with a missing endpoint making a built domain URL `Unresolved`. Not tested: a direct endpoint that drops packets, and anything on a phone
-or a real network. The debug screen that shows these, and its runs on the simulator and the iPhone, are a separate
-change.
+or a real network in these tests. The screen below shows them; its simulator runs are recorded there.
+
+### Network diagnostics screen (iOS, Debug builds only)
+
+Settings ▸ Help ▸ Network diagnostics, in `PubkyApp/Debug/NetworkDiagnostics*.swift` and
+`LiveNetworkDiagnosticsClient.swift`. Those files, the entry in Help, its accessibility identifiers and
+`SessionHolder.boundHomeserver()` are inside `#if DEBUG`, so a Release build has none of them. The one piece in every
+build is `AuthenticatedSession.homeserver`, which the live session reads from the crate only when asked and nothing
+but the screen asks: production behaviour is unchanged. Nothing runs until the tester taps Run: no background work, nothing stored, nothing reported.
+
+One run, one call after another so the timings do not overlap:
+
+1. (a) `routeReport(homeserver:)` on the app's own client, for the signed-in session's homeserver
+   (`AppSession.homeserver()`), or the app's default homeserver (`AppConfiguration.homeserver`) when there is no session.
+2. (b) `resolve(publicKey:)` of the same key on a DHT-only probe: the background-recovery check, since the app's own
+   client also asks relays and a relay answer would hide a dead DHT socket.
+3. (c) The same on a relay-only probe, for timing.
+
+`NetworkOnly` skips every cache, so the probes' lookup is never served from one even though (a) just resolved the key.
+Each probe is created on its first use and kept in `AppDependencies` for the life of the process (`DiscoveryProbeStore`):
+reopening the screen or running again reuses it, so the process never binds a second DHT socket. A creation that fails
+built nothing and is tried again on the next run. The screen shows when each probe was created and whether this run
+created it.
+
+The calls cannot be cancelled. A result that arrives after the screen has closed, or after a newer run started, is
+dropped (`NetworkDiagnosticsModel`'s run counter). The screen shows the fields as the API returns them, with the
+API's own limits: `unresolved` says no record or nobody answered, `redirected == false` is shown as "none seen (the
+final URL is the built URL)", and a probe's time is labelled as the whole query, not the first answer. A run of (a) can
+leave the direct-or-domain choice cached in the app's client for up to 60 s, which the screen says. "Copy as text" puts
+the same lines on the pasteboard, with the build, device and OS: the homeserver's public key, nothing of the session
+(no user key, token or secret). A final URL other than the built one (a redirect's target) is shown and copied as its
+scheme, host and port only, because its user info, path, query or fragment could carry a token; one that cannot be
+parsed is shown as a fixed text, never as the raw string. The built URL is shown as it is.
+
+Settings is shown only to a signed-in user, so on a phone the screen reports on the session's homeserver. The default
+homeserver's case runs in the simulator with `-uiFixture restored -uiLiveNetworkDiagnostics` (`docs/fixtures.md`),
+where the fixture's fake session is ignored and the calls are the real ones.
+
+**Simulator results, 2026-12-22 (UTC).** SIMULATOR only, not a phone. iPhone 18 Pro simulator, iOS 27.2, Xcode 27.3,
+Debug build 0.1.8 (11), signed out (default homeserver `8um71us3fyw6h8wbcxb5ar3rwusy1a6u49956ikzojg3gcwd1dty`), the
+Mac on Wi-Fi. The simulator shares the Mac's network stack: a background run in the simulator does not suspend sockets
+as iOS on a phone does.
+
+| Run | (a) route, status, failure | (a) lookup / request | (b) DHT outcome, query time | (c) relays outcome, query time |
+|---|---|---|---|---|
+| Cold start, probes created by this run (01:03:14) | `direct`, URL `https://<key>/`, final URL the same, no redirect seen, 200, no failure | 256 ms / 882 ms | found, 3259 ms | found, 3038 ms |
+| Same process, about 20 s later (01:03:36) | `direct`, 200, no failure | 0 ms / 221 ms | found, 2459 ms (probe reused) | found, 2637 ms (probe reused) |
+| After 60 s with the app in the background (01:04:57) | `direct`, 200, no failure | 0 ms / 454 ms | found, 2489 ms (probe reused) | found, 3005 ms (probe reused) |
+
+Every run found both endpoints, from each source: `direct 34.65.156.171 port 6287` and `domain homeserver.pubky.app`
+(default port). No failure was seen, so no failure path was exercised on the real network. A lookup time of 0 ms is
+the client's PKARR cache. An earlier cold run in another process (00:57) also found the record from both sources (relays
+3074 ms); its other values were not captured.
 
 ## What would need code in this repository
 

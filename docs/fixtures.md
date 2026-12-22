@@ -3,8 +3,9 @@
 Debug builds read these launch arguments; Release builds contain no fixture path. They are defined in
 `PubkyApp/Debug/DebugFixture.swift` (and `ModerationFixtures.swift`), and `AppDependencies` swaps in the fakes when
 `-uiFixture` is present: a fake SDK, Keychain, Nexus, homeserver, Homegate and pubky.app support routes, and an image
-loader that draws the fixture posts' picture and the link previews' page image at launch (`ImageFixtures.swift`). A
-fixture run makes no network request unless `-uiLiveViewer` asks for one.
+loader that draws the fixture posts' picture and the link previews' page image at launch (`ImageFixtures.swift`), and
+fixed answers for Settings ▸ Help ▸ Network diagnostics. A fixture run makes no network request unless
+`-uiLiveViewer` or `-uiLiveNetworkDiagnostics` asks for one.
 
 Every flag except `-uiFixture` does something only alongside `-uiFixture`. Pass them in Xcode (Product ▸ Scheme ▸
 Edit Scheme ▸ Run ▸ Arguments), from a UI test (`app.launchArguments`), or on an installed build:
@@ -55,6 +56,7 @@ xcrun simctl launch <simulator> app.pubky.mobile -uiFixture restored -uiEditFixt
 | `-uiMigrationFail <incomplete\|quota\|unsupported>` | With `-uiMigrationGate`: the first migration run stops on that blocked screen; tapping Retry then completes the migration to Home. | `SocialV1UITests` |
 | `-uiLiveViewer <pubky>` | With `restored`: reads the real Nexus and link-preview proxy as that account; writes still go to the fake homeserver. For reproducing feed issues with real data. | None: UI tests stay offline |
 | `-uiLiveMutes <pubky,…> <seconds>` | With `-uiLiveViewer`: those accounts are muted, and homeserver reads are held until that many seconds after launch (later reads go through at once). | None |
+| `-uiLiveNetworkDiagnostics` | With any fixture: Settings ▸ Help ▸ Network diagnostics makes the crate's real, read-only calls on the public network, about the default homeserver as when signed out (the fixture's session is a fake). Without it the screen gets fixed answers (`NetworkDiagnosticsUITests`). For recording simulator runs in `docs/networking.md`. | None: UI tests stay offline |
 
 The fake homeserver lists what is PUT and forgets what is DELETEd for saved feeds, posts and `profile.json`.
 

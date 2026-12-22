@@ -91,3 +91,13 @@ actor SessionHolder {
         await handler?(failed)
     }
 }
+
+#if DEBUG
+extension SessionHolder {
+    /// The signed-in session's homeserver key, for the network diagnostics screen. Nil when signed out, or when the
+    /// session does not say (a fake's).
+    func boundHomeserver() -> String? {
+        session?.homeserver
+    }
+}
+#endif
