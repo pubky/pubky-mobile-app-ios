@@ -39,8 +39,9 @@ From `android/`:
 | `rust-adapter`'s instrumented tests with R8 over its test APK (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
 
 CI's `android-build` job runs all of these except the three that need an emulator, and its `android-emulator` job runs
-those three on an x86_64 emulator with 16 KiB pages (`scripts/ci-android-emulator.sh`); the `android` job is their
-stable status check.
+those three on an x86_64 emulator with 16 KiB pages (`scripts/ci-android-emulator.sh`), then the account code against a
+disposable testnet (`android/README.md`, "The account against a testnet"); the `android` job is their stable status
+check.
 
 ## Android done means and tests
 
