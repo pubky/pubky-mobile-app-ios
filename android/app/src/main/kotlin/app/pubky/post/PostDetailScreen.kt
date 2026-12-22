@@ -237,21 +237,11 @@ internal fun LazyListScope.thread(
                 Modifier.testTag(TestTags.POST_DETAIL_REPLIES_ERROR).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
-        LoadPhase.Loaded -> if (state.replies.isEmpty()) {
-            item(key = ROW_STATUS) {
-                Text(
-                    text = stringResource(R.string.post_detail_no_replies),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = PubkyColors.MutedForeground,
-                    modifier = Modifier.padding(vertical = Spacing.s2).testTag(TestTags.POST_DETAIL_REPLIES_EMPTY),
-                )
-            }
-        } else {
-            replies(state, viewer, mentionNames, openPost, openProfile, loadMore)
-        }
+        LoadPhase.Loaded -> replies(state, viewer, mentionNames, openPost, openProfile, loadMore)
     }
 }
 
+/** The loaded replies that are shown, which may be none of them, then what becomes of the next page. */
 private fun LazyListScope.replies(
     state: PostDetailState,
     viewer: String,
@@ -272,6 +262,15 @@ private fun LazyListScope.replies(
                 loadMore,
                 retryTag = TestTags.POST_DETAIL_PAGING_RETRY,
                 modifier = Modifier.testTag(TestTags.POST_DETAIL_PAGING_ERROR),
+            )
+        }
+    } else if (state.replies.isEmpty() && state.reachedEnd) {
+        item(key = ROW_STATUS) {
+            Text(
+                text = stringResource(R.string.post_detail_no_replies),
+                style = MaterialTheme.typography.bodyLarge,
+                color = PubkyColors.MutedForeground,
+                modifier = Modifier.padding(vertical = Spacing.s2).testTag(TestTags.POST_DETAIL_REPLIES_EMPTY),
             )
         }
     }

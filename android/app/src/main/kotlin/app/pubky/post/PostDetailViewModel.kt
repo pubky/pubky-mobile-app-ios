@@ -46,7 +46,7 @@ import kotlinx.coroutines.withContext
  *   leaves what is there, without a word, as on iOS.
  * - [seed] is the post as Home already has it, shown at once while the post itself is read.
  * - A post the viewer has just published ([seedIsLocal]) may be unknown to Nexus: until it is found there, replies that cannot
- *   be loaded are none yet, not an error, as on iOS.
+ *   be loaded are none yet, not an error, as on iOS. Which of the two it is waits for the answer about the post.
  * - An article is read, on [reading], before it shows: a long one would hold the main thread. Until then the post is loading.
  * - The parent (a reply's `replied`) is not on iOS's screen; it is read like the post, under the post's own cache key,
  *   so following it finds it there.
@@ -155,12 +155,13 @@ class PostDetailViewModel(
         // Everything cached shows before the first request, so a slow or missing network holds none of it back.
         val postIsFresh = !force && showCachedPost()
         val repliesAreFresh = !force && showCachedReplies()
+        val lookup = if (postIsFresh) null else launch { fetchPost() }
         launch {
             // A post already on screen names its parent; only an unknown one has to be fetched first.
             val named = repliedUri
             val parent = named?.let { launch { loadParent(it, force) } }
-            if (postIsFresh) return@launch
-            fetchPost()
+            if (lookup == null) return@launch
+            lookup.join()
             // The refreshed post has the last word on what it answers.
             val renamed = repliedUri
             if (renamed != named) {
@@ -168,7 +169,7 @@ class PostDetailViewModel(
                 renamed?.let { loadParent(it, force) }
             }
         }
-        if (!repliesAreFresh) launch { fetchReplies() }
+        if (!repliesAreFresh) launch { fetchReplies(lookup) }
     }
 
     /** Shows the cached post, or the loading state; true when it needs no request. */
@@ -256,7 +257,8 @@ class PostDetailViewModel(
         return cached is LocalFirstRead.Fresh
     }
 
-    private suspend fun fetchReplies() {
+    /** [postLookup] is the request for the post that is under way, if any. */
+    private suspend fun fetchReplies(postLookup: Job?) {
         try {
             val page = reader.read { repository, epoch -> repository.fetchReplies(link.author, link.id, reader.viewer, epoch) }
             currentCoroutineContext().ensureActive()
@@ -267,7 +269,15 @@ class PostDetailViewModel(
                 isIncomplete = true
                 return
             }
-            mutableState.update { if (it.replies.isEmpty()) it.copy(repliesPhase = if (seedIsLocal) LoadPhase.Loaded else LoadPhase.Failed(error)) else it }
+            // Nexus may be about to say that it has the post, and then this is a failure like any other.
+            if (seedIsLocal) postLookup?.join()
+            mutableState.update {
+                when {
+                    it.replies.isNotEmpty() -> it
+                    seedIsLocal -> it.copy(repliesPhase = LoadPhase.Loaded, reachedEnd = true)
+                    else -> it.copy(repliesPhase = LoadPhase.Failed(error))
+                }
+            }
         }
     }
 
@@ -278,7 +288,8 @@ class PostDetailViewModel(
                 replies = page.posts,
                 repliesPhase = LoadPhase.Loaded,
                 isLoadingMore = false,
-                reachedEnd = page.isShort,
+                // Without a reply there is no time to go on from.
+                reachedEnd = page.isShort || page.posts.isEmpty(),
                 pagingError = null,
                 generation = it.generation + 1,
             )

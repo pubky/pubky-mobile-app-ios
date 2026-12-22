@@ -25,6 +25,7 @@ import app.pubky.nexus.NexusPostCounts
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusPostRelationships
 import app.pubky.nexus.TimelinePost
+import app.pubky.post.ROW_PAGING_ERROR
 import app.pubky.post.ROW_POST
 import app.pubky.post.ROW_REPLIES
 import app.pubky.rustadapter.PostVersion
@@ -65,7 +66,7 @@ class OwnPostsJourneyTest {
     private val nexus = SyntheticNexus(
         origin = origin,
         latencyMillis = 0,
-        script = SyntheticNexus.Script(newPostsPerRefresh = 0, failOlderPages = emptySet(), failReplyPages = emptySet()),
+        script = SyntheticNexus.Script(newPostsPerRefresh = 0, failOlderPages = emptySet(), failReplyPages = setOf(1)),
         withProtected = true,
     )
     private val container = AppContainer(syntheticHomeFeed(cacheRoot, nexus))
@@ -193,6 +194,35 @@ class OwnPostsJourneyTest {
         for (id in ids) assertFalse(placeholder in spokenAt(id))
     }
 
+    /** With the whole first page deleted there is no reply to scroll to: the next page is asked for, and its failure and retry show. */
+    @Test
+    fun aThreadWhoseLoadedRepliesWereAllDeletedGoesOnToTheNextPage() {
+        val replies = (1..51).map { number ->
+            nexusPost("ANSWER$number", "Answer $number.", origin + number, replied = urlOf(mine("THREAD")))
+        }
+        replies.forEach(nexus::index)
+        val post = indexed("THREAD", "Many answers.", replies = 51)
+        show()
+        waitFor { indexOf(TestTags.HOME_LIST, post.id) == 0 }
+        card(post.id).performSemanticsAction(SemanticsActions.OnClick)
+        waitFor { exists(TestTags.SCREEN_POST) && !exists(TestTags.SCREEN_HOME) && indexOf(TestTags.POST_DETAIL_LIST, mine("ANSWER50")) >= 0 }
+        assertEquals("the page ends there", -1, indexOf(TestTags.POST_DETAIL_LIST, mine("ANSWER51")))
+
+        compose.runOnUiThread {
+            for (reply in replies.take(50)) {
+                scope.launch(start = CoroutineStart.UNDISPATCHED) { own.deleted.delete(TimelinePost(reply, attachments = emptyList())) {} }
+            }
+        }
+        waitFor { indexOf(TestTags.POST_DETAIL_LIST, ROW_PAGING_ERROR) >= 0 }
+        assertFalse(exists(TestTags.POST_DETAIL_REPLIES_EMPTY))
+        assertEquals(-1, indexOf(TestTags.POST_DETAIL_LIST, mine("ANSWER1")))
+
+        compose.onNodeWithTag(TestTags.POST_DETAIL_LIST).performScrollToKey(ROW_PAGING_ERROR)
+        compose.onNodeWithTag(TestTags.POST_DETAIL_PAGING_RETRY).performClick()
+        waitFor { indexOf(TestTags.POST_DETAIL_LIST, mine("ANSWER51")) >= 0 }
+        assertEquals(-1, indexOf(TestTags.POST_DETAIL_LIST, ROW_PAGING_ERROR))
+    }
+
     /** A local copy brings the post it quotes with it, and that is judged as anywhere else. */
     @Test
     fun aModeratedPostStaysCoveredInANewQuoteOfIt() {
@@ -253,11 +283,12 @@ class OwnPostsJourneyTest {
         replies: Long = 0,
         author: String = SyntheticNexus.VIEWER.id,
         reposted: String? = null,
+        replied: String? = null,
     ) = NexusPost(
         details = NexusPostDetails(id = id, content = content, indexedAt = indexedAt, author = author, kind = "short", uri = urlOf("$author:$id")),
         counts = NexusPostCounts(tags = 0, uniqueTags = 0, replies = replies, reposts = 0),
         tags = emptyList(),
-        relationships = NexusPostRelationships(replied = null, reposted = reposted, mentioned = emptyList()),
+        relationships = NexusPostRelationships(replied = replied, reposted = reposted, mentioned = emptyList()),
     )
 
     /** Puts a post of the viewer's on top of Nexus's feed. */

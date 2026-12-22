@@ -176,7 +176,7 @@ class SyntheticNexus(
 
     /** The composite ids of the replies to the post [compositeId], oldest first. */
     fun replyIds(compositeId: String): List<String> =
-        repliesByParent[find(compositeId)?.details?.uri].orEmpty().map { it.details.compositeId }
+        repliesTo(find(compositeId)?.details?.uri).map { it.details.compositeId }
 
     /** The composite ids an author's [source] stream holds, newest first: the Posts, Replies or Collections tab. */
     fun authorIds(author: Author, source: String = "author", kind: String? = null): List<String> =
@@ -247,9 +247,13 @@ class SyntheticNexus(
             throw IOException("synthetic replies failure")
         }
         val parent = find("${query["author_id"]}:${query["post_id"]}") ?: return NOT_FOUND
-        val later = repliesByParent[parent.details.uri].orEmpty().filter { end == null || it.details.indexedAt >= end }
+        val later = repliesTo(parent.details.uri).filter { end == null || it.details.indexedAt >= end }
         return ok(ListSerializer(NexusPost.serializer()), later.take(query["limit"]?.toIntOrNull() ?: PAGE))
     }
+
+    /** The replies to the post at [uri], oldest first: those of the feed, then those that were [index]ed. */
+    private fun repliesTo(uri: String?): List<NexusPost> = repliesByParent[uri].orEmpty() +
+        indexed().filter { uri != null && it.relationships.replied == uri }.sortedBy { it.details.indexedAt }
 
     private fun profile(path: String, query: Map<String, String>): NexusHttpResponse {
         val person = people[path.substringBefore('/')]
@@ -348,6 +352,9 @@ class SyntheticNexus(
 
     @Synchronized
     private fun currentFeed(): List<NexusPost> = arrived + feed
+
+    @Synchronized
+    private fun indexed(): List<NexusPost> = arrived
 
     /** Nexus has indexed [post], which is in the feed from now on: for tests, as nothing in the app sends it any. */
     @Synchronized

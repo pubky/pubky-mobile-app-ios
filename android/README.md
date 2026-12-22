@@ -1771,7 +1771,9 @@ The screens ask it, and with nothing recorded they show the very objects Nexus g
   post that arrives while the very top is shown is seen, as after a refresh; anywhere else the list stays where it is.
 - **A post's own screen** puts new replies after the loaded ones and asks for the next page when the last loaded one is on screen. It
   opens a post Nexus does not know yet from the viewer's own copy, with "No replies yet." where the replies cannot be loaded, as on
-  iOS; what a reply answers, which iOS does not show, falls back to that copy too. A post deleted there becomes the placeholder.
+  iOS. The post and its replies are asked for at once, so replies that fail first wait for the answer about the post: once Nexus has it,
+  that is an error like any other. With every loaded reply deleted, the next page is asked for, with its spinner or its Try again.
+  What a reply answers, which iOS does not show, falls back to that copy too. A post deleted there becomes the placeholder.
 - **The viewer's own profile** counts their new and deleted posts and replies.
 - Each list tells `OwnPosts` what Nexus gave it (`reconcile`) in an effect. As on iOS, a post one list has brought then leaves another that
   was loaded before, until that one refreshes.
