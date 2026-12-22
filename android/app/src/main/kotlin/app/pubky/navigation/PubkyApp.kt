@@ -19,6 +19,7 @@ import androidx.navigation.compose.navigation
 import androidx.navigation.compose.rememberNavController
 import app.pubky.AppContainer
 import app.pubky.home.HomeScreen
+import app.pubky.home.HomeTimelineRoute
 import app.pubky.ui.PlaceholderScreen
 import app.pubky.ui.PubkyBottomBar
 import app.pubky.ui.theme.PubkyColors
@@ -63,7 +64,11 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
                 navigation(startDestination = destination.startRoute, route = destination.graphRoute) {
                     composable(destination.startRoute) {
                         when (destination) {
-                            TopLevelDestination.Home -> HomeScreen(state = container.homeUiState())
+                            TopLevelDestination.Home -> {
+                                // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
+                                val reader = container.homeReader
+                                if (reader != null) HomeTimelineRoute(reader) else HomeScreen(state = container.homeUiState())
+                            }
                             else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                         }
                     }
