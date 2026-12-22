@@ -1,7 +1,11 @@
 package app.pubky.nexus
 
+import app.pubky.moderation.ModeratedUsers
+import app.pubky.moderation.ModerationRules
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.SetSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
 import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
@@ -95,8 +99,8 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
 
 /**
  * Reads from Nexus with a local-first cache in front: the iPhone app's `NexusRepository`
- * (`PubkyApp/Nexus/NexusRepository.swift`) for the reader's reads, without its bootstrap, bookmarks, moderation
- * bookkeeping, file table or the streams later milestones bring. Every method is IO plus cache bookkeeping; requests run
+ * (`PubkyApp/Nexus/NexusRepository.swift`) for the reader's reads, without its bootstrap, bookmarks,
+ * file table or the streams later milestones bring. Every method is IO plus cache bookkeeping; requests run
  * one after another, as on iOS. Errors are [NexusException]s; cancellation stays a `CancellationException`.
  *
  * Each `cached…` read answers from [cache] alone (fresh, stale or miss, with iOS's lifetimes in [NexusPolicy]); its
@@ -106,13 +110,28 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
  * that commit, not of their arrival: a fetch that fails, or is cancelled before its commit starts, writes nothing; one
  * whose commit has started writes everything, never a part; and one that finishes after the cache changed owner or was
  * wiped is dropped ([NexusCache.epoch]). Within one fetch, a user already decoded is not asked for again.
+ *
+ * There must be exactly one live instance per [cache] in the process: [moderatedUsers] holds the flags that could not be
+ * saved yet, and activating the account again does not read the older ones on disk. A second instance would start without
+ * them and could save its own set over them. `AppContainer` builds the one there is.
  */
 class NexusRepository(
     private val client: NexusClient,
     val endpoints: NexusEndpoints,
     private val v1MediaNames: V1MediaNames,
     val cache: NexusCache,
+    private val moderationRules: ModerationRules = ModerationRules.PRODUCTION,
 ) {
+    /** Whom the moderation account flagged, from every user a fetch decodes and stores ([Pending.rememberUsers]). */
+    val moderatedUsers = ModeratedUsers()
+
+    /**
+     * Ties [cache] to [viewer] ([NexusCache.activate]) and reads whom its pages have flagged before any of them can be
+     * read. A cache that has lost that record is wiped: its pages would show flagged pictures.
+     */
+    suspend fun activate(viewer: String): Long =
+        cache.activate(viewer, RequiredRecord(Key.MODERATED_USERS, flaggedSet, emptySet(), moderatedUsers::restore))
+
     /**
      * Cache keys, character for character iOS's `NexusRepository.Key`. Every endpoint that takes `viewer_id` answers
      * viewer-specific fields (a user's `relationship`, a post's `bookmark`, the tags' taggers), so its key carries the
@@ -120,6 +139,9 @@ class NexusRepository(
      * profile's public details only and is shared by every viewer.
      */
     object Key {
+        /** The people the moderation account flagged. iOS keeps them outside its cache, in the account's defaults. */
+        const val MODERATED_USERS: String = "moderated_users"
+
         private fun scope(viewer: String?): String = viewer ?: "-"
 
         fun timeline(filter: FeedFilter, viewer: String): String = "timeline:${filter.cacheKeyComponent}:$viewer"
@@ -145,17 +167,19 @@ class NexusRepository(
     private inner class Pending(val epoch: Long = cache.epoch()) {
         private val writes = mutableListOf<CacheWrite<*>>()
         val users = HashMap<String, NexusUserDetails>()
+        private val flags = HashMap<String, Boolean>()
 
         fun <T> store(key: String, serializer: KSerializer<T>, value: T) {
             writes += CacheWrite(key, serializer, value)
         }
 
-        /** Each user's details under [Key.user] (iOS `remember`, without the moderation flags). */
+        /** Each user's details under [Key.user], and whether the moderation account flagged them (iOS `remember`). */
         fun rememberUsers(users: List<NexusUser>) {
             for (user in users) {
                 store(Key.user(user.details.id), NexusSerializers.userDetails, user.details)
                 // The first of a repeated user wins, as in the request's answer.
                 this.users.putIfAbsent(user.details.id, user.details)
+                flags.putIfAbsent(user.details.id, moderationRules.isModerated(user.tags))
             }
         }
 
@@ -165,7 +189,10 @@ class NexusRepository(
          * meanwhile and gets a `CancellationException`: every answer had arrived and the epoch was checked.
          */
         suspend fun commit() {
-            if (writes.isNotEmpty()) cache.writeAll(writes, epoch)
+            if (writes.isEmpty()) return
+            cache.writeAll(writes, epoch) { isUnsaved ->
+                if (moderatedUsers.record(flags) || isUnsaved) CacheWrite(Key.MODERATED_USERS, flaggedSet, moderatedUsers.flagged) else null
+            }
         }
     }
 
@@ -523,6 +550,7 @@ class NexusRepository(
     }
 
     companion object {
+        private val flaggedSet = SetSerializer(String.serializer())
         private val usersPage = OffsetPage.serializer(NexusSerializers.user)
 
         /**

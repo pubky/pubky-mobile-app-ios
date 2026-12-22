@@ -20,6 +20,8 @@
     <string name="home_empty_following">Posts from people you follow will show up here.</string>
     <string name="home_empty_friends">Posts from people who follow you back will show up here.</string>
     <string name="home_empty_me">Your posts will show up here.</string>
+    <!-- A list that has ended with nothing but posts by muted authors. -->
+    <string name="home_empty_muted">Every post loaded here is from someone you muted.</string>
     <string name="home_empty_all">No posts match these filters yet.</string>
     <string name="home_retry">Retry</string>
     <string name="home_paging_failed">Couldn\'t load more.</string>
@@ -60,6 +62,14 @@
     <string name="post_unnamed">Unnamed</string>
     <string name="post_deleted">This post has been deleted by its author.</string>
     <string name="post_collection_deleted">This collection has been deleted by its author.</string>
+    <!-- What stands in for content the moderation account flagged, until the reader chooses to see it. -->
+    <string name="post_moderated">Post content moderated.</string>
+    <string name="post_collection_moderated">Collection content moderated.</string>
+    <string name="post_moderated_show">Show blurred content</string>
+    <!-- Only when a post and the post it reposts are both blurred, to tell the two actions apart. -->
+    <string name="post_moderated_show_original">Show blurred content of the original post</string>
+    <!-- Drawn blurred beyond reading behind the line above; never spoken. -->
+    <string name="post_moderated_filler" translatable="false">Lorem ipsum dolor sit amet, consectetur adipiscing elit. Sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat.</string>
     <string name="post_not_found">Post not found.</string>
     <plurals name="post_attachments">
         <item quantity="one">%d attachment</item>

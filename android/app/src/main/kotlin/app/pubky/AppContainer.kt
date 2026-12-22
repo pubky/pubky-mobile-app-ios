@@ -4,6 +4,8 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.home.HomeUiState
+import app.pubky.moderation.Protections
+import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
@@ -25,7 +27,7 @@ import java.io.File
 /**
  * Where Home's posts come from, in a build that has a feed. Only the debug build supplies one: its synthetic Nexus
  * (`src/debug/`), with a made-up viewer and a cache directory of its own. The minified and release builds have none and
- * Home shows the app's name, until the protections real feeds need (mutes, moderation blur) arrive in M3.
+ * Home shows the app's name, until the viewer's own settings and mutes, which [policy] stands for, are read in M3.
  */
 class HomeFeedSource(
     /** The account the feed is read as. */
@@ -37,6 +39,8 @@ class HomeFeedSource(
     val cacheDirectory: File,
     /** Where the pictures of its people and posts come from, at [configuration]'s CDN. */
     val pictures: PictureSource,
+    /** The viewer's blur setting and mutes. */
+    val policy: ViewerPolicy,
 )
 
 /**
@@ -73,8 +77,15 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
             endpoints = NexusEndpoints(source.configuration),
             v1MediaNames = source.v1MediaNames,
             cache = checkNotNull(nexusCache),
+            moderationRules = source.configuration.moderation,
         )
         NexusReader(source.viewer, repository)
+    }
+
+    /** What the feed blurs and hides, and what its viewer chose to see in this process; null without a feed. */
+    val protections: Protections? by lazy {
+        val source = homeFeedSource ?: return@lazy null
+        Protections(source.configuration.moderation, source.policy, homeReader?.repository?.moderatedUsers)
     }
 
     private var builtPictures: Pictures? = null

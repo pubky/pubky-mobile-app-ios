@@ -37,6 +37,12 @@ data class CacheEntry<T>(val value: T, val storedAt: Long) {
 /** One value to store under [key], for [NexusCache.writeAll]. */
 class CacheWrite<T>(val key: String, val serializer: KSerializer<T>, val value: T)
 
+/**
+ * A record the cached pages cannot be shown without: [NexusCache.activate] hands it to [restored], and when it is missing, wipes
+ * the cache and starts it at [initial]. The system may delete any file of the cache by itself.
+ */
+class RequiredRecord<T>(val key: String, val serializer: KSerializer<T>, val initial: T, val restored: (T) -> Unit)
+
 /** Outcome of a local-first read: what to show now and whether a refresh is still needed (iOS `LocalFirstRead`). */
 sealed interface LocalFirstRead<out T> {
     /** A fresh hit: no request is made. */
@@ -97,6 +103,9 @@ class NexusCache(
     private val memory = LinkedHashMap<String, MemoryEntry>(16, 0.75f, true)
     private var memoryBytes = 0
 
+    /** Whether the record last stored first ([writeAll]) is newer than its file, or has none: it is stored again until it is saved. */
+    private var firstIsUnsaved = false
+
     /** The account the files belong to, once [activate] has checked them; null before, and after [removeAll]. */
     private var owner: String? = null
 
@@ -119,8 +128,10 @@ class NexusCache(
      *
      * Returns the [epoch] as this activation left it, read in the same locked step: a caller that keeps it as its own
      * (as [NexusReader] does) never takes the epoch of another account's activation that ran just after.
+     *
+     * [required] is read, or started, in the same step ([RequiredRecord]), unless this account's is still unsaved ([writeAll]).
      */
-    suspend fun activate(pubky: String): Long = locked {
+    suspend fun activate(pubky: String, required: RequiredRecord<*>? = null): Long = locked {
         val record = ownerRecord(pubky)
         if (owner != pubky) {
             owner = null
@@ -138,7 +149,20 @@ class NexusCache(
             owner = null
             if (wipe() && writeAtomically(ownerFile, record.encodeToByteArray())) owner = pubky
         }
+        // While it is unsaved its caller holds a newer one than the file.
+        if (required != null && !firstIsUnsaved) restore(required, pubky)
         epochCounter.get()
+    }
+
+    private fun <T> restore(required: RequiredRecord<T>, pubky: String) {
+        val saved = readLocked(required.key, required.serializer)
+        if (saved == null) {
+            owner = null
+            if (wipe() && writeAtomically(ownerFile, ownerRecord(pubky).encodeToByteArray())) owner = pubky
+            // Its age is never asked for.
+            if (owner != null) storeFirst(CacheWrite(required.key, required.serializer, required.initial), storedAt = 0)
+        }
+        required.restored(saved?.value ?: required.initial)
     }
 
     /** The entry under [key], from memory or else from its file; null when there is none or it cannot be read. */
@@ -165,28 +189,60 @@ class NexusCache(
      * Cancellation: a caller cancelled before the step starts (while it waits for the lock) stores nothing. Once it has
      * started, the step does not suspend, so it stores everything, never a part, even when the caller is cancelled
      * meanwhile and gets a `CancellationException` on return.
+     *
+     * [first] runs at the start of the step when the epoch still holds, even while the cache keeps nothing, and what it
+     * returns, the record the others cannot be shown without ([RequiredRecord]), is stored before [writes]: a process killed in
+     * between never leaves them without it. It is told whether the record it returned before is still not saved, and then
+     * returns it again. [writes] reach their files only when the record's file is current or gone (the next [activate] wipes
+     * then); while an older one can be neither replaced nor deleted, they and the record stay in memory only.
      */
-    suspend fun writeAll(writes: List<CacheWrite<*>>, epoch: Long): Boolean = locked {
-        if (owner == null || epoch != epochCounter.get()) return@locked false
+    suspend fun writeAll(
+        writes: List<CacheWrite<*>>,
+        epoch: Long,
+        first: (isUnsaved: Boolean) -> CacheWrite<*>? = { null },
+    ): Boolean = locked {
+        if (epoch != epochCounter.get()) return@locked false
+        val before = first(firstIsUnsaved)
+        if (owner == null) return@locked false
+        if (before != null) firstIsUnsaved = true
         val storedAt = now()
         directory.mkdirs()
+        val toFiles = before == null || storeFirst(before, storedAt)
         var kept = true
-        for (write in writes) kept = store(write, storedAt) && kept
+        for (write in writes) kept = store(write, storedAt, toFiles) != Stored.NOWHERE && kept
         kept
     }
 
-    private fun <T> store(write: CacheWrite<T>, storedAt: Long): Boolean {
+    /** Stores the record the pages need; true when they may be written to their files beside what its file is now. */
+    private fun storeFirst(record: CacheWrite<*>, storedAt: Long): Boolean {
+        firstIsUnsaved = store(record, storedAt) != Stored.IN_FILE
+        return !firstIsUnsaved || deleteFile(fileFor(record.key))
+    }
+
+    /** How far a write got. */
+    private enum class Stored { NOWHERE, IN_MEMORY, IN_FILE }
+
+    private fun <T> store(write: CacheWrite<T>, storedAt: Long, toFile: Boolean = true): Stored {
         val element = try {
             json.encodeToJsonElement(write.serializer, write.value)
         } catch (_: SerializationException) {
-            return false
+            return Stored.NOWHERE
         } catch (_: IllegalArgumentException) {
-            return false
+            return Stored.NOWHERE
         }
         remember(write.key, element.toString(), storedAt)
+        if (!toFile) return Stored.IN_MEMORY
         val envelope = JsonObject(mapOf(STORED_AT to JsonPrimitive(storedAt), VALUE to element))
-        writeAtomically(fileFor(write.key), envelope.toString().encodeToByteArray())
-        return true
+        val isWritten = writeAtomically(fileFor(write.key), envelope.toString().encodeToByteArray())
+        return if (isWritten) Stored.IN_FILE else Stored.IN_MEMORY
+    }
+
+    /** Whether [file] is gone afterwards. */
+    private fun deleteFile(file: File): Boolean = try {
+        Files.deleteIfExists(file.toPath())
+        true
+    } catch (_: IOException) {
+        false
     }
 
     /** Drops one entry, from memory and disk. */
@@ -279,6 +335,7 @@ class NexusCache(
     private fun wipe(): Boolean {
         epochCounter.incrementAndGet()
         clearMemory()
+        firstIsUnsaved = false
         if (ownerFile.exists() && !ownerFile.delete()) return false
         directory.listFiles()?.forEach { it.deleteRecursively() }
         directory.mkdirs()

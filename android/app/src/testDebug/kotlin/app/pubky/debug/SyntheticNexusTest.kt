@@ -1,5 +1,6 @@
 package app.pubky.debug
 
+import app.pubky.moderation.ModerationRules
 import app.pubky.nexus.CrateRulesV1MediaNames
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedKind
@@ -12,6 +13,7 @@ import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusFilesByIdsBody
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.NexusTag
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.TimelinePost
 import app.pubky.nexus.UserStreamSource
@@ -368,5 +370,28 @@ class SyntheticNexusTest {
         repository(nexus).fetchTimeline(FeedFilter(), SyntheticNexus.VIEWER.id)
         assertTrue(nexus.requests.isNotEmpty())
         assertTrue(nexus.requests.all { URI(it.url).host == "synthetic-nexus.invalid" })
+    }
+
+    /** What the debug app adds for the blur and the mutes, judged by the app's own rules. */
+    @Test
+    fun theProtectedPostsAreFlaggedByTheRealRulesAndTheMutedOnesFillMoreThanAPage() = runTest(timeout = 10.seconds) {
+        val nexus = SyntheticNexus(origin = now, latencyMillis = 0, script = SyntheticNexus.Script(newPostsPerRefresh = 0), withProtected = true)
+        val repository = repository(nexus)
+        val ids = nexus.compositeIds
+        assertEquals(SyntheticNexus.POST_COUNT + SyntheticNexus.PROTECTED_POSTS, ids.size)
+        val posts = repository.fetchPosts(ids, SyntheticNexus.VIEWER.id).posts
+        fun flagged(tags: List<NexusTag>) = ModerationRules.PRODUCTION.isModerated(tags)
+        assertEquals(
+            listOf(SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.MODERATED), SyntheticNexus.compositeId(SyntheticNexus.GIL, SyntheticNexus.MODERATED_MEDIA)),
+            posts.filter { flagged(it.post.tags) }.map { it.id },
+        )
+        assertEquals("every hidden text is behind a flag", posts.filter { flagged(it.post.tags) }, posts.filter { SyntheticNexus.HIDDEN_TEXT in it.details.content })
+        assertEquals(listOf("note", "collection"), posts.mapNotNull { it.original }.filter { flagged(it.post.tags) }.map { it.post.details.kind })
+        assertEquals(setOf(SyntheticNexus.GIL.id), repository.moderatedUsers.flagged)
+
+        val muted = ids.indices.filter { ids[it].startsWith(SyntheticNexus.MO.id) }
+        assertEquals("in a row", (muted.first()..muted.last()).toList(), muted)
+        assertTrue(muted.size > SyntheticNexus.PAGE)
+        assertEquals(setOf(SyntheticNexus.MO.id), SyntheticViewerPolicy.mutedAuthors)
     }
 }

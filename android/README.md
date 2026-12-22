@@ -21,9 +21,12 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
   its pictures and other attachments (see [Pictures and attachments](#pictures-and-attachments)). Real
-  feeds wait for M3: sign-in, and the mutes and moderation blur that must gate real data, are still missing; so are
+  feeds wait for M3: sign-in and the viewer's own mutes and blur setting, which must gate real data, are still missing; so are
   saved feeds and link previews. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
+- What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
+  reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
+  [Moderation and mutes](#moderation-and-mutes)). The setting and the mutes are fixed values of the debug build so far.
 - Another user's profile, read only, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
   links and lists of people.
@@ -76,6 +79,7 @@ Not yet: signing and a launcher icon.
 |------|-------|
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
+| `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/pictures/` | Pictures: where they may come from, the client that fetches them, and their loading and caches over Coil. |
 | `app/src/main/kotlin/app/pubky/posttext/` | Post text as data: the parser, its links and its cache. Plain Kotlin, no Android class. |
@@ -608,7 +612,7 @@ Then add the macOS and Windows `aapt2` entries again if the AGP version changed 
 `app.pubky.home` is the iPhone app's Home. It opens on the default stream (network reach, newest first, as `FeedFilter`
 and iOS default) and lists what its [filters](#filters) say: `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
 states, and `PostCard` is a read-only `PostCardView`. Only the debug build has a feed to show (below); the minified
-and release builds show the app's name on Home, as before, until M3 brings sign-in and the protections real feeds need.
+and release builds show the app's name on Home, as before, until M3 brings sign-in and the viewer's own settings and mutes.
 
 - Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
   shows the loading state; a first load that fails with nothing cached shows the error with Try again; a refresh that
@@ -878,6 +882,44 @@ shown from the device, as there is no publishing; the place of a picture seen be
 Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLoadsTest`, `PostMediaLayoutTest` and
 `SyntheticNexusTest` (JVM) and by `PicturesTest`, `SinglePictureTest` and `MediaJourneyTest` (emulator).
 
+### Moderation and mutes
+
+`Protections` (`app.pubky.moderation`) says what is blurred and whose posts are hidden, as the iPhone app's `ModerationModel`,
+`ModeratedUsers` and `PostListView` do. There is one per process, in `LocalProtections`.
+
+- A post is moderated when the moderation account is a tagger of one of the configured labels, exactly
+  (`ModerationRules`; the values, iOS's, are in `NexusConfiguration.moderation`). Never with an empty account id.
+- `ViewerPolicy` is where the viewer's choices come in, read only: the blur setting and the muted authors. The debug build's is
+  `SyntheticViewerPolicy`. Reading the real ones from the homeserver is M3's. Without a policy the blur is on.
+- A moderated post shows a placeholder (`ModeratedContent`) for its text and attachments, in a list, on its own screen, reposted
+  and as the parent of a reply; its author, tags and counts stay. A moderated collection's card is the placeholder alone. What is
+  blurred is decided while composing, so the content is never drawn first. The placeholder's blurred filler is a fixed text, not
+  the post's.
+- A tap on the placeholder shows the post for the rest of the process, everywhere, and does not open it. For TalkBack the card
+  says "Post content moderated." where the text would be and offers "Show blurred content" as an action. Nothing of
+  the content is said or offered: no text, attachment name or link.
+- A blurred post's pictures are not requested until it is shown, as on iOS.
+- The picture of someone the moderation account flagged is blurred by 4 dp under an eye-off icon until it is tapped, and the tap
+  does not open them. It is requested all the same, as on iOS. Before Android 12 (API 31) `Modifier.blur` does nothing, so the
+  initial is drawn, faintly, in place of the picture, and none of the picture; the placeholder's filler is left out there.
+- Whom it flagged is noted from every user a fetch decodes and stores (`ModeratedUsers`), since an avatar is drawn from details that carry no
+  tags. The set is one entry of the account's cache, stored in the same step as the page, and read before any cached page
+  can be. It goes with that cache; see [Nexus cache](#nexus-cache).
+- Posts by muted authors are left out of Home and of a profile's Posts, Replies and Collections (`VisibleFeed`), and nowhere
+  else, as on iOS: not on a post's own screen, among its replies, in a profile's overview or in lists of people. A repost of a muted author's post by someone
+  else stays. When the last post loaded is hidden, the list asks for the next page by itself; the last row on screen asks as
+  before. When everything has loaded and all of it is muted, the list says "Every post loaded here is from someone you muted."; if a
+  page fails before any post shows, the error and its retry fill the screen.
+
+Where Android departs from iOS: the parent shown above a reply, which iOS does not have, is covered too; a collection is known by its kind
+alone; and a cache that has lost the set of flagged people is wiped, as the system may delete single files of it, where
+iOS keeps the set in the account's defaults.
+
+A flagged picture can only be shown by touch: avatars are hidden from accessibility services, as on iOS.
+
+Covered by `ProtectionsTest`, `ModeratedUsersTest`, `VisibleFeedTest`, `HomeTimelineViewModelTest` and `SyntheticNexusTest` (JVM)
+and by `ProtectionsJourneyTest` (emulator).
+
 ### Synthetic feed (debug)
 
 `app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container reads Home through
@@ -911,6 +953,10 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   (35); videos (21, 42), audio files (30) and documents (23, 37) of both formats. Ada and Bo have a picture, Cy's is
   missing and Fay's is slow. The pictures are plain coloured PNGs drawn on the device; an interceptor in front of the
   network answers for the CDN, so no connection is opened. Their disk cache is `pictures-synthetic/`.
+- Moderation and mutes (only in the debug app; tests ask for them with `withProtected`), 20 posts between the 42. After the first post: one the
+  moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is
+  flagged too, another post of theirs that is not, and a repost of their flagged collection, which the Collections filter lists. After post 12:
+  14 posts in a row by "Muted Mo", more than a page, which Home leaves out, then Bo's repost of one of them, which it shows.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
@@ -937,7 +983,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `HomeFiltersJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `HomeFiltersJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1003,6 +1049,10 @@ what iOS stores.
   first page (later pages are not stored), a post fetch the post under the id Nexus answered with, a replies fetch the
   page, a user fetch the view, a fetch of followers, following or friends its first page (`users:…`, as fresh as a user); every fetch also stores the details of each user it decoded, and hydration reuses fresh
   ones without a request. `fetchUserDetails(pubky)` (`v1/user/{id}/details`) is not cached, as on iOS.
+- The people the moderation account flagged are one more entry (`moderated_users`), written before the pages of the same fetch.
+  `activate` reads it in its own locked step, and wipes the cache when it is missing, since the pages would show those people's pictures.
+  When it cannot be saved, its old file is deleted; if that fails too, the pages stay in memory only, never on disk beside an older
+  record. Every later fetch tries to save it again.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
 - `AppContainer` builds the one instance over its directory, once per process, and only in a build with a feed. When

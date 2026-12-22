@@ -1,5 +1,7 @@
 package app.pubky.debug
 
+import app.pubky.moderation.ModerationRules
+import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
@@ -65,6 +67,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * file, an article or a note, their text saying which. The collections are listed only when they are asked for. The
  * viewer's own posts are one repost, so Me with any content but posts is empty.
  *
+ * With [withProtected] (the debug app) the feed also holds what is blurred and hidden, [PROTECTED_POSTS] posts between the others: after the
+ * first post, a post the moderation account flagged, a repost of it, a flagged post with pictures and a file by an author who is flagged too
+ * ([GIL]), another post of theirs that is not flagged, and a repost of a collection of theirs that is; and after post 12, [MUTED_POSTS] posts
+ * in a row by an author the viewer muted ([MO], [SyntheticViewerPolicy]), more than a page, then a repost of one of them.
+ *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
  * it brought and that the post being read stays in place, and the first request for a later page of replies, and the first for a later page of
@@ -77,6 +84,8 @@ class SyntheticNexus(
     /** How long each answer takes, so loading states can be seen; 0 in tests. */
     private val latencyMillis: Long = DEFAULT_LATENCY_MILLIS,
     val script: Script = Script(),
+    /** Whether the feed holds moderated posts and posts by a muted author. */
+    private val withProtected: Boolean = false,
 ) : NexusTransport {
     /** Which requests fail, as a network failure would. Counters are per source instance and thread-safe. */
     class Script(
@@ -120,14 +129,16 @@ class SyntheticNexus(
     /** Where the pictures of posts and people come from. */
     val pictures = SyntheticPictures(latencyMillis, ::pictureAt)
 
-    private val feed: List<NexusPost> = buildFeed()
+    private val feed: List<NexusPost> = buildFeed().let { posts ->
+        if (withProtected) (posts + protectedPosts()).sortedByDescending { it.details.indexedAt } else posts
+    }
 
     private val outside: List<NexusPost> = outsidePosts()
 
     /** Posts that arrived after the first first-page request, newest first. */
     private var arrived: List<NexusPost> = emptyList()
     private var firstPageRequests = 0
-    private val postsById: Map<String, NexusPost> = withReplies(feed + deletedOriginal() + collections() + outside).associateBy { it.details.compositeId }
+    private val postsById: Map<String, NexusPost> = withReplies(feed + deletedOriginal() + collections() + outside + flaggedCollections()).associateBy { it.details.compositeId }
 
     /** Replies by the URI of the post they answer, oldest first. */
     private val repliesByParent: Map<String, List<NexusPost>> = postsById.values
@@ -503,6 +514,51 @@ class SyntheticNexus(
         )
     }
 
+    private fun protectedPosts(): List<NexusPost> {
+        val flagged = listOf(
+            post(
+                author = ADA,
+                id = postId(MODERATED),
+                indexedAt = 0,
+                content = "$HIDDEN_TEXT, by pk:${DEE.id}: https://hidden.example.com/page",
+            ).flagged(),
+            post(BO, postId(MODERATED_REPOST), 0, "My words about a post that is moderated.", reposted = postUri(ADA, MODERATED)),
+            post(
+                author = GIL,
+                id = postId(MODERATED_MEDIA),
+                indexedAt = 0,
+                content = HIDDEN_TEXT,
+                attachments = listOf(picture(GIL), picture(GIL, SyntheticPicture.WIDE), file(GIL, "pdf")),
+            ).flagged(),
+            post(GIL, postId(UNFLAGGED), 0, "A post that is not moderated, by an author whose picture is."),
+            post(CY, postId(MODERATED_COLLECTION_REPOST), 0, "", reposted = postUri(GIL, MODERATED_COLLECTION)),
+        )
+        val muted = (1..MUTED_POSTS).map { post(MO, postId(MUTED_FROM + it), 0, "Synthetic post $it by a muted author.") } +
+            post(BO, postId(MUTED_REPOST), 0, "", reposted = postUri(MO, MUTED_FROM + 1))
+        return after(1, flagged) + after(12, muted)
+    }
+
+    /** [posts] in order between post [number] of the feed and the next one. */
+    private fun after(number: Int, posts: List<NexusPost>): List<NexusPost> = posts.mapIndexed { index, post ->
+        post.copy(details = post.details.copy(indexedAt = base - number * STEP_MILLIS - (index + 1) * STEP_MILLIS / (posts.size + 1)))
+    }
+
+    private fun flaggedCollections(): List<NexusPost> = if (!withProtected) {
+        emptyList()
+    } else {
+        listOf(
+            post(
+                author = GIL,
+                id = postId(MODERATED_COLLECTION),
+                indexedAt = base - POST_COUNT * 3 * STEP_MILLIS,
+                content = """{"name":"$HIDDEN_TEXT","items":["${postUri(ADA, 1)}"]}""",
+                kind = COLLECTION,
+            ).flagged(),
+        )
+    }
+
+    private fun NexusPost.flagged(): NexusPost = copy(tags = listOf(MODERATION_TAG), counts = counts.copy(tags = 1, uniqueTags = 1))
+
     /** What only the reach All lists: one post of each kind but collections, between the feed's newest posts. */
     private fun outsidePosts(): List<NexusPost> = KINDS.distinct().mapIndexed { index, kind ->
         post(
@@ -618,6 +674,7 @@ class SyntheticNexus(
             tag(String.format(Locale.ROOT, "trait-%02d", number), FANS.take(taggers))
         }
         BO -> listOf(tag("sample", listOf(ADA, UNINDEXED)))
+        GIL -> listOf(MODERATION_TAG)
         else -> emptyList()
     }
 
@@ -676,6 +733,24 @@ class SyntheticNexus(
         const val KINDS_FROM = 20
         private const val OUTSIDE_FROM = 700
         const val OUTSIDE_POSTS = 6
+
+        // The posts of [withProtected], for [postId].
+        const val MODERATED = 601
+        const val MODERATED_REPOST = 602
+        const val MODERATED_MEDIA = 603
+        const val UNFLAGGED = 604
+        const val MODERATED_COLLECTION_REPOST = 605
+        const val MODERATED_COLLECTION = 606
+        const val MUTED_FROM = 620
+        const val MUTED_POSTS = 14
+        const val MUTED_REPOST = 640
+        const val PROTECTED_POSTS = 5 + MUTED_POSTS + 1
+
+        /** Starts the text of every moderated post: nothing may show or say it before the reader asks. */
+        const val HIDDEN_TEXT = "Hidden synthetic words"
+
+        /** The real moderation account's tag, so the app's own rules decide. */
+        private val MODERATION_TAG = with(ModerationRules.PRODUCTION) { NexusTag(label = labels.first(), taggers = listOf(moderatorId), taggersCount = 1) }
         private const val COLLECTIONS_FROM = 800
         private const val TAGS_IN_USER_VIEW = 5
 
@@ -713,6 +788,11 @@ class SyntheticNexus(
 
         /** Nobody follows them: their posts are in the reach All only. */
         val OUTSIDER = Author(pubky("fayo"), "Outsider Fay", avatar = SyntheticPicture.SLOW)
+        /** Flagged by the moderation account, so their picture is blurred. */
+        val GIL = Author(pubky("gigy"), "Flagged Gil", avatar = SyntheticPicture.PLAIN)
+
+        /** Muted by the viewer ([SyntheticViewerPolicy]). */
+        val MO = Author(pubky("momo"), "Muted Mo", avatar = SyntheticPicture.PLAIN)
         val NAMELESS = Author(pubky("nona"), "")
 
         /** Has posts but no profile: users/by_ids leaves it out. */
@@ -723,7 +803,7 @@ class SyntheticNexus(
         private val FANS = (1..20).map { Author(pubky(String.format(Locale.ROOT, "f%03d", it)), "Synthetic Follower $it") }
 
         /** Everyone with a profile. */
-        val PEOPLE = AUTHORS + OUTSIDER + FANS
+        val PEOPLE = AUTHORS + OUTSIDER + GIL + MO + FANS
 
         /** Whom each person follows. */
         private val FOLLOWS: Map<Author, List<Author>> =
@@ -738,4 +818,10 @@ class SyntheticNexus(
 
         fun compositeId(author: Author, index: Int): String = "${author.id}:${postId(index)}"
     }
+}
+
+/** The synthetic viewer's settings, fixed: the blur is on, as it is for everyone at first, and [SyntheticNexus.MO] is muted. */
+object SyntheticViewerPolicy : ViewerPolicy {
+    override val blursModerated: Boolean = true
+    override val mutedAuthors: Set<String> = setOf(SyntheticNexus.MO.id)
 }

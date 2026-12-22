@@ -57,7 +57,7 @@ fun actionTarget(post: TimelinePost, viewer: String?): TimelinePost? {
         viewer != null && post.details.author == viewer
     if (!ownPlainRepost) return post
     val original = post.original?.asTimelinePost() ?: return null
-    if (original.isTombstone || original.details.kind == "collection") return null
+    if (original.isTombstone || original.details.kind == COLLECTION) return null
     return original
 }
 
@@ -113,3 +113,6 @@ object TagColor {
         return wrapped.toLong().toInt()
     }
 }
+
+/** The `kind` of a collection. */
+internal const val COLLECTION = "collection"
