@@ -2,6 +2,7 @@ package app.pubky.rustadapter
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -27,6 +28,9 @@ class RustGrantClientTest {
         assertFalse("malformed", client.covers(listOf("/:rw", "not a capability"), required))
         assertFalse("not valid Unicode", client.covers(listOf("/\ud800/:rw"), required))
     }
+
+    @Test
+    fun theTransformRevisionIsTheCrates() = assertEquals(4L, client.migrationRevision())
 
     @Test
     fun aCrateThatIsNotInitialisedAnswersNetworkFromEveryStart() = runBlocking {

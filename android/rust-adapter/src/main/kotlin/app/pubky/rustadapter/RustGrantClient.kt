@@ -7,12 +7,14 @@ import app.pubky.rustadapter.ffi.XCallback
 import app.pubky.rustadapter.ffi.hasCapabilities
 import app.pubky.rustadapter.ffi.restoreGrantFlow
 import app.pubky.rustadapter.ffi.startGrantFlow
+import app.pubky.rustadapter.ffi.v1TransformRev
 import java.nio.charset.CharacterCodingException
 
 /**
  * [GrantClient] over the crate: iOS `LiveGrantAuthClient`. The calls the crate gives a cancel token (`approve`,
- * `restoreSession`, `signOut`) stop when the caller is cancelled ([withCancelToken]). The others take none: a cancelled
- * caller returns at once, and what the crate still makes is dropped there.
+ * `restoreSession`, and every call on a session but `exportSecret`) stop when the caller is cancelled
+ * ([withCancelToken]). The others take none: a cancelled caller returns at once, and what the crate still makes is
+ * dropped there.
  */
 class RustGrantClient : GrantClient {
     override suspend fun startSignIn(request: SignInRequest): GrantFlow = grantCall {
@@ -47,6 +49,8 @@ class RustGrantClient : GrantClient {
     } catch (notUnicode: CharacterCodingException) {
         false
     }
+
+    override fun migrationRevision(): Long = v1TransformRev().toLong()
 }
 
 private class RustGrantFlow(flow: GrantAuthFlow) : GrantFlow {
@@ -77,6 +81,26 @@ private class RustGrantSession(session: AppSession) : GrantSession {
     override suspend fun exportSecret(): String = grantCall { owner.borrow { it.exportSecret() } }
 
     override suspend fun signOut() = grantCall { owner.borrow { session -> withCancelToken { token -> session.signOut(token) } } }
+
+    override suspend fun readMigrationFlag(): Long? = grantCall {
+        owner.borrow { session -> withCancelToken { token -> session.readMigrationFlag(token) } }?.toLong()
+    }
+
+    override suspend fun hasLegacySocialData(): Boolean = grantCall {
+        owner.borrow { session -> withCancelToken { token -> session.hasLegacySocialData(token) } }
+    }
+
+    override suspend fun runSocialV1Migration(
+        stopOnLegacyData: Boolean,
+        onProgress: (MigrationProgress) -> Unit,
+    ): MigrationReport = grantCall {
+        val relay = MigrationProgressRelay(onProgress)
+        migrationReport(
+            owner.borrow { session ->
+                withCancelToken { token -> session.runSocialV1Migration(stopOnLegacyData, relay, token) }
+            },
+        )
+    }
 
     override fun close() = owner.close()
 }

@@ -2,11 +2,26 @@ package app.pubky.session
 
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
+import app.pubky.rustadapter.MigrationOutcome
+import app.pubky.rustadapter.MigrationProgress
+import app.pubky.rustadapter.MigrationReport
 import kotlinx.coroutines.CompletableDeferred
 
 /** Marks every secret the fakes hand out, so a test can look for it where none may be. */
 internal const val SECRET = "TOP-SECRET"
 internal const val PUBKY = "synthetic-pubky"
+
+/** The fake crate's transform revision. */
+internal const val REVISION = 4L
+
+/** How a run of the fake crate ended: a clean migration of three items, unless told otherwise. */
+internal fun report(
+    outcome: MigrationOutcome = MigrationOutcome.Migrated,
+    done: Long = 3,
+    skipped: Long = 0,
+    image: Long = 0,
+    links: Long = 0,
+) = MigrationReport(outcome, REVISION, done, 3, skipped, image, links)
 
 /** A session whose calls succeed at once, unless told otherwise. */
 internal class FakeSession(
@@ -23,6 +38,14 @@ internal class FakeSession(
     /** While set, [signOut] waits for it, as on a dead network. */
     var signOutGate: CompletableDeferred<Unit>? = null
     var signOutFailure: GrantException? = null
+
+    /** The account's migration, up to date unless told otherwise. */
+    var flag: suspend () -> Long? = { REVISION }
+    var legacyData: suspend () -> Boolean = { false }
+    var migrate: suspend (onProgress: (MigrationProgress) -> Unit) -> MigrationReport = { report() }
+
+    /** The migration calls in order: `flag`, `legacy`, `run`, and `run if empty` for one told to stop on old data. */
+    val migrationCalls = mutableListOf<String>()
     var signOuts = 0
         private set
     var closed = false
@@ -39,6 +62,24 @@ internal class FakeSession(
         signOuts += 1
         signOutGate?.await()
         signOutFailure?.let { throw it }
+    }
+
+    override suspend fun readMigrationFlag(): Long? {
+        migrationCalls += "flag"
+        return flag()
+    }
+
+    override suspend fun hasLegacySocialData(): Boolean {
+        migrationCalls += "legacy"
+        return legacyData()
+    }
+
+    override suspend fun runSocialV1Migration(
+        stopOnLegacyData: Boolean,
+        onProgress: (MigrationProgress) -> Unit,
+    ): MigrationReport {
+        migrationCalls += if (stopOnLegacyData) "run if empty" else "run"
+        return migrate(onProgress)
     }
 
     override fun close() {

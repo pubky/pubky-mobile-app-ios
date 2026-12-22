@@ -70,6 +70,9 @@ interface GrantClient {
 
     /** Whether [granted] covers every scope and action of the comma-separated [required]. False for malformed input. */
     fun covers(granted: List<String>, required: String): Boolean
+
+    /** The social v1 transform revision this build migrates to: an account whose flag says less has to be migrated. */
+    fun migrationRevision(): Long
 }
 
 /** One sign-in attempt. [close] it when it is over; that waits for nothing and takes effect once running calls end. */
@@ -103,6 +106,22 @@ interface GrantSession : AutoCloseable {
 
     /** Revokes the grant on the homeserver. */
     suspend fun signOut()
+
+    /** The revision the account's migration flag records: null when there is none, 0 when it cannot be understood. */
+    suspend fun readMigrationFlag(): Long?
+
+    /** Whether the account has anything in the 0.x layout. */
+    suspend fun hasLegacySocialData(): Boolean
+
+    /**
+     * Copies the account's 0.x data to social v1, and marks it as migrated last. It can be stopped and run again: a run
+     * skips what it finds in social v1 already. With [stopOnLegacyData] it only marks an account that has nothing to
+     * copy, and otherwise writes nothing ([MigrationOutcome.LegacyDataFound]).
+     *
+     * [onProgress] is called in order, on a thread of the crate's, and must return at once: the run waits for it. What it
+     * throws is dropped. A cancelled caller gets its cancellation once the crate has stopped, and no progress after that.
+     */
+    suspend fun runSocialV1Migration(stopOnLegacyData: Boolean, onProgress: (MigrationProgress) -> Unit): MigrationReport
 }
 
 /** Runs a crate call and lets only [GrantException] and the caller's own cancellation out. */
