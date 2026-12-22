@@ -537,7 +537,9 @@ the whole test APK.
   zero and high bytes, all 256 byte values, two chunks and 1 MiB, against IDs and hashes computed beforehand with a
   BLAKE3 implementation written apart from the crate; how the declared type picks the extension (case, parameters, an
   unknown or empty type giving `bin`); empty data refused; `v1_media_filename` and `media_type_for_filename` on the
-  crate's own cases.
+  crate's own cases. `v1_create_file_from_path`, which no app code calls yet, gives the same for files with those bytes;
+  an empty file, one over 100 MiB and a bad author are `AppException.Validation` with `v1_create_file`'s messages, a
+  missing file and a directory `NotFound`, and a cancelled token ends it as `Cancelled`.
 - `ValidationLimitsContractTest`: `v1_validation_limits_json`, read with Android's `org.json`, holds exactly the 34
   limits of pubky-social-specs 1.0.0 with their values, each a JSON integer (or an array of strings); note content, attachment count, alt and name, article title
   and body, tag label, profile name and bio are accepted at their limit and refused one past it, measured in code
