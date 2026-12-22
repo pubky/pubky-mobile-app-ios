@@ -125,7 +125,7 @@ private fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
-            Avatar(name = details.name.trim().ifEmpty { null }, size = 32.dp)
+            Avatar(name = details.name.trim().ifEmpty { null }, size = 32.dp, user = details)
             Column(Modifier.weight(1f)) {
                 Text(
                     text = name,

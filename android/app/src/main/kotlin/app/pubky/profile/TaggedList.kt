@@ -121,7 +121,7 @@ private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, ope
                         .clickable(role = Role.Button) { openProfile(PostLink.Profile(pubky)) }
                         .semantics { contentDescription = spoken },
                 ) {
-                    Avatar(name = if (details == null) pubky else details.name.trim().ifEmpty { null }, size = 28.dp)
+                    Avatar(name = if (details == null) pubky else details.name.trim().ifEmpty { null }, size = 28.dp, user = details)
                 }
             }
             val more = tag.taggersCount - TAGGERS_SHOWN

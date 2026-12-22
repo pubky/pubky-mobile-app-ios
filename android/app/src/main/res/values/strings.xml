@@ -83,6 +83,30 @@
     <string name="post_link_no_browser">No app can open this link.</string>
 
     <!-- What TalkBack says for a card and its parts (iOS's VoiceOver labels). -->
+    <!-- The number of pictures and videos a card leaves out, on the last one it shows; and how it is said. -->
+    <string name="post_media_more">+%d</string>
+    <plurals name="post_a11y_media_more">
+        <item quantity="one">%d more</item>
+        <item quantity="other">%d more</item>
+    </plurals>
+    <!-- A post's attachments, said as a count and their names: "2 pictures: a.png, b.png". -->
+    <string name="post_a11y_media_named">%1$s: %2$s</string>
+    <plurals name="post_a11y_pictures">
+        <item quantity="one">%d picture</item>
+        <item quantity="other">%d pictures</item>
+    </plurals>
+    <plurals name="post_a11y_videos">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+    <plurals name="post_a11y_audio">
+        <item quantity="one">%d audio file</item>
+        <item quantity="other">%d audio files</item>
+    </plurals>
+    <plurals name="post_a11y_files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
     <string name="post_a11y_tag">Tag %1$s, %2$d</string>
     <!-- What activating a card does, and its action for the post it reposts (iOS's hints "Opens the post", "Opens the original post"). -->
     <string name="post_a11y_open">Open the post</string>

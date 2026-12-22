@@ -3,6 +3,7 @@ package app.pubky.debug
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
+import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusHttpRequest
 import app.pubky.nexus.NexusHttpResponse
 import app.pubky.nexus.NexusPost
@@ -17,7 +18,6 @@ import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.NexusUserLink
 import app.pubky.nexus.NexusUserRelationship
 import app.pubky.nexus.StreamSource
-import app.pubky.nexus.V1MediaNames
 import kotlinx.coroutines.delay
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.jsonArray
@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`,
- * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`) from synthetic posts and users, through the same [NexusTransport]
+ * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
  *
@@ -48,6 +48,11 @@ import java.util.concurrent.atomic.AtomicInteger
  * The threads: every post has as many replies as it counts. Post 5 has [LONG_THREAD], more than one page of them, the last
  * one being post 2 of the feed; its first reply has two replies of its own. Post 6 has none. Post 17 answers a deleted post
  * and post 18 one this Nexus does not have.
+ *
+ * The attachments ([SyntheticFile]): one to six pictures on a post, wide, tall, with transparent parts, missing, corrupt and slow
+ * ones among them, and videos, audio files and documents, of both file formats: v1 files, which are only an address, and
+ * 0.x files, which `v0/files/by_ids` knows. Post 10 has one picture of each format and post 19 reposts it. The pictures of posts and
+ * people are [pictures]'; Ada and Bo have one, Cy's is missing and Fay's is slow.
  *
  * The profiles: everyone in [PEOPLE] has one, whose counts are those of the lists behind them. Fixture Ada has
  * [ADA_FOLLOWERS] followers, three pages of them, [ADA_TAGS] tags, two pages, a bio, a status, links of every kind and two
@@ -108,6 +113,13 @@ class SyntheticNexus(
     }
 
     private val base: Long = origin
+
+    /** Every attachment of every post by its URI, filled as the posts below are built. */
+    private val files = LinkedHashMap<String, SyntheticFile>()
+
+    /** Where the pictures of posts and people come from. */
+    val pictures = SyntheticPictures(latencyMillis, ::pictureAt)
+
     private val feed: List<NexusPost> = buildFeed()
 
     private val outside: List<NexusPost> = outsidePosts()
@@ -150,7 +162,10 @@ class SyntheticNexus(
     /** The pubkys of the people [source] (`followers`, `following`, `friends`) names around [author], in order. */
     fun peopleIds(author: Author, source: String): List<String> = related(author, source).map { it.id }
 
-    /** Every request answered, in order. */
+    /** The attachments of the post [compositeId], in order. */
+    fun filesOf(compositeId: String): List<SyntheticFile> = find(compositeId)?.details?.attachments.orEmpty().map(files::getValue)
+
+    /** Every request answered, in order. Read it under its own lock: requests are added from other threads. */
     val requests: MutableList<NexusHttpRequest> = java.util.Collections.synchronizedList(mutableListOf())
 
     override suspend fun execute(request: NexusHttpRequest): NexusHttpResponse {
@@ -169,12 +184,23 @@ class SyntheticNexus(
             "v1/stream/users" -> userStream(query(url))
             "v1/stream/users/by_ids" -> users(ids(request, "user_ids"))
             "v1/stream/posts/by_ids" -> posts(ids(request, "post_ids"))
+            // Like Nexus, it knows nothing of v1 files.
+            "v0/files/by_ids" -> ok(ListSerializer(NexusFileDetails.serializer()), ids(request, "uris").mapNotNull { files[it]?.details })
             else -> when {
                 path.startsWith(POST_PATH) -> view(path.removePrefix(POST_PATH).replace('/', ':'))
                 path.startsWith(USER_PATH) -> profile(path.removePrefix(USER_PATH), query(url))
                 else -> NOT_FOUND
             }
         }
+    }
+
+    /** The picture at a path of the CDN: `static/avatar/…`, and `files/…` under the route of its format. */
+    private fun pictureAt(path: String): SyntheticPicture? {
+        val avatar = path.removePrefix("/static/avatar/")
+        if (avatar != path) return people[avatar]?.avatar
+        val isLegacy = path.startsWith("/static/files/")
+        val file = path.substringAfter("/static/files/").substringBeforeLast('/')
+        return files.values.firstOrNull { it.isLegacy == isLegacy && it.path == file }?.picture
     }
 
     private fun view(compositeId: String): NexusHttpResponse {
@@ -388,7 +414,12 @@ class SyntheticNexus(
             "Hello pk:${CY.id}, in **bold**.\n\nSome `code #literal` for #synthetic readers.\n\nhttps://www.example.com/a/page?of=links",
             tags = listOf("links" to 1),
         )
-        add(ADA, "Two attachments; their previews come in a later slice.", attachments = listOf(fileUri(ADA, "A"), fileUri(ADA, "B")))
+        add(
+            ADA,
+            "Two pictures, one of each file format.",
+            attachments = listOf(picture(ADA), picture(ADA, legacy = true)),
+            reposts = 1,
+        )
         add(CY, "", reposted = postUri(BO, DELETED_ORIGINAL))
         add(BO, "", reposted = postUri(CY, MISSING_ORIGINAL))
         add(
@@ -412,17 +443,50 @@ class SyntheticNexus(
             val number = posts.size + 1
             val author = AUTHORS_WITH_NAMES[number % AUTHORS_WITH_NAMES.size]
             val kind = if (number < KINDS_FROM) NOTE else KINDS[(number - KINDS_FROM) % KINDS.size]
+            // The first of them reposts the post with two pictures, in words of its own.
             add(
                 author,
                 if (kind == NOTE) "Synthetic post $number of $POST_COUNT." else "Synthetic $kind post $number of $POST_COUNT.",
                 kind = kind,
-                attachments = if (kind in WITH_FILE) listOf(fileUri(author, "$number")) else null,
+                attachments = attachmentsOf(number, author),
+                reposted = if (number < KINDS_FROM) postUri(ADA, 10) else null,
                 tags = if (number % 4 == 0) listOf("fixtures" to number % 5 + 1) else emptyList(),
                 replies = number % 3,
                 reposts = number % 2,
             )
         }
         return posts
+    }
+
+    /** The attachments of the posts from [KINDS_FROM] on: every image, video and file post has some, and some notes. */
+    private fun attachmentsOf(number: Int, author: Author): List<String>? = when (number) {
+        20 -> listOf(picture(author, SyntheticPicture.WIDE))
+        21 -> listOf(file(author, "mp4"))
+        23 -> listOf(file(author, "pdf"), file(author, "pdf", legacy = true))
+        25 -> listOf(picture(author, SyntheticPicture.SLOW))
+        26 -> listOf(picture(author, SyntheticPicture.MISSING))
+        27 -> listOf(picture(author, SyntheticPicture.TALL, legacy = true))
+        28 -> listOf(file(author, "mp4", legacy = true), picture(author))
+        30 -> listOf(file(author, "mp3"), file(author, "mp3", legacy = true))
+        32 -> listOf(picture(author, SyntheticPicture.CORRUPT))
+        33 -> listOf(picture(author, SyntheticPicture.TRANSPARENT), picture(author, legacy = true), picture(author, SyntheticPicture.MISSING))
+        34 -> List(5) { picture(author) }
+        35 -> listOf(file(author, "mp4"), picture(author, SyntheticPicture.TALL), picture(author, SyntheticPicture.WIDE), picture(author))
+        37 -> listOf(file(author, "pdf", legacy = true))
+        39 -> listOf(picture(author, SyntheticPicture.TRANSPARENT, legacy = true))
+        41 -> List(6) { picture(author, legacy = it % 2 == 1) }
+        42 -> listOf(file(author, "mp4", legacy = true))
+        else -> null
+    }
+
+    private fun picture(owner: Author, picture: SyntheticPicture = SyntheticPicture.PLAIN, legacy: Boolean = false): String =
+        file(owner, "png", legacy, picture)
+
+    /** A new attachment; its URI. */
+    private fun file(owner: Author, extension: String, legacy: Boolean = false, picture: SyntheticPicture? = null): String {
+        val file = SyntheticFile(owner, files.size + 1, extension, picture, legacy)
+        files[file.uri] = file
+        return file.uri
     }
 
     private fun deletedOriginal(): NexusPost =
@@ -446,7 +510,12 @@ class SyntheticNexus(
             id = postId(OUTSIDE_FROM + index + 1),
             indexedAt = base - STEP_MILLIS / 2 - index * STEP_MILLIS,
             content = "A synthetic $kind from outside your network.",
-            attachments = if (kind in WITH_FILE) listOf(fileUri(OUTSIDER, "$index")) else null,
+            attachments = when (kind) {
+                "image" -> listOf(picture(OUTSIDER))
+                "video" -> listOf(file(OUTSIDER, "mp4"))
+                "file" -> listOf(file(OUTSIDER, "pdf"))
+                else -> null
+            },
             kind = kind,
         )
     }
@@ -520,6 +589,7 @@ class SyntheticNexus(
                 bio = person.bio,
                 links = person.links.map { (title, url) -> NexusUserLink(title, url) },
                 status = person.status,
+                image = person.avatar?.let { "pubky://${person.id}/pub/pubky.app/files/SYNTHETICAVA" },
                 indexedAt = base,
             ),
             counts = NexusUserCounts(
@@ -554,7 +624,10 @@ class SyntheticNexus(
     private fun tag(label: String, taggers: List<Author>) =
         NexusTag(label = label, taggers = taggers.map { it.id }, taggersCount = taggers.size.toLong())
 
-    /** An invented account: [id] is shaped like a pubky (52 characters) and reads as made up even shortened. */
+    /**
+     * An invented account: [id] is shaped like a pubky (52 characters) and reads as made up even shortened. Those who attach
+     * files have one the data model accepts as a key's text form: 52 characters of z-base32, the last one `y` or `o`.
+     */
     class Author(
         val id: String,
         val name: String,
@@ -562,6 +635,8 @@ class SyntheticNexus(
         /** Titles and addresses. */
         val links: List<Pair<String, String>> = emptyList(),
         val status: String? = null,
+        /** Null for a profile without a picture. */
+        val avatar: SyntheticPicture? = null,
     )
 
     companion object {
@@ -573,6 +648,9 @@ class SyntheticNexus(
 
         /** The cache directory of the synthetic feed, under the app's cache directory, apart from real accounts'. */
         const val CACHE_DIRECTORY_NAME = "nexus-cache-synthetic"
+
+        /** The disk cache of its pictures, beside it. */
+        const val PICTURE_DIRECTORY_NAME = "pictures-synthetic"
 
         const val POST_COUNT = 42
         const val PAGE = 10
@@ -595,7 +673,6 @@ class SyntheticNexus(
 
         /** The kinds the feed's posts take in turn from [KINDS_FROM] on: seven, so that each of the three authors has every one. */
         private val KINDS = listOf("image", "video", "link", "file", "article", NOTE, NOTE)
-        private val WITH_FILE = setOf("image", "video", "file")
         const val KINDS_FROM = 20
         private const val OUTSIDE_FROM = 700
         const val OUTSIDE_POSTS = 6
@@ -615,26 +692,27 @@ class SyntheticNexus(
 
         val VIEWER = Author(pubky("view"), "Synthetic Viewer")
         val ADA = Author(
-            pubky("ada1"),
+            pubky("aday"),
             "Fixture Ada",
-            bio = "An **invented** profile. Friends with pk:${pubky("cy33")}; more at https://ada.example.com/about",
+            bio = "An **invented** profile. Friends with pk:${pubky("cycy")}; more at https://ada.example.com/about",
             links = listOf(
                 "Website" to "https://ada.example.com/",
                 "" to "https://untitled.example.com/page",
-                "A friend here" to "https://pubky.app/profile/${pubky("bo22")}",
+                "A friend here" to "https://pubky.app/profile/${pubky("bobo")}",
                 "Mail" to "mailto:ada@example.com",
                 "Never shown" to "javascript:alert(1)",
             ),
             status = "working",
+            avatar = SyntheticPicture.PLAIN,
         )
-        val BO = Author(pubky("bo22"), "Sample Bo")
-        val CY = Author(pubky("cy33"), "Placeholder Cy")
+        val BO = Author(pubky("bobo"), "Sample Bo", avatar = SyntheticPicture.PLAIN)
+        val CY = Author(pubky("cycy"), "Placeholder Cy", avatar = SyntheticPicture.MISSING)
 
         /** Mentioned, never an author: the name is known only once it is looked up. */
         val DEE = Author(pubky("dee4"), "Mentioned Dee")
 
         /** Nobody follows them: their posts are in the reach All only. */
-        val OUTSIDER = Author(pubky("fay5"), "Outsider Fay")
+        val OUTSIDER = Author(pubky("fayo"), "Outsider Fay", avatar = SyntheticPicture.SLOW)
         val NAMELESS = Author(pubky("nona"), "")
 
         /** Has posts but no profile: users/by_ids leaves it out. */
@@ -659,17 +737,5 @@ class SyntheticNexus(
         fun postUri(author: Author, index: Int): String = "pubky://${author.id}/pub/pubky.app/posts/${postId(index)}"
 
         fun compositeId(author: Author, index: Int): String = "${author.id}:${postId(index)}"
-
-        private fun fileUri(author: Author, name: String): String = "pubky://${author.id}/pub/social/v1/files/SYNTHETIC$name.png"
-
-        /**
-         * The synthetic feed shows no media: every v1 URI is refused, so a post's attachments are counted, not built
-         * into file rows. The crate's real rules come with media previews.
-         */
-        val NO_V1_MEDIA = object : V1MediaNames {
-            override fun filename(uri: String): String? = null
-
-            override fun mediaType(filename: String): String = "application/octet-stream"
-        }
     }
 }

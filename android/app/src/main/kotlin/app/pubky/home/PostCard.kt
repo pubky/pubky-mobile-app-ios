@@ -44,6 +44,7 @@ import app.pubky.R
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusTag
+import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
@@ -61,13 +62,13 @@ import java.util.Locale
 
 /**
  * A post in the list, read only: the iPhone app's `PostCardView` (`PubkyApp/Views/Components/PostCardView.swift`) for a
- * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachment count,
- * then the tags and counts. With [openPost] the card is a button that opens its post ([openedPost]); the reposted post
+ * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachments
+ * ([PostMedia]), then the tags and counts. With [openPost] the card is a button that opens its post ([openedPost]); the reposted post
  * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), and with [openProfile] the author
  * opens their profile. Nothing else looks like a control: the counts are plain figures (iOS's pills are buttons), and the
- * collect pill and post menu, which only act, are left out. No picture is loaded.
+ * collect pill and post menu, which only act, are left out.
  *
- * [isExpanded] is the post on its own screen: all of its text, the full date and time under it in place of the age, and
+ * [isExpanded] is the post on its own screen: all of its text and media, the full date and time under it in place of the age, and
  * no opening of itself.
  *
  * The card is one accessibility item whose text is one list in the order the card is drawn: the repost line, the author,
@@ -131,7 +132,7 @@ fun PostCard(
         verticalArrangement = Arrangement.spacedBy(Spacing.s4),
     ) {
         if (reposted && !deleted) RepostLine()
-        AuthorRow(displayName(post), pubky = post.details.author, indexedAt = post.details.indexedAt.takeUnless { isExpanded }, now = now, open = openAuthor)
+        AuthorRow(displayName(post), post.author, pubky = post.details.author, indexedAt = post.details.indexedAt.takeUnless { isExpanded }, now = now, open = openAuthor)
         if (deleted) {
             Text(
                 text = stringResource(if (post.details.kind == "collection") R.string.post_collection_deleted else R.string.post_deleted),
@@ -149,8 +150,8 @@ fun PostCard(
                     if (originalText != null) PreviewText(originalText, mentionNames, links)
                 }
             }
-            val attachments = post.details.attachments.orEmpty().size
-            if (attachments > 0) AttachmentCount(attachments)
+            val attached = post.details.attachments.orEmpty().size
+            if (post.attachments.isNotEmpty()) PostMedia(post.attachments, showsAll = isExpanded) else if (attached > 0) AttachmentCount(attached)
         }
         if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
         if (!deleted) {
@@ -188,14 +189,14 @@ private fun RepostLine() {
  * lies behind the content and without semantics, and the card offers it as an action.
  */
 @Composable
-private fun AuthorRow(name: String?, pubky: String, indexedAt: Long?, now: Long, open: (() -> Unit)?) {
+private fun AuthorRow(name: String?, user: NexusUserDetails?, pubky: String, indexedAt: Long?, now: Long, open: (() -> Unit)?) {
     val reflows = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     val shownName = name ?: stringResource(R.string.post_unnamed)
     val author = @Composable {
         Box {
             if (open != null) BehindTap(open)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
-                Avatar(name = name, size = 40.dp)
+                Avatar(name = name, size = 40.dp, user = user)
                 Column {
                     Text(
                         text = shownName,
@@ -307,7 +308,7 @@ private fun PreviewText(text: RichText, mentionNames: MentionNames?, links: Post
 internal fun Modifier.previewSurface(): Modifier = clip(CardShape).background(PubkyColors.Secondary.copy(alpha = 0.5f))
 
 /**
- * What a preview shows: the post's author and age, then its [text]. A deleted post is the deleted line alone; one Nexus
+ * What a preview shows: the post's author and age, its [text], then its attachments, as a card shows them. A deleted post is the deleted line alone; one Nexus
  * does not have says "Post not found.".
  */
 @Composable
@@ -327,7 +328,7 @@ private fun PreviewContent(original: EmbeddedPost?, now: Long, text: @Composable
             val reflows = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
             Column(modifier = box, verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
-                    Avatar(name = name, size = 32.dp)
+                    Avatar(name = name, size = 32.dp, user = post.author)
                     Column {
                         Text(
                             text = name ?: shortPubky(post.details.author).uppercase(Locale.ROOT),
@@ -359,13 +360,13 @@ private fun PreviewContent(original: EmbeddedPost?, now: Long, text: @Composable
                     }
                 }
                 text()
-                if (post.attachments.isNotEmpty()) AttachmentCount(post.attachments.size)
+                if (post.attachments.isNotEmpty()) PostMedia(post.attachments)
             }
         }
     }
 }
 
-/** iOS's line for attachments it does not draw: Lucide paperclip and the count. Previews come in a later slice. */
+/** iOS's line for attachments Nexus has no details for, so that there is nothing to draw: Lucide paperclip and the count. */
 @Composable
 private fun AttachmentCount(count: Int) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
@@ -463,7 +464,7 @@ private fun accessibleDateTime(epochMillis: Long): String {
  * Replaces what this part of the card says with [phrase], as text: in the card's merged item it then takes its place in
  * the one list of text, in drawing order (see [PostCard]).
  */
-private fun Modifier.spokenText(phrase: String): Modifier = clearAndSetSemantics { text = AnnotatedString(phrase) }
+internal fun Modifier.spokenText(phrase: String): Modifier = clearAndSetSemantics { text = AnnotatedString(phrase) }
 
 @Composable
 private fun currentLocale(): Locale = LocalLocale.current.platformLocale
