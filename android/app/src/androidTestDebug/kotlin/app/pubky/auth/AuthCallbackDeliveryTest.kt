@@ -158,8 +158,13 @@ class AuthCallbackDeliveryTest {
     }
 
     private fun resumedActivity(): Activity {
-        waitUntil("the activity is on screen") { activities.resumed != null }
-        return onMain { activities.resumed!! }
+        // Taken by the read that finds it: by the next one, a link being delivered may have paused it.
+        var activity: Activity? = null
+        waitUntil("the activity is on screen") {
+            activity = activities.resumed
+            activity != null
+        }
+        return activity!!
     }
 
     private fun nextCallback(from: AuthCallbackInbox = inbox, timeoutMillis: Long = TIMEOUT_MILLIS): AuthCallback? =
