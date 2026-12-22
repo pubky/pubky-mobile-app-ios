@@ -163,6 +163,53 @@ class ProfileViewModelsTest {
     }
 
     @Test
+    fun aColdOfflineLaunchShowsTheStaleUserAndPeopleAndAPullAfterTheReconnectRefreshesThem() = test {
+        fun answer(name: String, count: Int): (NexusHttpRequest) -> NexusHttpResponse? =
+            { if (it.path == "/v1/user/$pubky") user(name) else people(0 until count) }
+        fun open(nexus: FakeProfileNexus): Pair<ProfileViewModel, UserListViewModel> {
+            val reader = app(nexus).reader
+            val list = UserListViewModel(reader, UserStreamSource.FOLLOWERS, pubky)
+            return ProfileViewModel(reader, pubky, SavedStateHandle()).also { it.onAppear() } to list.also { it.onAppear() }
+        }
+        open(FakeProfileNexus(answer("Before", 3)))
+        advanceUntilIdle()
+
+        now += 6 * userTtl
+        val nexus = FakeProfileNexus { null }
+        val (profile, list) = open(nexus)
+        advanceUntilIdle()
+        assertEquals("Before" to 3, profile.state.value.user?.details?.name to list.state.value.users.size)
+        assertEquals(LoadPhase.Loaded to LoadPhase.Loaded, profile.state.value.phase to list.state.value.phase)
+
+        nexus.answer = answer("After", 4)
+        val asked = nexus.requests.size
+        profile.onAppear()
+        list.onAppear()
+        advanceUntilIdle()
+        assertEquals("nothing by itself", asked, nexus.requests.size)
+        profile.refresh()
+        list.refresh()
+        advanceUntilIdle()
+        assertEquals("After" to 4, profile.state.value.user?.details?.name to list.state.value.users.size)
+    }
+
+    @Test
+    fun aProfileNeverReadSaysItCannotBeReachedOfflineAndRetryBringsIt() = test {
+        val nexus = FakeProfileNexus { null }
+        val holder = ProfileViewModel(app(nexus).reader, pubky, SavedStateHandle())
+        holder.onAppear()
+        advanceUntilIdle()
+        val phase = holder.state.value.phase
+        assertTrue("$phase", phase is LoadPhase.Failed && phase.error is NexusException.Network)
+
+        nexus.answer = { user("Here") }
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals("Here", holder.state.value.user?.details?.name)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+    }
+
+    @Test
     fun theOpenTabIsKeptInSavedState() = test {
         val nexus = FakeProfileNexus { user("Here") }
         val saved = SavedStateHandle()

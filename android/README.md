@@ -1076,7 +1076,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1150,6 +1150,14 @@ what iOS stores.
   record. Every later fetch tries to save it again.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
+- What that lets a reader see offline: the first page of each Home filter and profile list read before, each post opened (with its
+  parent and the first page of its replies), each profile opened, and the pictures on disk ([Pictures and attachments](#pictures-and-attachments)).
+  A post Home lists opens from Home's page without its replies. Not kept: later pages and a profile's tags. A mention or a tagger looked
+  up more than ten minutes ago shows its short key offline.
+- Nothing watches the network, as on iOS: once it is back, a pull, Retry or reaching the end of a list asks Nexus, and nothing does by itself.
+  A stale entry whose refresh fails stays; on Home the reason stands above the list, on a post or profile nothing says so.
+- A real account is restored with its homeserver, as on iOS: opened offline, it shows "Couldn't restore your session" and none of
+  this until Retry works.
 - `AppContainer` builds the one instance over the synthetic feed's directory and `RealNexus` the one over `nexus-cache/`, each once per
   process, and only in the debug build. When
   Android asks for memory back (`onTrimMemory` at `TRIM_MEMORY_BACKGROUND` and above, and before API 35 at
@@ -1548,6 +1556,9 @@ where `force-stop` and `-S` do not.
 | Decline | Make Ring's approval fail | "Pubky Ring couldn't complete the sign-in" | not run |
 | Restore | Signed in, launch with `-S` and no extra | Home, without a wallet | not run |
 | Offline restore and retry | Signed in, `adb shell cmd connectivity airplane-mode enable`, launch; then `disable`, Retry | "Couldn't restore your session", then Home | not run |
+| Reading offline | Signed in and online: scroll Home, open a post with replies and a profile, wait for their pictures. `airplane-mode enable`, open the same again, then a post not opened before | Home, the post, its replies, the profile and the pictures show; the other post shows without its replies, which say why | not run |
+| Process death offline | As above, then kill the app in the background and return to it, still offline | "Couldn't restore your session"; after `disable` and Retry, the screen and place from before, from the cache | not run |
+| Reconnect | Home open offline, pull; `disable`, wait a minute; pull again | The first pull says why it failed and keeps the posts; nothing changes by itself; the second brings new posts and the line goes | not run |
 | Preferences withheld | Signed in for the first time, go offline while "Restoring your session…" shows after the approval | "Couldn't load your settings" or a failed restore, never Home; Retry online shows Home | not run |
 | Return to the front | On Home, change the blur setting on web, leave and return | Home stays, also offline, and follows the setting once online | not run |
 | Real reading | Page Home well past the first page; open a post, its replies, a profile and each tab, a picture, an article | Real posts, people and pictures; paging goes on; back returns to the same place | not run |

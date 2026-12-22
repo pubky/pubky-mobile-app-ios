@@ -195,6 +195,30 @@ class PostDetailViewModelTest {
     }
 
     @Test
+    fun aColdOfflineLaunchShowsTheStaleThreadAndAPullAfterTheReconnectRefreshesIt() = test {
+        opened(FakeThread(post = post(POST, "old", replied = PARENT), parent = post(PARENT, "old parent")))
+        now += 60.minutes.inWholeMilliseconds
+        val nexus = FakeThread(
+            post = post(POST, "new", replied = PARENT),
+            parent = post(PARENT, "new parent"),
+            firstReplies = replies("R", 1_000, 4),
+        )
+        nexus.failing += Kind.entries
+        val holder = opened(nexus)
+        assertEquals(listOf("old", "old parent", "3"), listOf(holder.content, holder.parentContent, "${holder.replyIds.size}"))
+        assertEquals(LoadPhase.Loaded to LoadPhase.Loaded, holder.now.postPhase to holder.now.repliesPhase)
+
+        nexus.failing.clear()
+        val asked = nexus.requests.size
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals("nothing by itself", asked, nexus.requests.size)
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals(listOf("new", "new parent", "4"), listOf(holder.content, holder.parentContent, "${holder.replyIds.size}"))
+    }
+
+    @Test
     fun aSeedIsShownAtOnceAndKeptWhenThePostCannotBeRead() = test {
         val seed = checkNotNull(opened(FakeThread()).now.post)
         cache().removeAll()

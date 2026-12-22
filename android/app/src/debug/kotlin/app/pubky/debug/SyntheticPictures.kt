@@ -11,6 +11,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
+import java.io.IOException
 import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -96,12 +97,17 @@ class SyntheticPictures(private val latencyMillis: Long, private val pictureAt: 
     /** Paths answered with 503 for as long as they are here, whatever the picture is. */
     val failing: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
 
+    /** Every request fails, as without a network. */
+    @Volatile
+    var isOffline = false
+
     val client: OkHttpClient = PictureHttp.client().newBuilder().addInterceptor(::answer).build()
 
     private fun answer(chain: Interceptor.Chain): Response {
         val url = chain.request().url
         check(url.host == HOST) { "not the synthetic CDN: ${url.host}" }
         val path = url.encodedPath
+        if (isOffline) throw IOException("synthetic: offline")
         requests += path
         val picture = pictureAt(path)
         if (picture == SyntheticPicture.SLOW) {

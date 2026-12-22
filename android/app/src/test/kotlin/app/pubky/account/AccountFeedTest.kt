@@ -297,6 +297,37 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         assertEquals(1, nexus.firstPageRequests.size)
     }
 
+    /** As on iOS: a login cannot be restored without its homeserver, and what is cached waits behind that. */
+    @Test
+    fun aRelaunchOfflineShowsNoFeedUntilARetryRestoresTheLoginAndThenTheCachedPage() = onProcess { before ->
+        restore(before, session())
+        assertTrue(home(checkNotNull(before.feed)).isSuccess)
+        before.pictures.kept += "a picture"
+        val asked = nexus.requests.size
+
+        val relaunched = Process(this)
+        try {
+            relaunched.client.restoreFailure = GrantException.Network()
+            restore(relaunched, session())
+            assertEquals(AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE), relaunched.graph.engine.state.value)
+            assertNull(relaunched.feed)
+            relaunched.graph.onReturn()
+            runCurrent()
+            assertNull("a return to the front does not try again", relaunched.feed)
+            assertTrue("nothing of it is removed", cached.isNotEmpty())
+
+            relaunched.client.restoreFailure = null
+            relaunched.graph.retry()
+            runCurrent()
+            assertTrue("with the screens of the process before", relaunched.isContinued)
+            val reader = checkNotNull(relaunched.feed).reader
+            assertEquals(ids("NEW"), reader.read { repository, _ -> repository.cachedTimeline(FeedFilter(), PUBKY) }.valueOrNull?.posts?.map { it.id })
+            assertEquals(asked, nexus.requests.size)
+        } finally {
+            relaunched.scope.cancel()
+        }
+    }
+
     /** It has not activated the cache yet, and must not take it back for its account once another has it. */
     @Test
     fun aReaderFirstUsedAfterItsLoginEndedLeavesTheNextAccountsCacheAlone() = onProcess { process ->

@@ -882,6 +882,36 @@ class HomeTimelineViewModelTest {
         assertNull(holder.restoredAnchor)
     }
 
+    /** iOS watches no network either: what was missed is read when the reader pulls, retries or scrolls on, never by itself. */
+    @Test
+    fun aReconnectAfterAColdOfflineLaunchIsNoticedByAPullOrTheNextPageOnly() = test {
+        loaded()
+        now += 60.minutes.inWholeMilliseconds
+        val nexus = FakeNexus(firstPage = { Answer.Failure }, olderPage = { _, _ -> Answer.Failure })
+        val holder = holder(nexus)
+        holder.onAppear()
+        advanceUntilIdle()
+        holder.loadMore()
+        advanceUntilIdle()
+        assertTrue(holder.state.value.pagingError is NexusException.Network)
+
+        nexus.firstPage = { Answer.Body(page("LATER", 5_000_000)) }
+        nexus.olderPage = { _, _ -> Answer.Body(page("OLD", 1_000_000)) }
+        val asked = nexus.requests.size
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals("coming back to Home asks nothing", asked, nexus.requests.size)
+
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals("the cached page goes on from its own cursor", ids("NEW") + ids("OLD"), holder.ids)
+
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals(ids("LATER"), holder.ids)
+        assertNull(holder.state.value.lastError)
+    }
+
     // Muted authors
 
     /** The holder keeps every post, so paging past pages that are all muted goes on from Nexus's cursor, not a shown post's. */

@@ -185,7 +185,15 @@ class SyntheticNexus(
     /** Every request answered, in order. Read it under its own lock: requests are added from other threads. */
     val requests: MutableList<NexusHttpRequest> = java.util.Collections.synchronizedList(mutableListOf())
 
+    /** Without a network: every request fails, those for pictures too, and none is counted as answered. */
+    var isOffline: Boolean
+        get() = pictures.isOffline
+        set(value) {
+            pictures.isOffline = value
+        }
+
     override suspend fun execute(request: NexusHttpRequest): NexusHttpResponse {
+        if (isOffline) throw IOException("synthetic: offline")
         requests += request
         if (latencyMillis > 0) delay(latencyMillis)
         val url = URI(request.url)
