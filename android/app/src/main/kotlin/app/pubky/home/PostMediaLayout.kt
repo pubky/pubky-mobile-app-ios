@@ -44,7 +44,7 @@ internal val NexusFileDetails.isAudio: Boolean get() = contentType.startsWith("a
  * can post a picture of any shape, so the arithmetic never leaves the two limits, and neither side is less than a pixel.
  */
 internal fun singlePictureSize(available: Int, maxHeight: Int, shape: Float): IntSize {
-    val width = minOf(available.toFloat(), maxHeight * shape).roundToInt().coerceAtLeast(1)
-    val height = (width / shape).coerceAtMost(maxHeight.toFloat()).roundToInt().coerceAtLeast(1)
-    return IntSize(width, height)
+    val width = minOf(available.toFloat(), maxHeight * shape)
+    val height = (width / shape).coerceAtMost(maxHeight.toFloat())
+    return IntSize(width.roundToInt().coerceAtLeast(1), height.roundToInt().coerceAtLeast(1))
 }

@@ -69,6 +69,7 @@ class PostMediaLayoutTest {
     @Test
     fun aPictureOfAnExtremeShapeStaysWithinTheSameLimitsAndIsNeverNothing() {
         for (shape in listOf(1024f, 1e9f, Float.MAX_VALUE)) assertEquals("$shape", IntSize(900, 1), singlePictureSize(900, 1000, shape))
+        assertEquals("1 x 1024 at density 3", IntSize(1, 1152), singlePictureSize(900, 1152, 1f / 1024))
         for (shape in listOf(1f / 1024, 1e-9f, Float.MIN_VALUE)) assertEquals("$shape", IntSize(1, 1000), singlePictureSize(900, 1000, shape))
     }
 }
