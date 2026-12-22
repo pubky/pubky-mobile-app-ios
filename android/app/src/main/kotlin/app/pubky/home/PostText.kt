@@ -69,8 +69,9 @@ internal class LinkAction(val name: String, val link: PostLink, val open: () -> 
 
 /**
  * The most links a card offers TalkBack. Compose throws while describing an item with 32 custom actions or more
- * (`AndroidComposeViewAccessibilityDelegateCompat`, ui 1.13.1), and a post of short links can hold hundreds. The card's own
- * actions, for its author and for the post it reposts, come on top.
+ * (`AndroidComposeViewAccessibilityDelegateCompat`, ui 1.13.1), and a post of short links can hold hundreds. The files it offers
+ * ([MAX_FILE_ACTIONS]) come out of these; the card's own actions, four at most, come on top: its
+ * author, the post it reposts, and for each of the two posts what shows it when it is covered, or else opens its pictures.
  */
 internal const val MAX_LINK_ACTIONS = 24
 
@@ -78,7 +79,7 @@ internal const val MAX_LINK_ACTIONS = 24
  * The usable links of a card's [texts] (its own and the reposted post's, together), once per address and in order, each
  * named by its host, or by its address when another link shares the host; a post by its author, with its id when another
  * link shares the author; a profile, mentioned or linked, by the name in [mentionNames], else its short pubky, with the pubky when
- * another shares the name. Only the first [MAX_LINK_ACTIONS]: the links after them can be tapped but are not offered to
+ * another shares the name. Only the first [limit]: the links after them can be tapped but are not offered to
  * TalkBack. Links to [author], whom the card offers itself, are left out.
  */
 internal fun linkActions(
@@ -86,6 +87,7 @@ internal fun linkActions(
     links: PostLinkHandler,
     mentionNames: Map<String, String> = emptyMap(),
     author: PostLink.Profile? = null,
+    limit: Int = MAX_LINK_ACTIONS,
 ): List<LinkAction> {
     val usable = texts.flatMap { it.runs }.mapNotNull { it.link }.distinct().filter { it != author }
         .mapNotNull { link -> links.actionFor(link)?.let { link to it } }
@@ -93,7 +95,7 @@ internal fun linkActions(
         if (link is PostLink.Profile) mentionNames[link.pubky] ?: shortPubky(link.pubky) else InAppLinkResolver.PRODUCTION.label(link)
     }
     val uses = names.groupingBy { it }.eachCount()
-    return usable.take(MAX_LINK_ACTIONS).mapIndexed { index, (link, open) ->
+    return usable.take(limit).mapIndexed { index, (link, open) ->
         val name = names[index]
         val shared = uses.getValue(name) > 1
         val distinct = when {
@@ -123,11 +125,12 @@ internal fun rememberLinkActions(
     links: PostLinkHandler,
     mentionNames: MentionNames?,
     author: PostLink.Profile? = null,
+    limit: Int = MAX_LINK_ACTIONS,
 ): List<CustomAccessibilityAction> {
     val resources = LocalResources.current
     val names = mentionNames?.names?.collectAsStateWithLifecycle()?.value.orEmpty()
-    return remember(texts, links, resources, names, author) {
-        linkActions(texts, links, names, author).map { action ->
+    return remember(texts, links, resources, names, author, limit) {
+        linkActions(texts, links, names, author, limit).map { action ->
             val label = if (action.link is PostLink.Profile) R.string.post_a11y_open_profile else R.string.post_a11y_open_link
             CustomAccessibilityAction(resources.getString(label, action.name)) {
                 action.open()

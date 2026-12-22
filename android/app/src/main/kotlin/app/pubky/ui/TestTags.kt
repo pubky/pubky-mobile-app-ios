@@ -61,6 +61,13 @@ object TestTags {
     /** The "+N" of a card that leaves pictures or videos out. */
     const val POST_MEDIA_MORE = "post.mediaMore"
 
+    // The full-screen viewer (iOS's identifiers), and the picture or video on its page, by its file's URI.
+    const val MEDIA_VIEWER = "media.viewer"
+    const val MEDIA_VIEWER_CLOSE = "media.viewer.close"
+    const val MEDIA_VIEWER_COUNTER = "media.viewer.counter"
+
+    fun viewerPage(uri: String): String = "media.viewer.$uri"
+
     // What is drawn in the place of a picture attachment, and an avatar's picture once it is there.
     const val PICTURE_LOADED = "picture.loaded"
     const val PICTURE_LOADING = "picture.loading"

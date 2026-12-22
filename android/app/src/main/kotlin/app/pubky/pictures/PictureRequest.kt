@@ -15,6 +15,9 @@ data class PictureRequest(val url: String, val maxPixelSize: Int) {
         /** iOS `ImageRequest.steps`. */
         val STEPS = listOf(64, 128, 256, 512, 768, 1024, 1280, 1536, 2048)
 
+        /** A picture as large as any is decoded, for the full-screen viewer. */
+        fun largest(url: String): PictureRequest = PictureRequest(url, STEPS.last())
+
         /** A picture whose longest side is drawn [points] dp long at [density]. */
         fun of(url: String, points: Float, density: Float): PictureRequest {
             val pixels = ceil(points * density)

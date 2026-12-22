@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavHostController
@@ -25,6 +26,9 @@ import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
 import app.pubky.home.homeTimelineHolder
 import app.pubky.home.link
+import app.pubky.media.LocalMediaViewer
+import app.pubky.media.MediaViewer
+import app.pubky.media.MediaViewerHolder
 import app.pubky.moderation.LocalProtections
 import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
@@ -59,10 +63,14 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
     val openPost: (PostLink.Post) -> Unit = remember(navController) { { navController.openPost(it) } }
     val openProfile: (PostLink.Profile) -> Unit = remember(navController) { { navController.openProfile(it) } }
     val reader = container.homeReader
+    // One account's pictures never stay open over another's feed.
+    val mediaViewer = viewModel(key = "mediaViewer:${reader?.viewer}") { MediaViewerHolder() }
     CompositionLocalProvider(
         LocalPictures provides container.pictures(LocalContext.current),
         LocalProtections provides (container.protections ?: LocalProtections.current),
+        LocalMediaViewer provides mediaViewer,
     ) {
+        mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
         Scaffold(
             // Tags double as resource IDs, so UI Automator finds what Compose tests find.
             modifier = Modifier.semantics { testTagsAsResourceId = true },

@@ -20,7 +20,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
-  its pictures and other attachments (see [Pictures and attachments](#pictures-and-attachments)). Real
+  its pictures, which open in a full-screen viewer, and other attachments (see
+  [Pictures and attachments](#pictures-and-attachments)). Real
   feeds wait for the next part of M3, which puts one behind the signed-in viewer's own mutes and blur setting; saved feeds and
   link previews are missing too. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
@@ -82,6 +83,7 @@ Not yet: signing and a launcher icon.
 |------|-------|
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
+| `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/pictures/` | Pictures: where they may come from, the client that fetches them, and their loading and caches over Coil. |
@@ -644,7 +646,8 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
   reposted post (8 lines) or "Post not found." or the deleted placeholder, the
   [attachments](#pictures-and-attachments), tags and counts.
   A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), a tap on the
-  author opens their [profile](#profile), and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
+  author opens their [profile](#profile), one on a picture or a file opens that ([Pictures and attachments](#pictures-and-attachments)),
+  and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
   labels and counts are figures.
 - Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
@@ -653,8 +656,9 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
   and "Open the original post" are actions of the card, and so is each link in the text, and in the reposted post's ("Open
   link: example.com", or the whole address when two links share a host; "post by @…", with the post's id when two share an
   author; "Open profile of …" for a mention or a profile link, by name once it is known), and not also a link inside the
-  text. A mention of the card's own author is not offered twice. A card offers its first 24 links, so 26 actions at most: Compose fails on an item with 32 or more.
-  Later links can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule
+  text. A mention of the card's own author is not offered twice. "Open 2 pictures" and "Open file …" are actions too. A card
+  offers its first 24 links and files, at most 12 of them files, so 28 actions at most with its author, the reposted post and the
+  pictures of the two: Compose fails on an item with 32 or more. Later links and files can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule
   is 40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
   reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
 
@@ -871,20 +875,46 @@ Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMed
   picture not seen before takes its own shape when it arrives, as on iOS: Nexus does not say what that is. A picture of an
   extreme shape is a line within the same width and height (`singlePictureSize`).
 - A video is a tile with its name, an audio file and any other file a row with its name, and its size when Nexus knows it
-  (0.x files only). None can be played or opened yet, so none has a Play button or a download arrow. Nothing in the media is
-  a control: a tap on a picture does what a tap on the card does.
+  (0.x files only). Neither videos nor audio can be played yet, so none has a Play button, and a tap on one does what a tap on the
+  card does.
+- A file that is no picture, video or audio opens in the browser, as a web link in post text does (`openInBrowser`), at its `main`
+  address, and has iOS's download arrow. Only an address `PictureUrls.allows` accepts opens; without one the row is plain.
+- A tap on a picture, in a card, in the reposted post, in the parent above a reply and on the post's own screen, opens the full-screen
+  viewer on it, and so does the "+N", also on a video. The viewer (`app.pubky.media`, iOS's `MediaViewer`) holds every picture and
+  video of that post and no other's, one to a page, with "2/3" when there is more than one, and a close button. A video's page says
+  what it is and its name.
+- The viewer follows its post while the card it is in is composed: a refresh that changes the attachments changes its pages, and it closes when
+  the picture on screen, or the post, is gone. A card that is scrolled or rotated away, or gone from the list, leaves it as it is.
+- In the viewer a picture is the `main` variant at the largest size step, 2048 pixels. The card's own, still in memory, stands in until
+  it is there, and stays if it cannot be had. Both are drawn to fit the page, so nothing jumps.
+- Zoom (`ZoomState`, iOS's limits): pinch from 1 to 4 times, around the fingers; a double tap goes to 2.5 times at that point, or
+  back. A zoomed picture is moved up to its edges; from an edge a further swipe turns the page. At its normal size it is pulled down to
+  close, past 120 dp or with a flick, while the screen under it shows through. No library: Compose's gestures were enough.
+- The viewer is a window of its own over everything, so back closes it and the list under it has not moved. It belongs to the
+  activity (`MediaViewerHolder`), so rotation keeps it and its page, though the zoom starts again. After process death it is closed.
 - Which attachments: v1 addresses are read by the shared crate's rules (`CrateV1MediaNames`) and asked for at
   `/v1/static/files/`; only 0.x ones are looked up with `files/by_ids` (see [Nexus](#nexus)). When Nexus knows none of a
   post's attachments, the card says how many there are.
 - TalkBack hears the attachments as one phrase of the card, in the place they are drawn: "2 pictures: a.png, b.png", then
   videos, how many more there are, audio files and other files. A v1 file has no name but its hash, which is read out, as
-  on iOS.
+  on iOS. The card offers "Open 2 pictures, 1 video" as one action, on the first picture, "… of the original post" when both posts of
+  a quote have some, and each file by name, numbered when two share one. In the viewer each page says its file's name, the
+  counter "2 of 3", also when the page turns, and Close is a button.
 
-Where Android departs from iOS: no full-screen viewer, player or opening of files yet; the file being published is not
-shown from the device, as there is no publishing; the place of a picture seen before is held at its own shape.
+Where Android departs from iOS:
 
-Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLoadsTest`, `PostMediaLayoutTest` and
-`SyntheticNexusTest` (JVM) and by `PicturesTest`, `SinglePictureTest` and `MediaJourneyTest` (emulator).
+- No player yet, so a video's page in the viewer says what it is, where iOS plays it.
+- Pictures and files are actions of the card's one item, where VoiceOver finds a button for each.
+- A file opens at once, as every web link here does: "Leave Pubky?" is not on Android yet.
+- The viewer leaves the status bar visible: hiding it would move the list behind. A pulled picture follows the finger exactly and zoom
+  stops at its limits, without iOS's rubber band.
+- The file being published is not shown from the device, as there is no publishing; the place of a picture seen before is held at its
+  own shape.
+
+Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLoadsTest`, `PostMediaLayoutTest`, `ViewedMediaTest`,
+`ZoomStateTest`, `MediaOpenerTest` and `SyntheticNexusTest` (JVM) and by `PicturesTest`, `SinglePictureTest`, `MediaJourneyTest` and
+`MediaViewerJourneyTest` (emulator). Pinching, pulling and double-tapping by touch have no emulator test: their rules are
+`ZoomStateTest`'s.
 
 ### Moderation and mutes
 
@@ -902,6 +932,8 @@ Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLo
 - A tap on the placeholder shows the post for the rest of the process, everywhere, and does not open it. For TalkBack the card
   says "Post content moderated." where the text would be and offers "Show blurred content" as an action. Nothing of
   the content is said or offered: no text, attachment name or link.
+- Nothing covered can be opened: its pictures and files have no tap and no action (`rememberMediaOpener`), and a viewer open on a post
+  that is covered closes.
 - A blurred post's pictures are not requested until it is shown, as on iOS.
 - The picture of someone the moderation account flagged is blurred by 4 dp under an eye-off icon until it is tapped, and the tap
   does not open them. It is requested all the same, as on iOS. Before Android 12 (API 31) `Modifier.blur` does nothing, so the

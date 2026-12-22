@@ -66,8 +66,8 @@ import java.util.Locale
  * A post in the list, read only: the iPhone app's `PostCardView` (`PubkyApp/Views/Components/PostCardView.swift`) for a
  * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachments
  * ([PostMedia]), then the tags and counts. With [openPost] the card is a button that opens its post ([openedPost]); the reposted post
- * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), and with [openProfile] the author
- * opens their profile. Nothing else looks like a control: the counts are plain figures (iOS's pills are buttons), and the
+ * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), a picture and a file ([MediaOpener]),
+ * and with [openProfile] the author opens their profile. Nothing else looks like a control: the counts are plain figures (iOS's pills are buttons), and the
  * collect pill and post menu, which only act, are left out.
  *
  * A moderated post shows [ModeratedContent] instead of its text and attachments until the viewer chooses to see it; the
@@ -81,8 +81,8 @@ import java.util.Locale
  * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
- * label says it. Activating the item opens the post. The author, the reposted post and each link in the card's text and the reposted
- * post's, up to [MAX_LINK_ACTIONS] links for the card, are actions of the item and not controls inside it, so TalkBack
+ * label says it. Activating the item opens the post. The author, the reposted post, the pictures of both posts, and each link and
+ * file of both, up to [MAX_LINK_ACTIONS] for the card, are actions of the item and not controls inside it, so TalkBack
  * offers each once.
  */
 @Composable
@@ -112,6 +112,12 @@ fun PostCard(
     val blurred = !deleted && protections.isBlurred(post.id, post.post.tags)
     val embedded = if (deleted || !reposted) null else post.original?.takeUnless { it.isTombstone }?.asTimelinePost()
     val originalBlurred = embedded != null && protections.isBlurred(embedded.id, embedded.post.tags)
+    // Before any return: a viewer open on the post follows it.
+    val media = rememberMediaOpener(post, hidesMedia = deleted || blurred)
+    val originalMedia = rememberMediaOpener(
+        if (deleted || !reposted) null else post.original?.asTimelinePost(),
+        hidesMedia = embedded == null || originalBlurred,
+    )
     if (blurred && post.details.kind == COLLECTION) {
         ModeratedCollection(post.id, modifier) { protections.reveal(post.id) }
         return
@@ -124,7 +130,9 @@ fun PostCard(
     val openOriginalLabel = stringResource(R.string.post_a11y_open_original)
     val revealLabel = stringResource(R.string.post_moderated_show)
     val revealOriginalLabel = stringResource(R.string.post_moderated_show_original)
-    val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links, mentionNames, author)
+    val files = remember(media, originalMedia) { fileActions(listOfNotNull(media, originalMedia)) }
+    val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links, mentionNames, author, MAX_LINK_ACTIONS - files.size)
+    val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded)
     val actions = buildList {
         if (openAuthor != null) add(CustomAccessibilityAction(openAuthorLabel) { openAuthor(); true })
         if (openOriginal != null && original != opened) add(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true })
@@ -133,6 +141,7 @@ fun PostCard(
             add(CustomAccessibilityAction(if (blurred) revealOriginalLabel else revealLabel) { protections.reveal(embedded.id); true })
         }
         addAll(linkActions)
+        addAll(mediaActions)
     }
     Column(
         modifier = modifier
@@ -168,13 +177,19 @@ fun PostCard(
                 PostText(text, mentionNames, links, maxLines = lines, modifier = Modifier.testTag(TestTags.POST_TEXT))
             }
             if (reposted) {
-                RepostPreview(original = post.original, now = now, open = openOriginal, reveal = if (originalBlurred) revealOf(protections, embedded) else null) {
+                RepostPreview(
+                    original = post.original,
+                    now = now,
+                    media = originalMedia,
+                    open = openOriginal,
+                    reveal = if (originalBlurred) revealOf(protections, embedded) else null,
+                ) {
                     if (originalText != null) PreviewText(originalText, mentionNames, links)
                 }
             }
             val attached = post.details.attachments.orEmpty().size
             if (!blurred) {
-                if (post.attachments.isNotEmpty()) PostMedia(post.attachments, showsAll = isExpanded) else if (attached > 0) AttachmentCount(attached)
+                if (post.attachments.isNotEmpty()) PostMedia(post.attachments, media, showsAll = isExpanded) else if (attached > 0) AttachmentCount(attached)
             }
         }
         if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
@@ -298,10 +313,17 @@ private fun BoxScope.BehindTap(open: () -> Unit) =
  * the card's one accessibility item, which offers this as an action instead.
  */
 @Composable
-private fun RepostPreview(original: EmbeddedPost?, now: Long, open: (() -> Unit)?, reveal: (() -> Unit)?, text: @Composable () -> Unit) {
+private fun RepostPreview(
+    original: EmbeddedPost?,
+    now: Long,
+    media: MediaOpener?,
+    open: (() -> Unit)?,
+    reveal: (() -> Unit)?,
+    text: @Composable () -> Unit,
+) {
     Box(Modifier.fillMaxWidth().testTag(TestTags.POST_REPOST_PREVIEW).previewSurface()) {
         if (open != null) BehindTap(open)
-        PreviewContent(original, now, reveal, text)
+        PreviewContent(original, now, media, reveal, text)
     }
 }
 
@@ -325,8 +347,11 @@ internal fun ParentPreview(
     val reveal = if (shown != null && protections.isBlurred(shown.id, shown.post.tags)) revealOf(protections, shown) else null
     val revealLabel = stringResource(R.string.post_moderated_show)
     val text = if (reveal != null) null else parent?.let { shownText(it.post.details, textCache) }
-    val linkActions = rememberLinkActions(listOfNotNull(text), links, mentionNames)
-    val actions = if (reveal != null) listOf(CustomAccessibilityAction(revealLabel) { reveal(); true }) else linkActions
+    val media = rememberMediaOpener(parent?.asTimelinePost(), hidesMedia = shown == null || reveal != null)
+    val files = remember(media) { fileActions(listOfNotNull(media)) }
+    val linkActions = rememberLinkActions(listOfNotNull(text), links, mentionNames, limit = MAX_LINK_ACTIONS - files.size)
+    val mediaActions = rememberMediaActions(media, original = null, files, isExpanded = false)
+    val actions = if (reveal != null) listOf(CustomAccessibilityAction(revealLabel) { reveal(); true }) else linkActions + mediaActions
     val open = parent?.asTimelinePost()?.link
     Box(
         modifier
@@ -341,7 +366,7 @@ internal fun ParentPreview(
                 },
             ),
     ) {
-        PreviewContent(parent, now, reveal) { if (text != null) PreviewText(text, mentionNames, links) }
+        PreviewContent(parent, now, media, reveal) { if (text != null) PreviewText(text, mentionNames, links) }
     }
 }
 
@@ -357,7 +382,7 @@ internal fun Modifier.previewSurface(): Modifier = clip(CardShape).background(Pu
  * does not have says "Post not found.". With [reveal] the post is moderated: a placeholder stands in for text and attachments.
  */
 @Composable
-private fun PreviewContent(original: EmbeddedPost?, now: Long, reveal: (() -> Unit)?, text: @Composable () -> Unit) {
+private fun PreviewContent(original: EmbeddedPost?, now: Long, media: MediaOpener?, reveal: (() -> Unit)?, text: @Composable () -> Unit) {
     val box = Modifier.fillMaxWidth().padding(Spacing.s4)
     when {
         original == null -> Text(stringResource(R.string.post_not_found), style = CaptionStyle, color = PubkyColors.MutedForeground, modifier = box)
@@ -408,7 +433,7 @@ private fun PreviewContent(original: EmbeddedPost?, now: Long, reveal: (() -> Un
                     ModeratedContent(post.details.kind, reveal)
                 } else {
                     text()
-                    if (post.attachments.isNotEmpty()) PostMedia(post.attachments)
+                    if (post.attachments.isNotEmpty()) PostMedia(post.attachments, media)
                 }
             }
         }
