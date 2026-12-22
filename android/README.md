@@ -17,8 +17,9 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
   drawables (ISC licence beside the font's).
 - The read-only Nexus client (`app.pubky.nexus`), which nothing calls yet: the iPhone app's Nexus v1 transport, its
-  models and endpoint builders for posts, streams, users and files, post hydration and attachment resolution, with JVM
-  tests over synthetic fixtures (see [Nexus](#nexus)).
+  models and endpoint builders for posts, streams, users and files, post hydration and attachment resolution, and the
+  iPhone app's account-scoped persistent read cache (`NexusCache`) with the local-first reads on top of it, with JVM
+  tests over synthetic fixtures and real temporary directories (see [Nexus](#nexus) and [Nexus cache](#nexus-cache)).
 - The shared Rust crate inside the app: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and x86_64
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
@@ -355,9 +356,9 @@ Then add the macOS and Windows `aapt2` entries again if the AGP version changed 
 
 `app.pubky.nexus` reads Nexus, the public, unauthenticated index of Pubky data, as the iPhone app does
 (`../PubkyApp/Nexus/`): `NexusClient` over `OkHttpNexusTransport`, `NexusEndpoints`, the wire models, `FeedFilter`,
-`SocialUri`, and `NexusRepository` for timelines, replies, posts, users and their hydration. Nothing builds it yet: no
-screen, no `AppContainer` entry, so the app makes no Nexus request. The cache, the bootstrap, bookmarks, hot, search and
-notifications come in later slices.
+`SocialUri`, and `NexusRepository` for timelines, replies, posts, users and their hydration, with the cache in front
+([Nexus cache](#nexus-cache)). Nothing builds it yet: no screen, no `AppContainer` entry, so the app makes no Nexus
+request and writes no cache file. The bootstrap, bookmarks, hot, search and notifications come in later slices.
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
@@ -374,6 +375,46 @@ notifications come in later slices.
   crate's `v1_media_filename` and `media_type_for_filename`; the repository takes them as `V1MediaNames`, which
   `rust-adapter` does not expose yet, and the JVM tests use a stand-in that follows the crate's own tests.
 - R8: kotlinx.serialization and OkHttp ship their own rules; the app adds none.
+
+### Nexus cache
+
+`NexusCache` is the iPhone app's `NexusCache` (`../PubkyApp/Nexus/NexusCache.swift`) without its file table, which
+comes with deletions. `NexusRepository`'s `cached…` reads answer from it alone; its `fetch…` reads ask Nexus and store
+what iOS stores.
+
+- Entries are JSON files in `nexus-cache/` under `Context.cacheDir` (`NexusCache.DIRECTORY_NAME`), which the system may
+  purge and which is never backed up. Each file is named by the SHA-256 of its key and holds the value and when it was
+  stored. A memory layer bounded in bytes (16 MiB, least recently used out first, down to 90% when full) fronts them;
+  `trimMemory()` empties it and the files still answer. An entry bigger than the whole budget stays on disk only.
+- A write goes to a temporary file renamed over the entry, so a killed process leaves the old entry or the new one. A
+  file that cannot be read or decoded (corrupt, truncated, another shape) is a miss; a failed write is dropped and never
+  fails the read that caused it. Disk work runs on `Dispatchers.IO` and one mutex orders every operation, as iOS's
+  actor does.
+- Account and format: `activate(pubky)` compares the recorded owner (`owner`: the pubky and `NexusCache.FORMAT`) and
+  wipes every file of another account, another format or no known owner before anything is read. Android counts its
+  own formats from 1; the constant's comment says when to bump it. The wipe deletes the owner record first and writes
+  the new one last, after every entry is gone, so a wipe cut short leaves nothing readable under any owner, and one
+  that cannot remove a file leaves the cache inactive. `removeAll()` (sign-out) wipes and deactivates.
+- Lifetimes and keys are iOS's: posts, replies and timelines are fresh for 5 minutes, users for 10 (`NexusPolicy`).
+  Keys are iOS's strings (`NexusRepository.Key`): every key of an endpoint that takes `viewer_id` carries the viewer
+  (`-` for none), and `user:{pubky}` (public profile details) is shared by every viewer. A timeline fetch stores its
+  first page (later pages are not stored), a post fetch the post under the id Nexus answered with, a replies fetch the
+  page, a user fetch the view; every fetch also stores the details of each user it decoded, and hydration reuses fresh
+  ones without a request. `fetchUserDetails(pubky)` (`v1/user/{id}/details`) is not cached, as on iOS.
+- What survives a restart: every entry on disk, while the same account is activated in the same format and the system
+  has not purged the cache directory. The memory layer does not.
+
+Where Android departs from iOS, and why:
+
+- Nothing is read or written before `activate` has checked the owner, nor after `removeAll`. iOS reads and writes an
+  unactivated cache.
+- A fetch stores nothing until it has succeeded, then everything in one locked step; one that fails or is cancelled
+  part-way stores nothing. iOS stores a fetch's users as soon as they arrive.
+- An answer that arrives after the account changed or the cache was wiped is dropped: each fetch carries the cache's
+  `epoch()` from its start, and every change of owner and every wipe moves it on. iOS writes such an answer into the
+  next account's cache, under the previous viewer's keys.
+- An entry stored after the current time (the clock was set back) is stale, so it is shown and refreshed. iOS counts it
+  as fresh until the clock passes its lifetime again.
 
 ## Never committed
 

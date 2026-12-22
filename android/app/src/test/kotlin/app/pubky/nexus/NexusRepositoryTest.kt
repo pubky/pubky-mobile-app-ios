@@ -18,18 +18,26 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 
-/** Hydration and attachment resolution, against a recording fake of Nexus over the synthetic fixtures. */
+/**
+ * Hydration and attachment resolution, against a recording fake of Nexus over the synthetic fixtures. The cache is
+ * never activated here, so it reads and keeps nothing: NexusRepositoryCacheTest covers it.
+ */
 class NexusRepositoryTest {
     @get:Rule
     val timeout: Timeout = Timeout.seconds(30)
+
+    @get:Rule
+    val folder = TemporaryFolder()
 
     private val endpoints = NexusEndpoints(NexusConfiguration.PRODUCTION)
 
     private fun repository(responder: (NexusHttpRequest) -> NexusHttpResponse = FixtureNexus()): Pair<NexusRepository, RecordingTransport> {
         val transport = RecordingTransport(responder)
-        return NexusRepository(NexusClient(transport), endpoints, CrateRulesV1MediaNames) to transport
+        val cache = NexusCache(folder.newFolder())
+        return NexusRepository(NexusClient(transport), endpoints, CrateRulesV1MediaNames, cache) to transport
     }
 
     private fun <T> run(block: suspend () -> T): T = runBlocking { withTimeout(10_000) { block() } }
