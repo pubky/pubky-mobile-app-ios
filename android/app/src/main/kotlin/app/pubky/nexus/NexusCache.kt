@@ -78,6 +78,9 @@ sealed interface LocalFirstRead<out T> {
  *
  * All disk work runs on [ioDispatcher], never the caller's thread, and one [Mutex] orders every operation, as iOS's
  * actor does, so concurrent coroutines see each write whole.
+ *
+ * There must be exactly one live instance per [directory] in the process: the lock, the owner and the epoch belong to
+ * the instance, so two instances on one directory could mix accounts. The app is to create it once, in `AppContainer`.
  */
 class NexusCache(
     private val directory: File,
@@ -154,6 +157,10 @@ class NexusCache(
     /**
      * Stores every write, in order and with one timestamp, or none: when the cache is inactive or its [epoch] has moved
      * on from [epoch], all are dropped and the result is false. One that cannot be encoded is skipped alone.
+     *
+     * Cancellation: a caller cancelled before the step starts (while it waits for the lock) stores nothing. Once it has
+     * started, the step does not suspend, so it stores everything, never a part, even when the caller is cancelled
+     * meanwhile and gets a `CancellationException` on return.
      */
     suspend fun writeAll(writes: List<CacheWrite<*>>, epoch: Long): Boolean = locked {
         if (owner == null || epoch != epochCounter.get()) return@locked false

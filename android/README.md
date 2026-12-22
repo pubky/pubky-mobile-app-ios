@@ -383,7 +383,8 @@ comes with deletions. `NexusRepository`'s `cached…` reads answer from it alone
 what iOS stores.
 
 - Entries are JSON files in `nexus-cache/` under `Context.cacheDir` (`NexusCache.DIRECTORY_NAME`), which the system may
-  purge and which is never backed up. Each file is named by the SHA-256 of its key and holds the value and when it was
+  purge and which is never backed up. There must be one live instance per directory: the lock, the owner and the
+  epoch belong to the instance. Each file is named by the SHA-256 of its key and holds the value and when it was
   stored. A memory layer bounded in bytes (16 MiB, least recently used out first, down to 90% when full) fronts them;
   `trimMemory()` empties it and the files still answer. An entry bigger than the whole budget stays on disk only.
 - A write goes to a temporary file renamed over the entry, so a killed process leaves the old entry or the new one. A
@@ -408,8 +409,10 @@ Where Android departs from iOS, and why:
 
 - Nothing is read or written before `activate` has checked the owner, nor after `removeAll`. iOS reads and writes an
   unactivated cache.
-- A fetch stores nothing until it has succeeded, then everything in one locked step; one that fails or is cancelled
-  part-way stores nothing. iOS stores a fetch's users as soon as they arrive.
+- A fetch stores nothing until it has succeeded, then everything in one locked step; one that fails, or is cancelled
+  before that step starts, stores nothing, and one whose step has started stores everything. The users it decoded are
+  stamped at that step, not on arrival, and a later hydration pass of the same fetch reuses them without a request. iOS
+  stores a fetch's users as soon as they arrive, and its later pass finds them fresh in the cache.
 - An answer that arrives after the account changed or the cache was wiped is dropped: each fetch carries the cache's
   `epoch()` from its start, and every change of owner and every wipe moves it on. iOS writes such an answer into the
   next account's cache, under the previous viewer's keys.

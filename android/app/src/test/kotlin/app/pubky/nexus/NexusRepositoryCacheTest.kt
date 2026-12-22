@@ -7,6 +7,7 @@ import app.pubky.nexus.Fixtures.VIEWER
 import app.pubky.nexus.Fixtures.compositeId
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
@@ -26,6 +27,7 @@ import org.junit.rules.Timeout
 import java.io.File
 import java.io.IOException
 import java.util.Collections
+import kotlin.coroutines.cancellation.CancellationException
 
 /**
  * The repository's local-first reads over a real cache directory and a fake Nexus: what each fetch stores and under
@@ -169,11 +171,30 @@ class NexusRepositoryCacheTest {
 
     @Test
     fun aPostFetchStoresThePostUnderTheIdNexusGaveAndItsAuthor() = test {
+        // Asked for P77, Nexus answers P3 (the fixture whatever the path).
         val app = launchApp()
-        val post = app.repository.fetchPost(AUTHOR_C, Fixtures.id(3), VIEWER)
+        val post = app.repository.fetchPost(AUTHOR_C, Fixtures.id(77), VIEWER)
 
+        assertEquals(compositeId(AUTHOR_C, 3), post.id)
         assertEquals(LocalFirstRead.Fresh(post), app.repository.cachedPost(compositeId(AUTHOR_C, 3), VIEWER))
+        assertEquals(LocalFirstRead.Miss, app.repository.cachedPost(compositeId(AUTHOR_C, 77), VIEWER))
         assertEquals(post.author, app.cachedUserDetails(AUTHOR_C))
+    }
+
+    @Test
+    fun aColdFetchAsksForEachAuthorOnceAcrossItsPostsAndOriginals() = test {
+        val app = launchApp()
+        val page = app.repository.fetchTimeline(filter, VIEWER)
+
+        assertEquals(
+            "the originals' author came with the page's authors",
+            listOf(listOf(AUTHOR_A, AUTHOR_B, AUTHOR_C).sorted()),
+            app.transport.requestsTo("/v1/stream/users/by_ids").map { it.bodyStrings("user_ids") },
+        )
+        val originals = page.posts.mapNotNull { it.original }
+        assertEquals(2, originals.size)
+        for (original in originals) assertEquals(AUTHOR_B, original.author?.id)
+        assertEquals(LocalFirstRead.Fresh(page), app.repository.cachedTimeline(filter, VIEWER))
     }
 
     @Test
@@ -347,6 +368,38 @@ class NexusRepositoryCacheTest {
         assertNull(app.cachedUserDetails(AUTHOR_A))
         assertEquals(LocalFirstRead.Miss, app.repository.cachedTimeline(filter, VIEWER))
         ownerOnly(app.directory)
+    }
+
+    @Test
+    fun aFetchCancelledWhileItsCommitRunsStoresEverything() = test {
+        // The commit reads the clock once it holds the lock: cancelling the fetch there is cancelling it mid-commit. On a
+        // cold cache nothing else in the fetch reads the clock.
+        var fetch: Job? = null
+        val directory = folder.newFolder()
+        val cache = NexusCache(directory, now = { fetch?.cancel(); now })
+        cache.activate(VIEWER)
+        val repository = NexusRepository(NexusClient(ScriptedTransport(::fixtures)), endpoints, CrateRulesV1MediaNames, cache)
+
+        var outcome: Throwable? = null
+        coroutineScope {
+            fetch = launch {
+                try {
+                    repository.fetchTimeline(filter, VIEWER)
+                } catch (e: CancellationException) {
+                    outcome = e
+                    throw e
+                }
+            }
+        }
+
+        assertTrue("the caller was cancelled: $outcome", outcome is CancellationException)
+        val stored = NexusCache(directory, now = { now }).also { it.activate(VIEWER) }
+        val repositoryAfter = NexusRepository(NexusClient(ScriptedTransport(offline)), endpoints, CrateRulesV1MediaNames, stored)
+        val page = repositoryAfter.cachedTimeline(filter, VIEWER)
+        assertTrue("the page was stored: $page", page is LocalFirstRead.Fresh && page.value.posts.size == 8)
+        for (author in listOf(AUTHOR_A, AUTHOR_B, AUTHOR_C)) {
+            assertNotNull("and every author: $author", stored.read(NexusRepository.Key.user(author), NexusUserDetails.serializer()))
+        }
     }
 
     /** Starts a timeline fetch as [VIEWER] that waits for [release] once Nexus has its request, runs [meanwhile], lets it finish. */

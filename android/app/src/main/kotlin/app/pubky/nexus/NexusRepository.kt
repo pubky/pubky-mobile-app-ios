@@ -86,8 +86,10 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
  * Each `cached…` read answers from [cache] alone (fresh, stale or miss, with iOS's lifetimes in [NexusPolicy]); its
  * `fetch…` counterpart asks Nexus and stores what iOS stores under the same [Key]. Every user a fetch decodes has its
  * details stored under [Key.user], and fresh ones are reused by hydration without a request. Unlike iOS, a fetch stores
- * nothing until it has succeeded, and then everything at once: a fetch that fails or is cancelled part-way writes
- * nothing, and one that finishes after the cache changed owner or was wiped is dropped ([NexusCache.epoch]).
+ * nothing until it has succeeded, and then everything at once, so the users it decoded are stamped with the moment of
+ * that commit, not of their arrival: a fetch that fails, or is cancelled before its commit starts, writes nothing; one
+ * whose commit has started writes everything, never a part; and one that finishes after the cache changed owner or was
+ * wiped is dropped ([NexusCache.epoch]). Within one fetch, a user already decoded is not asked for again.
  */
 class NexusRepository(
     private val client: NexusClient,
@@ -117,11 +119,14 @@ class NexusRepository(
 
     /**
      * What one fetch will store, held back until it has succeeded. [epoch] is the cache's when the fetch started; a
-     * commit after the cache changed owner or was wiped is dropped.
+     * commit after the cache changed owner or was wiped is dropped. [users] are the details this fetch has decoded so
+     * far: iOS stores them on arrival and its next hydration pass finds them fresh in the cache, so a later pass here
+     * looks in [users] before asking Nexus again.
      */
     private inner class Pending {
         val epoch: Long = cache.epoch()
         private val writes = mutableListOf<CacheWrite<*>>()
+        val users = HashMap<String, NexusUserDetails>()
 
         fun <T> store(key: String, serializer: KSerializer<T>, value: T) {
             writes += CacheWrite(key, serializer, value)
@@ -129,9 +134,18 @@ class NexusRepository(
 
         /** Each user's details under [Key.user] (iOS `remember`, without the moderation flags). */
         fun rememberUsers(users: List<NexusUser>) {
-            for (user in users) store(Key.user(user.details.id), NexusSerializers.userDetails, user.details)
+            for (user in users) {
+                store(Key.user(user.details.id), NexusSerializers.userDetails, user.details)
+                // The first of a repeated user wins, as in the request's answer.
+                this.users.putIfAbsent(user.details.id, user.details)
+            }
         }
 
+        /**
+         * Stores everything in one step of the cache ([NexusCache.writeAll]). A fetch cancelled before this starts
+         * stores nothing; once it has started, it stores everything, never a part, even if the caller is cancelled
+         * meanwhile and gets a `CancellationException`: every answer had arrived and the epoch was checked.
+         */
         suspend fun commit() {
             if (writes.isNotEmpty()) cache.writeAll(writes, epoch)
         }
@@ -334,7 +348,8 @@ class NexusRepository(
         val authors = HashMap<String, NexusUserDetails>()
         val missingAuthors = mutableListOf<String>()
         for (pubky in posts.map { it.details.author }.toSet()) {
-            val known = knownUsers[pubky] ?: freshUserDetails(pubky)
+            // Given, then decoded earlier in this fetch, then fresh in the cache; else asked for.
+            val known = knownUsers[pubky] ?: pending.users[pubky] ?: freshUserDetails(pubky)
             if (known != null) authors[pubky] = known else missingAuthors += pubky
         }
         if (missingAuthors.isNotEmpty()) {

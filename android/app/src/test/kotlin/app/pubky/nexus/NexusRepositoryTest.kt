@@ -68,9 +68,10 @@ class NexusRepositoryTest {
             fileLookups.map { it.bodyStrings("uris") },
         )
 
-        // The requests, in order: the stream, the page's authors and files, the originals, their authors and files.
+        // The requests, in order: the stream, the page's authors and files, the originals and their files. The
+        // originals' author (B) came with the page's authors, so it is not asked for again (iOS finds it in its cache).
         assertEquals(
-            listOf("/v1/stream/posts", "/v1/stream/users/by_ids", "/v0/files/by_ids", "/v1/stream/posts/by_ids", "/v1/stream/users/by_ids", "/v0/files/by_ids"),
+            listOf("/v1/stream/posts", "/v1/stream/users/by_ids", "/v0/files/by_ids", "/v1/stream/posts/by_ids", "/v0/files/by_ids"),
             transport.requests.map { it.path },
         )
         assertEquals(listOf(AUTHOR_A, AUTHOR_B, AUTHOR_C).sorted(), transport.requestsTo("/v1/stream/users/by_ids")[0].bodyStrings("user_ids"))
