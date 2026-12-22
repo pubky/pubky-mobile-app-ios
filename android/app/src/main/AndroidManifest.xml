@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- The wallets a sign-in is handed to (app.pubky.auth.AuthSigner): Android 11 and later hides an installed app that
+         is not declared here. Pubky Ring's announced replacement, Pubky Ring, and Bitkit. -->
+    <queries>
+        <package android:name="app.pubkyring" />
+        <package android:name="to.pubky.ring" />
+        <package android:name="to.bitkit" />
+    </queries>
+
     <!-- Nothing is backed up or transferred to another device until the account data rules exist (plan M3):
          data_extraction_rules covers Android 12 and later, backup_rules earlier versions.
          The icon is the platform's default until the design provides the launcher icon. -->
@@ -14,12 +22,24 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Pubky">
 
+        <!-- singleTask: a callback link goes to the running activity whichever app sends it, and never opens a second. -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Pubky Ring's way back (app.pubky.auth.AuthCallbackLinks). Any app or web page can send these links. The
+                 scheme is set per build type by authCallbackScheme in app/build.gradle.kts. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="auth"
+                    android:scheme="${authCallbackScheme}" />
             </intent-filter>
         </activity>
     </application>

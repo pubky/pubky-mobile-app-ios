@@ -377,7 +377,8 @@ MacBook with an ARM64 image. This Linux server has no KVM. Record each result in
 
   On an API 28 image, both are visible without `<queries>`.
 - **Neither installed (decision 2).** Each signer button opens its wallet's Google Play page, with no crash and no live
-  attempt left behind.
+  attempt left behind. Regtest Bitkit (`to.bitkit.dev`) is the exception: it has no Play page, and what its button does
+  is an open question above.
 - **Manual return.** After Bitkit approves, or after Ring approves without callbacks, switching back through Recents
   and through Back both reach the waiting screen. The approval then arrives from the relay, including after the app's
   process was killed while it waited.

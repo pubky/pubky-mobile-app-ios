@@ -1,4 +1,5 @@
 import com.android.build.api.artifact.SingleArtifact
+import com.android.build.api.dsl.ApplicationBuildType
 import com.android.build.api.variant.BuiltArtifactsLoader
 import java.util.zip.ZipFile
 
@@ -6,6 +7,17 @@ plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
+}
+
+/**
+ * The scheme of the links Pubky Ring opens to return to the app, for one build type. The only place it is set: the
+ * manifest's filter (the `authCallbackScheme` placeholder) and the links Kotlin builds and accepts
+ * (`BuildConfig.AUTH_CALLBACK_SCHEME`) both come from here. Every build type has its own, because they install side by
+ * side and two apps with one scheme would make Android ask which to open.
+ */
+fun ApplicationBuildType.authCallbackScheme(scheme: String) {
+    manifestPlaceholders["authCallbackScheme"] = scheme
+    buildConfigField("String", "AUTH_CALLBACK_SCHEME", "\"$scheme\"")
 }
 
 android {
@@ -45,8 +57,10 @@ android {
         debug {
             // Installs beside a release build of the same app.
             applicationIdSuffix = ".debug"
+            authCallbackScheme("pubkyapp-debug")
         }
         release {
+            authCallbackScheme("pubkyapp")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -57,6 +71,8 @@ android {
         create("minified") {
             initWith(getByName("release"))
             applicationIdSuffix = ".minified"
+            // Not release's, which initWith copied: this build has its own application ID and installs beside it.
+            authCallbackScheme("pubkyapp-minified")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
             // What the minified smoke test calls that the app does not use yet, and the test APK's own R8 rules.
@@ -72,6 +88,8 @@ android {
 
     buildFeatures {
         compose = true
+        // For AUTH_CALLBACK_SCHEME (authCallbackScheme above).
+        buildConfig = true
     }
 
     sourceSets {
