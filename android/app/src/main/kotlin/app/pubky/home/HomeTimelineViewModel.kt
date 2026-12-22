@@ -77,7 +77,11 @@ class HomeTimelineViewModel(
         load(force = false)
     }
 
-    /** Pull to refresh: asks Nexus whatever the cache holds. */
+    /**
+     * Pull to refresh: asks Nexus whatever the cache holds. Its first page replaces the list, as iOS's `replaceList` does:
+     * pages loaded before are dropped, and asked for again as the reader pages down. Whether the post being read stays
+     * in place is the screen's: it does when the new first page holds it.
+     */
     fun refresh(): Job = load(force = true)
 
     /** The retry of a failed first load. */

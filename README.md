@@ -244,7 +244,7 @@ PubkyApp/                   App target (Swift 6 language mode, strict concurrenc
 PubkyAppTests/              Swift Testing unit tests (app-hosted; includes the real-Keychain test)
 PubkyAppUITests/            XCUITest journeys over the fixtures
 PubkyAppLiveTests/          Live contract checks against Nexus, the homeserver, pubky.app and Homegate (PubkyAppLive scheme)
-android/                    The Android app (Kotlin, Jetpack Compose, Gradle): one screen so far; android/README.md says what exists
+android/                    The Android app (Kotlin, Jetpack Compose, Gradle): its shell and, in debug builds, a synthetic Home feed; android/README.md says what exists
 shared/                     Synthetic fixtures and expected results for both apps' tests (empty so far)
 docs/                       Architecture notes, the debug fixtures and launch flags, the iPhone and Android
                             acceptance records, the feature parity matrix

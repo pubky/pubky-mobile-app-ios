@@ -12,4 +12,50 @@
 
     <!-- Under the name of a destination that is not built yet (iOS: "Coming soon to the iOS app."). -->
     <string name="placeholder_coming_soon">Coming soon to the Android app.</string>
+
+    <!-- Home's list (iOS PostListView, FeedErrorView, PagingRetryRow). -->
+    <string name="home_loading">Loading posts…</string>
+    <string name="home_empty_title">Nothing here yet</string>
+    <string name="home_empty_network">Posts from your network will show up here.</string>
+    <string name="home_retry">Retry</string>
+    <string name="home_paging_failed">Couldn\'t load more.</string>
+    <string name="home_paging_retry">Try again</string>
+    <!-- The list's accessibility action that does what pulling it down does. -->
+    <string name="home_refresh_action">Refresh</string>
+
+    <!-- What a failed request says (iOS PostListView.message(for:)). -->
+    <string name="error_network">Couldn\'t reach Pubky. Check your connection and try again.</string>
+    <string name="error_not_found">This content isn\'t available.</string>
+    <string name="error_generic">Something went wrong loading this. Try again.</string>
+
+    <!-- The post card (iOS PostCardView, RepostPreviewCard, PostTombstone). -->
+    <string name="post_reposted">Reposted</string>
+    <string name="post_unnamed">Unnamed</string>
+    <string name="post_deleted">This post has been deleted by its author.</string>
+    <string name="post_collection_deleted">This collection has been deleted by its author.</string>
+    <string name="post_not_found">Post not found.</string>
+    <plurals name="post_attachments">
+        <item quantity="one">%d attachment</item>
+        <item quantity="other">%d attachments</item>
+    </plurals>
+    <!-- The card's time: under a minute, minutes, hours, days (iOS RelativeTime; dates come from the locale). -->
+    <string name="post_age_now">now</string>
+    <string name="post_age_minutes">%dm</string>
+    <string name="post_age_hours">%dh</string>
+    <string name="post_age_days">%dd</string>
+
+    <!-- What TalkBack says for a card and its parts (iOS's VoiceOver labels). -->
+    <string name="post_a11y_tag">Tag %1$s, %2$d</string>
+    <plurals name="post_a11y_tags">
+        <item quantity="one">%d tag</item>
+        <item quantity="other">%d tags</item>
+    </plurals>
+    <plurals name="post_a11y_replies">
+        <item quantity="one">%d reply</item>
+        <item quantity="other">%d replies</item>
+    </plurals>
+    <plurals name="post_a11y_reposts">
+        <item quantity="one">%d repost</item>
+        <item quantity="other">%d reposts</item>
+    </plurals>
 </resources>

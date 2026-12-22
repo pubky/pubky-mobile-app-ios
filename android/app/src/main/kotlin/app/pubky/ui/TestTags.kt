@@ -7,6 +7,25 @@ package app.pubky.ui
 object TestTags {
     const val HOME_APP_NAME = "home.appName"
 
+    // Home's list and its states.
+    const val HOME_LIST = "home.list"
+    const val HOME_LOADING = "home.loading"
+    const val HOME_EMPTY = "home.empty"
+    const val HOME_ERROR = "home.error"
+    const val HOME_RETRY = "home.retry"
+    const val HOME_REFRESH_ERROR = "home.refreshError"
+    const val HOME_PAGING_SPINNER = "home.pagingSpinner"
+    const val HOME_PAGING_ERROR = "home.pagingError"
+    const val HOME_PAGING_RETRY = "home.pagingRetry"
+
+    // A post card, by the post's composite id (`author:id`), and its parts.
+    fun postCard(compositeId: String): String = "post.card.$compositeId"
+
+    const val POST_AUTHOR = "post.author"
+    const val POST_TEXT = "post.text"
+    const val POST_TOMBSTONE = "post.tombstone"
+    const val POST_REPOST_PREVIEW = "post.repostPreview"
+
     const val BOTTOM_BAR = "bottomBar"
 
     // Bottom bar items, one per app.pubky.navigation.TopLevelDestination.

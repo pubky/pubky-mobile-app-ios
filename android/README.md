@@ -11,27 +11,31 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   them on Linux.
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, one `NavHost` with a saved back stack per destination, system back and state restored
-  after rotation and process death (`app.pubky.navigation`). Home shows the app's name; the others show one shared
-  "Coming soon" screen. There is no sign-in and no data yet; nothing the app shows uses the network.
+  after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
+  the app's name in the minified and release builds; the others show one shared "Coming soon" screen. There is no
+  sign-in and no real data yet, and no build makes a Nexus request.
+- Home's feed, in the debug build only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
+  iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
+  page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card. Real feeds wait
+  for M3: sign-in, and the mutes and moderation blur that must gate real data, are still missing; so are filters and
+  saved feeds, rich text, mentions and links, images and link previews, post detail, threads and profiles.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
   drawables (ISC licence beside the font's).
-- The read-only Nexus client (`app.pubky.nexus`), which no screen calls yet: the iPhone app's Nexus v1 transport, its
+- The read-only Nexus client (`app.pubky.nexus`), which only the debug build's Home calls, through a synthetic
+  transport: the iPhone app's Nexus v1 transport, its
   models and endpoint builders for posts, streams, users and files, post hydration and attachment resolution, and the
   iPhone app's account-scoped persistent read cache (`NexusCache`) with the local-first reads on top of it, with JVM
   tests over synthetic fixtures and real temporary directories (see [Nexus](#nexus) and [Nexus cache](#nexus-cache)).
-- Home's state holder (`HomeTimelineViewModel`, see [Home feed](#home-feed)), which no screen shows yet, and in the
-  debug build only a synthetic Nexus behind it with a made-up viewer. Real feeds wait for M3: sign-in, and the mutes
-  and moderation blur that must gate real data, are still missing.
 - The shared Rust crate inside the app: `../scripts/build-android-rust.sh` cross-compiles it for arm64-v8a and x86_64
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation) and `PublicReads` (the crate's public reads), which no screen uses
   yet.
-- JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder and the synthetic feed;
-  the adapter's error mapping), Compose UI tests (the navigation
-  journey, the bottom bar at twice the font size) and the Rust smoke test
+- JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
+  synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
+  font size, and, debug only, Home's journeys) and the Rust smoke test
   (`RustCrateSmokeTest`), which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
 - CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
   libraries, assembles the debug and minified builds and checks their native libraries, assembles the instrumentation
@@ -61,7 +65,8 @@ Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 | `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`) and the synthetic Nexus behind Home's feed, in `app.pubky.debug`. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
 | `app/src/testDebug/` | JVM unit tests of `app/src/debug/`. |
-| `app/src/androidTest/` | Compose UI tests and the Rust smoke test; they run on an emulator. |
+| `app/src/androidTest/` | Compose UI tests and the Rust smoke test; they run on an emulator, against the debug build and (the smoke test) the minified one. |
+| `app/src/androidTestDebug/` | Compose UI tests of Home's feed, which only the debug build has; the minified test APK leaves them out. |
 | `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the smoke test calls that the app does not use yet, and its test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
 | `rust-adapter/src/test/` | The adapter's JVM unit tests. |
@@ -565,33 +570,61 @@ Then add the macOS and Windows `aapt2` entries again if the AGP version changed 
 
 ## Home feed
 
-`app.pubky.home.HomeTimelineViewModel` is the iPhone app's `HomeTimelineModel` for the default stream (network reach,
-newest first, as `FeedFilter` and iOS default), over `NexusRepository` and `NexusCache`. No screen shows it yet; the
-list and the post card come next. Only the debug build supplies a feed (below); the minified and release builds have
-none, until M3 brings sign-in and the protections real feeds need.
+`app.pubky.home` is the iPhone app's Home for the default stream (network reach, newest first, as `FeedFilter` and iOS
+default): `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
+states, and `PostCard` is a read-only `PostCardView`. Only the debug build has a feed to show (below); the minified
+and release builds show the app's name on Home, as before, until M3 brings sign-in and the protections real feeds need.
 
 - Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
-  shows the loading state; a first load that fails with nothing cached is a failure with a retry; a refresh that fails
-  keeps the posts and reports why.
-- Paging, as iOS: by cursor (`start`) or, for the popularity sort, by how many posts Nexus has returned so far
-  (`skip`); a page shorter than 10 is the end and the end is final; a failed page is reported apart from a failed
-  refresh and is not the end, and the next ask retries it.
+  shows the loading state; a first load that fails with nothing cached shows the error with Try again; a refresh that
+  fails keeps the posts and shows why above them. Pull to refresh, and the list's Refresh action for TalkBack.
+- Paging, as iOS: the next page is asked for when the last post is on screen, by cursor (`start`) or, for the popularity
+  sort, by how many posts Nexus has returned so far (`skip`); a page shorter than 10 is the end and the end is final; a
+  failed page shows "Couldn't load more." with Try again and is not the end.
 - Races, as iOS's `FeedPagingRaceTests`: a page asked for before the list was replaced is dropped when it lands, and its
   failure shows nothing; rows stay unique when pages overlap (only new ids are appended); a full page of repeats is not
-  the end; one page request at a time.
+  the end; one ask per list and length, and paging is the screen's, so a row leaving the composition does not cancel it.
 - The holder belongs to one viewer and reads through its `NexusReader`, whose ownership of the cache is the epoch it
   activated it at. Every fetch commits under that epoch and its result is returned only if the cache still has that
   owner, so after another account takes the cache nothing the old holder fetches is stored there, `user:` keys included,
   or shown; the old holder's next read fails as cancelled. For process death it keeps only a scroll anchor (the top
   post's id and offset) with the viewer it belongs to, in its `SavedStateHandle`; another account's holder never reads
   it.
-- Additions iOS does not have: only the current load ends the refreshing state, and the stop above.
+
+- The card: the repost line, the author's name ("Unnamed" when there is none) with an initial in place of the avatar
+  image, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
+  reposted post (8 lines) or "Post not found." or the deleted placeholder, an attachment count, tags and counts.
+  Nothing on it is a control yet, and nothing looks like one: tags are labels and counts are figures.
+- Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
+  single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
+  post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
+  (`PostCardSemanticsTest`). Errors are polite live regions. Buttons keep their design height (Try again's capsule is
+  40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
+  reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
+
+What survives what:
+
+- A switch to another destination and back, and rotation or any other configuration change: the posts (the holder lives
+  in the navigation entry) and the scroll position (saved with the entry). Nothing is asked again, with one exception:
+  when a page has failed and the last post is on screen, coming back asks for that page again, as iOS does when the end
+  of its list comes back into view. A configuration change restores the position by row, so a refresh that lands
+  during the change itself can shift it by the posts it added.
+- Process death: only the scroll anchor, the top post's id and its offset, with the viewer it belongs to (in the
+  holder's `SavedStateHandle`), never posts. The new holder reads the cached first page (fresh: no request; stale: shown
+  while it refreshes) and the list returns to the anchor when that page holds it, else to the top. Later pages are not
+  cached, as on iOS, so a position past the first page comes back as the top. Until the list has returned (a failed
+  first load, the loading state, the top before the return), nothing is recorded over the saved anchor.
+- A refresh replaces the list with the new first page, as iOS's `replaceList` does; pages loaded before are not kept.
+  When that page still holds the post at the top of the screen, the post stays where it is. When it does not (the
+  reader was further down), that post is no longer listed and the list cannot keep it in place; the pages after the
+  first are asked for again as the reader goes down, each post once and none skipped. A new list or a refresh error
+  that arrives while the very top is shown keeps the very top, so what it brought, or why it failed, is seen.
 
 ### Synthetic feed (debug)
 
-`app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container gives Home's holder a feed read
-through `SyntheticNexus`: a `NexusTransport` that answers the repository's requests itself, so the real repository and
-cache run unchanged and no request leaves the app. Its host is `synthetic-nexus.invalid` (never resolves), its viewer
+`app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container reads Home through
+`SyntheticNexus`: a `NexusTransport` that answers the repository's requests itself, so the real repository, cache and
+screen run unchanged and no request leaves the app. Its host is `synthetic-nexus.invalid` (never resolves), its viewer
 is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholder Cy". Its cache is
 `nexus-cache-synthetic/`, beside and apart from the `nexus-cache/` real accounts will use.
 
@@ -602,9 +635,28 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   profile, a deleted post, links and mentions as text, attachments, and reposts of a deleted and of a missing post.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
-- The launch extra `--ei pubky.synthetic.failFirstPages N` makes the next N first-page requests fail.
+- `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
+  next first-page request fail: on an empty cache (clear the app's storage first) the first-load error, on a cached
+  one the failed refresh.
 
-Verified by JVM tests (`HomeTimelineViewModelTest`, `SyntheticNexusTest`, `AppContainerTest`).
+Where Android departs from iOS, and why:
+
+- No navigation bar logo, filters or discovery buttons: the app's name, as a heading, stands in until the drawers come.
+- The card is not a button and has no collect pill, menu or links (no post detail, profiles or writes yet), so it is
+  one accessibility item whose text follows the drawing order; iOS's card is a button labelled "Post by …, time",
+  then its parts. What TalkBack says for it has not been heard on a device.
+- Attachments are a count, not media, until media previews come. Articles and collections show their raw content; iOS
+  parses them. Only real data has them, which waits for M3.
+- Which post a card's tags and counts belong to treats an original of kind `collection` as a collection by its kind
+  alone; iOS also checks that its content parses as one.
+- The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.
+- Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
+  changed owner (both above). Counts and the attachment line use plural resources where iOS interpolates a number.
+
+Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `SyntheticNexusTest`,
+`AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
+(`HomeFeedJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+app's activity).
 
 ## Nexus
 
@@ -612,8 +664,8 @@ Verified by JVM tests (`HomeTimelineViewModelTest`, `SyntheticNexusTest`, `AppCo
 (`../PubkyApp/Nexus/`): `NexusClient` over `OkHttpNexusTransport`, `NexusEndpoints`, the wire models, `FeedFilter`,
 `SocialUri`, and `NexusRepository` for timelines, replies, posts, users and their hydration, with the cache in front
 ([Nexus cache](#nexus-cache)). `AppContainer` builds it only when the build supplies a feed (`HomeFeedSource`), which
-only the debug build does, over its synthetic transport ([Home feed](#home-feed)); no screen reads it yet and no build
-makes a Nexus request. The bootstrap, bookmarks, hot, search and notifications come in later slices.
+only the debug build does, over its synthetic transport ([Home feed](#home-feed)); no build makes a Nexus request.
+The bootstrap, bookmarks, hot, search and notifications come in later slices.
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
