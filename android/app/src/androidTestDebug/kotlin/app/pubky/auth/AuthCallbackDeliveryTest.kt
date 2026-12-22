@@ -68,6 +68,8 @@ class AuthCallbackDeliveryTest {
     @Before
     fun watchActivities() {
         application.registerActivityLifecycleCallbacks(activities)
+        // As the sign-in engine does, which no build runs yet: until it is told, the inbox delivers nothing.
+        inbox.setPending(attempt)
         while (nextCallback(timeoutMillis = 100) != null) continue
     }
 
@@ -119,9 +121,9 @@ class AuthCallbackDeliveryTest {
     fun aMalformedCallbackIsDropped() {
         val running = launch()
         send("${AuthCallbackLinks.SCHEME}://${AuthCallbackLinks.HOST}/success?attempt=$attempt&pubky=someone")
-        // The next good one is the first to arrive.
-        send(AuthCallbackLinks.link(AuthCallbackKind.SUCCESS, attempt))
-        assertEquals(AuthCallback.Success(attempt), nextCallback())
+        // The next good one is the first to arrive. Another kind, as a repeated success would be dropped by the inbox.
+        send(AuthCallbackLinks.link(AuthCallbackKind.CANCEL, attempt))
+        assertEquals(AuthCallback.Cancel(attempt), nextCallback())
         assertNull(nextCallback(timeoutMillis = 500))
         assertSame(running, resumedActivity())
     }
@@ -130,7 +132,7 @@ class AuthCallbackDeliveryTest {
     @Test
     fun aRelaunchFromRecentsOrWithSavedStateIsNotANewCallback() {
         val intent = view(AuthCallbackLinks.link(AuthCallbackKind.SUCCESS, attempt))
-        val inbox = AuthCallbackInbox()
+        val inbox = AuthCallbackInbox().apply { setPending(attempt) }
         inbox.onCreate(Intent(intent).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY), savedInstanceState = null)
         inbox.onCreate(intent, savedInstanceState = Bundle())
         assertNull(nextCallback(inbox, timeoutMillis = 100))
