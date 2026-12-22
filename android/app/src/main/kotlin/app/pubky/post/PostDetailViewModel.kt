@@ -65,6 +65,9 @@ class PostDetailViewModel(
 
     private var loadJob: Job? = null
 
+    /** Something cancelled a request of the last load that was not this holder: a part of the thread may not be there. */
+    private var isIncomplete = false
+
     /** When the last reply Nexus returned was indexed: the next page starts there. */
     private var cursor: Long? = null
 
@@ -72,9 +75,9 @@ class PostDetailViewModel(
     var restoredAnchor: ScrollAnchor? = readAnchor()
         private set
 
-    /** Loads the thread the first time the screen shows; later calls do nothing (iOS `onAppear`). */
+    /** Loads the thread the first time the screen shows (iOS `onAppear`), and again when that was cut short; else does nothing. */
     fun onAppear() {
-        if (loadJob == null) load(force = false)
+        if (loadJob == null || (isIncomplete && loadJob?.isActive != true)) load(force = false)
     }
 
     /** Pull to refresh, which is also the retry of a failed load, as on iOS: asks Nexus whatever the cache holds. */
@@ -111,6 +114,7 @@ class PostDetailViewModel(
 
     private fun load(force: Boolean): Job {
         loadJob?.cancel()
+        isIncomplete = false
         return viewModelScope.launch { performLoad(force) }.also { loadJob = it }
     }
 
@@ -155,7 +159,10 @@ class PostDetailViewModel(
             mutableState.update { it.showing(post) }
         } catch (error: NexusException) {
             currentCoroutineContext().ensureActive()
-            if (error is NexusException.Cancelled) return
+            if (error is NexusException.Cancelled) {
+                isIncomplete = true
+                return
+            }
             mutableState.update { if (it.post == null) it.copy(postPhase = LoadPhase.Failed(error)) else it }
         }
     }
@@ -183,6 +190,8 @@ class PostDetailViewModel(
         } catch (_: NexusException.NotFound) {
             ParentState.Missing
         } catch (_: NexusException.Cancelled) {
+            currentCoroutineContext().ensureActive()
+            isIncomplete = true
             return
         } catch (error: NexusException) {
             ParentState.Failed(error)
@@ -211,7 +220,10 @@ class PostDetailViewModel(
             apply(page)
         } catch (error: NexusException) {
             currentCoroutineContext().ensureActive()
-            if (error is NexusException.Cancelled) return
+            if (error is NexusException.Cancelled) {
+                isIncomplete = true
+                return
+            }
             mutableState.update { if (it.replies.isEmpty()) it.copy(repliesPhase = LoadPhase.Failed(error)) else it }
         }
     }

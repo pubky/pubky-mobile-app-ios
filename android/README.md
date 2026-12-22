@@ -13,20 +13,22 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   Material 3's navigation bar, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
   the app's name in the minified and release builds; the others show one shared "Coming soon" screen. Only the debug build
-  signs in, on request (see [Real account](#real-account-debug)), and shows no posts then: no build makes a Nexus request.
+  signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
   restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
 - Home's feed, in the debug build only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
-  its pictures and other attachments (see [Pictures and attachments](#pictures-and-attachments)). Real
-  feeds wait for the next part of M3, which puts one behind the signed-in viewer's own mutes and blur setting; saved feeds and
-  link previews are missing too. The reader chooses the reach, sort and content in the filter drawer (see
+  its pictures, which open in a full-screen viewer, and other attachments (see
+  [Pictures and attachments](#pictures-and-attachments)). Articles and collections have cards of their own, and an article
+  its reading view (see [Articles and collections](#articles-and-collections)). The same screens show the real
+  feed of a [real account](#real-account-debug), under its own mutes and blur setting. Saved feeds and
+  link previews are missing. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
   reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
-  [Moderation and mutes](#moderation-and-mutes)). The setting and the mutes are fixed values of the debug build so far.
+  [Moderation and mutes](#moderation-and-mutes)). For the synthetic feed the setting and the mutes are fixed values.
 - Another user's profile, read only, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
   links and lists of people.
@@ -84,6 +86,7 @@ Not yet: signing and a launcher icon.
 |------|-------|
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
+| `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/pictures/` | Pictures: where they may come from, the client that fetches them, and their loading and caches over Coil. |
@@ -122,7 +125,7 @@ synthetic feed and the scripted account (`src/debug/`, see [Home feed](#home-fee
 `check<Variant>SyntheticFeed` (`app/build.gradle.kts`), a marker-based check: it searches the APK's dex files and
 manifest for strings only the debug build holds (the feed's `.invalid` host, its cache directory name, a fixture author's
 name, which R8 cannot rename, the debug code's package and application class, the scripted account's directory and
-secret, and the address of the relay the account engine signs in through). Finding no relay address shows only that the
+secret, the address of the relay the account engine signs in through, and the directory of the real account's pictures). Finding no relay address shows only that the
 string is absent, not that the engine is; that marker stays until the minified and release builds connect a real
 account too. The minified and release
 builds fail if they contain any marker, the debug build fails if it lacks any, so the search is known to find what it
@@ -623,7 +626,7 @@ Then add the macOS and Windows `aapt2` entries again if the AGP version changed 
 `app.pubky.home` is the iPhone app's Home. It opens on the default stream (network reach, newest first, as `FeedFilter`
 and iOS default) and lists what its [filters](#filters) say: `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
 states, and `PostCard` is a read-only `PostCardView`. Only the debug build has a feed to show (below); the minified
-and release builds show the app's name on Home, as before, until M3 brings sign-in and the viewer's own settings and mutes.
+and release builds show the app's name on Home, as before, until they get sign-in.
 
 - Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
   shows the loading state; a first load that fails with nothing cached shows the error with Try again; a refresh that
@@ -649,9 +652,10 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
 
 - The card: the repost line, the author's name ("Unnamed" when there is none) with the avatar, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
   reposted post (8 lines) or "Post not found." or the deleted placeholder, the
-  [attachments](#pictures-and-attachments), tags and counts.
+  [attachments](#pictures-and-attachments), tags and counts. An [article or a collection](#articles-and-collections) shows its own card.
   A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), a tap on the
-  author opens their [profile](#profile), and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
+  author opens their [profile](#profile), one on a picture or a file opens that ([Pictures and attachments](#pictures-and-attachments)),
+  and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
   labels and counts are figures.
 - Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
@@ -660,8 +664,11 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
   and "Open the original post" are actions of the card, and so is each link in the text, and in the reposted post's ("Open
   link: example.com", or the whole address when two links share a host; "post by @…", with the post's id when two share an
   author; "Open profile of …" for a mention or a profile link, by name once it is known), and not also a link inside the
-  text. A mention of the card's own author is not offered twice. A card offers its first 24 links, so 26 actions at most: Compose fails on an item with 32 or more.
-  Later links can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule
+  text. A mention of the card's own author is not offered twice. "Open 2 pictures" and "Open file …" are actions too. A card
+  offers its first 24 links and files, at most 12 of them files, so 28 actions at most with its author, the reposted post and the
+  pictures of the two: Compose fails on an item with 32 or more. In a list, later links and files can only be tapped. On the post's own
+  screen, and in each block of an article there, "More links" is offered after 23 links and puts the next ones in their place, starting over
+  after the last; files after the twelfth can only be tapped there too. Errors are polite live regions. Buttons keep their design height (Try again's capsule
   is 40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
   reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
 
@@ -743,7 +750,8 @@ differently.
 - `MentionNames` (in `app.pubky.home`) is iOS's: the mentions on screen are looked up together through the repository's
   cache-first `fetchUserDetails`, as the feed's viewer, and asked for again after 10 minutes, or the next time they are
   shown after a failure. Until a name is known, or when there is none, the mention shows the short pubky.
-- Articles and collections still show their raw content.
+- An article's body is read by `ArticleMarkdown`, with these rules inside each block, but `[text](url)` is a link there; see
+  [Articles and collections](#articles-and-collections).
 - Tested on the JVM (`app.pubky.posttext`, `MentionNamesTest`, `PostLinkHandlerTest`) and on the emulator
   (`PostTextOnDeviceTest` for Android's own regex engine, `PostTextJourneyTest`, `PostCardSemanticsTest`).
 
@@ -757,8 +765,25 @@ Where it departs from iOS:
 - An internationalised host is shown, and opened, in its ASCII form (`xn--…`). What iOS shows was not checked.
 - Common named character references (`&amp;`, `&mdash;`…) are read, not all of HTML's; numeric ones are.
 - Line breaks and spaces inside inline code are kept as typed. What iOS does with them was not checked.
-- A web link opens at once. iOS asks "Leave Pubky?" first unless that setting is off; Android has no settings yet.
+- A web link asks ["Leave Pubky?"](#leave-pubky) first, as on iOS.
 - Text cannot be selected, and the viewer's own mention takes Nexus's name (iOS prefers the profile saved on the device).
+
+### Leave Pubky?
+
+A web link somebody else wrote opens only after a question, as iOS's `ExternalLinkGate`: "Leave Pubky?", the whole address, "Open
+<host>" and "Cancel". The address is the destination itself, because the words of a link, an article's or a profile's, need not
+say where it goes. `ExternalLinkGate` (`app.pubky.navigation`) wraps the shell, and `LocalExternalLinks` is the only thing in it that
+opens web links: those of post text, articles, bios and a profile's Links section, and a post's files.
+
+- It follows the viewer's `privacy.showConfirm`, on unless they turned it off ([Viewer preferences](#viewer-preferences)), and reads it
+  at each tap. Nothing on Android changes it yet.
+- iOS opens pages of pubky.app without asking in one place, a profile's Links section, and so does this. The web app skips the question for
+  them everywhere. `mailto:` and `tel:`, which only that section opens, do not ask.
+- The question survives a rotation and closes with the shell, at a login's end say. Its address is never in Android's saved state, since a
+  link can carry an invite or an access token, so it is closed after process death. The sign-in screen's own links do not ask.
+
+Covered by `ExternalLinksTest` (JVM), and by `ExternalLinkGateTest`, `PostTextJourneyTest`, `EnvelopeJourneyTest` and
+`MediaViewerJourneyTest` (emulator).
 
 ### Post detail
 
@@ -800,7 +825,7 @@ Where it departs from iOS:
 - The parent is read after the post it belongs to and shares its row, so it does not arrive out of sight above it.
 - iOS asks for the post, then the replies; here both are asked for at once.
 - The reposted post is a separate button for VoiceOver; here it is an action of the card's one item.
-- Articles and collections open as ordinary posts with raw content.
+- A collection's screen shows its card and replies, without its members; see [Articles and collections](#articles-and-collections).
 
 Covered by `PostDetailViewModelTest` and `NexusRepositoryTest` (JVM) and by `PostDetailJourneyTest`, `PostTextJourneyTest`
 and `PostCardSemanticsTest` (emulator).
@@ -814,9 +839,9 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 
 - The overview: avatar initial, name ("Unnamed" when there is none), short pubky, follower count, "Follows you", the bio
   with its links, a pill that copies the pubky, one that shares the pubky.app address, and the status; "Tagged as"; the
-  links; and the first posts. The other tabs are titled lists with their counts and iOS's empty texts. Collections show raw
-  content, as on Home.
-- Links in the Links section: a web address opens in the browser, `mailto:` and `tel:` in the mail app and the dialler, and
+  links; and the first posts. The other tabs are titled lists with their counts and iOS's empty texts. Articles and collections
+  have the [cards](#articles-and-collections) they have on Home.
+- Links in the Links section: a web address opens in the browser, after ["Leave Pubky?"](#leave-pubky) unless it is on pubky.app, `mailto:` and `tel:` in the mail app and the dialler, and
   a pubky.app address of a profile or post in the app. Any other scheme has no row.
 - A pubky Nexus does not know says "This content isn't available." with Retry; its tabs still open.
 - The user and the first page of each list of people are cache first, as Home's list is; tags are not cached and do not
@@ -847,7 +872,7 @@ Where it departs from iOS:
 - A tab is at least 48 dp wide, so on a narrow phone the tabs scroll sideways.
 - iOS counts the entries it kept, so one bad entry in a full page of people or tags ends its list; it also keeps a page
   asked for before a refresh. A lookup of taggers that failed is made again here, and not on iOS.
-- A web link opens at once, without "Leave Pubky?", and one whose host a browser would rewrite (`127.1`) has no row.
+- A web link whose host a browser would rewrite (`127.1`) has no row.
 
 Covered by `ProfileViewModelsTest`, `ProfileTabTest`, `ProfileLinksTest`, `ProfileStatusTest` and `SyntheticNexusTest` (JVM)
 and by `ProfileJourneyTest`, `ProfileListsTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
@@ -878,37 +903,103 @@ Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMed
   picture not seen before takes its own shape when it arrives, as on iOS: Nexus does not say what that is. A picture of an
   extreme shape is a line within the same width and height (`singlePictureSize`).
 - A video is a tile with its name, an audio file and any other file a row with its name, and its size when Nexus knows it
-  (0.x files only). None can be played or opened yet, so none has a Play button or a download arrow. Nothing in the media is
-  a control: a tap on a picture does what a tap on the card does.
+  (0.x files only). Neither videos nor audio can be played yet, so none has a Play button, and a tap on one does what a tap on the
+  card does.
+- A file that is no picture, video or audio opens in the browser, as a web link in post text does (`openInBrowser`), at its `main`
+  address, and has iOS's download arrow. Only an address `PictureUrls.allows` accepts opens; without one the row is plain.
+- A tap on a picture, in a card, in the reposted post, in the parent above a reply and on the post's own screen, opens the full-screen
+  viewer on it, and so does the "+N", also on a video. The viewer (`app.pubky.media`, iOS's `MediaViewer`) holds every picture and
+  video of that post and no other's, one to a page, with "2/3" when there is more than one, and a close button. A video's page says
+  what it is and its name.
+- The viewer follows its post while the card it is in is composed: a refresh that changes the attachments changes its pages, and it closes when
+  the picture on screen, or the post, is gone. A card that is scrolled or rotated away, or gone from the list, leaves it as it is.
+- In the viewer a picture is the `main` variant at the largest size step, 2048 pixels. The card's own, still in memory, stands in until
+  it is there, and stays if it cannot be had. Both are drawn to fit the page, so nothing jumps.
+- Zoom (`ZoomState`, iOS's limits): pinch from 1 to 4 times, around the fingers; a double tap goes to 2.5 times at that point, or
+  back. A zoomed picture is moved up to its edges; from an edge a further swipe turns the page. At its normal size it is pulled down to
+  close, past 120 dp or with a flick, while the screen under it shows through. No library: Compose's gestures were enough.
+- The viewer is a window of its own over everything, so back closes it and the list under it has not moved. It belongs to the
+  activity (`MediaViewerHolder`), so rotation keeps it and its page, though the zoom starts again. After process death it is closed.
 - Which attachments: v1 addresses are read by the shared crate's rules (`CrateV1MediaNames`) and asked for at
   `/v1/static/files/`; only 0.x ones are looked up with `files/by_ids` (see [Nexus](#nexus)). When Nexus knows none of a
   post's attachments, the card says how many there are.
 - TalkBack hears the attachments as one phrase of the card, in the place they are drawn: "2 pictures: a.png, b.png", then
   videos, how many more there are, audio files and other files. A v1 file has no name but its hash, which is read out, as
-  on iOS.
+  on iOS. The card offers "Open 2 pictures, 1 video" as one action, on the first picture, "… of the original post" when both posts of
+  a quote have some, and each file by name, numbered when two share one. In the viewer each page says its file's name, the
+  counter "2 of 3", also when the page turns, and Close is a button.
 
-Where Android departs from iOS: no full-screen viewer, player or opening of files yet; the file being published is not
-shown from the device, as there is no publishing; the place of a picture seen before is held at its own shape.
+Where Android departs from iOS:
 
-Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLoadsTest`, `PostMediaLayoutTest` and
-`SyntheticNexusTest` (JVM) and by `PicturesTest`, `SinglePictureTest` and `MediaJourneyTest` (emulator).
+- No player yet, so a video's page in the viewer says what it is, where iOS plays it.
+- Pictures and files are actions of the card's one item, where VoiceOver finds a button for each.
+- The viewer leaves the status bar visible: hiding it would move the list behind. A pulled picture follows the finger exactly and zoom
+  stops at its limits, without iOS's rubber band.
+- The file being published is not shown from the device, as there is no publishing; the place of a picture seen before is held at its
+  own shape.
+
+Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLoadsTest`, `PostMediaLayoutTest`, `ViewedMediaTest`,
+`ZoomStateTest`, `MediaOpenerTest` and `SyntheticNexusTest` (JVM) and by `PicturesTest`, `SinglePictureTest`, `MediaJourneyTest` and
+`MediaViewerJourneyTest` (emulator). Pinching, pulling and double-tapping by touch have no emulator test: their rules are
+`ZoomStateTest`'s.
+
+### Articles and collections
+
+The content of an article (kind `article`, or `long` in 0.x) and of a collection is a JSON envelope. `ArticleContent` and
+`CollectionContent` (`app.pubky.posttext`) read it as iOS's types of those names do, and `PostCovers`, `ArticleViews.kt` and
+`CollectionCard.kt` (`app.pubky.home`) draw it.
+
+- An article needs a text `title` and `body`, a collection a text `name`; `items` are addresses (0.x) or `{uri, note}` (v1), and an entry
+  that is neither is left out. Anything else is malformed, and is shown as a post of any kind is: its content as text, with its attachments.
+- An article's card, in a list, in a repost and above a reply: the newspaper icon and title, the first paragraph in up to three lines and
+  the cover at 16:9. As on iOS it lists no attachments and no reposted post.
+- Its cover: the picture `cover_image` names, at `feed` in a card and `main` on its own screen. A `cover_image` that is null, empty or no
+  picture means no cover. Without the field (0.x) it is the first attachment, if that is a picture the body does not show.
+- An article's own screen: the title, the cover and all of the body. `ArticleMarkdown` reads headings (`#` and underlined), paragraphs, nested
+  bulleted and numbered lists, quotes, fenced and indented code, rules, link definitions and pictures. A picture `attachment:n` is the post's attachment at
+  that place in what the author wrote. No library: it is the block layer over the parser of [post text](#post-text). A body over 50,000 code points, the
+  data model's limit, is shown as it is.
+- A `[text](url)` in the body is a link under its text. A text that reads like the address of another host, and an address the app does
+  not follow, has the real one after it: "paypal.com (evil.example)", as on iOS. When these would add more than 50,000 characters, which
+  repeated links to one long address can, the body is shown as typed.
+- A collection's card: the library icon and name, the number of posts, the owner's picture, the age, the description and the tags, over its
+  cover. A tap opens its post, as any card's does, and one on the owner's picture their profile. It has no counts, as on iOS.
+- Covers and pictures come only from where every picture does (`PictureUrls.allows`).
+- TalkBack: a card stays one item, with "Cover image", "Collection …" and "2 posts" in the place they are drawn; the links of the excerpt and the
+  profile of a collection's owner are actions. On an article's own screen the title, the cover and each block are items of
+  their own after the card's, headings are headings, and a block offers its own links.
+
+Where Android departs from iOS:
+
+- A cover, and a picture in a body, on any other host than the CDN's is not shown, and nothing stands in for it. iOS loads them from any host.
+- A collection's own page is a later slice: its screen shows the card and the replies, without its members, and is titled "Post".
+- The card above a reply, which iOS does not have, is an article's or a collection's too.
+- A table is one line of text to a row, HTML stays as typed and footnotes are not read. A bulleted list inside a numbered one keeps its bullets;
+  iOS numbers it.
+- The parts of an open article are separate items for TalkBack, and its text cannot be selected.
+- An excerpt is cut after 1,000 characters, at a space where there is one, before the three lines are.
+
+Covered by `ArticleContentTest`, `ArticleMarkdownTest`, `PostCoversTest`, `PostLinkHandlerTest` and `PostPresentationTest` (JVM) and by
+`EnvelopeJourneyTest` (emulator).
 
 ### Moderation and mutes
 
 `Protections` (`app.pubky.moderation`) says what is blurred and whose posts are hidden, as the iPhone app's `ModerationModel`,
-`ModeratedUsers` and `PostListView` do. There is one per process, in `LocalProtections`.
+`ModeratedUsers` and `PostListView` do. There is one per login, or per process for the synthetic feed, in `LocalProtections`.
 
 - A post is moderated when the moderation account is a tagger of one of the configured labels, exactly
   (`ModerationRules`; the values, iOS's, are in `NexusConfiguration.moderation`). Never with an empty account id.
-- `ViewerPolicy` is where the viewer's choices come in, read only: the blur setting and the muted authors. The debug build's is
-  `SyntheticViewerPolicy`. Reading the real ones from the homeserver is M3's. Without a policy the blur is on.
-- A moderated post shows a placeholder (`ModeratedContent`) for its text and attachments, in a list, on its own screen, reposted
+- `ViewerPolicy` is where the viewer's choices come in, read only: the blur setting and the muted authors. The synthetic feed's is
+  `SyntheticViewerPolicy`; a real account's are its own ([Viewer preferences](#viewer-preferences)). Without a policy the blur is on.
+- A moderated post shows a placeholder (`ModeratedContent`) for its text, attachments, title and cover, in a list, on its own screen, reposted
   and as the parent of a reply; its author, tags and counts stay. A moderated collection's card is the placeholder alone. What is
   blurred is decided while composing, so the content is never drawn first. The placeholder's blurred filler is a fixed text, not
   the post's.
 - A tap on the placeholder shows the post for the rest of the process, everywhere, and does not open it. For TalkBack the card
   says "Post content moderated." where the text would be and offers "Show blurred content" as an action. Nothing of
   the content is said or offered: no text, attachment name or link.
+- Nothing covered can be opened: its pictures and files have no tap and no action (`rememberMediaOpener`), and a viewer open on a post
+  that is covered closes.
 - A blurred post's pictures are not requested until it is shown, as on iOS.
 - The picture of someone the moderation account flagged is blurred by 4 dp under an eye-off icon until it is tapped, and the tap
   does not open them. It is requested all the same, as on iOS. Before Android 12 (API 31) `Modifier.blur` does nothing, so the
@@ -922,8 +1013,7 @@ Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLo
   before. When everything has loaded and all of it is muted, the list says "Every post loaded here is from someone you muted."; if a
   page fails before any post shows, the error and its retry fill the screen.
 
-Where Android departs from iOS: the parent shown above a reply, which iOS does not have, is covered too; a collection is known by its kind
-alone; and a cache that has lost the set of flagged people is wiped, as the system may delete single files of it, where
+Where Android departs from iOS: the parent shown above a reply, which iOS does not have, is covered too; and a cache that has lost the set of flagged people is wiped, as the system may delete single files of it, where
 iOS keeps the set in the account's defaults.
 
 A flagged picture can only be shown by touch: avatars are hidden from accessibility services, as on iOS.
@@ -937,7 +1027,7 @@ and by `ProtectionsJourneyTest` (emulator).
 `SyntheticNexus`: a `NexusTransport` that answers the repository's requests itself, so the real repository, cache and
 screen run unchanged and no request leaves the app. Its host is `synthetic-nexus.invalid` (never resolves), its viewer
 is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholder Cy". Its cache is
-`nexus-cache-synthetic/`, beside and apart from the `nexus-cache/` real accounts will use.
+`nexus-cache-synthetic/`, beside and apart from the `nexus-cache/` real accounts use.
 
 - 42 posts, 7 minutes apart counting back from an origin recorded beside the cache (`nexus-cache-synthetic.origin`) and
   kept while that cache exists, so a later process, after midnight or days later, answers with the posts its cached page
@@ -950,13 +1040,13 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   page; the last is post 2 of the feed and the first has two replies of its own. Post 6 has none. Post 17 answers a
   deleted post and post 18 one this Nexus does not have. The first request for a later page of replies fails once.
 - Profiles: everyone above has one, whose counts match its lists, and so have 20 "Synthetic Follower" accounts. Fixture Ada
-  has 23 followers (three pages), 23 tags (two pages), a bio, a status, links and two collections, which Home's feed holds
+  has 23 followers (three pages), 23 tags (two pages), a bio, a status, links and four collections, which Home's feed holds
   only under the Collections filter. The author without a name has no bio, links, followers or tags either; the one without a profile is unknown
   (404). The first request for a later page of people or tags fails once.
 - Filters: every reach, both sorts and every content list something of their own. The viewer follows Ada and Bo and is
   friends with Ada; All adds six posts of "Outsider Fay", whom nobody follows; Popularity puts post 5 first and has five
   pages for My network; and from post 20 on the plain posts take turns at being an image, a video, a link, a file, an
-  article or a note and say so. Collections are listed only when asked for. Me holds the viewer's one repost, so Me with
+  article or a note and say so, or, for an article, have content of its shape. Collections are listed only when asked for. Me holds the viewer's one repost, so Me with
   Images is empty.
 - Attachments and pictures (`SyntheticPictures`): post 10 has two pictures, one of each file format, and post 19 reposts it. From post
   20 on: a wide (20), a tall (27) and two partly transparent pictures (33, 39); one that takes 4 seconds (25), one that is
@@ -964,9 +1054,13 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   (35); videos (21, 42), audio files (30) and documents (23, 37) of both formats. Ada and Bo have a picture, Cy's is
   missing and Fay's is slow. The pictures are plain coloured PNGs drawn on the device; an interceptor in front of the
   network answers for the CDN, so no connection is opened. Their disk cache is `pictures-synthetic/`.
-- Moderation and mutes (only in the debug app; tests ask for them with `withProtected`), 20 posts between the 42. After the first post: one the
+- Articles: post 24 is a v1 one with a cover, every kind of block, two pictures of its own and one on another host; 31 a 0.x one (`long`)
+  with a long title and its first attachment for a cover, which post 22 quotes; 38 has no body, so it is malformed; Fay's has a null cover.
+  Ada's collections: a 0.x one with a description and a cover, which post 40 reposts; a v1 one with a cover and a long name; one whose cover is
+  on another host; and a malformed one.
+- Moderation and mutes (only in the debug app; tests ask for them with `withProtected`), 21 posts between the 42. After the first post: one the
   moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is
-  flagged too, another post of theirs that is not, and a repost of their flagged collection, which the Collections filter lists. After post 12:
+  flagged too, another post of theirs that is not, a repost of their flagged collection, which the Collections filter lists, and a flagged article. After post 12:
   14 posts in a row by "Muted Mo", more than a page, which Home leaves out, then Bo's repost of one of them, which it shows.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
@@ -983,18 +1077,13 @@ Where Android departs from iOS, and why:
   [above](#filters).
 - The card has no collect pill or menu (no writes yet). It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
-- Articles and collections show their raw content; iOS
-  parses them. The synthetic feed's articles are plain text and its collections an
-  envelope of their own; real ones wait for M3.
-- Which post a card's tags and counts belong to treats an original of kind `collection` as a collection by its kind
-  alone; iOS also checks that its content parses as one.
 - The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
   changed owner (both above). Counts and the attachment line use plural resources where iOS interpolates a number.
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `HomeFiltersJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1002,8 +1091,9 @@ app's activity).
 `app.pubky.nexus` reads Nexus, the public, unauthenticated index of Pubky data, as the iPhone app does
 (`../PubkyApp/Nexus/`): `NexusClient` over `OkHttpNexusTransport`, `NexusEndpoints`, the wire models, `FeedFilter`,
 `SocialUri`, and `NexusRepository` for timelines, replies, posts, users and their hydration, with the cache in front
-([Nexus cache](#nexus-cache)). `AppContainer` builds it only when the build supplies a feed (`HomeFeedSource`), which
-only the debug build does, over its synthetic transport ([Home feed](#home-feed)); no build makes a Nexus request.
+([Nexus cache](#nexus-cache)). Only the debug build builds it: `AppContainer` over the synthetic
+transport ([Home feed](#home-feed)), and `RealNexus` over the real one for the [real account](#real-account-debug), the only thing that
+makes a Nexus request.
 The bootstrap, bookmarks, hot, search and notifications come in later slices.
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
@@ -1053,7 +1143,8 @@ what iOS stores.
   wipes every file of another account, another format or no known owner before anything is read. Android counts its
   own formats from 1; the constant's comment says when to bump it. The wipe deletes the owner record first and writes
   the new one last, after every entry is gone, so a wipe cut short leaves nothing readable under any owner, and one
-  that cannot remove a file leaves the cache inactive. `removeAll()` (sign-out) wipes and deactivates.
+  that cannot remove a file leaves the cache inactive. `removeAll()` (sign-out) wipes and deactivates. `endReads()` (the end of any
+  login) moves the epoch on and keeps the contents, so an answer still out for that login is dropped.
 - Lifetimes and keys are iOS's: posts, replies and timelines are fresh for 5 minutes, users for 10 (`NexusPolicy`).
   Keys are iOS's strings (`NexusRepository.Key`): every key of an endpoint that takes `viewer_id` carries the viewer
   (`-` for none), and `user:{pubky}` (public profile details) is shared by every viewer. A timeline fetch stores its
@@ -1066,7 +1157,8 @@ what iOS stores.
   record. Every later fetch tries to save it again.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
-- `AppContainer` builds the one instance over its directory, once per process, and only in a build with a feed. When
+- `AppContainer` builds the one instance over the synthetic feed's directory and `RealNexus` the one over `nexus-cache/`, each once per
+  process, and only in the debug build. When
   Android asks for memory back (`onTrimMemory` at `TRIM_MEMORY_BACKGROUND` and above, and before API 35 at
   `RUNNING_LOW` and `RUNNING_CRITICAL`), `PubkyApplication` has it run `trimMemory()`, as iOS does on a memory warning.
 
@@ -1279,7 +1371,7 @@ to. The engine must be given a scope on the main thread, one per process.
   session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
   the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
 - **Sign-out.** The holder and the state first, then the migration's records and the profile marks, both other records and
-  the rest of the account's data (`AccountData.removeAll`, which nothing else calls: the viewer preferences' copies),
+  the rest of the account's data (`AccountData.removeAll`, which nothing else calls: the viewer preferences' copies, and the real feed's cache and pictures),
   then the revocation, which nothing waits for. A new sign-in waits for deletions still running, so none can take its
   record. As on iOS, `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
   `Migrating`, which has `signOutFromMigration`. The migration's records go first, as on iOS, so an app killed later in
@@ -1294,7 +1386,7 @@ to. The engine must be given a scope on the main thread, one per process.
 Once the gate has passed and the session is in the holder, iOS's `becomeAuthenticated`:
 
 1. `AccountData.activate(pubky)`: what is kept for another account goes. [`ViewerPreferences`](#viewer-preferences)
-   implements it. If it throws, which it must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
+   and the [real account's](#real-account-debug) `AccountFeed` implement it. If it throws, which it must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
 2. An account with a mark in `ProfileMarkStore` is signed in without a request. The mark is an empty file per pubky in
    `noBackupFilesDir/profile-exists/`. An explicit sign-out removes every mark, a refused grant none, and one that cannot be
    kept costs a read.
@@ -1412,8 +1504,24 @@ so stop the app first (`-S`).
 
 - **What it does.** The whole of the sign-in, the restore, the migration (which writes to the homeserver, and only once the user
   has agreed on its screen, or when the account has nothing to migrate and is marked so), the profile check and the
-  preferences. **Use a test pubky.** Its Home then shows the app's name and no post: its shell is an `AppContainer` without a
-  feed, so it cannot reach the synthetic one, its viewer or its policy.
+  preferences. **Use a test pubky.** Then Home and everything opened from it read the real Nexus and its CDN as that pubky, under its own
+  mutes and settings. These reads are public and carry no session. Nothing is asked of Nexus before the preferences are known, and
+  nothing here is shared with the synthetic feed: not its viewer, its policy or its directories.
+- **One feed per login** (`AccountFeed`, `app.pubky.account`). The cache, its repository and the pictures are one each per process
+  (`RealNexus`, `src/debug/`), whatever becomes of the account, the engine or the activity. Each login gets a `NexusReader` and
+  `Protections` of its own, the same pubky signing in again too. When a login ends, however it does, its reader is closed and the cache's epoch
+  moves on, so a late answer of Nexus is neither shown nor stored. (A picture still loading after a refused grant may be kept: pictures are
+  public, are found by their address alone, and stay for the same account anyway.)
+- **What stays on the device** follows iOS's rule for its Nexus cache, here for the pictures too. An explicit sign-out removes the cached feed and pictures. A refused
+  grant keeps them for the same account. Another account's sign-in removes them before it is let in. iOS never removes its pictures,
+  neither at sign-out nor for another account. Removing pictures from the disk is best effort: files that cannot be deleted keep nobody
+  from signing out or in, and that removal is not repeated.
+- **The screens go with the login** (`AccountShell`). Their state holders, back stacks and scroll positions, an open picture, the filter
+  drawer and "Leave Pubky?" are gone when it ends, and the next login starts at Home. Within a login they survive a rotation. After a process
+  death from which the saved session is restored, the back stacks, the positions and an open filter drawer come back; an open picture and
+  "Leave Pubky?" are closed.
+- **The filter All** sends no `kind`, as iOS does, and hides nothing Nexus answers with. The web app takes collections out of every list but
+  Collections, which suggests that Nexus lists them under All; the cards can show them. Not checked against the real Nexus.
 - **`realSignOut`** stands in for Settings, which the shell does not have yet. It waits until the restore has ended, since the engine
   takes no sign-out before, then calls `AccountEngine.signOut` (or `signOutFromMigration` while an account is being
   migrated). Offline it therefore waits for the restore to fail, and
@@ -1425,7 +1533,9 @@ so stop the app first (`-S`).
   that process shows something else.
 
 Tests: `AccountGraphTest` (`src/test/`: withholding, retry, the reads on a return, account switch, sign-out, a grant refused during
-the read), `PreferencesPolicyTest`, `RealAccountTest` in `src/testDebug/` (what is remembered, `realSignOut`, and records kept
+the read), `AccountFeedTest` (`src/test/`, a scripted Nexus: no request before the preferences are known, the saved copy, sign-out, the
+same pubky again, a refused grant, another account, late answers), `AccountFeedJourneyTest` (`src/androidTestDebug/`, the synthetic Nexus:
+what is open closes with the login, and what survives a recreation), `PreferencesPolicyTest`, `RealAccountTest` in `src/testDebug/` (what is remembered, `realSignOut`, and records kept
 apart) and `RealAccountTest` in `src/androidTestDebug/` (the real graph up to the sign-in screen, and a callback without the
 extra). They make no request. The instrumented ones delete the real account's records on the device they run on.
 
@@ -1437,8 +1547,8 @@ where `force-stop` and `-S` do not.
 
 | Check | Steps | Expected | Run |
 |-------|-------|----------|-----|
-| Sign-in with Ring | Sign in with Pubky Ring, approve | Ring returns to the app by itself; "Finishing sign-in…", then Home with the app's name | not run |
-| Sign-in with Bitkit | Sign in with Bitkit, approve, switch back by hand | "Waiting for Bitkit" stays until the approval has arrived, without "Finishing sign-in…"; then Home with the app's name | not run |
+| Sign-in with Ring | Sign in with Pubky Ring, approve | Ring returns to the app by itself; "Finishing sign-in…", then Home with real posts | not run |
+| Sign-in with Bitkit | Sign in with Bitkit, approve, switch back by hand | "Waiting for Bitkit" stays until the approval has arrived, without "Finishing sign-in…"; then Home with real posts | not run |
 | Killed while Ring is in front | Start with Ring, kill the app, approve within 3 minutes | The callback starts the app in the real account, not in the feed, and the sign-in finishes | not run |
 | Killed while Bitkit is in front | The same with Bitkit; open the app from the launcher icon | The real account, not the feed. A resumed sign-in does not know its wallet, so here it is "Finishing sign-in…" until the approval has arrived, then Home | not run |
 | Cancel | Start with Ring, come back by hand, Cancel. Again, cancelling in Ring | "Sign-in cancelled" both times; an approval given afterwards signs nobody in | not run |
@@ -1446,8 +1556,15 @@ where `force-stop` and `-S` do not.
 | Restore | Signed in, launch with `-S` and no extra | Home, without a wallet | not run |
 | Offline restore and retry | Signed in, `adb shell cmd connectivity airplane-mode enable`, launch; then `disable`, Retry | "Couldn't restore your session", then Home | not run |
 | Preferences withheld | Signed in for the first time, go offline while "Restoring your session…" shows after the approval | "Couldn't load your settings" or a failed restore, never Home; Retry online shows Home | not run |
-| Return to the front | On Home, change the blur setting on web, leave and return | Home stays, also offline | not run |
-| Sign-out | The `realSignOut` command above | The sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file | not run |
+| Return to the front | On Home, change the blur setting on web, leave and return | Home stays, also offline, and follows the setting once online | not run |
+| Real reading | Page Home well past the first page; open a post, its replies, a profile and each tab, a picture, an article | Real posts, people and pictures; paging goes on; back returns to the same place | not run |
+| Mutes | Mute an author on web who is in Home, leave and return | Their posts are gone from Home and from their profile's lists; the profile itself and a post's own screen still open, as on iOS | not run |
+| Moderation | Find a moderated post, with the blur setting on and then off on web | Covered until tapped; with the setting off it shows at once | not run |
+| Filter All | Content All, then Collections | Whether All lists collections, and that their cards are whole | not run |
+| Leave Pubky? | Tap a web link in a post and Cancel, then Open. Turn "Show confirmation before redirecting" off on web, return, tap again | The whole address is shown; Cancel stays, Open opens the browser. With the setting off the browser opens at once | not run |
+| Saved copy | Signed in, mute someone on web, launch with `-S` on a slow network | Home at once from the saved copy; the muted author's posts leave when the homeserver has answered | not run |
+| Another account | Sign out, sign in with another test pubky | Home of the second one, nothing open, nothing of the first | not run |
+| Sign-out | The `realSignOut` command above | The sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
 
 ### The account against a testnet
 
@@ -1544,8 +1661,8 @@ a small display.
 
 ## Viewer preferences
 
-`ViewerPreferences` (`app.pubky.preferences`) knows whom the signed-in viewer muted and whether they blur moderated content,
-which a signed-in Home needs before it may show anything. It is the reading half of iOS's `PreferencesModel` and
+`ViewerPreferences` (`app.pubky.preferences`) knows whom the signed-in viewer muted, whether they blur moderated content and
+whether a web link asks ["Leave Pubky?"](#leave-pubky), which a signed-in Home needs before it may show anything. It is the reading half of iOS's `PreferencesModel` and
 `PreferencesSyncService`. `AccountGraph` constructs it, as the engine's `AccountData`, and calls `load(login)` once signed in and
 on each return to the front; only the debug build's [real account](#real-account-debug) does so yet. The shell shows only
 once it is `Known` for the signed-in account ([Account screens](#account-screens)). **It never writes to the homeserver**: no
@@ -1553,21 +1670,24 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
 
 | Read | From |
 |------|------|
-| Settings | `/priv/app.pubky/v1/settings.json` through the session; only when that is missing, the public `/pub/pubky.app/settings.json`. Only `privacy.blurCensored`, `updatedAt` and `version` are kept. A missing field has its default (blur on). What is not a JSON object is a failure. |
+| Settings | `/priv/app.pubky/v1/settings.json` through the session; only when that is missing, the public `/pub/pubky.app/settings.json`. Only `privacy.blurCensored`, `privacy.showConfirm`, `updatedAt` and `version` are kept. A missing field has its default (both on). What is not a JSON object is a failure. |
 | Mutes | The names in `/priv/social/v1/mutes/`, all pages, with no 0.x fallback. No directory is no mutes. A name that is no pubky is ignored. |
 
 | `state` | When |
 |---------|------|
-| `NotKnown` | No account, or its first read (or a retry) is still running, a saved copy or not. |
-| `Known` | Settings and mutes are both known. `isFresh` is false when the last read did not get both and an earlier one stands in. |
+| `NotKnown` | No account, or its first read (or a retry) is still running and no copy of both halves was saved. |
+| `Known` | Settings and mutes are both known. `isFresh` is false when the last read did not get both, or the first one is still running, and an earlier one stands in. |
 | `Unavailable` | One of them could not be read and was never read before: withhold content, offer `retry()`. |
 
+- A saved copy of both halves is known at once, before the homeserver is asked, as iOS starts from its store, and is replaced by the answer. It
+  stays in use until an answer comes, however long that takes, so somebody muted elsewhere since can be seen until then. The 12 s below bound
+  only the wait for an answer; the next return to the front asks again.
 - A failed read is never "no mutes, blur on". An account that has neither file nor mutes does get that answer.
 - Each half that was read replaces its saved half, whatever became of the other. Saved settings outlive the homeserver's only
   when they are strictly newer (iOS's and web's rule) or the homeserver has none. At the same stamp the homeserver's win,
   where iOS keeps its own and pushes them: nothing on Android changes them.
 - The copy (`ViewerPreferencesStore`) is a JSON file per account in `noBackupFilesDir/viewer-preferences/`, replaced
-  atomically. It names its pubky, and one that is damaged or another account's counts as none. It holds no credential, so it
+  atomically. It names its pubky, and one that is damaged or another account's counts as none; one saved before the link setting was read means on. It holds no credential, so it
   is not encrypted. Activating another account removes the others' copies, an explicit sign-out all of them; a refused grant
   leaves them.
 - An answer counts only while its login is current, in the holder too, so a late one changes neither state nor disk. A
@@ -1577,7 +1697,7 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
   still comes is shown and saved while the login lasts.
 - Once the login has ended, a refused grant included, nothing is known in memory and the policy blurs again.
 - `PreferencesPolicy` is the state as a feed's `ViewerPolicy`, in snapshot state. It blurs while nothing is known, but cannot
-  name the muted then, so it is no permission to show a feed. No feed uses it yet.
+  name the muted then, so it is no permission to show a feed. The real account's feed uses it.
 
 Tests (`src/test/`): `ViewerPreferencesReaderTest` (paths, the fallback, parsing), `ViewerPreferencesStoreTest`, and
 `ViewerPreferencesTest` (failures and reconnect, restart, account switch, late answers, sign-out). `ListAllPagesTest` in

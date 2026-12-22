@@ -63,7 +63,11 @@ struct SessionHolderTests {
     }
 
     @Test func aRetryableFailureLeavesTheSessionAndTheLogin() async throws {
-        for failure in [SessionCallError.unauthorized, .network, .forbidden, .rateLimited, .server(status: 500), .notFound, .validation("x"), .cancelled] {
+        let failures: [SessionCallError] = [
+            .unauthorized, .network, .recordUnresolved, .homeserverUnreachable, .forbidden, .rateLimited, .server(status: 500), .notFound,
+            .validation("x"), .cancelled,
+        ]
+        for failure in failures {
             let session = ScriptedSession(outcomes: [failure])
             let holder = SessionHolder(installed: session)
             let before = await holder.login(owner: viewer)
@@ -221,13 +225,18 @@ struct SessionHolderTests {
             (.rateLimited, .homeserver("\(FFIHTTPStatus.marker)429")),
             (.server(status: 507), .homeserver("\(FFIHTTPStatus.marker)507")),
             (.validation("Invalid input"), .invalid("Invalid input")),
+            (.network, .homeserver("Could not reach the homeserver")),
+            (.recordUnresolved, .homeserver("Could not reach the homeserver")),
+            (.homeserverUnreachable, .homeserver("Could not reach the homeserver")),
         ]
         for (scripted, expected) in cases {
             #expect(SocialWriteError(sessionFailure: scripted) == expected)
             #expect(SocialWriteError(sessionFailure: scripted).httpStatus == expected.httpStatus)
         }
         #expect(SocialWriteError(sessionFailure: SessionCallError.unauthorized).httpStatus == nil, "a retryable 401 is not a lost session")
-        #expect(SocialWriteError(sessionFailure: SessionCallError.network).httpStatus == nil)
+        for failure in [PublicReadError.unreachable, .recordUnresolved, .homeserverUnreachable] {
+            #expect(SocialWriteError(publicRead: failure) == .homeserver("Could not reach the homeserver"))
+        }
     }
 }
 

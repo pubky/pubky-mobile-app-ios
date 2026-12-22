@@ -1079,12 +1079,22 @@ struct AppSessionModelTests {
     @Test func aRetryableFailureOnAWriteStaysSignedIn() async throws {
         let h = Harness(store: storedSession())
         await h.model.start()
-        for failure in [SessionCallError.unauthorized, .network, .forbidden, .rateLimited, .server(status: 500)] {
+        for failure in [SessionCallError.unauthorized, .network, .recordUnresolved, .homeserverUnreachable, .forbidden, .rateLimited, .server(status: 500)] {
             h.sdk.scriptCallErrors([failure])
             await #expect(throws: SocialWriteError.self) { try await writes(h).put(url: "/pub/x", json: "{}") }
             if case .authenticated = h.model.state {} else { Issue.record("expected authenticated after \(failure)") }
         }
         #expect(h.store.hasRecord)
+    }
+
+    /// Every connection failure at a restore keeps the saved session and shows one text; Retry then signs in with it.
+    @Test(arguments: ["offline", SDKFixtures.recordUnresolvedMessage, SDKFixtures.homeserverUnreachableMessage])
+    func aRestoreThatCannotConnectKeepsTheSavedSession(message: String) async {
+        let h = Harness(sdk: FakePubkySDKClient(revalidateBehavior: .respond(SDKFixtures.errorResponse(message))), store: storedSession())
+        await h.model.start()
+        #expect(h.model.state == .restoreFailed(message: "Couldn't reach your homeserver to check the saved session."))
+        #expect(h.store.hasRecord)
+        #expect(h.sdk.signOutCalls.isEmpty)
     }
 
     // MARK: Account data

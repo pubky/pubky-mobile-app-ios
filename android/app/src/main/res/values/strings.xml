@@ -91,6 +91,10 @@
 
     <!-- A web link was tapped and no app on the device opens web pages. -->
     <string name="post_link_no_browser">No app can open this link.</string>
+    <!-- Asked before a web link opens, above its whole address (iOS ExternalLinkGate); the button names the host. -->
+    <string name="leave_title">Leave Pubky?</string>
+    <string name="leave_open">Open %1$s</string>
+    <string name="leave_cancel">Cancel</string>
 
     <!-- What TalkBack says for a card and its parts (iOS's VoiceOver labels). -->
     <!-- The number of pictures and videos a card leaves out, on the last one it shows; and how it is said. -->
@@ -117,12 +121,19 @@
         <item quantity="one">%d file</item>
         <item quantity="other">%d files</item>
     </plurals>
+    <!-- The card's actions for its attachments (iOS's hint "Opens the picture" and "Open file …"): "Open 2 pictures, 1 video". -->
+    <string name="post_a11y_open_media">Open %1$s</string>
+    <!-- Only when a post and the post it reposts both have some, to tell the two actions apart. -->
+    <string name="post_a11y_open_original_media">Open %1$s of the original post</string>
+    <string name="post_a11y_open_file">Open file %1$s</string>
     <string name="post_a11y_tag">Tag %1$s, %2$d</string>
     <!-- What activating a card does, and its action for the post it reposts (iOS's hints "Opens the post", "Opens the original post"). -->
     <string name="post_a11y_open">Open the post</string>
     <string name="post_a11y_open_original">Open the original post</string>
     <!-- The card's action for a web link in its text: the link's host, or its address when two links share a host. -->
     <string name="post_a11y_open_link">Open link: %1$s</string>
+    <!-- On a post\'s own screen, puts the next links of the post in the place of the ones offered. -->
+    <string name="post_a11y_more_links">More links</string>
     <!-- The card's action for its author, and for a mention or profile link in its text. -->
     <string name="post_a11y_open_profile">Open profile of %1$s</string>
     <plurals name="post_a11y_tags">
@@ -137,6 +148,30 @@
         <item quantity="one">%d repost</item>
         <item quantity="other">%d reposts</item>
     </plurals>
+
+    <!-- An article's cover and the pictures in it that say nothing of themselves (iOS ArticleCardView, MarkdownBlocksView). -->
+    <string name="article_cover">Cover image</string>
+    <string name="article_image">Image</string>
+    <string name="article_bullet" translatable="false">•</string>
+    <string name="article_ordinal" translatable="false">%1$d.</string>
+    <!-- How many posts a collection has, drawn and said (iOS CollectionCardView). -->
+    <plurals name="collection_posts">
+        <item quantity="one">%d POST</item>
+        <item quantity="other">%d POSTS</item>
+    </plurals>
+    <plurals name="collection_a11y_posts">
+        <item quantity="one">%d post</item>
+        <item quantity="other">%d posts</item>
+    </plurals>
+    <string name="collection_a11y_name">Collection %1$s</string>
+
+    <!-- The full-screen viewer of a post's pictures and videos (iOS MediaViewer): its window's title, how far along it is, drawn
+         and said, and a video's place. -->
+    <string name="media_viewer_title">Pictures and videos</string>
+    <string name="media_viewer_counter">%1$d/%2$d</string>
+    <string name="media_viewer_position">%1$d of %2$d</string>
+    <string name="media_viewer_close">Close</string>
+    <string name="media_viewer_video">Video %1$s</string>
 
     <!-- Another user's profile (iOS UserProfileView, ProfileTab). -->
     <string name="profile_title">Profile</string>

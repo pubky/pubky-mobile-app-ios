@@ -25,5 +25,7 @@ class PreferencesPolicy(preferences: StateFlow<ViewerPreferencesState>, scope: C
 
     override val blursModerated: Boolean get() = known?.blursModerated ?: true
 
+    override val confirmsLinks: Boolean get() = known?.confirmsLinks ?: true
+
     override val mutedAuthors: Set<String> get() = known?.mutedAuthors.orEmpty()
 }

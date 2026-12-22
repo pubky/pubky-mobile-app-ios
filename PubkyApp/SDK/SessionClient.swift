@@ -5,7 +5,12 @@ import Foundation
 enum SessionCallError: Error, Equatable, Sendable {
     /// No session for this owner, or the login it was pinned to has ended.
     case notSignedIn
+    /// A connection failure the crate cannot say more about.
     case network
+    /// No usable discovery record for the user or the homeserver, or nobody answered the lookup. Retryable, as `network`.
+    case recordUnresolved
+    /// The homeserver was found and did not answer. Retryable, as `network`.
+    case homeserverUnreachable
     /// A 401 after the crate's retries. Retryable: another refresh may have replaced the bearer in flight. Never a sign-out.
     case unauthorized
     /// The grant itself is expired, revoked or unusable. The only terminal failure.
@@ -33,7 +38,7 @@ protocol AuthenticatedSession: Sendable {
     func exportSecret() async throws -> String
     /// PUT of UTF-8 content at a `pubky://…/pub/…` or `/priv/…` path of the session's own user.
     func putText(path: String, text: String) async throws
-    /// Authenticated GET of a UTF-8 file under `/pub/…` or `/priv/…`; `nil` on 404/410.
+    /// Authenticated GET of a UTF-8 file under `/pub/…` or `/priv/…`; `nil` on a 404 only (a 410 is `.server(status: 410)`).
     func getText(path: String) async throws -> String?
     /// Authenticated directory listing (`path` ends in `/`), returning `pubky://` URLs; empty on 404.
     func list(path: String, cursor: String?, limit: UInt16?, reverse: Bool, shallow: Bool) async throws -> [String]

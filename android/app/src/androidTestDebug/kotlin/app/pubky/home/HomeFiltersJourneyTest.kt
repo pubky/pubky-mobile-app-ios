@@ -114,9 +114,10 @@ class HomeFiltersJourneyTest {
         waitFor { !exists(TestTags.FILTER_DRAWER) }
         compose.onNodeWithTag(TestTags.SCREEN_HOME).assertIsDisplayed()
 
-        // Down to the second page, to a post whose text is plain: a tap in the middle of a card can land on a link.
+        // Down to the second page, to a post whose text is plain and that has no media: a tap in the middle of a card can land
+        // on a link, or on a picture, which opens the viewer.
         val ids = nexus.listedIds(popular)
-        val target = ids.withIndex().first { (index, id) -> index > 10 && id.substringAfter("SYNTHETIC").toInt() in PLAIN }.value
+        val target = ids.withIndex().first { (index, id) -> index > 10 && id.substringAfter("SYNTHETIC").toInt() in PLAIN && nexus.filesOf(id).isEmpty() }.value
         for (id in ids) {
             waitFor { indexOf(id) >= 0 }
             compose.onNodeWithTag(TestTags.HOME_LIST).performScrollToKey(id)

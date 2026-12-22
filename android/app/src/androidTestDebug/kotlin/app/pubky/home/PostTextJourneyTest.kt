@@ -90,6 +90,9 @@ class PostTextJourneyTest {
         assertEquals(emptyList<Intent>(), started.toList())
 
         tap(id, "example.com")
+        compose.onNodeWithTag(TestTags.LEAVE_ADDRESS).assertTextEquals("https://www.example.com/a/page?of=links")
+        assertEquals("not before the reader says so", emptyList<Intent>(), started.toList())
+        compose.onNodeWithTag(TestTags.LEAVE_OPEN).performClick()
         waitFor { started.size == 1 }
         assertOpensThePage(started.single())
 
@@ -100,6 +103,7 @@ class PostTextJourneyTest {
             actions.map { it.label },
         )
         assertTrue(compose.runOnUiThread { actions.last().action() })
+        compose.onNodeWithTag(TestTags.LEAVE_OPEN).performClick()
         waitFor { started.size == 2 }
         assertOpensThePage(started.last())
     }

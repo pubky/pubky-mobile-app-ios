@@ -19,7 +19,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
 import app.pubky.auth.AuthSigner
-import app.pubky.home.openInBrowser
+import app.pubky.navigation.openInBrowser
 import app.pubky.migration.MigrationRoute
 import app.pubky.posttext.WebUrl
 import app.pubky.preferences.ViewerPreferencesState

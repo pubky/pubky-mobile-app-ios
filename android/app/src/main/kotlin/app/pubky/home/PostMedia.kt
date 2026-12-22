@@ -4,6 +4,7 @@ import android.text.format.Formatter
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -50,12 +52,14 @@ import app.pubky.ui.theme.Spacing
  * most [SINGLE_MAX_HEIGHT] tall; several pictures and videos in two columns of [TILE_HEIGHT] tiles cropped to fill; then
  * a row for each audio and other file. While a picture loads, and when it fails, its place stays.
  *
- * Nothing here is a control: a tap goes to whatever the media is drawn on. A video or audio file cannot be played yet
- * and a file cannot be opened, so they say what they are, without iOS's Play button and download arrow. To an
- * accessibility service the whole is one phrase, in the place it is drawn: how many of each there are and their names.
+ * With [opener] a tap on a picture opens the full-screen viewer on it, one on the "+N" does on the last tile, also when that
+ * is a video, and one on a file opens it in the browser, which its download arrow says. A video or audio file cannot be played
+ * yet: it says what it is, without iOS's Play button, and a tap goes to whatever the media is drawn on. To an accessibility
+ * service the whole is one phrase, in the place it is drawn: how many of each there are and their names. The card offers
+ * what can be opened as its actions ([rememberMediaActions]).
  */
 @Composable
-internal fun PostMedia(files: List<NexusFileDetails>, showsAll: Boolean = false) {
+internal fun PostMedia(files: List<NexusFileDetails>, opener: MediaOpener? = null, showsAll: Boolean = false) {
     val layout = remember(files, showsAll) { PostMediaLayout(files, showsAll) }
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.s2),
@@ -63,25 +67,25 @@ internal fun PostMedia(files: List<NexusFileDetails>, showsAll: Boolean = false)
     ) {
         val single = layout.single
         when {
-            single == null -> if (layout.shown.isNotEmpty()) MediaGrid(layout)
-            single.isImage -> SinglePicture(single)
-            else -> Tile(single, hidden = 0, Modifier.fillMaxWidth().aspectRatio(PLACEHOLDER_SHAPE))
+            single == null -> if (layout.shown.isNotEmpty()) MediaGrid(layout, opener)
+            single.isImage -> SinglePicture(single, opener?.view(single))
+            else -> Tile(single, hidden = 0, open = null, Modifier.fillMaxWidth().aspectRatio(PLACEHOLDER_SHAPE))
         }
-        for (file in layout.audios) FileRow(file, R.drawable.ic_music, iconSize = 16.dp, nameColour = PubkyColors.SecondaryForeground, size = null)
+        for (file in layout.audios) FileRow(file, R.drawable.ic_music, iconSize = 16.dp, nameColour = PubkyColors.SecondaryForeground, size = null, open = null)
         for (file in layout.others) {
-            FileRow(file, R.drawable.ic_file, iconSize = 20.dp, nameColour = PubkyColors.Foreground, size = sizeLabel(file.size))
+            FileRow(file, R.drawable.ic_file, iconSize = 20.dp, nameColour = PubkyColors.Foreground, size = sizeLabel(file.size), open = opener?.download(file))
         }
     }
 }
 
 @Composable
-private fun MediaGrid(layout: PostMediaLayout) {
+private fun MediaGrid(layout: PostMediaLayout, opener: MediaOpener?) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
         layout.rows.forEachIndexed { index, row ->
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s3)) {
                 for (file in row) {
                     val last = index == layout.rows.lastIndex && file === row.last()
-                    Tile(file, hidden = if (last) layout.hidden else 0, Modifier.weight(1f).height(TILE_HEIGHT))
+                    Tile(file, hidden = if (last) layout.hidden else 0, open = opener?.view(file), Modifier.weight(1f).height(TILE_HEIGHT))
                 }
             }
         }
@@ -93,7 +97,7 @@ private fun MediaGrid(layout: PostMediaLayout) {
  * when it loads, as on iOS, since Nexus does not say what that is.
  */
 @Composable
-private fun SinglePicture(file: NexusFileDetails) {
+private fun SinglePicture(file: NexusFileDetails, open: (() -> Unit)?) {
     val pictures = LocalPictures.current
     val url = pictures?.urls?.attachment(file)
     val phase = rememberPicture(url, SINGLE_MAX_HEIGHT)
@@ -110,13 +114,16 @@ private fun SinglePicture(file: NexusFileDetails) {
             layout(placeable.width, placeable.height) { placeable.place(0, 0) }
         }
         .clip(CardShape)
+        .opens(open)
     // A picture with transparent parts shows the card through them, as on iOS; only the placeholder has a fill.
     Picture(phase, ContentScale.Fit, if (phase is PicturePhase.Loaded) place else place.background(PubkyColors.Secondary))
 }
 
 @Composable
-private fun Tile(file: NexusFileDetails, hidden: Int, modifier: Modifier) {
-    Box(modifier.testTag(TestTags.media(file.uri)).clip(CardShape).background(PubkyColors.Secondary)) {
+private fun Tile(file: NexusFileDetails, hidden: Int, open: (() -> Unit)?, modifier: Modifier) {
+    // A video plays where it is, once it can: only its "+N" leads to the viewer.
+    val place = modifier.testTag(TestTags.media(file.uri)).clip(CardShape).background(PubkyColors.Secondary)
+    Box(if (file.isVideo) place else place.opens(open)) {
         if (file.isVideo) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -130,13 +137,16 @@ private fun Tile(file: NexusFileDetails, hidden: Int, modifier: Modifier) {
             val url = LocalPictures.current?.urls?.attachment(file)
             Picture(rememberPicture(url, TILE_POINTS), ContentScale.Crop, Modifier.fillMaxSize())
         }
-        if (hidden > 0) MoreBadge(hidden, Modifier.align(Alignment.BottomEnd))
+        if (hidden > 0) MoreBadge(hidden, Modifier.align(Alignment.BottomEnd).opens(open))
     }
 }
 
+/** A tap runs [open]; without one it goes to what is under this. */
+private fun Modifier.opens(open: (() -> Unit)?): Modifier = if (open == null) this else clickable(onClick = open)
+
 /** The picture, or in its place a spinner while it loads and the picture icon when it cannot be shown. */
 @Composable
-private fun Picture(phase: PicturePhase, scale: ContentScale, modifier: Modifier) {
+internal fun Picture(phase: PicturePhase, scale: ContentScale, modifier: Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
         when (phase) {
             is PicturePhase.Loaded -> Image(
@@ -155,7 +165,7 @@ private fun Picture(phase: PicturePhase, scale: ContentScale, modifier: Modifier
     }
 }
 
-/** iOS `MoreMediaBadge`: how many more pictures and videos the post has. */
+/** iOS `MoreMediaBadge`: how many more pictures and videos the post has. Its margin is part of what takes a tap. */
 @Composable
 private fun MoreBadge(hidden: Int, modifier: Modifier) {
     Box(
@@ -171,19 +181,29 @@ private fun MoreBadge(hidden: Int, modifier: Modifier) {
     }
 }
 
-/** An attachment by name (iOS `FileAttachmentRow`, `AudioAttachmentRow`); its size when Nexus knows it. */
+/**
+ * An attachment by name (iOS `FileAttachmentRow`, `AudioAttachmentRow`); its size when Nexus knows it, and the download arrow
+ * when a tap opens it.
+ */
 @Composable
-private fun FileRow(file: NexusFileDetails, icon: Int, iconSize: Dp, nameColour: Color, size: String?) {
+private fun FileRow(file: NexusFileDetails, icon: Int, iconSize: Dp, nameColour: Color, size: String?, open: (() -> Unit)?) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.s3),
-        modifier = Modifier.fillMaxWidth().testTag(TestTags.media(file.uri)).previewSurface().padding(Spacing.s3),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(TestTags.media(file.uri))
+            .previewSurface()
+            .opens(open)
+            .heightIn(min = if (open == null) 0.dp else 48.dp)
+            .padding(Spacing.s3),
     ) {
         Glyph(icon, iconSize)
         Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
             FileName(file, nameColour)
             if (size != null) Text(size, style = LabelStyle, color = PubkyColors.MutedForeground)
         }
+        if (open != null) Glyph(R.drawable.ic_download, 16.dp)
     }
 }
 
@@ -222,9 +242,9 @@ private fun named(plural: Int, count: Int, drawn: List<NexusFileDetails>): Strin
 }
 
 /** Web `max-h-96`, `h-52`; what a tile is decoded at is iOS's `tilePoints`. */
-private val SINGLE_MAX_HEIGHT = 384.dp
+internal val SINGLE_MAX_HEIGHT = 384.dp
 private val TILE_HEIGHT = 208.dp
-private val TILE_POINTS = TILE_HEIGHT * 1.6f
+internal val TILE_POINTS = TILE_HEIGHT * 1.6f
 
 /** iOS: 16:10, a video on its own and a picture whose shape is not known yet. */
-private const val PLACEHOLDER_SHAPE = 1.6f
+internal const val PLACEHOLDER_SHAPE = 1.6f

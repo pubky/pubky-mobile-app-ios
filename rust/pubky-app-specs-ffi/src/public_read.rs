@@ -6,7 +6,7 @@
 //! of the held session (`auth.rs`).
 //!
 //! As in `auth.rs`, every error is built from fixed text. `AppError::NotFound` means a real HTTP 404 and nothing else,
-//! because Swift overwrites and empties things on it; a failed PKARR lookup is `Network`.
+//! because Swift overwrites and empties things on it; a failed PKARR lookup is `RecordUnresolved`.
 
 use crate::auth::{storage_error, work, AppError, CancelToken, Result};
 use crate::network::http_client;
@@ -87,7 +87,7 @@ mod tests {
     }
 
     #[test]
-    fn every_failed_resolve_is_a_network_failure() {
+    fn every_failed_resolve_is_an_unresolved_record() {
         for error in [
             ResolveError::NotFound,
             ResolveError::NoDhtNodesQueried,
@@ -96,7 +96,7 @@ mod tests {
             ResolveError::UnexpectedResponses,
             ResolveError::InvalidSignedPacket { seq: 1 },
         ] {
-            assert_eq!(storage_error(error.into()), AppError::Network);
+            assert_eq!(storage_error(error.into()), AppError::RecordUnresolved);
         }
     }
 

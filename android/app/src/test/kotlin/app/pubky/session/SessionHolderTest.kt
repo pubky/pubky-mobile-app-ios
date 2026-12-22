@@ -65,6 +65,7 @@ class SessionHolderTest {
         val failures = listOf(
             GrantException.Network(), GrantException.Unauthorized(), GrantException.Forbidden(), GrantException.NotFound(),
             GrantException.RateLimited(), GrantException.Server(500), GrantException.Invalid(), GrantException.Cancelled(),
+            GrantException.RecordUnresolved(), GrantException.HomeserverUnreachable(),
         )
         for (failure in failures) {
             assertFails<GrantException> { holder.perform(login) { throw failure } }

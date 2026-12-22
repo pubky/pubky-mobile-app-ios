@@ -1,9 +1,5 @@
 package app.pubky.home
 
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.Intent
-import android.widget.Toast
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -14,7 +10,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
@@ -25,6 +21,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -32,13 +29,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
-import app.pubky.nexus.NexusPostDetails
+import app.pubky.navigation.LocalExternalLinks
 import app.pubky.posttext.InAppLinkResolver
 import app.pubky.posttext.PostLink
-import app.pubky.posttext.PostTextCache
 import app.pubky.posttext.RichText
 import app.pubky.posttext.TextStyleMark
 import app.pubky.posttext.WebUrl
@@ -68,9 +63,10 @@ class PostLinkHandler(
 internal class LinkAction(val name: String, val link: PostLink, val open: () -> Unit)
 
 /**
- * The most links a card offers TalkBack. Compose throws while describing an item with 32 custom actions or more
- * (`AndroidComposeViewAccessibilityDelegateCompat`, ui 1.13.1), and a post of short links can hold hundreds. The card's own
- * actions, for its author and for the post it reposts, come on top.
+ * The most links a card offers TalkBack at a time; on a post's own screen the others follow ([rememberLinkActions]). Compose throws while describing an item with 32 custom actions or more
+ * (`AndroidComposeViewAccessibilityDelegateCompat`, ui 1.13.1), and a post of short links can hold hundreds. The files it offers
+ * ([MAX_FILE_ACTIONS]) come out of these; the card's own actions, four at most, come on top: its
+ * author, the post it reposts, and for each of the two posts what shows it when it is covered, or else opens its pictures.
  */
 internal const val MAX_LINK_ACTIONS = 24
 
@@ -78,14 +74,14 @@ internal const val MAX_LINK_ACTIONS = 24
  * The usable links of a card's [texts] (its own and the reposted post's, together), once per address and in order, each
  * named by its host, or by its address when another link shares the host; a post by its author, with its id when another
  * link shares the author; a profile, mentioned or linked, by the name in [mentionNames], else its short pubky, with the pubky when
- * another shares the name. Only the first [MAX_LINK_ACTIONS]: the links after them can be tapped but are not offered to
- * TalkBack. Links to [author], whom the card offers itself, are left out.
+ * another shares the name. Only the first [limit]. Links to [author], whom the card offers itself, are left out.
  */
 internal fun linkActions(
     texts: List<RichText>,
     links: PostLinkHandler,
     mentionNames: Map<String, String> = emptyMap(),
     author: PostLink.Profile? = null,
+    limit: Int = MAX_LINK_ACTIONS,
 ): List<LinkAction> {
     val usable = texts.flatMap { it.runs }.mapNotNull { it.link }.distinct().filter { it != author }
         .mapNotNull { link -> links.actionFor(link)?.let { link to it } }
@@ -93,7 +89,7 @@ internal fun linkActions(
         if (link is PostLink.Profile) mentionNames[link.pubky] ?: shortPubky(link.pubky) else InAppLinkResolver.PRODUCTION.label(link)
     }
     val uses = names.groupingBy { it }.eachCount()
-    return usable.take(MAX_LINK_ACTIONS).mapIndexed { index, (link, open) ->
+    return usable.take(limit).mapIndexed { index, (link, open) ->
         val name = names[index]
         val shared = uses.getValue(name) > 1
         val distinct = when {
@@ -106,55 +102,52 @@ internal fun linkActions(
     }
 }
 
-/** The handler for the screen: web links go to the browser, posts to [openPost], mentions and profile links to [openProfile]. */
+/** The handler for the screen: web links go through [LocalExternalLinks], posts to [openPost], mentions and profile links to [openProfile]. */
 @Composable
 internal fun rememberPostLinkHandler(
     openPost: ((PostLink.Post) -> Unit)?,
     openProfile: ((PostLink.Profile) -> Unit)?,
 ): PostLinkHandler {
-    val context = LocalContext.current
-    return remember(context, openPost, openProfile) { PostLinkHandler(openPost, openProfile) { context.openInBrowser(it) } }
+    val external = LocalExternalLinks.current
+    return remember(external, openPost, openProfile) { PostLinkHandler(openPost, openProfile, external::open) }
 }
 
-/** The links of [texts] as accessibility actions of the item that holds them ([linkActions]). */
+/**
+ * [all] of the links, [limit] at a time: of more than that, page [page] holds one fewer, which leaves room for the action
+ * that turns to the next page, the first after the last.
+ */
+internal fun <T> linkPage(all: List<T>, limit: Int, page: Int): List<T> =
+    if (all.size <= limit) all else all.chunked(limit - 1).let { it[page % it.size] }
+
+/**
+ * The links of [texts] as accessibility actions of the item that holds them ([linkActions]). With [reachesAll], as on a post's
+ * own screen, a last action "More links" puts the next ones in their place when there are more than [limit]; the number of
+ * actions Compose allows stays the same. Without, the links after the first [limit] are not offered.
+ */
 @Composable
 internal fun rememberLinkActions(
     texts: List<RichText>,
     links: PostLinkHandler,
     mentionNames: MentionNames?,
     author: PostLink.Profile? = null,
+    limit: Int = MAX_LINK_ACTIONS,
+    reachesAll: Boolean = false,
 ): List<CustomAccessibilityAction> {
     val resources = LocalResources.current
     val names = mentionNames?.names?.collectAsStateWithLifecycle()?.value.orEmpty()
-    return remember(texts, links, resources, names, author) {
-        linkActions(texts, links, names, author).map { action ->
+    var page by remember(texts, limit) { mutableIntStateOf(0) }
+    return remember(texts, links, resources, names, author, limit, reachesAll, page) {
+        val all = linkActions(texts, links, names, author, limit = if (reachesAll) Int.MAX_VALUE else limit)
+        val shown = linkPage(all, limit, page).map { action ->
             val label = if (action.link is PostLink.Profile) R.string.post_a11y_open_profile else R.string.post_a11y_open_link
             CustomAccessibilityAction(resources.getString(label, action.name)) {
                 action.open()
                 true
             }
         }
+        if (all.size <= limit) shown else shown + CustomAccessibilityAction(resources.getString(R.string.post_a11y_more_links)) { page += 1; true }
     }
 }
-
-/**
- * Takes a [WebUrl], so only `http` and `https` addresses ever become an intent. The browser gets a task of its own: inside
- * the app's, it would be closed when the reader comes back from the launcher once the activity is `singleTask`.
- */
-internal fun Context.openInBrowser(url: WebUrl) {
-    val intent = Intent(Intent.ACTION_VIEW, url.address.toUri())
-        .addCategory(Intent.CATEGORY_BROWSABLE)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    try {
-        startActivity(intent)
-    } catch (_: ActivityNotFoundException) {
-        Toast.makeText(this, R.string.post_link_no_browser, Toast.LENGTH_SHORT).show()
-    }
-}
-
-/** The text to show for a post; articles and collections, whose content is an envelope, stay raw until their own slice. */
-internal fun postText(details: NexusPostDetails, cache: PostTextCache): RichText =
-    if (details.kind == "long" || details.kind == "collection") RichText.plain(details.content) else cache.text(details.content)
 
 /**
  * A post's text (iOS `PostTextView`): its looks, the names of the people it mentions once known, and its links.
@@ -171,6 +164,8 @@ internal fun PostText(
     links: PostLinkHandler,
     maxLines: Int,
     modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+    color: Color = PubkyColors.Foreground,
 ) {
     val named = if (mentionNames == null) text else withNames(text, mentionNames)
     // Known once the text is laid out; dropping the links after it changes no line.
@@ -180,8 +175,8 @@ internal fun PostText(
     LinksTakeTheirOwnTaps {
         Text(
             text = annotated,
-            style = MaterialTheme.typography.bodyLarge,
-            color = PubkyColors.Foreground,
+            style = style,
+            color = color,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { shownEnd = it.getLineEnd(it.lineCount - 1, visibleEnd = true) },
@@ -229,6 +224,7 @@ private fun annotated(text: RichText, links: PostLinkHandler, shownEnd: Int): An
 }
 
 private fun spanStyle(marks: Set<TextStyleMark>) = SpanStyle(
+    color = if (TextStyleMark.NOTE in marks) PubkyColors.MutedForeground else Color.Unspecified,
     fontWeight = if (TextStyleMark.BOLD in marks) FontWeight.Bold else null,
     fontStyle = if (TextStyleMark.ITALIC in marks) FontStyle.Italic else null,
     fontFamily = if (TextStyleMark.CODE in marks) FontFamily.Monospace else null,

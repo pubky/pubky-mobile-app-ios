@@ -76,7 +76,7 @@ sealed interface LocalFirstRead<out T> {
  * - The cache belongs to one account and one [FORMAT] ([activate]). Until [activate] has succeeded, and after
  *   [removeAll], it reads nothing and keeps nothing. iOS reads and writes before activation too; here nothing can be
  *   read before the owner check has run.
- * - Every wipe and every change of owner moves the [epoch] on. A write carries the epoch its fetch started in and is
+ * - Every wipe, every change of owner and every end of a login ([endReads]) moves the [epoch] on. A write carries the epoch its fetch started in and is
  *   dropped when the epoch has moved since: an answer that arrives after the account changed or the cache was wiped is
  *   never written into the next account's cache. iOS leaves this open (its late write lands in the new account's
  *   cache, under the old viewer's keys).
@@ -86,7 +86,8 @@ sealed interface LocalFirstRead<out T> {
  * actor does, so concurrent coroutines see each write whole.
  *
  * There must be exactly one live instance per [directory] in the process: the lock, the owner and the epoch belong to
- * the instance, so two instances on one directory could mix accounts. The app is to create it once, in `AppContainer`.
+ * the instance, so two instances on one directory could mix accounts. `AppContainer` creates the one of the
+ * synthetic feed, and the debug application the one of real accounts.
  */
 class NexusCache(
     private val directory: File,
@@ -112,10 +113,27 @@ class NexusCache(
     private val epochCounter = AtomicLong(0)
 
     /**
-     * Where the cache's contents stand: moved on by every wipe and change of owner. Read it before a fetch and pass it
+     * Where the cache's contents stand: moved on by every wipe, change of owner and end of a login. Read it before a fetch and pass it
      * to [write] afterwards.
      */
     fun epoch(): Long = epochCounter.get()
+
+    /**
+     * The login that read and wrote so far has ended: whatever it still has out is dropped, as after a change of owner. The
+     * contents stay for the same account's next [activate], whose reader gets the new epoch.
+     */
+    fun endReads() {
+        epochCounter.incrementAndGet()
+    }
+
+    /** Whether the files are recorded as [pubky]'s, so that its [activate] would keep them. */
+    suspend fun isOwnedBy(pubky: String): Boolean = locked { recordedOwner() == ownerRecord(pubky) }
+
+    private fun recordedOwner(): String? = try {
+        ownerFile.takeIf { it.isFile }?.readText()
+    } catch (_: IOException) {
+        null
+    }
 
     /**
      * Ties the cache to [pubky] and [FORMAT]. Files recorded for another account, in another format, or for no known
@@ -137,12 +155,7 @@ class NexusCache(
             owner = null
             epochCounter.incrementAndGet()
         }
-        val recorded = try {
-            ownerFile.takeIf { it.isFile }?.readText()
-        } catch (_: IOException) {
-            null
-        }
-        if (recorded == record) {
+        if (recordedOwner() == record) {
             removeTemporaryFiles()
             owner = pubky
         } else {

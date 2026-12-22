@@ -85,6 +85,9 @@ class ProtectionsJourneyTest {
             if (id == repost) assertTrue("the reposter's own words stay", spoken(id).any { it.startsWith("My words") })
         }
         assertEquals(0, count(TestTags.POST_MEDIA, media))
+        // Its pictures and file cannot be opened either: the card offers its author and to show the post, and nothing else.
+        val profileAction = context.getString(R.string.post_a11y_open_profile, SyntheticNexus.GIL.name)
+        assertEquals(listOf(profileAction, showAction), actions(media))
         val hidden = nexus.filesOf(media).map { it.path }
         // The author's picture has arrived, so the post's would have been asked for by now.
         waitFor { count(TestTags.AVATAR_PICTURE, media) + count(TestTags.AVATAR_BLURRED, media) > 0 }
@@ -109,6 +112,16 @@ class ProtectionsJourneyTest {
         val action = card(media).fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == showAction }
         compose.runOnUiThread { action.action() }
         waitFor { count(TestTags.PICTURE_LOADED, media) == 2 }
+        val pictures = context.resources.getQuantityString(R.plurals.post_a11y_pictures, 2, 2)
+        assertEquals(
+            listOf(
+                profileAction,
+                context.getString(R.string.post_a11y_open_media, pictures),
+                context.getString(R.string.post_a11y_open_file, nexus.filesOf(media).last().name),
+            ),
+            actions(media),
+        )
+        assertFalse(exists(TestTags.MEDIA_VIEWER))
         assertTrue(spoken(media).any { it.startsWith(SyntheticNexus.HIDDEN_TEXT) })
         compose.onNodeWithTag(TestTags.POST_DETAIL_BACK).performClick()
         waitFor { exists(TestTags.SCREEN_HOME) && !exists(TestTags.SCREEN_POST) }

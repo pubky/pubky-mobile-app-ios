@@ -23,19 +23,29 @@ import coil3.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import java.io.File
+import java.io.IOException
 
 /** Where a build's pictures come from: [client] ([PictureHttp.client]) and the directory of their disk cache, which nothing else uses. */
 class PictureSource(val client: OkHttpClient, val directory: File)
+
+/** What an account leaves of pictures on the device and in memory. */
+interface PictureStore {
+    /** Removes all of it, ends the loads that run, and loads nothing more until [open]. It must not fail. */
+    suspend fun removeAll()
+
+    fun open()
+}
 
 /**
  * The app's pictures (iOS `ImageLoader`), over Coil: decoded no larger than they are drawn ([PictureRequest]), kept
  * decoded in up to [MEMORY_BYTES] and as downloaded in up to [DISK_BYTES]. Requests for the same picture at the same time
  * share one load, and requests for two sizes of it share one download. Only what [PictureUrls.allows] is ever asked for. A failure is not
- * remembered. Built once per process ([app.pubky.AppContainer.pictures]): the disk cache's directory has one owner.
+ * remembered. Built once per process and directory: the disk cache's directory has one owner.
  */
-class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) {
+class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) : PictureStore {
     private val context = context.applicationContext
     private val loads = SharedLoads<PictureRequest, ImageBitmap?>(CoroutineScope(SupervisorJob() + Dispatchers.Default))
 
@@ -71,6 +81,21 @@ class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) {
         if (!urls.allows(request.url)) return null
         return cached(request) ?: loads.load(request) { fetch(request) }
     }
+
+    override suspend fun removeAll() {
+        loads.stop()
+        loader.memoryCache?.clear()
+        shapes.evictAll()
+        withContext(Dispatchers.IO) {
+            try {
+                loader.diskCache?.clear()
+            } catch (_: IOException) {
+                // What is left was public, is found by its address alone, and gives way to newer pictures.
+            }
+        }
+    }
+
+    override fun open() = loads.resume()
 
     /** The width over the height of a picture loaded before, so that its place can be held at its own shape. */
     fun shape(url: String): Float? = shapes.get(url)

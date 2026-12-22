@@ -198,13 +198,41 @@ class ProfileViewModelsTest {
             advanceUntilIdle()
 
             assertNull(profile.state.value.user)
-            assertEquals(LoadPhase.Loading, profile.state.value.phase)
+            assertEquals("not loading for good", LoadPhase.Idle, profile.state.value.phase)
             assertTrue(list.state.value.users.isEmpty())
-            assertEquals(LoadPhase.Loading, list.state.value.phase)
+            assertEquals("not loading for good", LoadPhase.Idle, list.state.value.phase)
             assertFalse(tagged.state.value.hasLoaded)
             assertNull(tagged.state.value.pagingError)
             assertTrue("only the owner's marker is on disk", directory.list().orEmpty().none { it != "owner" })
         }
+    }
+
+    @Test
+    fun aFirstLoadWhoseRequestWasDroppedLoadsWhenItAppearsAgain() = test {
+        var dropped = true
+        val reader = app(
+            FakeProfileNexus { request ->
+                if (dropped) throw NexusException.Cancelled()
+                if (request.path == "/v1/user/$pubky") user("Here") else if (request.path.endsWith("/tags")) tags(0..2) else people(0..2)
+            },
+        ).reader
+        val profile = ProfileViewModel(reader, pubky, SavedStateHandle())
+        val list = UserListViewModel(reader, UserStreamSource.FOLLOWERS, pubky)
+        val tagged = ProfileTagsViewModel(reader, pubky)
+        fun appear() {
+            profile.onAppear()
+            list.onAppear()
+            tagged.onAppear()
+            advanceUntilIdle()
+        }
+        appear()
+        assertEquals(listOf(LoadPhase.Idle, LoadPhase.Idle), listOf(profile.state.value.phase, list.state.value.phase))
+
+        dropped = false
+        appear()
+        assertEquals("Here", profile.state.value.user?.details?.name)
+        assertEquals(3, list.state.value.users.size)
+        assertEquals(3, tagged.state.value.tags.size)
     }
 
     // People

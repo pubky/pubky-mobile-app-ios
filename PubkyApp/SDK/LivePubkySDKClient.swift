@@ -12,6 +12,8 @@ extension PublicReadError {
         case .Forbidden?: self = .status(403)
         case .RateLimited?: self = .status(429)
         case .Validation?: self = .invalid
+        case .RecordUnresolved?: self = .recordUnresolved
+        case .HomeserverUnreachable?: self = .homeserverUnreachable
         case .Network?, .AuthRejected?, .Cancelled?, nil: self = .unreachable
         }
     }

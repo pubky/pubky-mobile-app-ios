@@ -1,5 +1,6 @@
 package app.pubky.home
 
+import android.content.res.Resources
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +25,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -48,6 +50,8 @@ import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.ArticleContent
+import app.pubky.posttext.CollectionContent
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
 import app.pubky.posttext.RichText
@@ -66,9 +70,12 @@ import java.util.Locale
  * A post in the list, read only: the iPhone app's `PostCardView` (`PubkyApp/Views/Components/PostCardView.swift`) for a
  * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachments
  * ([PostMedia]), then the tags and counts. With [openPost] the card is a button that opens its post ([openedPost]); the reposted post
- * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), and with [openProfile] the author
- * opens their profile. Nothing else looks like a control: the counts are plain figures (iOS's pills are buttons), and the
+ * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), a picture and a file ([MediaOpener]),
+ * and with [openProfile] the author opens their profile. Nothing else looks like a control: the counts are plain figures (iOS's pills are buttons), and the
  * collect pill and post menu, which only act, are left out.
+ *
+ * An article shows [ArticleCard] in place of its text, attachments and reposted post, and on its own screen [ArticleDetail]; a
+ * collection is a card of its own, [CollectionCard]. One whose content is malformed is shown as any post is, its content as text.
  *
  * A moderated post shows [ModeratedContent] instead of its text and attachments until the viewer chooses to see it; the
  * author, the tags, the counts and the post it reposts stay, and the reposted post is judged by its own tags.
@@ -81,8 +88,8 @@ import java.util.Locale
  * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
- * label says it. Activating the item opens the post. The author, the reposted post and each link in the card's text and the reposted
- * post's, up to [MAX_LINK_ACTIONS] links for the card, are actions of the item and not controls inside it, so TalkBack
+ * label says it. Activating the item opens the post. The author, the reposted post, the pictures of both posts, and each link and
+ * file of both, up to [MAX_LINK_ACTIONS] at a time ([rememberLinkActions]), are actions of the item and not controls inside it, so TalkBack
  * offers each once.
  */
 @Composable
@@ -101,30 +108,52 @@ fun PostCard(
     isExpanded: Boolean = false,
 ) {
     val deleted = post.isTombstone
-    val reposted = post.post.relationships.reposted != null
-    val links = rememberPostLinkHandler(openPost, openProfile)
-    val opened = if (isExpanded) null else openedPost(post, viewer)
-    val original = if (deleted || !reposted) null else post.original?.asTimelinePost()?.link
-    val openOriginal: (() -> Unit)? = if (openPost != null && original != null) ({ openPost(original) }) else null
     val protections = LocalProtections.current
     // Read in this composition, not set by an effect: neither the text nor the media is ever drawn first. Without the text there
     // are no links to offer and no mentions to look up; without the media no picture is requested.
     val blurred = !deleted && protections.isBlurred(post.id, post.post.tags)
+    val collection = if (deleted) null else collectionOf(post.details, textCache)
+    val article = if (deleted || blurred) null else articleOf(post.details, textCache)
+    // Neither an article nor a collection shows a reposted post, or lists its attachments.
+    val reposted = post.post.relationships.reposted != null && article == null && collection == null
     val embedded = if (deleted || !reposted) null else post.original?.takeUnless { it.isTombstone }?.asTimelinePost()
     val originalBlurred = embedded != null && protections.isBlurred(embedded.id, embedded.post.tags)
-    if (blurred && post.details.kind == COLLECTION) {
-        ModeratedCollection(post.id, modifier) { protections.reveal(post.id) }
+    val originalBody = if (originalBlurred) null else embedded?.let { shownBody(it.details, textCache) }
+    // Before any return: a viewer open on the post follows it.
+    val media = rememberMediaOpener(post, hidesMedia = deleted || blurred || article != null || collection != null)
+    val originalMedia = rememberMediaOpener(
+        if (deleted || !reposted) null else post.original?.asTimelinePost(),
+        hidesMedia = embedded == null || originalBlurred || originalBody.isEnvelope,
+    )
+    if (collection != null) {
+        if (blurred) {
+            ModeratedCollection(post.id, modifier) { protections.reveal(post.id) }
+        } else {
+            OwnCollection(collection, post, now, modifier, openPost.takeUnless { isExpanded }, openProfile)
+        }
         return
     }
-    val text = if (deleted || blurred) null else shownText(post.details, textCache)
-    val originalText = if (deleted || !reposted || originalBlurred) null else post.original?.let { shownText(it.post.details, textCache) }
+    val links = rememberPostLinkHandler(openPost, openProfile)
+    val opened = if (isExpanded) null else openedPost(post, viewer, textCache)
+    val original = if (deleted || !reposted) null else post.original?.asTimelinePost()?.link
+    val openOriginal: (() -> Unit)? = if (openPost != null && original != null) ({ openPost(original) }) else null
+    val body = if (deleted || blurred) null else shownBody(post.details, textCache)
     val author = PostLink.Profile(post.details.author)
     val openAuthor: (() -> Unit)? = if (openProfile != null) ({ openProfile(author) }) else null
     val openAuthorLabel = stringResource(R.string.post_a11y_open_profile, displayName(post) ?: shortPubky(author.pubky))
     val openOriginalLabel = stringResource(R.string.post_a11y_open_original)
+    val openOriginalOwner = embedded?.let { ownerOf(it, openProfile) }
     val revealLabel = stringResource(R.string.post_moderated_show)
     val revealOriginalLabel = stringResource(R.string.post_moderated_show_original)
-    val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links, mentionNames, author)
+    val files = remember(media, originalMedia) { fileActions(listOfNotNull(media, originalMedia)) }
+    // On its own screen each part of an article offers its own links.
+    val texts = listOfNotNull(body?.text.takeUnless { article != null && isExpanded }, originalBody?.text)
+    val linkActions = rememberLinkActions(texts, links, mentionNames, author, MAX_LINK_ACTIONS - files.size, reachesAll = isExpanded)
+    val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded)
+    val offered = remember(texts, links, author, files.size) {
+        setOf(author.pubky) + linkActions(texts, links, author = author, limit = MAX_LINK_ACTIONS - files.size).mapNotNull { (it.link as? PostLink.Profile)?.pubky }
+    }
+    val resources = LocalResources.current
     val actions = buildList {
         if (openAuthor != null) add(CustomAccessibilityAction(openAuthorLabel) { openAuthor(); true })
         if (openOriginal != null && original != opened) add(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true })
@@ -133,6 +162,8 @@ fun PostCard(
             add(CustomAccessibilityAction(if (blurred) revealOriginalLabel else revealLabel) { protections.reveal(embedded.id); true })
         }
         addAll(linkActions)
+        addAll(mediaActions)
+        if (originalBody is ShownBody.Collection && embedded != null) ownerAction(embedded, openOriginalOwner, offered, resources, this)
     }
     Column(
         modifier = modifier
@@ -162,24 +193,36 @@ fun PostCard(
                 modifier = Modifier.testTag(TestTags.POST_TOMBSTONE),
             )
         } else {
-            if (blurred) ModeratedContent(post.details.kind) { protections.reveal(post.id) }
-            if (text != null) {
-                val lines = if (isExpanded) Int.MAX_VALUE else CARD_LINES
-                PostText(text, mentionNames, links, maxLines = lines, modifier = Modifier.testTag(TestTags.POST_TEXT))
+            // A malformed collection is a post here, and is called one.
+            if (blurred) ModeratedContent(kind = "") { protections.reveal(post.id) }
+            when (body) {
+                is ShownBody.Words -> {
+                    val lines = if (isExpanded) Int.MAX_VALUE else CARD_LINES
+                    PostText(body.text, mentionNames, links, maxLines = lines, modifier = Modifier.testTag(TestTags.POST_TEXT))
+                }
+                is ShownBody.Article -> if (isExpanded) {
+                    ArticleDetail(body.article, post.details, post.attachments, mentionNames, links, textCache)
+                } else {
+                    ArticleCard(body.article, body.text, post.details, post.attachments, mentionNames, links)
+                }
+                is ShownBody.Collection, null -> Unit
             }
             if (reposted) {
-                RepostPreview(original = post.original, now = now, open = openOriginal, reveal = if (originalBlurred) revealOf(protections, embedded) else null) {
-                    if (originalText != null) PreviewText(originalText, mentionNames, links)
-                }
+                RepostPreview(
+                    original = post.original,
+                    now = now,
+                    open = openOriginal,
+                    reveal = if (originalBlurred) revealOf(protections, embedded) else null,
+                ) { PreviewBody(it, originalBody, now, originalMedia, openOriginalOwner, mentionNames, links) }
             }
             val attached = post.details.attachments.orEmpty().size
-            if (!blurred) {
-                if (post.attachments.isNotEmpty()) PostMedia(post.attachments, showsAll = isExpanded) else if (attached > 0) AttachmentCount(attached)
+            if (!blurred && article == null) {
+                if (post.attachments.isNotEmpty()) PostMedia(post.attachments, media, showsAll = isExpanded) else if (attached > 0) AttachmentCount(attached)
             }
         }
         if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
         if (!deleted) {
-            val target = actionTarget(post, viewer)
+            val target = actionTarget(post, viewer, textCache)
             if (target != null) {
                 if (target.post.tags.isNotEmpty()) Tags(target.post.tags)
                 Counts(
@@ -206,12 +249,77 @@ private fun ModeratedCollection(id: String, modifier: Modifier, reveal: () -> Un
     ) { ModeratedContent(COLLECTION, reveal) }
 }
 
+/** A collection's own card: one item and one button, as any card, that offers its owner's profile as an action. */
+@Composable
+private fun OwnCollection(
+    collection: CollectionContent,
+    post: TimelinePost,
+    now: Long,
+    modifier: Modifier,
+    openPost: ((PostLink.Post) -> Unit)?,
+    openProfile: ((PostLink.Profile) -> Unit)?,
+) {
+    val openOwner = ownerOf(post, openProfile)
+    val resources = LocalResources.current
+    val actions = buildList { ownerAction(post, openOwner, emptySet(), resources, this) }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .testTag(TestTags.postCard(post.id))
+            .semantics(mergeDescendants = true) { if (actions.isNotEmpty()) customActions = actions }
+            .clip(CardShape)
+            .then(
+                if (openPost == null) {
+                    Modifier
+                } else {
+                    Modifier.clickable(onClickLabel = stringResource(R.string.post_a11y_open), role = Role.Button) { openPost(post.link) }
+                },
+            ),
+    ) { CollectionCard(collection, post, now, openOwner) }
+}
+
+private fun ownerOf(post: TimelinePost, openProfile: ((PostLink.Profile) -> Unit)?): (() -> Unit)? =
+    openProfile?.let { open -> { open(PostLink.Profile(post.details.author)) } }
+
+/** Adds the action that opens the owner of the collection [post], unless they are among the people [offered] already. */
+private fun ownerAction(post: TimelinePost, open: (() -> Unit)?, offered: Set<String>, resources: Resources, actions: MutableList<CustomAccessibilityAction>) {
+    if (open == null || post.details.author in offered) return
+    val name = displayName(post) ?: shortPubky(post.details.author)
+    fun label(name: String) = resources.getString(R.string.post_a11y_open_profile, name)
+    // Compose runs the first action with a given label: someone else of the same name is told apart, as in [linkActions].
+    val taken = actions.any { it.label == label(name) }
+    actions += CustomAccessibilityAction(label(if (taken) "$name, ${shortPubky(post.details.author)}" else name)) { open(); true }
+}
+
 private fun revealOf(protections: Protections, post: TimelinePost?): (() -> Unit)? = post?.let { { protections.reveal(it.id) } }
 
-/** A post's text, parsed once per content; null when there is none to show (no content, or deleted). */
+/** What a post's content is shown as; [text] is the part of it whose links the card offers. */
+internal sealed interface ShownBody {
+    val text: RichText?
+
+    data class Words(override val text: RichText) : ShownBody
+
+    /** [text] is what a card shows of its first paragraph. */
+    data class Article(val article: ArticleContent, override val text: RichText?) : ShownBody
+
+    data class Collection(val collection: CollectionContent) : ShownBody {
+        override val text: RichText? get() = null
+    }
+}
+
+/** An article and a collection name their own pictures: the post's attachments are not listed under them. */
+private val ShownBody?.isEnvelope: Boolean get() = this is ShownBody.Article || this is ShownBody.Collection
+
+/** [details]' content by its kind, or as words when it is malformed; null when there is none. */
+internal fun bodyOf(details: NexusPostDetails, cache: PostTextCache): ShownBody? {
+    if (details.isTombstone || details.content.isEmpty()) return null
+    articleOf(details, cache)?.let { return ShownBody.Article(it, excerptOf(it, cache)) }
+    collectionOf(details, cache)?.let { return ShownBody.Collection(it) }
+    return ShownBody.Words(cache.text(details.content))
+}
+
 @Composable
-private fun shownText(details: NexusPostDetails, cache: PostTextCache): RichText? =
-    remember(details, cache) { if (details.isTombstone || details.content.isEmpty()) null else postText(details, cache) }
+private fun shownBody(details: NexusPostDetails, cache: PostTextCache): ShownBody? = remember(details, cache) { bodyOf(details, cache) }
 
 /** The repost line above the author: Lucide repeat and "Reposted", bold. */
 @Composable
@@ -274,7 +382,7 @@ private fun AuthorRow(name: String?, user: NexusUserDetails?, pubky: String, ind
 
 /** Lucide clock and the compact age; said as the full date and time. */
 @Composable
-private fun Age(indexedAt: Long, now: Long, iconSize: Int) {
+internal fun Age(indexedAt: Long, now: Long, iconSize: Int) {
     val spoken = accessibleDateTime(indexedAt)
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -288,7 +396,7 @@ private fun Age(indexedAt: Long, now: Long, iconSize: Int) {
 
 /** Takes the taps on the content drawn after it in the same box, unseen by accessibility services. */
 @Composable
-private fun BoxScope.BehindTap(open: () -> Unit) =
+internal fun BoxScope.BehindTap(open: () -> Unit) =
     Box(Modifier.matchParentSize().clearAndSetSemantics {}) { Box(Modifier.fillMaxSize().clickable(onClick = open)) }
 
 /**
@@ -298,10 +406,16 @@ private fun BoxScope.BehindTap(open: () -> Unit) =
  * the card's one accessibility item, which offers this as an action instead.
  */
 @Composable
-private fun RepostPreview(original: EmbeddedPost?, now: Long, open: (() -> Unit)?, reveal: (() -> Unit)?, text: @Composable () -> Unit) {
+private fun RepostPreview(
+    original: EmbeddedPost?,
+    now: Long,
+    open: (() -> Unit)?,
+    reveal: (() -> Unit)?,
+    body: @Composable (TimelinePost) -> Unit,
+) {
     Box(Modifier.fillMaxWidth().testTag(TestTags.POST_REPOST_PREVIEW).previewSurface()) {
         if (open != null) BehindTap(open)
-        PreviewContent(original, now, reveal, text)
+        PreviewContent(original, now, reveal, body)
     }
 }
 
@@ -324,9 +438,15 @@ internal fun ParentPreview(
     val shown = parent?.takeUnless { it.isTombstone }?.asTimelinePost()
     val reveal = if (shown != null && protections.isBlurred(shown.id, shown.post.tags)) revealOf(protections, shown) else null
     val revealLabel = stringResource(R.string.post_moderated_show)
-    val text = if (reveal != null) null else parent?.let { shownText(it.post.details, textCache) }
-    val linkActions = rememberLinkActions(listOfNotNull(text), links, mentionNames)
-    val actions = if (reveal != null) listOf(CustomAccessibilityAction(revealLabel) { reveal(); true }) else linkActions
+    val body = if (reveal != null) null else shown?.let { shownBody(it.details, textCache) }
+    val media = rememberMediaOpener(parent?.asTimelinePost(), hidesMedia = shown == null || reveal != null || body.isEnvelope)
+    val files = remember(media) { fileActions(listOfNotNull(media)) }
+    val linkActions = rememberLinkActions(listOfNotNull(body?.text), links, mentionNames, limit = MAX_LINK_ACTIONS - files.size)
+    val mediaActions = rememberMediaActions(media, original = null, files, isExpanded = false)
+    val openOwner = shown?.let { ownerOf(it, openProfile) }
+    val resources = LocalResources.current
+    val ownerActions = buildList { if (shown != null && body is ShownBody.Collection) ownerAction(shown, openOwner, emptySet(), resources, this) }
+    val actions = if (reveal != null) listOf(CustomAccessibilityAction(revealLabel) { reveal(); true }) else linkActions + mediaActions + ownerActions
     val open = parent?.asTimelinePost()?.link
     Box(
         modifier
@@ -341,23 +461,39 @@ internal fun ParentPreview(
                 },
             ),
     ) {
-        PreviewContent(parent, now, reveal) { if (text != null) PreviewText(text, mentionNames, links) }
+        PreviewContent(parent, now, reveal) { PreviewBody(it, body, now, media, openOwner, mentionNames, links) }
     }
 }
 
+/** What a preview shows under its author's row: the text and attachments of [post], or its article or collection. */
 @Composable
-private fun PreviewText(text: RichText, mentionNames: MentionNames?, links: PostLinkHandler) =
-    PostText(text, mentionNames, links, maxLines = PREVIEW_LINES, modifier = Modifier.testTag(TestTags.POST_PREVIEW_TEXT))
+private fun PreviewBody(
+    post: TimelinePost,
+    body: ShownBody?,
+    now: Long,
+    media: MediaOpener?,
+    openOwner: (() -> Unit)?,
+    mentionNames: MentionNames?,
+    links: PostLinkHandler,
+) {
+    when (body) {
+        is ShownBody.Collection -> CollectionCard(body.collection, post, now, openOwner)
+        is ShownBody.Article -> ArticleCard(body.article, body.text, post.details, post.attachments, mentionNames, links)
+        is ShownBody.Words -> PostText(body.text, mentionNames, links, maxLines = PREVIEW_LINES, modifier = Modifier.testTag(TestTags.POST_PREVIEW_TEXT))
+        null -> Unit
+    }
+    if (!body.isEnvelope && post.attachments.isNotEmpty()) PostMedia(post.attachments, media)
+}
 
 /** The muted surface a post inside or above another is drawn on. */
 internal fun Modifier.previewSurface(): Modifier = clip(CardShape).background(PubkyColors.Secondary.copy(alpha = 0.5f))
 
 /**
- * What a preview shows: the post's author and age, its [text], then its attachments, as a card shows them. A deleted post is the deleted line alone; one Nexus
- * does not have says "Post not found.". With [reveal] the post is moderated: a placeholder stands in for text and attachments.
+ * What a preview shows: the post's author and age, then its [body] ([PreviewBody]). A deleted post is the deleted line alone; one Nexus
+ * does not have says "Post not found.". With [reveal] the post is moderated: a placeholder stands in for the body.
  */
 @Composable
-private fun PreviewContent(original: EmbeddedPost?, now: Long, reveal: (() -> Unit)?, text: @Composable () -> Unit) {
+private fun PreviewContent(original: EmbeddedPost?, now: Long, reveal: (() -> Unit)?, body: @Composable (TimelinePost) -> Unit) {
     val box = Modifier.fillMaxWidth().padding(Spacing.s4)
     when {
         original == null -> Text(stringResource(R.string.post_not_found), style = CaptionStyle, color = PubkyColors.MutedForeground, modifier = box)
@@ -407,8 +543,7 @@ private fun PreviewContent(original: EmbeddedPost?, now: Long, reveal: (() -> Un
                 if (reveal != null) {
                     ModeratedContent(post.details.kind, reveal)
                 } else {
-                    text()
-                    if (post.attachments.isNotEmpty()) PostMedia(post.attachments)
+                    body(post)
                 }
             }
         }

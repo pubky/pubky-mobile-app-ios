@@ -701,7 +701,7 @@ struct EditProfileModelTests {
         #expect(rig.localProfile.entry == nil)
     }
 
-    @Test(arguments: [PublicReadError.status(503), .unreachable])
+    @Test(arguments: [PublicReadError.status(503), .unreachable, .recordUnresolved, .homeserverUnreachable])
     func aFailedReadSendsNoPUT(failure: PublicReadError) async throws {
         let rig = Rig()
         await rig.model.load()

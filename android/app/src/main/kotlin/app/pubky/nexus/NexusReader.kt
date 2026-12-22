@@ -10,7 +10,7 @@ import kotlin.coroutines.cancellation.CancellationException
  * before the first read, so nothing of another account can be read under this one.
  *
  * The epoch of that activation ([NexusCache.epoch]) is this reader's ownership of the cache. Once the cache has moved on
- * from it (another account activated it, or it was wiped at sign-out), the reader is closed:
+ * from it (another account activated it, it was wiped at sign-out, or the login ended), or once [close] was called, the reader is closed:
  * - [read] throws [NexusException.Cancelled] before it starts anything;
  * - a fetch [read] runs commits under the reader's epoch, not the one current when the fetch starts, so a fetch that
  *   starts or is still out after the change stores nothing, `user:` keys (shared by every viewer) included;
@@ -20,13 +20,21 @@ import kotlin.coroutines.cancellation.CancellationException
  * A change in the moment after [read] has returned leaves the result with the caller, which shows it to this account's
  * screen only; nothing of it was stored.
  *
- * There is one per account: a screen's state holder is keyed by [viewer] and is replaced with its reader.
+ * There is one per login: a screen's state holder is keyed by [viewer] and is replaced with its reader.
  */
 class NexusReader(val viewer: String, val repository: NexusRepository) {
     private val activation = Mutex()
 
     /** The cache's epoch right after this reader activated it; null before. */
     private var activatedEpoch: Long? = null
+
+    @Volatile
+    private var isClosed = false
+
+    /** The login has ended; called before the cache's epoch moves on ([NexusCache.endReads]). Also stops a reader that has not read yet, which would otherwise activate the cache for its old account. */
+    fun close() {
+        isClosed = true
+    }
 
     /**
      * Runs [block] with [repository] and this reader's epoch, which a fetch passes on so that its commit is dropped once
@@ -41,19 +49,28 @@ class NexusReader(val viewer: String, val repository: NexusRepository) {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            throw if (repository.cache.epoch() == epoch) e else NexusException.Cancelled()
+            throw if (owns(epoch)) e else NexusException.Cancelled()
         }
-        if (repository.cache.epoch() != epoch) throw NexusException.Cancelled()
+        if (!owns(epoch)) throw NexusException.Cancelled()
         return result
     }
 
+    private fun owns(epoch: Long) = !isClosed && repository.cache.epoch() == epoch
+
     private suspend fun ownership(): Long = activation.withLock {
+        if (isClosed) throw NexusException.Cancelled()
         val cache = repository.cache
         val epoch = activatedEpoch
         when {
             // The epoch this activation left, not one read after it: another account's reader may activate the same
             // cache in between, and its epoch must never become this reader's.
-            epoch == null -> repository.activate(viewer).also { activatedEpoch = it }
+            epoch == null -> {
+                val activated = repository.activate(viewer)
+                // The login may have ended meanwhile, and the epoch then be the one after its end, which the next login reads
+                // under. [close] comes before that epoch, so a reader still open here has one of its own login.
+                if (isClosed) throw NexusException.Cancelled()
+                activated.also { activatedEpoch = it }
+            }
             cache.epoch() != epoch -> throw NexusException.Cancelled()
             else -> epoch
         }
