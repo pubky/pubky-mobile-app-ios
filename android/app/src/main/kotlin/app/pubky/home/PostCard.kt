@@ -1,0 +1,378 @@
+package app.pubky.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.pubky.R
+import app.pubky.nexus.EmbeddedPost
+import app.pubky.nexus.NexusTag
+import app.pubky.nexus.TimelinePost
+import app.pubky.ui.Avatar
+import app.pubky.ui.TestTags
+import app.pubky.ui.theme.InterTight
+import app.pubky.ui.theme.PubkyColors
+import app.pubky.ui.theme.Spacing
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+
+/**
+ * A post in the list, read only: the iPhone app's `PostCardView` (`PubkyApp/Views/Components/PostCardView.swift`) for a
+ * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachment count,
+ * then the tags and counts. Nothing on it can be tapped in this slice, so nothing looks like a button: the author is not
+ * a link, the counts are plain figures (iOS's pills are buttons), and the collect pill and post menu, which only act, are
+ * left out. Text is plain, links and mentions included, and no picture is loaded.
+ *
+ * The card is one accessibility item whose text is one list in the order the card is drawn: the repost line, the author,
+ * the date and time, the text, the reposted post (its author, date and time and text), the attachments, each tag and the
+ * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
+ * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
+ * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
+ * label says it.
+ */
+@Composable
+fun PostCard(post: TimelinePost, viewer: String?, now: Long, modifier: Modifier = Modifier) {
+    val deleted = post.isTombstone
+    val reposted = post.post.relationships.reposted != null
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            // Outside the padding: the item's bounds, which an accessibility service outlines, are the whole card.
+            .testTag(TestTags.postCard(post.id))
+            .semantics(mergeDescendants = true) {}
+            .background(PubkyColors.Card, CardShape)
+            .padding(Spacing.s6),
+        verticalArrangement = Arrangement.spacedBy(Spacing.s4),
+    ) {
+        if (reposted && !deleted) RepostLine()
+        AuthorRow(name = displayName(post), pubky = post.details.author, indexedAt = post.details.indexedAt, now = now)
+        if (deleted) {
+            Text(
+                text = stringResource(if (post.details.kind == "collection") R.string.post_collection_deleted else R.string.post_deleted),
+                style = CaptionStyle,
+                color = PubkyColors.MutedForeground,
+                modifier = Modifier.testTag(TestTags.POST_TOMBSTONE),
+            )
+        } else {
+            if (post.details.content.isNotEmpty()) {
+                Text(
+                    text = post.details.content,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = PubkyColors.Foreground,
+                    maxLines = CARD_LINES,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag(TestTags.POST_TEXT),
+                )
+            }
+            if (reposted) RepostPreview(original = post.original, now = now)
+            val attachments = post.details.attachments.orEmpty().size
+            if (attachments > 0) AttachmentCount(attachments)
+            val target = actionTarget(post, viewer)
+            if (target != null) {
+                if (target.post.tags.isNotEmpty()) Tags(target.post.tags)
+                Counts(
+                    tags = target.post.counts.uniqueTags,
+                    replies = target.post.counts.replies,
+                    reposts = target.post.counts.reposts,
+                )
+            }
+        }
+    }
+}
+
+/** The repost line above the author: Lucide repeat and "Reposted", bold. */
+@Composable
+private fun RepostLine() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+        Icon(painterResource(R.drawable.ic_repeat), contentDescription = null, tint = PubkyColors.Foreground, modifier = Modifier.size(16.dp))
+        Text(stringResource(R.string.post_reposted), style = NameStyle, color = PubkyColors.Foreground)
+    }
+}
+
+/**
+ * The author row: avatar, name and short key, and how long ago on the right. At large font sizes the age goes under the
+ * author and the name may wrap, instead of truncating the name (iOS reflows at its accessibility sizes).
+ */
+@Composable
+private fun AuthorRow(name: String?, pubky: String, indexedAt: Long, now: Long) {
+    val reflows = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
+    val shownName = name ?: stringResource(R.string.post_unnamed)
+    val author = @Composable {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+            Avatar(name = name, size = 40.dp)
+            Column {
+                Text(
+                    text = shownName,
+                    style = NameStyle,
+                    color = PubkyColors.Foreground,
+                    maxLines = if (reflows) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag(TestTags.POST_AUTHOR),
+                )
+                Text(
+                    text = shortPubky(pubky).uppercase(Locale.ROOT),
+                    style = LabelStyle,
+                    color = PubkyColors.MutedForeground,
+                    maxLines = if (reflows) Int.MAX_VALUE else 1,
+                    overflow = TextOverflow.Ellipsis,
+                    // A key read out letter by letter tells a listener nothing the name does not.
+                    modifier = Modifier.clearAndSetSemantics {},
+                )
+            }
+        }
+    }
+    if (reflows) {
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+            author()
+            Age(indexedAt, now, iconSize = 16)
+        }
+    } else {
+        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+            Row(modifier = Modifier.weight(1f)) { author() }
+            Age(indexedAt, now, iconSize = 16)
+        }
+    }
+}
+
+/** Lucide clock and the compact age; said as the full date and time. */
+@Composable
+private fun Age(indexedAt: Long, now: Long, iconSize: Int) {
+    val spoken = accessibleDateTime(indexedAt)
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s1),
+        modifier = Modifier.spokenText(spoken),
+    ) {
+        Icon(painterResource(R.drawable.ic_clock), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(iconSize.dp))
+        Text(text = ageText(PostAge.of(indexedAt, now)), style = LabelStyle, color = PubkyColors.MutedForeground)
+    }
+}
+
+/**
+ * The reposted post, nested (iOS `RepostPreviewCard`, web `PostPreviewCard`): its author and age, then its text, on the
+ * muted surface. A deleted original is the deleted line alone; one Nexus does not have says "Post not found.".
+ */
+@Composable
+private fun RepostPreview(original: EmbeddedPost?, now: Long) {
+    val box = Modifier
+        .fillMaxWidth()
+        .background(PubkyColors.Secondary.copy(alpha = 0.5f), CardShape)
+        .padding(Spacing.s4)
+        .testTag(TestTags.POST_REPOST_PREVIEW)
+    when {
+        original == null -> Text(stringResource(R.string.post_not_found), style = CaptionStyle, color = PubkyColors.MutedForeground, modifier = box)
+        original.isTombstone -> Text(
+            text = stringResource(R.string.post_deleted),
+            style = CaptionStyle,
+            color = PubkyColors.MutedForeground,
+            modifier = box,
+        )
+        else -> {
+            val post = original.asTimelinePost()
+            val name = displayName(post)
+            val reflows = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
+            Column(modifier = box, verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+                    Avatar(name = name, size = 32.dp)
+                    Column {
+                        Text(
+                            text = name ?: shortPubky(post.details.author).uppercase(Locale.ROOT),
+                            style = NameStyle.copy(fontSize = 14.sp, lineHeight = 20.sp),
+                            color = PubkyColors.Foreground,
+                            maxLines = if (reflows) Int.MAX_VALUE else 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        // iOS: the short pubky beside the age, stacked at the large sizes.
+                        val handle = @Composable {
+                            Text(
+                                text = shortPubky(post.details.author).uppercase(Locale.ROOT),
+                                style = LabelStyle,
+                                color = PubkyColors.MutedForeground,
+                                maxLines = if (reflows) Int.MAX_VALUE else 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.clearAndSetSemantics {},
+                            )
+                        }
+                        if (reflows) {
+                            handle()
+                            Age(post.details.indexedAt, now, iconSize = 12)
+                        } else {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+                                handle()
+                                Age(post.details.indexedAt, now, iconSize = 12)
+                            }
+                        }
+                    }
+                }
+                if (post.details.content.isNotEmpty()) {
+                    Text(
+                        text = post.details.content,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = PubkyColors.Foreground,
+                        maxLines = PREVIEW_LINES,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (post.attachments.isNotEmpty()) AttachmentCount(post.attachments.size)
+            }
+        }
+    }
+}
+
+/** iOS's line for attachments it does not draw: Lucide paperclip and the count. Previews come in a later slice. */
+@Composable
+private fun AttachmentCount(count: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+        Icon(painterResource(R.drawable.ic_paperclip), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(16.dp))
+        Text(pluralStringResource(R.plurals.post_attachments, count, count), style = CaptionStyle, color = PubkyColors.MutedForeground)
+    }
+}
+
+/**
+ * The post's tags, Figma "Pubky / Post / Tag": the label and its count on the tag's colour under a 70% background wash.
+ * Labels, not chips: tapping one does nothing yet, so it has no ripple, border or other button cue.
+ */
+@Composable
+private fun Tags(tags: List<NexusTag>) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s2), verticalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+        for (tag in tags) {
+            val spoken = stringResource(R.string.post_a11y_tag, tag.label, tag.taggersCount.toInt())
+            val colour = remember(tag.label) { tagColour(tag.label) }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .heightIn(min = 32.dp)
+                    .background(colour, TagShape)
+                    .background(PubkyColors.Background.copy(alpha = 0.7f), TagShape)
+                    .padding(horizontal = Spacing.s3, vertical = 6.dp)
+                    .spokenText(spoken),
+            ) {
+                Text(tag.label, style = TagStyle, color = PubkyColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (tag.taggersCount > 0) {
+                    Text(tag.taggersCount.toString(), style = TagStyle.copy(fontWeight = FontWeight.Medium), color = PubkyColors.Foreground.copy(alpha = 0.5f))
+                }
+            }
+        }
+    }
+}
+
+/** Tags, replies and reposts as plain figures with their Lucide icons; said as one phrase. */
+@Composable
+private fun Counts(tags: Long, replies: Long, reposts: Long) {
+    val spoken = listOf(
+        pluralStringResource(R.plurals.post_a11y_tags, tags.toInt(), tags.toInt()),
+        pluralStringResource(R.plurals.post_a11y_replies, replies.toInt(), replies.toInt()),
+        pluralStringResource(R.plurals.post_a11y_reposts, reposts.toInt(), reposts.toInt()),
+    ).joinToString(", ")
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s4),
+        verticalArrangement = Arrangement.spacedBy(Spacing.s2),
+        modifier = Modifier.spokenText(spoken),
+    ) {
+        Count(R.drawable.ic_tag, tags)
+        Count(R.drawable.ic_message_circle, replies)
+        Count(R.drawable.ic_repeat, reposts)
+    }
+}
+
+@Composable
+private fun Count(icon: Int, value: Long) {
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(16.dp))
+        Text(value.toString(), style = CountStyle, color = PubkyColors.MutedForeground, maxLines = 1)
+    }
+}
+
+@Composable
+private fun ageText(age: PostAge): String = when (age) {
+    PostAge.Now -> stringResource(R.string.post_age_now)
+    is PostAge.Minutes -> stringResource(R.string.post_age_minutes, age.count)
+    is PostAge.Hours -> stringResource(R.string.post_age_hours, age.count)
+    is PostAge.Days -> stringResource(R.string.post_age_days, age.count)
+    is PostAge.OnDate -> {
+        val locale = currentLocale()
+        remember(age.epochMillis, locale) {
+            DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)
+                .format(Instant.ofEpochMilli(age.epochMillis).atZone(ZoneId.systemDefault()))
+        }
+    }
+}
+
+/** The date and time a listener hears for a post (iOS `RelativeTime.accessibleString`). */
+@Composable
+private fun accessibleDateTime(epochMillis: Long): String {
+    val locale = currentLocale()
+    return remember(epochMillis, locale) {
+        DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)
+            .format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
+    }
+}
+
+/**
+ * Replaces what this part of the card says with [phrase], as text: in the card's merged item it then takes its place in
+ * the one list of text, in drawing order (see [PostCard]).
+ */
+private fun Modifier.spokenText(phrase: String): Modifier = clearAndSetSemantics { text = AnnotatedString(phrase) }
+
+@Composable
+private fun currentLocale(): Locale = LocalLocale.current.platformLocale
+
+private fun tagColour(label: String): Color = Color(("FF" + TagColor.hex(label).removePrefix("#")).toLong(16))
+
+/** iOS's feed card shows up to 12 lines of text, a reposted post 8. */
+private const val CARD_LINES = 12
+private const val PREVIEW_LINES = 8
+
+/** From one and a half times the default text size the author rows reflow (iOS: its accessibility sizes). */
+private const val REFLOW_FONT_SCALE = 1.5f
+
+private val CardShape = RoundedCornerShape(8.dp)
+private val TagShape = RoundedCornerShape(8.dp)
+
+/** `text-base/bold`: names and the repost line. */
+private val NameStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 24.sp)
+
+/** `PubkyFont.caption`: `text-sm/medium`. */
+private val CaptionStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
+
+/** `PubkyFont.label`: `text-xs/medium`, tracked. */
+private val LabelStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 1.2.sp)
+
+/** Tag labels: `text-sm/bold`. */
+private val TagStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp)
+
+/** Counts: `text-xs/bold`. */
+private val CountStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp)

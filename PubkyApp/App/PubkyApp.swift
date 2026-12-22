@@ -17,6 +17,9 @@ struct PubkyApp: App {
                 .environment(\.linkPreviews, dependencies.linkPreviews)
                 .environment(\.supportService, dependencies.support)
                 .environment(\.imageLoader, dependencies.imageLoader)
+                #if DEBUG
+                .environment(\.networkDiagnostics, dependencies.networkDiagnostics)
+                #endif
                 .task { await dependencies.model.start() }
                 .onOpenURL { url in
                     Task { await dependencies.model.handle(url: url) }

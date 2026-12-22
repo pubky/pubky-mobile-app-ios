@@ -549,6 +549,9 @@ struct HelpCard: View {
                 SettingsParagraph(text: "Cannot find the answer you're looking for? Pubky support will help you out in no time.")
                 SettingsButton(title: "Support (Telegram)", icon: .iconSend) { openURL(Self.supportURL) }
             }
+            #if DEBUG
+            NetworkDiagnosticsEntry()
+            #endif
             SettingsDivider()
             Text("Pubky for iOS \(Self.version)")
                 .font(PubkyFont.caption)

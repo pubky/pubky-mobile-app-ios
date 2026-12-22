@@ -116,8 +116,11 @@ class NexusCache(
      * The wipe deletes the owner record first and writes the new one last, only once every entry file is gone: a wipe
      * interrupted anywhere leaves no owner, and the next activation wipes again. If the files cannot be removed, the
      * cache stays inactive (reads miss, writes are dropped) rather than serve them.
+     *
+     * Returns the [epoch] as this activation left it, read in the same locked step: a caller that keeps it as its own
+     * (as [NexusReader] does) never takes the epoch of another account's activation that ran just after.
      */
-    suspend fun activate(pubky: String) = locked {
+    suspend fun activate(pubky: String): Long = locked {
         val record = ownerRecord(pubky)
         if (owner != pubky) {
             owner = null
@@ -131,10 +134,11 @@ class NexusCache(
         if (recorded == record) {
             removeTemporaryFiles()
             owner = pubky
-            return@locked
+        } else {
+            owner = null
+            if (wipe() && writeAtomically(ownerFile, record.encodeToByteArray())) owner = pubky
         }
-        owner = null
-        if (wipe() && writeAtomically(ownerFile, record.encodeToByteArray())) owner = pubky
+        epochCounter.get()
     }
 
     /** The entry under [key], from memory or else from its file; null when there is none or it cannot be read. */

@@ -133,6 +133,9 @@ private final class LiveAuthenticatedSession: AuthenticatedSession, @unchecked S
         capabilities = session.capabilities()
     }
 
+    /// Read on demand, so a session that is never asked (every Release build) makes no extra call.
+    var homeserver: String? { session.homeserver() }
+
     func exportSecret() async throws -> String {
         do {
             return try await session.exportSecret()

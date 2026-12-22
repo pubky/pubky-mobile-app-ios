@@ -2,7 +2,8 @@
 
 The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the same Rust crate as the iPhone app
 (`../rust/pubky-app-specs-ffi/`) and do what the iPhone app does, journey by journey, as listed in
-[`../docs/feature-parity.md`](../docs/feature-parity.md). The rules for changes are in [`../AGENTS.md`](../AGENTS.md).
+[`../docs/feature-parity.md`](../docs/feature-parity.md). The rules for changes are in [`AGENTS.md`](AGENTS.md), and
+the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 
 ## What exists now
 
@@ -10,13 +11,20 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
   them on Linux.
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, one `NavHost` with a saved back stack per destination, system back and state restored
-  after rotation and process death (`app.pubky.navigation`). Home shows the app's name; the others show one shared
-  "Coming soon" screen. There is no sign-in and no data yet; nothing the app shows uses the network.
+  after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
+  the app's name in the minified and release builds; the others show one shared "Coming soon" screen. There is no
+  sign-in and no real data yet, and no build makes a Nexus request.
+- Home's feed, in the debug build only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
+  iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
+  page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card. Real feeds wait
+  for M3: sign-in, and the mutes and moderation blur that must gate real data, are still missing; so are filters and
+  saved feeds, rich text, mentions and links, images and link previews, post detail, threads and profiles.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
   drawables (ISC licence beside the font's).
-- The read-only Nexus client (`app.pubky.nexus`), which nothing calls yet: the iPhone app's Nexus v1 transport, its
+- The read-only Nexus client (`app.pubky.nexus`), which only the debug build's Home calls, through a synthetic
+  transport: the iPhone app's Nexus v1 transport, its
   models and endpoint builders for posts, streams, users and files, post hydration and attachment resolution, and the
   iPhone app's account-scoped persistent read cache (`NexusCache`) with the local-first reads on top of it, with JVM
   tests over synthetic fixtures and real temporary directories (see [Nexus](#nexus) and [Nexus cache](#nexus-cache)).
@@ -25,8 +33,9 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads) and `V1MediaRules` (which
   v1 URIs name media, and their type), which no screen uses yet.
-- JVM unit tests (the app container, the destinations; the adapter's error mapping), Compose UI tests (the navigation
-  journey, the bottom bar at twice the font size) and the Rust smoke test
+- JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
+  synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
+  font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
   (`RustCrateSmokeTest`), which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
 - CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
   libraries, assembles the debug and minified builds and checks their native libraries, assembles the instrumentation
@@ -38,6 +47,9 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
 - The crate's test library, in `rust-adapter`'s instrumented test APK only: real TLS handshakes through the platform
   verifier against a loopback server, and Rust calling `V1MigrationProgressCallback` back into Kotlin, debug and with
   R8 (see [The test library](#the-test-library-tls-and-callbacks-on-the-device)).
+- The binding contract tests, in `rust-adapter`'s instrumented test APK, debug and with R8: post and article bytes,
+  media IDs, the validation limits and the crate's typed errors across the generated Kotlin bindings (see
+  [Binding contract](#binding-contract-the-crates-data-rules-in-kotlin)).
 
 Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 
@@ -50,9 +62,12 @@ Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
+| `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`) and the synthetic Nexus behind Home's feed, in `app.pubky.debug`. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
-| `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator. |
-| `app/src/sharedTest/` | Test code both test source sets compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
+| `app/src/testDebug/` | JVM unit tests of `app/src/debug/`. |
+| `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
+| `app/src/androidTestDebug/` | Compose UI tests of Home's feed, which only the debug build has; the minified test APK leaves them out. |
+| `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
 | `app/proguard-minified.pro`, `app/proguard-minified-test.pro` | R8 rules of the `minified` build type only: what the minified tests call that the app does not use yet, and their test APK's rules. |
 | `rust-adapter/` | The Android side of the Rust crate, and the app's only way to it: `PubkyCore`, `PublicReads`, the JNI entry point (`RustPlatform`) and the R8 rules (`consumer-rules.pro`). Its generated inputs are in `rust-adapter/generated/` (git-ignored), from `../scripts/build-android-rust.sh`; the Gradle build fails with that instruction when they are missing. |
 | `rust-adapter/src/test/` | The adapter's JVM unit tests. |
@@ -72,8 +87,15 @@ Package names (`namespace = "app.pubky"`) are independent of the application ID:
 | `release` | `app.pubky.mobile` | on, with resource shrinking | nothing (unsigned) | the store build, once signing is decided |
 | `minified` | `app.pubky.mobile.minified` | on (copies `release`, plus `proguard-minified.pro`) | the local debug key | the minified tests: `RustCrateSmokeTest`, `CrateV1MediaNamesTest`, `NexusDecodingTest` |
 
-Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today there are two,
-both from Compose: the preview tooling (`ui-tooling`) and the test manifest (`ui-test-manifest`).
+Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today that is the
+synthetic feed (`src/debug/`, see [Home feed](#home-feed)) and two dependencies from Compose: the preview tooling
+(`ui-tooling`) and the test manifest (`ui-test-manifest`). Every `assemble` of a variant runs
+`check<Variant>SyntheticFeed` (`app/build.gradle.kts`), a marker-based check: it searches the APK's dex files and
+manifest for strings only the synthetic feed holds (its `.invalid` host, its cache directory name, a fixture author's
+name, which R8 cannot rename, its package and its application class). The minified and release builds fail if they
+contain any marker, the debug build fails if it lacks any, so the search is known to find what it looks for, and a
+variant with no APK to search fails. It finds those strings, not every trace of debug code. Its result is in
+`app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
 
 ## Identity
 
@@ -117,25 +139,104 @@ It never needs Xcode or the iOS Rust build, and nothing it installs is needed by
 
 ## Setup on Apple Silicon
 
-**Not yet run on a Mac.** These are the same pins as the script, done by hand; a Mac run may change them.
+The same pins as the script, done by hand. First run on a MacBook (Apple M3 Pro, macOS 27.2) on 22 December 2026,
+which corrected these steps (where the command-line tools go, the environment in step 3); the run is recorded in
+[`../docs/acceptance-android.md`](../docs/acceptance-android.md). Every command below ran as shown then, with two
+exceptions in the emulator section: `adb wait-for-device` (that run polled `sys.boot_completed` only, the loop after
+it), and the block that exports `PUBKY_EMULATOR_SDK` and `PUBKY_EMULATOR_OUT`, creates the output directory and runs
+`ci-android-emulator.sh instrument`, which was written after the run and has not been run as shown.
+Everything goes under your home directory: no sudo, no Homebrew, no change to your shell profile or to Xcode. Steps 1
+to 3 take about 4 GB on disk (the JDK 335 MB, the SDK 3.6 GB, most of it the NDK).
 
 1. JDK: download Temurin `jdk-21.0.13.1+2` for macOS aarch64,
    `https://github.com/adoptium/temurin21-binaries/releases/download/jdk-21.0.13.1%2B2/OpenJDK21U-jdk_aarch64_mac_hotspot_21.0.13.1_2.tar.gz`,
    check `shasum -a 256` gives `48067f2b7c958ed104a9d8a5749be7d25220b0a356b4d2d1bcfaab3e16ad0b14`, and extract it
-   under `~/.local/jdks`. `JAVA_HOME` is then `~/.local/jdks/jdk-21.0.13.1+2/Contents/Home`.
+   with `mkdir -p ~/.local/jdks && tar -xzf <archive> -C ~/.local/jdks`.
 2. Command-line tools 22.0: download
-   `https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip`, check `shasum -a 1`
-   gives `c4e0dbc53f1a4ce04fc2b11d4e2c4675001a95af` (the checksum Google publishes in its repository manifest), and
-   unzip it so that `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager` exists.
-3. With `JAVA_HOME` set: `~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$HOME/Android/Sdk" --licenses`,
-   then `... --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"`, and
-   `export ANDROID_NDK_HOME="$HOME/Android/Sdk/ndk/30.0.16248370"`.
-4. Rust: install [rustup](https://rustup.rs); Python 3.9 or later must be on `PATH`. From the repository root, with
-   `ANDROID_NDK_HOME` set, run `scripts/build-android-rust.sh` (rustup fetches Rust 1.99.1 and the Android targets; the
-   script uses the NDK's `darwin-x86_64` tools).
+   `https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip` and check `shasum -a 1`
+   gives `c4e0dbc53f1a4ce04fc2b11d4e2c4675001a95af` (the checksum Google publishes in its repository manifest). The
+   archive's top directory is `cmdline-tools/`, and sdkmanager must sit under a directory named for its version, so
+   unzip it elsewhere and move that directory into place:
+
+   ```sh
+   mkdir -p ~/Android/Sdk/cmdline-tools
+   unzip -q <archive> -d <empty directory>
+   mv <empty directory>/cmdline-tools ~/Android/Sdk/cmdline-tools/22.0   # .../22.0/bin/sdkmanager now exists
+   ```
+
+3. Set the environment for this shell (every later step needs it; the Linux script's `--print-env` does the same):
+
+   ```sh
+   export JAVA_HOME="$HOME/.local/jdks/jdk-21.0.13.1+2/Contents/Home"
+   export ANDROID_HOME="$HOME/Android/Sdk"
+   export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/30.0.16248370"
+   ```
+
+   Then accept the licences and install the packages; sdkmanager checks each download against Google's SHA-1:
+
+   ```sh
+   ~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$ANDROID_HOME" --licenses
+   ~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$ANDROID_HOME" \
+     --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;30.0.16248370"
+   ```
+
+4. Rust: install [rustup](https://rustup.rs) if you have none (an existing one works); Python 3.9 or later must be on
+   `PATH`. From the repository root run `scripts/build-android-rust.sh` (rustup fetches Rust 1.99.1 and the Android
+   targets; the script uses the NDK's `darwin-x86_64` tools, which are universal binaries and run natively). A cold
+   run took 4 minutes. Its "Unable to auto-format ... using ktlint" warnings are expected: nothing here installs
+   ktlint.
 5. `echo "sdk.dir=$HOME/Android/Sdk" > android/local.properties`, then `cd android && ./gradlew assembleDebug`.
 
 `gradle/verification-metadata.xml` already lists the macOS `aapt2` artifact, which AGP picks by host OS.
+
+### An ARM64 emulator on the Mac
+
+The ARM64 twin of CI's image: API 37.2, Google APIs, arm64-v8a with 16 KiB pages (`google_apis_ps16k`, r8), on
+emulator 37.3.10 (the revision CI pins) with platform-tools 37.0.3. About 10 GB more on disk (the image 8.2 GB, the
+emulator 1.2 GB) and 1.5 GB for the AVD. With the environment from step 3:
+
+```sh
+~/Android/Sdk/cmdline-tools/22.0/bin/sdkmanager --sdk_root="$ANDROID_HOME" \
+  --install "emulator" "platform-tools" "system-images;android-37.2;google_apis_ps16k;arm64-v8a"
+echo no | ~/Android/Sdk/cmdline-tools/22.0/bin/avdmanager create avd -n pubky-arm64 \
+  -k "system-images;android-37.2;google_apis_ps16k;arm64-v8a" -d pixel_6
+```
+
+avdmanager prints "Could not load devices from .../devices.xml" for this image and still creates a complete AVD. To
+match CI's AVD, set `hw.ramSize=4096`, `disk.dataPartition.size=6G` and `hw.keyboard=yes` in
+`~/.android/avd/pubky-arm64.avd/config.ini`. Boot it headless with CI's flags (hardware accelerated through macOS's
+Hypervisor framework; it booted in 25 s), wait for `sys.boot_completed`, then turn animations off as CI does:
+
+```sh
+~/Android/Sdk/emulator/emulator -avd pubky-arm64 -no-window -no-audio -no-boot-anim -no-snapshot \
+  -gpu swiftshader_indirect -camera-back none -camera-front none -accel on &
+~/Android/Sdk/platform-tools/adb wait-for-device
+until [ "$(~/Android/Sdk/platform-tools/adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; do sleep 5; done
+for s in window_animation_scale transition_animation_scale animator_duration_scale; do
+  ~/Android/Sdk/platform-tools/adb shell settings put global "$s" 0
+done
+~/Android/Sdk/platform-tools/adb shell getprop ro.product.cpu.abi   # arm64-v8a
+~/Android/Sdk/platform-tools/adb shell getconf PAGE_SIZE            # 16384
+```
+
+Then run the emulator commands under [Commands](#commands) from `android/`. The script CI uses,
+`../scripts/ci-android-emulator.sh`, refuses `install` and `start` off Linux with KVM, but its `instrument`,
+`instrument-self` and `launch` commands only need `adb` and run on the Mac. Only `start` and `stop` create the output
+directory, so create it yourself; its default, `./emulator-output`, is not git-ignored, so put it under
+`android/build/`. From the repository root:
+
+```sh
+export PUBKY_EMULATOR_SDK="$HOME/Android/Sdk"
+export PUBKY_EMULATOR_OUT="$PWD/android/build/emulator-output"
+mkdir -p "$PUBKY_EMULATOR_OUT"
+apk=android/app/build/outputs/apk
+scripts/ci-android-emulator.sh instrument $apk/debug/app-debug.apk \
+  $apk/androidTest/debug/app-debug-androidTest.apk app.pubky.mobile.debug
+```
+
+`instrument-self` and `launch` take the arguments CI's `android-emulator` job gives them (`.github/workflows/ci.yml`),
+with the APKs from `android/*/build/outputs/apk/`; the script reads the runner's `OK (n tests)` as in CI. Stop the
+emulator with `~/Android/Sdk/platform-tools/adb emu kill`, and Gradle with `./gradlew --stop` from `android/`.
 
 ## Commands
 
@@ -154,6 +255,7 @@ checkout (and again after any change under `../rust/`):
 | Minified Rust smoke test and Nexus tests on a running emulator | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest,app.pubky.nexus.CrateV1MediaNamesTest,app.pubky.nexus.NexusDecodingTest` |
 | The adapter's instrumented tests on a running emulator (`connectedDebugAndroidTest` runs them too) | `./gradlew :rust-adapter:connectedDebugAndroidTest` |
 | The same with R8 over the adapter's test APK | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
+| Check that only the debug APK holds the synthetic feed | runs with every `assemble…`; alone: `./gradlew checkMinifiedSyntheticFeed` (or `checkDebugSyntheticFeed`, `checkReleaseSyntheticFeed`) |
 | Check an APK's native libraries | `python3 ../scripts/android_rust.py check-apk app/build/outputs/apk/minified/app-minified.apk arm64-v8a x86_64` |
 | What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest`, the minified test APKs (`-Ppubky.testBuildType=minified assembleMinifiedAndroidTest :rust-adapter:assembleReleaseAndroidTest`), `check-test-apk` on both and `check-apk` on the debug and minified APKs |
 
@@ -357,6 +459,39 @@ In the R8 run the callbacks the tests pass are plain classes left to R8, as M3's
 keeps the bindings (the test bindings' package is under `app.pubky.rustadapter.ffi`). `proguard-test.pro` keeps what the
 test manifest names and the test library's JNI method.
 
+### Binding contract: the crate's data rules in Kotlin
+
+A returning user's Android build must write the bytes and IDs the iPhone app writes. The tests in
+`rust-adapter/src/androidTest/kotlin/app/pubky/rustadapter/contract/` call the generated bindings against the app's
+library (loaded, never initialised, as in `BindingLifetimeTest`, so nothing reaches a network) and compare with values
+written into the tests, never with what the call under test returns. CI runs them in the debug test APK and with R8 over
+the whole test APK.
+
+- `PostBytesContractTest`: `v1_create_post`, `v1_edit_post`, `v1_create_article` and `v1_edit_article` give exactly the
+  JSON written in the test, with non-ASCII text, emoji (a skin tone, a ZWJ sequence), line breaks, tabs, quotes,
+  backslashes, U+2028, a control character, attachments, a parent, an embed, a lock and unknown members kept on edit;
+  one case compares the UTF-8 bytes. IDs and paths hold the time, decoded in the test (Crockford base32). A first
+  version's IDs must fall between two clock readings around the call. An edit's ID must be above the head and, by the
+  crate's successor rule, either between the clock readings or, when the clock is not past the head, within one minute
+  above it. A string with a lone surrogate never reaches Rust: the bindings' encoder throws `CharacterCodingException`.
+- `MediaIdsContractTest`: `v1_create_file` and `v1_hash_bytes` for the crate's `[1, 2]` vector and for a zero byte,
+  zero and high bytes, all 256 byte values, two chunks and 1 MiB, against IDs and hashes computed beforehand with a
+  BLAKE3 implementation written apart from the crate; how the declared type picks the extension (case, parameters, an
+  unknown or empty type giving `bin`); empty data refused; `v1_media_filename` and `media_type_for_filename` on the
+  crate's own cases.
+- `ValidationLimitsContractTest`: `v1_validation_limits_json`, read with Android's `org.json`, holds exactly the 34
+  limits of pubky-social-specs 1.0.0 with their values, each a JSON integer (or an array of strings); note content, attachment count, alt and name, article title
+  and body, tag label, profile name and bio are accepted at their limit and refused one past it, measured in code
+  points (every input at and past a limit is characters outside the BMP, so a count of UTF-16 units would differ). Not at the limit: the 100 MiB media cap, the post and object
+  byte caps, and the collection, feed, link and bookmark limits.
+- `TypedErrorsContractTest`: `SpecsError` and `AppError` arrive as their generated variants with their messages
+  intact. `AppError::Validation` (a bad key, refused before the TLS gate) and `AppError::Network` (the closed gate) come
+  from Rust; the variants that need a homeserver or a session are checked on the Kotlin side only, by feeding the
+  bindings' reader the bytes Rust writes for each (`Server`'s `u16` status at 65 535 included).
+
+The expected values were also checked against a host build of the crate through UniFFI's Python bindings before the
+first emulator run; that check is not part of the build.
+
 ## Emulator check
 
 There is no physical Android phone; every Android result is an emulator result, recorded as one. This Linux server
@@ -379,8 +514,11 @@ CI's `android-emulator` job (`../scripts/ci-android-emulator.sh`) runs on GitHub
   `android-adapter-test-apks`), and keeps the emulator's log, logcat, the instrumentation output and
   the screenshot as the `android-emulator-output` artifact for 14 days.
 
-The script refuses to run without a usable `/dev/kvm`, so it never starts an emulator on this server. arm64-v8a is
-built and checked statically only: no ARM64 emulator runs in CI.
+The script's `install` and `start` refuse to run without a usable `/dev/kvm` on Linux x86_64, so it never starts an
+emulator on this server (its other commands only drive `adb`). No ARM64
+emulator runs in CI: there, arm64-v8a is built and checked statically only. The same steps run on an arm64-v8a emulator
+on the maintainer's MacBook ([An ARM64 emulator on the Mac](#an-arm64-emulator-on-the-mac)), by hand, with each run
+recorded in the acceptance file.
 
 ## Pins
 
@@ -403,7 +541,8 @@ given.
 | NDK | 30.0.16248370 (r30, the current LTS) | `developer.android.com/ndk/downloads`. Installed by `scripts/bootstrap-android.sh`; `scripts/build-android-rust.sh` refuses any other revision. |
 | CMake (recorded; not installed) | 4.4.5 | Google's SDK repository manifest. The crate's Android build does not need it: `aws-lc-sys` and `ring` compile their C with the NDK's clang through the `cc` crate. |
 | JNA | 5.19.1 (the AAR) | Maven Central (`net.java.dev.jna:jna`), the newest release. |
-| kotlinx-coroutines | 1.11.0 | Maven Central. 1.12.0-rc01 is newer, a release candidate. |
+| kotlinx-coroutines | 1.11.0; `kotlinx-coroutines-test` 1.11.0 (tests only) | Maven Central. 1.12.0-rc01 is newer, a release candidate. The test artifact gives Home's state-holder tests a test dispatcher and virtual time, at the runtime's version. |
+| AndroidX Lifecycle (`lifecycle-viewmodel-compose`, `lifecycle-runtime-compose`) | 2.11.0 | Google Maven (`androidx.lifecycle`). Home's state holder is a `ViewModel` with a `SavedStateHandle`, and the screen collects its state with `collectAsStateWithLifecycle`. 2.11.1 is newer; 2.11.0 is the version activity-compose 1.13.1 and Navigation 2.10.2 already resolve, so declaring it adds no artifact and moves none. |
 | rustls-platform-verifier (Kotlin) | 0.1.1 | The `rustls-platform-verifier-android` crate in `../rust/pubky-app-specs-ffi/Cargo.lock`; must match it. |
 | OkHttp | 5.5.1 (with Okio 3.18.1 and AndroidX Startup 1.2.0, its dependencies) | Maven Central (`com.squareup.okhttp3:okhttp`), the newest release. The Nexus client's HTTP. |
 | kotlinx.serialization | JSON runtime 1.13.0; compiler plugin 2.5.0 (Kotlin's) | Maven Central (`org.jetbrains.kotlinx:kotlinx-serialization-json`), the newest release. The Nexus client's JSON. |
@@ -431,13 +570,104 @@ export GRADLE_USER_HOME="$HOME/.cache/gradle-verification-empty"   # empty, so e
 Then add the macOS and Windows `aapt2` entries again if the AGP version changed (Google Maven,
 `com/android/tools/build/aapt2/<version>/aapt2-<version>-{osx,windows}.jar`).
 
+## Home feed
+
+`app.pubky.home` is the iPhone app's Home for the default stream (network reach, newest first, as `FeedFilter` and iOS
+default): `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
+states, and `PostCard` is a read-only `PostCardView`. Only the debug build has a feed to show (below); the minified
+and release builds show the app's name on Home, as before, until M3 brings sign-in and the protections real feeds need.
+
+- Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
+  shows the loading state; a first load that fails with nothing cached shows the error with Try again; a refresh that
+  fails keeps the posts and shows why above them. Pull to refresh, and the list's Refresh action for TalkBack.
+- Paging, as iOS: the next page is asked for when the last post is on screen, by cursor (`start`) or, for the popularity
+  sort, by how many posts Nexus has returned so far (`skip`); a page shorter than 10 is the end and the end is final; a
+  failed page shows "Couldn't load more." with Try again and is not the end.
+- Races, as iOS's `FeedPagingRaceTests`: a page asked for before the list was replaced is dropped when it lands, and its
+  failure shows nothing; rows stay unique when pages overlap (only new ids are appended); a full page of repeats is not
+  the end; one ask per list and length, and paging is the screen's, so a row leaving the composition does not cancel it.
+- The holder belongs to one viewer and reads through its `NexusReader`, whose ownership of the cache is the epoch it
+  activated it at. Every fetch commits under that epoch and its result is returned only if the cache still has that
+  owner, so after another account takes the cache nothing the old holder fetches is stored there, `user:` keys included,
+  or shown; the old holder's next read fails as cancelled. For process death it keeps only a scroll anchor (the top
+  post's id and offset) with the viewer it belongs to, in its `SavedStateHandle`; another account's holder never reads
+  it.
+
+- The card: the repost line, the author's name ("Unnamed" when there is none) with an initial in place of the avatar
+  image, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
+  reposted post (8 lines) or "Post not found." or the deleted placeholder, an attachment count, tags and counts.
+  Nothing on it is a control yet, and nothing looks like one: tags are labels and counts are figures.
+- Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
+  single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
+  post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
+  (`PostCardSemanticsTest`). Errors are polite live regions. Buttons keep their design height (Try again's capsule is
+  40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
+  reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
+
+What survives what:
+
+- A switch to another destination and back, and rotation or any other configuration change: the posts (the holder lives
+  in the navigation entry) and the scroll position (saved with the entry). Nothing is asked again, with one exception:
+  when a page has failed and the last post is on screen, coming back asks for that page again, as iOS does when the end
+  of its list comes back into view. A configuration change restores the position by row, so a refresh that lands
+  during the change itself can shift it by the posts it added.
+- Process death: only the scroll anchor, the top post's id and its offset, with the viewer it belongs to (in the
+  holder's `SavedStateHandle`), never posts. The new holder reads the cached first page (fresh: no request; stale: shown
+  while it refreshes) and the list returns to the anchor when that page holds it, else to the top. Later pages are not
+  cached, as on iOS, so a position past the first page comes back as the top. Until the list has returned (a failed
+  first load, the loading state, the top before the return), nothing is recorded over the saved anchor.
+- A refresh replaces the list with the new first page, as iOS's `replaceList` does; pages loaded before are not kept.
+  When that page still holds the post at the top of the screen, the post stays where it is. When it does not (the
+  reader was further down), that post is no longer listed and the list cannot keep it in place; the pages after the
+  first are asked for again as the reader goes down, each post once and none skipped. A new list or a refresh error
+  that arrives while the very top is shown keeps the very top, so what it brought, or why it failed, is seen.
+
+### Synthetic feed (debug)
+
+`app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container reads Home through
+`SyntheticNexus`: a `NexusTransport` that answers the repository's requests itself, so the real repository, cache and
+screen run unchanged and no request leaves the app. Its host is `synthetic-nexus.invalid` (never resolves), its viewer
+is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholder Cy". Its cache is
+`nexus-cache-synthetic/`, beside and apart from the `nexus-cache/` real accounts will use.
+
+- 42 posts, 7 minutes apart counting back from an origin recorded beside the cache (`nexus-cache-synthetic.origin`) and
+  kept while that cache exists, so a later process, after midnight or days later, answers with the posts its cached page
+  holds and pages on from its cursor. Each older page repeats the two posts before its cursor; the last page is short.
+  Among them: tags, a reply, the viewer's own repost, a quote, a long post, an author without a name and one without a
+  profile, a deleted post, links and mentions as text, attachments, and reposts of a deleted and of a missing post.
+- Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
+  first-page request after the first finds one new post on top. Those new posts live only as long as the process.
+- `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
+  next first-page request fail: on an empty cache (clear the app's storage first) the first-load error, on a cached
+  one the failed refresh.
+
+Where Android departs from iOS, and why:
+
+- No navigation bar logo, filters or discovery buttons: the app's name, as a heading, stands in until the drawers come.
+- The card is not a button and has no collect pill, menu or links (no post detail, profiles or writes yet), so it is
+  one accessibility item whose text follows the drawing order; iOS's card is a button labelled "Post by …, time",
+  then its parts. What TalkBack says for it has not been heard on a device.
+- Attachments are a count, not media, until media previews come. Articles and collections show their raw content; iOS
+  parses them. Only real data has them, which waits for M3.
+- Which post a card's tags and counts belong to treats an original of kind `collection` as a collection by its kind
+  alone; iOS also checks that its content parses as one.
+- The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.
+- Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
+  changed owner (both above). Counts and the attachment line use plural resources where iOS interpolates a number.
+
+Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `SyntheticNexusTest`,
+`AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
+(`HomeFeedJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+app's activity).
+
 ## Nexus
 
 `app.pubky.nexus` reads Nexus, the public, unauthenticated index of Pubky data, as the iPhone app does
 (`../PubkyApp/Nexus/`): `NexusClient` over `OkHttpNexusTransport`, `NexusEndpoints`, the wire models, `FeedFilter`,
 `SocialUri`, and `NexusRepository` for timelines, replies, posts, users and their hydration, with the cache in front
-([Nexus cache](#nexus-cache)). Nothing builds it yet: no screen, no `AppContainer` entry, so the app makes no Nexus
-request and writes no cache file. The bootstrap, bookmarks, hot, search and notifications come in later slices.
+([Nexus cache](#nexus-cache)). `AppContainer` builds it only when the build supplies a feed (`HomeFeedSource`), which
+only the debug build does, over its synthetic transport ([Home feed](#home-feed)); no build makes a Nexus request.
+The bootstrap, bookmarks, hot, search and notifications come in later slices.
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
@@ -453,8 +683,8 @@ request and writes no cache file. The bootstrap, bookmarks, hot, search and noti
   `/v1/static/files/`; only 0.x attachments go to `v0/files/by_ids`. Which v1 URIs name media, and their type, is the
   crate's `v1_media_filename` and `media_type_for_filename`; the repository takes them as `V1MediaNames`. In the app
   that is `CrateV1MediaNames`, over `rust-adapter`'s `V1MediaRules` (which turns the one failure the bindings raise
-  for these, a string with a lone surrogate, into "not media" and `application/octet-stream`). Nothing builds the
-  repository yet, so nothing calls it. The JVM tests cannot load the crate and use `CrateRulesV1MediaNames`
+  for these, a string with a lone surrogate, into "not media" and `application/octet-stream`). No build
+  uses it yet: the debug build's synthetic feed has no v1 media and brings its own names. The JVM tests cannot load the crate and use `CrateRulesV1MediaNames`
   (`src/sharedTest/`), a stand-in that follows the crate's own checks: a 52-character z-base32 owner ending in `y` or
   `o`, a 26-character Crockford hash whose two padding bits are zero, no query or fragment.
   `CrateV1MediaNamesTest` (on the device, debug and minified) shows the two agree on every URI and file name in
@@ -463,7 +693,7 @@ request and writes no cache file. The bootstrap, bookmarks, hot, search and noti
 - `NexusDecodingTest` (on the device, debug and minified) runs `NexusRepository` over the JVM tests' synthetic fixtures
   with the crate's rules, to show the models still decode after R8.
 - R8: kotlinx.serialization and OkHttp ship their own rules; the app adds none for the release build. The minified
-  build keeps `app.pubky.nexus`'s public API (`proguard-minified.pro`), because nothing in the app uses it yet and
+  build keeps `app.pubky.nexus`'s public API (`proguard-minified.pro`), because only the debug build's Home uses it and
   its tests run against the app's copy.
 
 ### Nexus cache
@@ -494,6 +724,9 @@ what iOS stores.
   ones without a request. `fetchUserDetails(pubky)` (`v1/user/{id}/details`) is not cached, as on iOS.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
+- `AppContainer` builds the one instance over its directory, once per process, and only in a build with a feed. When
+  Android asks for memory back (`onTrimMemory` at `TRIM_MEMORY_BACKGROUND` and above, and before API 35 at
+  `RUNNING_LOW` and `RUNNING_CRITICAL`), `PubkyApplication` has it run `trimMemory()`, as iOS does on a memory warning.
 
 Where Android departs from iOS, and why:
 
@@ -502,7 +735,8 @@ Where Android departs from iOS, and why:
 - A fetch stores nothing until it has succeeded, then everything in one locked step; one that fails, or is cancelled
   before that step starts, stores nothing, and one whose step has started stores everything. The users it decoded are
   stamped at that step, not on arrival, and a later hydration pass of the same fetch reuses them without a request. iOS
-  stores a fetch's users as soon as they arrive, and its later pass finds them fresh in the cache.
+  stores a fetch's users as soon as they arrive, and its later pass finds them fresh in the cache. Stamping later means
+  those users stay fresh longer than on iOS, by as long as the rest of the fetch took.
 - An answer that arrives after the account changed or the cache was wiped is dropped: each fetch carries the cache's
   `epoch()` from its start, and every change of owner and every wipe moves it on. iOS writes such an answer into the
   next account's cache, under the previous viewer's keys.
