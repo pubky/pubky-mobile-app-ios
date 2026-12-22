@@ -38,6 +38,9 @@ The Android app: Kotlin and Jetpack Compose, built with Gradle. It will call the
 - The crate's test library, in `rust-adapter`'s instrumented test APK only: real TLS handshakes through the platform
   verifier against a loopback server, and Rust calling `V1MigrationProgressCallback` back into Kotlin, debug and with
   R8 (see [The test library](#the-test-library-tls-and-callbacks-on-the-device)).
+- The binding contract tests, in `rust-adapter`'s instrumented test APK, debug and with R8: post and article bytes,
+  media IDs, the validation limits and the crate's typed errors across the generated Kotlin bindings (see
+  [Binding contract](#binding-contract-the-crates-data-rules-in-kotlin)).
 
 Not yet: callback URL schemes and intent filters, signing and a launcher icon.
 
@@ -434,6 +437,39 @@ the DER written in the test, no dependency), valid from an hour ago for a day, s
 In the R8 run the callbacks the tests pass are plain classes left to R8, as M3's will be; only `consumer-rules.pro`
 keeps the bindings (the test bindings' package is under `app.pubky.rustadapter.ffi`). `proguard-test.pro` keeps what the
 test manifest names and the test library's JNI method.
+
+### Binding contract: the crate's data rules in Kotlin
+
+A returning user's Android build must write the bytes and IDs the iPhone app writes. The tests in
+`rust-adapter/src/androidTest/kotlin/app/pubky/rustadapter/contract/` call the generated bindings against the app's
+library (loaded, never initialised, as in `BindingLifetimeTest`, so nothing reaches a network) and compare with values
+written into the tests, never with what the call under test returns. CI runs them in the debug test APK and with R8 over
+the whole test APK.
+
+- `PostBytesContractTest`: `v1_create_post`, `v1_edit_post`, `v1_create_article` and `v1_edit_article` give exactly the
+  JSON written in the test, with non-ASCII text, emoji (a skin tone, a ZWJ sequence), line breaks, tabs, quotes,
+  backslashes, U+2028, a control character, attachments, a parent, an embed, a lock and unknown members kept on edit;
+  one case compares the UTF-8 bytes. IDs and paths hold the time, decoded in the test (Crockford base32). A first
+  version's IDs must fall between two clock readings around the call. An edit's ID must be above the head and, by the
+  crate's successor rule, either between the clock readings or, when the clock is not past the head, within one minute
+  above it. A string with a lone surrogate never reaches Rust: the bindings' encoder throws `CharacterCodingException`.
+- `MediaIdsContractTest`: `v1_create_file` and `v1_hash_bytes` for the crate's `[1, 2]` vector and for a zero byte,
+  zero and high bytes, all 256 byte values, two chunks and 1 MiB, against IDs and hashes computed beforehand with a
+  BLAKE3 implementation written apart from the crate; how the declared type picks the extension (case, parameters, an
+  unknown or empty type giving `bin`); empty data refused; `v1_media_filename` and `media_type_for_filename` on the
+  crate's own cases.
+- `ValidationLimitsContractTest`: `v1_validation_limits_json`, read with Android's `org.json`, holds exactly the 34
+  limits of pubky-social-specs 1.0.0 with their values, each a JSON integer (or an array of strings); note content, attachment count, alt and name, article title
+  and body, tag label, profile name and bio are accepted at their limit and refused one past it, measured in code
+  points (every input at and past a limit is characters outside the BMP, so a count of UTF-16 units would differ). Not at the limit: the 100 MiB media cap, the post and object
+  byte caps, and the collection, feed, link and bookmark limits.
+- `TypedErrorsContractTest`: `SpecsError` and `AppError` arrive as their generated variants with their messages
+  intact. `AppError::Validation` (a bad key, refused before the TLS gate) and `AppError::Network` (the closed gate) come
+  from Rust; the variants that need a homeserver or a session are checked on the Kotlin side only, by feeding the
+  bindings' reader the bytes Rust writes for each (`Server`'s `u16` status at 65 535 included).
+
+The expected values were also checked against a host build of the crate through UniFFI's Python bindings before the
+first emulator run; that check is not part of the build.
 
 ## Emulator check
 
