@@ -744,6 +744,58 @@ Where Android departs from iOS, and why:
 - An entry stored after the current time (the clock was set back) is stale, so it is shown and refreshed. iOS counts it
   as fresh until the clock passes its lifetime again.
 
+## Session storage
+
+`app.pubky.session` holds the first piece of M3: where the session and a pending sign-in are kept. Nothing calls it yet,
+so the app creates no key and no file, and R8 removes the package from the minified and release builds. It needs no R8
+rule: the JSON is read and written by hand, with no generated serializer.
+
+- `SessionStore` / `EncryptedSessionStore`: one `StoredSession` (schema, strategy, pubky, session secret), in the JSON iOS
+  writes. `PendingFlowStore` / `EncryptedPendingFlowStore`: one `PendingFlowRecord`, iOS's fields; `createdAt` is epoch
+  milliseconds. Both records print as redacted.
+- Each store is one file in `noBackupFilesDir/session/`, encrypted with AES-256-GCM under a key generated in the Android
+  Keystore. The layout is in `EncryptedRecordFile`; the header, which names the file's purpose and its key, is
+  authenticated, so one file cannot stand in for the other.
+- A write goes to a temporary file, is synced and is renamed over the record. Syncing the directory after a rename or a
+  delete is best effort, so a power cut just then may still bring the previous state back. A write reuses the record's
+  key and, when that key is gone, makes a new one under a new name. It never generates over an existing name: Android 9
+  to 11 delete the old key first, so a failure there would lose a record that was still readable.
+- Reading changes nothing. `delete()` succeeds once the file is gone. Removing its keys after that is best effort:
+  any left over go with the next delete that can remove them.
+
+What a read reports, and from which errors:
+
+| Case | From |
+|------|------|
+| `Absent`: the only "signed out" | No file. For a pending sign-in also a decrypted record this build cannot interpret, as on iOS. |
+| `Unsupported` (session only) | Decrypted, but another schema or strategy (a cookie record included), or not a session. |
+| `Undecryptable(KEY_LOST)` | The Keystore has no such key; `KeyPermanentlyInvalidatedException`; on Android 13 and later, `KeyStoreException` codes `ERROR_KEY_DOES_NOT_EXIST` and `ERROR_KEY_CORRUPTED`. |
+| `Undecryptable(DAMAGED)` | `AEADBadTagException`; a file too short, for another purpose, or of an unknown layout. |
+| `Unavailable`: try again | Every other error, known or not: a locked device (`UserNotAuthenticatedException`), `ProviderException`, `UnrecoverableKeyException` without one of the causes above, any other I/O error. |
+
+An unknown error is "try again" because the other mistake signs the user out. The cost: before Android 13 a corrupted key
+has no public code, so it stays "try again" for good, and the caller must still offer signing out. Before Android 12,
+`KeyStore.getKey` also answers null when the Keystore service does not respond; `AndroidKeystoreKeys.load` tells that
+apart from a missing key (its comment has the reasoning, from the source of Android 9, 10 and 11).
+
+**Not tied to the device being unlocked**, which iOS's record is (`kSecAttrAccessibleWhenUnlockedThisDeviceOnly`).
+[`setUnlockedDeviceRequired`](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec.Builder#setUnlockedDeviceRequired(boolean))
+is not reliable from API 28 up. Its documentation lists bugs in Android 12 to 14, fixed in 15: without a secure lock
+screen the keys cannot be made or used, removing the lock screen deletes them (a lost session), and unlocking with some
+biometrics does not make them usable again. Up to Android 11 it did not restrict encryption either. In Android 9's source,
+a "user not authenticated" error on a key with no user authentication becomes `KeyPermanentlyInvalidatedException`, so
+"locked" could look like "lost". Using it on Android 15 and later only would give two behaviours to test and explain.
+What protects the files instead: Android's file-based encryption until the first unlock after a restart, the app's
+sandbox, and a key that cannot leave the Keystore. The app is not direct-boot aware, so it never runs before that unlock.
+
+**No StrongBox.** It may be absent, and the fallback cannot be tested on an emulator. The ordinary Keystore is used, which
+is hardware-backed where the device has it.
+
+Tests: `src/test/` covers the formats, the redaction and every mapping above with a fake key source, and reads checked-in
+files made outside the app's code (`src/test/resources/session/`). `EncryptedStoresKeystoreTest`
+(`src/androidTestDebug/`) runs on the real Android Keystore of the emulator, in the debug build only: until the app uses the stores,
+the minified build has none to test. In-memory stores for other tests are in `src/test/`.
+
 ## Never committed
 
 `local.properties`, keystores and signing properties, `build/` and `.gradle/` output, `rust-adapter/generated/`,
