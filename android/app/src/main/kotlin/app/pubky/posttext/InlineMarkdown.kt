@@ -215,18 +215,15 @@ internal object InlineMarkdown {
 
         /** Neighbouring plain runs with the same look are one run, as in iOS's attributed string. */
         private fun merged(): List<InlineRun> {
-            val runs = mutableListOf<InlineRun>()
+            val runs = mutableListOf<Piece>()
             for (piece in pieces) {
                 if (piece.text.isEmpty()) continue
-                val run = InlineRun(piece.text.toString(), piece.marks, piece.address, piece.isHtml)
                 val last = runs.lastOrNull()
-                if (last != null && run.address == null && last.copy(text = run.text) == run) {
-                    runs[runs.lastIndex] = last.copy(text = last.text + run.text)
-                } else {
-                    runs += run
-                }
+                val continues = last != null && last.address == null && piece.address == null &&
+                    last.isHtml == piece.isHtml && last.marks == piece.marks
+                if (continues) last.text.append(piece.text) else runs += piece
             }
-            return runs
+            return runs.map { InlineRun(it.text.toString(), it.marks, it.address, it.isHtml) }
         }
 
         private fun runLength(char: Char, from: Int): Int {

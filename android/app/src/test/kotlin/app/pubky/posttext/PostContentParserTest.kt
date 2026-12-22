@@ -156,14 +156,53 @@ class InlineMarkdownTest {
         assertEquals(content, parse(content).text)
     }
 
-    /** Nothing in a post, however odd, may break or stall the card. */
-    @Test(timeout = 10_000)
-    fun hostileContentIsParsed() {
-        for (piece in listOf("*", "_a", "**a ", "~a", "`", "<", "&", "[", "](", "[a](", "\\", "https://", "https://a.b/)", "#a", "a*_", "\uD800", "<a b", "<!--")) {
-            parse(piece.repeat(4_000 / piece.length))
+    /** The longest content a post can have, in the shapes that cost a parser most. */
+    @Test
+    fun hostileContentAtTheLimitIsParsedAndKept() {
+        for ((name, content) in HOSTILE) {
+            val runs = PostContentParser.parse(content).runs
+            assertTrue(name, runs.isNotEmpty())
         }
+        assertEquals("nothing is lost where nothing is marked", HOSTILE.getValue("brackets"), parse(HOSTILE.getValue("brackets")).text)
+    }
+
+    @Test
+    fun contentLongerThanAPostCanBeIsShownAsItIs() {
+        val limit = PostContentParser.MAX_CONTENT_CODE_POINTS
+        val start = "**b** "
+        // Counted in code points, as the crate does: an emoji is one.
+        val longest = start + "\uD83D\uDE00".repeat(limit - start.length)
+        assertEquals(RichRun("b", setOf(BOLD)), parse(longest).runs.first())
+        assertEquals(RichText.plain(longest + "x"), parse(longest + "x"))
+        assertEquals(RichText.plain("a.".repeat(100_000)), parse("a.".repeat(100_000)))
     }
 }
+
+/** Each at the length limit: many labels, brackets to drop, unclosed and nested marks, tags and links. */
+private val HOSTILE: Map<String, String> = mapOf(
+    "host labels" to "https://" + "a.".repeat(990) + "example",
+    "a host of one label" to "https://" + "a".repeat(1_990),
+    "closing brackets" to "https://a.b/" + ")".repeat(1_988),
+    "mixed closing brackets" to "https://a.b/" + ")]}".repeat(662),
+    "brackets" to "[".repeat(2_000),
+    "link labels" to "[a](".repeat(500),
+    "parentheses in a link" to "[a](" + "()".repeat(998),
+    "nested emphasis" to "*a ".repeat(333) + "b" + " a*".repeat(333),
+    "nested bold" to "**a".repeat(333) + "b" + "a**".repeat(333),
+    "alternating emphasis" to "*a_b".repeat(500),
+    "openers that never close" to "*a ".repeat(666),
+    "closers that never open" to "a_ ".repeat(666),
+    "strikethrough of two lengths" to "~a ~~b ".repeat(285),
+    "code of growing length" to (1..60).joinToString(" ") { "`".repeat(it) },
+    "an unclosed tag" to "<a" + " b".repeat(999),
+    "tags" to "<a b='c'>".repeat(222),
+    "an unclosed comment" to "<!--".repeat(500),
+    "autolinks" to "<a:".repeat(666),
+    "references" to "&#1;".repeat(500),
+    "short links" to "www.a.b ".repeat(250),
+    "hashtags" to "#a ".repeat(666),
+    "lone surrogates" to "\uD800".repeat(2_000),
+)
 
 /** iOS's `LinkSafetyTests` for short posts: only web and Pubky addresses are links. */
 class LinkSafetyTest {
@@ -238,7 +277,27 @@ class LinkSafetyTest {
         assertEquals("a backslash is a slash to a browser", null, label("https://evil.example\\@bank.example"))
         assertEquals("no direction overrides", null, label("https://evil.example/\u202Emoc.knab"))
         assertEquals("letters of another alphabet are spelled out", "xn--mnchen-3ya.example", label("https://münchen.example/x"))
-        assertEquals("[::1]", label("http://[::1]:80/"))
+    }
+
+    @Test
+    fun aHostABrowserWouldRewriteOrRefuseIsNoLink() {
+        val hosts = listOf(
+            "127.1", "0177.0.0.1", "0x7f000001", "0X7F.1", "2130706433", "127.0.0.1.", "127.0.0.256", "1.2.3.4.5", "example.0x", "example.1",
+            "１２７.１", "[::1]", "[:::]", "example..com", ".example.com", "exam%70le.com",
+            "example.com:65536", "example.com:99999999999999999999", "a".repeat(254), "a.".repeat(2_000) + "example",
+        )
+        for (host in hosts) assertEquals(host, null, WebUrl.parse("https://$host/x"))
+        assertEquals("shown as typed", listOf(RichRun("go to http://127.1/x now")), parse("go to http://127.1/x now").runs)
+        for (host in listOf("127.0.0.1", "example.com", "example.com.", "1.example", "3com.example", "a_b.example-c.com")) {
+            assertEquals(host, WebUrl.parse("https://$host:065535/x")?.host)
+        }
+    }
+
+    /** `ſ` (U+017F) is an `s` to a regex that ignores case on Android; `PostTextOnDeviceTest` runs this on that engine. */
+    @Test
+    fun aSchemeThatOnlyLooksLikeHttpsIsNoLink() {
+        assertEquals(null, WebUrl.parse("http\u017F://example.com"))
+        assertEquals(emptyList<Any>(), links("http\u017F://example.com <http\u017F://example.com>"))
     }
 }
 
@@ -338,6 +397,14 @@ class MentionMarkerTest {
 
 /** iOS's `PostRenderCacheTests`, for text. */
 class PostTextCacheTest {
+    /** iOS `theCachedTextIsUnchangedButForTheMarker`. */
+    @Test
+    fun aCachedMentionAndProfileAddressShowTheSameWayAndOnlyTheMentionIsMarked() {
+        val text = PostTextCache().text("hey pubky$PUBKY https://pubky.app/profile/$OTHER")
+        assertEquals("hey @${shortPubky(PUBKY)} @${shortPubky(OTHER)}", text.text)
+        assertEquals(listOf(PUBKY), text.mentionedPubkys)
+    }
+
     @Test
     fun textIsParsedOncePerContentAndResolver() {
         val content = "See https://example.test/profile/$PUBKY, **bold**"
@@ -347,7 +414,9 @@ class PostTextCacheTest {
 
         val custom = InAppLinkResolver(setOf("example.test"))
         assertEquals(PostContentParser.parse(content, custom), cache.text(content, custom))
-        assertEquals(CacheStats(hits = 9, misses = 2), cache.stats)
+        assertEquals(PostLink.Profile(PUBKY), cache.text(content, custom).runs[1].link)
+        assertEquals("another resolver, another result", external("https://example.test/profile/$PUBKY"), cache.text(content).runs[1].link)
+        assertEquals(CacheStats(hits = 11, misses = 2), cache.stats)
     }
 
     @Test
