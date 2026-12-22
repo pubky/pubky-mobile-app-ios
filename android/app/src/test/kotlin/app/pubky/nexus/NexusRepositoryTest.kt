@@ -231,6 +231,19 @@ class NexusRepositoryTest {
     }
 
     @Test
+    fun laterRepliesStartOneMillisecondAfterTheLastLoaded() {
+        val (repository, transport) = repository()
+
+        run { repository.fetchMoreReplies(AUTHOR_A, Fixtures.id(1), VIEWER, after = 1000) }
+
+        assertEquals(
+            "source=post_replies&author_id=$AUTHOR_A&viewer_id=$VIEWER&post_id=${Fixtures.id(1)}".split('&').toSet() +
+                setOf("sorting=timeline", "order=ascending", "limit=50", "end=1001"),
+            transport.requests.first().query?.split('&')?.toSet(),
+        )
+    }
+
+    @Test
     fun aPostViewIsHydrated() {
         val (repository, transport) = repository { request ->
             if (request.path.startsWith("/v1/post/")) ok(Fixtures.bytes("post-view.json")) else FixtureNexus()(request)

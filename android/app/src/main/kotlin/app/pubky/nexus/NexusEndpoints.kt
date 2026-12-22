@@ -28,7 +28,8 @@ enum class StreamOrder(val wire: String) {
 /**
  * Query parameters for a post stream (iOS `PostStreamQuery`). Only present, non-empty values are sent, in this order.
  * Timeline streams are descending: [start] is the newest `indexed_at` to return (inclusive), [end] the oldest. Paging
- * older sends `start = oldest - 1`, as the web's `setStreamPagination` does.
+ * older sends `start = oldest - 1`, as the web's `setStreamPagination` does. An ascending stream pages the other way:
+ * `end = newest + 1`.
  */
 data class PostStreamQuery(
     val source: StreamSource,

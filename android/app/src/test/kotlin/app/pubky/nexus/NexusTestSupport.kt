@@ -53,13 +53,15 @@ object Fixtures {
         content: String = "post $id",
         attachments: List<String> = emptyList(),
         reposted: String? = null,
+        replied: String? = null,
     ): String {
         val attachmentList = attachments.joinToString(",") { "\"$it\"" }
+        val repliedJson = replied?.let { "\"$it\"" } ?: "null"
         val repostedJson = reposted?.let { "\"$it\"" } ?: "null"
         return """{"details":{"id":"$id","content":"$content","indexed_at":$indexedAt,"author":"$author",""" +
             """"kind":"short","uri":"pubky://$author/pub/social/v1/posts/$id","attachments":[$attachmentList]},""" +
             """"counts":{"tags":0,"unique_tags":0,"replies":0,"reposts":0},"tags":[],""" +
-            """"relationships":{"replied":null,"reposted":$repostedJson,"mentioned":[]},"bookmark":null}"""
+            """"relationships":{"replied":$repliedJson,"reposted":$repostedJson,"mentioned":[]},"bookmark":null}"""
     }
 
     /** A synthetic user in Nexus's shape. */

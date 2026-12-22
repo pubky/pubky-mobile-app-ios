@@ -199,8 +199,9 @@ class NexusRepository(
     suspend fun cachedPost(compositeId: String, viewer: String?): LocalFirstRead<TimelinePost> =
         cache.localFirst(Key.post(compositeId, viewer), TimelinePost.serializer(), NexusPolicy.POST_TTL)
 
-    suspend fun fetchPost(author: String, postId: String, viewer: String?): TimelinePost {
-        val pending = Pending()
+    /** The post, stored under [epoch] as [fetchTimeline] stores. */
+    suspend fun fetchPost(author: String, postId: String, viewer: String?, epoch: Long? = null): TimelinePost {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
         val post = client.get(NexusSerializers.post, endpoints.postView(author, postId, viewer))
         val hydrated = hydrate(listOf(post), viewer, pending).firstOrNull() ?: throw NexusException.Decoding("empty hydration")
         // Keyed by the id Nexus answered with, as on iOS.
@@ -212,22 +213,46 @@ class NexusRepository(
     suspend fun cachedReplies(compositeId: String, viewer: String?): LocalFirstRead<TimelinePage> =
         cache.localFirst(Key.replies(compositeId, viewer), TimelinePage.serializer(), NexusPolicy.POST_TTL)
 
-    /** A post's replies, oldest first, up to [NexusPolicy.STREAM_MAX_LIMIT]. */
-    suspend fun fetchReplies(author: String, postId: String, viewer: String?): TimelinePage {
-        val query = PostStreamQuery(
-            source = StreamSource.POST_REPLIES,
-            authorId = author,
-            postId = postId,
-            viewerId = viewer,
-            limit = NexusPolicy.STREAM_MAX_LIMIT,
-            order = StreamOrder.ASCENDING,
-        )
-        val pending = Pending()
-        val page = TimelinePage(hydrate(client.getLossy(NexusSerializers.post, endpoints.postStream(query)), viewer, pending))
+    /**
+     * A post's replies, oldest first, up to [NexusPolicy.STREAM_MAX_LIMIT]: the first page, stored as the resumable unit
+     * under [epoch] as [fetchTimeline] stores.
+     */
+    suspend fun fetchReplies(author: String, postId: String, viewer: String?, epoch: Long? = null): TimelinePage {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
+        val posts = client.getLossy(NexusSerializers.post, endpoints.postStream(repliesQuery(author, postId, viewer)))
+        val page = TimelinePage(hydrate(posts, viewer, pending))
         pending.store(Key.replies("$author:$postId", viewer), TimelinePage.serializer(), page)
         pending.commit()
         return page
     }
+
+    /**
+     * The replies after the one indexed at [after]. iOS stops at the first page; the cursor is the web's for an ascending
+     * stream (`setStreamPagination`): `end`, the oldest `indexed_at` to return, one past the newest reply loaded. Not
+     * stored; its authors' details are, under [epoch] as [fetchTimeline] stores.
+     */
+    suspend fun fetchMoreReplies(
+        author: String,
+        postId: String,
+        viewer: String?,
+        after: Long,
+        epoch: Long? = null,
+    ): List<TimelinePost> {
+        val query = repliesQuery(author, postId, viewer).copy(end = after + 1)
+        val pending = epoch?.let { Pending(it) } ?: Pending()
+        val posts = hydrate(client.getLossy(NexusSerializers.post, endpoints.postStream(query)), viewer, pending)
+        pending.commit()
+        return posts
+    }
+
+    private fun repliesQuery(author: String, postId: String, viewer: String?) = PostStreamQuery(
+        source = StreamSource.POST_REPLIES,
+        authorId = author,
+        postId = postId,
+        viewerId = viewer,
+        limit = NexusPolicy.STREAM_MAX_LIMIT,
+        order = StreamOrder.ASCENDING,
+    )
 
     /**
      * Posts by composite id, in the order of [compositeIds], from `v1/stream/posts/by_ids` in chunks of
