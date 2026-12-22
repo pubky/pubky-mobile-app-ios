@@ -112,6 +112,36 @@ object TestTags {
     const val MIGRATION_CONTINUE = "migration.continue"
     const val MIGRATION_SIGN_OUT = "migration.signOut"
 
+    // Signing in, by iOS's identifiers where it has one.
+    const val SCREEN_SIGN_IN = "screen.signIn"
+    const val SIGN_IN_TITLE = "signIn.title"
+    const val SIGN_IN_RING = "signIn.ring"
+    const val SIGN_IN_BITKIT = "signIn.bitkit"
+    const val SIGN_IN_NOTICE = "signIn.notice"
+    const val SIGN_IN_NOTICE_TITLE = "signIn.notice.title"
+    const val SIGN_IN_NOTICE_DETAIL = "signIn.notice.detail"
+    const val SIGN_IN_GET_WALLET = "signIn.getWallet"
+    const val SIGN_IN_FOOTER = "signIn.footer"
+    const val SIGN_IN_LEGAL = "signIn.legal"
+    const val SIGN_IN_AGE = "signIn.age"
+    const val SIGN_IN_AGE_OK = "signIn.age.ok"
+
+    /** A company or social link in the footer, by its `FooterLink`. */
+    fun signInFooterLink(name: String): String = "signIn.footer.$name"
+
+    // The screens between signing in and signed in: one layout, so its parts are tagged once.
+    const val SCREEN_RESTORING = "screen.restoring"
+    const val SCREEN_WAITING = "screen.waiting"
+    const val SCREEN_RESTORE_FAILED = "screen.restoreFailed"
+    const val SCREEN_UNUSABLE_SESSION = "screen.unusableSession"
+    const val SCREEN_PROFILE_MISSING = "screen.profileMissing"
+    const val STATUS_TITLE = "status.title"
+    const val STATUS_BODY = "status.body"
+    const val STATUS_NOTE = "status.note"
+
+    /** By its `StatusAction`. */
+    fun statusButton(action: String): String = "status.button.$action"
+
     const val BOTTOM_BAR = "bottomBar"
 
     // Bottom bar items, one per app.pubky.navigation.TopLevelDestination.

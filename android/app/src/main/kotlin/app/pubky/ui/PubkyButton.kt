@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,6 +23,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
@@ -63,7 +65,8 @@ enum class PubkyButtonSize(val minHeight: Dp, val horizontalPadding: Dp) {
 /**
  * A Material button in the Pubky style: a capsule in [variant]'s colours, a bold 14 sp label on up to two lines, and an
  * optional 16 dp icon 8 dp before it. A disabled button is drawn whole at half opacity, as on iOS; pressed feedback is
- * Material's ripple. The label is the button's accessible name, so the icon has no description of its own.
+ * Material's ripple. The label is the button's accessible name, so the icon has no description of its own. [busy] draws a
+ * spinner in the icon's place.
  */
 @Composable
 fun PubkyButton(
@@ -74,6 +77,7 @@ fun PubkyButton(
     size: PubkyButtonSize = PubkyButtonSize.Regular,
     fullWidth: Boolean = true,
     enabled: Boolean = true,
+    busy: Boolean = false,
     @DrawableRes icon: Int? = null,
 ) {
     Button(
@@ -95,8 +99,16 @@ fun PubkyButton(
         border = variant.border?.let { BorderStroke(1.dp, it) },
         contentPadding = PaddingValues(horizontal = size.horizontalPadding, vertical = Spacing.s1),
     ) {
-        if (icon != null) {
-            Icon(painter = painterResource(icon), contentDescription = null, modifier = Modifier.size(16.dp))
+        if (busy || icon != null) {
+            if (busy) {
+                CircularProgressIndicator(
+                    color = variant.content,
+                    strokeWidth = 2.dp,
+                    modifier = Modifier.size(16.dp).clearAndSetSemantics {},
+                )
+            } else if (icon != null) {
+                Icon(painter = painterResource(icon), contentDescription = null, modifier = Modifier.size(16.dp))
+            }
             Spacer(Modifier.width(Spacing.s2))
         }
         Text(

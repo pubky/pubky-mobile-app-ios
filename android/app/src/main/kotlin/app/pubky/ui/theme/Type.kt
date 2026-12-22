@@ -49,4 +49,10 @@ val PubkyTypography: Typography = Typography(
     labelSmall = Defaults.labelSmall.inInterTight(),
 )
 
+/** `PubkyFont.lead`: `text-xl/light`. */
+val LeadStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Light, fontSize = 20.sp, lineHeight = 28.sp)
+
+/** `PubkyFont.caption`: `text-sm/medium`. */
+val CaptionStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 14.sp, lineHeight = 20.sp)
+
 private fun TextStyle.inInterTight(): TextStyle = copy(fontFamily = InterTight)

@@ -1,0 +1,323 @@
+package app.pubky.debug
+
+import android.content.Context
+import androidx.compose.runtime.Composable
+import app.pubky.account.AccountData
+import app.pubky.account.AccountEngine
+import app.pubky.account.AccountRoute
+import app.pubky.account.ProfileMarkStore
+import app.pubky.account.ProfileReader
+import app.pubky.auth.AttemptClock
+import app.pubky.auth.AuthCallback
+import app.pubky.auth.AuthCallbackInbox
+import app.pubky.auth.AuthSigner
+import app.pubky.auth.SignInPolicy
+import app.pubky.auth.SystemAttemptClock
+import app.pubky.auth.WalletOpener
+import app.pubky.auth.WalletPlatform
+import app.pubky.migration.MigrationRecordStore
+import app.pubky.rustadapter.GrantClient
+import app.pubky.rustadapter.GrantException
+import app.pubky.rustadapter.GrantFlow
+import app.pubky.rustadapter.GrantSession
+import app.pubky.rustadapter.MigrationOutcome
+import app.pubky.rustadapter.MigrationProgress
+import app.pubky.rustadapter.MigrationReport
+import app.pubky.rustadapter.MigrationStep
+import app.pubky.rustadapter.PublicReadException
+import app.pubky.rustadapter.SignInRequest
+import app.pubky.session.AndroidKeystoreKeys
+import app.pubky.session.EncryptedPendingFlowStore
+import app.pubky.session.EncryptedRecordFile
+import app.pubky.session.EncryptedSessionStore
+import app.pubky.session.KeyError
+import app.pubky.session.KeySource
+import app.pubky.session.PendingFlowRead
+import app.pubky.session.PendingFlowStore
+import app.pubky.session.RecordLoss
+import app.pubky.session.RecordPurpose
+import app.pubky.session.SessionHolder
+import app.pubky.session.SessionRead
+import app.pubky.session.SessionStore
+import app.pubky.session.StoreFailure
+import app.pubky.session.StoredSession
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
+import javax.crypto.SecretKey
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * A made-up account for looking at the account's screens: the real [AccountEngine] over a grant client, wallets and a profile
+ * read that play [script]. Nothing here reaches a network, a wallet app or the Play Store. Its records are files of their
+ * own under [directory], never the ones a real account will use. The debug build shows it only when asked to
+ * ([AccountScript.EXTRA]); the minified and release builds contain none of it.
+ *
+ * [pace] is how long each scripted call takes. Main thread only, as the engine.
+ */
+class ScriptedAccount(
+    private val script: AccountScript,
+    private val scope: CoroutineScope,
+    private val directory: File,
+    sessionStore: SessionStore,
+    pendingFlowStore: PendingFlowStore,
+    clock: AttemptClock = SystemAttemptClock,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    var pace: Duration = 600.milliseconds,
+) {
+    private val policy = SignInPolicy()
+    private val used = mutableSetOf<String>()
+    private val savedSessions = sessionStore
+    private val savedFlows = pendingFlowStore
+    private val inbox = AuthCallbackInbox()
+    private val grants = Grants()
+    private val wallets = WalletOpener(Wallets())
+    private val migrationRecords = MigrationRecordStore(File(directory, "migration"), ioDispatcher)
+    private val profileMarks = ProfileMarkStore(File(directory, "profile-exists"), ioDispatcher)
+
+    /** What was opened in place of a wallet or a store page: a package, or the page's address. Never a sign-in's link. */
+    val opened = mutableListOf<String>()
+
+    val engine = AccountEngine(
+        scope = scope,
+        client = grants,
+        sessions = object : SessionStore by savedSessions {
+            override suspend fun read(): SessionRead = when {
+                script.record == ScriptedRecord.UNREADABLE_ONCE && first("session") -> SessionRead.Unavailable(failure)
+                script.record == ScriptedRecord.KEY_LOST && first("session") -> SessionRead.Undecryptable(RecordLoss.KEY_LOST)
+                else -> savedSessions.read()
+            }
+        },
+        pendingFlows = object : PendingFlowStore by savedFlows {
+            override suspend fun read(): PendingFlowRead =
+                if (script.record == ScriptedRecord.UNREADABLE_SIGN_IN_ONCE && first("flow")) {
+                    PendingFlowRead.Unavailable(failure)
+                } else {
+                    savedFlows.read()
+                }
+        },
+        holder = SessionHolder(),
+        wallets = wallets,
+        inbox = inbox,
+        migrationRecords = migrationRecords,
+        profiles = ProfileReader { readProfile() },
+        profileMarks = profileMarks,
+        accountData = object : AccountData {
+            override suspend fun activate(pubky: String) = Unit
+            override suspend fun removeAll() = Unit
+        },
+        policy = policy,
+        clock = clock,
+    )
+
+    /**
+     * Starts the engine. A [fresh] launch first puts the records where the script wants them; an activity rebuilt after the
+     * process was killed goes on with what that process had saved.
+     */
+    fun start(fresh: Boolean) {
+        scope.launch {
+            if (fresh) {
+                savedSessions.delete()
+                savedFlows.delete()
+                migrationRecords.removeAll()
+                profileMarks.removeAll()
+                when (script.record) {
+                    ScriptedRecord.NONE, ScriptedRecord.UNREADABLE_SIGN_IN_ONCE -> Unit
+                    ScriptedRecord.SESSION, ScriptedRecord.KEY_LOST, ScriptedRecord.UNREADABLE_ONCE ->
+                        savedSessions.write(StoredSession(PUBKY, SESSION_SECRET))
+                    ScriptedRecord.OTHER_VERSION ->
+                        savedSessions.write(StoredSession(StoredSession.CURRENT_SCHEMA + 1, "later", PUBKY, SESSION_SECRET))
+                }
+            }
+            engine.start()
+        }
+    }
+
+    /** The wallet approves now: for [ScriptedWallet.SILENT]. */
+    fun approve() = grants.approve()
+
+    fun close() = scope.cancel()
+
+    fun openPlayPage(signer: AuthSigner): Boolean = wallets.openPlayPage(signer)
+
+    @Composable
+    fun Route(shell: @Composable () -> Unit) = AccountRoute(engine, ::openPlayPage, shell)
+
+    private fun first(what: String): Boolean = used.add(what)
+
+    private suspend fun answer(what: String, how: ScriptedAnswer) {
+        delay(pace)
+        when (how) {
+            ScriptedAnswer.WORKS -> Unit
+            ScriptedAnswer.NEVER -> awaitCancellation()
+            ScriptedAnswer.OFFLINE_ONCE -> if (first(what)) throw GrantException.Network()
+            ScriptedAnswer.REFUSED_ONCE -> if (first(what)) throw GrantException.Server(503)
+        }
+    }
+
+    private suspend fun readProfile(): String {
+        delay(pace)
+        when (script.profile) {
+            ScriptedProfile.EXISTS -> Unit
+            ScriptedProfile.MISSING_ONCE -> if (first("profile")) throw PublicReadException.NotFound()
+            ScriptedProfile.OFFLINE_ONCE -> if (first("profile")) throw PublicReadException.Unreachable()
+            ScriptedProfile.LATE -> delay(AccountEngine.PROFILE_CHECK_TIMEOUT + 3.seconds)
+        }
+        return "{}"
+    }
+
+    private inner class Grants : GrantClient {
+        private var flow: Flow? = null
+        private var request: SignInRequest? = null
+
+        fun approve() {
+            flow?.approveNow()
+        }
+
+        /** Ring coming back to the app, which it does through the link the request gave it. */
+        fun callBack(link: (SignInRequest) -> String) {
+            val callback = request?.let(link)?.let(AuthCallback::parse) ?: return
+            scope.launch {
+                delay(pace)
+                inbox.offer(callback)
+            }
+        }
+
+        override suspend fun startSignIn(request: SignInRequest): GrantFlow {
+            answer("start", script.start)
+            this.request = request
+            return Flow().also { flow = it }
+        }
+
+        override suspend fun restoreFlow(state: String): GrantFlow = Flow().also { flow = it }
+
+        override suspend fun restoreSession(secret: String): GrantSession {
+            answer("restore", script.restore)
+            return Session(policy.capabilities.split(','))
+        }
+
+        override fun covers(granted: List<String>, required: String): Boolean = granted.containsAll(required.split(','))
+
+        override fun migrationRevision(): Long = REVISION
+    }
+
+    private inner class Flow : GrantFlow {
+        /** False when the flow was cancelled. */
+        private val approved = CompletableDeferred<Boolean>()
+
+        fun approveNow() {
+            approved.complete(true)
+        }
+
+        override suspend fun authorizationLink(): String = "pubkyauth://synthetic"
+        override suspend fun save(): String = "synthetic-flow"
+
+        override suspend fun approve(): GrantSession {
+            val isApproved = when (script.wallet) {
+                ScriptedWallet.APPROVES, ScriptedWallet.NO_BITKIT_KEY -> withTimeoutOrNull(pace * 5) { approved.await() } ?: true
+                else -> approved.await()
+            }
+            if (!isApproved) throw GrantException.Cancelled()
+            val asked = policy.capabilities.split(',')
+            return Session(if (script.approvesEverything) asked else asked.take(1))
+        }
+
+        override suspend fun cancel() {
+            approved.complete(false)
+        }
+
+        override fun close() = Unit
+    }
+
+    private inner class Session(override val capabilities: List<String>) : GrantSession {
+        override val pubky: String = PUBKY
+        override suspend fun exportSecret(): String = SESSION_SECRET
+        override suspend fun signOut() = delay(pace)
+
+        override suspend fun readMigrationFlag(): Long? {
+            answer("flag", script.flag)
+            return if (script.needsMigration) null else REVISION
+        }
+
+        override suspend fun hasLegacySocialData(): Boolean = script.needsMigration
+
+        override suspend fun runSocialV1Migration(
+            stopOnLegacyData: Boolean,
+            onProgress: (MigrationProgress) -> Unit,
+        ): MigrationReport {
+            for (done in 1..ITEMS) {
+                delay(pace)
+                onProgress(MigrationProgress(MigrationStep.POSTS, done, ITEMS))
+            }
+            return MigrationReport(MigrationOutcome.Migrated, REVISION, ITEMS, ITEMS, 1, 0, 0)
+        }
+
+        override fun close() = Unit
+    }
+
+    private inner class Wallets : WalletPlatform {
+        override fun isInstalled(packageName: String): Boolean = script.wallet != ScriptedWallet.MISSING
+
+        override fun handles(packageName: String, link: String): Boolean =
+            script.wallet != ScriptedWallet.NO_BITKIT_KEY || packageName !in AuthSigner.BITKIT.packages
+
+        override fun open(link: String, packageName: String?): Boolean {
+            val isWallet = AuthSigner.entries.any { packageName in it.packages }
+            if (isWallet && script.wallet == ScriptedWallet.BROKEN) return false
+            opened += if (isWallet) packageName.orEmpty() else link
+            // Only Ring calls back.
+            if (packageName in AuthSigner.RING.packages) {
+                when (script.wallet) {
+                    ScriptedWallet.CANCELS -> grants.callBack { it.cancelLink }
+                    ScriptedWallet.DECLINES -> grants.callBack { "${it.errorLink}&errorCode=AUTH_FAILED&errorMessage=synthetic" }
+                    else -> Unit
+                }
+            }
+            return true
+        }
+    }
+
+    companion object {
+        /** Under `noBackupFilesDir`. Named in app/build.gradle.kts's check that no other build has it. */
+        const val DIRECTORY = "account-synthetic"
+        private const val SESSION_SECRET = "synthetic-account-secret"
+        private const val REVISION = 1L
+        private const val ITEMS = 5L
+
+        /** The synthetic feed's viewer, whose Home the shell shows. */
+        private val PUBKY = SyntheticNexus.VIEWER.id
+        private val failure = StoreFailure(StoreFailure.Source.KEYSTORE, "Synthetic")
+
+        /** On the device, over real encrypted files and Keystore keys of its own. */
+        fun on(context: Context, script: AccountScript): ScriptedAccount {
+            val directory = File(context.noBackupFilesDir, DIRECTORY)
+            val keys = PrefixedKeys("$DIRECTORY.", AndroidKeystoreKeys())
+            return ScriptedAccount(
+                script = script,
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+                directory = directory,
+                sessionStore = EncryptedSessionStore(EncryptedRecordFile(directory, RecordPurpose.SESSION, keys)),
+                pendingFlowStore = EncryptedPendingFlowStore(EncryptedRecordFile(directory, RecordPurpose.PENDING_FLOW, keys)),
+            )
+        }
+    }
+}
+
+/** Keeps the keys apart from the real records': deleting a record deletes every key its names begin with. */
+private class PrefixedKeys(private val prefix: String, private val keys: KeySource) : KeySource {
+    override fun load(name: String): SecretKey? = keys.load(prefix + name)
+    override fun create(name: String): SecretKey = keys.create(prefix + name)
+    override fun delete(name: String) = keys.delete(prefix + name)
+    override fun deleteAll(prefix: String) = keys.deleteAll(this.prefix + prefix)
+    override fun describe(error: Throwable): KeyError = keys.describe(error)
+}

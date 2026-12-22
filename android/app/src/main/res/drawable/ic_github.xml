@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GitHub, the iPhone app's IconGithub (PubkyApp/Resources/Assets.xcassets), a Lucide outline (assets/licenses/Lucide-LICENSE.txt). Tinted by the component that draws it. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:strokeWidth="1.5"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M9.00004 22V18C8.93004 17.38 8.98004 16.75 9.15004 16.15C9.32004 15.55 9.61004 14.99 10 14.5C7.00004 14.5 4.00004 12.5 4.00004 9C3.91851 7.75279 4.27191 6.51588 5.00004 5.5C4.70004 4.35 4.70004 3.15 5.00004 2C5.00004 2 6.00004 2 8.00004 3.5C10.64 3 13.36 3 16 3.5C18 2 19 2 19 2C19.28 3.15 19.28 4.35 19 5.5C19.73 6.52 20.08 7.75 20 9C20 12.5 17 14.5 14 14.5C14.78 15.4901 15.1392 16.7473 15 18V22M9.00004 18C4.49004 20 4 16 2 16" />
+</vector>

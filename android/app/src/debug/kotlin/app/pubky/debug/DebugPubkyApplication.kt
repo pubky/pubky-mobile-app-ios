@@ -2,10 +2,15 @@ package app.pubky.debug
 
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
 import android.os.Bundle
+import android.util.Log
+import androidx.compose.runtime.Composable
 import app.pubky.AppContainer
 import app.pubky.HomeFeedSource
+import app.pubky.MainActivity
 import app.pubky.PubkyApplication
+import app.pubky.navigation.PubkyApp
 import java.io.File
 
 /**
@@ -17,11 +22,29 @@ import java.io.File
  * on an empty cache and the failed refresh on a cached one; `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do
  * the same for the requests for a single post and for a post's first replies, and `pubky.synthetic.failProfiles` for a
  * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail. See android/README.md, "Synthetic feed".
+ *
+ * `--es pubky.account <script>` shows the account's screens over a [ScriptedAccount] instead, with the feed once signed in.
  */
 class DebugPubkyApplication : PubkyApplication() {
     val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir)) }
 
     override fun createContainer(): AppContainer = AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus))
+
+    /** The account a launch asked for with [AccountScript.EXTRA], until a launch without it. Main thread only. */
+    var scriptedAccount: ScriptedAccount? = null
+        private set
+
+    @Composable
+    override fun Content(intent: Intent) {
+        val account = scriptedAccount.takeIf { intent.hasExtra(AccountScript.EXTRA) }
+        if (account == null) PubkyApp(container) else account.Route { PubkyApp(container) }
+    }
+
+    /** Also for tests, which leave the next one an app without an account. */
+    fun dropScriptedAccount() {
+        scriptedAccount?.close()
+        scriptedAccount = null
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -30,6 +53,8 @@ class DebugPubkyApplication : PubkyApplication() {
 
     private inner class LaunchExtras : Application.ActivityLifecycleCallbacks {
         override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {
+            if (activity !is MainActivity) return
+            openAccount(activity.intent, fresh = savedInstanceState == null)
             if (savedInstanceState != null) return
             val extras = activity.intent?.extras ?: return
             val script = syntheticNexus.script
@@ -38,6 +63,20 @@ class DebugPubkyApplication : PubkyApplication() {
             if (extras.containsKey(EXTRA_FAIL_POSTS)) script.postsToFail.set(extras.getInt(EXTRA_FAIL_POSTS))
             if (extras.containsKey(EXTRA_FAIL_PROFILES)) script.profilesToFail.set(extras.getInt(EXTRA_FAIL_PROFILES))
             if (extras.containsKey(EXTRA_FAIL_REPLIES)) script.repliesToFail.set(extras.getInt(EXTRA_FAIL_REPLIES))
+        }
+
+        /** A rebuilt activity finds the account it had, unless the process was killed in between: then its records are left. */
+        private fun openAccount(intent: Intent?, fresh: Boolean) {
+            if (fresh) dropScriptedAccount()
+            val name = intent?.getStringExtra(AccountScript.EXTRA) ?: return
+            if (scriptedAccount != null) return
+            val script = AccountScript.named(name)
+            if (script == null) {
+                val names = AccountScript.entries.joinToString { it.value }
+                Log.w("ScriptedAccount", "Unknown ${AccountScript.EXTRA}, showing the synthetic feed. It is one of: $names")
+                return
+            }
+            scriptedAccount = ScriptedAccount.on(this@DebugPubkyApplication, script).also { it.start(fresh) }
         }
 
         override fun onActivityStarted(activity: Activity) = Unit
