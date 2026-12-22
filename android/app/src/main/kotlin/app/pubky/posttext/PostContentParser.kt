@@ -70,10 +70,10 @@ object PostContentParser {
     private const val SPACE = "\\t\\n\\f\\r\\p{Z}"
 
     /** `#tag` after the start or whitespace; the label stops at a comma, a colon or whitespace (specs `tagInvalidChars`). */
-    private val HASHTAG = Regex("(^|[$SPACE])(#[a-zA-Z0-9][^,:$SPACE]*)")
+    internal val HASHTAG = Regex("(^|[$SPACE])(#[a-zA-Z0-9][^,:$SPACE]*)")
 
     /** `pk:` or `pubky` and 52 characters, after the start or whitespace (web `PUBKY_IDENTIFIER_WITH_PREFIX_SOURCE`). */
-    private val MENTION = Regex("(^|[$SPACE])((?:pk:|pubky)[a-z0-9]{52})")
+    internal val MENTION = Regex("(^|[$SPACE])((?:pk:|pubky)[a-z0-9]{52})")
     private val PUBKY_URI = Regex("pubky://[a-z0-9]{52}(?:/[^$SPACE]*)?")
 
     /**
@@ -86,6 +86,19 @@ object PostContentParser {
     fun parse(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {
         if (isTooLong(content)) return RichText.plain(content)
         return read(content, resolver)
+    }
+
+    /**
+     * The hashtags typed in [content], without their `#`, in order and as written: exactly those [parse] shows as hashtags
+     * (iOS `hashtagLabels(in:)`). A link into the app's search, which is also shown as `#tag`, is not one.
+     */
+    fun hashtagLabels(content: String): List<String> {
+        if (isTooLong(content)) return emptyList()
+        return InlineMarkdown.parse(unfoldLinks(content))
+            .filter { it.address == null && TextStyleMark.CODE !in it.marks }
+            .flatMap { run -> shownTokens(run.text, InAppLinkResolver.PRODUCTION, hashtags = true) }
+            .filter { it.isHashtag }
+            .map { it.run.text.drop(1) }
     }
 
     /** [parse] whatever the length, for a part of an article, which has a limit of its own. */
@@ -184,14 +197,20 @@ object PostContentParser {
     private fun isTooLong(content: String): Boolean =
         content.length > 2 * MAX_CONTENT_CODE_POINTS || content.codePointCount(0, content.length) > MAX_CONTENT_CODE_POINTS
 
-    private class Token(val start: Int, val end: Int, val run: RichRun)
+    private class Token(val start: Int, val end: Int, val run: RichRun, val isHashtag: Boolean = false)
+
+    /** Earliest first; what overlaps an earlier one is dropped (an address wins over a hashtag inside it). */
+    private fun shownTokens(text: String, resolver: InAppLinkResolver, hashtags: Boolean): List<Token> {
+        var cursor = 0
+        return tokens(text, resolver, hashtags).sortedBy { it.start }.filter { token ->
+            (token.start >= cursor).also { if (it) cursor = token.end }
+        }
+    }
 
     /** Appends [run] with its tokens as runs of their own. A token has no marks, as on iOS: `**#tag**` is not bold. */
     private fun linkify(run: InlineRun, resolver: InAppLinkResolver, hashtags: Boolean, into: MutableList<RichRun>) {
         var cursor = 0
-        // Earliest first; what overlaps an earlier one is dropped (an address wins over a hashtag inside it).
-        for (token in tokens(run.text, resolver, hashtags).sortedBy { it.start }) {
-            if (token.start < cursor) continue
+        for (token in shownTokens(run.text, resolver, hashtags)) {
             if (token.start > cursor) into += RichRun(run.text.substring(cursor, token.start), run.marks)
             into += token.run
             cursor = token.end
@@ -223,7 +242,8 @@ object PostContentParser {
         if (hashtags) {
             for (match in HASHTAG.findAll(text)) {
                 val group = match.groups[2]!!
-                tokens += Token(group.range.first, group.range.last + 1, RichRun(group.value, link = PostLink.Tag(group.value.drop(1))))
+                val shown = RichRun(group.value, link = PostLink.Tag(group.value.drop(1)))
+                tokens += Token(group.range.first, group.range.last + 1, shown, isHashtag = true)
             }
         }
         return tokens

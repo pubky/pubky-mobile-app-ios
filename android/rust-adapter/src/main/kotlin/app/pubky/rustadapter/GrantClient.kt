@@ -125,6 +125,19 @@ interface GrantSession : AutoCloseable {
      */
     suspend fun listAll(url: String): List<String>
 
+    /**
+     * Stores [text] as a UTF-8 file of the user's, by its `pubky://` URL, over whatever is there. After any failure, a
+     * cancellation included, the file may have been stored all the same: only its answer was lost. Sending the same text to
+     * the same URL again is always safe.
+     */
+    suspend fun putText(url: String, text: String)
+
+    /**
+     * Deletes a file of the user's, by its `pubky://` URL. [GrantException.NotFound] when there is none, which is also what
+     * a second try gets when the first one's answer was lost.
+     */
+    suspend fun delete(url: String)
+
     /** The revision the account's migration flag records: null when there is none, 0 when it cannot be understood. */
     suspend fun readMigrationFlag(): Long?
 

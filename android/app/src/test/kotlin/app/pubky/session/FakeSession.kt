@@ -23,6 +23,9 @@ internal fun report(
     links: Long = 0,
 ) = MigrationReport(outcome, REVISION, done, 3, skipped, image, links)
 
+/** A write as the homeserver would get it: a PUT of [text], or a DELETE when that is null. */
+internal data class SentWrite(val url: String, val text: String?)
+
 /** A session whose calls succeed at once, unless told otherwise. */
 internal class FakeSession(
     override val pubky: String = PUBKY,
@@ -47,6 +50,18 @@ internal class FakeSession(
     /** What [getText] and [listAll] answer, by URL: nothing stored unless told otherwise. */
     var text: suspend (url: String) -> String? = { null }
     var listing: suspend (url: String) -> List<String> = { emptyList() }
+
+    /** What [putText] stored and [delete] has not deleted, by URL. */
+    val stored = mutableMapOf<String, String>()
+
+    /** Every write that got here, in order, whatever came of it. */
+    val writes = mutableListOf<SentWrite>()
+
+    /** Run before a write is applied: throw here and nothing was stored. */
+    var beforeWrite: suspend (SentWrite) -> Unit = {}
+
+    /** Run once it is applied: throw here and it was stored, but its answer is lost. */
+    var afterWrite: suspend (SentWrite) -> Unit = {}
 
     /** The URLs read, in order. */
     val reads = mutableListOf<String>()
@@ -79,6 +94,20 @@ internal class FakeSession(
     override suspend fun listAll(url: String): List<String> {
         reads += url
         return listing(url)
+    }
+
+    override suspend fun putText(url: String, text: String) = write(SentWrite(url, text)) { stored[url] = text }
+
+    override suspend fun delete(url: String) = write(SentWrite(url, null)) {
+        if (stored.remove(url) == null) throw GrantException.NotFound()
+    }
+
+    private suspend fun write(write: SentWrite, apply: () -> Unit) {
+        if (closed) throw GrantException.Closed()
+        writes += write
+        beforeWrite(write)
+        apply()
+        afterWrite(write)
     }
 
     override suspend fun readMigrationFlag(): Long? {

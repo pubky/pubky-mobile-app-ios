@@ -1,0 +1,178 @@
+package app.pubky.compose
+
+import app.pubky.posttext.PostContentParser
+import app.pubky.posttext.WebUrlFinder
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.text.BreakIterator
+import java.util.Locale
+
+/** The kind of a post made of text, or of one whose text can be edited, as social v1 names it. */
+enum class PostKind(val wire: String) {
+    NOTE("note"),
+    LINK("link"),
+    VIDEO("video"),
+    IMAGE("image"),
+    FILE("file"),
+}
+
+/** The specs' limits a composer needs, from the crate's own list ([from]), so that a specs bump is followed. */
+data class ComposeLimits(
+    /** Of a post's text: [ComposeRules.length] while it is typed, [ComposeRules.specsLength] when it is written. */
+    val postLength: Int,
+    /** Tags written with one post, those of its hashtags included. */
+    val tags: Int,
+) {
+    companion object {
+        /** A limit the list lacks is today's, as on iOS. */
+        fun from(validationLimitsJson: String): ComposeLimits {
+            val limits = Json.parseToJsonElement(validationLimitsJson).jsonObject
+            fun limit(name: String) = limits[name]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
+            return ComposeLimits(postLength = limit("postNoteContentMaxLength") ?: 2_000, tags = limit("feedTagsMaxCount") ?: 5)
+        }
+    }
+}
+
+/** The rules of writing a post: iOS's `ComposeRules`, ported from the web. Pure: no IO, no state, no Android class. */
+object ComposeRules {
+    /** What the composer counts, as web and iOS do: UTF-16 units of the text as typed, its outer spaces included. */
+    fun length(text: String): Int = text.length
+
+    /**
+     * What of [replacement] lands when it replaces [replaced] units of [text] in a field that holds [limit]: all of it, else
+     * its longest start that fits, cut between characters (grapheme clusters), so that no emoji loses its skin tone and no
+     * letter its accent. A deletion always lands. Null when nothing of it fits: the edit is refused, and what it would have
+     * replaced stays.
+     */
+    fun fittingReplacement(replacement: String, replaced: Int, text: String, limit: Int): String? {
+        val room = limit - (length(text) - replaced)
+        if (replacement.isEmpty() || length(replacement) <= room) return replacement
+        val characters = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(replacement) }
+        var end = 0
+        while (true) {
+            val next = characters.next()
+            if (next == BreakIterator.DONE || next > room) break
+            end = next
+        }
+        return if (end == 0) null else replacement.substring(0, end)
+    }
+
+    /** What the specs count and the write path checks: code points of the trimmed text. Never more than [length]. */
+    fun specsLength(text: String): Int = trimmed(text).let { it.codePointCount(0, it.length) }
+
+    /** [text] as the specs trim it. Their list is Unicode's `White_Space`, which Kotlin's own `trim` is not. */
+    fun trimmed(text: String): String = text.trim { it in WHITE_SPACE }
+
+    private const val WHITE_SPACE = "\t\n\u000B\u000C\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006" +
+        "\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
+
+    /** The kind of a post of [content] and no files: its first link decides, a video or any other (web `inferContentKind`). */
+    fun inferKind(content: String): PostKind {
+        val link = firstLink(content) ?: return PostKind.NOTE
+        return if (isVideoUrl(link)) PostKind.VIDEO else PostKind.LINK
+    }
+
+    /**
+     * The first web address in [content], as typed: with a scheme, with `www.`, or a domain typed alone, which counts here as
+     * on web and iOS although the card shows it as text. The address of a `[text](url)` does not count, nor does what is shown
+     * as a hashtag or a mention (`#foo.com`).
+     */
+    fun firstLink(content: String): String? {
+        val text = MARKDOWN_LINK.replace(content, "<stripped-link>")
+        val claimed = (PostContentParser.HASHTAG.findAll(text) + PostContentParser.MENTION.findAll(text))
+            .map { it.groups[2]!!.range }
+            .toList()
+        val written = WebUrlFinder.find(text).map { it.start until it.end }
+        return (written.asSequence() + bareDomains(text))
+            .sortedBy { it.first }
+            .firstOrNull { link -> claimed.none { it.first <= link.last && link.first <= it.last } }
+            ?.let(text::substring)
+    }
+
+    /** The domains typed alone, with what follows them in the address: read as if they had their scheme. */
+    private fun bareDomains(text: String): Sequence<IntRange> = BARE_DOMAIN.findAll(text).mapNotNull { match ->
+        val found = WebUrlFinder.find(SCHEME + match.value).firstOrNull() ?: return@mapNotNull null
+        match.range.first until match.range.first + found.end - SCHEME.length
+    }
+
+    /** A YouTube or Vimeo address with a video's id, or a video file (web `isVideoUrl`). [address] may lack its scheme. */
+    fun isVideoUrl(address: String): Boolean {
+        val (scheme, writtenHost, path) = ADDRESS.find(address)?.destructured ?: return false
+        if (scheme.isNotEmpty() && scheme.lowercase(Locale.ROOT) !in listOf("http", "https")) return false
+        return when (writtenHost.lowercase(Locale.ROOT)) {
+            "" -> false
+            in YOUTUBE_HOSTS -> YOUTUBE.any { it.containsMatchIn(address) }
+            in VIMEO_HOSTS -> VIMEO.any { it.containsMatchIn(address) }
+            else -> VIDEO_FILES.any { path.endsWith(it, ignoreCase = true) }
+        }
+    }
+
+    /**
+     * The labels of the hashtags [content] shows, each once and as it is stored. A hashtag that is no valid label, for which
+     * [stored] is null, stays a plain hashtag.
+     */
+    fun hashtagLabels(content: String, stored: (String) -> String?): List<String> =
+        PostContentParser.hashtagLabels(content).mapNotNull(stored).distinct()
+
+    /** The tags of a post: the [explicit] ones, none dropped, then those of its hashtags up to [max] in all. All as stored. */
+    fun mergeTagLabels(explicit: List<String>, hashtags: List<String>, max: Int): List<String> {
+        val chosen = explicit.distinct()
+        return chosen + (hashtags.distinct() - chosen.toSet()).take(maxOf(0, max - chosen.size))
+    }
+
+    private const val SCHEME = "https://"
+
+    /** Web `stripMarkdownLinks`. Possessive, as in [PostContentParser]: the JVM's engine recurses for any other group. */
+    private val MARKDOWN_LINK = Regex("\\[([^\\]]*)\\]\\(([^()]*(?:\\([^()]*\\)[^()]*)*+)\\)")
+
+    /** The top-level domains a domain typed alone may end in: web's (linkify-it's own list), so `file.txt` is no address. */
+    private const val TOP_LEVEL = "biz|com|edu|gov|net|org|pro|web|xxx|aero|asia|coop|info|museum|name|shop|рф|xn--[a-z0-9-]{1,59}|" +
+        "a[cdefgilmnoqrstuwxz]|b[abdefghijmnorstvwyz]|c[acdfghiklmnoruvwxyz]|d[ejkmoz]|e[cegrstu]|f[ijkmor]|" +
+        "g[abdefghilmnpqrstuwy]|h[kmnrtu]|i[delmnoqrst]|j[emop]|k[eghimnprwyz]|l[abcikrstuvy]|m[acdeghklmnopqrstuvwxyz]|" +
+        "n[acefgilopruz]|om|p[aefghklmnrstwy]|qa|r[eosuw]|s[abcdeghijklmnortuvxyz]|t[cdfghjklmnortvwz]|u[agksyz]|v[aceginu]|" +
+        "w[fs]|y[et]|z[amw]"
+
+    /** A character of a domain's name, a hyphen apart. */
+    private const val LETTER = "[^\\p{Z}\\p{P}\\p{Cc}<>\\uFF5C]"
+
+    /**
+     * linkify-it's "fuzzy" link: a domain after the start, a space or punctuation that does not make it a part of something
+     * else (a path, a mail address), and ending where a domain can.
+     */
+    private val BARE_DOMAIN = Regex(
+        "(?<![^\\p{Z}\\p{P}\\p{Cc}\\$+<=>^`|\\uFF5C])(?<![.:/\\\\_@-])" +
+            "(?:$LETTER(?:(?:-|$LETTER){0,61}$LETTER)?\\.){1,10}(?:$TOP_LEVEL)" +
+            "(?=$|[\\p{Z}\\p{P}\\p{Cc}<>\\uFF5C])(?![-_]|:[0-9]|\\.-|\\.[^\\p{Z}\\p{P}\\p{Cc}])" +
+            "(?:[/?#][^\\p{Z}]*)?",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /** Scheme (which may be missing), host and path. */
+    private val ADDRESS = Regex("^(?:([a-z][a-z0-9+.-]*)://)?(?:[^/?#@]*@)?([^/?#:]*)(?::[0-9]*)?([^?#]*)", RegexOption.IGNORE_CASE)
+
+    private val YOUTUBE_HOSTS = setOf(
+        "youtube.com", "www.youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com",
+        "www.youtube-nocookie.com", "youtube-nocookie.com",
+    )
+    private val VIMEO_HOSTS = setOf("vimeo.com", "www.vimeo.com", "player.vimeo.com")
+    private val VIDEO_FILES = listOf(".mp4", ".webm", ".mov", ".m4v", ".ogv")
+
+    /** Web `extractYouTubeVideoId`: an id is 11 characters, no more and no fewer. */
+    private val YOUTUBE = listOf(
+        "youtube\\.com/watch\\?v=[a-zA-Z0-9_-]{11}(?:[&#]|$)",
+        "youtu\\.be/[a-zA-Z0-9_-]{11}(?:[?&#]|$)",
+        "youtube(?:-nocookie)?\\.com/embed/[a-zA-Z0-9_-]{11}(?:[?&#]|$)",
+        "youtube\\.com/(?:shorts|live|v)/[a-zA-Z0-9_-]{11}(?:[?&#]|$)",
+    ).map { Regex(it, RegexOption.IGNORE_CASE) }
+
+    /** Web `extractVimeoVideoId`. The names of channels and groups ignore case there, the rest does not. */
+    private val VIMEO = listOf(
+        Regex("vimeo\\.com/[0-9]+(?:[?#]|$)"),
+        Regex("player\\.vimeo\\.com/video/[0-9]+(?:[?#]|$)"),
+        Regex("vimeo\\.com/channels/[a-z0-9_-]{1,100}/[0-9]+(?:[?#]|$)", RegexOption.IGNORE_CASE),
+        Regex("vimeo\\.com/groups/[a-z0-9_-]{1,100}/videos/[0-9]+(?:[?#]|$)", RegexOption.IGNORE_CASE),
+        Regex("vimeo\\.com/album/[0-9]+/video/[0-9]+(?:[?#]|$)"),
+    )
+}

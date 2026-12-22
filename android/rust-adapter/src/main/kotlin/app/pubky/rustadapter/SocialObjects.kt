@@ -1,0 +1,138 @@
+package app.pubky.rustadapter
+
+import app.pubky.rustadapter.ffi.SpecsException
+import app.pubky.rustadapter.ffi.V1PostObject
+import app.pubky.rustadapter.ffi.v1CreatePost
+import app.pubky.rustadapter.ffi.v1CreateTag
+import app.pubky.rustadapter.ffi.v1EditPost
+import app.pubky.rustadapter.ffi.v1ParseUri
+import app.pubky.rustadapter.ffi.v1PlanPostDelete
+import app.pubky.rustadapter.ffi.v1PostUri
+import app.pubky.rustadapter.ffi.v1ValidateTagLabel
+import app.pubky.rustadapter.ffi.v1ValidationLimitsJson
+import java.nio.charset.CharacterCodingException
+
+/** The crate refused to build an object from what it was given. Without the crate's text, which can quote a post. */
+class InvalidObjectException : Exception()
+
+/** One version of a post, ready to store: [json] goes to [versionUrl], and to nowhere else. */
+data class PostVersion(
+    val id: String,
+    /** The version: [id] itself for a new post, a later timestamp for an edit. */
+    val editId: String,
+    /** The post whatever its version, `pubky://{author}/pub/social/v1/posts/{id}`: what tags, replies and reposts name. */
+    val url: String,
+    /** `pubky://{author}/pub/social/v1/posts/{id}/{editId}.json`. */
+    val versionUrl: String,
+    val json: String,
+) {
+    override fun toString(): String = "PostVersion(<redacted>)"
+}
+
+/**
+ * A tag, ready to store: [json], which holds the time it was made, goes to [url]. Its target and label alone decide that, so a
+ * tag written twice is one file.
+ */
+data class TagObject(val url: String, val json: String) {
+    override fun toString(): String = "TagObject(<redacted>)"
+}
+
+/**
+ * The social v1 objects the app writes, as `pubky-social-specs` builds and checks them (`src/social_v1.rs` in the crate):
+ * their ids, paths and JSON are the crate's alone. Pure: no network, no session, and no initialisation needed. An interface
+ * so that tests can stand in for the crate; the app's is [RustSocialObjects].
+ */
+interface SocialObjects {
+    /** The crate's limits, as its JSON object of names and values. */
+    fun validationLimitsJson(): String
+
+    /** `pubky://{author}/pub/social/v1/posts/{id}`. */
+    fun postUrl(author: String, id: String): String
+
+    /** Where a post's private versions would be, `pubky://{author}/priv/social/v1/posts/{id}`. */
+    fun privatePostUrl(author: String, id: String): String
+
+    /**
+     * A new post, its text trimmed. Every call makes another id, so a post that has to be sent again is kept, not made again.
+     * [kind] is the v1 name (`note`, `link`, …); [parent] and [embed] are [postUrl]s. Throws [InvalidObjectException].
+     */
+    fun createPost(author: String, content: String, kind: String, parent: String?, embed: String?): PostVersion
+
+    /**
+     * The next version of a post: [storedJson], which is its version [headEditId], with another text. Everything else in it is
+     * kept, what the crate does not know included. Throws [InvalidObjectException].
+     */
+    fun editPost(author: String, id: String, headEditId: String, storedJson: String, content: String): PostVersion
+
+    /** [label] on the post or profile at [target]. Throws [InvalidObjectException]. */
+    fun createTag(author: String, target: String, label: String): TagObject
+
+    /** [label] as it is stored, trimmed and in ASCII lowercase; null when it is no valid label. */
+    fun tagLabel(label: String): String?
+
+    /** Which version of the post [id] the file at [url] is; null when it is none. */
+    fun editId(url: String, id: String): String?
+
+    /**
+     * What to delete, one after the other, for a post to be gone: its 0.x file, whether or not there is one, then its versions
+     * from the oldest, a public copy before the private one. [publicUrls] and [privateUrls] are the listings of its two
+     * directories. Throws [InvalidObjectException], also when they hold anything that is no version of the post.
+     */
+    fun postDeletion(author: String, id: String, publicUrls: List<String>, privateUrls: List<String>): List<String>
+}
+
+object RustSocialObjects : SocialObjects {
+    override fun validationLimitsJson(): String = v1ValidationLimitsJson()
+
+    override fun postUrl(author: String, id: String): String = built { v1PostUri(author, id) }
+
+    /** The crate names the public one only; that it takes this one for a version's directory is the contract tests' to show. */
+    override fun privatePostUrl(author: String, id: String): String =
+        postUrl(author, id).replaceFirst("pubky://$author/pub/", "pubky://$author/priv/")
+
+    override fun createPost(author: String, content: String, kind: String, parent: String?, embed: String?): PostVersion =
+        built { v1CreatePost(author, content, kind, parent, embed, attachments = emptyList(), lock = null).toVersion() }
+
+    override fun editPost(author: String, id: String, headEditId: String, storedJson: String, content: String): PostVersion =
+        built { v1EditPost(author, id, headEditId, storedJson, content).toVersion() }
+
+    override fun createTag(author: String, target: String, label: String): TagObject =
+        built { v1CreateTag(author, target, label).let { TagObject(it.url, it.json) } }
+
+    override fun tagLabel(label: String): String? = orNull { v1ValidateTagLabel(label) }
+
+    override fun editId(url: String, id: String): String? = orNull { v1ParseUri(url) }
+        ?.takeIf { it.resource == "posts" && it.resourceId == id }
+        ?.editId?.takeIf { it.isNotEmpty() }
+
+    override fun postDeletion(author: String, id: String, publicUrls: List<String>, privateUrls: List<String>): List<String> {
+        val owner = "pubky://$author"
+        fun paths(urls: List<String>) = urls.map { url ->
+            url.removePrefix(owner).also { if (!it.startsWith('/')) throw InvalidObjectException() }
+        }
+        val plan = built {
+            v1PlanPostDelete(
+                owner = author,
+                postId = id,
+                legacyPaths = listOf("/pub/pubky.app/posts/$id"),
+                v1PublicPaths = paths(publicUrls),
+                v1PrivatePaths = paths(privateUrls),
+                versionJsons = emptyList(),
+            )
+        }
+        return plan.deletes.map { owner + it }
+    }
+
+    private fun V1PostObject.toVersion() = PostVersion(id, editId, url, versionUrl, json)
+
+    private inline fun <T> built(build: () -> T): T = orNull(build) ?: throw InvalidObjectException()
+
+    /** Null when the crate refuses, or for text that is not valid Unicode, which never reaches it. */
+    private inline fun <T> orNull(call: () -> T): T? = try {
+        call()
+    } catch (_: SpecsException) {
+        null
+    } catch (_: CharacterCodingException) {
+        null
+    }
+}

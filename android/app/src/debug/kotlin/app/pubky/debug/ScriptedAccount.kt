@@ -262,6 +262,10 @@ class ScriptedAccount(
         override suspend fun getText(url: String): String? = null
         override suspend fun listAll(url: String): List<String> = emptyList()
 
+        // Nothing writes to it either.
+        override suspend fun putText(url: String, text: String): Unit = throw GrantException.Forbidden()
+        override suspend fun delete(url: String): Unit = throw GrantException.Forbidden()
+
         override suspend fun readMigrationFlag(): Long? {
             answer("flag", script.flag)
             return if (script.needsMigration) null else REVISION

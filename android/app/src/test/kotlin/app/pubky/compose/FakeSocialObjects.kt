@@ -1,0 +1,66 @@
+package app.pubky.compose
+
+import app.pubky.rustadapter.InvalidObjectException
+import app.pubky.rustadapter.PostVersion
+import app.pubky.rustadapter.SocialObjects
+import app.pubky.rustadapter.TagObject
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * Stands in for the crate, which the JVM cannot load. Its addresses are made up on purpose: the service has to use what it is
+ * given, and what the crate really gives is `SocialObjectsContractTest`'s and the testnet's. As in the crate, every object
+ * built differs from the one before.
+ */
+internal class FakeSocialObjects : SocialObjects {
+    private var built = 100
+
+    override fun validationLimitsJson(): String = """{"postNoteContentMaxLength":2000,"feedTagsMaxCount":5}"""
+
+    override fun postUrl(author: String, id: String): String = "fake://$author/post/$id"
+
+    override fun privatePostUrl(author: String, id: String): String = "fake://$author/hidden/$id"
+
+    override fun createPost(author: String, content: String, kind: String, parent: String?, embed: String?): PostVersion {
+        val json = buildJsonObject {
+            put("content", ComposeRules.trimmed(content))
+            put("kind", kind)
+            put("parent", parent)
+            put("embed", embed)
+            put("attachments", buildJsonArray {})
+        }
+        return version(author, id = "${++built}", json)
+    }
+
+    override fun editPost(author: String, id: String, headEditId: String, storedJson: String, content: String): PostVersion {
+        val fields: Map<String, JsonElement> = Json.parseToJsonElement(storedJson).jsonObject
+        return version(author, id, JsonObject(fields + ("content" to JsonPrimitive(ComposeRules.trimmed(content)))), "$headEditId+${++built}")
+    }
+
+    private fun version(author: String, id: String, json: JsonObject, editId: String = id) =
+        PostVersion(id, editId, postUrl(author, id), "${postUrl(author, id)}/$editId", json.toString())
+
+    override fun createTag(author: String, target: String, label: String): TagObject =
+        TagObject(tagUrl(author, target, label), """{"made":${++built}}""")
+
+    fun tagUrl(author: String, target: String, label: String) = "fake://$author/tag/$label/on/$target"
+
+    /** The crate's answers for the labels of these tests: `SocialObjectsContractTest.aLabelIsTrimmedAndFoldedOrRefused`. */
+    override fun tagLabel(label: String): String? = ComposeRules.trimmed(label)
+        .map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
+        .takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= 20 && it.none { c -> c in ",: \t\n" } }
+
+    override fun editId(url: String, id: String): String? =
+        Regex("fake://[^/]+/(?:post|hidden)/\\Q$id\\E/([^/]+)").matchEntire(url)?.groupValues?.get(1)
+
+    override fun postDeletion(author: String, id: String, publicUrls: List<String>, privateUrls: List<String>): List<String> {
+        if (publicUrls.any { editId(it, id) == null }) throw InvalidObjectException()
+        return listOf("fake://$author/old/$id") + publicUrls.sorted() + privateUrls.sorted()
+    }
+}

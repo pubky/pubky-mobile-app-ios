@@ -47,8 +47,9 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   and generates the Kotlin bindings; `rust-adapter` packages them with JNA and rustls-platform-verifier's Kotlin
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads), `V1MediaRules` (which
-  v1 URIs name media, and their type) and `GrantClient` (sign-in, session restore and sign-out; see
-  [Grant client and session holder](#grant-client-and-session-holder)), which only the debug build's real account uses.
+  v1 URIs name media, and their type), `GrantClient` (sign-in, session restore and sign-out; see
+  [Grant client and session holder](#grant-client-and-session-holder)), which only the debug build's real account uses, and
+  `SocialObjects` (the crate's builders of posts and tags; see [Writing posts](#writing-posts)), which no build uses yet.
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
@@ -73,6 +74,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   Only the debug build constructs it (see [Account engine](#account-engine)).
 - The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
   [Viewer preferences](#viewer-preferences)).
+- The write core (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, without a screen. No build
+  constructs it (see [Writing posts](#writing-posts)).
 - The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
   met a real wallet, the public relay or a public homeserver yet.
 - A run of that account code against a homeserver that exists only for the run, with a stand-in for the wallet (see
@@ -86,6 +89,7 @@ Not yet: signing and a launcher icon.
 |------|-------|
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
+| `app/src/main/kotlin/app/pubky/compose/` | The rules of writing a post, and the service that writes it. No screen yet, and nothing constructs the service. |
 | `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
@@ -538,6 +542,9 @@ the whole test APK.
   and body, tag label, profile name and bio are accepted at their limit and refused one past it, measured in code
   points (every input at and past a limit is characters outside the BMP, so a count of UTF-16 units would differ). Not at the limit: the 100 MiB media cap, the post and object
   byte caps, and the collection, feed, link and bookmark limits.
+- `SocialObjectsContractTest`: `RustSocialObjects`, the app's way to these builders: a parent and an embed arrive in their own
+  places, an edit changes the text alone, a tag's file depends on its target and label only, labels as they are stored, which
+  files are versions of a post, and the order of a deletion.
 - `TypedErrorsContractTest`: `SpecsError` and `AppError` arrive as their generated variants with their messages
   intact. `AppError::Validation` (a bad key, refused before the TLS gate) and `AppError::Network` (the closed gate) come
   from Rust; the variants that need a homeserver or a session are checked on the Kotlin side only, by feeding the
@@ -1314,8 +1321,8 @@ Only the [account engine](#account-engine) uses them, and only the debug build c
 
 **`GrantClient`** (`rust-adapter`) is the app's way to the crate's grant sign-in, iOS's `GrantAuthClient`: start a
 sign-in or restore a saved one (`GrantFlow`: its link, `save`, `approve`, `cancel`), restore a session
-(`GrantSession`: `exportSecret`, `signOut`, the reads `getText` and `listAll`, and the three calls of the
-[migration](#migration-gate)), and compare capabilities. `listAll` is iOS's, page by page until a short one, except that it
+(`GrantSession`: `exportSecret`, `signOut`, the reads `getText` and `listAll`, the writes `putText` and `delete`, which only
+the [write service](#writing-posts) calls, and the three calls of the [migration](#migration-gate)), and compare capabilities. `listAll` is iOS's, page by page until a short one, except that it
 never returns part of a listing: a later page that is a 404, or a cursor that comes back, is a failure. `RustGrantClient` is the real one, over `withCancelToken` and `RustObjectOwner`; tests stand in for the
 interface. Every failure is a `GrantException`, one case per crate error, with no message, cause or suppressed error.
 As on iOS, anything unexpected from the bindings is `Network`. `Closed` is Android's own: a call on an object already
@@ -1685,11 +1692,48 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
 | `signIn`, `revokedWhileDead` | The same when the grant is revoked before the app starts |
 | `pendingBeforeKill`, `approvedAfterKill` | The new process waits for the same attempt, without a wallet, and the approval that comes then signs in |
 | `signerRefuses` | The link's own `x-cancel` and `x-error` end the attempt with their notices and leave nothing behind |
+| `signIn`, `publishAndReply` | The [write service](#writing-posts) stores a post and a reply, byte for byte as prepared, and one file for each of the post's two tags, with its target and label |
+| … `lostAnswerThenRetry` | A PUT is stored and its answer thrown away above the crate; the retry leaves one post with the same bytes |
+| … `editKeepsTheRest` | An edit adds a version with the new text, and keeps a file and a member the app does not know |
+| … `deleteLeavesNothing` | A post and its edit are gone, the other posts are not, and deleting it again is no failure |
 | `signIn`, `signOut` | The grant is ended at the homeserver, which refuses the old session; every record and Keystore key is gone |
 
 It proves the app's Kotlin and the crate's source together, against homeserver 0.20.0. It does not prove the shipped library file
 (the test library is built beside it from the same source and profile), the DHT, `https://` relays or the domain fallback on a
 device, the minified build, arm64-v8a, a real wallet, or a real network and its loss.
+
+## Writing posts
+
+`app.pubky.compose` is the part of iOS's `PubkyApp/Compose/` that needs no screen, for posts made of text. No build constructs
+`PostWriteService`, so no build can write a post.
+
+**`ComposeRules`** are iOS's: a composer counts UTF-16 units of the text as typed and takes the part of an insertion that fits,
+never half a character, while the write path checks what the specs count, code points of the trimmed text. The first link of a
+text decides its kind, tags are the explicit ones and then the hashtags the post will show, five in all. The limits come from
+the crate. A domain typed alone counts as a link when linkify-it, web's link finder, would take it: its list of top-level domains
+is copied into the rules, where iOS asks the system's detector.
+
+**`PostWriteService`** belongs to one login, and sends everything through `SessionHolder.perform` as that login: after a
+sign-out or a switch of accounts nothing more is written, not even by a later login of the same pubky. A prepared post carries
+the login it was made in, and the service of any other login refuses it and its tags.
+
+1. `prepare` makes the post, a reply or a repost, once per attempt, and sends nothing. The crate mints the id from the time.
+2. `publish` PUTs that object at its own URL. A failure may be a lost answer, so the caller keeps the object and sends the same
+   one again: it overwrites itself, and there is one post.
+3. `writeTags` runs once the post was accepted, one PUT per tag. A tag that fails is reported and does not fail the post. A plain
+   repost's tags go on the post it reposts.
+4. `prepareEdit` reads the newest stored version and has the crate put another text into it; everything else in it stays.
+   `publish` writes it as a new version file beside the older ones.
+5. `delete` lists the post's versions and deletes them in the crate's order. What is already gone counts as deleted, so the same
+   call goes on after a failure.
+
+Failures are `WriteException`s, by what the user can do: sign in again, try again, free some space, or change the post.
+
+Ids, addresses and JSON are the crate's, through `SocialObjects` (`rust-adapter`). The service only reads fields back.
+
+Tests: `ComposeRulesTest` and `PostWriteServiceTest` (JVM, the second over a scripted session and a stand-in for the crate),
+`ComposeRulesDeviceTest` for what Android's ICU decides, `SocialObjectsContractTest`, and
+[the testnet run](#the-account-against-a-testnet).
 
 ## Migration gate
 
