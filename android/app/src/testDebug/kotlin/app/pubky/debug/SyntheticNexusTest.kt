@@ -17,10 +17,12 @@ import app.pubky.nexus.NexusTag
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.TimelinePost
 import app.pubky.nexus.UserStreamSource
+import app.pubky.pictures.PictureUrls
+import app.pubky.posttext.ArticleContent
+import app.pubky.posttext.ArticleMarkdown
 import app.pubky.posttext.InAppLinkResolver
 import app.pubky.posttext.PostContentParser
 import app.pubky.posttext.PostLink
-import app.pubky.pictures.PictureUrls
 import app.pubky.posttext.TextStyleMark
 import app.pubky.profile.ProfileTab
 import kotlinx.coroutines.test.runTest
@@ -370,6 +372,17 @@ class SyntheticNexusTest {
         repository(nexus).fetchTimeline(FeedFilter(), SyntheticNexus.VIEWER.id)
         assertTrue(nexus.requests.isNotEmpty())
         assertTrue(nexus.requests.all { URI(it.url).host == "synthetic-nexus.invalid" })
+    }
+
+    @Test
+    fun theLongestArticlesAreAsLongAsOneMayBeAndEachIsReadAsOne() = runTest(timeout = 10.seconds) {
+        val nexus = SyntheticNexus(origin = now, latencyMillis = 0, withLongArticles = true)
+        val ids = SyntheticNexus.LONG_ARTICLES.keys.map { SyntheticNexus.compositeId(SyntheticNexus.BO, it) }
+        assertEquals("after post 3, in Home's first page", ids, nexus.compositeIds.subList(3, 6))
+        val bodies = repository(nexus).fetchPosts(ids, SyntheticNexus.VIEWER.id).posts.map { checkNotNull(ArticleContent.parse(it.details.content)).body }
+        assertEquals(SyntheticNexus.LONG_ARTICLES.values.toList(), bodies)
+        assertEquals(SyntheticNexus.LONG_ARTICLE_LENGTH, bodies.maxOf { it.length })
+        assertEquals(ArticleMarkdown.MAX_BODY_CODE_POINTS, SyntheticNexus.LONG_ARTICLE_LENGTH)
     }
 
     /** What the debug app adds for the blur and the mutes, judged by the app's own rules. */

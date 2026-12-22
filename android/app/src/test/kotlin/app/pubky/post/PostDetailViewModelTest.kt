@@ -1,7 +1,11 @@
 package app.pubky.post
 
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.Composable
 import androidx.lifecycle.SavedStateHandle
 import app.pubky.home.LoadPhase
+import app.pubky.home.PostLinkHandler
 import app.pubky.home.ScrollAnchor
 import app.pubky.home.queryValue
 import app.pubky.nexus.CrateRulesV1MediaNames
@@ -25,8 +29,10 @@ import app.pubky.nexus.ok
 import app.pubky.nexus.path
 import app.pubky.posttext.PostLink
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -45,6 +51,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -142,10 +149,13 @@ class PostDetailViewModelTest {
         viewer: String = Fixtures.VIEWER,
         saved: SavedStateHandle = SavedStateHandle(),
         seed: TimelinePost? = null,
-    ): PostDetailViewModel {
+        reading: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
+        reader: NexusReader = reader(nexus, cache, viewer),
+    ): PostDetailViewModel = PostDetailViewModel(reader, PostLink.Post(AUTHOR, POST), saved, seed, reading = reading)
+
+    private fun TestScope.reader(nexus: FakeThread, cache: NexusCache, viewer: String): NexusReader {
         val client = NexusClient(nexus, StandardTestDispatcher(testScheduler))
-        val repository = NexusRepository(client, NexusEndpoints(NexusConfiguration.PRODUCTION), CrateRulesV1MediaNames, cache)
-        return PostDetailViewModel(NexusReader(viewer, repository), PostLink.Post(AUTHOR, POST), saved, seed)
+        return NexusReader(viewer, NexusRepository(client, NexusEndpoints(NexusConfiguration.PRODUCTION), CrateRulesV1MediaNames, cache))
     }
 
     /** The holder after its first load has settled. */
@@ -242,6 +252,117 @@ class PostDetailViewModelTest {
         holder.onAppear()
         advanceUntilIdle()
         assertEquals(asked, nexus.requests.size)
+    }
+
+    // Articles
+
+    /** Runs nothing until [release]: a thread that is busy reading. */
+    private class HeldThread(private val io: CoroutineDispatcher) : CoroutineDispatcher() {
+        private val held = mutableListOf<() -> Unit>()
+        val heldCount get() = held.size
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            held += { io.dispatch(context, block) }
+        }
+
+        fun release() = held.toList().also { held.clear() }.forEach { it() }
+    }
+
+    @Test
+    fun anArticleIsReadOnAnotherThreadAndShownWithItsPostFromHomeTheCacheAndNexus() = test {
+        val seed = checkNotNull(opened(FakeThread(post = article("the title"))).now.post)
+        val reading = HeldThread(StandardTestDispatcher(testScheduler))
+        val nexus = FakeThread(post = article("the new title"))
+        now += 6.minutes.inWholeMilliseconds
+        val holder = holder(nexus, seed = seed, reading = reading).also { it.onAppear() }
+        fun title() = holder.now.article?.content?.title
+        // The seed, then the cached post, then Nexus's: each waits for its reading and leaves what is there until then.
+        for (before in listOf(null, "the title", "the title")) {
+            advanceUntilIdle()
+            assertEquals(1, reading.heldCount)
+            assertEquals(before, title())
+            assertEquals("the post never without its article", before == null, holder.now.post == null)
+            reading.release()
+        }
+        advanceUntilIdle()
+        assertEquals("the new title", title())
+        assertEquals(0, reading.heldCount)
+    }
+
+    @Test
+    fun anArticleFromHomeReadWhileItsLoginEndsIsNotShown() = test {
+        val seed = checkNotNull(opened(FakeThread(post = article("the title"))).now.post)
+        val reading = HeldThread(StandardTestDispatcher(testScheduler))
+        val nexus = FakeThread()
+        val reader = reader(nexus, cache(), Fixtures.VIEWER)
+        val holder = holder(nexus, seed = seed, reading = reading, reader = reader).also { it.onAppear() }
+        advanceUntilIdle()
+        assertEquals(1, reading.heldCount)
+        reader.close()
+        reading.release()
+        advanceUntilIdle()
+        assertEquals("nothing shown, and nothing said to be loading", PostDetailState(), holder.now)
+        val pull = holder.refresh()
+        advanceUntilIdle()
+        assertTrue("a load ends", pull.isCompleted)
+        assertEquals(PostDetailState(), holder.now)
+        assertEquals(0, nexus.requests.size)
+    }
+
+    /** The rows a list is given, without drawing them. */
+    private class Rows : LazyListScope {
+        val keys = mutableListOf<Any?>()
+
+        override fun item(key: Any?, contentType: Any?, content: @Composable LazyItemScope.() -> Unit) {
+            keys += key
+        }
+
+        override fun items(count: Int, key: ((index: Int) -> Any)?, contentType: (index: Int) -> Any?, itemContent: @Composable LazyItemScope.(index: Int) -> Unit) {
+            repeat(count) { keys += key?.invoke(it) }
+        }
+    }
+
+    @Test
+    fun everyRowIsFoundWhereTheListHasIt() = test {
+        // The second block is a picture that cannot be shown.
+        val holder = opened(FakeThread(post = article("the title", body = "One.\\n\\n![](attachment:0)\\n\\nThree.")))
+        val shown = holder.now
+        val replies = shown.replies.map { it.id }
+        val rows = mapOf(
+            shown.article to listOf(ROW_POST, "article.0", "article.2", ROW_ARTICLE_END, ROW_REPLIES) + replies,
+            // Covered, or no article.
+            null to listOf(ROW_POST, ROW_REPLIES) + replies,
+        )
+        for ((article, expected) in rows) {
+            val list = Rows().apply { thread(shown, article, PostLinkHandler {}, Fixtures.VIEWER, holder.mentionNames, {}, {}, {}) }
+            assertEquals(expected, list.keys)
+            assertEquals(expected.indices.toList(), expected.map { rowIndex(it, article, shown.replies) })
+            for (gone in listOf("article.1", "article.3", "article.x", "$AUTHOR:GONE", ROW_STATUS)) assertEquals(gone, -1, rowIndex(gone, article, shown.replies))
+        }
+        assertEquals(listOf(-1, -1), listOf("article.0", ROW_ARTICLE_END).map { rowIndex(it, null, shown.replies) })
+    }
+
+    @Test
+    fun aPlaceInTheArticleIsReturnedToWithoutTheRepliesAndOneAmongThemWaits() = test {
+        val inArticle = listOf(ROW_POST, "article.0", ROW_ARTICLE_END)
+        val underIt = listOf(ROW_REPLIES, "$AUTHOR:R1")
+        fun PostDetailState.returns() = (inArticle + underIt).filter { canReturnTo(it) }
+
+        val nexus = FakeThread(post = article("the title")).apply { failing += Kind.REPLIES }
+        val holder = opened(nexus)
+        assertTrue(holder.now.repliesPhase is LoadPhase.Failed)
+        assertEquals(inArticle, holder.now.returns())
+        assertEquals("before the cache was asked for replies", emptyList<String>(), holder.now.copy(repliesPhase = LoadPhase.Idle).returns())
+        nexus.failing.clear()
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals(inArticle + underIt, holder.now.returns())
+        assertEquals("the parent is above them all", emptyList<String>(), holder.now.copy(parent = ParentState.Loading).returns())
+
+        directory = folder.newFolder()
+        val reply = opened(FakeThread(post = post(POST, "the post", replied = PARENT), parent = post(PARENT, "the parent"))).now
+        assertEquals(inArticle + underIt, reply.returns())
+        assertEquals("named, not asked for yet", emptyList<String>(), reply.copy(parent = ParentState.None).returns())
     }
 
     // Failures
@@ -540,6 +661,10 @@ class PostDetailViewModelTest {
 
         fun post(id: String, content: String, replied: String? = null): String =
             Fixtures.postJson(AUTHOR, id, 500, content, replied = replied?.let { "pubky://$AUTHOR/pub/pubky.app/posts/$it" })
+
+        /** [POST] as an article; [body] escaped for the JSON inside the JSON. */
+        fun article(title: String, body: String = "One."): String =
+            post(POST, """{\"title\":\"$title\",\"body\":\"$body\"}""").replace("\"kind\":\"short\"", "\"kind\":\"article\"")
 
         /** Replies `<prefix>0…` up to [count], oldest first from [base], one millisecond apart, without those before [from]. */
         fun replies(prefix: String, base: Long, count: Int, from: Int = 0): String = (from until count).joinToString(",", "[", "]") {

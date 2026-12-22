@@ -19,10 +19,10 @@ class ArticleContent(
     val hasCoverImageField: Boolean = coverImage != null,
 ) {
     /** Whether the body shows the first attachment itself, which then is not the cover of a 0.x article. */
-    val referencesSlotZero: Boolean = 0 in attachmentReferences(body)
+    val referencesSlotZero: Boolean by lazy { 0 in attachmentReferences(body) }
 
     /** The first paragraph, without images, on one line. */
-    val excerpt: String = firstParagraph(body)
+    val excerpt: String by lazy { firstParagraph(body) }
 
     companion object {
         /** Null, so the content is shown as any post's text, without a string title and body. */

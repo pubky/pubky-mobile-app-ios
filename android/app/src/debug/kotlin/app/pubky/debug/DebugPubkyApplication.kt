@@ -38,7 +38,7 @@ import java.io.File
  * `--es pubky.account real` opens the real account, which later launches remember ([AccountLaunches]).
  */
 class DebugPubkyApplication : PubkyApplication() {
-    val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir), withProtected = true) }
+    val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir), withProtected = true, withLongArticles = true) }
 
     override fun createContainer(): AppContainer = AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus))
 

@@ -36,6 +36,7 @@ import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusPostRelationships
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.TimelinePost
+import app.pubky.post.ROW_POST
 import app.pubky.posttext.ArticleBlock
 import app.pubky.posttext.ArticleMarkdown
 import app.pubky.posttext.PostLink
@@ -124,12 +125,13 @@ class EnvelopeJourneyTest {
         val blocks = ArticleMarkdown.parse(SyntheticNexus.ARTICLE_BODY)
         val files = nexus.filesOf(v1Article)
         blocks.forEachIndexed { index, block ->
-            val shown = isDrawn(TestTags.articleBlock(index))
+            val row = "article.$index"
             if (block is ArticleBlock.Image && !block.address.startsWith("attachment:")) {
-                assertFalse("nothing is loaded from another host", shown)
+                assertFalse("nothing is loaded from another host", hasKey(TestTags.POST_DETAIL_LIST, row))
                 return@forEachIndexed
             }
-            assertTrue("$block", shown)
+            compose.onNodeWithTag(TestTags.POST_DETAIL_LIST).performScrollToKey(row)
+            assertTrue("$block", isDrawn(TestTags.articleBlock(index)))
             val node = compose.onNodeWithTag(TestTags.articleBlock(index))
             if (block is ArticleBlock.Heading) assertTrue(SemanticsProperties.Heading in node.fetchSemanticsNode().config)
             if (block is ArticleBlock.Image) node.assertContentDescriptionEquals(block.alt.ifEmpty { context.getString(R.string.article_image) })
@@ -137,6 +139,7 @@ class EnvelopeJourneyTest {
         for (file in files) waitFor { pictureRequests().any { file.path in it && it.endsWith("/main") } }
 
         // A labelled link leads where it says, as an action of its own paragraph.
+        compose.onNodeWithTag(TestTags.POST_DETAIL_LIST).performScrollToKey(ROW_POST)
         val link = compose.onNodeWithTag(TestTags.articleBlock(0)).fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
         compose.runOnUiThread { link.action() }
         compose.onNodeWithTag(TestTags.LEAVE_OPEN).performClick()
@@ -161,7 +164,7 @@ class EnvelopeJourneyTest {
         assertTrue("its picture is a cover, not one to open", actions(quote).none { it.label == originalPictures(1) })
 
         inCard(TestTags.ARTICLE_TITLE, quote).performClick()
-        waitFor { isDrawn(TestTags.ARTICLE_BODY) && !exists(TestTags.SCREEN_HOME) }
+        waitFor { isDrawn(TestTags.articleBlock(0)) && !exists(TestTags.SCREEN_HOME) }
         val reply = nexus.replyIds(legacyArticle).first()
         compose.onNodeWithTag(TestTags.POST_DETAIL_LIST).performScrollToKey(reply)
         card(reply).performSemanticsAction(SemanticsActions.OnClick)

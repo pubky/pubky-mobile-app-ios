@@ -815,7 +815,8 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
 - What a card opens is iOS's rule: its own post, a quote included; the viewer's own plain repost opens the original. The
   reposted post in a card opens itself, a deleted one too; one Nexus does not have leaves the tap to the card.
 - Rotation keeps the back stack, the posts and the positions. After process death the back stack is restored and each
-  thread is read again from the cache or Nexus, returning to the row at the top when the first page of replies holds it.
+  thread is read again from the cache or Nexus, returning to the row at the top. A place in the
+  post or its article does not wait for the replies, which may fail; one among them waits until the first page is there, and has to be on it.
 
 Where it departs from iOS:
 
@@ -963,12 +964,17 @@ The content of an article (kind `article`, or `long` in 0.x) and of a collection
 - A `[text](url)` in the body is a link under its text. A text that reads like the address of another host, and an address the app does
   not follow, has the real one after it: "paypal.com (evil.example)", as on iOS. When these would add more than 50,000 characters, which
   repeated links to one long address can, the body is shown as typed.
+- The body of an open article is read on a background thread (`openArticle`) before the post shows, with a spinner until then. Each of its blocks is a
+  row of the screen's list, so of a long article only what is near the screen is drawn and only its pictures are asked for. The rows look like one
+  card (`cardPart`). The place in it is kept as in the thread: by row over a rotation, and after process death as long as the
+  article still has that block. One block is never split: a single paragraph of 50,000 characters, or a body shown as typed, is laid out whole.
 - A collection's card: the library icon and name, the number of posts, the owner's picture, the age, the description and the tags, over its
   cover. A tap opens its post, as any card's does, and one on the owner's picture their profile. It has no counts, as on iOS.
 - Covers and pictures come only from where every picture does (`PictureUrls.allows`).
 - TalkBack: a card stays one item, with "Cover image", "Collection …" and "2 posts" in the place they are drawn; the links of the excerpt and the
   profile of a collection's owner are actions. On an article's own screen the title, the cover and each block are items of
-  their own after the card's, headings are headings, and a block offers its own links.
+  their own after the card's, headings are headings, and a block offers its own links. The card's item says the date and time, the tags and the counts
+  first, as before the body became rows; where they are drawn, after the body, they are an item once more.
 
 Where Android departs from iOS:
 
@@ -980,8 +986,8 @@ Where Android departs from iOS:
 - The parts of an open article are separate items for TalkBack, and its text cannot be selected.
 - An excerpt is cut after 1,000 characters, at a space where there is one, before the three lines are.
 
-Covered by `ArticleContentTest`, `ArticleMarkdownTest`, `PostCoversTest`, `PostLinkHandlerTest` and `PostPresentationTest` (JVM) and by
-`EnvelopeJourneyTest` (emulator).
+Covered by `ArticleContentTest`, `ArticleMarkdownTest`, `OpenArticleTest`, `PostCoversTest`, `PostDetailViewModelTest`, `PostLinkHandlerTest` and
+`PostPresentationTest` (JVM) and by `EnvelopeJourneyTest` and `LongArticleJourneyTest` (emulator).
 
 ### Moderation and mutes
 
@@ -1059,6 +1065,8 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   with a long title and its first attachment for a cover, which post 22 quotes; 38 has no body, so it is malformed; Fay's has a null cover.
   Ada's collections: a 0.x one with a description and a cover, which post 40 reposts; a v1 one with a cover and a long name; one whose cover is
   on another host; and a malformed one.
+- The longest articles there can be (only in the debug app; tests ask for them with `withLongArticles`), three after post 3: 50,000 characters of text,
+  10,000 one-letter list items, and 40 pictures shown 2,000 times.
 - Moderation and mutes (only in the debug app; tests ask for them with `withProtected`), 21 posts between the 42. After the first post: one the
   moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is
   flagged too, another post of theirs that is not, a repost of their flagged collection, which the Collections filter lists, and a flagged article. After post 12:
@@ -1084,7 +1092,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
