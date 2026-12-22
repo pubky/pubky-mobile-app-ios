@@ -16,7 +16,7 @@ class ViewerPreferencesStoreTest {
     @get:Rule
     val disk = TemporaryFolder()
     private val directory get() = disk.root.resolve("viewer-preferences")
-    private val full = SavedPreferences(ViewerSettings(false, 7, 2), setOf("someone", "another"))
+    private val full = SavedPreferences(ViewerSettings(false, 7, 2, confirmsLinks = false), setOf("someone", "another"))
 
     private fun TestScope.store() = ViewerPreferencesStore(directory, UnconfinedTestDispatcher(testScheduler))
 
@@ -45,6 +45,7 @@ class ViewerPreferencesStoreTest {
             """{"pubky":"$PUBKY","mutes":["someone",1]}""",
             """{"pubky":"$PUBKY","settings":[]}""",
             """{"pubky":"$PUBKY","settings":{"updatedAt":1,"version":1}}""",
+            """{"pubky":"$PUBKY","settings":{"blursModerated":true,"updatedAt":1,"version":1,"confirmsLinks":"no"}}""",
         )
         for (text in damaged) {
             file.writeText(text)
@@ -52,6 +53,14 @@ class ViewerPreferencesStoreTest {
         }
         store().write(PUBKY, full)
         assertEquals(full, store().read(PUBKY))
+    }
+
+    /** What a build that did not read the link setting yet left behind. */
+    @Test
+    fun aCopyWithoutTheLinkSettingAsksBeforeLinks() = runTest {
+        directory.mkdirs()
+        directory.resolve("$PUBKY.json").writeText("""{"pubky":"$PUBKY","settings":{"blursModerated":false,"updatedAt":7,"version":2},"mutes":["someone"]}""")
+        assertEquals(SavedPreferences(ViewerSettings(false, 7, 2, confirmsLinks = true), setOf("someone")), store().read(PUBKY))
     }
 
     @Test

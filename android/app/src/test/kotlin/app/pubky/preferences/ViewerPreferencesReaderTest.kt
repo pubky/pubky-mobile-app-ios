@@ -25,8 +25,8 @@ class ViewerPreferencesReaderTest {
 
     @Test
     fun thePrivateSettingsComeFirst() = runTest {
-        session.text = { """{"privacy":{"blurCensored":false},"updatedAt":7,"version":2}""" }
-        assertEquals(ViewerSettings(blursModerated = false, updatedAt = 7, version = 2), reader.settings(login))
+        session.text = { """{"privacy":{"blurCensored":false,"showConfirm":false},"updatedAt":7,"version":2}""" }
+        assertEquals(ViewerSettings(blursModerated = false, updatedAt = 7, version = 2, confirmsLinks = false), reader.settings(login))
         assertEquals(listOf("pubky://$PUBKY/priv/app.pubky/v1/settings.json"), session.reads)
         assertEquals(emptyList<String>(), publicReads)
     }
@@ -66,13 +66,13 @@ class ViewerPreferencesReaderTest {
 
     @Test
     fun missingAndUnusableFieldsHaveTheirDefaultsAndUnknownOnesAreIgnored() {
-        val defaults = ViewerSettings(blursModerated = true, updatedAt = 0, version = 1)
+        val defaults = ViewerSettings(blursModerated = true, updatedAt = 0, version = 1, confirmsLinks = true)
         val documents = listOf(
             "{}",
             """{"privacy":{},"language":"en"}""",
             """{"privacy":null,"updatedAt":null,"version":null}""",
             """{"privacy":[],"updatedAt":"7","version":{}}""",
-            """{"privacy":{"blurCensored":"false","later":1}}""",
+            """{"privacy":{"blurCensored":"false","showConfirm":0,"later":1}}""",
         )
         for (text in documents) assertEquals(text, defaults, ViewerSettings.parse(text))
         assertEquals(

@@ -3,13 +3,13 @@ package app.pubky.home
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import app.pubky.R
 import app.pubky.media.LocalMediaViewer
 import app.pubky.media.MediaViewerHolder
 import app.pubky.media.ViewedMedia
+import app.pubky.navigation.LocalExternalLinks
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.LocalPictures
@@ -54,7 +54,7 @@ internal class MediaOpener(
 internal fun rememberMediaOpener(post: TimelinePost?, hidesMedia: Boolean): MediaOpener? {
     val viewer = LocalMediaViewer.current
     val urls = LocalPictures.current?.urls
-    val context = LocalContext.current
+    val external = LocalExternalLinks.current
     val shown = if (hidesMedia) emptyList() else post?.attachments.orEmpty()
     val before = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(viewer, post?.id, shown) {
@@ -63,8 +63,8 @@ internal fun rememberMediaOpener(post: TimelinePost?, hidesMedia: Boolean): Medi
         before[0] = post?.id
     }
     if (post == null || shown.isEmpty()) return null
-    return remember(post.id, post.attachments, viewer, urls, context) {
-        MediaOpener(post.id, post.attachments, viewer, urls) { context.openInBrowser(it) }
+    return remember(post.id, post.attachments, viewer, urls, external) {
+        MediaOpener(post.id, post.attachments, viewer, urls, external::open)
     }
 }
 

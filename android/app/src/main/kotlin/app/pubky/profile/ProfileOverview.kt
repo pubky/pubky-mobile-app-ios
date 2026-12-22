@@ -73,10 +73,10 @@ import app.pubky.home.RefreshableList
 import app.pubky.home.SpinnerRow
 import app.pubky.home.Tags
 import app.pubky.home.messageFor
-import app.pubky.home.openInBrowser
 import app.pubky.home.rememberLinkActions
 import app.pubky.home.rememberPostLinkHandler
 import app.pubky.home.shortPubky
+import app.pubky.navigation.LocalExternalLinks
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusUser
 import app.pubky.nexus.TimelinePost
@@ -332,6 +332,7 @@ private fun TaggedAs(user: NexusUser, seeAll: () -> Unit) {
 @Composable
 private fun Links(user: NexusUser, openPost: (PostLink.Post) -> Unit, openProfile: (PostLink.Profile) -> Unit) {
     val context = LocalContext.current
+    val external = LocalExternalLinks.current
     val links = remember(user.details.links) { ProfileLink.of(user.details.links) }
     Column(modifier = Modifier.padding(top = Spacing.s6)) {
         SectionTitle(stringResource(R.string.profile_links))
@@ -351,7 +352,7 @@ private fun Links(user: NexusUser, openPost: (PostLink.Post) -> Unit, openProfil
                         is PostLink.Profile -> openProfile(screen)
                         is PostLink.Tag, is PostLink.External -> Unit
                     }
-                    is ProfileLink.Target.Web -> context.openInBrowser(target.url)
+                    is ProfileLink.Target.Web -> external.openFromProfile(target.url)
                     is ProfileLink.Target.Mail -> context.startOrSay(Intent(Intent.ACTION_SENDTO, target.address.toUri()))
                     is ProfileLink.Target.Phone -> context.startOrSay(Intent(Intent.ACTION_DIAL, target.address.toUri()))
                 }

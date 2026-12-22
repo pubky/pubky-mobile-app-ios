@@ -89,7 +89,7 @@ import java.util.Locale
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
  * label says it. Activating the item opens the post. The author, the reposted post, the pictures of both posts, and each link and
- * file of both, up to [MAX_LINK_ACTIONS] for the card, are actions of the item and not controls inside it, so TalkBack
+ * file of both, up to [MAX_LINK_ACTIONS] at a time ([rememberLinkActions]), are actions of the item and not controls inside it, so TalkBack
  * offers each once.
  */
 @Composable
@@ -148,7 +148,7 @@ fun PostCard(
     val files = remember(media, originalMedia) { fileActions(listOfNotNull(media, originalMedia)) }
     // On its own screen each part of an article offers its own links.
     val texts = listOfNotNull(body?.text.takeUnless { article != null && isExpanded }, originalBody?.text)
-    val linkActions = rememberLinkActions(texts, links, mentionNames, author, MAX_LINK_ACTIONS - files.size)
+    val linkActions = rememberLinkActions(texts, links, mentionNames, author, MAX_LINK_ACTIONS - files.size, reachesAll = isExpanded)
     val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded)
     val offered = remember(texts, links, author, files.size) {
         setOf(author.pubky) + linkActions(texts, links, author = author, limit = MAX_LINK_ACTIONS - files.size).mapNotNull { (it.link as? PostLink.Profile)?.pubky }

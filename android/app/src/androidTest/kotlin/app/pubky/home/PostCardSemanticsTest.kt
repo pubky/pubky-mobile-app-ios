@@ -267,6 +267,28 @@ class PostCardSemanticsTest {
         }
     }
 
+    /** On its own screen "More links" goes through all of them, never offering more than a card may hold, and then starts over. */
+    @Test
+    fun onItsOwnScreenEveryLinkOfAPostIsReached() {
+        val shown = post(REPOSTER, (1..50).joinToString(" ") { "https://h$it.example" })
+        compose.setContent {
+            PubkyTheme { PostCard(post = shown, viewer = null, now = REPOST_AT, openPost = {}, openProfile = {}, isExpanded = true) }
+        }
+        fun actions() = compose.onNodeWithTag(TestTags.postCard(shown.id)).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        val more = context.getString(R.string.post_a11y_more_links)
+        val first = actions().map { it.label }
+        val offered = mutableListOf<String>()
+        do {
+            val labels = actions().map { it.label }
+            assertEquals("the author, the links and the way to more", more, labels.last())
+            assertTrue("${labels.size}", labels.size <= MAX_LINK_ACTIONS + 1)
+            offered += labels.drop(1).dropLast(1)
+            compose.runOnUiThread { actions().last().action() }
+            compose.waitForIdle()
+        } while (actions().map { it.label } != first && offered.size <= 50)
+        assertEquals((1..50).map { context.getString(R.string.post_a11y_open_link, "h$it.example") }, offered)
+    }
+
     /** The hashtag has no screen yet, so a tap on it is a tap on the card, however close the mention above it is. */
     @Test
     fun aTapOnAHashtagRightUnderAMentionOpensThePostAndOneOnTheMentionItsProfile() {

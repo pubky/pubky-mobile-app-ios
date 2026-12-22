@@ -30,6 +30,8 @@ sealed interface ViewerPreferencesState {
         val mutedAuthors: Set<String>,
         /** The last read got all of it. False: some or all of it is what an earlier read left. */
         val isFresh: Boolean,
+        /** Whether "Leave Pubky?" is asked before a web link opens. */
+        val confirmsLinks: Boolean = true,
     ) : ViewerPreferencesState
 
     /** They could not be read and nothing earlier stands in for them: withhold content and offer [ViewerPreferences.retry]. */
@@ -37,7 +39,7 @@ sealed interface ViewerPreferencesState {
 }
 
 /**
- * Whom the signed-in viewer muted and whether they blur moderated content: the reading half of iOS `PreferencesModel`. It
+ * Whom the signed-in viewer muted, whether they blur moderated content and whether links ask before they open: the reading half of iOS `PreferencesModel`. It
  * never writes to the homeserver, where iOS's sync also pushes the settings.
  *
  * The homeserver is asked first. This device's copy stands in for whatever could not be read, per half (settings, mutes),
@@ -156,7 +158,7 @@ class ViewerPreferences(
         val known = of.known
         if (hasNews) scope.launch(start = CoroutineStart.UNDISPATCHED) { store.write(pubky, known) }
         _state.value = if (known.settings != null && known.mutes != null) {
-            ViewerPreferencesState.Known(pubky, known.settings.blursModerated, known.mutes, isFresh)
+            ViewerPreferencesState.Known(pubky, known.settings.blursModerated, known.mutes, isFresh, known.settings.confirmsLinks)
         } else {
             ViewerPreferencesState.Unavailable
         }

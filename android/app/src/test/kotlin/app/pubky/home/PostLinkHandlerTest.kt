@@ -9,6 +9,7 @@ import app.pubky.posttext.RichText
 import app.pubky.posttext.WebUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PostLinkHandlerTest {
@@ -45,6 +46,16 @@ class PostLinkHandlerTest {
         assertEquals("a repeated address counts once", all, names(text(1..10), text(5..MAX_LINK_ACTIONS)))
         linkActions(listOf(text(1..1), text(2..2)), handler).last().open()
         assertEquals(listOf("https://h2.example/x"), opened)
+    }
+
+    @Test
+    fun thePagesOfAPostsLinksHoldEachOnceAndStartOver() {
+        val all = (1..60).toList()
+        val pages = (0..2).map { linkPage(all, MAX_LINK_ACTIONS, it) }
+        assertEquals(all, pages.flatten())
+        assertTrue("room for the action that turns the page", pages.all { it.size < MAX_LINK_ACTIONS })
+        assertEquals(pages.first(), linkPage(all, MAX_LINK_ACTIONS, 3))
+        assertEquals("one page", all.take(MAX_LINK_ACTIONS), linkPage(all.take(MAX_LINK_ACTIONS), MAX_LINK_ACTIONS, 0))
     }
 
     @Test
