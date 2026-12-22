@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
@@ -66,7 +67,7 @@ class PostTextJourneyTest {
     }
 
     @Test
-    fun theWebLinkOpensTheBrowserAndTheMentionAndHashtagDoNothing() {
+    fun theWebLinkOpensTheBrowserAndTheMentionAndHashtagOpenThePostAsTheTextAroundThemDoes() {
         show()
         val id = SyntheticNexus.compositeId(SyntheticNexus.BO, 9)
         showPost(id)
@@ -74,9 +75,12 @@ class PostTextJourneyTest {
         waitFor { textOf(id) == shown }
         text(id).assertIsDisplayed()
 
-        tap(id, "@${SyntheticNexus.CY.name}")
-        tap(id, "#synthetic")
-        tap(id, "#literal")
+        for (words in listOf("@${SyntheticNexus.CY.name}", "#synthetic", "#literal")) {
+            tap(id, words)
+            compose.onNodeWithTag(TestTags.SCREEN_POST).assertIsDisplayed()
+            compose.onNodeWithTag(TestTags.POST_DETAIL_BACK).performClick()
+            compose.waitForIdle()
+        }
         assertEquals(emptyList<Intent>(), started.toList())
 
         tap(id, "example.com")
@@ -88,6 +92,18 @@ class PostTextJourneyTest {
         assertTrue(compose.runOnUiThread { action.action() })
         waitFor { started.size == 2 }
         assertOpensThePage(started.last())
+    }
+
+    @Test
+    fun aLinkToAPostOpensThatPost() {
+        show()
+        val id = SyntheticNexus.compositeId(SyntheticNexus.BO, 15)
+        showPost(id)
+        tap(id, "post by @")
+
+        val linked = SyntheticNexus.compositeId(SyntheticNexus.ADA, 1)
+        compose.onNode(hasTestTag(TestTags.postCard(linked)) and hasAnyAncestor(hasTestTag(TestTags.SCREEN_POST))).assertIsDisplayed()
+        assertEquals(emptyList<Intent>(), started.toList())
     }
 
     @Test
@@ -104,6 +120,7 @@ class PostTextJourneyTest {
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals("https://www.example.com/a/page?of=links", intent.dataString)
         assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE))
+        assertTrue("in a task of its own", intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 
     private fun show() {

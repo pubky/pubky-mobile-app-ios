@@ -143,6 +143,42 @@ class SyntheticNexusTest {
     }
 
     @Test
+    fun everyPostHasTheRepliesItCountsAndTheLongThreadHasASecondPage() = runTest(timeout = 10.seconds) {
+        val nexus = source(SyntheticNexus.Script(failOlderPages = emptySet(), newPostsPerRefresh = 0, failReplyPages = emptySet()))
+        val repository = repository(nexus)
+        val viewer = SyntheticNexus.VIEWER.id
+        val deletedParent = SyntheticNexus.compositeId(SyntheticNexus.BO, 900)
+        for (id in nexus.compositeIds + deletedParent) {
+            val (author, postId) = id.split(':')
+            val post = repository.fetchPost(author, postId, viewer)
+            val replies = repository.fetchReplies(author, postId, viewer).posts.toMutableList()
+            if (replies.size == 50) replies += repository.fetchMoreReplies(author, postId, viewer, after = replies.last().details.indexedAt).posts
+            assertEquals(id, post.post.counts.replies.toInt(), replies.map { it.id }.distinct().size)
+            assertTrue(id, replies.all { it.details.indexedAt > post.details.indexedAt })
+            assertEquals(replies.sortedBy { it.details.indexedAt }, replies)
+        }
+        val (author, postId) = SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.LONG_THREAD_POST).split(':')
+        val first = repository.fetchReplies(author, postId, viewer).posts.first()
+        assertEquals(2, repository.fetchReplies(first.details.author, first.details.id, viewer).posts.size)
+    }
+
+    @Test
+    fun aDetailItsRepliesAndAPageOfRepliesFailOnceWhenTheScriptSaysSo() = runTest(timeout = 10.seconds) {
+        val repository = repository(source(SyntheticNexus.Script(failPosts = 1, failReplies = 1, failReplyPages = setOf(1))))
+        val (author, postId) = SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.LONG_THREAD_POST).split(':')
+        val viewer = SyntheticNexus.VIEWER.id
+        val reads = listOf<suspend () -> Unit>(
+            { repository.fetchPost(author, postId, viewer) },
+            { repository.fetchReplies(author, postId, viewer) },
+            { repository.fetchMoreReplies(author, postId, viewer, after = 0) },
+        )
+        for (read in reads) {
+            assertTrue(runCatching { read() }.exceptionOrNull() is NexusException.Network)
+            read()
+        }
+    }
+
+    @Test
     fun everyRequestIsAnsweredWithoutLeavingTheSource() = runTest(timeout = 10.seconds) {
         val nexus = source()
         repository(nexus).fetchTimeline(FeedFilter(), SyntheticNexus.VIEWER.id)

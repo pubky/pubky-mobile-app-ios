@@ -40,13 +40,18 @@ import app.pubky.ui.theme.PubkyColors
 
 /**
  * Where tapping a link in post text leads. [actionFor] is the one place that decides which kinds of link can be used: a
- * kind without an action is drawn as the text around it, takes no taps and is not offered to TalkBack. Profiles, tags
- * and posts have no screen yet; the slice that brings one gives its kind an action here.
+ * kind without an action is drawn as the text around it, takes no taps and is not offered to TalkBack. Profiles and tags
+ * have no screen yet; the slice that brings one gives its kind an action here.
  */
-class PostLinkHandler(private val openWeb: (WebUrl) -> Unit) {
+class PostLinkHandler(
+    /** Null where no post can be opened. */
+    private val openPost: ((PostLink.Post) -> Unit)? = null,
+    private val openWeb: (WebUrl) -> Unit,
+) {
     fun actionFor(link: PostLink): (() -> Unit)? = when (link) {
         is PostLink.External -> ({ openWeb(link.url) })
-        is PostLink.Profile, is PostLink.Tag, is PostLink.Post -> null
+        is PostLink.Post -> openPost?.let { open -> { open(link) } }
+        is PostLink.Profile, is PostLink.Tag -> null
     }
 }
 
@@ -55,13 +60,15 @@ internal class LinkAction(val name: String, val open: () -> Unit)
 
 /**
  * The most links a card offers TalkBack. Compose throws while describing an item with 32 custom actions or more
- * (`AndroidComposeViewAccessibilityDelegateCompat`, ui 1.13.1), and a post of short links can hold hundreds.
+ * (`AndroidComposeViewAccessibilityDelegateCompat`, ui 1.13.1), and a post of short links can hold hundreds. The card's own
+ * action for the post it reposts comes on top.
  */
 internal const val MAX_LINK_ACTIONS = 24
 
 /**
  * The usable links of a card's [texts] (its own and the reposted post's, together), once per address and in order, each
- * named by its host, or by its address when another link shares the host. Only the first [MAX_LINK_ACTIONS]: the links
+ * named by its host, or by its address when another link shares the host; a post by its author, with its id when another
+ * link shares the author. Only the first [MAX_LINK_ACTIONS]: the links
  * after them can be tapped but are not offered to TalkBack.
  */
 internal fun linkActions(texts: List<RichText>, links: PostLinkHandler): List<LinkAction> {
@@ -70,21 +77,32 @@ internal fun linkActions(texts: List<RichText>, links: PostLinkHandler): List<Li
     val names = usable.map { (link, _) -> InAppLinkResolver.PRODUCTION.label(link) }
     val uses = names.groupingBy { it }.eachCount()
     return usable.take(MAX_LINK_ACTIONS).mapIndexed { index, (link, open) ->
-        val shared = uses.getValue(names[index]) > 1
-        LinkAction(if (shared && link is PostLink.External) link.url.address else names[index], open)
+        val name = names[index]
+        val shared = uses.getValue(name) > 1
+        val distinct = when {
+            shared && link is PostLink.External -> link.url.address
+            shared && link is PostLink.Post -> "$name, ${link.id}"
+            else -> name
+        }
+        LinkAction(distinct, open)
     }
 }
 
-/** The handler for the screen: web links go to the browser. */
+/** The handler for the screen: web links go to the browser, posts to [openPost]. */
 @Composable
-internal fun rememberPostLinkHandler(): PostLinkHandler {
+internal fun rememberPostLinkHandler(openPost: ((PostLink.Post) -> Unit)?): PostLinkHandler {
     val context = LocalContext.current
-    return remember(context) { PostLinkHandler { context.openInBrowser(it) } }
+    return remember(context, openPost) { PostLinkHandler(openPost) { context.openInBrowser(it) } }
 }
 
-/** Takes a [WebUrl], so only `http` and `https` addresses ever become an intent. */
+/**
+ * Takes a [WebUrl], so only `http` and `https` addresses ever become an intent. The browser gets a task of its own: inside
+ * the app's, it would be closed when the reader comes back from the launcher once the activity is `singleTask`.
+ */
 private fun Context.openInBrowser(url: WebUrl) {
-    val intent = Intent(Intent.ACTION_VIEW, url.address.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+    val intent = Intent(Intent.ACTION_VIEW, url.address.toUri())
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         startActivity(intent)
     } catch (_: ActivityNotFoundException) {

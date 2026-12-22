@@ -12,15 +12,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -43,6 +47,7 @@ import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.TimelinePost
 import app.pubky.nexus.V1MediaNames
+import app.pubky.posttext.PostLink
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.CompletableDeferred
@@ -157,9 +162,45 @@ class PostCardSemanticsTest {
         )
     }
 
+    @Test
+    fun aCardIsOneButtonThatOpensItsPostAndOffersTheRepostedPostAsAnAction() {
+        val original = post(ORIGINAL_AUTHOR, "The post being reposted.")
+        val quote = post(REPOSTER, "A few words on it.", original = EmbeddedPost(original.post, ORIGINAL_AUTHOR, emptyList()))
+        val opened = mutableListOf<PostLink.Post>()
+        compose.setContent { PubkyTheme { PostCard(post = quote, viewer = null, now = REPOST_AT, openPost = { opened += it }) } }
+
+        // Nothing inside the card is a control of its own.
+        val card = compose.onNode(hasClickAction()).assert(hasTestTag(TestTags.postCard(quote.id)))
+        val config = card.fetchSemanticsNode().config
+        assertEquals(Role.Button, config[SemanticsProperties.Role])
+        assertEquals(context.getString(R.string.post_a11y_open), config[SemanticsActions.OnClick].label)
+        compose.onNodeWithTag(TestTags.POST_TEXT, useUnmergedTree = true).performClick()
+        assertEquals(listOf(quote.link), opened)
+
+        val action = config[SemanticsActions.CustomActions].single()
+        assertEquals(context.getString(R.string.post_a11y_open_original), action.label)
+        compose.runOnUiThread { action.action() }
+        compose.onNodeWithTag(TestTags.POST_REPOST_PREVIEW, useUnmergedTree = true).performClick()
+        assertEquals(listOf(quote.link, original.link, original.link), opened)
+    }
+
+    @Test
+    fun thePostOnItsOwnScreenDoesNotOpenItselfAndSaysItsDateAfterItsText() {
+        val shown = post(REPOSTER, "The whole text.")
+        compose.setContent {
+            PubkyTheme { PostCard(post = shown, viewer = null, now = REPOST_AT, openPost = {}, isExpanded = true) }
+        }
+        val card = compose.onNodeWithTag(TestTags.postCard(shown.id)).assertHasNoClickAction().fetchSemanticsNode().config
+        assertEquals(
+            listOf(REPOSTER.name, "The whole text.", dateTime(REPOST_AT)),
+            card[SemanticsProperties.Text].map { it.text }.take(3),
+        )
+    }
+
     /**
      * What the platform's accessibility node of a card holds, with more links in its two texts than Compose lets an item
-     * have actions (it throws from 32): the first [MAX_LINK_ACTIONS] as actions, and none a second time as a link span.
+     * have actions (it throws from 32): opening the post, once; opening the reposted post; then the first [MAX_LINK_ACTIONS]
+     * links, and none of them a second time as a link span.
      */
     @Test
     fun aCardFullOfLinksOffersEachOnceUpToTheLimit() {
@@ -178,22 +219,25 @@ class PostCardSemanticsTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            PubkyTheme { PostCard(post = quote, viewer = null, now = REPOST_AT) }
+            PubkyTheme { PostCard(post = quote, viewer = null, now = REPOST_AT, openPost = {}) }
         }
 
         fun nodeInfo(id: Int): AccessibilityNodeInfo? =
             compose.runOnUiThread { view.accessibilityNodeProvider.createAccessibilityNodeInfo(id) }
         val tag = TestTags.postCard(quote.id)
         val card = checkNotNull(nodeInfo(compose.onNodeWithTag(tag).fetchSemanticsNode().id))
+        val (click, others) = card.actionList.filter { it.label != null }.partition { it.id == AccessibilityNodeInfo.ACTION_CLICK }
+        assertEquals(context.getString(R.string.post_a11y_open), click.single().label.toString())
         assertEquals(
-            (1..MAX_LINK_ACTIONS).map { context.getString(R.string.post_a11y_open_link, "h$it.example") },
-            card.actionList.mapNotNull { it.label?.toString() },
+            listOf(context.getString(R.string.post_a11y_open_original)) +
+                (1..MAX_LINK_ACTIONS).map { context.getString(R.string.post_a11y_open_link, "h$it.example") },
+            others.map { it.label.toString() },
         )
 
-        val texts = compose.onAllNodes(hasAnyAncestor(hasTestTag(tag)) and hasText("h", substring = true), useUnmergedTree = true)
-            .fetchSemanticsNodes().mapNotNull { nodeInfo(it.id)?.text }.filter { ".example" in it }
-        assertEquals("the post's text and the reposted post's", 2, texts.size)
-        for (text in texts) {
+        for (part in listOf(TestTags.POST_TEXT, TestTags.POST_PREVIEW_TEXT)) {
+            val node = compose.onNode(hasTestTag(part) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
+            val text = checkNotNull(nodeInfo(node.fetchSemanticsNode().id)?.text)
+            assertTrue("$part holds its links", ".example" in text)
             assertEquals(0, (text as? Spanned)?.getSpans(0, text.length, ClickableSpan::class.java)?.size ?: 0)
         }
     }
@@ -221,8 +265,7 @@ class PostCardSemanticsTest {
         show {
             post(REPOSTER, "A few words on it.", original = EmbeddedPost(original.post, ORIGINAL_AUTHOR, emptyList()))
         }
-        val inPreview = hasAnyAncestor(hasTestTag(TestTags.POST_REPOST_PREVIEW)) and hasText(LONG_HOST, substring = true)
-        assertCrosses(compose.onNode(inPreview, useUnmergedTree = true), lines = 8)
+        assertCrosses(compose.onNodeWithTag(TestTags.POST_PREVIEW_TEXT, useUnmergedTree = true), lines = 8)
     }
 
     @Test

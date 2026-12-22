@@ -1,0 +1,278 @@
+package app.pubky.post
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import app.pubky.home.LoadPhase
+import app.pubky.home.MentionNames
+import app.pubky.home.ScrollAnchor
+import app.pubky.nexus.EmbeddedPost
+import app.pubky.nexus.LocalFirstRead
+import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusPolicy
+import app.pubky.nexus.NexusReader
+import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.SocialUri
+import app.pubky.nexus.TimelinePage
+import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.PostLink
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * One post and its thread: the iPhone app's `PostDetailModel` (`PubkyApp/Model/PostDetailModel.swift`), read only.
+ *
+ * - The post, its parent and its replies are each local first: fresh cache is shown with no request, stale cache while it
+ *   refreshes, a miss as loading. A failure is shown only where there is nothing to show instead; a refresh that fails
+ *   leaves what is there, without a word, as on iOS.
+ * - [seed] is the post as Home already has it, shown at once while the post itself is read.
+ * - The parent (a reply's `replied`) is not on iOS's screen; it is read like the post, under the post's own cache key,
+ *   so following it finds it there.
+ * - iOS shows the first 50 replies. Here the same first page is followed by more, by Home's paging rules
+ *   ([app.pubky.home.HomeTimelineViewModel]): a page asked for before a refresh replaced the replies is dropped, repeats
+ *   are left out, and a page runs in this holder's scope. The end is a page with fewer entries than asked for, whatever
+ *   became of them, or a full one that brings nothing new.
+ *
+ * One holder belongs to one account ([reader]) and one post, and lives in the post's navigation entry, so coming back
+ * to it asks for nothing. Reads go through [NexusReader], so nothing that arrives after the cache has changed owner is
+ * shown or stored, nor told as a failure. Saved state holds the scroll position and its viewer, never posts.
+ */
+class PostDetailViewModel(
+    private val reader: NexusReader,
+    private val link: PostLink.Post,
+    private val savedState: SavedStateHandle,
+    seed: TimelinePost? = null,
+) : ViewModel() {
+    private val compositeId = "${link.author}:${link.id}"
+
+    private val mutableState = MutableStateFlow(
+        if (seed?.id == compositeId) PostDetailState(post = seed, postPhase = LoadPhase.Loaded) else PostDetailState(),
+    )
+    val state: StateFlow<PostDetailState> = mutableState.asStateFlow()
+
+    val mentionNames = MentionNames(reader, viewModelScope)
+
+    private var loadJob: Job? = null
+
+    /** When the last reply Nexus returned was indexed: the next page starts there. */
+    private var cursor: Long? = null
+
+    /** As Home's `restoredAnchor`: where a screen rebuilt after process death returns to once the replies show. */
+    var restoredAnchor: ScrollAnchor? = readAnchor()
+        private set
+
+    /** Loads the thread the first time the screen shows; later calls do nothing (iOS `onAppear`). */
+    fun onAppear() {
+        if (loadJob == null) load(force = false)
+    }
+
+    /** Pull to refresh, which is also the retry of a failed load, as on iOS: asks Nexus whatever the cache holds. */
+    fun refresh(): Job = load(force = true)
+
+    /** Asks for the replies after the last one, or returns null when there is nothing to ask (see Home's `loadMore`). */
+    fun loadMore(): Job? {
+        val current = state.value
+        val after = cursor
+        if (current.isLoadingMore || current.reachedEnd || current.repliesPhase != LoadPhase.Loaded || after == null) return null
+        mutableState.update { it.copy(isLoadingMore = true, pagingError = null) }
+        return viewModelScope.launch { loadNextPage(current.generation, after) }
+    }
+
+    /** Records the row at the top of the screen; ignored until a restored position has been returned to. */
+    fun onScrolled(anchor: ScrollAnchor) {
+        if (restoredAnchor != null) return
+        savedState[KEY_VIEWER] = reader.viewer
+        savedState[KEY_ROW] = anchor.postId
+        savedState[KEY_OFFSET] = anchor.offset
+    }
+
+    fun consumeRestoredAnchor() {
+        restoredAnchor = null
+    }
+
+    private fun readAnchor(): ScrollAnchor? {
+        if (savedState.get<String>(KEY_VIEWER) != reader.viewer) return null
+        val row = savedState.get<String>(KEY_ROW) ?: return null
+        return ScrollAnchor(row, savedState.get<Int>(KEY_OFFSET) ?: 0)
+    }
+
+    // Loading
+
+    private fun load(force: Boolean): Job {
+        loadJob?.cancel()
+        return viewModelScope.launch { performLoad(force) }.also { loadJob = it }
+    }
+
+    private suspend fun performLoad(force: Boolean) = coroutineScope {
+        // Everything cached shows before the first request, so a slow or missing network holds none of it back.
+        val postIsFresh = !force && showCachedPost()
+        val repliesAreFresh = !force && showCachedReplies()
+        launch {
+            // A post already on screen names its parent; only an unknown one has to be fetched first.
+            val named = repliedUri
+            val parent = named?.let { launch { loadParent(it, force) } }
+            if (postIsFresh) return@launch
+            fetchPost()
+            // The refreshed post has the last word on what it answers.
+            val renamed = repliedUri
+            if (renamed != named) {
+                parent?.cancel()
+                renamed?.let { loadParent(it, force) }
+            }
+        }
+        if (!repliesAreFresh) launch { fetchReplies() }
+    }
+
+    /** Shows the cached post, or the loading state; true when it needs no request. */
+    private suspend fun showCachedPost(): Boolean {
+        val cached = cached { it.cachedPost(compositeId, reader.viewer) }
+        val post = cached.valueOrNull
+        mutableState.update {
+            when {
+                post != null -> it.showing(post)
+                it.post == null -> it.copy(postPhase = LoadPhase.Loading)
+                else -> it
+            }
+        }
+        return cached is LocalFirstRead.Fresh
+    }
+
+    private suspend fun fetchPost() {
+        try {
+            val post = reader.read { repository, epoch -> repository.fetchPost(link.author, link.id, reader.viewer, epoch) }
+            currentCoroutineContext().ensureActive()
+            mutableState.update { it.showing(post) }
+        } catch (error: NexusException) {
+            currentCoroutineContext().ensureActive()
+            if (error is NexusException.Cancelled) return
+            mutableState.update { if (it.post == null) it.copy(postPhase = LoadPhase.Failed(error)) else it }
+        }
+    }
+
+    private val repliedUri: String? get() = state.value.post?.repliedUri
+
+    /** With [post] in place; a parent that is not the one it names goes with the post that named it. */
+    private fun PostDetailState.showing(post: TimelinePost): PostDetailState = copy(
+        post = post,
+        postPhase = LoadPhase.Loaded,
+        parent = if (post.repliedUri == this.post?.repliedUri) parent else ParentState.None,
+    )
+
+    private suspend fun loadParent(uri: String, force: Boolean) {
+        val parent = SocialUri.post(uri) ?: return showParent(uri, ParentState.Missing)
+        if (!force) {
+            val cached = cached { it.cachedPost("${parent.author}:${parent.id}", reader.viewer) }
+            cached.valueOrNull?.let { showParent(uri, ParentState.Shown(it.asEmbedded())) }
+            if (cached is LocalFirstRead.Fresh) return
+        }
+        if (state.value.parent == ParentState.None) showParent(uri, ParentState.Loading)
+        val loaded = try {
+            val post = reader.read { repository, epoch -> repository.fetchPost(parent.author, parent.id, reader.viewer, epoch) }
+            ParentState.Shown(post.asEmbedded())
+        } catch (_: NexusException.NotFound) {
+            ParentState.Missing
+        } catch (_: NexusException.Cancelled) {
+            return
+        } catch (error: NexusException) {
+            ParentState.Failed(error)
+        }
+        currentCoroutineContext().ensureActive()
+        // As for the post: a refresh that fails leaves the parent that is shown.
+        if (loaded is ParentState.Shown || state.value.parent !is ParentState.Shown) showParent(uri, loaded)
+    }
+
+    /** Shows the parent looked up at [uri], unless the post no longer names it. */
+    private fun showParent(uri: String, parent: ParentState) =
+        mutableState.update { if (it.post?.repliedUri == uri) it.copy(parent = parent) else it }
+
+    /** Shows the cached replies, or the loading state; true when they need no request. */
+    private suspend fun showCachedReplies(): Boolean {
+        val cached = cached { it.cachedReplies(compositeId, reader.viewer) }
+        val page = cached.valueOrNull
+        if (page != null) apply(page) else mutableState.update { it.copy(repliesPhase = LoadPhase.Loading) }
+        return cached is LocalFirstRead.Fresh
+    }
+
+    private suspend fun fetchReplies() {
+        try {
+            val page = reader.read { repository, epoch -> repository.fetchReplies(link.author, link.id, reader.viewer, epoch) }
+            currentCoroutineContext().ensureActive()
+            apply(page)
+        } catch (error: NexusException) {
+            currentCoroutineContext().ensureActive()
+            if (error is NexusException.Cancelled) return
+            mutableState.update { if (it.replies.isEmpty()) it.copy(repliesPhase = LoadPhase.Failed(error)) else it }
+        }
+    }
+
+    private fun apply(page: TimelinePage) {
+        cursor = page.posts.lastOrNull()?.details?.indexedAt
+        mutableState.update {
+            it.copy(
+                replies = page.posts,
+                repliesPhase = LoadPhase.Loaded,
+                isLoadingMore = false,
+                reachedEnd = page.isShort,
+                pagingError = null,
+                generation = it.generation + 1,
+            )
+        }
+    }
+
+    private suspend fun loadNextPage(requested: Int, after: Long) {
+        try {
+            val later = reader.read { repository, epoch ->
+                repository.fetchMoreReplies(link.author, link.id, reader.viewer, after, epoch)
+            }
+            if (requested != state.value.generation) return
+            later.posts.lastOrNull()?.let { cursor = it.details.indexedAt }
+            mutableState.update { current ->
+                val known = current.replies.mapTo(HashSet()) { it.id }
+                val new = later.posts.filter { it.id !in known }
+                current.copy(replies = current.replies + new, reachedEnd = later.isShort || new.isEmpty())
+            }
+        } catch (error: NexusException) {
+            // A page for replies that were replaced, or a closed reader: nothing failed that is worth showing.
+            if (requested != state.value.generation || error is NexusException.Cancelled) return
+            mutableState.update { it.copy(pagingError = error) }
+        } finally {
+            if (requested == state.value.generation) mutableState.update { it.copy(isLoadingMore = false) }
+        }
+    }
+
+    /** A cache read; a miss once the cache has another owner, whose fetch then fails as cancelled. */
+    private suspend fun <T> cached(read: suspend (NexusRepository) -> LocalFirstRead<T>): LocalFirstRead<T> =
+        try {
+            reader.read { repository, _ -> read(repository) }
+        } catch (_: NexusException) {
+            LocalFirstRead.Miss
+        }
+
+    companion object {
+        private const val KEY_VIEWER = "post.viewer"
+        private const val KEY_ROW = "post.anchorRow"
+        private const val KEY_OFFSET = "post.anchorOffset"
+
+        fun factory(reader: NexusReader, link: PostLink.Post, seed: () -> TimelinePost?): ViewModelProvider.Factory =
+            viewModelFactory {
+                initializer { PostDetailViewModel(reader, link, createSavedStateHandle(), seed()) }
+            }
+    }
+}
+
+private val TimelinePost.repliedUri: String? get() = post.relationships.replied
+
+private val TimelinePage.isShort: Boolean get() = (returned ?: posts.size) < NexusPolicy.STREAM_MAX_LIMIT
+
+private fun TimelinePost.asEmbedded() = EmbeddedPost(post, author, attachments)

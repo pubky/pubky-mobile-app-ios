@@ -23,8 +23,8 @@ import org.junit.runner.RunWith
 
 /**
  * Each destination keeps its own back stack: a screen opened inside Search is still there after a visit to Hot, and
- * selecting Search again while on it returns to Search's first screen. No destination opens a second screen yet, so the
- * test adds one to Search's graph itself; the app has no hook or route for it.
+ * selecting Search again while on it returns to Search's first screen. Only Home opens a second screen (a post, where the
+ * build has a feed), so the test adds one to Search's graph itself; the app has no hook or route for it.
  */
 @RunWith(AndroidJUnit4::class)
 class DestinationBackStackTest {

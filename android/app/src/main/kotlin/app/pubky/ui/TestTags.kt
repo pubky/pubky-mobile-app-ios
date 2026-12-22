@@ -26,6 +26,21 @@ object TestTags {
     const val POST_TOMBSTONE = "post.tombstone"
     const val POST_REPOST_PREVIEW = "post.repostPreview"
 
+    /** The text of the post in a preview: a reposted post's, or a parent's. */
+    const val POST_PREVIEW_TEXT = "post.previewText"
+
+    // A post's detail and its thread.
+    const val SCREEN_POST = "screen.postDetail"
+    const val POST_DETAIL_BACK = "postDetail.back"
+    const val POST_DETAIL_LIST = "postDetail.list"
+    const val POST_DETAIL_ERROR = "postDetail.error"
+    const val POST_DETAIL_PARENT = "postDetail.parent"
+    const val POST_DETAIL_REPLIES = "postDetail.replies"
+    const val POST_DETAIL_REPLIES_EMPTY = "postDetail.repliesEmpty"
+    const val POST_DETAIL_REPLIES_ERROR = "postDetail.repliesError"
+    const val POST_DETAIL_PAGING_ERROR = "postDetail.pagingError"
+    const val POST_DETAIL_PAGING_RETRY = "postDetail.pagingRetry"
+
     const val BOTTOM_BAR = "bottomBar"
 
     // Bottom bar items, one per app.pubky.navigation.TopLevelDestination.

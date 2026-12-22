@@ -13,15 +13,19 @@ import org.junit.Test
 
 class PostLinkHandlerTest {
     @Test
-    fun onlyWebLinksCanBeUsedUntilTheOtherScreensExist() {
+    fun webAndPostLinksCanBeUsedUntilTheOtherScreensExist() {
         val opened = mutableListOf<WebUrl>()
-        val handler = PostLinkHandler { opened += it }
+        val posts = mutableListOf<PostLink.Post>()
+        val handler = PostLinkHandler(openPost = { posts += it }) { opened += it }
         val url = checkNotNull(WebUrl.parse("https://example.com/a"))
         checkNotNull(handler.actionFor(PostLink.External(url))).invoke()
         assertEquals(listOf(url), opened)
         assertNull(handler.actionFor(PostLink.Profile(Fixtures.AUTHOR_A)))
         assertNull(handler.actionFor(PostLink.Tag("pubky")))
-        assertNull(handler.actionFor(PostLink.Post(Fixtures.AUTHOR_A, "P1")))
+        val post = PostLink.Post(Fixtures.AUTHOR_A, "P1")
+        checkNotNull(handler.actionFor(post)).invoke()
+        assertEquals(listOf(post), posts)
+        assertNull("where no post can be opened", PostLinkHandler { opened += it }.actionFor(post))
     }
 
     @Test
@@ -37,6 +41,25 @@ class PostLinkHandlerTest {
         assertEquals("a repeated address counts once", all, names(text(1..10), text(5..MAX_LINK_ACTIONS)))
         linkActions(listOf(text(1..1), text(2..2)), handler).last().open()
         assertEquals(listOf("https://h2.example/x"), opened)
+    }
+
+    @Test
+    fun linksToTwoPostsOfOneAuthorAreToldApart() {
+        val opened = mutableListOf<PostLink.Post>()
+        val handler = PostLinkHandler(openPost = { opened += it }) {}
+        fun actions(vararg posts: PostLink.Post) = linkActions(
+            listOf(PostContentParser.parse(posts.joinToString(" ") { "https://pubky.app/post/${it.author}/${it.id}" })),
+            handler,
+        )
+        val first = PostLink.Post(Fixtures.AUTHOR_A, Fixtures.id(1))
+        val second = PostLink.Post(Fixtures.AUTHOR_A, Fixtures.id(2))
+        val name = "post by @${shortPubky(Fixtures.AUTHOR_A)}"
+
+        assertEquals(listOf(name), actions(first).map { it.name })
+        val both = actions(first, second)
+        assertEquals(listOf("$name, ${first.id}", "$name, ${second.id}"), both.map { it.name })
+        both.forEach { it.open() }
+        assertEquals(listOf(first, second), opened)
     }
 
     @Test

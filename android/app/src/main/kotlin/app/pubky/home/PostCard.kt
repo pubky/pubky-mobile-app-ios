@@ -1,10 +1,13 @@
 package app.pubky.home
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -16,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalDensity
@@ -25,6 +29,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.text
@@ -40,6 +45,7 @@ import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
 import app.pubky.posttext.RichText
 import app.pubky.ui.Avatar
@@ -56,17 +62,22 @@ import java.util.Locale
 /**
  * A post in the list, read only: the iPhone app's `PostCardView` (`PubkyApp/Views/Components/PostCardView.swift`) for a
  * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachment count,
- * then the tags and counts. Only the web links in the text can be tapped ([PostLinkHandler]), so nothing else looks like
- * a control: the author is not a link, the counts are plain figures (iOS's pills are buttons), and the collect pill and
+ * then the tags and counts. With [openPost] the card is a button that opens its post ([openedPost]); the reposted post
+ * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]). Nothing else looks like a
+ * control: the author is not a link, the counts are plain figures (iOS's pills are buttons), and the collect pill and
  * post menu, which only act, are left out. No picture is loaded.
+ *
+ * [isExpanded] is the post on its own screen: all of its text, the full date and time under it in place of the age, and
+ * no opening of itself.
  *
  * The card is one accessibility item whose text is one list in the order the card is drawn: the repost line, the author,
  * the date and time, the text, the reposted post (its author, date and time and text), the attachments, each tag and the
  * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
- * label says it. Each web link in the card's text and the reposted post's is an action of the item, up to
- * [MAX_LINK_ACTIONS] for the card, and not a link inside the text, so TalkBack offers each once.
+ * label says it. Activating the item opens the post. The reposted post and each link in the card's text and the reposted
+ * post's, up to [MAX_LINK_ACTIONS] links for the card, are actions of the item and not controls inside it, so TalkBack
+ * offers each once.
  */
 @Composable
 fun PostCard(
@@ -77,25 +88,45 @@ fun PostCard(
     /** Null shows every mention as its short pubky. */
     mentionNames: MentionNames? = null,
     textCache: PostTextCache = PostTextCache.shared,
+    /** Null leaves the card, and the posts it leads to, without a way to open them. */
+    openPost: ((PostLink.Post) -> Unit)? = null,
+    isExpanded: Boolean = false,
 ) {
     val deleted = post.isTombstone
     val reposted = post.post.relationships.reposted != null
-    val links = rememberPostLinkHandler()
+    val links = rememberPostLinkHandler(openPost)
+    val opened = if (isExpanded) null else openedPost(post, viewer)
+    val original = if (deleted || !reposted) null else post.original?.asTimelinePost()?.link
+    val openOriginal: (() -> Unit)? = if (openPost != null && original != null) ({ openPost(original) }) else null
     val text = if (deleted) null else shownText(post.details, textCache)
     val originalText = if (deleted || !reposted) null else post.original?.let { shownText(it.post.details, textCache) }
     val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links)
+    val openOriginalLabel = stringResource(R.string.post_a11y_open_original)
+    val actions = if (openOriginal == null || original == opened) {
+        linkActions
+    } else {
+        listOf(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true }) + linkActions
+    }
     Column(
         modifier = modifier
             .fillMaxWidth()
             // Outside the padding: the item's bounds, which an accessibility service outlines, are the whole card.
             .testTag(TestTags.postCard(post.id))
-            .semantics(mergeDescendants = true) { if (linkActions.isNotEmpty()) customActions = linkActions }
-            .background(PubkyColors.Card, CardShape)
+            .semantics(mergeDescendants = true) { if (actions.isNotEmpty()) customActions = actions }
+            .clip(CardShape)
+            .background(PubkyColors.Card)
+            .then(
+                if (openPost == null || opened == null) {
+                    Modifier
+                } else {
+                    Modifier.clickable(onClickLabel = stringResource(R.string.post_a11y_open), role = Role.Button) { openPost(opened) }
+                },
+            )
             .padding(Spacing.s6),
         verticalArrangement = Arrangement.spacedBy(Spacing.s4),
     ) {
         if (reposted && !deleted) RepostLine()
-        AuthorRow(name = displayName(post), pubky = post.details.author, indexedAt = post.details.indexedAt, now = now)
+        AuthorRow(name = displayName(post), pubky = post.details.author, indexedAt = post.details.indexedAt.takeUnless { isExpanded }, now = now)
         if (deleted) {
             Text(
                 text = stringResource(if (post.details.kind == "collection") R.string.post_collection_deleted else R.string.post_deleted),
@@ -105,15 +136,19 @@ fun PostCard(
             )
         } else {
             if (text != null) {
-                PostText(text, mentionNames, links, maxLines = CARD_LINES, modifier = Modifier.testTag(TestTags.POST_TEXT))
+                val lines = if (isExpanded) Int.MAX_VALUE else CARD_LINES
+                PostText(text, mentionNames, links, maxLines = lines, modifier = Modifier.testTag(TestTags.POST_TEXT))
             }
             if (reposted) {
-                RepostPreview(original = post.original, now = now) {
-                    if (originalText != null) PostText(originalText, mentionNames, links, maxLines = PREVIEW_LINES)
+                RepostPreview(original = post.original, now = now, open = openOriginal) {
+                    if (originalText != null) PreviewText(originalText, mentionNames, links)
                 }
             }
             val attachments = post.details.attachments.orEmpty().size
             if (attachments > 0) AttachmentCount(attachments)
+        }
+        if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
+        if (!deleted) {
             val target = actionTarget(post, viewer)
             if (target != null) {
                 if (target.post.tags.isNotEmpty()) Tags(target.post.tags)
@@ -157,10 +192,11 @@ private fun RepostLine() {
 
 /**
  * The author row: avatar, name and short key, and how long ago on the right. At large font sizes the age goes under the
- * author and the name may wrap, instead of truncating the name (iOS reflows at its accessibility sizes).
+ * author and the name may wrap, instead of truncating the name (iOS reflows at its accessibility sizes). No age without
+ * [indexedAt].
  */
 @Composable
-private fun AuthorRow(name: String?, pubky: String, indexedAt: Long, now: Long) {
+private fun AuthorRow(name: String?, pubky: String, indexedAt: Long?, now: Long) {
     val reflows = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     val shownName = name ?: stringResource(R.string.post_unnamed)
     val author = @Composable {
@@ -190,12 +226,12 @@ private fun AuthorRow(name: String?, pubky: String, indexedAt: Long, now: Long) 
     if (reflows) {
         Column(verticalArrangement = Arrangement.spacedBy(Spacing.s2)) {
             author()
-            Age(indexedAt, now, iconSize = 16)
+            if (indexedAt != null) Age(indexedAt, now, iconSize = 16)
         }
     } else {
         Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
             Row(modifier = Modifier.weight(1f)) { author() }
-            Age(indexedAt, now, iconSize = 16)
+            if (indexedAt != null) Age(indexedAt, now, iconSize = 16)
         }
     }
 }
@@ -215,23 +251,76 @@ private fun Age(indexedAt: Long, now: Long, iconSize: Int) {
 }
 
 /**
- * The reposted post, nested (iOS `RepostPreviewCard`, web `PostPreviewCard`): its author and age, then its [text], on the
- * muted surface. A deleted original is the deleted line alone; one Nexus does not have says "Post not found.".
+ * The reposted post in its card (iOS `RepostPreviewCard`, web `PostPreviewCard`). A tap on it opens it, a deleted one too,
+ * whose thread is there; one Nexus does not have leaves the tap to the card. The control lies behind the content, as iOS's
+ * `CardOpenButton` does, and without semantics: a control around the content would take the reposted post out of
+ * the card's one accessibility item, which offers this as an action instead.
  */
 @Composable
-private fun RepostPreview(original: EmbeddedPost?, now: Long, text: @Composable () -> Unit) {
-    val box = Modifier
-        .fillMaxWidth()
-        .background(PubkyColors.Secondary.copy(alpha = 0.5f), CardShape)
-        .padding(Spacing.s4)
-        .testTag(TestTags.POST_REPOST_PREVIEW)
+private fun RepostPreview(original: EmbeddedPost?, now: Long, open: (() -> Unit)?, text: @Composable () -> Unit) {
+    Box(Modifier.fillMaxWidth().testTag(TestTags.POST_REPOST_PREVIEW).previewSurface()) {
+        if (open != null) {
+            Box(Modifier.matchParentSize().clearAndSetSemantics {}) { Box(Modifier.fillMaxSize().clickable(onClick = open)) }
+        }
+        PreviewContent(original, now, text)
+    }
+}
+
+/**
+ * The post a reply answers, above it on its screen: one accessibility item that opens the parent, with the links of its
+ * text as actions. [parent] is null when Nexus does not have it, which cannot be opened.
+ */
+@Composable
+internal fun ParentPreview(
+    parent: EmbeddedPost?,
+    now: Long,
+    mentionNames: MentionNames?,
+    openPost: (PostLink.Post) -> Unit,
+    modifier: Modifier = Modifier,
+    textCache: PostTextCache = PostTextCache.shared,
+) {
+    val links = rememberPostLinkHandler(openPost)
+    val text = parent?.let { shownText(it.post.details, textCache) }
+    val linkActions = rememberLinkActions(listOfNotNull(text), links)
+    val open = parent?.asTimelinePost()?.link
+    Box(
+        modifier
+            .fillMaxWidth()
+            .semantics(mergeDescendants = true) { if (linkActions.isNotEmpty()) customActions = linkActions }
+            .previewSurface()
+            .then(
+                if (open == null) {
+                    Modifier
+                } else {
+                    Modifier.clickable(onClickLabel = stringResource(R.string.post_a11y_open), role = Role.Button) { openPost(open) }
+                },
+            ),
+    ) {
+        PreviewContent(parent, now) { if (text != null) PreviewText(text, mentionNames, links) }
+    }
+}
+
+@Composable
+private fun PreviewText(text: RichText, mentionNames: MentionNames?, links: PostLinkHandler) =
+    PostText(text, mentionNames, links, maxLines = PREVIEW_LINES, modifier = Modifier.testTag(TestTags.POST_PREVIEW_TEXT))
+
+/** The muted surface a post inside or above another is drawn on. */
+internal fun Modifier.previewSurface(): Modifier = clip(CardShape).background(PubkyColors.Secondary.copy(alpha = 0.5f))
+
+/**
+ * What a preview shows: the post's author and age, then its [text]. A deleted post is the deleted line alone; one Nexus
+ * does not have says "Post not found.".
+ */
+@Composable
+private fun PreviewContent(original: EmbeddedPost?, now: Long, text: @Composable () -> Unit) {
+    val box = Modifier.fillMaxWidth().padding(Spacing.s4)
     when {
         original == null -> Text(stringResource(R.string.post_not_found), style = CaptionStyle, color = PubkyColors.MutedForeground, modifier = box)
         original.isTombstone -> Text(
             text = stringResource(R.string.post_deleted),
             style = CaptionStyle,
             color = PubkyColors.MutedForeground,
-            modifier = box,
+            modifier = box.testTag(TestTags.POST_TOMBSTONE),
         )
         else -> {
             val post = original.asTimelinePost()

@@ -26,8 +26,8 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * A made-up Nexus inside the debug build: it answers the requests Home's repository sends (`v1/stream/posts`,
- * `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`) from synthetic posts and users, through the same [NexusTransport]
+ * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`,
+ * `v1/post/…`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`) from synthetic posts and users, through the same [NexusTransport]
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
  *
@@ -41,9 +41,13 @@ import java.util.concurrent.atomic.AtomicInteger
  * someone without a profile), web links, addresses that point into Pubky, and other schemes, which stay text. Every
  * name, key and text is invented; the viewer and authors say so, and every web address is under a reserved domain.
  *
+ * The threads: every post has as many replies as it counts. Post 5 has [LONG_THREAD], more than one page of them, the last
+ * one being post 2 of the feed; its first reply has two replies of its own. Post 6 has none. Post 17 answers a deleted post
+ * and post 18 one this Nexus does not have.
+ *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
- * it brought and that the post being read stays in place. Tests and the debug launch extras (`DebugPubkyApplication`)
+ * it brought and that the post being read stays in place, and the first request for a later page of replies fails. Tests and the debug launch extras (`DebugPubkyApplication`)
  * change it.
  */
 class SyntheticNexus(
@@ -61,9 +65,18 @@ class SyntheticNexus(
         val failOlderPages: Set<Int> = setOf(3),
         /** How many new posts each first-page request after the first finds on top of the feed. */
         val newPostsPerRefresh: Int = 1,
+        /** The next this-many requests for a single post (a detail, or a reply's parent) fail. */
+        failPosts: Int = 0,
+        /** The next this-many requests for a post's first replies fail. */
+        failReplies: Int = 0,
+        /** The ordinals (1 is the first) of the requests for later pages of replies that fail. */
+        val failReplyPages: Set<Int> = setOf(1),
     ) {
         val firstPagesToFail = AtomicInteger(failFirstPages)
         val olderPageRequests = AtomicInteger(0)
+        val postsToFail = AtomicInteger(failPosts)
+        val repliesToFail = AtomicInteger(failReplies)
+        val replyPageRequests = AtomicInteger(0)
     }
 
     private val base: Long = origin
@@ -72,12 +85,21 @@ class SyntheticNexus(
     /** Posts that arrived after the first first-page request, newest first. */
     private var arrived: List<NexusPost> = emptyList()
     private var firstPageRequests = 0
-    private val elsewhere: List<NexusPost> = listOf(deletedOriginal())
-    private val postsById: Map<String, NexusPost> = (feed + elsewhere).associateBy { it.details.compositeId }
+    private val postsById: Map<String, NexusPost> = withReplies(feed + deletedOriginal()).associateBy { it.details.compositeId }
+
+    /** Replies by the URI of the post they answer, oldest first. */
+    private val repliesByParent: Map<String, List<NexusPost>> = postsById.values
+        .filter { it.relationships.replied != null }
+        .sortedBy { it.details.indexedAt }
+        .groupBy { checkNotNull(it.relationships.replied) }
 
     /** The composite ids of the whole feed as it stands, newest first: posts that arrived with refreshes, then the rest. */
     val compositeIds: List<String>
         get() = currentFeed().map { it.details.compositeId }
+
+    /** The composite ids of the replies to the post [compositeId], oldest first. */
+    fun replyIds(compositeId: String): List<String> =
+        repliesByParent[find(compositeId)?.details?.uri].orEmpty().map { it.details.compositeId }
 
     /** Every request answered, in order. */
     val requests: MutableList<NexusHttpRequest> = java.util.Collections.synchronizedList(mutableListOf())
@@ -88,12 +110,34 @@ class SyntheticNexus(
         val url = URI(request.url)
         val path = url.rawPath.removePrefix("/")
         return when (path) {
-            "v1/stream/posts" -> stream(query(url))
+            "v1/stream/posts" -> query(url).let { if (it["source"] == "post_replies") replies(it) else stream(it) }
             "v1/stream/users/by_ids" -> users(ids(request, "user_ids"))
             "v1/stream/posts/by_ids" -> posts(ids(request, "post_ids"))
-            else -> NexusHttpResponse(404, ByteArray(0))
+            else -> if (path.startsWith(POST_PATH)) view(path.removePrefix(POST_PATH).replace('/', ':')) else NOT_FOUND
         }
     }
+
+    private fun view(compositeId: String): NexusHttpResponse {
+        if (script.postsToFail.failsNext()) throw IOException("synthetic post failure")
+        return find(compositeId)?.let { ok(NexusPost.serializer(), it) } ?: NOT_FOUND
+    }
+
+    private fun replies(query: Map<String, String>): NexusHttpResponse {
+        val end = query["end"]?.toLongOrNull()
+        if (end != null) {
+            if (script.replyPageRequests.incrementAndGet() in script.failReplyPages) throw IOException("synthetic reply page failure")
+        } else if (script.repliesToFail.failsNext()) {
+            throw IOException("synthetic replies failure")
+        }
+        val parent = find("${query["author_id"]}:${query["post_id"]}") ?: return NOT_FOUND
+        val later = repliesByParent[parent.details.uri].orEmpty().filter { end == null || it.details.indexedAt >= end }
+        return ok(ListSerializer(NexusPost.serializer()), later.take(query["limit"]?.toIntOrNull() ?: PAGE))
+    }
+
+    private fun find(compositeId: String): NexusPost? =
+        postsById[compositeId] ?: currentFeed().firstOrNull { it.details.compositeId == compositeId }
+
+    private fun AtomicInteger.failsNext(): Boolean = getAndUpdate { maxOf(0, it - 1) } > 0
 
     private fun stream(query: Map<String, String>): NexusHttpResponse {
         val limit = query["limit"]?.toIntOrNull() ?: PAGE
@@ -102,7 +146,7 @@ class SyntheticNexus(
         val older = start != null || skip != null
         if (older) {
             if (script.olderPageRequests.incrementAndGet() in script.failOlderPages) throw IOException("synthetic page failure")
-        } else if (script.firstPagesToFail.getAndUpdate { maxOf(0, it - 1) } > 0) {
+        } else if (script.firstPagesToFail.failsNext()) {
             throw IOException("synthetic first-page failure")
         } else {
             arrive()
@@ -197,14 +241,14 @@ class SyntheticNexus(
             replies = 2,
             reposts = 1,
         )
-        add(BO, "A reply to a post further down. Its parent is not shown on the card yet.", replied = postUri(ADA, 5))
+        add(BO, "A reply to a post further down. Open it to see that post.", replied = postUri(ADA, 5))
         add(VIEWER, "", reposted = postUri(ADA, 5))
         add(CY, "Quoting a post with a few words of my own.", reposted = postUri(BO, 9), tags = listOf("quote" to 1))
         add(
             ADA,
             (1..14).joinToString("\n") { "Line $it of a long synthetic post, longer than a card shows in the feed." },
             tags = listOf("long-read" to 4),
-            replies = 7,
+            replies = LONG_THREAD,
             reposts = 3,
         )
         add(NAMELESS, "This author has a profile without a name.")
@@ -233,6 +277,8 @@ class SyntheticNexus(
                 "and https://pubky.app/search?tags=synthetic",
         )
         add(CY, "Never links: tel:+15550100, <pubkyauth://example.invalid?x=1>, javascript:alert(1) and intent://example.invalid#Intent;end")
+        add(CY, "A reply to a post its author has deleted.", replied = postUri(BO, DELETED_ORIGINAL))
+        add(ADA, "A reply to a post this Nexus does not have.", replied = postUri(CY, MISSING_ORIGINAL))
         while (posts.size < POST_COUNT) {
             val number = posts.size + 1
             val author = AUTHORS_WITH_NAMES[number % AUTHORS_WITH_NAMES.size]
@@ -248,7 +294,31 @@ class SyntheticNexus(
     }
 
     private fun deletedOriginal(): NexusPost =
-        post(BO, postId(DELETED_ORIGINAL), base - POST_COUNT * STEP_MILLIS * 2, "", deleted = true)
+        post(BO, postId(DELETED_ORIGINAL), base - POST_COUNT * STEP_MILLIS * 2, "", deleted = true, replies = 1)
+
+    /** [posts] and the replies they count but do not hold, a second apart right after the post they answer. */
+    private fun withReplies(posts: List<NexusPost>): List<NexusPost> {
+        val all = posts.toMutableList()
+        var next = REPLIES_FROM
+        var index = 0
+        // The list grows as it is walked: a reply can have replies.
+        while (index < all.size) {
+            val parent = all[index++]
+            val held = posts.count { it.relationships.replied == parent.details.uri }
+            for (number in 1..(parent.counts.replies.toInt() - held)) {
+                val answersTheLongThread = parent.details.id == postId(LONG_THREAD_POST)
+                all += post(
+                    author = AUTHORS_WITH_NAMES[number % AUTHORS_WITH_NAMES.size],
+                    id = postId(next++),
+                    indexedAt = parent.details.indexedAt + number * REPLY_STEP_MILLIS,
+                    content = "Synthetic reply $number to ${parent.details.id}.",
+                    replied = parent.details.uri,
+                    replies = if (answersTheLongThread && number == 1) 2 else 0,
+                )
+            }
+        }
+        return all
+    }
 
     private fun post(
         author: Author,
@@ -318,11 +388,19 @@ class SyntheticNexus(
         const val POST_COUNT = 42
         const val PAGE = 10
         const val OVERLAP = 2
+
+        /** How many replies post [LONG_THREAD_POST] of the feed has: a first page of 50 and a short second one. */
+        const val LONG_THREAD = 62
+        const val LONG_THREAD_POST = 5
         const val STEP_MILLIS = 7 * 60 * 1000L
         const val DEFAULT_LATENCY_MILLIS = 600L
         private const val DELETED_ORIGINAL = 900
         private const val MISSING_ORIGINAL = 901
         private const val ARRIVED_FROM = 1000
+        private const val REPLIES_FROM = 5000
+        private const val REPLY_STEP_MILLIS = 1000L
+        private const val POST_PATH = "v1/post/"
+        private val NOT_FOUND = NexusHttpResponse(404, ByteArray(0))
         private const val ARRIVAL_STEP_MILLIS = 1000L
 
         private fun pubky(tag: String): String = "synthetic" + "x".repeat(52 - 9 - tag.length) + tag

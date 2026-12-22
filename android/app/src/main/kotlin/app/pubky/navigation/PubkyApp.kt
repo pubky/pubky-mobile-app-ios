@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -20,6 +21,10 @@ import androidx.navigation.compose.rememberNavController
 import app.pubky.AppContainer
 import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
+import app.pubky.home.homeTimelineHolder
+import app.pubky.home.link
+import app.pubky.post.PostDetailRoute
+import app.pubky.posttext.PostLink
 import app.pubky.ui.PlaceholderScreen
 import app.pubky.ui.PubkyBottomBar
 import app.pubky.ui.theme.PubkyColors
@@ -32,8 +37,9 @@ import app.pubky.ui.theme.PubkyColors
  *   bar tap does on iOS.
  * - System back pops the current destination's stack, then returns to Home, then leaves the app.
  * - The navigation controller saves its state in the activity's saved state: rotation and process death restore the
- *   selected destination and every saved back stack. Routes carry no account or content data; Navigation and Compose
- *   also save their own UI state there, such as a screen's scroll position.
+ *   selected destination and every saved back stack. Routes carry no account or content data, only the public address
+ *   of an open post ([PostRoute]); Navigation and Compose also save their own UI state there, such as a screen's scroll
+ *   position.
  * - Edge to edge: the scaffold pads the content for the status bar and cutouts, and the bottom bar pads itself for
  *   the system navigation bar.
  */
@@ -44,6 +50,9 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
     val selected = TopLevelDestination.containing(
         backStackEntry?.destination?.hierarchy?.map { it.route } ?: emptySequence(),
     )
+    // One function for the life of the controller, so the cards it is handed to are not redrawn for it.
+    val openPost: (PostLink.Post) -> Unit = remember(navController) { { navController.openPost(it) } }
+    val reader = container.homeReader
     Scaffold(
         // Tags double as resource IDs, so UI Automator finds what Compose tests find.
         modifier = Modifier.semantics { testTagsAsResourceId = true },
@@ -66,10 +75,24 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
                         when (destination) {
                             TopLevelDestination.Home -> {
                                 // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
-                                val reader = container.homeReader
-                                if (reader != null) HomeTimelineRoute(reader) else HomeScreen(state = container.homeUiState())
+                                if (reader != null) HomeTimelineRoute(reader, openPost) else HomeScreen(state = container.homeUiState())
                             }
                             else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
+                        }
+                    }
+                    if (destination == TopLevelDestination.Home && reader != null) {
+                        composable(PostRoute.pattern) { entry ->
+                            val post = PostRoute.post(entry.arguments) ?: return@composable
+                            // Home is always under its posts; as on iOS, a post it has loaded shows at once.
+                            val home = remember(entry) { navController.getBackStackEntry(destination.startRoute) }
+                            val feed = homeTimelineHolder(reader, home)
+                            PostDetailRoute(
+                                reader = reader,
+                                post = post,
+                                seed = { feed.state.value.posts.firstOrNull { it.link == post } },
+                                openPost = openPost,
+                                back = { navController.back(entry) },
+                            )
                         }
                     }
                 }

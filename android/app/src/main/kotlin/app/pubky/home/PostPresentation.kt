@@ -1,6 +1,7 @@
 package app.pubky.home
 
 import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.PostLink
 import java.util.Locale
 
 /** How long ago a post was indexed, as the card's time shows it (iOS `RelativeTime.string`, Figma "Pubky / Post / Time"). */
@@ -59,6 +60,15 @@ fun actionTarget(post: TimelinePost, viewer: String?): TimelinePost? {
     if (original.isTombstone || original.details.kind == "collection") return null
     return original
 }
+
+/**
+ * The post a card opens (iOS `PostCardView.link(opening:actionTarget:)`): the one its tags and counts belong to, so the
+ * viewer's own plain repost opens its original, else the card's own.
+ */
+fun openedPost(post: TimelinePost, viewer: String?): PostLink.Post = (actionTarget(post, viewer) ?: post).link
+
+/** The link that opens this post. */
+val TimelinePost.link: PostLink.Post get() = PostLink.Post(details.author, details.id)
 
 /**
  * The colour of a tag, as `#RRGGBB` (iOS `TagColor.hex`, the web's `generateRandomColor`): a few brand labels have
