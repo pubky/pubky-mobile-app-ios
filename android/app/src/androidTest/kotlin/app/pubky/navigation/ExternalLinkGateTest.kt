@@ -3,11 +3,14 @@ package app.pubky.navigation
 import android.app.Activity
 import android.app.Instrumentation
 import android.content.Intent
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.StateRestorationTester
-import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -34,7 +37,7 @@ import java.util.Collections
 @RunWith(AndroidJUnit4::class)
 class ExternalLinkGateTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val started: MutableList<Intent> = Collections.synchronizedList(mutableListOf())
@@ -53,19 +56,18 @@ class ExternalLinkGateTest {
     @After
     fun letGo() = instrumentation.removeMonitor(monitor)
 
-    private fun show(confirms: Boolean): StateRestorationTester {
+    private fun show(confirms: Boolean): StateRestorationTester = StateRestorationTester(compose).apply { setContent { Gate(confirms) } }
+
+    @Composable
+    private fun Gate(confirms: Boolean) {
         val policy = object : ViewerPolicy {
             override val blursModerated = true
             override val mutedAuthors = emptySet<String>()
             override val confirmsLinks = confirms
         }
-        return StateRestorationTester(compose).apply {
-            setContent {
-                PubkyTheme {
-                    CompositionLocalProvider(LocalProtections provides Protections(policy = policy)) {
-                        ExternalLinkGate { links = LocalExternalLinks.current }
-                    }
-                }
+        PubkyTheme {
+            CompositionLocalProvider(LocalProtections provides Protections(policy = policy)) {
+                ExternalLinkGate { links = LocalExternalLinks.current }
             }
         }
     }
@@ -74,7 +76,7 @@ class ExternalLinkGateTest {
 
     @Test
     fun itShowsTheWholeAddressAndOpensItOnlyWhenTold() {
-        val restoration = show(confirms = true)
+        show(confirms = true)
         compose.runOnIdle { links.open(url) }
         compose.onNodeWithText(instrumentation.targetContext.getString(R.string.leave_title)).assertIsDisplayed()
         compose.onNodeWithTag(TestTags.LEAVE_ADDRESS).assertTextEquals(url.address)
@@ -84,11 +86,34 @@ class ExternalLinkGateTest {
         assertEquals(emptyList<Intent>(), started.toList())
 
         compose.runOnIdle { links.open(url) }
-        restoration.emulateSavedInstanceStateRestore()
-        assertTrue("still asked after a recreation", asks())
         compose.onNodeWithTag(TestTags.LEAVE_OPEN).performClick()
         compose.waitUntil { started.size == 1 && !asks() }
         assertEquals(url.address, started.single().dataString)
+    }
+
+    @Test
+    fun aRotationKeepsTheQuestion() {
+        // The activity's own content, as in the app: the rule sets its content only once.
+        fun showInActivity() = compose.activityRule.scenario.onActivity { it.setContent { Gate(confirms = true) } }
+        showInActivity()
+        compose.runOnIdle { links.open(url) }
+        compose.waitUntil { asks() }
+
+        compose.activityRule.scenario.recreate()
+        showInActivity()
+        compose.onNodeWithTag(TestTags.LEAVE_ADDRESS).assertTextEquals(url.address)
+    }
+
+    /** A link can carry a token, so nothing of it is in the saved state; and a shell that has left takes its question along. */
+    @Test
+    fun theQuestionIsNotSavedAndClosesWithItsShell() {
+        val restoration = show(confirms = true)
+        compose.runOnIdle { links.open(url) }
+        compose.waitUntil { asks() }
+        restoration.emulateSavedInstanceStateRestore()
+        compose.waitForIdle()
+        assertTrue(!asks())
+        assertEquals(emptyList<Intent>(), started.toList())
     }
 
     @Test

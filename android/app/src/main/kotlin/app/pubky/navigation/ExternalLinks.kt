@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -11,10 +12,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -25,6 +26,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.core.net.toUri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
 import app.pubky.moderation.LocalProtections
 import app.pubky.posttext.InAppLinkResolver
@@ -56,21 +59,35 @@ class ExternalLinks(
 val LocalExternalLinks = staticCompositionLocalOf { ExternalLinks(asks = { false }, ask = {}, browse = {}) }
 
 /**
+ * The address "Leave Pubky?" is open for; null while it is closed. A `ViewModel`, as the picture viewer's holder, so it survives a
+ * rotation and is never in Android's saved state: a link can carry an invite or an access token. After process death the
+ * question is closed.
+ */
+private class LeaveQuestion : ViewModel() {
+    var asked: WebUrl? by mutableStateOf(null)
+}
+
+/**
  * Gives [content] its [LocalExternalLinks] and asks their question over it. Whether it asks is the feed's policy
- * ([LocalProtections]). A question left open comes back after the activity is recreated, and goes with the shell it was asked in.
+ * ([LocalProtections]). A question left open ([LeaveQuestion]) is still there after a rotation, and goes with
+ * the shell it was asked in: when that leaves for any other reason, a login's end say, the question is closed.
  */
 @Composable
 fun ExternalLinkGate(content: @Composable () -> Unit) {
     val context = LocalContext.current
     val protections = LocalProtections.current
-    var asked by rememberSaveable { mutableStateOf<String?>(null) }
-    val links = remember(context, protections) {
-        ExternalLinks(asks = { protections.confirmsLinks }, ask = { asked = it.address }, browse = context::openInBrowser)
+    val question = viewModel { LeaveQuestion() }
+    val activity = LocalActivity.current
+    DisposableEffect(question, activity) {
+        onDispose { if (activity?.isChangingConfigurations != true) question.asked = null }
+    }
+    val links = remember(context, protections, question) {
+        ExternalLinks(asks = { protections.confirmsLinks }, ask = { question.asked = it }, browse = context::openInBrowser)
     }
     CompositionLocalProvider(LocalExternalLinks provides links, content = content)
-    asked?.let(WebUrl::parse)?.let { url ->
-        LeaveDialog(url, dismiss = { asked = null }) {
-            asked = null
+    question.asked?.let { url ->
+        LeaveDialog(url, dismiss = { question.asked = null }) {
+            question.asked = null
             context.openInBrowser(url)
         }
     }
