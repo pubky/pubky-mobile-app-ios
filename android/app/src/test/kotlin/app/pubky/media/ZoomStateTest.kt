@@ -1,5 +1,6 @@
 package app.pubky.media
 
+import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -125,6 +126,27 @@ class ZoomStateTest {
         zoom.transform(MIDDLE, Offset.Zero, 2f)
         zoom.layout(Size(800f, 400f), Size(2048f, 1024f))
         assertEquals("a picture of another shape", 1f, zoom.scale, 0f)
+    }
+
+    /** Else the picture would hang there, and the backdrop stay dimmed. */
+    @Test
+    fun aPictureOnItsWayBackGetsThereWhenOneOfAnotherShapeTakesItsPlace() {
+        val clock = BroadcastFrameClock()
+        val moving = ZoomState(pulled, CoroutineScope(Dispatchers.Unconfined + clock)).apply { layout(PAGE, Size(1000f, 1000f)) }
+        var frame = 0L
+        fun frames(count: Int) = repeat(count) { clock.sendFrame(frame++ * 16_000_000L) }
+        moving.pullBy(200f)
+        moving.returnToPlace()
+        frames(3)
+        assertTrue("halfway: ${moving.pull}", moving.pull > 0f && moving.pull < 200f)
+        moving.layout(PAGE, Size(1000f, 500f))
+        frames(200)
+        assertEquals(0f, moving.pull, 0f)
+
+        moving.pullBy(200f)
+        moving.layout(PAGE, Size(1000f, 1000f))
+        frames(200)
+        assertEquals("a finger still holds it", 200f, moving.pull, 0f)
     }
 
     @Test

@@ -5,6 +5,9 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.view.KeyEvent
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -35,6 +38,7 @@ import app.pubky.debug.SyntheticFile
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.media.LocalMediaViewer
+import app.pubky.media.MediaViewer
 import app.pubky.media.MediaViewerHolder
 import app.pubky.navigation.PubkyApp
 import app.pubky.nexus.EmbeddedPost
@@ -254,6 +258,57 @@ class MediaViewerJourneyTest {
         compose.waitForIdle()
         assertEquals(theirs, viewer.shown?.files)
         assertEquals(2, viewer.shown?.start)
+    }
+
+    /** The card is given another version of its post, as a refresh does, while the viewer is open on it. */
+    @Test
+    fun theViewerFollowsItsPostWhenARefreshChangesIt() {
+        val viewer = MediaViewerHolder()
+        val pictures = (1..3).map { file("$it.png", "image/png") }
+        val film = file("film.mp4", "video/mp4")
+        fun version(files: List<NexusFileDetails>, deleted: Boolean? = null) =
+            post("0000LIVE").let { TimelinePost(it.copy(details = it.details.copy(deleted = deleted)), author = null, attachments = files, original = null) }
+        var shown by mutableStateOf(version(pictures))
+        compose.setContent {
+            CompositionLocalProvider(LocalMediaViewer provides viewer) {
+                PubkyTheme {
+                    PostCard(post = shown, viewer = null, now = 0, openPost = {})
+                    viewer.shown?.let { MediaViewer(it, close = viewer::close, turnedTo = viewer::turnedTo) }
+                }
+            }
+        }
+        fun open(file: NexusFileDetails) {
+            compose.onNodeWithTag(TestTags.media(file.uri), useUnmergedTree = true).performClick()
+            waitFor { exists(TestTags.MEDIA_VIEWER) }
+        }
+        open(pictures[0])
+        compose.onNodeWithTag(TestTags.MEDIA_VIEWER).performTouchInput { swipeLeft() }
+        waitFor { position() == positionText(2, 3) }
+        compose.waitForIdle()
+
+        // One before it more, the one after it gone: the picture swiped to stays.
+        compose.runOnUiThread { shown = version(listOf(film, pictures[0], pictures[1])) }
+        waitFor { position() == positionText(3, 3) }
+        assertTrue(exists(TestTags.viewerPage(pictures[1].uri)))
+        compose.runOnUiThread { shown = version(listOf(film, pictures[0])) }
+        waitFor { !exists(TestTags.MEDIA_VIEWER) }
+
+        open(pictures[0])
+        compose.runOnUiThread { shown = version(emptyList(), deleted = true) }
+        waitFor { !exists(TestTags.MEDIA_VIEWER) }
+
+        // The post in a repost: deleted, then replaced by nothing at all.
+        val quoted = version(pictures)
+        fun quote(original: EmbeddedPost?) = TimelinePost(post("0000QUOTE", reposted = quoted.details.uri), author = null, attachments = emptyList(), original = original)
+        val live = EmbeddedPost(quoted.post, author = null, attachments = pictures)
+        val gone = EmbeddedPost(version(emptyList(), deleted = true).post, author = null, attachments = emptyList())
+        for (next in listOf(gone, null)) {
+            compose.runOnUiThread { shown = quote(live) }
+            compose.waitForIdle()
+            open(pictures[2])
+            compose.runOnUiThread { shown = quote(next) }
+            waitFor { !exists(TestTags.MEDIA_VIEWER) }
+        }
     }
 
     private fun show() = compose.setContent { PubkyTheme { PubkyApp(container = container) } }

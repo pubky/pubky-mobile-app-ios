@@ -879,6 +879,8 @@ Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMed
   viewer on it, and so does the "+N", also on a video. The viewer (`app.pubky.media`, iOS's `MediaViewer`) holds every picture and
   video of that post and no other's, one to a page, with "2/3" when there is more than one, and a close button. A video's page says
   what it is and its name.
+- The viewer follows its post while the card it is in is composed: a refresh that changes the attachments changes its pages, and it closes when
+  the picture on screen, or the post, is gone. A card that is scrolled or rotated away, or gone from the list, leaves it as it is.
 - In the viewer a picture is the `main` variant at the largest size step, 2048 pixels. The card's own, still in memory, stands in until
   it is there, and stays if it cannot be had. Both are drawn to fit the page, so nothing jumps.
 - Zoom (`ZoomState`, iOS's limits): pinch from 1 to 4 times, around the fingers; a double tap goes to 2.5 times at that point, or

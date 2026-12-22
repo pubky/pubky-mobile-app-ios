@@ -46,14 +46,23 @@ internal class MediaOpener(
     }
 }
 
-/** The opener of [post]'s attachments; null without a post to show, or one that is covered, whose viewer closes. */
+/**
+ * The opener of the attachments [post] shows; null when there are none, as in a post that [hidesMedia], being covered or deleted. A
+ * viewer open on the post gets what it shows now, and closes when its picture is gone, or the post from this card.
+ */
 @Composable
-internal fun rememberMediaOpener(post: TimelinePost?, isCovered: Boolean): MediaOpener? {
+internal fun rememberMediaOpener(post: TimelinePost?, hidesMedia: Boolean): MediaOpener? {
     val viewer = LocalMediaViewer.current
     val urls = LocalPictures.current?.urls
     val context = LocalContext.current
-    if (post != null && isCovered) LaunchedEffect(viewer, post.id) { viewer?.cover(post.id) }
-    if (post == null || isCovered || post.attachments.isEmpty()) return null
+    val shown = if (hidesMedia) emptyList() else post?.attachments.orEmpty()
+    val before = remember { arrayOfNulls<String>(1) }
+    LaunchedEffect(viewer, post?.id, shown) {
+        before[0]?.takeIf { it != post?.id }?.let { viewer?.update(it, emptyList()) }
+        post?.let { viewer?.update(it.id, shown) }
+        before[0] = post?.id
+    }
+    if (post == null || shown.isEmpty()) return null
     return remember(post.id, post.attachments, viewer, urls, context) {
         MediaOpener(post.id, post.attachments, viewer, urls) { context.openInBrowser(it) }
     }

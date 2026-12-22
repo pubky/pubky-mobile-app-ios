@@ -28,7 +28,9 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -85,9 +87,17 @@ import kotlinx.coroutines.CoroutineScope
  * A dialog, so a window of its own, as the filter drawer is: system back closes it, and nothing behind it can be reached.
  */
 @Composable
-internal fun MediaViewer(media: ViewedMedia, close: () -> Unit) {
+internal fun MediaViewer(media: ViewedMedia, close: () -> Unit, turnedTo: (NexusFileDetails) -> Unit) {
     // Outside the dialog, whose own saved state is another: the page shown survives rotation.
     val pager = rememberPagerState(initialPage = media.start) { media.files.size }
+    // By file, so the pager stays on the one it shows when others come or go. A post can have the same one twice.
+    val keys = remember(media) {
+        val seen = HashMap<String, Int>()
+        media.files.map { file -> "${seen.merge(file.uri, 1, Int::plus)} ${file.uri}" }
+    }
+    val files by rememberUpdatedState(media.files)
+    val turned by rememberUpdatedState(turnedTo)
+    LaunchedEffect(pager) { snapshotFlow { files.getOrNull(pager.currentPage) }.collect { if (it != null) turned(it) } }
     val pulled = remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     Dialog(
@@ -101,8 +111,8 @@ internal fun MediaViewer(media: ViewedMedia, close: () -> Unit) {
         // The backdrop dims what is behind, as far as the picture is pulled.
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0f) }
-        ViewerContent(pulled, position = pager.currentPage + 1, count = media.files.size, close) {
-            HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
+        ViewerContent(pulled, position = minOf(pager.currentPage + 1, media.files.size), count = media.files.size, close) {
+            HorizontalPager(pager, Modifier.fillMaxSize(), key = keys::get) { page ->
                 val file = media.files[page]
                 if (file.isVideo) VideoPage(file) else PicturePage(file, pulled, scope, close)
             }
@@ -168,7 +178,7 @@ private fun CloseButton(close: () -> Unit, modifier: Modifier) {
 @Composable
 private fun PicturePage(file: NexusFileDetails, pulled: MutableFloatState, scope: CoroutineScope, close: () -> Unit) {
     val phase = rememberFullPicture(file)
-    val zoom = remember(file) { ZoomState(pulled, scope) }
+    val zoom = remember(file.uri) { ZoomState(pulled, scope) }
     var page by remember { mutableStateOf(Size.Zero) }
     if (phase is PicturePhase.Loaded) {
         val picture = Size(phase.image.width.toFloat(), phase.image.height.toFloat())

@@ -70,7 +70,7 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
         LocalProtections provides (container.protections ?: LocalProtections.current),
         LocalMediaViewer provides mediaViewer,
     ) {
-        mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close) }
+        mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
         Scaffold(
             // Tags double as resource IDs, so UI Automator finds what Compose tests find.
             modifier = Modifier.semantics { testTagsAsResourceId = true },

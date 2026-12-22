@@ -112,6 +112,12 @@ fun PostCard(
     val blurred = !deleted && protections.isBlurred(post.id, post.post.tags)
     val embedded = if (deleted || !reposted) null else post.original?.takeUnless { it.isTombstone }?.asTimelinePost()
     val originalBlurred = embedded != null && protections.isBlurred(embedded.id, embedded.post.tags)
+    // Before any return: a viewer open on the post follows it.
+    val media = rememberMediaOpener(post, hidesMedia = deleted || blurred)
+    val originalMedia = rememberMediaOpener(
+        if (deleted || !reposted) null else post.original?.asTimelinePost(),
+        hidesMedia = embedded == null || originalBlurred,
+    )
     if (blurred && post.details.kind == COLLECTION) {
         ModeratedCollection(post.id, modifier) { protections.reveal(post.id) }
         return
@@ -124,8 +130,6 @@ fun PostCard(
     val openOriginalLabel = stringResource(R.string.post_a11y_open_original)
     val revealLabel = stringResource(R.string.post_moderated_show)
     val revealOriginalLabel = stringResource(R.string.post_moderated_show_original)
-    val media = rememberMediaOpener(post.takeUnless { deleted }, blurred)
-    val originalMedia = rememberMediaOpener(embedded, originalBlurred)
     val files = remember(media, originalMedia) { fileActions(listOfNotNull(media, originalMedia)) }
     val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links, mentionNames, author, MAX_LINK_ACTIONS - files.size)
     val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded)
@@ -343,7 +347,7 @@ internal fun ParentPreview(
     val reveal = if (shown != null && protections.isBlurred(shown.id, shown.post.tags)) revealOf(protections, shown) else null
     val revealLabel = stringResource(R.string.post_moderated_show)
     val text = if (reveal != null) null else parent?.let { shownText(it.post.details, textCache) }
-    val media = rememberMediaOpener(shown, isCovered = reveal != null)
+    val media = rememberMediaOpener(parent?.asTimelinePost(), hidesMedia = shown == null || reveal != null)
     val files = remember(media) { fileActions(listOfNotNull(media)) }
     val linkActions = rememberLinkActions(listOfNotNull(text), links, mentionNames, limit = MAX_LINK_ACTIONS - files.size)
     val mediaActions = rememberMediaActions(media, original = null, files, isExpanded = false)

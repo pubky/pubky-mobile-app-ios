@@ -55,14 +55,18 @@ internal class ZoomState(private val pulled: MutableFloatState, private val scop
     private var shape = 0f
     private var running: Job? = null
 
+    /** The way back of a pulled picture: apart from [running], as only a finger may leave it halfway. */
+    private var returning: Job? = null
+
     /**
      * The page's size and that of the picture in it. A picture of the same shape keeps the zoom: it is the full one taking
-     * the place of the card's. Another picture, or a page of another size (a rotation), starts from the whole picture.
+     * the place of the card's. Another picture, or a page of another size (a rotation), starts from the whole picture; one on
+     * its way back from a pull still gets there.
      */
     fun layout(page: Size, picture: Size) {
         val shape = picture.height / picture.width
         if (page == this.page && abs(shape - this.shape) < SAME_SHAPE) return
-        stop()
+        running?.cancel()
         this.page = page
         this.shape = shape
         scale = 1f
@@ -105,7 +109,10 @@ internal class ZoomState(private val pulled: MutableFloatState, private val scop
     }
 
     /** The pulled picture goes back to its place. */
-    fun returnToPlace() = run { animate(pull, 0f) { value, _ -> pulled.floatValue = value } }
+    fun returnToPlace() {
+        stop()
+        returning = scope.launch { animate(pull, 0f) { value, _ -> pulled.floatValue = value } }
+    }
 
     /** The picture goes on from the end of a drag at [velocity] pixels a second, and slows down. */
     fun fling(velocity: Offset) = run {
@@ -138,10 +145,11 @@ internal class ZoomState(private val pulled: MutableFloatState, private val scop
     /** A finger is down: what moves by itself stops where it is. */
     fun stop() {
         running?.cancel()
+        returning?.cancel()
     }
 
     private fun run(animation: suspend () -> Unit) {
-        stop()
+        running?.cancel()
         running = scope.launch { animation() }
     }
 
