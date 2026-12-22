@@ -4,6 +4,7 @@ import app.pubky.moderation.ModeratedUsers
 import app.pubky.moderation.ModerationRules
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.SetSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.descriptors.SerialDescriptor
@@ -417,6 +418,12 @@ class NexusRepository(
         return unique.mapNotNull { found[it] }
     }
 
+    /** The ids of at most [limit] people whose name starts with [prefix]. Not cached, as on iOS. */
+    suspend fun searchUserIdsByName(prefix: String, limit: Int): List<String> = client.get(userIds, endpoints.searchUsersByName(prefix, limit))
+
+    /** The same for a pubky that starts with [prefix]. */
+    suspend fun searchUserIdsById(prefix: String, limit: Int): List<String> = client.get(userIds, endpoints.searchUsersById(prefix, limit))
+
     // Hydration
 
     /**
@@ -550,6 +557,7 @@ class NexusRepository(
     }
 
     companion object {
+        private val userIds = ListSerializer(String.serializer())
         private val flaggedSet = SetSerializer(String.serializer())
         private val usersPage = OffsetPage.serializer(NexusSerializers.user)
 

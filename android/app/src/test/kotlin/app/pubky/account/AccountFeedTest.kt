@@ -4,7 +4,9 @@ import app.pubky.Feed
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
+import app.pubky.compose.ComposerDraft
 import app.pubky.compose.ComposerDraftStore
+import app.pubky.compose.ComposerDrafts
 import app.pubky.compose.PostKind
 import app.pubky.compose.PreparedPost
 import app.pubky.home.AUTHOR
@@ -42,11 +44,13 @@ import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -431,6 +435,42 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         signIn(process, session())
         assertNotNull(process.feed)
         assertFalse(process.isContinued)
+    }
+
+    /** The app goes to the background while the sign-out runs, a little later every time; the composer saves then, whatever ended. */
+    @Test
+    fun noDraftIsLeftByAComposerThatSavesDuringAnExplicitSignOutOrAfterIt() = (0..40).forEach { rounds ->
+        onProcess { process ->
+            restore(process, session())
+            val composer = ComposerDrafts(process.drafts, checkNotNull(process.feed).reader, process.scope)
+            suspend fun save(text: String) = process.scope.launch { composer.save(ComposerDraft(ComposerDraft.Target.Post, text)) }.join()
+            save("before")
+            assertEquals("before", process.drafts.read(PUBKY)?.text)
+
+            process.graph.engine.signOut()
+            process.scope.launch {
+                repeat(rounds) { yield() }
+                save("during")
+            }
+            runCurrent()
+            assertEquals(AccountState.SignedOut(), process.graph.engine.state.value)
+            assertNull("after $rounds rounds", process.drafts.read(PUBKY))
+        }
+    }
+
+    /** The same composer, still there under the next login. */
+    @Test
+    fun aDraftIsNeverSavedUnderAnotherLogin() = onProcess { process ->
+        val session = restore(process, session())
+        val composer = ComposerDrafts(process.drafts, checkNotNull(process.feed).reader, process.scope)
+        composer.save(ComposerDraft(ComposerDraft.Target.Post, "mine"))
+        refuse(process, session)
+        signIn(process, session())
+        composer.save(ComposerDraft(ComposerDraft.Target.Post, "late"))
+        composer.remove()
+        runCurrent()
+        assertNull(composer.read())
+        assertEquals("the end of a login by itself leaves what was saved", "mine", process.drafts.read(PUBKY)?.text)
     }
 
     companion object {

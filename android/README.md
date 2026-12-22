@@ -74,7 +74,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   Only the debug build constructs it (see [Account engine](#account-engine)).
 - The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
   [Viewer preferences](#viewer-preferences)).
-- The write core (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, without a screen. No build
+- The write core and the composer's state (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, without a screen. No build
   constructs it (see [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows
   it, and one draft per account; nothing records or saves either yet.
 - The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
@@ -1737,6 +1737,33 @@ Ids, addresses and JSON are the crate's, through `SocialObjects` (`rust-adapter`
 Tests: `ComposeRulesTest` and `PostWriteServiceTest` (JVM, the second over a scripted session and a stand-in for the crate),
 `ComposeRulesDeviceTest` for what Android's ICU decides, `SocialObjectsContractTest`, and
 [the testnet run](#the-account-against-a-testnet).
+
+### The composer's state
+
+`ComposerModel` is one composer from the first letter until the homeserver has the post: iOS's `ComposerModel`, for posts made of
+text, in its four contexts (a post, a reply, a repost or quote, an edit). It belongs to one login and runs in a scope that outlives
+the activity. No screen shows one yet.
+
+- **The text is the field's alone** (`TextFieldState`). The keyboard and the model change it there, and no state is copied back into it, so
+  what an input method is still composing (Japanese, a dead key, a word that may yet be corrected) is never replaced by an older text.
+- **The limit waits for the keyboard.** Android's keyboards compose nearly every word, so cutting while they do would break it off. What is
+  being composed can run over 2,000; the counter says so and Post is disabled. Once it is committed, as much of it lands as fits
+  (`ComposeRules.fittingEdit`). The counter, the derived tags and the mention search follow the text while it is composed. iOS leaves
+  them alone until then and takes back a whole candidate that does not fit.
+- **Post commits what is being composed first**, and so does the choice of a mention.
+- **One post per attempt.** The first Post prepares it, and trying again sends the same object. Any change of the text or the tags drops it.
+  Post does nothing while a publish runs. Once it is accepted: the draft is forgotten, the tags are written, `OwnPosts` records it, and
+  the composer is done.
+- **The end of the login** (`NexusReader.isOpen`) is asked after every answer: no further step starts, and nothing is recorded or told.
+- **`ComposerDrafts`** is a composer's only way to the draft store. It asks the store before it returns and never once the login has ended.
+  An explicit sign-out ends the login first and removes the drafts after, and the store works in the order it is asked, so no write can come
+  after the removal.
+- **Mentions** (`MentionRules`, `MentionSearch`) are iOS's: the name or pubky before the caret is searched for 250 ms after the last
+  letter, by name and by id, ten people at most, and an answer to older text is dropped. As on iOS and web, muted people are suggested too.
+- What the user is told of a failure is one of six lines (`ComposeFailure`), never what the crate or the homeserver said.
+
+Tests (JVM): `ComposerModelTest` over the real write path and a scripted session, with the composing done as the input connection does it;
+`MentionRulesTest`; `MentionSearchTest` on a controlled clock; `AccountFeedTest` for a draft saved at any moment of a sign-out.
 
 ### What Nexus does not know yet
 

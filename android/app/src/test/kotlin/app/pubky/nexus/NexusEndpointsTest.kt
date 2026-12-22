@@ -54,6 +54,21 @@ class NexusEndpointsTest {
     }
 
     @Test
+    fun typedTextIsOnePartOfThePathWhateverIsInIt() {
+        for ((typed, sent) in listOf(
+            "John Carvalho" to "John%20Carvalho",
+            "a/b?c#d&e=f+g" to "a%2Fb%3Fc%23d%26e%3Df%2Bg",
+            "José 🚀" to "Jos%C3%A9%20%F0%9F%9A%80",
+            "50%" to "50%25",
+            "O'Brien_(x)-1.0!" to "O'Brien_(x)-1.0!",
+            ".." to "%2E%2E",
+        )) {
+            assertEquals("https://nexus.pubky.app/v1/search/users/by_name/$sent?limit=10", endpoints.searchUsersByName(typed, 10))
+        }
+        assertEquals("https://nexus.pubky.app/v1/search/users/by_id/o1gg?limit=5", endpoints.searchUsersById("o1gg", 5))
+    }
+
+    @Test
     fun postUserAndCdnUrls() {
         assertEquals("https://nexus.pubky.app/v1/post/a/p?viewer_id=v", endpoints.postView("a", "p", "v"))
         assertEquals("https://nexus.pubky.app/v1/post/a/p", endpoints.postView("a", "p", null))

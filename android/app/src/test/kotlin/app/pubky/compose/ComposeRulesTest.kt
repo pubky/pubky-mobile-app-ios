@@ -227,4 +227,24 @@ class ComposeRulesTest {
         assertEquals("a", merged("a", "x", max = 0))
         assertEquals("one named twice takes one place", "a b c d e", merged("a b a", "a b c d e f"))
     }
+
+    @Test
+    fun anEditOverTheLimitLandsAsFarAsItFitsWhereItWasMade() {
+        val limit = 10
+        fun assertLands(text: String, caret: Int, before: String, after: String, afterCaret: Int = after.length) =
+            assertEquals("“$before” to “$after”", ComposeRules.Edited(text, caret), ComposeRules.fittingEdit(before, after, afterCaret, limit))
+        assertLands("0123456789", 10, before = "01234567", after = "0123456789ab")
+        assertLands("0123456789", 10, before = "0123456789", after = "0123456789a")
+        assertLands("01abc56789", 5, before = "0156789", after = "01abcdef56789", afterCaret = 8)
+        assertLands("aaaabaaaaa", 6, before = "aaaaaaaa", after = "aaaababaaaa", afterCaret = 7)
+        assertLands("0123456", 7, before = "0123456", after = "0123456👩🏽‍💻")
+        assertLands("👍👍👍👍", 8, before = "👍👍👍👍", after = "👍👍👍👍👎🏽")
+        // Half of a character is shared with what replaced it.
+        assertLands("01234567😁", 10, before = "01234567😀", after = "01234567😁x")
+        // Over the limit already: it only gets shorter, and keeps its end.
+        assertLands("0123456789abc", 13, before = "0123456789abc", after = "0123456789abcd")
+        assertLands("0123456789abc", 1, before = "0123456789abc", after = "x123456789abc", afterCaret = 1)
+        assertLands("0123456789abc", 3, before = "0123456789abc", after = "01xyz3456789abc")
+        assertLands("0123456789ab", 12, before = "0123456789abc", after = "0123456789ab")
+    }
 }

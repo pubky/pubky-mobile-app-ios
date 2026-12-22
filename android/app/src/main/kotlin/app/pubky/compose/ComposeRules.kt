@@ -24,13 +24,19 @@ data class ComposeLimits(
     val postLength: Int,
     /** Tags written with one post, those of its hashtags included. */
     val tags: Int,
+    /** Characters of one tag. */
+    val tagLength: Int = 20,
 ) {
     companion object {
         /** A limit the list lacks is today's, as on iOS. */
         fun from(validationLimitsJson: String): ComposeLimits {
             val limits = Json.parseToJsonElement(validationLimitsJson).jsonObject
             fun limit(name: String) = limits[name]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
-            return ComposeLimits(postLength = limit("postNoteContentMaxLength") ?: 2_000, tags = limit("feedTagsMaxCount") ?: 5)
+            return ComposeLimits(
+                postLength = limit("postNoteContentMaxLength") ?: 2_000,
+                tags = limit("feedTagsMaxCount") ?: 5,
+                tagLength = limit("tagLabelMaxLength") ?: 20,
+            )
         }
     }
 }
@@ -59,11 +65,39 @@ object ComposeRules {
         return if (end == 0) null else replacement.substring(0, end)
     }
 
+    /** A field's text and where its caret is. */
+    data class Edited(val text: String, val caret: Int) {
+        override fun toString(): String = "Edited(<redacted>)"
+    }
+
+    /**
+     * What stays of an edit that made [after], with its [caret], out of [before] in a field that holds [limit]: all of it, or of
+     * what it put in as much as [fittingReplacement] lets land. So a text over the limit only gets shorter.
+     */
+    fun fittingEdit(before: String, after: String, caret: Int, limit: Int): Edited {
+        if (length(after) <= limit) return Edited(after, caret)
+        // What was put in ends at the caret, as after typing and pasting; unless that would make more of the change than it is, as
+        // when the keyboard corrects a word further up.
+        fun startFor(end: Int) = before.substring(0, before.length - end).commonPrefixWith(after.substring(0, after.length - end)).length
+        val shared = before.commonSuffixWith(after).length
+        var end = (after.length - caret).takeIf { it <= shared && it + startFor(it) >= shared + startFor(shared) } ?: shared
+        var start = startFor(end)
+        // Two characters can share a half.
+        if (start > 0 && before[start - 1].isHighSurrogate()) start--
+        if (end > 0 && before[before.length - end].isLowSurrogate()) end--
+        val replaced = before.length - end - start
+        val landed = fittingReplacement(after.substring(start, after.length - end), replaced, before, limit)
+            ?: return Edited(before, start + replaced)
+        return Edited(before.replaceRange(start, start + replaced, landed), start + landed.length)
+    }
+
     /** What the specs count and the write path checks: code points of the trimmed text. Never more than [length]. */
     fun specsLength(text: String): Int = trimmed(text).let { it.codePointCount(0, it.length) }
 
     /** [text] as the specs trim it. Their list is Unicode's `White_Space`, which Kotlin's own `trim` is not. */
-    fun trimmed(text: String): String = text.trim { it in WHITE_SPACE }
+    fun trimmed(text: String): String = text.trim(::isWhiteSpace)
+
+    internal fun isWhiteSpace(char: Char): Boolean = char in WHITE_SPACE
 
     private const val WHITE_SPACE = "\t\n\u000B\u000C\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006" +
         "\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
