@@ -32,7 +32,10 @@ sealed class GrantException : Exception() {
     class Closed : GrantException()
 }
 
-/** What a sign-in asks of the wallet, and the links it opens to come back (`XCallback` in the crate). */
+/**
+ * What a sign-in asks of the wallet, and the links it opens to come back (`XCallback` in the crate). It prints as
+ * redacted: the links hold the attempt's id, and whoever knows that can cancel the attempt.
+ */
 data class SignInRequest(
     /** A comma-separated capability list. */
     val capabilities: String,
@@ -43,7 +46,9 @@ data class SignInRequest(
     val successLink: String,
     val errorLink: String,
     val cancelLink: String,
-)
+) {
+    override fun toString(): String = "SignInRequest(<redacted>)"
+}
 
 /**
  * The crate's grant sign-in and session restore: iOS `GrantAuthClient`. Every suspending call here, and on what it
