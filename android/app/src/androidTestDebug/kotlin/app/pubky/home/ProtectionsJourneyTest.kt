@@ -1,6 +1,7 @@
 package app.pubky.home
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
@@ -81,8 +82,8 @@ class ProtectionsJourneyTest {
             assertNothingOfItIn(id)
             assertTrue(placeholder in spoken(id))
             assertTrue(showAction in actions(id))
+            if (id == repost) assertTrue("the reposter's own words stay", spoken(id).any { it.startsWith("My words") })
         }
-        assertTrue("the reposter's own words stay", spoken(repost).any { it.startsWith("My words") })
         assertEquals(0, count(TestTags.POST_MEDIA, media))
         val hidden = nexus.filesOf(media).map { it.path }
         // The author's picture has arrived, so the post's would have been asked for by now.
@@ -179,6 +180,29 @@ class ProtectionsJourneyTest {
         val last = nexus.compositeIds.last()
         scrollTo(last)
         for (id in nexus.compositeIds) assertEquals(id, !id.startsWith(SyntheticNexus.MO.id), hasKey(id))
+    }
+
+    /** The policy's own set changes in place, and nothing is asked of Nexus again. */
+    @Test
+    fun mutingAndUnmutingChangesTheListOnScreen() {
+        val muted = mutableStateSetOf<String>()
+        show(
+            object : ViewerPolicy {
+                override val blursModerated = true
+                override val mutedAuthors = muted
+            },
+        )
+        val first = nexus.compositeIds.first()
+        val author = first.substringBefore(':')
+        val other = nexus.compositeIds.first { !it.startsWith(author) }
+        waitFor { hasKey(first) && hasKey(other) }
+
+        compose.runOnUiThread { muted += author }
+        waitFor { !hasKey(first) }
+        assertTrue(hasKey(other))
+        compose.runOnUiThread { muted -= author }
+        waitFor { hasKey(first) }
+        assertTrue(hasKey(other))
     }
 
     @Test

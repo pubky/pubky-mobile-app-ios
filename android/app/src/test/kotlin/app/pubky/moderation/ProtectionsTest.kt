@@ -1,5 +1,6 @@
 package app.pubky.moderation
 
+import androidx.compose.runtime.mutableStateSetOf
 import app.pubky.nexus.NexusTag
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,6 +47,19 @@ class ProtectionsTest {
         assertFalse(Protections(rules, Policy(blursModerated = false)).isBlurred("a:1", flagged))
         assertTrue(Protections(rules, policy = null).isBlurred("a:1", flagged))
         assertEquals(emptySet<String>(), Protections(rules, policy = null).mutedAuthors)
+    }
+
+    /** What a list is remembered by: the same set changed in place would compare equal to itself. */
+    @Test
+    fun theMutedAuthorsReadBeforeAChangeStayAsTheyWere() {
+        val muted = mutableStateSetOf("ann")
+        val protections = Protections(rules, Policy(mutedAuthors = muted))
+        val before = protections.mutedAuthors
+        muted += "ben"
+        assertEquals(setOf("ann"), before)
+        assertEquals(setOf("ann", "ben"), protections.mutedAuthors)
+        muted -= "ann"
+        assertEquals(setOf("ben"), protections.mutedAuthors)
     }
 
     @Test

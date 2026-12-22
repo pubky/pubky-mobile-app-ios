@@ -186,8 +186,8 @@ class NexusRepository(
          */
         suspend fun commit() {
             if (writes.isEmpty()) return
-            cache.writeAll(writes, epoch) {
-                if (moderatedUsers.record(flags)) CacheWrite(Key.MODERATED_USERS, flaggedSet, moderatedUsers.flagged) else null
+            cache.writeAll(writes, epoch) { isUnsaved ->
+                if (moderatedUsers.record(flags) || isUnsaved) CacheWrite(Key.MODERATED_USERS, flaggedSet, moderatedUsers.flagged) else null
             }
         }
     }

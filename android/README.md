@@ -1036,6 +1036,8 @@ what iOS stores.
   ones without a request. `fetchUserDetails(pubky)` (`v1/user/{id}/details`) is not cached, as on iOS.
 - The people the moderation account flagged are one more entry (`moderated_users`), written before the pages of the same fetch.
   `activate` reads it in its own locked step, and wipes the cache when it is missing, since the pages would show those people's pictures.
+  When it cannot be saved, its old file is deleted; if that fails too, the pages stay in memory only, never on disk beside an older
+  record. Every later fetch tries to save it again.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
 - `AppContainer` builds the one instance over its directory, once per process, and only in a build with a feed. When
