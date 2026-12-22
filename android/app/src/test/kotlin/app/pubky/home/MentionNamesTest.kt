@@ -14,6 +14,7 @@ import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.bodyStrings
 import app.pubky.nexus.ok
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -49,8 +50,8 @@ class MentionNamesTest {
 
         @Volatile var failing = false
 
-        /** Thrown by the next request, once. */
-        @Volatile var unexpected: Exception? = null
+        /** Thrown by the next request, once: a cancellation that is not the asking scope's own, as a timeout inside is. */
+        @Volatile var cancellation: CancellationException? = null
 
         /** While set, a request waits for [gate] after completing [arrived]. */
         @Volatile var gate: CompletableDeferred<Unit>? = null
@@ -61,8 +62,8 @@ class MentionNamesTest {
             calls += ids
             arrived.complete(Unit)
             gate?.await()
-            unexpected?.let {
-                unexpected = null
+            cancellation?.let {
+                cancellation = null
                 throw it
             }
             if (failing) throw IOException("no route to host")
@@ -83,10 +84,21 @@ class MentionNamesTest {
         main.close()
     }
 
+    /** Thrown by the cache's clock when the next answer is stored, once: outside what [NexusClient] turns into its own. */
+    @Volatile private var storeFailure: RuntimeException? = null
+
+    private fun cacheClock(): Long {
+        storeFailure?.let {
+            storeFailure = null
+            throw it
+        }
+        return clock
+    }
+
     private lateinit var cache: NexusCache
 
     private fun store(server: NameServer): MentionNames {
-        cache = NexusCache(folder.newFolder(), now = { clock })
+        cache = NexusCache(folder.newFolder(), now = ::cacheClock)
         val repository = NexusRepository(
             client = NexusClient(server),
             endpoints = NexusEndpoints(NexusConfiguration("https://nexus.invalid", "https://nexus.invalid/static")),
@@ -165,7 +177,7 @@ class MentionNamesTest {
         val server = NameServer(mapOf(ALICE to "Alice", BOB to "Bob"))
         val gate = CompletableDeferred<Unit>()
         server.gate = gate
-        server.unexpected = IllegalStateException("not a Nexus failure")
+        storeFailure = IllegalStateException("not a Nexus failure")
         val store = store(server)
         store.ask(ALICE)
         server.arrived.await()
@@ -177,6 +189,39 @@ class MentionNamesTest {
         idle()
         assertEquals(listOf(listOf(ALICE), listOf(BOB), listOf(ALICE)), server.calls)
         assertEquals(mapOf(ALICE to "Alice", BOB to "Bob"), store.names.value)
+    }
+
+    @Test
+    fun aCancellationThatIsNotTheScopesOwnLeavesTheQueuedLookupToGoOut() = test {
+        val server = NameServer(mapOf(ALICE to "Alice", BOB to "Bob"))
+        val gate = CompletableDeferred<Unit>()
+        server.gate = gate
+        server.cancellation = CancellationException("a timeout inside the transport")
+        val store = store(server)
+        store.ask(ALICE)
+        server.arrived.await()
+        store.ask(BOB)
+        gate.complete(Unit)
+        idle()
+        assertEquals("the queued lookup went out", mapOf(BOB to "Bob"), store.names.value)
+        store.ask(ALICE, BOB)
+        idle()
+        assertEquals(listOf(listOf(ALICE), listOf(BOB), listOf(ALICE)), server.calls)
+    }
+
+    @Test
+    fun aCancellationThatIsNotTheScopesOwnLeavesTheNextChunkToGoOut() = test {
+        val pubkys = (0..100).map { "x".repeat(49) + it.toString().padStart(3, '0') }
+        val server = NameServer(pubkys.associateWith { "User" })
+        server.cancellation = CancellationException("a timeout inside the transport")
+        val store = store(server)
+        store.ask(*pubkys.toTypedArray())
+        idle()
+        assertEquals("the second chunk went out", setOf(pubkys.last()), store.names.value.keys)
+        store.ask(*pubkys.toTypedArray())
+        idle()
+        assertEquals("only the first is asked for again", listOf(100, 1, 100), server.calls.map { it.size })
+        assertEquals(101, store.names.value.size)
     }
 
     @Test
