@@ -93,9 +93,11 @@ Not yet: signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/posttext/` | Post text as data: the parser, its links and its cache. Plain Kotlin, no Android class. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
-| `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`) and the synthetic Nexus behind Home's feed, in `app.pubky.debug`. |
+| `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`), the scripted account and the real one, in `app.pubky.debug`. |
+| `app/src/synthetic/` | The synthetic Nexus behind Home's feed, its pictures and its cache, also in `app.pubky.debug`. Compiled into the debug and benchmark builds only. |
+| `app/src/benchmark/` | The benchmark build only: `BenchmarkPubkyApplication`, whose Home shows the synthetic feed. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
-| `app/src/testDebug/` | JVM unit tests of `app/src/debug/`, and those that need the debug build's callback scheme (`AuthCallbackTest`). |
+| `app/src/testDebug/` | JVM unit tests of `app/src/debug/` and `app/src/synthetic/`, and those that need the debug build's callback scheme (`AuthCallbackTest`). |
 | `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
 | `app/src/androidTestDebug/` | Compose UI tests of Home's feed and of threads, which only the debug build has; the minified test APK leaves them out. |
 | `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
@@ -104,6 +106,7 @@ Not yet: signing and a launcher icon.
 | `rust-adapter/src/test/` | The adapter's JVM unit tests. |
 | `rust-adapter/src/androidTest/` | The adapter's instrumented tests: they reach its internal API and the generated bindings, so they live in the module and run from its own test APK, which holds the module. `kotlin/app/pubky/rustadapter/testhooks/` drives the test library; the test APK's own manifest and resources (a device admin, a service in a process of its own, a network security config) are here too, never in the app. |
 | `rust-adapter/proguard-test.pro` | R8 rules for that test APK in the minified run only: the test harness (runner, JUnit, test classes). |
+| `macrobenchmark/` | The performance measurements, a test APK of its own over the benchmark build (see [Performance measurements](#performance-measurements)). Nothing depends on it. |
 | `gradle/libs.versions.toml` | Every version: plugins, libraries, SDK levels, build tools and the NDK. |
 | `gradle/verification-metadata.xml` | The SHA-256 of every dependency the build downloads (see [Dependency verification](#dependency-verification)). |
 | `gradle/gradle-daemon-jvm.properties` | The JDK major version the build runs on. |
@@ -117,9 +120,10 @@ Package names (`namespace = "app.pubky"`) are independent of the application ID:
 | `debug` | `app.pubky.mobile.debug` | off | the local debug key | development; installs beside a release build |
 | `release` | `app.pubky.mobile` | on, with resource shrinking | nothing (unsigned) | the store build, once signing is decided |
 | `minified` | `app.pubky.mobile.minified` | on (copies `release`, plus `proguard-minified.pro`) | the local debug key | the minified tests: `RustCrateSmokeTest`, `CrateV1MediaNamesTest`, `NexusDecodingTest` |
+| `benchmark` | `app.pubky.mobile.benchmark` | on (copies `release`) | the local debug key | the [performance measurements](#performance-measurements): the release build over the synthetic feed, profileable and not debuggable. Never distributed |
 
 Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today that is the
-synthetic feed and the scripted account (`src/debug/`, see [Home feed](#home-feed) and
+synthetic feed (`src/synthetic/`, which the benchmark build shares) and the scripted account (`src/debug/`, see [Home feed](#home-feed) and
 [Scripted account](#scripted-account-debug)) and two dependencies from Compose: the preview tooling
 (`ui-tooling`) and the test manifest (`ui-test-manifest`). Every `assemble` of a variant runs
 `check<Variant>SyntheticFeed` (`app/build.gradle.kts`), a marker-based check: it searches the APK's dex files and
@@ -129,7 +133,8 @@ secret, the address of the relay the account engine signs in through, and the di
 string is absent, not that the engine is; that marker stays until the minified and release builds connect a real
 account too. The minified and release
 builds fail if they contain any marker, the debug build fails if it lacks any, so the search is known to find what it
-looks for, and a variant with no APK to search fails. It finds those strings, not every trace of debug code. Its result is in
+looks for, and a variant with no APK to search fails. The `benchmark` build is the one exception, by its name: it
+must hold the feed's three markers and fails on any of the account's or the debug application's. It finds those strings, not every trace of debug code. Its result is in
 `app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
 
 ## Identity
@@ -137,7 +142,7 @@ looks for, and a variant with no APK to search fails. It finds those strings, no
 These are the maintainer's decisions. Each is set in one place; the application ID stops being changeable at the first
 store upload, and the minimum version can be raised later but not usefully lowered once features rely on it.
 
-- **Application ID** `app.pubky.mobile` (the iOS bundle ID), with `.debug` and `.minified` suffixes. Decided by the
+- **Application ID** `app.pubky.mobile` (the iOS bundle ID), with `.debug`, `.minified` and `.benchmark` suffixes. Decided by the
   maintainer on 21 December 2026. Set in
   `applicationId` in `app/build.gradle.kts`. Pubky's Tauri app (`pubky/pubky-app-wrapped`) declares the identifier
   `app.pubky.apps` in `src-tauri/tauri.conf.json`, which Tauri uses as the Android application ID; it commits no
@@ -150,8 +155,8 @@ store upload, and the minimum version can be raised later but not usefully lower
   21 December 2026), and gives the session storage of M3 the Keystore features added in Android 9 (StrongBox, keys
   usable only while the device is unlocked).
 - **Distribution owner** and signing: none. The release build is unsigned and no key is committed.
-- **Callback URL schemes**: `pubkyapp` for release, `pubkyapp-debug` for debug and `pubkyapp-minified` for minified, set
-  by `authCallbackScheme` in `app/build.gradle.kts` (see [Wallet hand-off](#wallet-hand-off)).
+- **Callback URL schemes**: `pubkyapp` for release, `pubkyapp-debug` for debug, `pubkyapp-minified` for minified and
+  `pubkyapp-benchmark` for benchmark, set by `authCallbackScheme` in `app/build.gradle.kts` (see [Wallet hand-off](#wallet-hand-off)).
 
 ## Setup on Linux (x86_64)
 
@@ -291,7 +296,8 @@ checkout (and again after any change under `../rust/`):
 | Minified Rust smoke test and Nexus tests on a running emulator | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest,app.pubky.nexus.CrateV1MediaNamesTest,app.pubky.nexus.NexusDecodingTest` |
 | The adapter's instrumented tests on a running emulator (`connectedDebugAndroidTest` runs them too) | `./gradlew :rust-adapter:connectedDebugAndroidTest` |
 | The same with R8 over the adapter's test APK | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
-| Check that only the debug APK holds the synthetic feed | runs with every `assemble…`; alone: `./gradlew checkMinifiedSyntheticFeed` (or `checkDebugSyntheticFeed`, `checkReleaseSyntheticFeed`) |
+| Measure performance on a running emulator | see [Performance measurements](#performance-measurements) |
+| Check that only the debug and benchmark APKs hold the synthetic feed | runs with every `assemble…`; alone: `./gradlew checkMinifiedSyntheticFeed` (or `checkDebugSyntheticFeed`, `checkReleaseSyntheticFeed`, `checkBenchmarkSyntheticFeed`) |
 | Check an APK's native libraries | `python3 ../scripts/android_rust.py check-apk app/build/outputs/apk/minified/app-minified.apk arm64-v8a x86_64` |
 | What CI runs | `./gradlew assembleDebug assembleMinified assembleDebugAndroidTest lint testDebugUnitTest`, the minified test APKs (`-Ppubky.testBuildType=minified assembleMinifiedAndroidTest :rust-adapter:assembleReleaseAndroidTest`), `check-test-apk` on both and `check-apk` on the debug and minified APKs |
 
@@ -571,6 +577,59 @@ emulator runs in CI: there, arm64-v8a is built and checked statically only. The 
 on the maintainer's MacBook ([An ARM64 emulator on the Mac](#an-arm64-emulator-on-the-mac)), by hand, with each run
 recorded in the acceptance file.
 
+## Performance measurements
+
+`:macrobenchmark` (`ReadingBenchmark`) installs the `benchmark` build and measures it from outside, as Macrobenchmark
+does: the release build, minified and not debuggable, over the [synthetic feed](#synthetic-feed-debug). Its posts and
+pictures are made up inside the app, answers take no time and no new post arrives, so no measurement waits for a network
+or sends a request. Home's pages, posts and replies always arrive. The feed keeps its few pictures that are missing (404) or
+damaged, because they are part of its posts: a run that reaches one asks for it again and fails the same way each time.
+Each measurement first does once, unmeasured, what it measures, so every iteration finds the same pages and all other pictures
+on disk. That first time also fails the run if the flings did not move the list.
+
+| Measurement | What it does | Reports |
+|-------------|--------------|---------|
+| `coldLaunchToFirstContent` | 10 launches in a new process | `timeToInitialDisplayMs` (first frame), `timeToFullDisplayMs` (first frame with posts, which Home reports) |
+| `scrollHome` | 5 times, in a new process: five flings down Home | `frameDurationCpuMs`, `frameOverrunMs`, and the memory in use afterwards (`memory…LastKb`) |
+| `openAndScrollTheLongestText`, `…LongestList`, `…MostPictures` | 5 times each, in a new process: a tap on the article's card in Home, then five flings down it. 50,000 characters, 10,000 list items, 40 pictures shown 2,000 times | the same |
+
+There are no budgets yet. They are set after the first real run, from its numbers. **An emulator's numbers are not a
+phone's**: it runs on the Mac's processor, graphics and disk. They can show that one commit is slower than another on the
+same Mac and image, not how the app feels on a mid-range phone; budgets for that need a phone, and there is none.
+
+On the Mac, with the [ARM64 emulator](#an-arm64-emulator-on-the-mac), nothing else heavy running and the charger in.
+Boot it with `-gpu host` in place of `-gpu swiftshader_indirect`, or the frame times are those of software rendering.
+Leave the animation scales at 1: only the UI tests need them off. Then, from `android/`, with the environment set and
+`../scripts/build-android-rust.sh` run:
+
+```sh
+for s in window_animation_scale transition_animation_scale animator_duration_scale; do
+  ~/Android/Sdk/platform-tools/adb shell settings put global "$s" 1
+done
+./gradlew :macrobenchmark:connectedBenchmarkAndroidTest
+# one measurement:
+./gradlew :macrobenchmark:connectedBenchmarkAndroidTest \
+  -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.macrobenchmark.ReadingBenchmark#scrollHome
+```
+
+The results are the `…-benchmarkData.json` file (every value, with the median and percentiles) and the Perfetto
+traces under `macrobenchmark/build/outputs/connected_android_test_additional_output/`. Macrobenchmark refuses emulators;
+the module lifts that one refusal (`suppressErrors=EMULATOR`), so its names in the file carry an `EMULATOR_` prefix.
+
+It is not part of CI: none of CI's commands compiles it or the `benchmark` build, and Android lint has no task for a
+module of this kind. After a change to the synthetic feed, a test tag it uses or the build types, check that it builds:
+`./gradlew :app:assembleBenchmark :macrobenchmark:assembleBenchmark`.
+
+Record each run here with its date, commit, Mac and emulator image. Medians, with P95 for frames:
+
+| Measurement | Time to first frame | Time to first posts | Frame CPU time P50 / P95 | Frame overrun P50 / P95 | Memory afterwards (RSS anon) | Run |
+|-------------|---------------------|---------------------|--------------------------|-------------------------|------------------------------|-----|
+| Cold launch | not run | not run | n/a | n/a | n/a | not run |
+| Scroll Home | n/a | n/a | not run | not run | not run | not run |
+| Open and scroll the longest text | n/a | n/a | not run | not run | not run | not run |
+| Open and scroll the longest list | n/a | n/a | not run | not run | not run | not run |
+| Open and scroll the most pictures | n/a | n/a | not run | not run | not run | not run |
+
 ## Pins
 
 Looked up on 21 December 2026 from each project's own source. Where the newest release was not taken, the reason is
@@ -598,6 +657,7 @@ given.
 | OkHttp | 5.5.1 (with Okio 3.18.1 and AndroidX Startup 1.2.0, its dependencies) | Maven Central (`com.squareup.okhttp3:okhttp`), the newest release. The Nexus client's HTTP. |
 | kotlinx.serialization | JSON runtime 1.13.0; compiler plugin 2.5.0 (Kotlin's) | Maven Central (`org.jetbrains.kotlinx:kotlinx-serialization-json`), the newest release. The Nexus client's JSON. |
 | Coil (`coil-core`, `coil-network-okhttp`) | 3.7.0 | Maven Central (`io.coil-kt.coil3`), the newest release. Decodes, scales and caches pictures. Its Compose and `ImageView` modules are not used. It moves Okio to 3.18.2 and adds AndroidX ExifInterface 1.4.2. |
+| Macrobenchmark (`benchmark-macro-junit4`), UI Automator (`:macrobenchmark` only, never in the app) | 1.5.0; 2.4.1 | Google Maven (`androidx.benchmark`, `androidx.test.uiautomator`), the newest stable of each, looked up on 22 December 2026. |
 | MockWebServer (tests only) | 5.5.1 (`mockwebserver3`) | Maven Central; OkHttp's own test server, at OkHttp's version. |
 
 ## Dependency verification
@@ -614,7 +674,7 @@ After changing any dependency or plugin version, regenerate the file and review 
 ```sh
 export GRADLE_USER_HOME="$HOME/.cache/gradle-verification-empty"   # empty, so every artifact is downloaded and seen
 ./gradlew --write-verification-metadata sha256 --no-configuration-cache --rerun-tasks \
-  help assembleDebug assembleMinified assembleRelease lint lintMinified testDebugUnitTest assembleDebugAndroidTest
+  help assembleDebug assembleMinified assembleRelease assembleBenchmark lint lintMinified testDebugUnitTest assembleDebugAndroidTest
 ./gradlew --write-verification-metadata sha256 --no-configuration-cache --rerun-tasks \
   -Ppubky.testBuildType=minified assembleMinifiedAndroidTest
 ```
@@ -1031,7 +1091,7 @@ and by `ProtectionsJourneyTest` (emulator).
 ### Synthetic feed (debug)
 
 `app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container reads Home through
-`SyntheticNexus`: a `NexusTransport` that answers the repository's requests itself, so the real repository, cache and
+`SyntheticNexus` (`app/src/synthetic/`): a `NexusTransport` that answers the repository's requests itself, so the real repository, cache and
 screen run unchanged and no request leaves the app. Its host is `synthetic-nexus.invalid` (never resolves), its viewer
 is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholder Cy". Its cache is
 `nexus-cache-synthetic/`, beside and apart from the `nexus-cache/` real accounts use.
@@ -1065,7 +1125,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   with a long title and its first attachment for a cover, which post 22 quotes; 38 has no body, so it is malformed; Fay's has a null cover.
   Ada's collections: a 0.x one with a description and a cover, which post 40 reposts; a v1 one with a cover and a long name; one whose cover is
   on another host; and a malformed one.
-- The longest articles there can be (only in the debug app; tests ask for them with `withLongArticles`), three after post 3: 50,000 characters of text,
+- The longest articles there can be (only in the debug and benchmark apps; tests ask for them with `withLongArticles`), three after post 3: 50,000 characters of text,
   10,000 one-letter list items, and 40 pictures shown 2,000 times.
 - Moderation and mutes (only in the debug app; tests ask for them with `withProtected`), 21 posts between the 42. After the first post: one the
   moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is

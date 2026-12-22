@@ -8,7 +8,8 @@ import app.pubky.rustadapter.PubkyCore
 
 /**
  * Owns the app's single [AppContainer] for the life of the process. Open so that the debug build's application
- * (`src/debug/`) can hand the container its synthetic feed; the minified and release builds use this one as it is.
+ * (`src/debug/`) and the benchmark build's (`src/benchmark/`) can hand the container the synthetic feed; the minified and
+ * release builds use this one as it is.
  */
 open class PubkyApplication : Application() {
     val container: AppContainer by lazy { createContainer() }

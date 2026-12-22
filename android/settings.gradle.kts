@@ -41,3 +41,5 @@ rootProject.name = "pubky-android"
 
 include(":app")
 include(":rust-adapter")
+// Measures the app on a device; nothing depends on it.
+include(":macrobenchmark")
