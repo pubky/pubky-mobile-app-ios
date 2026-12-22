@@ -4,9 +4,14 @@ How the Android app gets built in this repository: eight milestones, M0 to M7, e
 depends on and what must be true before it is called done. The plan was peer reviewed on 17 December 2026 and approved
 by the maintainer on 21 December 2026.
 
-Status as of 21 December 2026: **M0 is done. M1 is in progress: its first slice, M1a, is merged
-([#84](https://github.com/pubky/pubky-native/pull/84)); M1b has not started.** Nothing has run on an Android emulator
-yet. Update the status table when a milestone or slice changes state.
+Status as of 22 December 2026: **M0 is done. M1 is in progress: M1a is merged
+([#84](https://github.com/pubky/pubky-native/pull/84)), and M1b is in progress (its slices
+[#88](https://github.com/pubky/pubky-native/pull/88), [#89](https://github.com/pubky/pubky-native/pull/89),
+[#90](https://github.com/pubky/pubky-native/pull/90), [#96](https://github.com/pubky/pubky-native/pull/96),
+[#98](https://github.com/pubky/pubky-native/pull/98) and [#101](https://github.com/pubky/pubky-native/pull/101) are
+merged; one more, for post bytes, media IDs, limits and typed errors, is in progress).** The instrumented tests run on an
+x86_64 emulator in CI and have run on an arm64-v8a emulator on a Mac
+([acceptance-android.md](acceptance-android.md)). Update the status table when a milestone or slice changes state.
 
 Related documents: [feature-parity.md](feature-parity.md) is the backlog (the row IDs below, such as R1 or W2, are its
 rows). [core-ffi-gaps.md](core-ffi-gaps.md) is a separate discussion with the SDK maintainers that this plan does not
@@ -32,7 +37,7 @@ wait for. [`android/README.md`](../android/README.md) has the Android layout, pi
 | Stage | What a tester can demonstrate | Depends on | Status |
 |---|---|---|---|
 | M0 · Foundation | A clean iOS build with passing checks, CI that routes by path, and a reviewed parity baseline | Approval | Done 21 December 2026 |
-| M1 · Native integration | Install on an Android emulator and exercise the shared Rust crate in a minified build | M0, a working emulator | In progress: M1a merged, M1b not started |
+| M1 · Native integration | Install on an Android emulator and exercise the shared Rust crate in a minified build | M0, a working emulator | In progress: M1a merged; M1b in progress, its last slice open |
 | M2 · Reader preview | Browse, scroll, open threads and recover offline, including posts with older attachments | M1; fixture work can start earlier | Not started |
 | M3 · Returning accounts | Restore a session, migrate a legacy account and load viewer preferences safely | M1, Android wallet contract checks | Not started |
 | M4 · Daily-use alpha | Sign in with either wallet, read, post and reply without duplicate writes | M2 and M3, wallet tests on the emulator | Not started |
@@ -91,7 +96,7 @@ Exit criteria, met: a clean clone builds with an empty Gradle cache (run on Linu
 planner routes Android paths to it and nowhere else. Not run: the Apple Silicon setup steps, and anything on an
 emulator, which is not part of M1a.
 
-### M1b · The Rust crate on Android (not started)
+### M1b · The Rust crate on Android (in progress)
 
 - Keep the versions pinned on `main`: Rust 1.99.1, `pubky` 0.20.0 (`pkarr` 9.0.0) and UniFFI 0.25.3. Build the crate
   for `arm64-v8a` and `x86_64` with target-scoped toolchains and generate the Kotlin bindings with the matching host
@@ -106,6 +111,14 @@ emulator, which is not part of M1a.
   instrumentation-only Rust callback driver in the minified test variant. Keep debug and test hooks out of production.
 - Verify: ABI contents, 16 KiB ELF and APK alignment, post bytes, media IDs, limits, typed errors, cancellation and TLS
   against a controlled server.
+
+Merged so far: the crate built for both ABIs with Kotlin bindings (#88); `rust-adapter` calling it, with the TLS
+verifier initialised at start (#89); the CI emulator job (#90); symbolic links reported by `check-libs` (#96);
+coroutine cancellation bridged to `CancelToken` and UniFFI objects closed after in-flight calls (#98); real TLS
+handshakes and Rust-to-Kotlin callbacks through a test-only Rust library (#101). Still to come: post bytes, media IDs,
+limits and typed errors. On 22 December 2026 the setup steps for Apple Silicon were run on a MacBook, and every
+instrumented test, the minified smoke test, the adapter's tests (debug and R8) and a minified cold start passed on an
+arm64-v8a emulator with 16 KiB pages (`acceptance-android.md`).
 
 Exit criteria for M1: a debug APK installs, and the minified build runs a smoke test that calls the crate, on an
 Android emulator (`x86_64` in CI; `arm64-v8a` on a Mac). Where no ARM64 emulator is available, `arm64-v8a` is checked
