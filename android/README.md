@@ -1692,7 +1692,7 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
 | `signIn`, `revokedWhileDead` | The same when the grant is revoked before the app starts |
 | `pendingBeforeKill`, `approvedAfterKill` | The new process waits for the same attempt, without a wallet, and the approval that comes then signs in |
 | `signerRefuses` | The link's own `x-cancel` and `x-error` end the attempt with their notices and leave nothing behind |
-| `signIn`, `publishAndReply` | The [write service](#writing-posts) stores a post, its tags and a reply, byte for byte as prepared |
+| `signIn`, `publishAndReply` | The [write service](#writing-posts) stores a post and a reply, byte for byte as prepared, and one file for each of the post's two tags, with its target and label |
 | … `lostAnswerThenRetry` | A PUT is stored and its answer thrown away above the crate; the retry leaves one post with the same bytes |
 | … `editKeepsTheRest` | An edit adds a version with the new text, and keeps a file and a member the app does not know |
 | … `deleteLeavesNothing` | A post and its edit are gone, the other posts are not, and deleting it again is no failure |
@@ -1714,7 +1714,8 @@ the crate. A domain typed alone counts as a link when linkify-it, web's link fin
 is copied into the rules, where iOS asks the system's detector.
 
 **`PostWriteService`** belongs to one login, and sends everything through `SessionHolder.perform` as that login: after a
-sign-out or a switch of accounts nothing more is written, not even by a later login of the same pubky.
+sign-out or a switch of accounts nothing more is written, not even by a later login of the same pubky. A prepared post carries
+the login it was made in, and the service of any other login refuses it and its tags.
 
 1. `prepare` makes the post, a reply or a repost, once per attempt, and sends nothing. The crate mints the id from the time.
 2. `publish` PUTs that object at its own URL. A failure may be a lost answer, so the caller keeps the object and sends the same

@@ -19,7 +19,8 @@ import kotlinx.serialization.json.Json
  * the tags is another attempt.
  */
 data class PreparedPost(
-    val author: String,
+    /** The login it was made in, and the only one it is sent as. */
+    val login: SessionLogin,
     val version: PostVersion,
     /** The text as it is stored: trimmed. */
     val content: String,
@@ -42,7 +43,9 @@ data class PreparedPost(
 }
 
 /** Which tags of a post were written. One that was not does not undo the post. */
-data class TagOutcome(val written: List<String>, val failed: List<String>)
+data class TagOutcome(val written: List<String>, val failed: List<String>) {
+    override fun toString(): String = "TagOutcome(<redacted>)"
+}
 
 /**
  * Writes posts, replies, reposts, edits and deletions to the signed-in user's homeserver: iOS's `PostWriteService` over the
@@ -101,14 +104,21 @@ class PostWriteService(
         }
     }
 
-    /** Sends [post]. After any failure it can be sent again as it is, whether or not the first one arrived. */
+    /**
+     * Sends [post]. After any failure it can be sent again as it is, whether or not the first one arrived.
+     * [WriteException.NotSignedIn] for a post made in another login, also one of the same pubky.
+     */
     suspend fun publish(post: PreparedPost) {
-        if (post.author != login.owner) throw WriteException.NotSignedIn()
+        checkLogin(post)
         send { it.putText(post.version.versionUrl, post.version.json) }
     }
 
-    /** Writes the tags of a [post] that was accepted, one after the other. One that fails is reported, and the next is tried. */
+    /**
+     * Writes the tags of a [post] that was accepted, one after the other. One that fails is reported, and the next is tried.
+     * [WriteException.NotSignedIn] as for [publish]; when the login ends on the way, the tags not written yet have failed.
+     */
     suspend fun writeTags(post: PreparedPost): TagOutcome {
+        checkLogin(post)
         val (written, failed) = post.tagLabels.partition { label ->
             try {
                 val tag = built { objects.createTag(login.owner, post.tagTarget, label) }
@@ -147,6 +157,10 @@ class PostWriteService(
 
     private fun publicVersions(id: String) = built { objects.postUrl(login.owner, id) } + "/"
 
+    private fun checkLogin(post: PreparedPost) {
+        if (post.login != login) throw WriteException.NotSignedIn()
+    }
+
     private fun checkLength(content: String, mayBeEmpty: Boolean) {
         val length = ComposeRules.specsLength(content)
         if (length > limits.postLength || (length == 0 && !mayBeEmpty)) throw WriteException.Rejected()
@@ -155,7 +169,7 @@ class PostWriteService(
     private fun prepared(version: PostVersion, tagLabels: List<String>): PreparedPost {
         val stored = StoredPost.read(version.json)
         return PreparedPost(
-            author = login.owner,
+            login = login,
             version = version,
             content = stored.content,
             kind = stored.kindOrNull ?: throw InvalidObjectException(),
@@ -193,6 +207,8 @@ private data class StoredPost(
     val embed: String? = null,
     val attachments: List<Attachment> = emptyList(),
 ) {
+    override fun toString(): String = "StoredPost(<redacted>)"
+
     @Serializable
     data class Attachment(val uri: String)
 

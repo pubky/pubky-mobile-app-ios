@@ -227,6 +227,7 @@ class TestnetAccountTest {
         writer.assertStored(post)
         writer.assertStored(reply)
         val tags = writer.list("pubky://${writer.login.owner}/pub/social/v1/tags/").map { writer.read(it)!! }
+        assertEquals("one file per tag", 2, tags.size)
         assertEquals(
             setOf("art", "pubky").map { post.version.url to it }.toSet(),
             tags.map { JSONObject(it) }.map { it.getString("uri") to it.getString("label") }.toSet(),

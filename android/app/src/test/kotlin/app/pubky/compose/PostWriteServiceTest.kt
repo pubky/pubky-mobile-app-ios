@@ -59,6 +59,7 @@ class PostWriteServiceTest {
         assertEquals("a reply's tags are its own", post.version.url, post.tagTarget)
         assertEquals(PostKind.LINK, service.prepare(" example.com ").kind)
         assertFalse("its text is not printed", "Olá" in post.toString())
+        assertFalse("nor are its tags", "art" in TagOutcome(listOf("art"), listOf("art")).toString())
         assertTrue(session.writes.isEmpty() && session.reads.isEmpty())
     }
 
@@ -207,12 +208,26 @@ class PostWriteServiceTest {
     }
 
     @Test
-    fun aPostOfAnotherAccountIsNotSent() = runTest {
-        val post = service.prepare("Hello")
-        val next = homeserver("other-pubky")
-        val later = PostWriteService(holder, holder.install(next), objects)
-        assertFails<WriteException.NotSignedIn> { later.publish(post) }
-        assertTrue(next.writes.isEmpty())
+    fun aPostIsNotPublishedByTheServiceOfALaterLogin() = runTest {
+        val post = service.prepare("Hello", explicitTags = listOf("a"))
+        forEachLaterLogin { later -> later.publish(post) }
+    }
+
+    @Test
+    fun aPostsTagsAreNotWrittenByTheServiceOfALaterLogin() = runTest {
+        val post = service.prepare("Hello", explicitTags = listOf("a"))
+        service.publish(post)
+        forEachLaterLogin { later -> later.writeTags(post) }
+    }
+
+    /** [write] is refused, and nothing sent, by a new service after a sign-in of the same pubky and after one of another. */
+    private suspend fun forEachLaterLogin(write: suspend (PostWriteService) -> Unit) {
+        for (pubky in listOf(PUBKY, "other-pubky")) {
+            val next = homeserver(pubky)
+            val later = PostWriteService(holder, holder.install(next), objects)
+            assertFails<WriteException.NotSignedIn> { write(later) }
+            assertTrue("$pubky sent something", next.writes.isEmpty() && next.reads.isEmpty())
+        }
     }
 
     @Test
