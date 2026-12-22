@@ -2,6 +2,8 @@ package app.pubky.session
 
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -126,13 +128,35 @@ internal fun encodeRecord(record: JsonObject): ByteArray = try {
     throw SessionStoreException(StoreFailure(StoreFailure.Source.ENCODING, error.javaClass.simpleName))
 }
 
-/** Null for anything but a JSON object in valid UTF-8. The parser's errors quote their input, so none leaves here. */
+/**
+ * Requires valid UTF-8 and a JSON object accepted by kotlinx.serialization. Also rejects invalid unquoted primitive values in
+ * the parsed tree. Null for anything else: the parser's errors quote their input, so none leaves here.
+ */
 internal fun decodeRecord(bytes: ByteArray): JsonObject? = try {
-    Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject
+    (Json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true)) as? JsonObject)?.takeIf(::isStrictJson)
 } catch (_: CharacterCodingException) {
     null
 } catch (_: SerializationException) {
     null
+}
+
+private val JSON_NUMBER = Regex("-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?")
+
+/** kotlinx.serialization takes any unquoted word for a value, anywhere in the document. Not recursive: nesting has no limit. */
+private fun isStrictJson(root: JsonElement): Boolean {
+    val left = ArrayDeque(listOf(root))
+    while (left.isNotEmpty()) {
+        when (val element = left.removeLast()) {
+            is JsonObject -> left.addAll(element.values)
+            is JsonArray -> left.addAll(element)
+            is JsonPrimitive -> {
+                val isValue = element.isString || element.content in setOf("null", "true", "false") ||
+                    JSON_NUMBER.matches(element.content)
+                if (!isValue) return false
+            }
+        }
+    }
+    return true
 }
 
 // Strict about JSON types, as iOS's decoder is: "1" is not a number and 1 is not a string.

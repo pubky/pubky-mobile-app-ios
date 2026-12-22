@@ -144,6 +144,16 @@ internal val profileMissingCopy = StatusCopy(
     buttons = listOf(StatusButton(R.string.profile_missing_retry, StatusAction.RETRY), SignOut),
 )
 
+/** Android's own: signed in, but whom the viewer muted or whether they blur is not known. iOS goes on with its defaults. */
+internal val preferencesUnavailableCopy = StatusCopy(
+    TestTags.SCREEN_PREFERENCES_UNAVAILABLE,
+    R.string.preferences_unavailable_title,
+    R.string.preferences_unavailable_body,
+    R.string.preferences_unavailable_note,
+    icon = R.drawable.ic_triangle_alert,
+    buttons = listOf(StatusButton(R.string.restore_failed_retry, StatusAction.RETRY), SignOut),
+)
+
 /**
  * One screen for every [StatusCopy], so that one following another changes its texts in place: TalkBack is told the new
  * title, as the pane's, and the new body, a live region. System back is not taken: it leaves the app, and whatever is under

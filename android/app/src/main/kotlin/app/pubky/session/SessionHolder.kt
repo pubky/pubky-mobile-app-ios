@@ -50,6 +50,9 @@ class SessionHolder {
         dropped
     }
 
+    /** Whether [login] has not ended, for an answer that did not come through [perform]. */
+    fun isCurrent(login: SessionLogin): Boolean = synchronized(lock) { this.login == login }
+
     /**
      * Runs one authenticated call as [pinned]. Throws [NotSignedInException] unless that is still the current login.
      *

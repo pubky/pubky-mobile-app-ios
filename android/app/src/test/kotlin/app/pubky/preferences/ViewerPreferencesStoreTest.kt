@@ -1,0 +1,76 @@
+package app.pubky.preferences
+
+import app.pubky.session.PUBKY
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ViewerPreferencesStoreTest {
+    @get:Rule
+    val disk = TemporaryFolder()
+    private val directory get() = disk.root.resolve("viewer-preferences")
+    private val full = SavedPreferences(ViewerSettings(false, 7, 2), setOf("someone", "another"))
+
+    private fun TestScope.store() = ViewerPreferencesStore(directory, UnconfinedTestDispatcher(testScheduler))
+
+    @Test
+    fun aCopySurvivesInItsOwnFilePerAccountWithTheHalvesItHas() = runTest {
+        store().write(PUBKY, full)
+        store().write("mutes-only", SavedPreferences(mutes = emptySet()))
+        store().write("settings-only", SavedPreferences(settings = ViewerSettings()))
+        assertEquals(full, store().read(PUBKY))
+        assertEquals(SavedPreferences(mutes = emptySet()), store().read("mutes-only"))
+        assertEquals(SavedPreferences(settings = ViewerSettings()), store().read("settings-only"))
+        assertNull(store().read("nobody"))
+        assertEquals(setOf("$PUBKY.json", "mutes-only.json", "settings-only.json"), directory.list()?.toSet())
+    }
+
+    @Test
+    fun aDamagedOrForeignCopyIsNoneAndCanBeReplaced() = runTest {
+        store().write("someone-else", full)
+        val file = directory.resolve("$PUBKY.json")
+        directory.resolve("someone-else.json").copyTo(file)
+        assertNull("another account's", store().read(PUBKY))
+
+        val damaged = listOf(
+            "", "{", "[]", "{}",
+            """{"pubky":"$PUBKY","mutes":{}}""",
+            """{"pubky":"$PUBKY","mutes":["someone",1]}""",
+            """{"pubky":"$PUBKY","settings":[]}""",
+            """{"pubky":"$PUBKY","settings":{"updatedAt":1,"version":1}}""",
+        )
+        for (text in damaged) {
+            file.writeText(text)
+            assertNull(text, store().read(PUBKY))
+        }
+        store().write(PUBKY, full)
+        assertEquals(full, store().read(PUBKY))
+    }
+
+    @Test
+    fun removingOthersKeepsOneAndRemovingAllKeepsNone() = runTest {
+        store().removeAll()
+        store().write(PUBKY, full)
+        store().write("someone-else", full)
+        directory.resolve("someone-else.tmp").writeText("left by a killed process")
+        store().removeOthers(PUBKY)
+        assertEquals(listOf("$PUBKY.json"), directory.list()?.toList())
+        store().removeAll()
+        assertEquals(0, directory.list()?.size)
+    }
+
+    @Test
+    fun aWriteThatFailsIsDropped() = runTest {
+        directory.writeText("a file where the directory should be")
+        store().write(PUBKY, full)
+        assertNull(store().read(PUBKY))
+        store().removeAll()
+    }
+}
