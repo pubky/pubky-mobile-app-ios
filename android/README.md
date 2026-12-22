@@ -1162,7 +1162,8 @@ what iOS stores.
   A post Home lists opens from Home's page without its replies. Not kept: later pages and a profile's tags. A mention or a tagger looked
   up more than ten minutes ago shows its short key offline.
 - Nothing watches the network, as on iOS: once it is back, a pull, Retry or reaching the end of a list asks Nexus, and nothing does by itself.
-  A stale entry whose refresh fails stays; on Home the reason stands above the list, on a post or profile nothing says so.
+  A stale entry whose refresh fails stays; on Home the reason stands above the list, on a post or profile nothing says so. An empty
+  one does not: a cached page of Home, or of a post's replies, without a post turns into the error, as there is nothing to keep.
 - A real account is restored with its homeserver, as on iOS: opened offline, it shows "Couldn't restore your session" and none of
   this until Retry works.
 - `AppContainer` builds the one instance over the synthetic feed's directory and `RealNexus` the one over `nexus-cache/`, each once per
