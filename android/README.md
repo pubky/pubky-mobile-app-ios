@@ -608,9 +608,10 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
   post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
   (`PostCardSemanticsTest`). It is a button: activating it opens the post. "Open the original post" is an action of the
   card, and so is each web or post link in the text, and in the reposted post's ("Open link: example.com", or the whole
-  address when two links share a host), and not also a link inside the text. A card offers its first 24 links, so 25
-  actions at most: Compose fails on an item with 32 or more. Later links can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule is
-  40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
+  address when two links share a host; "post by @…", with the post's id when two share an author), and not also a link
+  inside the text. A card offers its first 24 links, so 25 actions at most: Compose fails on an item with 32 or more.
+  Later links can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule
+  is 40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
   reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
 
 What survives what:
@@ -648,9 +649,10 @@ differently.
   IPv6 literal, a port over 65535 and a host over 253 characters are text.
 - A link cut off by the card's line limit takes no taps; it is still among the card's actions for TalkBack.
 - Content over 2,000 code points, the crate's limit for these kinds, is shown as it is, so the parser's work is bounded.
-- What can be tapped is decided in one place, `PostLinkHandler.actionFor`: a web link opens in the browser and a post on
-  its own screen; a profile or tag has no screen yet, so its text looks like the text around it, takes no taps of its own
-  (a tap there opens the card's post, as anywhere on the card) and is not offered to TalkBack.
+- What can be tapped is decided in one place, `PostLinkHandler.actionFor`: a web link opens in the browser, in a task of
+  its own (`FLAG_ACTIVITY_NEW_TASK`), and a post on its own screen; a profile or tag has no screen yet, so its text
+  looks like the text around it, takes no taps of its own (a tap there opens the card's post, as anywhere on the card)
+  and is not offered to TalkBack.
 - `PostTextCache` keeps each parse, by content, within iOS's budget (400,000 characters, least recently used out first).
 - `MentionNames` (in `app.pubky.home`) is iOS's: the mentions on screen are looked up together through the repository's
   cache-first `fetchUserDetails`, as the feed's viewer, and asked for again after 10 minutes, or the next time they are
@@ -685,11 +687,15 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
   and the cached post and replies show before the first request. A post Home has loaded shows at once. A failure shows only where
   there is nothing to show instead; a refresh that fails leaves what is there without a word. Pull to refresh, or the
   list's Refresh action, is the retry, as on iOS: the errors have no button.
-- Paging: replies come 50 at a time, the next page when the last reply is on screen, from one past the time the last reply
-  was indexed (`end`, the web's cursor for an ascending stream). Home's rules hold: a page asked for before a refresh is
-  dropped, repeats are left out, only a short page is the end, a failed one shows "Couldn't load more." with Try again.
+- Paging: replies come 50 at a time, the next page when the last reply is on screen, from the time the last reply was
+  indexed (`end`, which is inclusive), so replies indexed in the same millisecond are not skipped at a page boundary. The
+  web starts one millisecond later and skips them. As on Home, a page asked for before a refresh is dropped, repeats are
+  left out, and a failed page shows "Couldn't load more." with Try again. The end is an answer with fewer than 50 entries,
+  counting malformed and repeated ones (the count is cached with the first page), or a full one that brings nothing new:
+  a page or more of replies in one millisecond cannot be paged past.
+- A refreshed post that answers another post than before gets that parent, and one that answers none loses it.
 - Accounts: the holder reads through the viewer's `NexusReader`, so after another account takes the cache nothing late is
-  shown or stored, as on Home.
+  shown or stored, nor told as a failure.
 - Navigation (`PostRoute`): posts open on Home's back stack, each its own entry with its own holder and scroll position, so
   back returns to the same place at every level and asks for nothing. Opening the post already on top does nothing
   (iOS's `Router.push`), so a second quick tap opens nothing more, and a second quick tap on Back goes back once.

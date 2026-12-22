@@ -77,8 +77,8 @@ class PostDetailViewModelTest {
     private fun test(body: suspend TestScope.() -> Unit) = runTest(timeout = 10.seconds) { body() }
 
     /**
-     * Nexus with one post, [POST], its [parent] and its replies: answers what is in these fields, 404 for a null post and a
-     * dropped connection for a path in [failing].
+     * Nexus with one post, [POST], its [parent] (or [otherParent], under the id [OTHER_PARENT]) and its replies: answers what
+     * is in these fields, 404 for a null post and a dropped connection for a path in [failing].
      */
     private class FakeThread(
         var post: String? = post(POST, "the post"),
@@ -86,6 +86,7 @@ class PostDetailViewModelTest {
         var firstReplies: String = replies("R", 1_000, 3),
         var laterReplies: (NexusHttpRequest) -> String = { "[]" },
     ) : NexusTransport {
+        var otherParent: String? = post(OTHER_PARENT, "the other parent")
         val requests = mutableListOf<NexusHttpRequest>()
         val failing = mutableSetOf<Kind>()
         private val holding = mutableSetOf<Kind>()
@@ -109,7 +110,7 @@ class PostDetailViewModelTest {
             val fails = kind in failing
             val body = when (kind) {
                 Kind.POST -> post
-                Kind.PARENT -> parent
+                Kind.PARENT -> if (request.path.endsWith("/$OTHER_PARENT")) otherParent else parent
                 Kind.REPLIES -> firstReplies
                 Kind.LATER -> laterReplies(request)
                 Kind.USERS -> request.bodyStrings("user_ids").joinToString(",", "[", "]") { Fixtures.userJson(it, "Author") }
@@ -279,6 +280,33 @@ class PostDetailViewModelTest {
         assertEquals("the parent", holder.parentContent)
     }
 
+    /** Told once by a refresh and once by a stale cache, with the request for the old parent still out when the post arrives. */
+    @Test
+    fun aRefreshedPostThatAnswersAnotherPostOrNoneChangesTheParent() = test {
+        val before = { FakeThread(post = post(POST, "the post", replied = PARENT), parent = post(PARENT, "the parent")) }
+        for ((replied, expected) in listOf(OTHER_PARENT to "the other parent", null to null)) {
+            for (fromCache in listOf(false, true)) {
+                cache().removeAll()
+                var nexus = before()
+                var holder = opened(nexus)
+                assertEquals("the parent", holder.parentContent)
+                if (fromCache) {
+                    now += 6.minutes.inWholeMilliseconds
+                    nexus = before()
+                }
+                nexus.post = post(POST, "edited", replied = replied)
+                nexus.hold(Kind.PARENT)
+                if (fromCache) holder = opened(nexus) else holder.refresh()
+                advanceUntilIdle()
+                nexus.releaseHeld()
+                advanceUntilIdle()
+
+                assertEquals("edited", holder.content)
+                if (expected == null) assertEquals(ParentState.None, holder.now.parent) else assertEquals(expected, holder.parentContent)
+            }
+        }
+    }
+
     // Paging
 
     @Test
@@ -294,10 +322,56 @@ class PostDetailViewModelTest {
         assertNull("one page at a time", holder.loadMore())
         advanceUntilIdle()
 
-        assertEquals("1050", nexus.requests.last { it.queryValue("end") != null }.queryValue("end"))
+        assertEquals("1049", nexus.requests.last { it.queryValue("end") != null }.queryValue("end"))
         assertEquals((0 until 60).map { "R$it" }, holder.replyIds)
         assertTrue(holder.now.reachedEnd)
         assertNull("the end is final", holder.loadMore())
+    }
+
+    @Test
+    fun repliesIndexedTogetherAcrossAPageBoundaryAreAllReached() = test {
+        // R48 to R52 share a time; the first page ends between them.
+        val all = (0 until 55).map { "R$it" to if (it in 48..52) 1_048L else 1_000L + it }
+        val holder = opened(paged(all.map { (id, at) -> reply(id, at) to at }))
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(all.map { it.first }, holder.replyIds)
+        assertTrue(holder.now.reachedEnd)
+    }
+
+    /** More replies in one millisecond than a page holds: there is no cursor past them, so asking again would never stop. */
+    @Test
+    fun aFullPageThatBringsNothingNewIsTheEnd() = test {
+        val holder = opened(paged((0 until 60).map { reply("R$it", 1_000) to 1_000L }))
+        assertFalse(holder.now.reachedEnd)
+        holder.loadMore()
+        advanceUntilIdle()
+        assertEquals(50, holder.replyIds.size)
+        assertTrue(holder.now.reachedEnd)
+        assertNull(holder.loadMore())
+    }
+
+    /** 50 entries came back, whatever became of them, on a fetched first page, on the same page from the cache, and on a later one. */
+    @Test
+    fun aFullPageWithARepeatOrAMalformedEntryIsNotTheEnd() = test {
+        for (odd in listOf(reply("R3", 1_003), "{\"details\":null}")) {
+            cache().removeAll()
+            val entries = (0 until 110).map { (if (it == 10 || it == 60) odd else reply("R$it", 1_000L + it)) to 1_000L + it }
+            val expected = (0 until 110).filter { it != 10 && it != 60 }.map { "R$it" }
+            val fetched = opened(paged(entries))
+            val relaunched = paged(entries)
+            val cached = opened(relaunched)
+            assertEquals(0, relaunched.count(Kind.REPLIES))
+            for (holder in listOf(fetched, cached)) {
+                assertEquals(49, holder.replyIds.size)
+                repeat(3) {
+                    holder.loadMore()
+                    advanceUntilIdle()
+                }
+                assertEquals(expected, holder.replyIds)
+                assertTrue(holder.now.reachedEnd)
+            }
+        }
     }
 
     @Test
@@ -347,6 +421,7 @@ class PostDetailViewModelTest {
         val cache = cache()
         val nexus = FakeThread(firstReplies = replies("R", 1_000, 50), laterReplies = { replies("S", 2_000, 1) })
         val holder = opened(nexus, cache)
+        val before = holder.now
         nexus.post = post(POST, "late")
         nexus.firstReplies = replies("LATE", 5_000, 3)
         nexus.hold(Kind.POST, Kind.REPLIES, Kind.LATER)
@@ -360,7 +435,7 @@ class PostDetailViewModelTest {
 
         assertEquals("the post", holder.content)
         assertEquals((0 until 50).map { "R$it" }, holder.replyIds)
-        assertNull(holder.now.pagingError)
+        assertEquals("no phase says it failed", before, holder.now)
         val id = "$AUTHOR:$POST"
         assertNull(cache.read(NexusRepository.Key.post(id, Fixtures.VIEWER), TimelinePost.serializer()))
         assertNull(cache.read(NexusRepository.Key.replies(id, Fixtures.VIEWER), TimelinePage.serializer()))
@@ -369,16 +444,26 @@ class PostDetailViewModelTest {
 
     @Test
     fun aFirstLoadOvertakenByAnotherAccountShowsAndStoresNothing() = test {
+        val reply = post(POST, "the post", replied = PARENT)
+        val seed = checkNotNull(opened(FakeThread(post = reply)).now.post)
         val cache = cache()
-        val nexus = FakeThread()
-        nexus.hold(Kind.POST, Kind.REPLIES)
+        cache.removeAll()
+        val nexus = FakeThread(post = reply, parent = post(PARENT, "the parent"))
+        nexus.hold(Kind.POST, Kind.PARENT, Kind.REPLIES)
         val holder = opened(nexus, cache)
+        // One that knows its post already waits for the parent too.
+        val seeded = holder(nexus, cache, seed = seed).also { it.onAppear() }
+        advanceUntilIdle()
+        assertEquals(1, nexus.count(Kind.PARENT))
         cache.activate(Fixtures.AUTHOR_B)
         nexus.releaseHeld()
         advanceUntilIdle()
 
         assertNull(holder.now.post)
         assertTrue(holder.now.replies.isEmpty())
+        for (state in listOf(holder.now, seeded.now)) {
+            assertFalse("$state", state.postPhase is LoadPhase.Failed || state.repliesPhase is LoadPhase.Failed || state.parent is ParentState.Failed)
+        }
         assertNull(cache.read(NexusRepository.Key.post("$AUTHOR:$POST", Fixtures.VIEWER), TimelinePost.serializer()))
     }
 
@@ -402,13 +487,23 @@ class PostDetailViewModelTest {
         const val AUTHOR = Fixtures.AUTHOR_A
         const val POST = "POST"
         const val PARENT = "PARENT"
+        const val OTHER_PARENT = "OTHER"
 
         fun post(id: String, content: String, replied: String? = null): String =
             Fixtures.postJson(AUTHOR, id, 500, content, replied = replied?.let { "pubky://$AUTHOR/pub/pubky.app/posts/$it" })
 
         /** Replies `<prefix>0…` up to [count], oldest first from [base], one millisecond apart, without those before [from]. */
         fun replies(prefix: String, base: Long, count: Int, from: Int = 0): String = (from until count).joinToString(",", "[", "]") {
-            Fixtures.postJson(AUTHOR, "$prefix$it", base + it, replied = "pubky://$AUTHOR/pub/pubky.app/posts/$POST")
+            reply("$prefix$it", base + it)
+        }
+
+        fun reply(id: String, indexedAt: Long): String =
+            Fixtures.postJson(AUTHOR, id, indexedAt, replied = "pubky://$AUTHOR/pub/pubky.app/posts/$POST")
+
+        /** Serves [entries] (JSON and time, oldest first) as Nexus does: 50 at most, from `end` on, that time included. */
+        fun paged(entries: List<Pair<String, Long>>): FakeThread {
+            fun page(end: Long) = entries.filter { it.second >= end }.take(50).joinToString(",", "[", "]") { it.first }
+            return FakeThread(firstReplies = page(0), laterReplies = { page(checkNotNull(it.queryValue("end")).toLong()) })
         }
     }
 }

@@ -120,6 +120,7 @@ class PostTextJourneyTest {
         assertEquals(Intent.ACTION_VIEW, intent.action)
         assertEquals("https://www.example.com/a/page?of=links", intent.dataString)
         assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE))
+        assertTrue("in a task of its own", intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0)
     }
 
     private fun show() {

@@ -67,7 +67,8 @@ internal const val MAX_LINK_ACTIONS = 24
 
 /**
  * The usable links of a card's [texts] (its own and the reposted post's, together), once per address and in order, each
- * named by its host, or by its address when another link shares the host. Only the first [MAX_LINK_ACTIONS]: the links
+ * named by its host, or by its address when another link shares the host; a post by its author, with its id when another
+ * link shares the author. Only the first [MAX_LINK_ACTIONS]: the links
  * after them can be tapped but are not offered to TalkBack.
  */
 internal fun linkActions(texts: List<RichText>, links: PostLinkHandler): List<LinkAction> {
@@ -76,8 +77,14 @@ internal fun linkActions(texts: List<RichText>, links: PostLinkHandler): List<Li
     val names = usable.map { (link, _) -> InAppLinkResolver.PRODUCTION.label(link) }
     val uses = names.groupingBy { it }.eachCount()
     return usable.take(MAX_LINK_ACTIONS).mapIndexed { index, (link, open) ->
-        val shared = uses.getValue(names[index]) > 1
-        LinkAction(if (shared && link is PostLink.External) link.url.address else names[index], open)
+        val name = names[index]
+        val shared = uses.getValue(name) > 1
+        val distinct = when {
+            shared && link is PostLink.External -> link.url.address
+            shared && link is PostLink.Post -> "$name, ${link.id}"
+            else -> name
+        }
+        LinkAction(distinct, open)
     }
 }
 
@@ -88,9 +95,14 @@ internal fun rememberPostLinkHandler(openPost: ((PostLink.Post) -> Unit)?): Post
     return remember(context, openPost) { PostLinkHandler(openPost) { context.openInBrowser(it) } }
 }
 
-/** Takes a [WebUrl], so only `http` and `https` addresses ever become an intent. */
+/**
+ * Takes a [WebUrl], so only `http` and `https` addresses ever become an intent. The browser gets a task of its own: inside
+ * the app's, it would be closed when the reader comes back from the launcher once the activity is `singleTask`.
+ */
 private fun Context.openInBrowser(url: WebUrl) {
-    val intent = Intent(Intent.ACTION_VIEW, url.address.toUri()).addCategory(Intent.CATEGORY_BROWSABLE)
+    val intent = Intent(Intent.ACTION_VIEW, url.address.toUri())
+        .addCategory(Intent.CATEGORY_BROWSABLE)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         startActivity(intent)
     } catch (_: ActivityNotFoundException) {

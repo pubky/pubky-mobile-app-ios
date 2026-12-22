@@ -152,7 +152,7 @@ class SyntheticNexusTest {
             val (author, postId) = id.split(':')
             val post = repository.fetchPost(author, postId, viewer)
             val replies = repository.fetchReplies(author, postId, viewer).posts.toMutableList()
-            if (replies.size == 50) replies += repository.fetchMoreReplies(author, postId, viewer, after = replies.last().details.indexedAt)
+            if (replies.size == 50) replies += repository.fetchMoreReplies(author, postId, viewer, after = replies.last().details.indexedAt).posts
             assertEquals(id, post.post.counts.replies.toInt(), replies.map { it.id }.distinct().size)
             assertTrue(id, replies.all { it.details.indexedAt > post.details.indexedAt })
             assertEquals(replies.sortedBy { it.details.indexedAt }, replies)

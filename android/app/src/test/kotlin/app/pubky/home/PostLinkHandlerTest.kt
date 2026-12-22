@@ -44,6 +44,25 @@ class PostLinkHandlerTest {
     }
 
     @Test
+    fun linksToTwoPostsOfOneAuthorAreToldApart() {
+        val opened = mutableListOf<PostLink.Post>()
+        val handler = PostLinkHandler(openPost = { opened += it }) {}
+        fun actions(vararg posts: PostLink.Post) = linkActions(
+            listOf(PostContentParser.parse(posts.joinToString(" ") { "https://pubky.app/post/${it.author}/${it.id}" })),
+            handler,
+        )
+        val first = PostLink.Post(Fixtures.AUTHOR_A, Fixtures.id(1))
+        val second = PostLink.Post(Fixtures.AUTHOR_A, Fixtures.id(2))
+        val name = "post by @${shortPubky(Fixtures.AUTHOR_A)}"
+
+        assertEquals(listOf(name), actions(first).map { it.name })
+        val both = actions(first, second)
+        assertEquals(listOf("$name, ${first.id}", "$name, ${second.id}"), both.map { it.name })
+        both.forEach { it.open() }
+        assertEquals(listOf(first, second), opened)
+    }
+
+    @Test
     fun articlesAndCollectionsStayRaw() {
         val content = "{\"title\":\"**x**\",\"body\":\"https://example.com\"}"
         fun shown(kind: String) = postText(

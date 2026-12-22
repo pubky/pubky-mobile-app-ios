@@ -22,7 +22,6 @@ import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -235,10 +234,10 @@ class PostCardSemanticsTest {
             others.map { it.label.toString() },
         )
 
-        val texts = compose.onAllNodes(hasAnyAncestor(hasTestTag(tag)) and hasText("h", substring = true), useUnmergedTree = true)
-            .fetchSemanticsNodes().mapNotNull { nodeInfo(it.id)?.text }.filter { ".example" in it }
-        assertEquals("the post's text and the reposted post's", 2, texts.size)
-        for (text in texts) {
+        for (part in listOf(TestTags.POST_TEXT, TestTags.POST_PREVIEW_TEXT)) {
+            val node = compose.onNode(hasTestTag(part) and hasAnyAncestor(hasTestTag(tag)), useUnmergedTree = true)
+            val text = checkNotNull(nodeInfo(node.fetchSemanticsNode().id)?.text)
+            assertTrue("$part holds its links", ".example" in text)
             assertEquals(0, (text as? Spanned)?.getSpans(0, text.length, ClickableSpan::class.java)?.size ?: 0)
         }
     }

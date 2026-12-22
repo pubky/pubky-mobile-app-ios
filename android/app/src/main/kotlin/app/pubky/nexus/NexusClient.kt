@@ -44,6 +44,12 @@ class NexusClient(
     /** GET a JSON array, skipping elements that fail to decode (iOS `getLossy`). */
     suspend fun <T> getLossy(element: KSerializer<T>, url: String): List<T> = get(LossyListSerializer(element), url)
 
+    /** As [getLossy], but an element that fails to decode is a null in its place, so the size is the answer's. */
+    suspend fun <T : Any> getLossyEntries(element: KSerializer<T>, url: String): List<T?> {
+        val entries = get(ListSerializer(JsonElement.serializer()), url)
+        return withContext(decodeDispatcher) { entries.map { json.decodeOrNull(element, it) } }
+    }
+
     /** POST for a JSON array, skipping elements that fail to decode (iOS `postLossy`). */
     suspend fun <B, T> postLossy(element: KSerializer<T>, url: String, bodySerializer: KSerializer<B>, body: B): List<T> =
         post(LossyListSerializer(element), url, bodySerializer, body)
@@ -114,15 +120,15 @@ class LossyListSerializer<T>(private val element: KSerializer<T>) : KSerializer<
             ?: throw SerializationException("LossyListSerializer reads JSON only")
         val array = input.decodeJsonElement() as? JsonArray
             ?: throw SerializationException("Expected a JSON array")
-        return array.mapNotNull { decodeOrNull(input.json, it) }
+        return array.mapNotNull { input.json.decodeOrNull(element, it) }
     }
-
-    private fun decodeOrNull(json: Json, value: JsonElement): T? =
-        try {
-            json.decodeFromJsonElement(element, value)
-        } catch (_: SerializationException) {
-            null
-        } catch (_: IllegalArgumentException) {
-            null
-        }
 }
+
+private fun <T> Json.decodeOrNull(element: KSerializer<T>, value: JsonElement): T? =
+    try {
+        decodeFromJsonElement(element, value)
+    } catch (_: SerializationException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
+    }

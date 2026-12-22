@@ -231,14 +231,14 @@ class NexusRepositoryTest {
     }
 
     @Test
-    fun laterRepliesStartOneMillisecondAfterTheLastLoaded() {
+    fun laterRepliesStartAtTheTimeOfTheLastLoaded() {
         val (repository, transport) = repository()
 
         run { repository.fetchMoreReplies(AUTHOR_A, Fixtures.id(1), VIEWER, after = 1000) }
 
         assertEquals(
             "source=post_replies&author_id=$AUTHOR_A&viewer_id=$VIEWER&post_id=${Fixtures.id(1)}".split('&').toSet() +
-                setOf("sorting=timeline", "order=ascending", "limit=50", "end=1001"),
+                setOf("sorting=timeline", "order=ascending", "limit=50", "end=1000"),
             transport.requests.first().query?.split('&')?.toSet(),
         )
     }

@@ -46,24 +46,31 @@ data class EmbeddedPost(
 /**
  * One page of a stream (iOS `TimelinePage`). A list keys its rows by post id and Nexus does not promise unique ones,
  * so a repeated post keeps its first occurrence. Cached as `{"posts": [...]}`, as on iOS, and read back through the same
- * rule.
+ * rule; a page of replies adds `"returned"`.
  */
 @Serializable(with = TimelinePageSerializer::class)
-class TimelinePage(posts: List<TimelinePost>) {
+class TimelinePage(
+    posts: List<TimelinePost>,
+    /**
+     * How many entries Nexus answered with, malformed and repeated ones included, which [posts] leaves out: what says
+     * whether the page was full. Null where it was not counted: only replies count it.
+     */
+    val returned: Int? = null,
+) {
     val posts: List<TimelinePost> = posts.distinctBy { it.id }
 
     /** `indexed_at` of the oldest post: the cursor of the next page. */
     val oldestIndexedAt: Long? get() = posts.minOfOrNull { it.details.indexedAt }
 
-    override fun equals(other: Any?): Boolean = other is TimelinePage && other.posts == posts
+    override fun equals(other: Any?): Boolean = other is TimelinePage && other.posts == posts && other.returned == returned
 
     override fun hashCode(): Int = posts.hashCode()
 
-    override fun toString(): String = "TimelinePage(posts=$posts)"
+    override fun toString(): String = "TimelinePage(posts=$posts, returned=$returned)"
 }
 
 @Serializable
-private class TimelinePageSurrogate(val posts: List<TimelinePost>)
+private class TimelinePageSurrogate(val posts: List<TimelinePost>, val returned: Int? = null)
 
 /** Writes a page as its posts and reads it back through [TimelinePage]'s constructor, so repeats are dropped. */
 internal object TimelinePageSerializer : KSerializer<TimelinePage> {
@@ -72,9 +79,10 @@ internal object TimelinePageSerializer : KSerializer<TimelinePage> {
     override val descriptor: SerialDescriptor = surrogate.descriptor
 
     override fun serialize(encoder: Encoder, value: TimelinePage) =
-        encoder.encodeSerializableValue(surrogate, TimelinePageSurrogate(value.posts))
+        encoder.encodeSerializableValue(surrogate, TimelinePageSurrogate(value.posts, value.returned))
 
-    override fun deserialize(decoder: Decoder): TimelinePage = TimelinePage(decoder.decodeSerializableValue(surrogate).posts)
+    override fun deserialize(decoder: Decoder): TimelinePage =
+        decoder.decodeSerializableValue(surrogate).let { TimelinePage(it.posts, it.returned) }
 }
 
 /**
@@ -219,17 +227,18 @@ class NexusRepository(
      */
     suspend fun fetchReplies(author: String, postId: String, viewer: String?, epoch: Long? = null): TimelinePage {
         val pending = epoch?.let { Pending(it) } ?: Pending()
-        val posts = client.getLossy(NexusSerializers.post, endpoints.postStream(repliesQuery(author, postId, viewer)))
-        val page = TimelinePage(hydrate(posts, viewer, pending))
+        val page = replies(repliesQuery(author, postId, viewer), viewer, pending)
         pending.store(Key.replies("$author:$postId", viewer), TimelinePage.serializer(), page)
         pending.commit()
         return page
     }
 
     /**
-     * The replies after the one indexed at [after]. iOS stops at the first page; the cursor is the web's for an ascending
-     * stream (`setStreamPagination`): `end`, the oldest `indexed_at` to return, one past the newest reply loaded. Not
-     * stored; its authors' details are, under [epoch] as [fetchTimeline] stores.
+     * The replies from [after] on, the `indexed_at` of the newest one loaded. iOS stops at the first page. `end` is inclusive,
+     * so the page starts with replies the caller has, by which none that shares their time is skipped; the web sends one
+     * more (`setStreamPagination`) and skips those. A full page that holds nothing new, a page or more of replies in one
+     * millisecond, cannot be paged past: the caller treats it as the end. Not stored; its authors' details are, under
+     * [epoch] as [fetchTimeline] stores.
      */
     suspend fun fetchMoreReplies(
         author: String,
@@ -237,12 +246,16 @@ class NexusRepository(
         viewer: String?,
         after: Long,
         epoch: Long? = null,
-    ): List<TimelinePost> {
-        val query = repliesQuery(author, postId, viewer).copy(end = after + 1)
+    ): TimelinePage {
         val pending = epoch?.let { Pending(it) } ?: Pending()
-        val posts = hydrate(client.getLossy(NexusSerializers.post, endpoints.postStream(query)), viewer, pending)
+        val page = replies(repliesQuery(author, postId, viewer).copy(end = after), viewer, pending)
         pending.commit()
-        return posts
+        return page
+    }
+
+    private suspend fun replies(query: PostStreamQuery, viewer: String?, pending: Pending): TimelinePage {
+        val entries = client.getLossyEntries(NexusSerializers.post, endpoints.postStream(query))
+        return TimelinePage(hydrate(entries.filterNotNull(), viewer, pending), returned = entries.size)
     }
 
     private fun repliesQuery(author: String, postId: String, viewer: String?) = PostStreamQuery(
