@@ -13,6 +13,7 @@ import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.NexusUser
 import app.pubky.nexus.NexusUserCounts
 import app.pubky.nexus.NexusUserDetails
+import app.pubky.nexus.NexusUserLink
 import app.pubky.nexus.NexusUserRelationship
 import app.pubky.nexus.V1MediaNames
 import kotlinx.coroutines.delay
@@ -27,7 +28,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`,
- * `v1/post/…`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`) from synthetic posts and users, through the same [NexusTransport]
+ * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`) from synthetic posts and users, through the same [NexusTransport]
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
  *
@@ -45,9 +46,15 @@ import java.util.concurrent.atomic.AtomicInteger
  * one being post 2 of the feed; its first reply has two replies of its own. Post 6 has none. Post 17 answers a deleted post
  * and post 18 one this Nexus does not have.
  *
+ * The profiles: everyone in [PEOPLE] has one, whose counts are those of the lists behind them. Fixture Ada has
+ * [ADA_FOLLOWERS] followers, three pages of them, [ADA_TAGS] tags, two pages, a bio, a status, links of every kind and two
+ * collections, which are in no feed but hers. The nameless author has no name, bio, links, tags, followers or anything else but
+ * a post. The author without a profile is the pubky this Nexus does not know: 404.
+ *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
- * it brought and that the post being read stays in place, and the first request for a later page of replies fails. Tests and the debug launch extras (`DebugPubkyApplication`)
+ * it brought and that the post being read stays in place, and the first request for a later page of replies, and the first for a later page of
+ * people or of a profile's tags, fails. Tests and the debug launch extras (`DebugPubkyApplication`)
  * change it.
  */
 class SyntheticNexus(
@@ -71,12 +78,18 @@ class SyntheticNexus(
         failReplies: Int = 0,
         /** The ordinals (1 is the first) of the requests for later pages of replies that fail. */
         val failReplyPages: Set<Int> = setOf(1),
+        /** The next this-many requests for a profile fail. */
+        failProfiles: Int = 0,
+        /** The ordinals (1 is the first) of the requests for later pages of people or of a profile's tags that fail. */
+        val failListPages: Set<Int> = setOf(1),
     ) {
         val firstPagesToFail = AtomicInteger(failFirstPages)
         val olderPageRequests = AtomicInteger(0)
         val postsToFail = AtomicInteger(failPosts)
         val repliesToFail = AtomicInteger(failReplies)
         val replyPageRequests = AtomicInteger(0)
+        val profilesToFail = AtomicInteger(failProfiles)
+        val listPageRequests = AtomicInteger(0)
     }
 
     private val base: Long = origin
@@ -85,13 +98,15 @@ class SyntheticNexus(
     /** Posts that arrived after the first first-page request, newest first. */
     private var arrived: List<NexusPost> = emptyList()
     private var firstPageRequests = 0
-    private val postsById: Map<String, NexusPost> = withReplies(feed + deletedOriginal()).associateBy { it.details.compositeId }
+    private val postsById: Map<String, NexusPost> = withReplies(feed + deletedOriginal() + collections()).associateBy { it.details.compositeId }
 
     /** Replies by the URI of the post they answer, oldest first. */
     private val repliesByParent: Map<String, List<NexusPost>> = postsById.values
         .filter { it.relationships.replied != null }
         .sortedBy { it.details.indexedAt }
         .groupBy { checkNotNull(it.relationships.replied) }
+
+    private val people: Map<String, Author> = PEOPLE.associateBy { it.id }
 
     /** The composite ids of the whole feed as it stands, newest first: posts that arrived with refreshes, then the rest. */
     val compositeIds: List<String>
@@ -100,6 +115,13 @@ class SyntheticNexus(
     /** The composite ids of the replies to the post [compositeId], oldest first. */
     fun replyIds(compositeId: String): List<String> =
         repliesByParent[find(compositeId)?.details?.uri].orEmpty().map { it.details.compositeId }
+
+    /** The composite ids an author's [source] stream holds, newest first: the Posts, Replies or Collections tab. */
+    fun authorIds(author: Author, source: String = "author", kind: String? = null): List<String> =
+        authored(author.id, source, kind).map { it.details.compositeId }
+
+    /** The pubkys of the people [source] (`followers`, `following`, `friends`) names around [author], in order. */
+    fun peopleIds(author: Author, source: String): List<String> = related(author, source).map { it.id }
 
     /** Every request answered, in order. */
     val requests: MutableList<NexusHttpRequest> = java.util.Collections.synchronizedList(mutableListOf())
@@ -110,10 +132,21 @@ class SyntheticNexus(
         val url = URI(request.url)
         val path = url.rawPath.removePrefix("/")
         return when (path) {
-            "v1/stream/posts" -> query(url).let { if (it["source"] == "post_replies") replies(it) else stream(it) }
+            "v1/stream/posts" -> query(url).let {
+                when (it["source"]) {
+                    "post_replies" -> replies(it)
+                    "author", "author_replies" -> authorStream(it)
+                    else -> stream(it)
+                }
+            }
+            "v1/stream/users" -> userStream(query(url))
             "v1/stream/users/by_ids" -> users(ids(request, "user_ids"))
             "v1/stream/posts/by_ids" -> posts(ids(request, "post_ids"))
-            else -> if (path.startsWith(POST_PATH)) view(path.removePrefix(POST_PATH).replace('/', ':')) else NOT_FOUND
+            else -> when {
+                path.startsWith(POST_PATH) -> view(path.removePrefix(POST_PATH).replace('/', ':'))
+                path.startsWith(USER_PATH) -> profile(path.removePrefix(USER_PATH), query(url))
+                else -> NOT_FOUND
+            }
         }
     }
 
@@ -134,6 +167,55 @@ class SyntheticNexus(
         return ok(ListSerializer(NexusPost.serializer()), later.take(query["limit"]?.toIntOrNull() ?: PAGE))
     }
 
+    private fun profile(path: String, query: Map<String, String>): NexusHttpResponse {
+        val person = people[path.substringBefore('/')]
+        if (path.endsWith("/tags")) {
+            val skip = query["skip_tags"]?.toIntOrNull() ?: 0
+            if (skip > 0) failListPage()
+            val tags = person?.let(::tagsOf).orEmpty().drop(skip).take(query["limit_tags"]?.toIntOrNull() ?: PAGE)
+            return ok(ListSerializer(NexusTag.serializer()), tags)
+        }
+        if (script.profilesToFail.failsNext()) throw IOException("synthetic profile failure")
+        return person?.let { ok(NexusUser.serializer(), user(it)) } ?: NOT_FOUND
+    }
+
+    private fun userStream(query: Map<String, String>): NexusHttpResponse {
+        val skip = query["skip"]?.toIntOrNull() ?: 0
+        if (skip > 0) failListPage()
+        val listed = people[query["user_id"]]?.let { related(it, query["source"].orEmpty()) }.orEmpty()
+        return ok(ListSerializer(NexusUser.serializer()), listed.drop(skip).take(query["limit"]?.toIntOrNull() ?: PAGE).map(::user))
+    }
+
+    private fun failListPage() {
+        if (script.listPageRequests.incrementAndGet() in script.failListPages) throw IOException("synthetic list page failure")
+    }
+
+    /** A page of what one author wrote. It neither fails nor finds new posts: Home's stream alone is scripted. */
+    private fun authorStream(query: Map<String, String>): NexusHttpResponse {
+        val posts = authored(query["author_id"].orEmpty(), query["source"].orEmpty(), query["kind"])
+        return ok(ListSerializer(NexusPost.serializer()), posts.drop(startOf(query, posts)).take(query["limit"]?.toIntOrNull() ?: PAGE))
+    }
+
+    private fun authored(author: String, source: String, kind: String?): List<NexusPost> {
+        val all = if (source == "author_replies" || kind == COLLECTION) postsById.values else currentFeed()
+        return all.filter { post ->
+            post.details.author == author && post.details.deleted != true &&
+                (post.relationships.replied != null) == (source == "author_replies") &&
+                (post.details.kind == COLLECTION) == (kind == COLLECTION)
+        }.sortedByDescending { it.details.indexedAt }
+    }
+
+    private fun related(person: Author, source: String): List<Author> {
+        val following = FOLLOWS[person].orEmpty()
+        val followers = PEOPLE.filter { person in FOLLOWS[it].orEmpty() }
+        return when (source) {
+            "followers" -> followers
+            "following" -> following
+            "friends" -> following.filter { it in followers }
+            else -> emptyList()
+        }
+    }
+
     private fun find(compositeId: String): NexusPost? =
         postsById[compositeId] ?: currentFeed().firstOrNull { it.details.compositeId == compositeId }
 
@@ -152,15 +234,15 @@ class SyntheticNexus(
             arrive()
         }
         val shown = currentFeed()
-        val from = when {
-            skip != null -> skip
-            start != null -> {
-                val next = shown.indexOfFirst { it.details.indexedAt <= start }.let { if (it < 0) shown.size else it }
-                maxOf(0, next - OVERLAP)
-            }
-            else -> 0
-        }
-        return ok(ListSerializer(NexusPost.serializer()), shown.drop(from).take(limit))
+        return ok(ListSerializer(NexusPost.serializer()), shown.drop(startOf(query, shown)).take(limit))
+    }
+
+    /** Where in [posts], newest first, the page [query] asks for starts: [OVERLAP] posts before its cursor. */
+    private fun startOf(query: Map<String, String>, posts: List<NexusPost>): Int {
+        query["skip"]?.toIntOrNull()?.let { return it }
+        val start = query["start"]?.toLongOrNull() ?: return 0
+        val next = posts.indexOfFirst { it.details.indexedAt <= start }.let { if (it < 0) posts.size else it }
+        return maxOf(0, next - OVERLAP)
     }
 
     @Synchronized
@@ -184,7 +266,7 @@ class SyntheticNexus(
     }
 
     private fun users(ids: List<String>): NexusHttpResponse =
-        ok(ListSerializer(NexusUser.serializer()), ids.distinct().mapNotNull { id -> AUTHORS.firstOrNull { it.id == id }?.let(::user) })
+        ok(ListSerializer(NexusUser.serializer()), ids.distinct().mapNotNull { people[it]?.let(::user) })
 
     private fun posts(ids: List<String>): NexusHttpResponse =
         ok(ListSerializer(NexusPost.serializer()), ids.mapNotNull { postsById[it] })
@@ -296,6 +378,17 @@ class SyntheticNexus(
     private fun deletedOriginal(): NexusPost =
         post(BO, postId(DELETED_ORIGINAL), base - POST_COUNT * STEP_MILLIS * 2, "", deleted = true, replies = 1)
 
+    /** Ada's collections, older than every post of the feed; their content is an envelope, which the app still shows raw. */
+    private fun collections(): List<NexusPost> = (1..ADA_COLLECTIONS).map { number ->
+        post(
+            author = ADA,
+            id = postId(COLLECTIONS_FROM + number),
+            indexedAt = base - (POST_COUNT * 3 + number) * STEP_MILLIS,
+            content = """{"name":"Synthetic collection $number","items":["${postUri(ADA, 1)}"]}""",
+            kind = COLLECTION,
+        )
+    }
+
     /** [posts] and the replies they count but do not hold, a second apart right after the post they answer. */
     private fun withReplies(posts: List<NexusPost>): List<NexusPost> {
         val all = posts.toMutableList()
@@ -332,13 +425,14 @@ class SyntheticNexus(
         replied: String? = null,
         attachments: List<String>? = null,
         deleted: Boolean? = null,
+        kind: String = "short",
     ): NexusPost = NexusPost(
         details = NexusPostDetails(
             id = id,
             content = content,
             indexedAt = indexedAt,
             author = author.id,
-            kind = "short",
+            kind = kind,
             uri = "pubky://${author.id}/pub/pubky.app/posts/$id",
             attachments = attachments,
             deleted = deleted,
@@ -355,25 +449,58 @@ class SyntheticNexus(
         relationships = NexusPostRelationships(replied = replied, reposted = reposted, mentioned = emptyList()),
     )
 
-    private fun user(author: Author): NexusUser = NexusUser(
-        details = NexusUserDetails(id = author.id, name = author.name, indexedAt = base),
-        counts = NexusUserCounts(
-            tagged = 0,
-            tags = 0,
-            uniqueTags = 0,
-            posts = 0,
-            replies = 0,
-            collections = 0,
-            following = 0,
-            followers = 0,
-            friends = 0,
-        ),
-        tags = emptyList(),
-        relationship = NexusUserRelationship(following = false, followedBy = false),
-    )
+    private fun user(person: Author): NexusUser {
+        val tags = tagsOf(person)
+        return NexusUser(
+            details = NexusUserDetails(
+                id = person.id,
+                name = person.name,
+                bio = person.bio,
+                links = person.links.map { (title, url) -> NexusUserLink(title, url) },
+                status = person.status,
+                indexedAt = base,
+            ),
+            counts = NexusUserCounts(
+                tagged = PEOPLE.sumOf { other -> tagsOf(other).count { person.id in it.taggers } }.toLong(),
+                tags = tags.sumOf { it.taggersCount },
+                uniqueTags = tags.size.toLong(),
+                posts = authored(person.id, "author", null).size.toLong(),
+                replies = authored(person.id, "author_replies", null).size.toLong(),
+                collections = authored(person.id, "author", COLLECTION).size.toLong(),
+                following = related(person, "following").size.toLong(),
+                followers = related(person, "followers").size.toLong(),
+                friends = related(person, "friends").size.toLong(),
+            ),
+            tags = tags.take(TAGS_IN_USER_VIEW),
+            relationship = NexusUserRelationship(
+                following = person in FOLLOWS[VIEWER].orEmpty(),
+                followedBy = VIEWER in FOLLOWS[person].orEmpty(),
+            ),
+        )
+    }
+
+    /** Most tagged first, as Nexus orders them. */
+    private fun tagsOf(person: Author): List<NexusTag> = when (person) {
+        ADA -> (1..ADA_TAGS).map { number ->
+            val taggers = maxOf(1, 8 - number)
+            tag(String.format(Locale.ROOT, "trait-%02d", number), FANS.take(taggers))
+        }
+        BO -> listOf(tag("sample", listOf(ADA, UNINDEXED)))
+        else -> emptyList()
+    }
+
+    private fun tag(label: String, taggers: List<Author>) =
+        NexusTag(label = label, taggers = taggers.map { it.id }, taggersCount = taggers.size.toLong())
 
     /** An invented account: [id] is shaped like a pubky (52 characters) and reads as made up even shortened. */
-    class Author(val id: String, val name: String)
+    class Author(
+        val id: String,
+        val name: String,
+        val bio: String = "",
+        /** Titles and addresses. */
+        val links: List<Pair<String, String>> = emptyList(),
+        val status: String? = null,
+    )
 
     companion object {
         /** Synthetic answers come from here only; `.invalid` never resolves (RFC 6761), so nothing can reach a host. */
@@ -400,13 +527,36 @@ class SyntheticNexus(
         private const val REPLIES_FROM = 5000
         private const val REPLY_STEP_MILLIS = 1000L
         private const val POST_PATH = "v1/post/"
+        private const val USER_PATH = "v1/user/"
+        private const val COLLECTION = "collection"
+        private const val COLLECTIONS_FROM = 800
+        private const val TAGS_IN_USER_VIEW = 5
+
+        /** Ada's followers: the three others who follow her and [FANS]. Three pages of ten, the last one short. */
+        const val ADA_FOLLOWERS = 23
+
+        /** Ada's tags: a page of 20 and a short second one. */
+        const val ADA_TAGS = 23
+        const val ADA_COLLECTIONS = 2
         private val NOT_FOUND = NexusHttpResponse(404, ByteArray(0))
         private const val ARRIVAL_STEP_MILLIS = 1000L
 
         private fun pubky(tag: String): String = "synthetic" + "x".repeat(52 - 9 - tag.length) + tag
 
         val VIEWER = Author(pubky("view"), "Synthetic Viewer")
-        val ADA = Author(pubky("ada1"), "Fixture Ada")
+        val ADA = Author(
+            pubky("ada1"),
+            "Fixture Ada",
+            bio = "An **invented** profile. Friends with pk:${pubky("cy33")}; more at https://ada.example.com/about",
+            links = listOf(
+                "Website" to "https://ada.example.com/",
+                "" to "https://untitled.example.com/page",
+                "A friend here" to "https://pubky.app/profile/${pubky("bo22")}",
+                "Mail" to "mailto:ada@example.com",
+                "Never shown" to "javascript:alert(1)",
+            ),
+            status = "working",
+        )
         val BO = Author(pubky("bo22"), "Sample Bo")
         val CY = Author(pubky("cy33"), "Placeholder Cy")
 
@@ -418,6 +568,17 @@ class SyntheticNexus(
         val UNINDEXED = Author(pubky("gone"), "")
 
         private val AUTHORS = listOf(VIEWER, ADA, BO, CY, NAMELESS, DEE)
+        /** They follow and tag Ada, and nothing else. */
+        private val FANS = (1..20).map { Author(pubky(String.format(Locale.ROOT, "f%03d", it)), "Synthetic Follower $it") }
+
+        /** Everyone with a profile. */
+        private val PEOPLE = AUTHORS + FANS
+
+        /** Whom each person follows. */
+        private val FOLLOWS: Map<Author, List<Author>> =
+            mapOf(VIEWER to listOf(ADA), ADA to listOf(BO, CY, VIEWER), BO to listOf(ADA), CY to listOf(ADA, BO)) +
+                FANS.associateWith { listOf(ADA) }
+
         private val AUTHORS_WITH_NAMES = listOf(ADA, BO, CY)
 
         fun postId(index: Int): String = String.format(Locale.ROOT, "SYNTHETIC%04d", index)

@@ -113,6 +113,7 @@ class NexusRepositoryCacheTest {
         assertEquals("user:$AUTHOR_A", key.user(AUTHOR_A))
         assertEquals("userview:$AUTHOR_A:$VIEWER", key.userView(AUTHOR_A, VIEWER))
         assertEquals("userview:$AUTHOR_A:-", key.userView(AUTHOR_A, null))
+        assertEquals("users:followers:$AUTHOR_A:$VIEWER", key.users(UserStreamSource.FOLLOWERS, AUTHOR_A, VIEWER))
     }
 
     @Test

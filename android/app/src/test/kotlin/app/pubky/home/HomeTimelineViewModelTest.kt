@@ -305,6 +305,41 @@ class HomeTimelineViewModelTest {
     }
 
     @Test
+    fun aMalformedAndARepeatedEntryInAFullPageNeitherEndTheListNorMoveItsOffset() = test {
+        // Ten entries of which eight can be shown: one Nexus sent broken and one it sent twice.
+        fun flawed(prefix: String, base: Long): String {
+            val posts = (0..7).map { Fixtures.postJson(AUTHOR, "$prefix$it", base - it, "$prefix $it") }
+            return (posts + posts.last() + """{"details":{}}""").joinToString(",", "[", "]")
+        }
+        val popular = FeedFilter(reach = FeedReach.ALL, sort = FeedSort.POPULARITY)
+        for (filter in listOf(FeedFilter(reach = FeedReach.ALL), popular)) {
+            val nexus = FakeNexus(
+                firstPage = { Answer.Body(flawed("NEW", 3_000_000)) },
+                olderPage = { count, _ -> Answer.Body(flawed("OLD$count", 2_000_000L - count * 100)) },
+            )
+            val first = holder(nexus, filter = filter)
+            first.onAppear()
+            advanceUntilIdle()
+            assertEquals(8, first.state.value.posts.size)
+            assertFalse("the first page was full", first.state.value.reachedEnd)
+
+            // What Nexus returned is cached with the page: a relaunch pages on from the same place.
+            val holder = holder(nexus, filter = filter)
+            holder.onAppear()
+            advanceUntilIdle()
+            assertEquals("the relaunch showed the cached page", 1, nexus.firstPageRequests.size)
+            for (page in 1..2) {
+                holder.loadMore()
+                advanceUntilIdle()
+                assertEquals(8 + 8 * page, holder.state.value.posts.size)
+                assertFalse("later page $page was full", holder.state.value.reachedEnd)
+            }
+            val skips = nexus.olderPageRequests.map { it.queryValue("skip") }
+            assertEquals(if (filter == popular) listOf("10", "20") else listOf(null, null), skips)
+        }
+    }
+
+    @Test
     fun anOffsetFeedAdvancesByWhatNexusReturnedNotByWhatItKept() = test {
         // Popularity pages by offset. The second page repeats four posts of the first (the ranking shifted): six are new.
         val shifted = (6 until 16).joinToString(",", "[", "]") { index ->

@@ -46,14 +46,14 @@ data class EmbeddedPost(
 /**
  * One page of a stream (iOS `TimelinePage`). A list keys its rows by post id and Nexus does not promise unique ones,
  * so a repeated post keeps its first occurrence. Cached as `{"posts": [...]}`, as on iOS, and read back through the same
- * rule; a page of replies adds `"returned"`.
+ * rule, with `"returned"` beside them.
  */
 @Serializable(with = TimelinePageSerializer::class)
 class TimelinePage(
     posts: List<TimelinePost>,
     /**
      * How many entries Nexus answered with, malformed and repeated ones included, which [posts] leaves out: what says
-     * whether the page was full. Null where it was not counted: only replies count it.
+     * whether the page was full. Null where it was not counted: posts by id, and pages cached before it was.
      */
     val returned: Int? = null,
 ) {
@@ -71,6 +71,14 @@ class TimelinePage(
 
 @Serializable
 private class TimelinePageSurrogate(val posts: List<TimelinePost>, val returned: Int? = null)
+
+/**
+ * One page of people ([NexusRepository.fetchUsers]) or of a profile's tags ([NexusRepository.fetchUserTags]), each once.
+ * [returned] is how many entries Nexus answered with, malformed and repeated ones included: whether the page was full, and
+ * how far the next one skips. iOS counts what it kept, so one bad entry in a full page ends its list.
+ */
+@Serializable
+data class OffsetPage<T>(val items: List<T>, val returned: Int)
 
 /** Writes a page as its posts and reads it back through [TimelinePage]'s constructor, so repeats are dropped. */
 internal object TimelinePageSerializer : KSerializer<TimelinePage> {
@@ -123,6 +131,8 @@ class NexusRepository(
         fun user(pubky: String): String = "user:$pubky"
 
         fun userView(pubky: String, viewer: String?): String = "userview:$pubky:${scope(viewer)}"
+
+        fun users(source: UserStreamSource, pubky: String, viewer: String): String = "users:${source.wire}:$pubky:$viewer"
     }
 
     /**
@@ -172,8 +182,7 @@ class NexusRepository(
      */
     suspend fun fetchTimeline(filter: FeedFilter, viewer: String, epoch: Long? = null): TimelinePage {
         val pending = epoch?.let { Pending(it) } ?: Pending()
-        val posts = client.getLossy(NexusSerializers.post, endpoints.postStream(filter.query(viewer)))
-        val page = TimelinePage(hydrate(posts, viewer, pending))
+        val page = streamPage(filter.query(viewer), viewer, pending)
         pending.store(Key.timeline(filter, viewer), TimelinePage.serializer(), page)
         pending.commit()
         return page
@@ -189,7 +198,7 @@ class NexusRepository(
         before: Long?,
         skip: Int,
         epoch: Long? = null,
-    ): List<TimelinePost> {
+    ): TimelinePage {
         var query = filter.query(viewer)
         if (filter.pagesByOffset) {
             query = query.copy(skip = skip)
@@ -197,9 +206,15 @@ class NexusRepository(
             query = query.copy(start = before - 1)
         }
         val pending = epoch?.let { Pending(it) } ?: Pending()
-        val posts = hydrate(client.getLossy(NexusSerializers.post, endpoints.postStream(query)), viewer, pending)
+        val page = streamPage(query, viewer, pending)
         pending.commit()
-        return posts
+        return page
+    }
+
+    /** One hydrated page of a post stream, with the count of what Nexus answered. */
+    private suspend fun streamPage(query: PostStreamQuery, viewer: String?, pending: Pending): TimelinePage {
+        val entries = client.getLossyEntries(NexusSerializers.post, endpoints.postStream(query))
+        return TimelinePage(hydrate(entries.filterNotNull(), viewer, pending), returned = entries.size)
     }
 
     // Posts
@@ -227,7 +242,7 @@ class NexusRepository(
      */
     suspend fun fetchReplies(author: String, postId: String, viewer: String?, epoch: Long? = null): TimelinePage {
         val pending = epoch?.let { Pending(it) } ?: Pending()
-        val page = replies(repliesQuery(author, postId, viewer), viewer, pending)
+        val page = streamPage(repliesQuery(author, postId, viewer), viewer, pending)
         pending.store(Key.replies("$author:$postId", viewer), TimelinePage.serializer(), page)
         pending.commit()
         return page
@@ -248,14 +263,9 @@ class NexusRepository(
         epoch: Long? = null,
     ): TimelinePage {
         val pending = epoch?.let { Pending(it) } ?: Pending()
-        val page = replies(repliesQuery(author, postId, viewer).copy(end = after), viewer, pending)
+        val page = streamPage(repliesQuery(author, postId, viewer).copy(end = after), viewer, pending)
         pending.commit()
         return page
-    }
-
-    private suspend fun replies(query: PostStreamQuery, viewer: String?, pending: Pending): TimelinePage {
-        val entries = client.getLossyEntries(NexusSerializers.post, endpoints.postStream(query))
-        return TimelinePage(hydrate(entries.filterNotNull(), viewer, pending), returned = entries.size)
     }
 
     private fun repliesQuery(author: String, postId: String, viewer: String?) = PostStreamQuery(
@@ -287,13 +297,61 @@ class NexusRepository(
     suspend fun cachedUser(pubky: String, viewer: String?): LocalFirstRead<NexusUser> =
         cache.localFirst(Key.userView(pubky, viewer), NexusSerializers.user, NexusPolicy.USER_TTL)
 
-    suspend fun fetchUser(pubky: String, viewer: String?): NexusUser {
-        val pending = Pending()
+    /** The profile as [viewer] sees it, stored under [epoch] as [fetchTimeline] stores. */
+    suspend fun fetchUser(pubky: String, viewer: String?, epoch: Long? = null): NexusUser {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
         val user = client.get(NexusSerializers.user, endpoints.userView(pubky, viewer))
         pending.store(Key.userView(pubky, viewer), NexusSerializers.user, user)
         pending.rememberUsers(listOf(user))
         pending.commit()
         return user
+    }
+
+    /** The cached first page of the people [source] names around [pubky]. */
+    suspend fun cachedUsers(source: UserStreamSource, pubky: String, viewer: String): LocalFirstRead<OffsetPage<NexusUser>> =
+        cache.localFirst(Key.users(source, pubky, viewer), usersPage, NexusPolicy.USER_TTL)
+
+    /** The first page of [source] around [pubky], stored as the resumable unit under [epoch] as [fetchTimeline] stores. */
+    suspend fun fetchUsers(source: UserStreamSource, pubky: String, viewer: String, epoch: Long? = null): OffsetPage<NexusUser> {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
+        val page = usersPage(source, pubky, viewer, skip = null, pending)
+        pending.store(Key.users(source, pubky, viewer), usersPage, page)
+        pending.commit()
+        return page
+    }
+
+    /** The page after the first [skip] people. Not stored; their details are, under [epoch] as [fetchTimeline] stores. */
+    suspend fun fetchMoreUsers(
+        source: UserStreamSource,
+        pubky: String,
+        viewer: String,
+        skip: Int,
+        epoch: Long? = null,
+    ): OffsetPage<NexusUser> {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
+        val page = usersPage(source, pubky, viewer, skip, pending)
+        pending.commit()
+        return page
+    }
+
+    private suspend fun usersPage(
+        source: UserStreamSource,
+        pubky: String,
+        viewer: String,
+        skip: Int?,
+        pending: Pending,
+    ): OffsetPage<NexusUser> {
+        val url = endpoints.userStream(source, pubky, viewer, NexusPolicy.USERS_PER_PAGE, skip)
+        val entries = client.getLossyEntries(NexusSerializers.user, url)
+        val users = entries.filterNotNull().distinctBy { it.details.id }
+        pending.rememberUsers(users)
+        return OffsetPage(users, returned = entries.size)
+    }
+
+    /** The page of the profile's tags after the first [skip]. Not cached, as on iOS. */
+    suspend fun fetchUserTags(pubky: String, viewer: String?, skip: Int): OffsetPage<NexusTag> {
+        val entries = client.getLossyEntries(NexusSerializers.tag, endpoints.userTags(pubky, viewer, skip, NexusPolicy.USER_TAGS_PER_PAGE))
+        return OffsetPage(entries.filterNotNull().distinctBy { it.label }, returned = entries.size)
     }
 
     /**
@@ -465,6 +523,8 @@ class NexusRepository(
     }
 
     companion object {
+        private val usersPage = OffsetPage.serializer(NexusSerializers.user)
+
         /**
          * Post URIs of either layout to `author:id`, dropping malformed URIs and repeats and keeping the order (iOS
          * `compositeIDs(fromPostURIs:)`, web `collectionItemsToPostIds`).

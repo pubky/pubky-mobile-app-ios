@@ -22,9 +22,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** How many posts Nexus answered with; for a page cached before that was counted, how many it holds. */
+private val TimelinePage.count: Int get() = returned ?: posts.size
+
 /**
- * The Home list: the iPhone app's `HomeTimelineModel` (`PubkyApp/Model/HomeTimelineModel.swift`) for one feed, the
- * default filter. A local-first first page, a refresh by pull, and paging by the same cursor rules (`indexed_at` for a
+ * The Home list: the iPhone app's `HomeTimelineModel` (`PubkyApp/Model/HomeTimelineModel.swift`) for one feed: the
+ * default filter, or one author's posts, replies or collections on their profile. A local-first first page, a refresh by pull, and paging by the same cursor rules (`indexed_at` for a
  * recent feed, an offset for a popular one).
  *
  * - Fresh cache: shown, no request. Stale cache: shown while it refreshes. Miss: [LoadPhase.Loading]. A first load that
@@ -61,7 +64,7 @@ class HomeTimelineViewModel(
     private var loadToken = 0
 
     /**
-     * How many posts Nexus has returned for this list so far, repeats included: the `skip` of the next page of a
+     * How many posts Nexus has returned for this list so far, repeats and malformed ones included: the `skip` of the next page of a
      * popularity feed. Its ranking shifts between requests, so counting only the posts kept would ask for the overlap
      * again.
      */
@@ -184,14 +187,14 @@ class HomeTimelineViewModel(
     }
 
     private fun apply(page: TimelinePage) {
-        consumed = page.posts.size
+        consumed = page.count
         mutableState.update {
             it.copy(
                 posts = page.posts,
                 generation = it.generation + 1,
                 isLoadingMore = false,
                 pagingError = null,
-                reachedEnd = page.posts.size < NexusPolicy.POSTS_PER_PAGE,
+                reachedEnd = page.count < NexusPolicy.POSTS_PER_PAGE,
                 phase = LoadPhase.Loaded,
             )
         }
@@ -205,14 +208,15 @@ class HomeTimelineViewModel(
             // The cursor came from the list as it was when the page was asked for; if a load has replaced it since,
             // this page does not continue the list on screen.
             if (requested != state.value.generation) return
-            consumed += older.size
+            consumed += older.count
             mutableState.update { current ->
                 val known = current.posts.mapTo(HashSet()) { it.id }
                 current.copy(
-                    posts = current.posts + older.filter { it.id !in known },
-                    // Only a short page from Nexus is the end. A full page that repeats what is shown (its ranking
+                    posts = current.posts + older.posts.filter { it.id !in known },
+                    // Only a short page from Nexus is the end, counted before malformed and repeated posts are left
+                    // out: one bad entry in a full page does not end the list, as it does on iOS. A full page that repeats what is shown (its ranking
                     // shifted) is not, and a failed request is not either.
-                    reachedEnd = current.reachedEnd || older.size < NexusPolicy.POSTS_PER_PAGE,
+                    reachedEnd = current.reachedEnd || older.count < NexusPolicy.POSTS_PER_PAGE,
                     lastError = null,
                     pagingError = null,
                 )
@@ -234,9 +238,9 @@ class HomeTimelineViewModel(
         private const val KEY_POST = "home.anchorPost"
         private const val KEY_OFFSET = "home.anchorOffset"
 
-        /** The holder for [reader]'s Home, with the saved state of the screen that owns it. */
-        fun factory(reader: NexusReader): ViewModelProvider.Factory = viewModelFactory {
-            initializer { HomeTimelineViewModel(reader, createSavedStateHandle()) }
+        /** The holder for [reader]'s list of [filter], with the saved state of the screen that owns it. */
+        fun factory(reader: NexusReader, filter: FeedFilter = FeedFilter()): ViewModelProvider.Factory = viewModelFactory {
+            initializer { HomeTimelineViewModel(reader, createSavedStateHandle(), filter) }
         }
     }
 }
