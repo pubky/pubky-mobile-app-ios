@@ -42,7 +42,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/** Data the app keeps for accounts beside the session: so far only [MigrationRecordStore]. */
+/** Data the app keeps for accounts beside the session and [MigrationRecordStore]: nothing yet. */
 fun interface AccountData {
     /**
      * Removes every account's. Called for an explicit sign-out and nothing else; local work only. An implementation handles
@@ -433,7 +433,7 @@ class AccountEngine(
         endSession(leaving.session)
     }
 
-    /** Before the session is installed, so no refusal or sign-out can delete the record while this writes it. */
+    /** iOS saves it after installing. Here it is before the session is installed, so no refusal or sign-out can delete the record while this writes it. */
     private suspend fun saveAgainIfChanged(session: GrantSession, storedSecret: String) {
         try {
             val secret = session.exportSecret()
@@ -464,7 +464,12 @@ class AccountEngine(
 
     /** An explicit sign-out of [held], or without it of the session the record holds. */
     private fun endSession(held: GrantSession?) {
-        cleaningUp(first = { _state.value = AccountState.SignedOut() }) {
+        cleaningUp(
+            first = { _state.value = AccountState.SignedOut() },
+            // Before the session's record, as on iOS: whatever an app killed from here on leaves, it is no agreement to
+            // migrate.
+            beforeWaiting = ::removeMigrationRecords,
+        ) {
             inbox.setPending(null)
             val secret = if (held == null) (sessions.read() as? SessionRead.Supported)?.session?.sessionSecret else null
             bestEffort { sessions.delete() }
@@ -478,6 +483,16 @@ class AccountEngine(
             } finally {
                 if (held != null) revoke(held) else if (secret != null) revoke(secret)
             }
+        }
+    }
+
+    private suspend fun removeMigrationRecords() {
+        try {
+            migrationRecords.removeAll()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // The rest of the sign-out matters more, and the revocation with it.
         }
     }
 
@@ -534,10 +549,17 @@ class AccountEngine(
     /**
      * Runs [first] at once and [work] after the deletions before it. Both may change the state, and a screen may answer from
      * inside that change, so [cleanUp] is set before either runs: a sign-in waits for this one, and a later one stays last.
+     *
+     * [beforeWaiting] does not wait for the deletions before it, which may be slow.
      */
-    private fun cleaningUp(first: () -> Unit = {}, work: suspend () -> Unit) {
+    private fun cleaningUp(
+        first: () -> Unit = {},
+        beforeWaiting: suspend () -> Unit = {},
+        work: suspend () -> Unit,
+    ) {
         val previous = cleanUp
         val job = scope.launch(start = CoroutineStart.LAZY) {
+            beforeWaiting()
             previous?.join()
             work()
         }

@@ -1,7 +1,6 @@
 package app.pubky.migration
 
 import android.content.Context
-import app.pubky.account.AccountData
 import app.pubky.rustadapter.MigrationReport
 import app.pubky.session.boolean
 import app.pubky.session.decodeRecord
@@ -68,14 +67,14 @@ data class MigrationRecord(
 /**
  * One [MigrationRecord] per account, each in a file of its own: iOS `SocialMigrationRecordStore`. As there, a record that
  * cannot be read is an empty one, and a write that fails is dropped. An explicit sign-out removes them all
- * ([AccountData]); a refused session leaves them.
+ * ([removeAll]); a refused session leaves them.
  *
  * One instance per process: its lock keeps [removeAll] after a change that has begun, so none comes back.
  */
 class MigrationRecordStore(
     private val directory: File,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
-) : AccountData {
+) {
     /** Under `noBackupFilesDir`, as the session is: left out of cloud backup and device transfer. */
     constructor(context: Context) : this(File(context.noBackupFilesDir, "migration"))
 
@@ -91,7 +90,8 @@ class MigrationRecordStore(
         }
     }
 
-    override suspend fun removeAll(): Unit = locked {
+    /** For an explicit sign-out and nothing else. */
+    suspend fun removeAll(): Unit = locked {
         directory.listFiles()?.forEach { it.delete() }
     }
 
@@ -139,8 +139,11 @@ internal object MigrationRecordCoding {
         val json = decodeRecord(bytes) ?: return null
         val optional = listOf("migratedRev", "lastDone", "lastTotal")
         if (optional.any { (json[it] ?: JsonNull) != JsonNull && json.count(it) == null }) return null
+        // A UInt32 on iOS. A larger one is damage, and trusting it would skip the gate.
+        val migratedRev = json.count("migratedRev")
+        if (migratedRev != null && migratedRev > UInt.MAX_VALUE.toLong()) return null
         return MigrationRecord(
-            migratedRev = json.count("migratedRev"),
+            migratedRev = migratedRev,
             confirmedRun = json.boolean("confirmedRun") ?: return null,
             lastDone = json.count("lastDone"),
             lastTotal = json.count("lastTotal"),

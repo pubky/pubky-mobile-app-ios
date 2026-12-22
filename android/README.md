@@ -1096,13 +1096,18 @@ to. The engine must be given a scope on the main thread, one per process.
   object. While the gate has nothing to show the state stays `Restoring`; then it is `Migrating`, which carries the
   stage the screen draws. A gate that could not check a restore keeps the record:
   `RestoreFailed(MIGRATION_NOT_CHECKED)`. A refused session is cleared and revoked, and the account's data stays.
-  Wallet callbacks change nothing meanwhile.
-- **Sign-out.** The holder and the state first, then both records and the account's data (`AccountData`, so far the
-  migration's records), then the revocation, which nothing waits for. Nothing else calls `AccountData`. A new sign-in
-  waits for deletions still running, so none can take its record. As on iOS, `signOut` does nothing in `Starting`,
-  `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in `Migrating`, which has `signOutFromMigration`.
-  An explicit sign-out from `RestoreFailed` shows signed out before the pending record is deleted, so if the app is
-  killed in between, or the deletion fails, the next launch can resume that still-valid sign-in. If `AccountData`
+  Wallet callbacks change nothing meanwhile. Once it has passed, a secret that changed is saved again *before* the
+  session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
+  the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
+- **Sign-out.** The holder and the state first, then the migration's records, both other records and the rest of the
+  account's data (`AccountData`, for which nothing exists yet), then the revocation, which nothing waits for. Nothing
+  else calls `AccountData`. A new sign-in waits for deletions still running, so none can take its record. As on iOS,
+  `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
+  `Migrating`, which has `signOutFromMigration`. The migration's records go first, as on iOS, so an app killed later in
+  a sign-out has no agreement left and the account is asked again. A kill before that first deletion has finished, as on
+  iOS, or a deletion that fails, can leave the agreement and the session, and the next launch then goes on with the
+  update. An explicit sign-out from `RestoreFailed` shows signed out before the pending record is deleted, so if the app
+  is killed in between, or the deletion fails, the next launch can resume that still-valid sign-in. If `AccountData`
   throws, which it must not, the sign-out still finishes, but nothing reports it and account data may be left behind.
 
 Tests (`src/test/`): `AccountEngineTest` covers sign-in, restore and sign-out with their failures,
@@ -1138,10 +1143,9 @@ out without waiting for that: a cancelled gate shows and records nothing more, a
 the crate has let go of it. The old run may still finish the one request it was making.
 
 **The record** (`MigrationRecordStore`): iOS's fields, as JSON, one file per account in `noBackupFilesDir/migration/`,
-so it is left out of backups as the session is. It holds no secret. A damaged or unreadable one counts as none, and a
-failed write is dropped: the flag on the homeserver decides, and the cost is a check or a question asked again. It is
-`AccountData`: an explicit sign-out removes every account's, a refused session none. The engine must be given the same
-instance for both, because its lock is what keeps a removal after a write that has begun.
+so it is left out of backups as the session is. It holds no secret. A damaged or unreadable one counts as none, as does
+one whose revision does not fit iOS's `UInt32`, and a failed write is dropped: the flag on the homeserver decides, and
+the cost is a check or a question asked again. An explicit sign-out removes every account's, a refused session none.
 
 **Killed at any point**, the next launch restores the session and runs the gate again. An agreement is recorded before
 the first run starts, so it goes on without asking; iOS records it only after a run has reported, so there an app

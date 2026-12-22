@@ -37,6 +37,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.util.UUID
 
 /** Sign-in, restore and sign-out. The migration gate's part is in [AccountEngineMigrationTest]. */
@@ -737,10 +738,12 @@ class AccountEngineTest(dispatching: String) : EngineTest(dispatching) {
     @Test
     fun aRefusedGrantClearsTheRecordAndKeepsAccountData() = onProcess { p ->
         save()
+        p.records.update(PUBKY) { it.migrated(REVISION) }
         p.client.restoreFailure = GrantException.AuthRejected()
         assertEquals(signedOut(), launch(p))
         assertNull(saved())
         assertEquals(0, p.removedAccountData)
+        assertTrue(p.records.read(PUBKY).isTrusted(REVISION))
     }
 
     @Test
@@ -861,9 +864,12 @@ class AccountEngineTest(dispatching: String) : EngineTest(dispatching) {
     }
 
     @Test
-    fun signingOutRevokesEvenWhenRemovingAccountDataThrows() = runTest {
+    fun signingOutRevokesEvenWhenRemovingRecordsAndAccountDataThrows() = runTest {
+        val unlistable = object : File(disk.root, "migration") {
+            override fun listFiles(): Array<File> = throw SecurityException("Fake")
+        }
         // As under any ordinary parent, one failure would cancel everything the engine runs.
-        val p = Process(this, parent = Job())
+        val p = Process(this, parent = Job(), recordsDirectory = unlistable)
         val (_, session) = signedIn(p)
         p.removeAccountData = { throw IllegalStateException("Fake") }
         p.engine.signOut()
@@ -871,6 +877,7 @@ class AccountEngineTest(dispatching: String) : EngineTest(dispatching) {
         assertDiscarded(session)
         assertNull(saved())
         assertEquals(signedOut(), p.state)
+        assertEquals("tried", 1, p.removedAccountData)
 
         signIn(p)
         approve(p)
@@ -971,6 +978,7 @@ class AccountEngineTest(dispatching: String) : EngineTest(dispatching) {
         assertEquals(signedOut(), p.state)
         assertNull(saved())
         assertEquals(0, p.removedAccountData)
+        assertTrue(p.records.read(PUBKY).isTrusted(REVISION))
     }
 
     @Test
