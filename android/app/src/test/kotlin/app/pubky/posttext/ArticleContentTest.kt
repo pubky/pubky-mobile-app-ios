@@ -102,6 +102,11 @@ class ArticleContentTest {
         assertEquals(listOf(web("https://example.com/a")), links("（https://example.com/a", "）"))
         assertEquals(listOf(web("https://example.com/a")), links("（https://example.com/a）", ""))
         assertEquals(listOf(web("https://example.com/a")), links("（https://example.com/a", ". Then"))
+        // Cut at a space, which can be inside a link's label.
+        fun cutAtSpace(text: String) =
+            checkNotNull(excerptOf(article("語".repeat(900) + text + "語".repeat(100)), PostTextCache())).runs.mapNotNull { it.link }
+        assertEquals(emptyList<PostLink>(), cutAtSpace("x[https://example.com more](https://other.example)"))
+        assertEquals(listOf(web("https://example.com/a")), cutAtSpace("（https://example.com/a more"))
         assertEquals(listOf(PostLink.Profile("y".repeat(52))), links("\u3000pk:" + "y".repeat(52), "。"))
     }
 

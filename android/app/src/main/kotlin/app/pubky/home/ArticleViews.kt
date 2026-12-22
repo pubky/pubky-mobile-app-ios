@@ -93,13 +93,16 @@ internal fun excerptOf(article: ArticleContent, cache: PostTextCache): RichText?
     val excerpt = article.excerpt
     if (excerpt.length <= EXCERPT_LENGTH) return excerpt.takeIf { it.isNotEmpty() }?.let(cache::text)
     val space = excerpt.lastIndexOf(' ', EXCERPT_LENGTH)
-    if (space >= EXCERPT_LENGTH / 2) return cache.text(excerpt.take(space))
-    // No spaces between words, as in Chinese and Japanese.
-    val end = if (excerpt[EXCERPT_LENGTH - 1].isHighSurrogate()) EXCERPT_LENGTH - 1 else EXCERPT_LENGTH
+    val end = when {
+        space >= EXCERPT_LENGTH / 2 -> space
+        // No spaces between words, as in Chinese and Japanese: anywhere but inside a character.
+        excerpt[EXCERPT_LENGTH - 1].isHighSurrogate() -> EXCERPT_LENGTH - 1
+        else -> EXCERPT_LENGTH
+    }
     val cut = cache.text(excerpt.take(end))
     if (cut.runs.none { it.link != null }) return cut
-    // An address or a mention the cut goes through would lead elsewhere: a link stays only if the complete paragraph offers the same
-    // one at the same place in the order.
+    // An address, a mention or a labelled link the cut goes through would lead elsewhere: a link stays only if the
+    // complete paragraph offers the same one at the same place in the order.
     val whole = PostContentParser.read(excerpt).runs.mapNotNull { it.link }
     var position = 0
     return RichText(cut.runs.map { run -> if (run.link == null || run.link == whole.getOrNull(position++)) run else run.copy(link = null, mention = null) })
