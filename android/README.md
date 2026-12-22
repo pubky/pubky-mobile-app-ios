@@ -976,7 +976,10 @@ to. The engine must be given a scope on the main thread, one per process.
   exists yet), then the revocation, which nothing waits for. Nothing else calls `AccountData`. A new sign-in waits for
   deletions still running, so none can take its record. As on iOS, `signOut` does nothing in `Starting`,
   `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, the eligibility check included. So the migration slice
-  must bring its own sign-out for while its gate is on screen, as iOS does with `signOutFromMigration`.
+  must bring its own sign-out for while its gate is on screen, as iOS does with `signOutFromMigration`. An explicit
+  sign-out from `RestoreFailed` shows signed out before the pending record is deleted, so if the app is killed in between,
+  or the deletion fails, the next launch can resume that still-valid sign-in. If `AccountData` throws, which it must not,
+  the sign-out still finishes, but nothing reports it and account data may be left behind.
 
 Tests (`src/test/`): `AccountEngineTest` covers sign-in, restore, the eligibility gate and sign-out with their failures,
 cancels, deadlines and late approvals against slow steps, and relaunches after a simulated process death. It uses the

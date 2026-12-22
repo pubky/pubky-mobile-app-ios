@@ -28,9 +28,9 @@ import app.pubky.session.StoreFailure
 import app.pubky.session.StoredSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
@@ -51,8 +51,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
 import java.util.UUID
-import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
 
 /**
  * The engine over fakes and virtual time. Every test runs twice: with each resumption queued, and with each run at once
@@ -72,11 +70,11 @@ class AccountEngineTest(private val dispatching: String) {
         test: TestScope,
         pending: PendingFlowStore = pendingFlows,
         sessionStore: SessionStore = sessions,
-        onUncaught: CoroutineContext = EmptyCoroutineContext,
+        parent: Job = SupervisorJob(),
     ) {
         private val dispatcher: CoroutineDispatcher =
             StandardTestDispatcher(test.testScheduler).let { if (dispatching == QUEUED) it else MainLikeDispatcher(it) }
-        val scope = CoroutineScope(SupervisorJob() + dispatcher + onUncaught)
+        val scope = CoroutineScope(parent + dispatcher)
         val clock = FakeClock { test.currentTime }
         val client = FakeGrantClient()
         val wallets = FakeWallets()
@@ -498,17 +496,66 @@ class AccountEngineTest(private val dispatching: String) {
     fun aSignInBegunTheMomentTheLastOneEndedKeepsItsCallbacks() = onProcess { p ->
         launch(p)
         signIn(p)
+        signInOnceSignedOut(p)
+        p.engine.cancelSignIn()
+        runCurrent()
+        assertGoesOn(p)
+    }
+
+    /** The attempt now waiting kept its record, and the inbox is still kept for its callbacks: another's cannot push one out. */
+    private suspend fun TestScope.assertGoesOn(p: Process) {
+        val next = p.state as AccountState.WaitingForWallet
+        assertEquals(next.attempt, (pendingFlows.read() as PendingFlowRead.Found).record.attemptId)
+        p.inbox.offer(AuthCallback.Success(UUID.randomUUID()))
+        callback(p, AuthCallback.Success(next.attempt))
+        assertEquals(next.copy(finishing = true), p.state)
+    }
+
+    /** As a screen could: signs in from inside the change to signed out. */
+    private fun TestScope.signInOnceSignedOut(p: Process) {
         p.scope.launch {
             p.engine.state.first { it is AccountState.SignedOut }
             p.engine.signIn(AuthSigner.BITKIT)
         }
         runCurrent()
-        p.engine.cancelSignIn()
-        runCurrent()
-        val next = p.state as AccountState.WaitingForWallet
-        assertTrue(pendingFlows.read() is PendingFlowRead.Found)
-        callback(p, AuthCallback.Success(next.attempt))
-        assertEquals(next.copy(finishing = true), p.state)
+    }
+
+    @Test
+    fun aSignInBegunTheMomentTheUserSignsOutIsLeftAlone() {
+        for (slow in listOf(false, true)) {
+            val deleting = CompletableDeferred<Unit>()
+            onProcess(if (slow) slowToDelete(deleting) else pendingFlows) { p ->
+                sessions.write(StoredSession(PUBKY, SECRET))
+                p.client.restoreFailure = GrantException.Network()
+                launch(p)
+                signInOnceSignedOut(p)
+                p.engine.signOut()
+                runCurrent()
+                if (slow) assertEquals(AccountState.Starting, p.state)
+                deleting.complete(Unit)
+                runCurrent()
+                assertNull(saved())
+                assertGoesOn(p)
+            }
+        }
+    }
+
+    @Test
+    fun aSignInBegunTheMomentTheLaunchFindsNothingKeepsItsCallbacks() {
+        val reading = CompletableDeferred<Unit>()
+        val slow = object : PendingFlowStore by pendingFlows {
+            override suspend fun read(): PendingFlowRead {
+                reading.await()
+                return pendingFlows.read()
+            }
+        }
+        onProcess(slow) { p ->
+            signInOnceSignedOut(p)
+            launch(p)
+            reading.complete(Unit)
+            runCurrent()
+            assertGoesOn(p)
+        }
     }
 
     @Test
@@ -1001,22 +1048,37 @@ class AccountEngineTest(private val dispatching: String) {
 
     @Test
     fun signingOutRevokesEvenWhenRemovingAccountDataThrows() = runTest {
-        val uncaught = mutableListOf<Throwable>()
-        val p = Process(this, onUncaught = CoroutineExceptionHandler { _, error -> uncaught += error })
+        // As under any ordinary parent, one failure would cancel everything the engine runs.
+        val p = Process(this, parent = Job())
         val (_, session) = signedIn(p)
         p.removeAccountData = { throw IllegalStateException("Fake") }
         p.engine.signOut()
         runCurrent()
         assertDiscarded(session)
         assertNull(saved())
-        assertEquals("not hidden", 1, uncaught.size)
+        assertEquals(signedOut(), p.state)
+
+        signIn(p)
+        approve(p)
+        assertTrue("the engine goes on", p.state is AccountState.SignedIn)
         p.kill()
     }
 
     @Test
     fun signingOutWhileBusyDoesNothing() = onProcess { p ->
         launch(p)
-        val waiting = signIn(p)
+        val starting = CompletableDeferred<Unit>()
+        p.client.startGate = starting
+        p.engine.signIn(AuthSigner.RING)
+        p.engine.signOut()
+        runCurrent()
+        assertEquals(AccountState.Starting, p.state)
+        starting.complete(Unit)
+        runCurrent()
+        val waiting = p.state as AccountState.WaitingForWallet
+        assertEquals("the same attempt", AuthCallbackLinks.link(AuthCallbackKind.CANCEL, waiting.attempt), p.client.requests.single().cancelLink)
+        assertEquals(1, p.wallets.opened.size)
+
         p.engine.signOut()
         runCurrent()
         assertEquals(waiting, p.state)

@@ -14,6 +14,9 @@ import kotlinx.coroutines.CompletableDeferred
 /** Stands in for the crate. Everything runs on the test's one thread. */
 internal class FakeGrantClient : GrantClient {
     var startFailure: GrantException? = null
+
+    /** Holds [startSignIn] until completed. */
+    var startGate: CompletableDeferred<Unit>? = null
     var restoreFlowFailure: GrantException? = null
     var restoreFailure: GrantException? = null
 
@@ -32,6 +35,7 @@ internal class FakeGrantClient : GrantClient {
     val restoredSecrets = mutableListOf<String>()
 
     override suspend fun startSignIn(request: SignInRequest): GrantFlow {
+        startGate?.await()
         startFailure?.let { throw it }
         requests += request
         return FakeFlow().also(configureFlow).also(flows::add)

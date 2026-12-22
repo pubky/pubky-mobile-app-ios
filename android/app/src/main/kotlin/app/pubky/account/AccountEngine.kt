@@ -25,7 +25,9 @@ import app.pubky.session.SessionRead
 import app.pubky.session.SessionStore
 import app.pubky.session.SessionStoreException
 import app.pubky.session.StoredSession
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -56,7 +58,8 @@ fun interface EligibilityCheck {
 fun interface AccountData {
     /**
      * Removes every account's. Called for an explicit sign-out and nothing else; local work only. An implementation handles
-     * its own failures and must not throw.
+     * its own failures and must not throw: the sign-out goes on past an exception and nothing reports it, so that account's
+     * data may be left behind.
      */
     suspend fun removeAll()
 }
@@ -170,7 +173,7 @@ class AccountEngine(
     private suspend fun resumePendingSignIn() {
         val record = when (val read = pendingFlows.read()) {
             is PendingFlowRead.Found -> read.record
-            PendingFlowRead.Absent -> return noPendingSignIn()
+            PendingFlowRead.Absent -> return cleaningUp { noPendingSignIn() }
             is PendingFlowRead.Undecryptable -> return forgetPendingThenSignedOut()
             is PendingFlowRead.Unavailable -> return pendingSignInUnavailable()
         }
@@ -192,6 +195,10 @@ class AccountEngine(
         begin(Attempt(record.attemptId, flow, deadline), signer = null, finishing = true)
     }
 
+    /**
+     * Only as part of [cleaningUp]: a screen may sign in from inside the change of state, and that sign-in must wait until
+     * the inbox has been told, or the inbox would not be kept for its callbacks.
+     */
     private fun noPendingSignIn(notice: SignInNotice? = null) {
         _state.value = AccountState.SignedOut(notice)
         inbox.setPending(null)
@@ -432,14 +439,17 @@ class AccountEngine(
             else -> return@act
         }
         val held = holder.drop()
-        _state.value = AccountState.SignedOut()
-        inbox.setPending(null)
-        cleaningUp {
+        cleaningUp(first = { _state.value = AccountState.SignedOut() }) {
+            inbox.setPending(null)
             val secret = if (held == null) (sessions.read() as? SessionRead.Supported)?.session?.sessionSecret else null
             bestEffort { sessions.delete() }
             bestEffort { pendingFlows.delete() }
             try {
                 accountData.removeAll()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                // Its failure must not end [scope], and the revocation with it.
             } finally {
                 if (held != null) revoke(held) else if (secret != null) revoke(secret)
             }
@@ -496,12 +506,19 @@ class AccountEngine(
         noPendingSignIn(notice)
     }
 
-    private fun cleaningUp(work: suspend () -> Unit) {
+    /**
+     * Runs [first] at once and [work] after the deletions before it. Both may change the state, and a screen may answer from
+     * inside that change, so [cleanUp] is set before either runs: a sign-in waits for this one, and a later one stays last.
+     */
+    private fun cleaningUp(first: () -> Unit = {}, work: suspend () -> Unit) {
         val previous = cleanUp
-        cleanUp = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             previous?.join()
             work()
         }
+        cleanUp = job
+        first()
+        job.start()
     }
 
     private suspend fun bestEffort(delete: suspend () -> Unit) {
