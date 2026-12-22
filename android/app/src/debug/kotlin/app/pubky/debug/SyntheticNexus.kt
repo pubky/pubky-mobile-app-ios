@@ -338,7 +338,8 @@ class SyntheticNexus(
         add(BO, "", deleted = true, replies = 1)
         add(
             BO,
-            "Hello pk:${CY.id}, **bold** and `code #literal` for #synthetic readers: https://www.example.com/a/page?of=links",
+            // In paragraphs, so that at any width the words that are not links stand clear of those that are.
+            "Hello pk:${CY.id}, in **bold**.\n\nSome `code #literal` for #synthetic readers.\n\nhttps://www.example.com/a/page?of=links",
             tags = listOf("links" to 1),
         )
         add(ADA, "Two attachments; their previews come in a later slice.", attachments = listOf(fileUri(ADA, "A"), fileUri(ADA, "B")))

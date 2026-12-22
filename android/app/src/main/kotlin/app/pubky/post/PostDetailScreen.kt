@@ -3,7 +3,6 @@ package app.pubky.post
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,8 +12,6 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,10 +22,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.customActions
@@ -40,7 +35,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -59,13 +53,14 @@ import app.pubky.home.previewSurface
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostLink
+import app.pubky.ui.ScreenTopBar
+import app.pubky.ui.SectionLabel
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
-import java.util.Locale
 
 /**
  * A post's own screen: the iPhone app's `PostDetailView`, read only (no reply bar), with the post it answers above it.
@@ -81,13 +76,14 @@ fun PostDetailRoute(
     /** The post as the screen before it already has it, or null; read once, when the holder is made. */
     seed: () -> TimelinePost?,
     openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
     back: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     key(reader.viewer) {
         val holder: PostDetailViewModel =
             viewModel(key = "post:${reader.viewer}", factory = PostDetailViewModel.factory(reader, post, seed))
-        PostDetailHost(holder, reader.viewer, openPost, back, modifier)
+        PostDetailHost(holder, reader.viewer, openPost, openProfile, back, modifier)
     }
 }
 
@@ -97,6 +93,7 @@ internal fun PostDetailHost(
     holder: PostDetailViewModel,
     viewer: String,
     openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
     back: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -124,7 +121,7 @@ internal fun PostDetailHost(
     }
 
     Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_POST)) {
-        TopBar(back)
+        ScreenTopBar(stringResource(R.string.post_detail_title), back, TestTags.POST_DETAIL_BACK)
         RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
             LazyColumn(
                 state = listState,
@@ -135,27 +132,11 @@ internal fun PostDetailHost(
                     .testTag(TestTags.POST_DETAIL_LIST)
                     .semantics { customActions = listOf(refreshAction) },
             ) {
-                thread(state, viewer, holder.mentionNames, openPost, loadMore = { holder.loadMore() })
+                thread(state, viewer, holder.mentionNames, openPost, openProfile, loadMore = { holder.loadMore() })
             }
         }
     }
-    LoadMoreAtEnd(listState, state.generation, state.replies) { holder.loadMore() }
-}
-
-@Composable
-private fun TopBar(back: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.s1)) {
-        IconButton(onClick = back, modifier = Modifier.testTag(TestTags.POST_DETAIL_BACK)) {
-            Icon(painterResource(R.drawable.ic_arrow_left), stringResource(R.string.post_detail_back), tint = PubkyColors.Foreground)
-        }
-        Text(
-            text = stringResource(R.string.post_detail_title),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center,
-            // The back button's width on the other side too, so the title is centred on the screen.
-            modifier = Modifier.weight(1f).padding(end = 48.dp).semantics { heading() },
-        )
-    }
+    LoadMoreAtEnd(listState, state.generation, state.replies.lastOrNull()?.id, state.replies.size) { holder.loadMore() }
 }
 
 /**
@@ -167,6 +148,7 @@ private fun LazyListScope.thread(
     viewer: String,
     mentionNames: MentionNames,
     openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
     loadMore: () -> Unit,
 ) {
     item(key = ROW_POST, contentType = ROW_POST) {
@@ -175,8 +157,8 @@ private fun LazyListScope.thread(
         when {
             post != null -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
                 val now = remember(post) { System.currentTimeMillis() }
-                Parent(state.parent, now, mentionNames, openPost)
-                PostCard(post, viewer, now, mentionNames = mentionNames, openPost = openPost, isExpanded = true)
+                Parent(state.parent, now, mentionNames, openPost, openProfile)
+                PostCard(post, viewer, now, mentionNames = mentionNames, openPost = openPost, openProfile = openProfile, isExpanded = true)
             }
             phase is LoadPhase.Failed -> Text(
                 text = stringResource(messageFor(phase.error)),
@@ -224,7 +206,7 @@ private fun LazyListScope.thread(
                 )
             }
         } else {
-            replies(state, viewer, mentionNames, openPost, loadMore)
+            replies(state, viewer, mentionNames, openPost, openProfile, loadMore)
         }
     }
 }
@@ -234,11 +216,12 @@ private fun LazyListScope.replies(
     viewer: String,
     mentionNames: MentionNames,
     openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
     loadMore: () -> Unit,
 ) {
     items(state.replies, key = { it.id }, contentType = { "reply" }) { reply ->
         val now = remember(state.generation, state.replies.size) { System.currentTimeMillis() }
-        PostCard(reply, viewer, now, mentionNames = mentionNames, openPost = openPost)
+        PostCard(reply, viewer, now, mentionNames = mentionNames, openPost = openPost, openProfile = openProfile)
     }
     if (state.isLoadingMore) {
         item(key = ROW_STATUS) { SpinnerRow() }
@@ -255,7 +238,13 @@ private fun LazyListScope.replies(
 
 /** What the post replies to: the parent, or why it is not there in the words a reposted post's preview uses. */
 @Composable
-private fun Parent(parent: ParentState, now: Long, mentionNames: MentionNames, openPost: (PostLink.Post) -> Unit) {
+private fun Parent(
+    parent: ParentState,
+    now: Long,
+    mentionNames: MentionNames,
+    openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
+) {
     if (parent == ParentState.None) return
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s2)) {
         SectionLabel(stringResource(R.string.post_detail_replying_to))
@@ -263,25 +252,14 @@ private fun Parent(parent: ParentState, now: Long, mentionNames: MentionNames, o
         when (parent) {
             ParentState.None -> Unit
             ParentState.Loading -> SpinnerRow()
-            is ParentState.Shown -> ParentPreview(parent.post, now, mentionNames, openPost, tagged)
-            ParentState.Missing -> ParentPreview(null, now, mentionNames, openPost, tagged)
+            is ParentState.Shown -> ParentPreview(parent.post, now, mentionNames, openPost, openProfile, tagged)
+            ParentState.Missing -> ParentPreview(null, now, mentionNames, openPost, openProfile, tagged)
             is ParentState.Failed -> StatusText(
                 stringResource(messageFor(parent.error)),
                 tagged.fillMaxWidth().previewSurface().padding(Spacing.s4).semantics { liveRegion = LiveRegionMode.Polite },
             )
         }
     }
-}
-
-/** iOS's section label: `PubkyFont.label`, upper case to the eye only. */
-@Composable
-private fun SectionLabel(title: String, modifier: Modifier = Modifier) {
-    Text(
-        text = title.uppercase(Locale.ROOT),
-        style = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 1.2.sp),
-        color = PubkyColors.MutedForeground,
-        modifier = modifier.semantics { text = AnnotatedString(title) },
-    )
 }
 
 /** `PubkyFont.caption`, muted. */

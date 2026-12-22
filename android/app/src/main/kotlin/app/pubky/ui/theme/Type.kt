@@ -10,10 +10,10 @@ import app.pubky.R
 
 /**
  * Inter Tight, the design system's `font/font-sans`: the iPhone app's static OFL fonts (`PubkyApp/Resources/Fonts`),
- * licence in `assets/licenses/InterTight-OFL.txt`. Only the weights the app draws with are bundled; Light (the
- * iPhone app's lead text) arrives with the first screen that uses it.
+ * licence in `assets/licenses/InterTight-OFL.txt`. Only the weights the app draws with are bundled.
  */
 val InterTight = FontFamily(
+    Font(R.font.inter_tight_light, FontWeight.Light),
     Font(R.font.inter_tight_regular, FontWeight.Normal),
     Font(R.font.inter_tight_medium, FontWeight.Medium),
     Font(R.font.inter_tight_bold, FontWeight.Bold),

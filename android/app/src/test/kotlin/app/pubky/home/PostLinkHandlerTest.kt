@@ -13,14 +13,18 @@ import org.junit.Test
 
 class PostLinkHandlerTest {
     @Test
-    fun webAndPostLinksCanBeUsedUntilTheOtherScreensExist() {
+    fun everyLinkButATagsCanBeUsed() {
         val opened = mutableListOf<WebUrl>()
         val posts = mutableListOf<PostLink.Post>()
-        val handler = PostLinkHandler(openPost = { posts += it }) { opened += it }
+        val profiles = mutableListOf<PostLink.Profile>()
+        val handler = PostLinkHandler(openPost = { posts += it }, openProfile = { profiles += it }) { opened += it }
         val url = checkNotNull(WebUrl.parse("https://example.com/a"))
         checkNotNull(handler.actionFor(PostLink.External(url))).invoke()
         assertEquals(listOf(url), opened)
-        assertNull(handler.actionFor(PostLink.Profile(Fixtures.AUTHOR_A)))
+        val profile = PostLink.Profile(Fixtures.AUTHOR_A)
+        checkNotNull(handler.actionFor(profile)).invoke()
+        assertEquals(listOf(profile), profiles)
+        assertNull("where no profile can be opened", PostLinkHandler { opened += it }.actionFor(profile))
         assertNull(handler.actionFor(PostLink.Tag("pubky")))
         val post = PostLink.Post(Fixtures.AUTHOR_A, "P1")
         checkNotNull(handler.actionFor(post)).invoke()
@@ -60,6 +64,25 @@ class PostLinkHandlerTest {
         assertEquals(listOf("$name, ${first.id}", "$name, ${second.id}"), both.map { it.name })
         both.forEach { it.open() }
         assertEquals(listOf(first, second), opened)
+    }
+
+    @Test
+    fun aMentionIsNamedAsTheTextShowsItAndTheAuthorIsLeftOut() {
+        val (author, known, unknown, namesake) = listOf(Fixtures.AUTHOR_A, Fixtures.AUTHOR_B, Fixtures.AUTHOR_C, Fixtures.MODERATOR)
+        val opened = mutableListOf<PostLink.Profile>()
+        val handler = PostLinkHandler(openProfile = { opened += it }) {}
+        val names = mapOf(author to "Author", known to "Bo", namesake to "Bo")
+        fun actions(vararg pubkys: String) = linkActions(
+            listOf(PostContentParser.parse(pubkys.joinToString(" ") { "pk:$it" } + " https://pubky.app/profile/${pubkys.last()}")),
+            handler,
+            names,
+            PostLink.Profile(author),
+        )
+        assertEquals(listOf("Bo", shortPubky(unknown)), actions(author, known, unknown).map { it.name })
+        val twoBos = actions(known, namesake)
+        assertEquals(listOf("Bo, ${shortPubky(known)}", "Bo, ${shortPubky(namesake)}"), twoBos.map { it.name })
+        twoBos.first().open()
+        assertEquals(listOf(PostLink.Profile(known)), opened)
     }
 
     @Test

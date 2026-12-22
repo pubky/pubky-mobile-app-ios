@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -55,8 +56,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
-import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostLink
+import app.pubky.ui.ListTags
 import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
@@ -81,9 +82,14 @@ import kotlinx.coroutines.launch
  *   holds it, else to the top. Later pages are not cached, as on iOS.
  */
 @Composable
-fun HomeTimelineRoute(reader: NexusReader, openPost: (PostLink.Post) -> Unit, modifier: Modifier = Modifier) {
+fun HomeTimelineRoute(
+    reader: NexusReader,
+    openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     key(reader.viewer) {
-        HomeTimelineHost(holder = homeTimelineHolder(reader), viewer = reader.viewer, openPost = openPost, modifier = modifier)
+        HomeTimelineHost(homeTimelineHolder(reader), reader.viewer, openPost, openProfile, modifier)
     }
 }
 
@@ -95,17 +101,53 @@ internal fun homeTimelineHolder(
 ): HomeTimelineViewModel =
     viewModel(viewModelStoreOwner = owner, key = "home:${reader.viewer}", factory = HomeTimelineViewModel.factory(reader))
 
-/**
- * The screen over [holder]: loading on first show, the return to a saved position after process death, and the
- * recording of the position for the next one. Split from [HomeTimelineRoute] so a test can hand it a holder rebuilt from
- * saved state.
- */
+/** The screen over [holder]. Split from [HomeTimelineRoute] so a test can hand it a holder rebuilt from saved state. */
 @Composable
 internal fun HomeTimelineHost(
     holder: HomeTimelineViewModel,
     viewer: String,
     openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
     modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
+        // iOS's navbar holds the logo between the filters and discovery buttons; those come with the drawers. The app's
+        // name stands in for the logo and names the screen for TalkBack's headings.
+        Text(
+            text = stringResource(R.string.app_name),
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = Spacing.s4, vertical = Spacing.s3)
+                .semantics { heading() },
+        )
+        TimelineList(
+            holder = holder,
+            viewer = viewer,
+            tags = TestTags.HOME,
+            emptyTitle = stringResource(R.string.home_empty_title),
+            emptyDetail = stringResource(R.string.home_empty_network),
+            openPost = openPost,
+            openProfile = openProfile,
+        )
+    }
+}
+
+/**
+ * The posts of [holder], Home's or a profile's tab (iOS `PostListView`), and their states: loading on first show, the
+ * return to a saved position after process death, and the recording of the position for the next one.
+ */
+@Composable
+internal fun TimelineList(
+    holder: HomeTimelineViewModel,
+    viewer: String,
+    tags: ListTags,
+    emptyTitle: String,
+    emptyDetail: String,
+    openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
 ) {
     val state by holder.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
@@ -134,66 +176,26 @@ internal fun HomeTimelineHost(
         restorationSettled = true
     }
 
-    HomeTimeline(
-        state = state,
-        listState = listState,
-        viewer = viewer,
-        refresh = { holder.refresh().join() },
-        retry = { holder.retry() },
-        loadMore = { holder.loadMore() },
-        mentionNames = holder.mentionNames,
-        openPost = openPost,
-        modifier = modifier,
-    )
-}
-
-/** The screen for [state]; [refresh] returns once the refresh has finished, as iOS's `refreshable` awaits it. */
-@Composable
-fun HomeTimeline(
-    state: HomeTimelineState,
-    listState: LazyListState,
-    viewer: String?,
-    refresh: suspend () -> Unit,
-    retry: () -> Unit,
-    loadMore: () -> Unit,
-    mentionNames: MentionNames?,
-    openPost: (PostLink.Post) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
-        // iOS's navbar holds the logo between the filters and discovery buttons; those come with the drawers. The app's
-        // name stands in for the logo and names the screen for TalkBack's headings.
-        Text(
-            text = stringResource(R.string.app_name),
-            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-            textAlign = TextAlign.Center,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .padding(horizontal = Spacing.s4, vertical = Spacing.s3)
-                .semantics { heading() },
-        )
-        when (val phase = state.phase) {
-            LoadPhase.Idle, LoadPhase.Loading -> Loading()
-            is LoadPhase.Failed -> FailedFirstLoad(phase.error, retry)
-            LoadPhase.Loaded -> if (state.posts.isEmpty()) {
-                Empty()
-            } else {
-                PostList(state, listState, viewer, refresh, loadMore, mentionNames, openPost)
-            }
+    when (val phase = state.phase) {
+        LoadPhase.Idle, LoadPhase.Loading -> Loading(tags)
+        is LoadPhase.Failed -> FailedFirstLoad(phase.error, tags) { holder.retry() }
+        LoadPhase.Loaded -> if (state.posts.isEmpty()) {
+            EmptyList(emptyTitle, emptyDetail, tags)
+        } else {
+            PostList(holder, state, listState, viewer, tags, openPost, openProfile)
         }
     }
 }
 
 @Composable
 private fun PostList(
+    holder: HomeTimelineViewModel,
     state: HomeTimelineState,
     listState: LazyListState,
-    viewer: String?,
-    refresh: suspend () -> Unit,
-    loadMore: () -> Unit,
-    mentionNames: MentionNames?,
+    viewer: String,
+    tags: ListTags,
     openPost: (PostLink.Post) -> Unit,
+    openProfile: (PostLink.Profile) -> Unit,
 ) {
     // A new list, or a refresh error row, arriving while the very top is shown keeps the very top, so what a refresh
     // brought, or why it failed, is seen (the list keeps its offset, as iOS's does). Anywhere else the post at the top
@@ -209,17 +211,18 @@ private fun PostList(
         }
     }
 
-    LoadMoreAtEnd(listState, state.generation, state.posts, loadMore)
+    val loadMore: () -> Unit = { holder.loadMore() }
+    LoadMoreAtEnd(listState, state.generation, state.posts.lastOrNull()?.id, state.consumed, loadMore)
 
     val now = remember(state.generation, state.posts.size) { System.currentTimeMillis() }
-    RefreshableList(refresh) { refreshAction ->
+    RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
         LazyColumn(
             state = listState,
             contentPadding = PaddingValues(horizontal = Spacing.s4, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(Spacing.s3),
             modifier = Modifier
                 .fillMaxSize()
-                .testTag(TestTags.HOME_LIST)
+                .testTag(tags.list)
                 .semantics { customActions = listOf(refreshAction) },
         ) {
             state.lastError?.let { error ->
@@ -230,22 +233,15 @@ private fun PostList(
                         color = PubkyColors.MutedForeground,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .testTag(TestTags.HOME_REFRESH_ERROR)
+                            .testTag(tags.refreshError)
                             .semantics { liveRegion = LiveRegionMode.Polite },
                     )
                 }
             }
             items(state.posts, key = { it.id }, contentType = { RowKey.Post }) { post ->
-                PostCard(post = post, viewer = viewer, now = now, mentionNames = mentionNames, openPost = openPost)
+                PostCard(post = post, viewer = viewer, now = now, mentionNames = holder.mentionNames, openPost = openPost, openProfile = openProfile)
             }
-            when {
-                state.isLoadingMore -> item(key = RowKey.Paging, contentType = RowKey.Paging) {
-                    SpinnerRow(Modifier.testTag(TestTags.HOME_PAGING_SPINNER))
-                }
-                state.pagingError != null -> item(key = RowKey.PagingError, contentType = RowKey.PagingError) {
-                    PagingRetryRow(loadMore, retryTag = TestTags.HOME_PAGING_RETRY, modifier = Modifier.testTag(TestTags.HOME_PAGING_ERROR))
-                }
-            }
+            pagingRow(state.isLoadingMore, state.pagingError != null, tags, loadMore)
         }
     }
 }
@@ -279,24 +275,35 @@ internal fun RefreshableList(refresh: suspend () -> Unit, list: @Composable (ref
 }
 
 /**
- * Asks for the next page when the last of [posts] is on screen, by the screen and not by a row: a row leaving the
- * composition cannot take its page with it. One ask per list ([generation]) and length; a page of repeats is not asked
- * again until the end leaves the screen and comes back.
+ * Asks for the next page when the last row of a list, [lastKey], is on screen, by the screen and not by a row: a row leaving
+ * the composition cannot take its page with it. One ask per list ([generation]) and [progress], how far Nexus has been read:
+ * it moves on with a page that adds no row too, so the page after that one is asked for while the end stays on screen. A page
+ * that failed moves nothing, and is asked for again by its retry row or when the end comes back.
  */
 @Composable
-internal fun LoadMoreAtEnd(listState: LazyListState, generation: Int, posts: List<TimelinePost>, loadMore: () -> Unit) {
-    val latest by rememberUpdatedState(generation to posts)
+internal fun LoadMoreAtEnd(listState: LazyListState, generation: Int, lastKey: String?, progress: Int, loadMore: () -> Unit) {
+    val latest by rememberUpdatedState(Triple(generation, lastKey, progress))
     val ask by rememberUpdatedState(loadMore)
     LaunchedEffect(listState) {
         snapshotFlow {
-            val (list, current) = latest
-            val last = current.lastOrNull()?.id
+            val (list, last, reached) = latest
             val shown = last != null && listState.layoutInfo.visibleItemsInfo.any { it.key == last }
-            if (shown) list to current.size else null
+            if (shown) list to reached else null
         }
             .distinctUntilChanged()
             .filterNotNull()
             .collect { ask() }
+    }
+}
+
+/** The spinner or the retry at the end of a list that pages. */
+internal fun LazyListScope.pagingRow(loading: Boolean, failed: Boolean, tags: ListTags, loadMore: () -> Unit) {
+    if (loading) {
+        item(key = RowKey.Paging, contentType = RowKey.Paging) { SpinnerRow(Modifier.testTag(tags.pagingSpinner)) }
+    } else if (failed) {
+        item(key = RowKey.PagingError, contentType = RowKey.PagingError) {
+            PagingRetryRow(loadMore, retryTag = tags.pagingRetry, modifier = Modifier.testTag(tags.pagingError))
+        }
     }
 }
 
@@ -336,7 +343,7 @@ internal fun PagingRetryRow(retry: () -> Unit, retryTag: String, modifier: Modif
 
 /** A centred column that scrolls when a large font makes it taller than the screen, so nothing is clipped. */
 @Composable
-private fun CentredState(tag: String, content: @Composable () -> Unit) {
+internal fun CentredState(tag: String, content: @Composable () -> Unit) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag(tag)) {
         Column(
             modifier = Modifier
@@ -351,8 +358,8 @@ private fun CentredState(tag: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun Loading() {
-    CentredState(TestTags.HOME_LOADING) {
+private fun Loading(tags: ListTags) {
+    CentredState(tags.loading) {
         CircularProgressIndicator(color = PubkyColors.Brand)
         Text(
             text = stringResource(R.string.home_loading),
@@ -363,17 +370,18 @@ private fun Loading() {
     }
 }
 
+/** A list that loaded with nothing in it (iOS `PostListView`'s and `UserListView`'s empty state). */
 @Composable
-private fun Empty() {
-    CentredState(TestTags.HOME_EMPTY) {
+internal fun EmptyList(title: String, detail: String, tags: ListTags) {
+    CentredState(tags.empty) {
         Text(
-            text = stringResource(R.string.home_empty_title),
+            text = title,
             style = MaterialTheme.typography.headlineLarge,
             textAlign = TextAlign.Center,
             modifier = Modifier.semantics { heading() },
         )
         Text(
-            text = stringResource(R.string.home_empty_network),
+            text = detail,
             style = MaterialTheme.typography.bodyLarge,
             color = PubkyColors.MutedForeground,
             textAlign = TextAlign.Center,
@@ -383,8 +391,8 @@ private fun Empty() {
 
 /** iOS `FeedErrorView`: the first load failed with nothing cached. */
 @Composable
-private fun FailedFirstLoad(error: NexusException, retry: () -> Unit) {
-    CentredState(TestTags.HOME_ERROR) {
+internal fun FailedFirstLoad(error: NexusException, tags: ListTags, retry: () -> Unit) {
+    CentredState(tags.error) {
         Icon(
             painter = painterResource(R.drawable.ic_triangle_alert),
             contentDescription = null,
@@ -403,7 +411,7 @@ private fun FailedFirstLoad(error: NexusException, retry: () -> Unit) {
             onClick = retry,
             variant = PubkyButtonVariant.Secondary,
             fullWidth = false,
-            modifier = Modifier.testTag(TestTags.HOME_RETRY),
+            modifier = Modifier.testTag(tags.retry),
         )
     }
 }

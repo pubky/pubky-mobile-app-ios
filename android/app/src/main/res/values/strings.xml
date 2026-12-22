@@ -62,6 +62,8 @@
     <string name="post_a11y_open_original">Open the original post</string>
     <!-- The card's action for a web link in its text: the link's host, or its address when two links share a host. -->
     <string name="post_a11y_open_link">Open link: %1$s</string>
+    <!-- The card's action for its author, and for a mention or profile link in its text. -->
+    <string name="post_a11y_open_profile">Open profile of %1$s</string>
     <plurals name="post_a11y_tags">
         <item quantity="one">%d tag</item>
         <item quantity="other">%d tags</item>
@@ -73,5 +75,69 @@
     <plurals name="post_a11y_reposts">
         <item quantity="one">%d repost</item>
         <item quantity="other">%d reposts</item>
+    </plurals>
+
+    <!-- Another user's profile (iOS UserProfileView, ProfileTab). -->
+    <string name="profile_title">Profile</string>
+    <string name="profile_tab_posts">Posts</string>
+    <string name="profile_tab_replies">Replies</string>
+    <string name="profile_tab_followers">Followers</string>
+    <string name="profile_tab_following">Following</string>
+    <string name="profile_tab_friends">Friends</string>
+    <string name="profile_tab_tagged">Tagged</string>
+    <string name="profile_tab_collections">Collections</string>
+    <!-- What TalkBack says for a tab with a figure: its title and count. -->
+    <string name="profile_tab_with_count">%1$s, %2$d</string>
+    <!-- The heading of a tab's list: its title and count, e.g. "Followers (115)". -->
+    <string name="profile_heading_with_count">%1$s (%2$d)</string>
+    <string name="profile_posts_by">Posts by %1$s</string>
+    <plurals name="profile_followers">
+        <item quantity="one">%d follower</item>
+        <item quantity="other">%d followers</item>
+    </plurals>
+    <string name="profile_follows_you">Follows you</string>
+    <string name="profile_copy_pubky">Copy pubky</string>
+    <string name="profile_copied">Copied</string>
+    <string name="profile_link">Profile link</string>
+    <string name="profile_share_link">Share profile link</string>
+    <string name="profile_a11y_pubky">Pubky %1$s</string>
+    <string name="profile_tagged_as">Tagged as</string>
+    <string name="profile_see_all">See all</string>
+    <string name="profile_links">Links</string>
+    <string name="profile_links_empty">No links added yet.</string>
+    <string name="profile_a11y_open_link">Open %1$s</string>
+    <string name="profile_see_all_posts">See all posts</string>
+    <string name="profile_posts_empty_title">No posts yet</string>
+    <string name="profile_posts_empty">This account hasn\'t posted anything yet.</string>
+    <string name="profile_replies_empty_title">No replies yet</string>
+    <string name="profile_replies_empty">This account hasn\'t replied to anything yet.</string>
+    <string name="profile_collections_empty_title">No collections yet</string>
+    <string name="profile_collections_empty">This account hasn\'t published any collections yet.</string>
+    <string name="profile_followers_empty_title">No followers yet</string>
+    <string name="profile_followers_empty">Nobody follows this account yet.</string>
+    <string name="profile_following_empty_title">Not following anyone</string>
+    <string name="profile_following_empty">This account doesn\'t follow anyone yet.</string>
+    <string name="profile_friends_empty_title">No friends yet</string>
+    <string name="profile_friends_empty">Friends are people who follow each other.</string>
+    <string name="profile_tagged_empty_title">No tags yet</string>
+    <string name="profile_tagged_empty">Tags people add to this profile will show up here.</string>
+    <!-- The statuses the web and iOS offer (ProfileStatus), and what stands beside an emoji without words. -->
+    <string name="profile_status_available">Available</string>
+    <string name="profile_status_away">Away</string>
+    <string name="profile_status_vacationing">Vacationing</string>
+    <string name="profile_status_working">Working</string>
+    <string name="profile_status_traveling">Traveling</string>
+    <string name="profile_status_celebrating">Celebrating</string>
+    <string name="profile_status_sick">Sick</string>
+    <string name="profile_status_loading">Loading</string>
+    <string name="profile_status_none">No Status</string>
+    <!-- Someone in a list of people: two figures (iOS UserCardView). -->
+    <string name="user_card_tags">Tags</string>
+    <string name="user_card_posts">Posts</string>
+    <!-- How many more people applied a tag than are shown. -->
+    <string name="profile_more_taggers">+%1$d</string>
+    <plurals name="profile_a11y_more_taggers">
+        <item quantity="one">and %d more</item>
+        <item quantity="other">and %d more</item>
     </plurals>
 </resources>

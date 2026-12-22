@@ -8,6 +8,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -21,6 +22,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
+import app.pubky.R
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.navigation.PubkyApp
@@ -28,7 +30,6 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -67,15 +68,20 @@ class PostTextJourneyTest {
     }
 
     @Test
-    fun theWebLinkOpensTheBrowserAndTheMentionAndHashtagOpenThePostAsTheTextAroundThemDoes() {
+    fun theWebLinkOpensTheBrowserTheMentionTheirProfileAndTheHashtagThePostAsTheTextAroundItDoes() {
         show()
         val id = SyntheticNexus.compositeId(SyntheticNexus.BO, 9)
         showPost(id)
-        val shown = "Hello @${SyntheticNexus.CY.name}, bold and code #literal for #synthetic readers: example.com"
+        val shown = "Hello @${SyntheticNexus.CY.name}, in bold.\n\nSome code #literal for #synthetic readers.\n\nexample.com"
         waitFor { textOf(id) == shown }
         text(id).assertIsDisplayed()
 
-        for (words in listOf("@${SyntheticNexus.CY.name}", "#synthetic", "#literal")) {
+        tap(id, "@${SyntheticNexus.CY.name}")
+        waitFor { compose.onAllNodesWithTag(TestTags.PROFILE_NAME).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag(TestTags.PROFILE_NAME).assertTextEquals(SyntheticNexus.CY.name)
+        compose.onNodeWithTag(TestTags.PROFILE_BACK).performClick()
+        compose.waitForIdle()
+        for (words in listOf("#synthetic", "#literal")) {
             tap(id, words)
             compose.onNodeWithTag(TestTags.SCREEN_POST).assertIsDisplayed()
             compose.onNodeWithTag(TestTags.POST_DETAIL_BACK).performClick()
@@ -87,9 +93,13 @@ class PostTextJourneyTest {
         waitFor { started.size == 1 }
         assertOpensThePage(started.single())
 
-        // The same for a listener: one action on the card, for the one web link.
-        val action = card(id).fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
-        assertTrue(compose.runOnUiThread { action.action() })
+        // The same for a listener, as actions of the card: its author, then the mention and the web link.
+        val actions = card(id).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        assertEquals(
+            listOf(profileAction(SyntheticNexus.BO.name), profileAction(SyntheticNexus.CY.name), string(R.string.post_a11y_open_link, "example.com")),
+            actions.map { it.label },
+        )
+        assertTrue(compose.runOnUiThread { actions.last().action() })
         waitFor { started.size == 2 }
         assertOpensThePage(started.last())
     }
@@ -113,8 +123,15 @@ class PostTextJourneyTest {
         showPost(id)
         waitFor { textOf(id)?.contains("@${SyntheticNexus.DEE.name} is looked up") == true }
         assertTrue(textOf(id).orEmpty().contains("@${shortPubky(SyntheticNexus.UNINDEXED.id)} has no profile"))
-        assertFalse(SemanticsActions.CustomActions in card(id).fetchSemanticsNode().config)
+        waitFor {
+            card(id).fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label } ==
+                listOf(SyntheticNexus.ADA.name, SyntheticNexus.DEE.name, shortPubky(SyntheticNexus.UNINDEXED.id)).map(::profileAction)
+        }
     }
+
+    private fun string(id: Int, vararg values: Any): String = instrumentation.targetContext.getString(id, *values)
+
+    private fun profileAction(name: String): String = string(R.string.post_a11y_open_profile, name)
 
     private fun assertOpensThePage(intent: Intent) {
         assertEquals(Intent.ACTION_VIEW, intent.action)

@@ -19,12 +19,14 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHasNoClickAction
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -184,6 +186,29 @@ class PostCardSemanticsTest {
         assertEquals(listOf(quote.link, original.link, original.link), opened)
     }
 
+    /** The author is offered once, though the text mentions them too, and a tap on them does not open the post. */
+    @Test
+    fun theAuthorAndThePeopleMentionedAreActionsOfTheCardAndTheAuthorTakesTaps() {
+        val shown = post(REPOSTER, "pk:${REPOSTER.id} and pk:${ORIGINAL_AUTHOR.id} say hello.")
+        val posts = mutableListOf<PostLink.Post>()
+        val profiles = mutableListOf<PostLink.Profile>()
+        compose.setContent {
+            PubkyTheme { PostCard(post = shown, viewer = null, now = REPOST_AT, openPost = { posts += it }, openProfile = { profiles += it }) }
+        }
+        // The card is still the one item: the author is no control of its own to a service.
+        val config = compose.onNodeWithTag(TestTags.postCard(shown.id)).fetchSemanticsNode().config
+        assertEquals(context.getString(R.string.post_a11y_open), config[SemanticsActions.OnClick].label)
+        val actions = config[SemanticsActions.CustomActions]
+        assertEquals(
+            listOf(REPOSTER.name, shortPubky(ORIGINAL_AUTHOR.id)).map { context.getString(R.string.post_a11y_open_profile, it) },
+            actions.map { it.label },
+        )
+        compose.runOnUiThread { for (action in actions) action.action() }
+        compose.onNodeWithTag(TestTags.POST_AUTHOR, useUnmergedTree = true).performClick()
+        assertEquals(listOf(REPOSTER.id, ORIGINAL_AUTHOR.id, REPOSTER.id).map { PostLink.Profile(it) }, profiles)
+        assertEquals(emptyList<PostLink.Post>(), posts)
+    }
+
     @Test
     fun thePostOnItsOwnScreenDoesNotOpenItselfAndSaysItsDateAfterItsText() {
         val shown = post(REPOSTER, "The whole text.")
@@ -199,7 +224,7 @@ class PostCardSemanticsTest {
 
     /**
      * What the platform's accessibility node of a card holds, with more links in its two texts than Compose lets an item
-     * have actions (it throws from 32): opening the post, once; opening the reposted post; then the first [MAX_LINK_ACTIONS]
+     * have actions (it throws from 32): opening the post, once; opening the author, and the reposted post; then the first [MAX_LINK_ACTIONS]
      * links, and none of them a second time as a link span.
      */
     @Test
@@ -219,7 +244,7 @@ class PostCardSemanticsTest {
         lateinit var view: View
         compose.setContent {
             view = LocalView.current
-            PubkyTheme { PostCard(post = quote, viewer = null, now = REPOST_AT, openPost = {}) }
+            PubkyTheme { PostCard(post = quote, viewer = null, now = REPOST_AT, openPost = {}, openProfile = {}) }
         }
 
         fun nodeInfo(id: Int): AccessibilityNodeInfo? =
@@ -229,7 +254,7 @@ class PostCardSemanticsTest {
         val (click, others) = card.actionList.filter { it.label != null }.partition { it.id == AccessibilityNodeInfo.ACTION_CLICK }
         assertEquals(context.getString(R.string.post_a11y_open), click.single().label.toString())
         assertEquals(
-            listOf(context.getString(R.string.post_a11y_open_original)) +
+            listOf(context.getString(R.string.post_a11y_open_profile, REPOSTER.name), context.getString(R.string.post_a11y_open_original)) +
                 (1..MAX_LINK_ACTIONS).map { context.getString(R.string.post_a11y_open_link, "h$it.example") },
             others.map { it.label.toString() },
         )
@@ -240,6 +265,44 @@ class PostCardSemanticsTest {
             assertTrue("$part holds its links", ".example" in text)
             assertEquals(0, (text as? Spanned)?.getSpans(0, text.length, ClickableSpan::class.java)?.size ?: 0)
         }
+    }
+
+    /** The hashtag has no screen yet, so a tap on it is a tap on the card, however close the mention above it is. */
+    @Test
+    fun aTapOnAHashtagRightUnderAMentionOpensThePostAndOneOnTheMentionItsProfile() {
+        val shown = post(REPOSTER, "pk:${ORIGINAL_AUTHOR.id}\n#tag")
+        val posts = mutableListOf<PostLink.Post>()
+        val profiles = mutableListOf<PostLink.Profile>()
+        compose.setContent {
+            PubkyTheme {
+                Box(Modifier.width(320.dp)) {
+                    PostCard(post = shown, viewer = null, now = REPOST_AT, openPost = { posts += it }, openProfile = { profiles += it })
+                }
+            }
+        }
+        val text = compose.onNodeWithTag(TestTags.POST_TEXT, useUnmergedTree = true)
+        val layout = layoutOf(text)
+        val mention = linkRanges(layout).single()
+        val mentionBox = layout.getPathForRange(mention.start, mention.end).getBounds()
+        val hashtag = layout.layoutInput.text.text.indexOf("#tag").let { it until it + "#tag".length }
+        assertEquals(layout.getLineForOffset(mention.end - 1) + 1, layout.getLineForOffset(hashtag.first))
+
+        // On the upper part of each character, and on its middle.
+        val points = hashtag.map(layout::getBoundingBox).flatMap { listOf(it.center.copy(y = it.top + it.height / 4), it.center) }
+        val reach = with(compose.density) { (48.dp.toPx() - mentionBox.height) / 2 }
+        for (point in points) {
+            assertTrue("under the mention", point.x > mentionBox.left && point.x < mentionBox.right && point.y > mentionBox.bottom)
+        }
+        assertTrue("some within 48 dp of the mention's middle", points.any { it.y - mentionBox.bottom < reach })
+        for (point in points) text.performTouchInput { click(point) }
+        compose.waitForIdle()
+        assertEquals(emptyList<PostLink.Profile>(), profiles)
+        assertEquals(points.map { shown.link }, posts)
+
+        text.performTouchInput { click(mentionBox.center) }
+        compose.waitForIdle()
+        assertEquals(listOf(PostLink.Profile(ORIGINAL_AUTHOR.id)), profiles)
+        assertEquals("the post is not opened as well", points.size, posts.size)
     }
 
     /** The lines are full, with no line break: the case where Compose counts all the hidden text as the last line's. */
