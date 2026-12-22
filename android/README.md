@@ -865,7 +865,8 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
 - What a card opens is iOS's rule: its own post, a quote included; the viewer's own plain repost opens the original. The
   reposted post in a card opens itself, a deleted one too; one Nexus does not have leaves the tap to the card.
 - Rotation keeps the back stack, the posts and the positions. After process death the back stack is restored and each
-  thread is read again from the cache or Nexus, returning to the row at the top when the first page of replies holds it.
+  thread is read again from the cache or Nexus, returning to the row at the top. A place in the
+  post or its article does not wait for the replies, which may fail; one among them waits until the first page is there, and has to be on it.
 
 Where it departs from iOS:
 
@@ -1220,7 +1221,8 @@ what iOS stores.
   A post Home lists opens from Home's page without its replies. Not kept: later pages and a profile's tags. A mention or a tagger looked
   up more than ten minutes ago shows its short key offline.
 - Nothing watches the network, as on iOS: once it is back, a pull, Retry or reaching the end of a list asks Nexus, and nothing does by itself.
-  A stale entry whose refresh fails stays; on Home the reason stands above the list, on a post or profile nothing says so.
+  A stale entry whose refresh fails stays; on Home the reason stands above the list, on a post or profile nothing says so. An empty
+  one does not: a cached page of Home, or of a post's replies, without a post turns into the error, as there is nothing to keep.
 - A real account is restored with its homeserver, as on iOS: opened offline, it shows "Couldn't restore your session" and none of
   this until Retry works.
 - `AppContainer` builds the one instance over the synthetic feed's directory and `RealNexus` the one over `nexus-cache/`, each once per

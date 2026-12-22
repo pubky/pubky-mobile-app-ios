@@ -76,7 +76,8 @@ import kotlinx.coroutines.flow.filterNotNull
  *
  * What survives what, as on Home: opening another post and coming back, a destination switch and rotation keep the thread
  * and the scroll position and ask for nothing (the holder and the position live in the navigation entry). After process
- * death the holder reads the cache again, and the screen returns to the row it showed if the first page of replies holds it.
+ * death the holder reads the cache again, and the screen returns to the row it showed, a reply only if the
+ * first page of replies holds it.
  */
 @Composable
 fun PostDetailRoute(
@@ -123,12 +124,11 @@ internal fun PostDetailHost(
             .distinctUntilChanged()
             .collect { holder.onScrolled(it) }
     }
-    // Everything above the position has its final height only once the post, its parent and the replies are in.
-    val complete = state.post != null && state.parent != ParentState.Loading && state.repliesPhase == LoadPhase.Loaded
-    LaunchedEffect(holder, complete) {
+    val canReturn = holder.restoredAnchor?.let { state.canReturnTo(it.postId) } == true
+    LaunchedEffect(holder, canReturn) {
         val anchor = holder.restoredAnchor
-        if (!complete || anchor == null) return@LaunchedEffect
-        val index = rowsOf(article, state.replies).indexOf(anchor.postId)
+        if (!canReturn || anchor == null) return@LaunchedEffect
+        val index = rowIndex(anchor.postId, article, state.replies)
         if (index >= 0) listState.scrollToItem(index, anchor.offset) else listState.scrollToItem(0)
         holder.consumeRestoredAnchor()
         restorationSettled = true
@@ -157,7 +157,7 @@ internal fun PostDetailHost(
  * The rows. The blocks of an article are rows of their own ([ArticleTop]). The parent shares the post's row: as a row of its own, arriving after the post, it would be inserted above
  * what the list keeps in place, out of sight.
  */
-private fun LazyListScope.thread(
+internal fun LazyListScope.thread(
     state: PostDetailState,
     /** Null also while its post is covered. */
     article: OpenArticle?,
@@ -302,23 +302,46 @@ private fun StatusText(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** The keys of the rows a position can be saved at, in order. */
-internal fun rowsOf(article: OpenArticle?, replies: List<TimelinePost>): List<String> = buildList {
-    add(ROW_POST)
-    if (article != null) {
-        article.parts.mapTo(this, ::articleRow)
-        add(ROW_ARTICLE_END)
+/**
+ * Whether everything a return to [row] needs is in: its post, with its parent, and for the rows under the article also the replies.
+ * The post and its article are above every reply, so they wait only until the cache has been asked for the replies
+ * (no longer [LoadPhase.Idle]): cached ones are then under the last blocks, which could not reach the top without them.
+ */
+internal fun PostDetailState.canReturnTo(row: String): Boolean {
+    val post = post ?: return false
+    if (parent == ParentState.Loading || (parent == ParentState.None && post.repliedUri != null)) return false
+    val isAboveReplies = row == ROW_POST || row.startsWith(ARTICLE_ROWS)
+    return if (isAboveReplies) repliesPhase != LoadPhase.Idle else repliesPhase == LoadPhase.Loaded
+}
+
+/** Where in the list the row keyed [row] is, worked out without a key for each of an article's blocks; -1 when it is not there. */
+internal fun rowIndex(row: String, article: OpenArticle?, replies: List<TimelinePost>): Int {
+    val parts = article?.parts
+    // The first row after the post's and the article's.
+    val label = if (parts == null) 1 else parts.size + 2
+    return when {
+        row == ROW_POST -> 0
+        row == ROW_REPLIES -> label
+        row.startsWith(ARTICLE_ROWS) -> when {
+            parts == null -> -1
+            row == ROW_ARTICLE_END -> label - 1
+            else -> {
+                val index = row.removePrefix(ARTICLE_ROWS).toIntOrNull() ?: return -1
+                val place = parts.binarySearchBy(index) { it.index }
+                if (place < 0) -1 else place + 1
+            }
+        }
+        else -> replies.indexOfFirst { it.id == row }.let { if (it < 0) -1 else label + 1 + it }
     }
-    add(ROW_REPLIES)
-    replies.mapTo(this) { it.id }
 }
 
 /** The key of a block of an article, by its place in the body. */
-internal fun articleRow(part: ArticlePart): String = "article.${part.index}"
+internal fun articleRow(part: ArticlePart): String = "$ARTICLE_ROWS${part.index}"
 
 // The rows that are not replies. A reply's key is its composite id, which has a colon, so none of these can be one.
 internal const val ROW_POST = "post"
-internal const val ROW_ARTICLE_END = "article.end"
+private const val ARTICLE_ROWS = "article."
+internal const val ROW_ARTICLE_END = ARTICLE_ROWS + "end"
 internal const val ROW_REPLIES = "replies"
 internal const val ROW_STATUS = "status"
 internal const val ROW_PAGING_ERROR = "pagingError"

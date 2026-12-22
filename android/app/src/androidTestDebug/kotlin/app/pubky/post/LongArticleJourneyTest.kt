@@ -23,6 +23,7 @@ import app.pubky.AppContainer
 import app.pubky.R
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
+import app.pubky.home.LoadPhase
 import app.pubky.home.ScrollAnchor
 import app.pubky.navigation.PubkyApp
 import app.pubky.posttext.PostLink
@@ -138,6 +139,33 @@ class LongArticleJourneyTest {
         with(compose.density) {
             assertEquals(LIST_TOP.roundToPx(), (block(5_000).getBoundsInRoot().top - list.getBoundsInRoot().top).roundToPx())
         }
+    }
+
+    /** As offline with the article on disk and its replies not. */
+    @Test
+    fun aPlaceInAnArticleIsReturnedToAndKeptWhenItsRepliesFail() {
+        val reader = checkNotNull(container.homeReader)
+        val (author, id) = SyntheticNexus.compositeId(SyntheticNexus.BO, SyntheticNexus.LONG_LIST).split(':')
+        val saved = SavedStateHandle()
+        nexus.script.repliesToFail.set(1)
+        val holder = compose.runOnUiThread {
+            PostDetailViewModel(reader, PostLink.Post(author, id), saved).onScrolled(ScrollAnchor("article.5000", 0))
+            PostDetailViewModel(reader, PostLink.Post(author, id), saved)
+        }
+        fun recorded() = compose.runOnUiThread { PostDetailViewModel(reader, PostLink.Post(author, id), saved).restoredAnchor?.postId }
+        compose.setContent { PubkyTheme { PostDetailHost(holder, reader.viewer, openPost = {}, openProfile = {}, back = {}) } }
+        waitFor { compose.runOnUiThread { holder.restoredAnchor } == null && exists(TestTags.articleBlock(5_000)) }
+        waitFor { holder.state.value.repliesPhase is LoadPhase.Failed }
+
+        scrollTo("article.6000")
+        waitFor { recorded() == "article.6000" }
+        val top = block(6_000).getBoundsInRoot().top
+
+        compose.runOnUiThread { holder.refresh() }
+        waitFor { holder.state.value.repliesPhase == LoadPhase.Loaded }
+        compose.waitForIdle()
+        assertEquals(top, block(6_000).getBoundsInRoot().top)
+        assertEquals("article.6000", recorded())
     }
 
     /** Opens the article [number] from Home; its composite id. */

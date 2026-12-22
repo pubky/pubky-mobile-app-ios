@@ -86,7 +86,7 @@ class PostDetailViewModel(
     /** When the last reply Nexus returned was indexed: the next page starts there. */
     private var cursor: Long? = null
 
-    /** As Home's `restoredAnchor`: where a screen rebuilt after process death returns to once the replies show. */
+    /** As Home's `restoredAnchor`: where a screen rebuilt after process death returns to ([canReturnTo]). */
     var restoredAnchor: ScrollAnchor? = readAnchor()
         private set
 
@@ -135,9 +135,18 @@ class PostDetailViewModel(
 
     private suspend fun performLoad(force: Boolean) = coroutineScope {
         unreadSeed?.let { seed ->
-            val article = read(seed)
+            // Through the reader, as reading it takes time in which the login can end.
+            try {
+                val article = reader.read { _, _ -> read(seed) }
+                mutableState.update { it.showing(seed, article) }
+            } catch (error: NexusException) {
+                currentCoroutineContext().ensureActive()
+                if (error is NexusException.Cancelled) {
+                    isIncomplete = true
+                    return@coroutineScope
+                }
+            }
             unreadSeed = null
-            mutableState.update { it.showing(seed, article) }
         }
         // Everything cached shows before the first request, so a slow or missing network holds none of it back.
         val postIsFresh = !force && showCachedPost()
@@ -311,7 +320,7 @@ class PostDetailViewModel(
     }
 }
 
-private val TimelinePost.repliedUri: String? get() = post.relationships.replied
+internal val TimelinePost.repliedUri: String? get() = post.relationships.replied
 
 private val TimelinePage.isShort: Boolean get() = (returned ?: posts.size) < NexusPolicy.STREAM_MAX_LIMIT
 
