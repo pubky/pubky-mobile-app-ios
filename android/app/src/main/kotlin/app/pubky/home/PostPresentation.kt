@@ -1,7 +1,11 @@
 package app.pubky.home
 
+import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.ArticleContent
+import app.pubky.posttext.CollectionContent
 import app.pubky.posttext.PostLink
+import app.pubky.posttext.PostTextCache
 import java.util.Locale
 
 /** How long ago a post was indexed, as the card's time shows it (iOS `RelativeTime.string`, Figma "Pubky / Post / Time"). */
@@ -48,16 +52,13 @@ fun displayName(post: TimelinePost): String? = post.author?.name?.trim()?.takeIf
  * What the card's tags and counts belong to (iOS `TimelinePost.actionTarget`): the original of the viewer's own plain
  * repost, else the post itself. Null, and no tags or counts, when that original is missing, deleted, or a collection.
  * A repost that is itself deleted is the post itself, and shows the placeholder.
- *
- * One simplification: iOS treats an original of kind `collection` as a collection only when its content parses as one;
- * collections are not parsed yet, so here the kind alone decides.
  */
-fun actionTarget(post: TimelinePost, viewer: String?): TimelinePost? {
+fun actionTarget(post: TimelinePost, viewer: String?, cache: PostTextCache = PostTextCache.shared): TimelinePost? {
     val ownPlainRepost = post.isPlainRepost && !post.isTombstone && post.post.relationships.replied == null &&
         viewer != null && post.details.author == viewer
     if (!ownPlainRepost) return post
     val original = post.original?.asTimelinePost() ?: return null
-    if (original.isTombstone || original.details.kind == COLLECTION) return null
+    if (original.isTombstone || collectionOf(original.details, cache) != null) return null
     return original
 }
 
@@ -65,7 +66,8 @@ fun actionTarget(post: TimelinePost, viewer: String?): TimelinePost? {
  * The post a card opens (iOS `PostCardView.link(opening:actionTarget:)`): the one its tags and counts belong to, so the
  * viewer's own plain repost opens its original, else the card's own.
  */
-fun openedPost(post: TimelinePost, viewer: String?): PostLink.Post = (actionTarget(post, viewer) ?: post).link
+fun openedPost(post: TimelinePost, viewer: String?, cache: PostTextCache = PostTextCache.shared): PostLink.Post =
+    (actionTarget(post, viewer, cache) ?: post).link
 
 /** The link that opens this post. */
 val TimelinePost.link: PostLink.Post get() = PostLink.Post(details.author, details.id)
@@ -116,3 +118,14 @@ object TagColor {
 
 /** The `kind` of a collection. */
 internal const val COLLECTION = "collection"
+
+/** The `kind` of an article, in the v1 spelling and the 0.x one. */
+private val ARTICLES = setOf("article", "long")
+
+/** The article [details] hold; null for any other kind, and for a malformed one, which is shown as any post is (iOS). */
+internal fun articleOf(details: NexusPostDetails, cache: PostTextCache): ArticleContent? =
+    if (details.kind.lowercase(Locale.ROOT) in ARTICLES) cache.article(details.content) else null
+
+/** The collection [details] hold; null for any other kind, and for a malformed one. */
+internal fun collectionOf(details: NexusPostDetails, cache: PostTextCache): CollectionContent? =
+    if (details.kind == COLLECTION) cache.collection(details.content) else null

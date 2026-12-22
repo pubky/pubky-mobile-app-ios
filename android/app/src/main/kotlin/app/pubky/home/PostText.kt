@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -25,6 +26,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -35,10 +37,8 @@ import androidx.compose.ui.unit.DpSize
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
-import app.pubky.nexus.NexusPostDetails
 import app.pubky.posttext.InAppLinkResolver
 import app.pubky.posttext.PostLink
-import app.pubky.posttext.PostTextCache
 import app.pubky.posttext.RichText
 import app.pubky.posttext.TextStyleMark
 import app.pubky.posttext.WebUrl
@@ -155,10 +155,6 @@ internal fun Context.openInBrowser(url: WebUrl) {
     }
 }
 
-/** The text to show for a post; articles and collections, whose content is an envelope, stay raw until their own slice. */
-internal fun postText(details: NexusPostDetails, cache: PostTextCache): RichText =
-    if (details.kind == "long" || details.kind == "collection") RichText.plain(details.content) else cache.text(details.content)
-
 /**
  * A post's text (iOS `PostTextView`): its looks, the names of the people it mentions once known, and its links.
  *
@@ -174,6 +170,8 @@ internal fun PostText(
     links: PostLinkHandler,
     maxLines: Int,
     modifier: Modifier = Modifier,
+    style: TextStyle = MaterialTheme.typography.bodyLarge,
+    color: Color = PubkyColors.Foreground,
 ) {
     val named = if (mentionNames == null) text else withNames(text, mentionNames)
     // Known once the text is laid out; dropping the links after it changes no line.
@@ -183,8 +181,8 @@ internal fun PostText(
     LinksTakeTheirOwnTaps {
         Text(
             text = annotated,
-            style = MaterialTheme.typography.bodyLarge,
-            color = PubkyColors.Foreground,
+            style = style,
+            color = color,
             maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
             onTextLayout = { shownEnd = it.getLineEnd(it.lineCount - 1, visibleEnd = true) },
@@ -232,6 +230,7 @@ private fun annotated(text: RichText, links: PostLinkHandler, shownEnd: Int): An
 }
 
 private fun spanStyle(marks: Set<TextStyleMark>) = SpanStyle(
+    color = if (TextStyleMark.NOTE in marks) PubkyColors.MutedForeground else Color.Unspecified,
     fontWeight = if (TextStyleMark.BOLD in marks) FontWeight.Bold else null,
     fontStyle = if (TextStyleMark.ITALIC in marks) FontStyle.Italic else null,
     fontFamily = if (TextStyleMark.CODE in marks) FontFamily.Monospace else null,

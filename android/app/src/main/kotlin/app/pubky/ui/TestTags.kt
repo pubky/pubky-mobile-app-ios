@@ -77,6 +77,19 @@ object TestTags {
     /** What covers a flagged person's picture until it is tapped. */
     const val AVATAR_BLURRED = "avatar.blurred"
 
+    // An article's title, excerpt and cover in a card, and its body on its own screen, whose blocks are tagged by their place.
+    const val ARTICLE_TITLE = "article.title"
+    const val ARTICLE_EXCERPT = "article.excerpt"
+    const val ARTICLE_COVER = "article.cover"
+    const val ARTICLE_BODY = "article.body"
+
+    fun articleBlock(position: Int): String = "article.block.$position"
+
+    // A collection's card: all of it, its cover once there, and its owner's picture.
+    const val COLLECTION_CARD = "collection.card"
+    const val COLLECTION_COVER = "collection.cover"
+    const val COLLECTION_OWNER = "collection.owner"
+
     /** What stands in for a moderated post or collection, in a card or a preview (iOS's identifier). */
     const val POST_MODERATED = "post.moderated"
 

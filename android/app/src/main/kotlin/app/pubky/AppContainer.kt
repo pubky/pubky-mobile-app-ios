@@ -94,7 +94,7 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
     @Synchronized
     fun pictures(context: Context): Pictures? {
         val source = homeFeedSource ?: return null
-        return builtPictures ?: Pictures(context, PictureUrls(source.configuration), source.pictures).also { builtPictures = it }
+        return builtPictures ?: Pictures(context, PictureUrls(source.configuration, source.v1MediaNames), source.pictures).also { builtPictures = it }
     }
 
     fun homeUiState(): HomeUiState = HomeUiState(titleRes = R.string.app_name)

@@ -1,0 +1,107 @@
+package app.pubky.home
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import app.pubky.R
+import app.pubky.nexus.TimelinePost
+import app.pubky.pictures.LocalPictures
+import app.pubky.posttext.CollectionContent
+import app.pubky.ui.Avatar
+import app.pubky.ui.PicturePhase
+import app.pubky.ui.TestTags
+import app.pubky.ui.rememberPicture
+import app.pubky.ui.theme.PubkyColors
+import app.pubky.ui.theme.Spacing
+
+/**
+ * A collection (iOS `CollectionCardView`, Figma "Pubky / Post / Collection"): its icon and name, how many posts it has, its
+ * owner's picture, its age, its description and its tags, over its cover when it has one that may be shown ([PostCovers]).
+ * A tap on the owner's picture runs [openOwner]; like every control inside a card it has no semantics, and the card offers it as
+ * an action. What a tap anywhere else does is for whatever holds this to say.
+ */
+@Composable
+internal fun CollectionCard(collection: CollectionContent, post: TimelinePost, now: Long, openOwner: (() -> Unit)?, modifier: Modifier = Modifier) {
+    val urls = LocalPictures.current?.urls
+    val cover = remember(collection, urls) { urls?.let { PostCovers(it).collection(collection) } }
+    val count = collection.items.size
+    Box(modifier.fillMaxWidth().clip(CardShape).background(PubkyColors.Card).testTag(TestTags.COLLECTION_CARD)) {
+        val picture = rememberPicture(cover, PICTURE_POINTS)
+        if (picture is PicturePhase.Loaded) {
+            Image(picture.image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize().testTag(TestTags.COLLECTION_COVER))
+            // Keeps the text readable on any picture.
+            Box(Modifier.matchParentSize().background(Wash))
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3), modifier = Modifier.fillMaxWidth().padding(Spacing.s6)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(Spacing.s2),
+                modifier = Modifier.spokenText(stringResource(R.string.collection_a11y_name, collection.name)),
+            ) {
+                Icon(painterResource(R.drawable.ic_library), contentDescription = null, tint = PubkyColors.Foreground, modifier = Modifier.size(24.dp))
+                Text(collection.name, style = CardTitleStyle, color = PubkyColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val reflows = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
+                PostCount(count)
+                Box(Modifier.testTag(TestTags.COLLECTION_OWNER)) {
+                    if (openOwner != null) BehindTap(openOwner)
+                    Avatar(name = displayName(post), size = 24.dp, user = post.author)
+                }
+                if (!reflows) {
+                    Spacer(Modifier.weight(1f))
+                    Age(post.details.indexedAt, now, iconSize = 16)
+                }
+            }
+            if (reflows) Age(post.details.indexedAt, now, iconSize = 16)
+            val description = collection.description
+            if (!description.isNullOrEmpty()) Text(description, style = BodyStyle, color = PubkyColors.SecondaryForeground)
+            if (post.post.tags.isNotEmpty()) Tags(post.post.tags)
+        }
+    }
+}
+
+/** "3 POSTS" with the note icon, in a capsule. */
+@Composable
+private fun PostCount(count: Int) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(Spacing.s1),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 24.dp)
+            .background(PubkyColors.Background, CircleShape)
+            .padding(horizontal = Spacing.s2, vertical = 2.dp)
+            .spokenText(pluralStringResource(R.plurals.collection_a11y_posts, count, count)),
+    ) {
+        Icon(painterResource(R.drawable.ic_sticky_note), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(16.dp))
+        Text(pluralStringResource(R.plurals.collection_posts, count, count), style = LabelStyle, color = PubkyColors.MutedForeground, maxLines = 1)
+    }
+}
+
+/** iOS: the card's colour at 90% on the left, 50% on the right. */
+private val Wash = Brush.horizontalGradient(listOf(PubkyColors.Card.copy(alpha = 0.9f), PubkyColors.Card.copy(alpha = 0.5f)))

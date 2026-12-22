@@ -86,14 +86,22 @@ class PostLinkHandlerTest {
     }
 
     @Test
-    fun articlesAndCollectionsStayRaw() {
-        val content = "{\"title\":\"**x**\",\"body\":\"https://example.com\"}"
-        fun shown(kind: String) = postText(
+    fun articlesAndCollectionsAreReadByTheirKindAndMalformedOnesAreWords() {
+        val article = "{\"title\":\"**x**\",\"body\":\"At https://example.com\"}"
+        val collection = "{\"name\":\"**x**\"}"
+        fun shown(kind: String, content: String) = bodyOf(
             NexusPostDetails(id = "P", content = content, indexedAt = 0, author = Fixtures.AUTHOR_A, kind = kind, uri = ""),
             PostTextCache(),
         )
-        assertEquals(RichText.plain(content), shown("long"))
-        assertEquals(RichText.plain(content), shown("collection"))
-        assertEquals("{\"title\":\"x\",\"body\":\"example.com\"}", shown("short").text)
+        for (kind in listOf("article", "long", "Article")) {
+            val body = shown(kind, article) as ShownBody.Article
+            assertEquals("a title has no markdown", "**x**", body.article.title)
+            assertEquals("At example.com", body.text?.text)
+        }
+        assertEquals("**x**", (shown("collection", collection) as ShownBody.Collection).collection.name)
+        assertEquals("{\"title\":\"x\",\"body\":\"At example.com\"}", shown("short", article)?.text?.text)
+        assertEquals("{\"name\":\"x\"}", (shown("article", collection) as ShownBody.Words).text.text)
+        assertEquals("{\"title\":\"x\",\"body\":\"At example.com\"}", (shown("collection", article) as ShownBody.Words).text.text)
+        assertEquals(null, shown("article", ""))
     }
 }

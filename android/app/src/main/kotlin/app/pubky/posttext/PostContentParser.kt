@@ -3,6 +3,21 @@ package app.pubky.posttext
 import app.pubky.home.shortPubky
 import app.pubky.nexus.SocialUri
 
+/** The links of one article: where each leads, worked out once per address, and how much they may still add to what its author wrote. */
+internal class ArticleLinks(private val resolver: InAppLinkResolver, private var left: Int) {
+    private val targets = HashMap<String, PostLink?>()
+
+    fun target(address: String): PostLink? = targets.getOrPut(address) { resolver.target(address) }
+
+    val isOver: Boolean get() = left < 0
+
+    /** Whether there is room for [count] characters more, which are then taken. */
+    fun take(count: Int): Boolean {
+        left -= maxOf(0, count)
+        return !isOver
+    }
+}
+
 /** A stretch of post text with one look and one destination. [mention] is the pubky a `pk:` or `pubky` mention names. */
 data class RichRun(
     val text: String,
@@ -46,8 +61,8 @@ data class RichText(val runs: List<RichRun>) {
 object PostContentParser {
     /**
      * The longest content the data model accepts for the kinds shown through this parser, in code points: the crate's
-     * `postNoteContentMaxLength` (`ValidationLimitsContractTest` pins it across the bindings). Articles and collections
-     * have limits of their own and are not parsed here.
+     * `postNoteContentMaxLength` (`ValidationLimitsContractTest` pins it across the bindings). An article's body has a
+     * limit of its own ([ArticleMarkdown]) and comes here in parts, through [articleText].
      */
     const val MAX_CONTENT_CODE_POINTS = 2_000
 
@@ -70,17 +85,78 @@ object PostContentParser {
     /** Content over [MAX_CONTENT_CODE_POINTS], which no valid post has, is shown as it is, so the work here is bounded. */
     fun parse(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {
         if (isTooLong(content)) return RichText.plain(content)
+        return read(content, resolver)
+    }
+
+    /** [parse] whatever the length, for a part of an article, which has a limit of its own. */
+    internal fun read(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {
         val runs = mutableListOf<RichRun>()
-        for (run in InlineMarkdown.parse(unfoldLinks(content))) {
-            if (run.address != null) {
-                val target = resolver.target(run.address)
-                runs += if (target == null) RichRun(run.text, run.marks) else RichRun(resolver.label(target), link = target)
-            } else {
-                // Code is literal: `#tag` inside backticks is not a hashtag. Addresses in it are links, as on iOS.
-                linkify(run, resolver, hashtags = TextStyleMark.CODE !in run.marks, into = runs)
-            }
-        }
+        for (run in InlineMarkdown.parse(unfoldLinks(content))) text(run, resolver, into = runs)
         return RichText(merged(runs))
+    }
+
+    /**
+     * [runs] of an article as text to draw (iOS `enrich`, with `allowMarkdownLinks`): as [parse], but `[text](url)` is a link
+     * under its own text. A text that is the address itself is shown as its host. Where the text reads like the address of
+     * another host, or the address is one the app does not follow, the real one is said after it, so no label hides it. Stops once
+     * [links] is over: what it returns then is not to be shown.
+     */
+    internal fun articleText(runs: List<InlineRun>, resolver: InAppLinkResolver, links: ArticleLinks): RichText {
+        val shown = mutableListOf<RichRun>()
+        var index = 0
+        while (index < runs.size && !links.isOver) {
+            val run = runs[index]
+            var end = index + 1
+            while (run.label != null && end < runs.size && runs[end].label == run.label) end += 1
+            if (run.label != null) {
+                labelled(runs.subList(index, end), run.address.orEmpty(), resolver, links, into = shown)
+            } else {
+                text(run, resolver, into = shown)
+            }
+            index = end
+        }
+        return RichText(merged(shown))
+    }
+
+    private fun labelled(runs: List<InlineRun>, address: String, resolver: InAppLinkResolver, links: ArticleLinks, into: MutableList<RichRun>) {
+        val target = links.target(address)
+        val label = runs.joinToString("") { it.text }
+        if (target != null && (label == address || address == "http://$label" || address == "https://$label" || address == "$label/")) {
+            val name = resolver.label(target)
+            if (links.take(name.length - label.length)) into += RichRun(name, link = target)
+            return
+        }
+        for (run in runs) into += RichRun(run.text, run.marks, link = target)
+        val note = if (target == null) address else (target as? PostLink.External)?.url?.takeIf { isDisguised(label, it) }?.label
+        if (!note.isNullOrEmpty() && links.take(note.length + 3)) into += RichRun(" ($note)", setOf(TextStyleMark.NOTE))
+    }
+
+    /** Whether [label] is itself an address, of another host than [url]'s (iOS `disguisedHost`). */
+    internal fun isDisguised(label: String, url: WebUrl): Boolean {
+        val text = label.trim()
+        if (text.length > MAX_ADDRESS_LABEL) return false
+        val written = ADDRESS.matchEntire(text)?.groupValues?.get(1) ?: return false
+        val shown = WebUrl.parse("http://$written")?.host ?: written.lowercase()
+        fun canonical(host: String) = host.removeSuffix(".").removePrefix("www.")
+        return canonical(shown) != canonical(url.host)
+    }
+
+    private const val MAX_ADDRESS_LABEL = 300
+
+    /** `example.com`, `https://example.com/a`, `www.example.com:8080`; the group is the host (iOS `addressPattern`). */
+    private val ADDRESS = Regex(
+        "(?:[a-z][a-z0-9+.-]*://)?(?:[^/?#@$SPACE]*@)?((?:[\\p{L}\\p{N}-]+\\.)+\\p{L}{2,}\\.?)(?::\\d+)?(?:[/?#][^$SPACE]*)?",
+        RegexOption.IGNORE_CASE,
+    )
+
+    private fun text(run: InlineRun, resolver: InAppLinkResolver, into: MutableList<RichRun>) {
+        if (run.address != null) {
+            val target = resolver.target(run.address)
+            into += if (target == null) RichRun(run.text, run.marks) else RichRun(resolver.label(target), link = target)
+        } else {
+            // Code is literal: `#tag` inside backticks is not a hashtag. Addresses in it are links, as on iOS.
+            linkify(run, resolver, hashtags = TextStyleMark.CODE !in run.marks, into = into)
+        }
     }
 
     /**
