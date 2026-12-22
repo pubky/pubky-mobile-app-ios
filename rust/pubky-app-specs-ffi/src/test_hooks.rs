@@ -1,11 +1,12 @@
 //! Test-only entry points for rust-adapter's instrumented tests on Android: a TLS probe through reqwest's default
 //! verifier, one through the relay client's configuration, a query of the TLS gate, a driver that calls `V1MigrationProgressCallback` from a Rust thread,
-//! and the test library's own JNI `nativeInit`.
+//! the test library's own JNI `nativeInit`, and the hook that points the app's client at a testnet's relay.
 //!
 //! Compiled only into an Android build with the off-by-default `android-test-hooks` feature (`target_os = "android"`
 //! and the feature, both: on iOS or the host the feature does nothing), and into this crate's own unit tests. Only
 //! `scripts/build-android-rust.sh` turns the feature on, for a second library (`libpubky_app_specs_ffi_testing.so`,
-//! with its own bindings) that only rust-adapter's test APK packages. The app's library, the iOS framework and their
+//! with its own bindings) that only two instrumentation APKs package: rust-adapter's, and the app's debug one, whose
+//! testnet run binds the app's own Kotlin to it (android/README.md, "The account against a testnet"). The app's library, the iOS framework and their
 //! bindings never contain any of it, and `scripts/android_rust.py` fails a shipped library or APK that exports a name
 //! containing `test_hooks` or `testhooks`: every name here contains one of them, so keep it that way.
 
@@ -121,6 +122,31 @@ pub extern "system" fn Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_na
     context: jni::objects::JObject<'caller>,
 ) {
     crate::platform::Java_app_pubky_rustadapter_RustPlatform_nativeInit(env, class, context)
+}
+
+/// The same, for `app.pubky.testhooks.TestHooksNetwork` in the app's debug instrumentation APK.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_app_pubky_testhooks_TestHooksNetwork_nativeInit<'caller>(
+    env: jni::EnvUnowned<'caller>,
+    class: jni::objects::JClass<'caller>,
+    context: jni::objects::JObject<'caller>,
+) {
+    crate::platform::Java_app_pubky_rustadapter_RustPlatform_nativeInit(env, class, context)
+}
+
+/// Whether the app's client will ask only the relay at `url`, which must be `http://127.0.0.1:<port>`.
+#[cfg(target_os = "android")]
+#[no_mangle]
+pub extern "system" fn Java_app_pubky_testhooks_TestHooksNetwork_nativeUseRelay<'caller>(
+    mut env: jni::EnvUnowned<'caller>,
+    _class: jni::objects::JClass<'caller>,
+    url: jni::objects::JString<'caller>,
+) -> jni::sys::jboolean {
+    env.with_env(|env| -> jni::errors::Result<jni::sys::jboolean> {
+        Ok(crate::network::test_hooks_use_relay(&url.try_to_string(env)?).is_ok())
+    })
+    .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
 
 #[cfg(test)]

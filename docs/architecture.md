@@ -327,7 +327,9 @@ For each `pubky` SDK release:
    test makes its cookie with a grant sign-up and a signed `AuthToken` sent to `POST /session` (the SDK no longer has a
    cookie sign-up). `auth::fixture` needs neither Postgres nor a testnet: it serves PubkyTLS on loopback with its own key,
    found through a PKARR record primed in the client's cache, and is the check that the SDK's refresh and resend still send
-   what "Stale bearers" says.
+   what "Stale bearers" says. `networking::device::serve` is ignored on purpose: it is not a test but the testnet Android's
+   account code runs against ([android/README.md](../android/README.md#the-account-against-a-testnet)); run that on every
+   bump too.
 5. Build (`scripts/bootstrap.sh`, the app, the device link) and run the device check: Ring sign-in and sign-up with an invite,
    kill the app while Ring is open then approve and relaunch within 3 minutes, a large upload.
 6. Regenerate the licence notices when the crate graph changed.

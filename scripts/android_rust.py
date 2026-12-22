@@ -82,9 +82,14 @@ APK_LIBRARIES = frozenset({LIBRARY, JNA_LIBRARY, "libandroidx.graphics.path.so"}
 CONTRACT_SYMBOL = "ffi_pubky_app_specs_ffi_uniffi_contract_version"
 JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_RustPlatform_nativeInit"
 REQUIRED_SYMBOLS = (CONTRACT_SYMBOL, JNI_INIT_SYMBOL)
-# The test library: the crate built with its `android-test-hooks` feature, packaged only in rust-adapter's test APK.
+# The test library: the crate built with its `android-test-hooks` feature, packaged only in two instrumentation APKs:
+# rust-adapter's, and the app's debug one.
 TEST_LIBRARY = "libpubky_app_specs_ffi_testing.so"
 TEST_JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit"
+# The app's debug instrumentation APK's own entry points (`app.pubky.testhooks.TestHooksNetwork`).
+TEST_JNI_SYMBOLS = (TEST_JNI_INIT_SYMBOL,) + tuple(
+    "Java_app_pubky_testhooks_TestHooksNetwork_" + name for name in ("nativeInit", "nativeUseRelay")
+)
 TEST_UNIFFI_PREFIX = "uniffi_pubky_app_specs_ffi_fn_func_test_hooks_"
 # Every UniFFI function src/test_hooks.rs exports; the test library must export each.
 TEST_UNIFFI_FUNCTIONS = tuple(
@@ -413,12 +418,12 @@ def check_test_library(data: bytes, abi: str) -> list[str]:
     except CheckError as error:
         return [str(error)]
     problems = _check_crate_library(elf, abi)
-    for symbol in (TEST_JNI_INIT_SYMBOL,) + TEST_UNIFFI_FUNCTIONS:
+    for symbol in TEST_JNI_SYMBOLS + TEST_UNIFFI_FUNCTIONS:
         if symbol not in elf.exported_functions:
             problems.append(f"does not export {symbol}")
     unmatched = sorted(
         name for name in elf.exported_functions
-        if (name == TEST_JNI_INIT_SYMBOL or name.startswith(TEST_UNIFFI_PREFIX)) and not TEST_HOOKS.search(name)
+        if (name in TEST_JNI_SYMBOLS or name.startswith(TEST_UNIFFI_PREFIX)) and not TEST_HOOKS.search(name)
     )
     if unmatched:
         problems.append(f"test entry points the shipped-library check would miss: {', '.join(unmatched)}")

@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The debug build's instrumentation APK only, never the app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The ordinary runner. Gradle fills in the first instrumentation it finds, whatever its name, and adds this one only
+         when there is none, so it has to be here, before the other. -->
+    <instrumentation
+        android:name="androidx.test.runner.AndroidJUnitRunner"
+        android:targetPackage="app.pubky.mobile.debug" />
+
+    <!-- The account's testnet run, whose process binds the app's Rust bindings to the crate's test library
+         (app.pubky.testnet.TestnetRunner). -->
+    <instrumentation
+        android:name="app.pubky.testnet.TestnetRunner"
+        android:targetPackage="app.pubky.mobile.debug" />
+
+</manifest>

@@ -1222,6 +1222,8 @@ async fn missing_user_record_is_auth_rejected_at_sign_in_and_network_elsewhere()
     assert_eq!(read, Err(AppError::Network));
 }
 
+mod device;
+
 mod route_report;
 
 mod policy;

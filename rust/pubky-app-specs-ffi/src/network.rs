@@ -139,8 +139,9 @@ impl Policy {
     }
 
     /// Tests only: relays taken as they are, so a loopback `http://` relay of the testnet can be named. Never reachable
-    /// from the exported API, whose relays must be `https://`.
-    #[cfg(test)]
+    /// from the exported API, whose relays must be `https://`. Besides the unit tests, only Android's test library has it
+    /// (`test_hooks_use_relay`).
+    #[cfg(any(test, all(feature = "android-test-hooks", target_os = "android")))]
     pub(crate) fn unchecked(discovery: DiscoveryMode, relays: &[&str]) -> Self {
         Self::with(
             discovery,
@@ -360,6 +361,16 @@ pub async fn set_network_policy(policy: NetworkPolicy) -> Result<()> {
         replace(&CLIENT, &TLS, &policy, app_client)
     })
     .await
+}
+
+/// Android's test library only (`crate::test_hooks`): the app's client asks the testnet's relay at `url` and no DHT node.
+/// The slot, the builder and the relay client are the app's own; what is skipped is the check that a relay is `https://`,
+/// and only `http://127.0.0.1:<port>` may skip it.
+#[cfg(all(feature = "android-test-hooks", target_os = "android"))]
+pub(crate) fn test_hooks_use_relay(url: &str) -> Result<()> {
+    let port = url.strip_prefix("http://127.0.0.1:").ok_or_else(invalid_relay)?;
+    port.parse::<std::num::NonZeroU16>().map_err(|_| invalid_relay())?;
+    CLIENT.set(&TLS, Policy::unchecked(DiscoveryMode::RelaysOnly, &[url]), app_client)
 }
 
 #[cfg(test)]

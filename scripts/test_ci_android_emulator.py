@@ -139,5 +139,150 @@ class InstrumentTests(unittest.TestCase):
         )
 
 
+TESTNET_CLASS = "app.pubky.testnet.TestnetAccountTest"
+TESTNET_RUNNER = "app.pubky.testnet.TestnetRunner"
+DEBUG_APP = "app.pubky.mobile.debug"
+
+
+def raw_output(method: str, code: int, tail: str = "INSTRUMENTATION_CODE: -1\n", test_class: str = TESTNET_CLASS) -> str:
+    """What `am instrument -r` prints for one test that ended with `code`."""
+    status = f"INSTRUMENTATION_STATUS: class={test_class}\nINSTRUMENTATION_STATUS: test={method}\n"
+    return f"{status}INSTRUMENTATION_STATUS_CODE: 1\n{status}INSTRUMENTATION_STATUS_CODE: {code}\n{tail}"
+
+
+class StepPassedTests(unittest.TestCase):
+    def passed(self, output: str) -> bool:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "output.txt"
+            path.write_text(output.replace("\n", "\r\n"))
+            result = subprocess.run(["bash", str(SCRIPT), "step-passed", TESTNET_CLASS, "signIn", str(path)])
+            return result.returncode == 0
+
+    def test_only_the_asked_method_ending_well_is_a_pass(self) -> None:
+        self.assertTrue(self.passed(raw_output("signIn", 0)))
+        for what, output in {
+            "failed": raw_output("signIn", -2),
+            "ignored": raw_output("signIn", -3),
+            "gave up on an assumption": raw_output("signIn", -4),
+            "another method": raw_output("signOut", 0),
+            "another class": raw_output("signIn", 0, test_class="app.pubky.Other"),
+            "a second test": raw_output("signIn", 0, tail="") + raw_output("signOut", 0),
+            "nothing ran": "INSTRUMENTATION_RESULT: stream=\n\nOK (0 tests)\n\n\nINSTRUMENTATION_CODE: -1\n",
+            "never ended": raw_output("signIn", 0).split("INSTRUMENTATION_STATUS_CODE: 0")[0],
+            "crashed after it": raw_output("signIn", 0, "INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n"),
+            "no output": "",
+        }.items():
+            with self.subTest(what):
+                self.assertFalse(self.passed(output))
+
+
+# Stands in for adb in a testnet run: logs each call, and answers the method named in $FAKE_FAILS with a failure.
+FAKE_TESTNET_ADB = f"""#!/usr/bin/env bash
+echo "$*" >> "$FAKE_LOG"
+case "$*" in
+  devices) printf 'List of devices attached\\n%b' "$FAKE_DEVICES" ;;
+  *"emu avd name") printf '%s\\r\\nOK\\r\\n' "$FAKE_AVD" ;;
+  *"pm list instrumentation") printf 'instrumentation:{DEBUG_APP}.test/{TESTNET_RUNNER} (target={DEBUG_APP})\\r\\n' ;;
+  *"dumpsys connectivity") printf 'Active default network: %s\\r\\n' "$FAKE_NETWORK" ;;
+  *"pm clear"*) echo Success ;;
+  *"am instrument"*)
+    call="$*"; method="${{call#*TestnetAccountTest#}}"; method="${{method%% *}}"
+    code=0; [[ "$method" == "$FAKE_FAILS" ]] && code=-2
+    status="INSTRUMENTATION_STATUS: class={TESTNET_CLASS}\\nINSTRUMENTATION_STATUS: test=$method\\n"
+    printf "${{status}}INSTRUMENTATION_STATUS_CODE: 1\\n${{status}}INSTRUMENTATION_STATUS_CODE: $code\\nINSTRUMENTATION_CODE: -1\\n" ;;
+esac
+"""
+# The testnet's service: says where it is, and ends with its stdin.
+FAKE_SERVICE = """#!/usr/bin/env bash
+printf 'control=1001\\ngate=1002\\npkarr_relay=http://127.0.0.1:1003\\ninbox=http://127.0.0.1:1004/inbox\\n' > "$PUBKY_DEVICE_TESTNET_OUT"
+cat > /dev/null
+echo ended >> "$FAKE_LOG"
+"""
+
+
+class TestnetTests(unittest.TestCase):
+    def run_testnet(
+        self,
+        devices: str = "emulator-5554\\tdevice\\n",
+        avd: str = "pubky-ci",
+        fails: str = "",
+        network: str = "none",
+    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            programs = {"sdk/platform-tools/adb": FAKE_TESTNET_ADB, "service": FAKE_SERVICE}
+            programs |= {f"postgres/{name}": "#!/bin/sh\n" for name in ("initdb", "pg_ctl", "createuser")}
+            for name, text in programs.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text)
+                path.chmod(0o755)
+            (root / "out").mkdir()
+            (root / "out" / "testnet-binary.txt").write_text(f"{root}/service\n")
+            log = root / "calls.log"
+            env = {
+                "PATH": "/usr/bin:/bin",
+                "TMPDIR": directory,
+                "PUBKY_EMULATOR_SDK": str(root / "sdk"),
+                "PUBKY_EMULATOR_OUT": str(root / "out"),
+                "PUBKY_POSTGRES_BIN": str(root / "postgres"),
+                "FAKE_LOG": str(log),
+                "FAKE_DEVICES": devices,
+                "FAKE_AVD": avd,
+                "FAKE_FAILS": fails,
+                "FAKE_NETWORK": network,
+            }
+            completed = subprocess.run(
+                ["bash", str(SCRIPT), "testnet", "app.apk", "test.apk"], capture_output=True, text=True, env=env, timeout=60
+            )
+            return completed, log.read_text().splitlines()
+
+    @staticmethod
+    def steps(completed: subprocess.CompletedProcess[str]) -> list[str]:
+        return [" ".join(line.split()[:3 if line.startswith("NOT") else 2]) for line in completed.stdout.splitlines()
+                if line.startswith(("PASS", "FAIL", "NOT RUN"))]
+
+    def test_any_device_but_the_scripts_own_emulator_is_left_alone(self) -> None:
+        for what, devices, avd in (
+            ("a phone", "R5CT1234\\tdevice\\n", ""),
+            ("another emulator", "emulator-5554\\tdevice\\n", "Pixel_9"),
+            ("a phone beside it", "emulator-5554\\tdevice\\nR5CT1234\\tdevice\\n", "pubky-ci"),
+            ("no device", "", ""),
+        ):
+            with self.subTest(what):
+                completed, calls = self.run_testnet(devices=devices, avd=avd)
+                self.assertEqual(completed.returncode, 1)
+                self.assertEqual([call for call in calls if call != "devices" and not call.endswith("emu avd name")], [])
+
+    def test_each_chain_starts_on_a_cleared_app_and_every_call_names_the_emulator(self) -> None:
+        completed, calls = self.run_testnet()
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        steps = self.steps(completed)
+        self.assertEqual(len(steps), 12)
+        self.assertTrue(all(step.startswith("PASS ") for step in steps), steps)
+        self.assertEqual([call for call in calls if not call.startswith("-s emulator-5554 ")], ["devices", "ended"])
+        order = ["clear" if "pm clear" in call else call.split("TestnetAccountTest#")[1].split()[0]
+                 for call in calls if "pm clear" in call or "am instrument" in call]
+        self.assertEqual(order, [
+            "clear", "signIn", "restoreAfterKill", "offlineThenRetry", "concurrentRefresh", "revokedWhileSignedIn",
+            "clear", "signIn", "revokedWhileDead",
+            "clear", "pendingBeforeKill", "approvedAfterKill",
+            "clear", "signerRefuses",
+            "clear", "signIn", "signOut",
+        ])
+        for port in (1001, 1002, 1003, 1004):
+            self.assertIn(f"-s emulator-5554 reverse tcp:{port} tcp:{port}", calls)
+
+    def test_a_failed_step_stops_its_own_chain_only(self) -> None:
+        completed, _ = self.run_testnet(fails="offlineThenRetry")
+        self.assertEqual(completed.returncode, 1)
+        self.assertEqual(self.steps(completed), [
+            "PASS signIn", "PASS restoreAfterKill", "FAIL offlineThenRetry",
+            "NOT RUN concurrentRefresh", "NOT RUN revokedWhileSignedIn",
+            "PASS signIn", "PASS revokedWhileDead", "PASS pendingBeforeKill", "PASS approvedAfterKill",
+            "PASS signerRefuses", "PASS signIn", "PASS signOut",
+        ])
+
+
 if __name__ == "__main__":
     unittest.main()

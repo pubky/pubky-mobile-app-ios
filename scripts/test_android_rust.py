@@ -21,6 +21,7 @@ from android_rust import (  # noqa: E402
     LIBRARY,
     REQUIRED_SYMBOLS,
     TEST_JNI_INIT_SYMBOL,
+    TEST_JNI_SYMBOLS,
     TEST_LIBRARY,
     TEST_UNIFFI_FUNCTIONS,
     TEST_UNIFFI_PREFIX,
@@ -270,14 +271,14 @@ class CheckLibraryTests(unittest.TestCase):
 
 
 # What the test library exports on top of the production library's symbols (src/test_hooks.rs).
-TEST_SYMBOLS = REQUIRED_SYMBOLS + (TEST_JNI_INIT_SYMBOL,) + TEST_UNIFFI_FUNCTIONS
+TEST_SYMBOLS = REQUIRED_SYMBOLS + TEST_JNI_SYMBOLS + TEST_UNIFFI_FUNCTIONS
 
 
 class TestEntryPointTests(unittest.TestCase):
     def test_a_shipped_library_exporting_a_test_entry_point_fails(self) -> None:
         # Functions and data alike (UniFFI's metadata symbols are data), whatever the case of the name.
         for symbol in (
-            TEST_JNI_INIT_SYMBOL,
+            *TEST_JNI_SYMBOLS,
             TEST_UNIFFI_PREFIX + "https_get",
             ("UNIFFI_META_PUBKY_APP_SPECS_FFI_RECORD_TESTHOOKSHTTPSRESULT", 0x11, 0, 1),
         ):
@@ -305,12 +306,12 @@ class TestEntryPointTests(unittest.TestCase):
     def test_the_test_library_must_export_its_entry_points(self) -> None:
         self.assertEqual(
             check_test_library(make_elf(soname=TEST_LIBRARY), "arm64-v8a"),
-            [f"does not export {symbol}" for symbol in (TEST_JNI_INIT_SYMBOL,) + TEST_UNIFFI_FUNCTIONS],
+            [f"does not export {symbol}" for symbol in TEST_JNI_SYMBOLS + TEST_UNIFFI_FUNCTIONS],
         )
 
-    def test_the_test_library_must_export_every_uniffi_test_function(self) -> None:
+    def test_the_test_library_must_export_every_test_function(self) -> None:
         # One function present is not enough: each is required by name.
-        for missing in TEST_UNIFFI_FUNCTIONS:
+        for missing in TEST_JNI_SYMBOLS + TEST_UNIFFI_FUNCTIONS:
             with self.subTest(missing=missing):
                 symbols = tuple(symbol for symbol in TEST_SYMBOLS if symbol != missing)
                 self.assertEqual(
