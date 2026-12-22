@@ -10,6 +10,11 @@ import app.pubky.auth.SignInPolicy
 import app.pubky.auth.SystemAttemptClock
 import app.pubky.auth.WalletOpenOutcome
 import app.pubky.auth.WalletOpener
+import app.pubky.migration.MigrationEntry
+import app.pubky.migration.MigrationGate
+import app.pubky.migration.MigrationGateResult
+import app.pubky.migration.MigrationRecordStore
+import app.pubky.migration.MigrationStage
 import app.pubky.rustadapter.GrantClient
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantFlow
@@ -30,31 +35,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/** Whether an account may be used on social v1. */
-enum class Eligibility {
-    ELIGIBLE,
-    NEEDS_MIGRATION,
-
-    /** It could not be found out. The session stays saved, and the check runs again on a retry or the next launch. */
-    INCONCLUSIVE,
-}
-
-/**
- * The blocking social v1 check. It is given a saved session that nothing else can use yet, and must neither keep nor close
- * it. A [GrantException.AuthRejected] it throws ends the session; any other [GrantException] is
- * [Eligibility.INCONCLUSIVE].
- */
-fun interface EligibilityCheck {
-    suspend fun check(session: GrantSession): Eligibility
-}
-
-/** Data the app keeps for accounts beside the session. None exists yet. */
+/** Data the app keeps for accounts beside the session: so far only [MigrationRecordStore]. */
 fun interface AccountData {
     /**
      * Removes every account's. Called for an explicit sign-out and nothing else; local work only. An implementation handles
@@ -82,7 +70,7 @@ class AccountEngine(
     private val holder: SessionHolder,
     private val wallets: WalletOpener,
     private val inbox: AuthCallbackInbox,
-    private val eligibility: EligibilityCheck,
+    private val migrationRecords: MigrationRecordStore,
     private val accountData: AccountData,
     private val policy: SignInPolicy = SignInPolicy(),
     private val clock: AttemptClock = SystemAttemptClock,
@@ -94,11 +82,17 @@ class AccountEngine(
         var approved = false
     }
 
+    /** The social v1 gate of one saved session, which only the gate has until it passes. */
+    private class Migration(val session: GrantSession, val gate: MigrationGate, val job: Job)
+
     private val _state = MutableStateFlow<AccountState>(AccountState.Launching)
     val state: StateFlow<AccountState> = _state.asStateFlow()
 
     /** The attempt whose approval would be accepted. Null as soon as it ends or its session starts being saved. */
     private var live: Attempt? = null
+
+    /** From the moment its session is saved or restored until the gate ends or the user signs out of it. */
+    private var migration: Migration? = null
 
     /** The last deletion begun, which waits for the ones before it. A new sign-in waits for it, so none hits its records. */
     private var cleanUp: Job? = null
@@ -117,10 +111,7 @@ class AccountEngine(
     }
 
     fun retryRestore() = act {
-        when (_state.value) {
-            is AccountState.RestoreFailed, is AccountState.MigrationRequired -> restore()
-            else -> Unit
-        }
+        if (_state.value is AccountState.RestoreFailed) restore()
     }
 
     private suspend fun restore() {
@@ -165,7 +156,7 @@ class AccountEngine(
             _state.value = AccountState.SignedOut(SignInNotice.PermissionsUpgradeRequired)
             revoke(session)
         } else {
-            checkAndInstall(session, stored.sessionSecret, refused = SignInNotice.PermissionsUpgradeRequired)
+            passGate(session, stored.sessionSecret, MigrationEntry.RESTORE)
         }
     }
 
@@ -379,37 +370,67 @@ class AccountEngine(
             revoke(session)
             return
         }
-        checkAndInstall(session, secret, refused = SignInNotice.InsufficientPermissions)
+        passGate(session, secret, MigrationEntry.SIGN_IN)
     }
 
-    // The gate
+    // The migration gate
 
-    /** Runs the blocking check on [session], whose record is saved, and signs in only when it passes. */
-    private suspend fun checkAndInstall(session: GrantSession, storedSecret: String, refused: SignInNotice) {
-        val result = try {
-            eligibility.check(session)
-        } catch (_: GrantException.AuthRejected) {
-            forgetSession()
-            _state.value = AccountState.SignedOut(refused)
-            revoke(session)
-            return
-        } catch (_: GrantException) {
-            Eligibility.INCONCLUSIVE
+    /**
+     * Starts the blocking social v1 gate on [session], whose record is saved, and signs in only once it passes. The state
+     * stays [AccountState.Restoring] unless the gate has something to show.
+     */
+    private fun passGate(session: GrantSession, storedSecret: String, entry: MigrationEntry) {
+        lateinit var started: Migration
+        val gate = MigrationGate(session, entry, migrationRecords, client.migrationRevision()) { stage ->
+            // A gate the user signed out of may still be winding down.
+            if (migration === started) _state.value = AccountState.Migrating(session.pubky, stage)
         }
-        when (result) {
-            Eligibility.ELIGIBLE -> {
-                saveAgainIfChanged(session, storedSecret)
-                _state.value = AccountState.SignedIn(holder.install(session))
-            }
-            Eligibility.NEEDS_MIGRATION -> {
-                session.close()
-                _state.value = AccountState.MigrationRequired(session.pubky)
-            }
-            Eligibility.INCONCLUSIVE -> {
-                session.close()
-                _state.value = AccountState.RestoreFailed(RestoreFailure.ELIGIBILITY_NOT_CHECKED)
+        val job = scope.launch(start = CoroutineStart.LAZY) {
+            val result = gate.run()
+            ensureActive()
+            // From here there is no gate to sign out of.
+            migration = null
+            when (result) {
+                MigrationGateResult.Passed -> {
+                    _state.value = AccountState.Restoring
+                    saveAgainIfChanged(session, storedSecret)
+                    _state.value = AccountState.SignedIn(holder.install(session))
+                }
+                is MigrationGateResult.Refused -> {
+                    forgetSession()
+                    _state.value = AccountState.SignedOut(result.notice)
+                    revoke(session)
+                }
+                MigrationGateResult.NotChecked -> {
+                    session.close()
+                    _state.value = AccountState.RestoreFailed(RestoreFailure.MIGRATION_NOT_CHECKED)
+                }
             }
         }
+        started = Migration(session, gate, job)
+        migration = started
+        job.start()
+    }
+
+    /** The user agrees to the update, at [MigrationStage.Confirm]. */
+    fun startMigration() = act { migration?.gate?.startUpdate() }
+
+    /** At [MigrationStage.Blocked]. */
+    fun retryMigration() = act { migration?.gate?.retry() }
+
+    /** At [MigrationStage.Summary]. */
+    fun acknowledgeMigrationSummary() = act { migration?.gate?.acknowledgeSummary() }
+
+    /**
+     * The gate's own sign-out, while it is on screen: iOS `signOutFromMigration`. As [signOut], and it does not wait for
+     * the run either: that one is told to stop, records nothing more, and its session is freed only once it has stopped.
+     */
+    fun signOutFromMigration() = act {
+        val leaving = migration ?: return@act
+        if (_state.value !is AccountState.Migrating) return@act
+        migration = null
+        leaving.job.cancel()
+        endSession(leaving.session)
     }
 
     /** Before the session is installed, so no refusal or sign-out can delete the record while this writes it. */
@@ -429,16 +450,20 @@ class AccountEngine(
     /**
      * Signed out at once and never held up by the network: the grant is revoked, best effort, after everything local.
      *
-     * As on iOS it does nothing in [AccountState.Starting], [AccountState.WaitingForWallet] (which has [cancelSignIn]) and
-     * [AccountState.Restoring], nor in [AccountState.Launching] and [AccountState.SignedOut].
+     * As on iOS it does nothing in [AccountState.Starting], [AccountState.WaitingForWallet] (which has [cancelSignIn]),
+     * [AccountState.Restoring] and [AccountState.Migrating] (which has [signOutFromMigration]), nor in
+     * [AccountState.Launching] and [AccountState.SignedOut].
      */
     fun signOut() = act {
         when (_state.value) {
-            is AccountState.SignedIn, is AccountState.RestoreFailed, is AccountState.UnusableSession,
-            is AccountState.MigrationRequired -> Unit
+            is AccountState.SignedIn, is AccountState.RestoreFailed, is AccountState.UnusableSession -> Unit
             else -> return@act
         }
-        val held = holder.drop()
+        endSession(holder.drop())
+    }
+
+    /** An explicit sign-out of [held], or without it of the session the record holds. */
+    private fun endSession(held: GrantSession?) {
         cleaningUp(first = { _state.value = AccountState.SignedOut() }) {
             inbox.setPending(null)
             val secret = if (held == null) (sessions.read() as? SessionRead.Supported)?.session?.sessionSecret else null

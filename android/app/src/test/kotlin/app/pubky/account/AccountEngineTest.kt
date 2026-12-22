@@ -1,45 +1,34 @@
 package app.pubky.account
 
 import app.pubky.auth.AuthCallback
-import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthCallbackKind
 import app.pubky.auth.AuthCallbackLinks
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.RingErrorCode
-import app.pubky.auth.SignInPolicy
 import app.pubky.auth.WalletOpenOutcome
-import app.pubky.auth.WalletOpener
 import app.pubky.rustadapter.GrantException
 import app.pubky.session.FakeSession
-import app.pubky.session.InMemoryPendingFlowStore
-import app.pubky.session.InMemorySessionStore
 import app.pubky.session.NotSignedInException
 import app.pubky.session.PUBKY
 import app.pubky.session.PendingFlowRead
 import app.pubky.session.PendingFlowRecord
 import app.pubky.session.PendingFlowStore
+import app.pubky.session.REVISION
 import app.pubky.session.RecordLoss
 import app.pubky.session.SECRET
-import app.pubky.session.SessionHolder
 import app.pubky.session.SessionRead
 import app.pubky.session.SessionStore
 import app.pubky.session.SessionStoreException
-import app.pubky.session.StoreFailure
 import app.pubky.session.StoredSession
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -48,119 +37,11 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.junit.runners.Parameterized
 import java.util.UUID
 
-/**
- * The engine over fakes and virtual time. Every test runs twice: with each resumption queued, and with each run at once
- * where it happens ([MainLikeDispatcher]).
- */
+/** Sign-in, restore and sign-out. The migration gate's part is in [AccountEngineMigrationTest]. */
 @OptIn(ExperimentalCoroutinesApi::class)
-@RunWith(Parameterized::class)
-class AccountEngineTest(private val dispatching: String) {
-    private val failure = StoreFailure(StoreFailure.Source.KEYSTORE, "Fake")
-    private val policy = SignInPolicy()
-
-    /** What outlives a process: the two records. Each [Process] is one run of the app over them. */
-    private val sessions = InMemorySessionStore()
-    private val pendingFlows = InMemoryPendingFlowStore()
-
-    private inner class Process(
-        test: TestScope,
-        pending: PendingFlowStore = pendingFlows,
-        sessionStore: SessionStore = sessions,
-        parent: Job = SupervisorJob(),
-    ) {
-        private val dispatcher: CoroutineDispatcher =
-            StandardTestDispatcher(test.testScheduler).let { if (dispatching == QUEUED) it else MainLikeDispatcher(it) }
-        val scope = CoroutineScope(parent + dispatcher)
-        val clock = FakeClock { test.currentTime }
-        val client = FakeGrantClient()
-        val wallets = FakeWallets()
-        val inbox = AuthCallbackInbox()
-        val holder = SessionHolder()
-        var removedAccountData = 0
-        var removeAccountData: suspend () -> Unit = {}
-        var check: suspend (FakeSession) -> Eligibility = { Eligibility.ELIGIBLE }
-        val checked = mutableListOf<FakeSession>()
-        val seen = mutableListOf<AccountState>()
-        val engine = AccountEngine(
-            scope = scope,
-            client = client,
-            sessions = sessionStore,
-            pendingFlows = pending,
-            holder = holder,
-            wallets = WalletOpener(wallets),
-            inbox = inbox,
-            eligibility = { session ->
-                checked += session as FakeSession
-                check(session)
-            },
-            accountData = {
-                removedAccountData += 1
-                removeAccountData()
-            },
-            policy = policy,
-            clock = clock,
-        )
-        val state get() = engine.state.value
-        val flow get() = client.flows.last()
-
-        init {
-            scope.launch { engine.state.collect(seen::add) }
-        }
-
-        /** The process is gone; what it was doing never finishes. */
-        fun kill() = scope.cancel()
-    }
-
-    /** Runs [body] on one process and ends it, whose timers would otherwise be waited for. */
-    private fun onProcess(
-        pending: PendingFlowStore = pendingFlows,
-        sessionStore: SessionStore = sessions,
-        body: suspend TestScope.(Process) -> Unit,
-    ) = runTest {
-        val process = Process(this, pending, sessionStore)
-        try {
-            body(process)
-        } finally {
-            process.kill()
-        }
-    }
-
-    private fun TestScope.launch(process: Process): AccountState {
-        process.engine.start()
-        runCurrent()
-        return process.state
-    }
-
-    private fun TestScope.signIn(process: Process, signer: AuthSigner = AuthSigner.RING): AccountState.WaitingForWallet {
-        process.engine.signIn(signer)
-        runCurrent()
-        return process.state as AccountState.WaitingForWallet
-    }
-
-    private fun TestScope.approve(process: Process, session: FakeSession = FakeSession()): FakeSession {
-        process.flow.approveWith(session)
-        runCurrent()
-        return session
-    }
-
-    private fun TestScope.callback(process: Process, callback: AuthCallback) {
-        process.inbox.offer(callback)
-        runCurrent()
-    }
-
-    private suspend fun saved(): StoredSession? = (sessions.read() as? SessionRead.Supported)?.session
-
-    private fun signedOut(notice: SignInNotice? = null) = AccountState.SignedOut(notice)
-
-    private fun assertDiscarded(session: FakeSession) {
-        assertEquals("revoked", 1, session.signOuts)
-        assertTrue(session.closed)
-    }
-
+class AccountEngineTest(dispatching: String) : EngineTest(dispatching) {
     // Sign-in
 
     @Test
@@ -257,7 +138,7 @@ class AccountEngineTest(private val dispatching: String) {
         assertEquals(signedOut(SignInNotice.InsufficientPermissions), p.state)
         assertNull(saved())
         assertDiscarded(session)
-        assertTrue(p.checked.isEmpty())
+        assertTrue(session.migrationCalls.isEmpty())
     }
 
     @Test
@@ -342,9 +223,8 @@ class AccountEngineTest(private val dispatching: String) {
         onProcess(sessionStore = slow) { p ->
             launch(p)
             signIn(p)
-            val gate = CompletableDeferred<Eligibility>()
-            p.check = { gate.await() }
-            approve(p)
+            val gate = CompletableDeferred<Long>()
+            val session = approve(p, FakeSession().apply { flag = { gate.await() } })
             p.engine.cancelSignIn()
             runCurrent()
             assertEquals(AccountState.Restoring, p.state)
@@ -353,12 +233,12 @@ class AccountEngineTest(private val dispatching: String) {
             writing.complete(Unit)
             runCurrent()
             assertNotNull(saved())
-            assertEquals(1, p.checked.size)
+            assertEquals(listOf("flag"), session.migrationCalls)
             p.engine.cancelSignIn()
             runCurrent()
             assertEquals(AccountState.Restoring, p.state)
 
-            gate.complete(Eligibility.ELIGIBLE)
+            gate.complete(REVISION)
             runCurrent()
             assertTrue(p.state is AccountState.SignedIn)
         }
@@ -833,8 +713,6 @@ class AccountEngineTest(private val dispatching: String) {
 
     // Restore
 
-    private suspend fun save(secret: String = "$SECRET-saved") = sessions.write(StoredSession(PUBKY, secret))
-
     @Test
     fun aSavedSessionIsRestoredOnceAndAPendingSignInDeleted() = runTest {
         killedDuringSignIn()
@@ -895,7 +773,7 @@ class AccountEngineTest(private val dispatching: String) {
         assertEquals(signedOut(), launch(p))
         assertNull(saved())
         assertTrue(other.closed)
-        assertTrue(p.checked.isEmpty())
+        assertTrue(other.migrationCalls.isEmpty())
     }
 
     @Test
@@ -946,70 +824,6 @@ class AccountEngineTest(private val dispatching: String) {
             assertNull(saved())
             p.kill()
         }
-    }
-
-    // The eligibility gate
-
-    @Test
-    fun theCheckRunsOnTheSavedSessionBeforeItIsInstalled() = onProcess { p ->
-        launch(p)
-        signIn(p)
-        var savedWhenChecked: StoredSession? = null
-        var installedWhenChecked = true
-        p.check = {
-            savedWhenChecked = saved()
-            installedWhenChecked = p.holder.drop() != null
-            Eligibility.ELIGIBLE
-        }
-        val session = approve(p)
-        assertEquals(StoredSession(PUBKY, session.secret), savedWhenChecked)
-        assertFalse(installedWhenChecked)
-        assertEquals(listOf(session), p.checked)
-        assertEquals(session, p.holder.drop())
-    }
-
-    @Test
-    fun anAccountThatNeedsMigrationIsSavedAndNotSignedIn() = onProcess { p ->
-        launch(p)
-        signIn(p)
-        p.check = { Eligibility.NEEDS_MIGRATION }
-        val session = approve(p)
-        assertEquals(AccountState.MigrationRequired(PUBKY), p.state)
-        assertNotNull(saved())
-        assertTrue(session.closed)
-        assertEquals("not revoked", 0, session.signOuts)
-        assertNull(p.holder.drop())
-
-        p.check = { Eligibility.ELIGIBLE }
-        p.engine.retryRestore()
-        runCurrent()
-        assertTrue(p.state is AccountState.SignedIn)
-    }
-
-    @Test
-    fun anInconclusiveCheckIsRetriedAndNeverPasses() = onProcess { p ->
-        launch(p)
-        signIn(p)
-        p.check = { Eligibility.INCONCLUSIVE }
-        approve(p)
-        assertEquals(AccountState.RestoreFailed(RestoreFailure.ELIGIBILITY_NOT_CHECKED), p.state)
-        p.check = { throw GrantException.Network() }
-        p.engine.retryRestore()
-        runCurrent()
-        assertEquals(AccountState.RestoreFailed(RestoreFailure.ELIGIBILITY_NOT_CHECKED), p.state)
-        assertNull(p.holder.drop())
-        assertNotNull(saved())
-    }
-
-    @Test
-    fun aGrantRefusedDuringTheCheckIsCleared() = onProcess { p ->
-        launch(p)
-        signIn(p)
-        p.check = { throw GrantException.AuthRejected() }
-        val session = approve(p)
-        assertEquals(signedOut(SignInNotice.InsufficientPermissions), p.state)
-        assertNull(saved())
-        assertDiscarded(session)
     }
 
     // Signed in and out
@@ -1084,20 +898,24 @@ class AccountEngineTest(private val dispatching: String) {
         assertEquals(waiting, p.state)
         assertTrue(pendingFlows.read() is PendingFlowRead.Found)
 
-        val checking = CompletableDeferred<Eligibility>()
-        p.check = { checking.await() }
-        approve(p)
+        val checking = CompletableDeferred<Long>()
+        approve(p, FakeSession().apply { flag = { checking.await() } })
         p.engine.signOut()
         runCurrent()
         assertEquals(AccountState.Restoring, p.state)
-        checking.complete(Eligibility.INCONCLUSIVE)
+        checking.complete(REVISION)
         runCurrent()
+        assertTrue(p.state is AccountState.SignedIn)
         assertNotNull(saved())
+        assertEquals(0, p.removedAccountData)
+    }
 
+    @Test
+    fun signingOutWhileRestoringDoesNothing() = onProcess { p ->
+        save()
         val restoring = CompletableDeferred<Unit>()
         p.client.restoreGate = restoring
-        p.check = { Eligibility.ELIGIBLE }
-        p.engine.retryRestore()
+        launch(p)
         p.engine.signOut()
         runCurrent()
         assertEquals(AccountState.Restoring, p.state)
@@ -1199,13 +1017,5 @@ class AccountEngineTest(private val dispatching: String) {
         val text = (p.seen + state + p.client.requests).joinToString()
         assertFalse(text, SECRET in text)
         assertTrue("the waiting state was seen", "WaitingForWallet" in text)
-    }
-
-    companion object {
-        private const val QUEUED = "queued"
-
-        @JvmStatic
-        @Parameterized.Parameters(name = "{0}")
-        fun dispatching() = listOf(QUEUED, "immediate")
     }
 }

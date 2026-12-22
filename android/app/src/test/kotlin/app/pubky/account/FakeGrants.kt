@@ -8,6 +8,7 @@ import app.pubky.rustadapter.GrantFlow
 import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.SignInRequest
 import app.pubky.session.FakeSession
+import app.pubky.session.REVISION
 import app.pubky.session.SECRET
 import kotlinx.coroutines.CompletableDeferred
 
@@ -55,6 +56,8 @@ internal class FakeGrantClient : GrantClient {
     }
 
     override fun covers(granted: List<String>, required: String): Boolean = granted.containsAll(required.split(','))
+
+    override fun migrationRevision(): Long = REVISION
 }
 
 internal class FakeFlow : GrantFlow {

@@ -1,0 +1,355 @@
+package app.pubky.account
+
+import app.pubky.auth.AuthCallback
+import app.pubky.migration.MigrationBlock
+import app.pubky.migration.MigrationRecord
+import app.pubky.migration.MigrationStage
+import app.pubky.migration.MigrationSummary
+import app.pubky.rustadapter.GrantException
+import app.pubky.rustadapter.MigrationOutcome
+import app.pubky.rustadapter.MigrationProgress
+import app.pubky.rustadapter.MigrationReport
+import app.pubky.rustadapter.MigrationStep
+import app.pubky.session.FakeSession
+import app.pubky.session.PUBKY
+import app.pubky.session.REVISION
+import app.pubky.session.SECRET
+import app.pubky.session.StoredSession
+import app.pubky.session.report
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.UUID
+
+/** The engine around the social v1 gate, whose own steps are in `MigrationGateTest`. */
+@OptIn(ExperimentalCoroutinesApi::class)
+class AccountEngineMigrationTest(dispatching: String) : EngineTest(dispatching) {
+    /** An account with old data. Its run ends as [migrate] says. */
+    private fun unmigrated(migrate: suspend ((MigrationProgress) -> Unit) -> MigrationReport = { report() }) =
+        FakeSession(secret = "$SECRET-saved").apply {
+            flag = { null }
+            legacyData = { true }
+            this.migrate = migrate
+        }
+
+    private fun TestScope.signInTo(p: Process, session: FakeSession): FakeSession {
+        launch(p)
+        signIn(p)
+        return approve(p, session)
+    }
+
+    /** The next launch finds the saved session, and gets [session] for it. */
+    private fun TestScope.relaunch(session: FakeSession): Process =
+        Process(this).also { p ->
+            p.client.restored = { session }
+            launch(p)
+        }
+
+    private fun TestScope.act(action: () -> Unit) {
+        action()
+        runCurrent()
+    }
+
+    private fun stage(p: Process) = (p.state as AccountState.Migrating).stage
+
+    // Passing
+
+    @Test
+    fun theGateRunsOnTheSavedSessionAndOnlyThenInstallsThatSessionOnce() = onProcess { p ->
+        val session = signInTo(p, unmigrated { report(skipped = 1) })
+        assertEquals(AccountState.Migrating(PUBKY, MigrationStage.Confirm), p.state)
+        assertEquals("saved before the gate", StoredSession(PUBKY, session.secret), saved())
+        assertNull("nothing can use it", p.holder.drop())
+
+        act(p.engine::startMigration)
+        assertEquals(MigrationStage.Summary(MigrationSummary(1, 0, 0)), stage(p))
+        assertNull(p.holder.drop())
+        act(p.engine::acknowledgeMigrationSummary)
+        act(p.engine::acknowledgeMigrationSummary)
+
+        val signedIn = p.state as AccountState.SignedIn
+        assertEquals(1, p.seen.count { it is AccountState.SignedIn })
+        assertSame(session, p.holder.perform(signedIn.login) { it })
+        assertFalse(session.closed)
+        assertEquals(0, session.signOuts)
+        assertTrue("no second session was made", p.client.restoredSecrets.isEmpty())
+    }
+
+    @Test
+    fun aMigratedAccountIsNeverShownTheGateAndAskedOnceOnly() = runTest {
+        val first = Process(this)
+        signInTo(first, FakeSession())
+        assertTrue(first.state is AccountState.SignedIn)
+        first.kill()
+        val session = FakeSession()
+        val second = relaunch(session)
+        assertTrue(second.state is AccountState.SignedIn)
+        assertTrue("its record is trusted", session.migrationCalls.isEmpty())
+        assertTrue((first.seen + second.seen).none { it is AccountState.Migrating })
+        second.kill()
+    }
+
+    // Failing
+
+    @Test
+    fun aGateThatCannotCheckARestoreKeepsTheRecordForARetry() = onProcess { p ->
+        save()
+        val offline = FakeSession().apply { flag = { throw GrantException.Network() } }
+        p.client.restored = { offline }
+        assertEquals(AccountState.RestoreFailed(RestoreFailure.MIGRATION_NOT_CHECKED), launch(p))
+        assertNotNull(saved())
+        assertTrue(offline.closed)
+        assertEquals("not revoked", 0, offline.signOuts)
+        assertNull(p.holder.drop())
+
+        p.client.restored = { FakeSession() }
+        act(p.engine::retryRestore)
+        assertTrue(p.state is AccountState.SignedIn)
+    }
+
+    @Test
+    fun aRefusedSessionIsClearedAndRevokedAndKeepsAccountData() = runTest {
+        val refusedFlag = { FakeSession().apply { flag = { throw GrantException.AuthRejected() } } }
+        val expired = { unmigrated { report(MigrationOutcome.SessionExpired) } }
+        val cases = listOf(
+            Triple(true, refusedFlag, SignInNotice.PermissionsUpgradeRequired),
+            Triple(false, refusedFlag, SignInNotice.InsufficientPermissions),
+            Triple(true, expired, SignInNotice.Expired),
+            Triple(false, expired, SignInNotice.Expired),
+        )
+        for ((restoring, make, notice) in cases) {
+            val session = make()
+            val p = if (restoring) {
+                save()
+                relaunch(session)
+            } else {
+                Process(this).also { signInTo(it, session) }
+            }
+            if (p.state is AccountState.Migrating) act(p.engine::startMigration)
+            assertEquals(signedOut(notice), p.state)
+            assertNull(saved())
+            assertDiscarded(session)
+            assertEquals(0, p.removedAccountData)
+            assertNull(p.holder.drop())
+            p.records.removeAll()
+            p.kill()
+        }
+    }
+
+    // Signing out of the gate
+
+    private fun TestScope.assertSignedOutOf(p: Process, session: FakeSession) {
+        act(p.engine::signOutFromMigration)
+        assertEquals(signedOut(), p.state)
+        assertDiscarded(session)
+        assertEquals(1, p.removedAccountData)
+        assertNull(p.holder.drop())
+        val calls = session.migrationCalls.toList()
+        advanceTimeBy(60_000)
+        assertEquals("nothing goes on behind it", calls, session.migrationCalls)
+        assertEquals(signedOut(), p.state)
+    }
+
+    @Test
+    fun signingOutWorksInEveryStage() = runTest {
+        val stages = mapOf<String, Pair<FakeSession, (MigrationStage) -> Boolean>>(
+            "confirm" to Pair(unmigrated()) { it is MigrationStage.Confirm },
+            "running" to Pair(unmigrated { awaitCancellation() }) { it is MigrationStage.Running },
+            "waiting to retry" to Pair(unmigrated { report(MigrationOutcome.Incomplete) }) { it is MigrationStage.Running },
+            "blocked" to Pair(unmigrated { report(MigrationOutcome.Unexpected) }) {
+                it == MigrationStage.Blocked(MigrationBlock.Unexpected)
+            },
+            "summary" to Pair(unmigrated { report(skipped = 1) }) { it is MigrationStage.Summary },
+        )
+        for ((name, case) in stages) {
+            val (session, isReached) = case
+            val p = Process(this)
+            signInTo(p, session)
+            if (name != "confirm") act(p.engine::startMigration)
+            assertTrue(name, isReached(stage(p)))
+            assertSignedOutOf(p, session)
+            assertNull(name, saved())
+            assertEquals(name, MigrationRecord(), p.records.read(PUBKY))
+            p.kill()
+        }
+    }
+
+    @Test
+    fun signingOutDoesNotWaitForACrateThatIsSlowToStop() = onProcess { p ->
+        val answer = CompletableDeferred<MigrationReport>()
+        var late: (MigrationProgress) -> Unit = {}
+        val session = signInTo(p, unmigrated { onProgress ->
+            late = onProgress
+            withContext(NonCancellable) { answer.await() }
+        })
+        act(p.engine::startMigration)
+        assertSignedOutOf(p, session)
+
+        // The same account again, while the old run still has to end.
+        signIn(p)
+        val next = approve(p, unmigrated { awaitCancellation() })
+        assertEquals("asked again", MigrationStage.Confirm, stage(p))
+        late(MigrationProgress(MigrationStep.POSTS, 2, 3))
+        answer.complete(report(skipped = 1))
+        runCurrent()
+        assertEquals("the old run changes nothing", MigrationStage.Confirm, stage(p))
+        assertEquals(MigrationRecord(), p.records.read(PUBKY))
+        assertNotNull(saved())
+        assertFalse(next.closed)
+    }
+
+    @Test
+    fun aScreenMaySignOutFromInsideTheStageItIsShown() = onProcess { p ->
+        val session = unmigrated()
+        launch(p)
+        signIn(p)
+        var asked = false
+        p.onState = { state ->
+            if (state is AccountState.Migrating && !asked) {
+                asked = true
+                p.engine.signOutFromMigration()
+            }
+        }
+        approve(p, session)
+        assertEquals(signedOut(), p.state)
+        assertNull(saved())
+        assertDiscarded(session)
+        assertFalse("run" in session.migrationCalls)
+    }
+
+    @Test
+    fun theOrdinarySignOutAndTheOtherActionsLeaveTheGateAlone() = onProcess { p ->
+        val session = signInTo(p, unmigrated())
+        val asking = p.state
+        for (action in listOf(p.engine::signOut, p.engine::retryRestore, p.engine::cancelSignIn, p.engine::onForeground)) {
+            act { action() }
+            assertEquals(asking, p.state)
+        }
+        assertNotNull(saved())
+        assertEquals(0, session.signOuts)
+    }
+
+    @Test
+    fun theGatesActionsDoNothingWithoutAGateOnScreen() = onProcess { p ->
+        val flag = CompletableDeferred<Long>()
+        val actions = listOf(
+            p.engine::startMigration, p.engine::retryMigration, p.engine::acknowledgeMigrationSummary,
+            p.engine::signOutFromMigration,
+        )
+        fun assertIgnored() {
+            val before = p.state
+            for (action in actions) {
+                act { action() }
+                assertEquals(before, p.state)
+            }
+        }
+        launch(p)
+        assertIgnored()
+        signIn(p)
+        assertIgnored()
+        approve(p, FakeSession().apply { this.flag = { flag.await() } })
+        assertEquals(AccountState.Restoring, p.state)
+        assertIgnored()
+        flag.complete(REVISION)
+        runCurrent()
+        assertTrue(p.state is AccountState.SignedIn)
+        assertIgnored()
+        assertNotNull(saved())
+    }
+
+    // Callbacks
+
+    @Test
+    fun aWalletCallbackWhileTheGateRunsChangesNothing() = onProcess { p ->
+        launch(p)
+        val attempt = signIn(p).attempt
+        val session = approve(p, unmigrated())
+        val asking = p.state
+        callback(p, AuthCallback.Cancel(attempt))
+        callback(p, AuthCallback.Success(attempt))
+        callback(p, AuthCallback.Cancel(UUID.randomUUID()))
+        assertEquals(asking, p.state)
+        assertNotNull(saved())
+        act(p.engine::startMigration)
+        assertSame(session, p.holder.perform((p.state as AccountState.SignedIn).login) { it })
+    }
+
+    // Killed
+
+    @Test
+    fun aProcessKilledAtAnyStageIsPickedUpByTheNextLaunch() = runTest {
+        val interrupted = FakeSession().apply { flag = { awaitCancellation() } }
+        // How far the first process gets, and what the second one shows at first.
+        val cases = listOf<Triple<String, FakeSession, (MigrationStage) -> Boolean>>(
+            Triple("checking", interrupted) { it is MigrationStage.Confirm },
+            Triple("confirm", unmigrated()) { it is MigrationStage.Confirm },
+            Triple("running", unmigrated { awaitCancellation() }) { it is MigrationStage.Running && !it.resumed },
+            Triple("waiting to retry", unmigrated { report(MigrationOutcome.Incomplete, done = 2) }) {
+                it is MigrationStage.Running && it.resumed
+            },
+            Triple("blocked", unmigrated { report(MigrationOutcome.QuotaExceeded(null), done = 2) }) {
+                it is MigrationStage.Running && it.resumed
+            },
+        )
+        for ((name, session, isShown) in cases) {
+            val first = Process(this)
+            signInTo(first, session)
+            if (name != "checking" && name != "confirm") act(first.engine::startMigration)
+            first.kill()
+            runCurrent()
+            assertNotNull(name, saved())
+
+            val second = relaunch(unmigrated { awaitCancellation() })
+            assertTrue("$name: ${second.state}", isShown(stage(second)))
+            second.kill()
+            runCurrent()
+
+            val third = relaunch(unmigrated())
+            // An update that was agreed to is finished without asking.
+            if (name == "checking" || name == "confirm") {
+                assertEquals(name, MigrationStage.Confirm, stage(third))
+                act(third.engine::startMigration)
+            }
+            assertTrue(name, third.state is AccountState.SignedIn)
+            act(third.engine::signOut)
+            third.kill()
+        }
+    }
+
+    @Test
+    fun aProcessKilledAtTheSummaryIsSignedInByTheNextLaunch() = runTest {
+        val first = Process(this)
+        signInTo(first, unmigrated { report(image = 1) })
+        act(first.engine::startMigration)
+        assertTrue(stage(first) is MigrationStage.Summary)
+        first.kill()
+        val session = unmigrated()
+        val second = relaunch(session)
+        assertTrue(second.state is AccountState.SignedIn)
+        assertTrue(session.migrationCalls.isEmpty())
+        assertTrue("for the profile's editor", second.records.read(PUBKY).pendingProfileNotice)
+        second.kill()
+    }
+
+    @Test
+    fun noStageHoldsASecret() = onProcess { p ->
+        signInTo(p, unmigrated { report(skipped = 1) })
+        act(p.engine::startMigration)
+        val text = p.seen.joinToString()
+        assertTrue("Summary" in text)
+        assertFalse(text, SECRET in text)
+    }
+}

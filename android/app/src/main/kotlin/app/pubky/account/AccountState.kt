@@ -3,6 +3,7 @@ package app.pubky.account
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.RingErrorCode
 import app.pubky.auth.WalletOpenOutcome
+import app.pubky.migration.MigrationStage
 import app.pubky.session.SessionLogin
 import java.util.UUID
 
@@ -36,10 +37,10 @@ sealed interface AccountState {
 
     /**
      * The session is saved and valid, and the account has to be migrated to social v1 before it can be used. Not signed
-     * in. The migration is a later slice: until then [AccountEngine.retryRestore] checks again, and
-     * [AccountEngine.signOut] is possible.
+     * in. The user's answers are [AccountEngine.startMigration], [AccountEngine.retryMigration],
+     * [AccountEngine.acknowledgeMigrationSummary] and [AccountEngine.signOutFromMigration].
      */
-    data class MigrationRequired(val pubky: String) : AccountState
+    data class Migrating(val pubky: String, val stage: MigrationStage) : AccountState
 
     /** The session is in the holder; authenticated calls run as [login]. */
     data class SignedIn(val login: SessionLogin) : AccountState
@@ -48,6 +49,8 @@ sealed interface AccountState {
 /** Why the signed-out screen has something to say: iOS `SignInNotice`. */
 sealed interface SignInNotice {
     data object Cancelled : SignInNotice
+
+    /** A sign-in took too long, or the grant was refused while the account was being migrated. One case, as on iOS. */
     data object Expired : SignInNotice
 
     /** Ring said it could not approve. */
@@ -86,8 +89,8 @@ enum class RestoreFailure {
     /** The homeserver answered, and neither accepted nor refused the session. */
     SESSION_NOT_CHECKED,
 
-    /** Whether the account needs the social v1 migration could not be found out. */
-    ELIGIBILITY_NOT_CHECKED,
+    /** Whether the account is migrated to social v1 could not be found out. */
+    MIGRATION_NOT_CHECKED,
 }
 
 enum class UnusableReason {

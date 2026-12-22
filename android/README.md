@@ -973,12 +973,15 @@ the minified build has none to test. In-memory stores for other tests are in `sr
 Only the [account engine](#account-engine) uses them, and no shipped build constructs that yet.
 
 **`GrantClient`** (`rust-adapter`) is the app's way to the crate's grant sign-in, iOS's `GrantAuthClient`: start a
-sign-in or restore a saved one (`GrantFlow`: its link, `save`, `approve`, `cancel`), restore a session (`GrantSession`:
-`exportSecret`, `signOut`), and compare capabilities. `RustGrantClient` is the real one, over `withCancelToken` and
-`RustObjectOwner`; tests stand in for the interface. Every failure is a `GrantException`, one case per crate error, with
-no message, cause or suppressed error. As on iOS, anything unexpected from the bindings is `Network`. `Closed` is
-Android's own: a call on an object already closed, which Swift's reference counting never meets. Only a sign-in can be
-started; a sign-up adds a request of its own when it is built.
+sign-in or restore a saved one (`GrantFlow`: its link, `save`, `approve`, `cancel`), restore a session
+(`GrantSession`: `exportSecret`, `signOut`, and the three calls of the [migration](#migration-gate)), and compare
+capabilities. `RustGrantClient` is the real one, over `withCancelToken` and `RustObjectOwner`; tests stand in for the
+interface. Every failure is a `GrantException`, one case per crate error, with no message, cause or suppressed error.
+As on iOS, anything unexpected from the bindings is `Network`. `Closed` is Android's own: a call on an object already
+closed, which Swift's reference counting never meets. Only a sign-in can be started; a sign-up adds a request of its
+own when it is built. A migration's report and progress become typed Kotlin values (`SocialMigration.kt`), without the
+crate's message, which can hold a path. `MigrationProgressRelay` swallows whatever the progress callback throws,
+because an exception that reached the bindings would abort the process.
 
 A session that arrives for a *cancelled coroutine* is closed, not revoked. To end an attempt, call `GrantFlow.cancel` and
 let `approve` return, so that a session which slips past can still be revoked.
@@ -988,9 +991,9 @@ through `perform(login) { session -> … }`, always pinned to a `SessionLogin` (
 throws `NotSignedInException` once that login has ended. `AuthRejected` for the current login drops the session; no other
 failure does, and a late one of an earlier login is ignored.
 
-Tests: `GrantExceptionTest` and `SessionHolderTest` (JVM). `RustGrantClientTest` (`rust-adapter/src/androidTest/`) compares
-capabilities through the real library and checks that a crate that is not initialised answers `Network`; it makes no
-flow or session, as that needs a network.
+Tests: `GrantExceptionTest`, `SocialMigrationTest` and `SessionHolderTest` (JVM). `RustGrantClientTest`
+(`rust-adapter/src/androidTest/`) compares capabilities through the real library, reads its transform revision, and
+checks that a crate that is not initialised answers `Network`; it makes no flow or session, as that needs a network.
 
 ## Wallet hand-off
 
@@ -1061,8 +1064,8 @@ to. The engine must be given a scope on the main thread, one per process.
 
 - **Sign-in.** One at a time. The record is saved before the wallet opens, and a failed save fails the attempt. Only
   `GrantFlow.approve` signs in; a callback only moves or ends the attempt it names. The approval's capabilities are
-  checked, its session saved, then checked for eligibility (below), then installed. A cancel wins until the save begins.
-  A session that arrives after its attempt ended is revoked and never saved.
+  checked, its session saved, then taken through the [migration gate](#migration-gate), then installed. A cancel wins
+  until the save begins. A session that arrives after its attempt ended is revoked and never saved.
 - **The end of an attempt.** No approval counts from that moment, but the state says signed out only after the deletion of
   its record was attempted, as on iOS: an app killed in between must not resume what the user was told had ended. Until
   then actions and callbacks do nothing. A deletion that fails does not hold it up.
@@ -1088,23 +1091,67 @@ to. The engine must be given a scope on the main thread, one per process.
   The record's age is by the wall clock, as on iOS: a clock set back while the app is dead can lengthen the three minutes,
   and a record from the future is deleted.
 
-- **Eligibility gate.** `EligibilityCheck` is the social v1 migration check, run on the saved session before anything else
-  can use it, on sign-in and on every restore. Only `ELIGIBLE` installs it. `NEEDS_MIGRATION` and `INCONCLUSIVE` keep the
-  record, and a retry restores and checks again. There is no implementation and no default: the migration slice brings it.
-- **Sign-out.** The holder and the state first, then both records and the account's data (`AccountData`, for which nothing
-  exists yet), then the revocation, which nothing waits for. Nothing else calls `AccountData`. A new sign-in waits for
-  deletions still running, so none can take its record. As on iOS, `signOut` does nothing in `Starting`,
-  `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, the eligibility check included. So the migration slice
-  must bring its own sign-out for while its gate is on screen, as iOS does with `signOutFromMigration`. An explicit
-  sign-out from `RestoreFailed` shows signed out before the pending record is deleted, so if the app is killed in between,
-  or the deletion fails, the next launch can resume that still-valid sign-in. If `AccountData` throws, which it must not,
-  the sign-out still finishes, but nothing reports it and account data may be left behind.
+- **Migration gate.** Every saved session, from a sign-in or a restore, goes through the social v1 gate (next section)
+  before anything else can use it. It enters the `SessionHolder` only once the gate has passed, and it is the same
+  object. While the gate has nothing to show the state stays `Restoring`; then it is `Migrating`, which carries the
+  stage the screen draws. A gate that could not check a restore keeps the record:
+  `RestoreFailed(MIGRATION_NOT_CHECKED)`. A refused session is cleared and revoked, and the account's data stays.
+  Wallet callbacks change nothing meanwhile.
+- **Sign-out.** The holder and the state first, then both records and the account's data (`AccountData`, so far the
+  migration's records), then the revocation, which nothing waits for. Nothing else calls `AccountData`. A new sign-in
+  waits for deletions still running, so none can take its record. As on iOS, `signOut` does nothing in `Starting`,
+  `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in `Migrating`, which has `signOutFromMigration`.
+  An explicit sign-out from `RestoreFailed` shows signed out before the pending record is deleted, so if the app is
+  killed in between, or the deletion fails, the next launch can resume that still-valid sign-in. If `AccountData`
+  throws, which it must not, the sign-out still finishes, but nothing reports it and account data may be left behind.
 
-Tests (`src/test/`): `AccountEngineTest` covers sign-in, restore, the eligibility gate and sign-out with their failures,
+Tests (`src/test/`): `AccountEngineTest` covers sign-in, restore and sign-out with their failures,
 cancels, deadlines and late approvals against slow steps, and relaunches after a simulated process death. It uses the
 in-memory stores, a fake grant client and virtual time, and runs twice: with resumptions queued, and run in place as
 `Dispatchers.Main.immediate` does.
 `AuthCallbackInboxTest` covers the filter. Nothing here has met a real relay, homeserver or wallet.
+
+## Migration gate
+
+An account whose data is still in the 0.x layout is migrated to social v1 before the app may use it.
+`app.pubky.migration` is iOS's `PubkyApp/Migration/`: the copying is the crate's (`run_social_v1_migration`), the
+decisions are `MigrationGate`'s, step by step as `SocialMigrationModel`. The account engine runs it, so no build does yet.
+
+1. A record on this device that says "migrated" passes without a request.
+2. The account's flag is read. A current one passes and is recorded. A refused grant ends the session. Any other
+   failure is "not checked" on a restore; on a sign-in the gate goes on, and asks the user, because the run reads the
+   flag again.
+3. Unless the user agreed to an earlier run, the gate looks for old data. With none, the account is only marked,
+   without a screen, by a run told to stop if it finds some after all. If that look fails, the account is treated as
+   having old data.
+4. With old data, or in doubt, the user is asked (`Confirm`) before anything is copied.
+5. A run that could not reach everything, or ended without a report, is retried after 2, 5 and 15 seconds, then
+   `Blocked` until the user retries. A full homeserver, one without private storage and an unexpected stop block at
+   once.
+6. `Summary` only when a run with a screen skipped items or dropped a profile picture or links.
+
+Progress arrives on the crate's thread and is shown on the main thread, in order, the newest only when several wait.
+What is still on its way when a run ends is dropped.
+
+`signOutFromMigration` works in every stage. It cancels the gate's coroutine, which tells the crate to stop, and signs
+out without waiting for that: a cancelled gate shows and records nothing more, and the session's object is freed once
+the crate has let go of it. The old run may still finish the one request it was making.
+
+**The record** (`MigrationRecordStore`): iOS's fields, as JSON, one file per account in `noBackupFilesDir/migration/`,
+so it is left out of backups as the session is. It holds no secret. A damaged or unreadable one counts as none, and a
+failed write is dropped: the flag on the homeserver decides, and the cost is a check or a question asked again. It is
+`AccountData`: an explicit sign-out removes every account's, a refused session none. The engine must be given the same
+instance for both, because its lock is what keeps a removal after a write that has begun.
+
+**Killed at any point**, the next launch restores the session and runs the gate again. An agreement is recorded before
+the first run starts, so it goes on without asking; iOS records it only after a run has reported, so there an app
+killed during the first run asks again. Killed at the summary, the account is signed in and the summary is not shown
+again.
+
+Tests (`src/test/`): `MigrationGateTest` (every outcome, the retries on virtual time, late progress, a crate that is
+slow to stop), `MigrationRecordStoreTest`, and `AccountEngineMigrationTest` (installation, refusals, sign-out in every
+stage, callbacks, process death). They stand in for the crate, whose own tests cover what a run writes: nothing here
+has migrated an account.
 
 ## Never committed
 
