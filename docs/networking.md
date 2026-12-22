@@ -4,10 +4,12 @@ How the app finds a homeserver (PKARR over the Mainline DHT or a PKARR relay) an
 key, or the fallback to a domain), measured with the SDK as the app ships it: `pubky` 0.20.0 and `pkarr` 9.0.0. These
 are the crate tests of stage N0 of the native networking plan. No behaviour of the app changed to get them.
 
-**Scope of these results.** Every result below comes from a local test network on one Linux machine: pubky-testnet
-0.20.0's DHT, PKARR relay, HTTP relay and homeserver, all on loopback. The "domain" is `localhost`, served over HTTPS
-under a test CA. Nothing here was run on a phone, on Wi-Fi or mobile data, or against the public DHT, public relays or a
-real homeserver. Timings from loopback say nothing about real networks and are not recorded as results.
+**Scope of these results.** Every crate test result below comes from a local test network on one Linux machine:
+pubky-testnet 0.20.0's DHT, PKARR relay, HTTP relay and homeserver, all on loopback. The "domain" is `localhost`, served
+over HTTPS under a test CA. None of the crate tests ran on a phone, on Wi-Fi or mobile data, or against the public DHT,
+public relays or a real homeserver, and timings from loopback say nothing about real networks and are not recorded as
+results. The only results from the real network are the simulator runs of the debug screen, recorded under "Network
+diagnostics screen" below.
 
 The tests are in `rust/pubky-app-specs-ffi/src/auth/testnet/networking.rs` and, for the route report and the discovery
 probes, `networking/route_report.rs`, in the `auth::testnet::` set that the `rust-linux` CI job runs on one thread with
