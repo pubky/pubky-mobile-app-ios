@@ -10,6 +10,8 @@ extension SessionCallError {
         }
         switch error as? AppError {
         case .Network?: self = .network
+        case .RecordUnresolved?: self = .recordUnresolved
+        case .HomeserverUnreachable?: self = .homeserverUnreachable
         case .Unauthorized?: self = .unauthorized
         case .AuthRejected?: self = .authRejected
         case .Forbidden?: self = .forbidden

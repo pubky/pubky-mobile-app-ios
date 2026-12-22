@@ -31,7 +31,8 @@ import java.nio.ByteBuffer
  * The crate is loaded but not initialised, as in `BindingLifetimeTest`: its TLS gate stays closed and nothing here
  * reaches a network. That leaves `AppError::Validation` (refused before the gate) and `AppError::Network` (the closed
  * gate) as the variants Rust can raise here. The others (`Unauthorized`, `AuthRejected`, `Forbidden`, `NotFound`,
- * `RateLimited`, `Server { status }`, `Cancelled`) need a homeserver or a session; for those, the bindings' reader is fed
+ * `RateLimited`, `Server { status }`, `Cancelled`, `RecordUnresolved`, `HomeserverUnreachable`) need a network, a
+ * homeserver or a session; for those, the bindings' reader is fed
  * the bytes Rust writes for each variant (a big-endian `i32`, 1-based in declaration order, then the fields) and must
  * give the right class and field. That checks the Kotlin side only, against the Rust declaration read by hand.
  */
@@ -108,7 +109,9 @@ class TypedErrorsContractTest {
         val validation = readAppError(variant(8) + utf8Field(message))
         assertEquals(message, (validation as AppException.Validation).message)
         assertTrue(readAppError(variant(9)) is AppException.Cancelled)
-        assertUnknownVariantRefused { readAppError(variant(10)) }
+        assertTrue(readAppError(variant(10)) is AppException.RecordUnresolved)
+        assertTrue(readAppError(variant(11)) is AppException.HomeserverUnreachable)
+        assertUnknownVariantRefused { readAppError(variant(12)) }
     }
 
     @Test

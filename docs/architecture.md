@@ -141,9 +141,10 @@ Deleting).
 What a read answers (`rust/pubky-app-specs-ffi/src/public_read.rs`, mapped by `PublicReadError.init(generated:)`):
 
 - `.notFound` is a real HTTP 404 and nothing else: it is what sends a pubky to onboarding and replaces settings and mutes.
-  A failed PKARR lookup (the SDK resolves the owner's homeserver for these reads) is `.unreachable`.
-- `.status` is any other HTTP status, `.unreachable` is no answer at all, and `.invalid` is an address, key or listing line
-  the SDK refused. No SDK text crosses the boundary.
+  A failed PKARR lookup (the SDK resolves the owner's homeserver for these reads) is `.recordUnresolved`.
+- `.status` is any other HTTP status, `.homeserverUnreachable` is no answer from a homeserver that was found,
+  `.unreachable` any other missing answer, and `.invalid` is an address, key or listing line the SDK refused. No SDK text
+  crosses the boundary.
 - A body that is not valid UTF-8 comes back as `base64:` and standard base64, so a read never fails on what its bytes are.
 - Known gaps, kept on purpose: a listing is the homeserver's default page (100 entries; the web asks for 500) and a read has
   no timeout.
@@ -293,15 +294,18 @@ reports a success for a write that went elsewhere.
 **Lost connections on uploads.** The homeserver authenticates before reading a body, answers 401 and closes with unread data,
 so the client can see the reset instead of the answer. In `put_file` only, a transport error whose source chain holds an
 `io::Error` of kind `BrokenPipe`, `ConnectionReset`, `ConnectionAborted` or `UnexpectedEof` takes the 401's path, inside the
-same budget, and ends as `Network` at the cap. A connect error returns `Network` at once, so a phone without a network makes
-no extra round of attempts.
+same budget, and ends as `Network` at the cap. A failed lookup or connect returns at once (`RecordUnresolved` or
+`HomeserverUnreachable`), so a phone without a network makes no extra round of attempts.
 
-**Errors.** Typed per operation in the crate, from fixed text only: `Network`, `Unauthorized`, `AuthRejected`, `Forbidden`,
-`NotFound`, `RateLimited`, `Server{status}`, `Validation{message}`, `Cancelled`. Restoring maps a malformed or expired stored
-token and a refused exchange to `AuthRejected`; a storage 401 is `Unauthorized`. `Network`, `Forbidden`, `RateLimited` and
-`Server` never sign out. A refresh that failed without a non-success status (no status, a 2xx with a malformed or truncated
-body, an oversized answer) is `Network`, and the session stays. The services map them to `SocialWriteError` and
-`BlobTransportError`, where a retryable 401 has no HTTP status: the composer says "try again" and a retry re-sends.
+**Errors.** Typed per operation in the crate, from fixed text only: `Network`, `Unauthorized`, `AuthRejected`,
+`Forbidden`, `NotFound`, `RateLimited`, `Server{status}`, `Validation{message}`, `Cancelled`, `RecordUnresolved`,
+`HomeserverUnreachable`. The last two are connection failures split out of `Network`
+([networking.md](networking.md#typed-errors)), and are handled and shown exactly as it is. Restoring maps a malformed or
+expired stored token and a refused exchange to `AuthRejected`; a storage 401 is `Unauthorized`. `Network`,
+`RecordUnresolved`, `HomeserverUnreachable`, `Forbidden`, `RateLimited` and `Server` never sign out. A refresh that failed
+without a non-success status (no status, a 2xx with a malformed or truncated body, an oversized answer) is `Network`, and
+the session stays. The services map them to `SocialWriteError` and `BlobTransportError`, where a retryable 401 has no HTTP
+status: the composer says "try again" and a retry re-sends.
 
 **Account data** (drafts, cached preferences, recent searches) is removed only on an explicit sign-out. A lost session, a
 migration, a rejected restore or a relaunch with no session keep it; the keys are per pubky.

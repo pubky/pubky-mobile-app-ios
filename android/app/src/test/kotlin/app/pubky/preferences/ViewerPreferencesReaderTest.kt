@@ -49,7 +49,11 @@ class ViewerPreferencesReaderTest {
         assertNull(reader.settings(login))
         legacy = { throw PublicReadException.Status(410) }
         assertNull(reader.settings(login))
-        for (failure in listOf(PublicReadException.Unreachable(), PublicReadException.Status(500))) {
+        val failures = listOf(
+            PublicReadException.Unreachable(), PublicReadException.RecordUnresolved(), PublicReadException.HomeserverUnreachable(),
+            PublicReadException.Status(500),
+        )
+        for (failure in failures) {
             legacy = { throw failure }
             assertEquals(failure, runCatching { reader.settings(login) }.exceptionOrNull())
         }

@@ -39,4 +39,10 @@ class PublicReadsTest {
             assertTrue(publicReadException(error) is PublicReadException.Unreachable)
         }
     }
+
+    @Test
+    fun aMissingRecordAndASilentHomeserverAreToldApart() {
+        assertTrue(publicReadException(AppException.RecordUnresolved()) is PublicReadException.RecordUnresolved)
+        assertTrue(publicReadException(AppException.HomeserverUnreachable()) is PublicReadException.HomeserverUnreachable)
+    }
 }

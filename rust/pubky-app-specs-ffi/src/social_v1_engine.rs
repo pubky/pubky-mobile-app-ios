@@ -98,6 +98,9 @@ pub trait V1MigrationProgressCallback: Send + Sync {
     fn on_progress(&self, progress: V1MigrationProgress);
 }
 
+/// The report's text for every connection failure, whichever error it was.
+const NETWORK_FAILURE: &str = "Network failure";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PortError {
     NotFound,
@@ -110,6 +113,10 @@ pub(crate) enum PortError {
     Unauthorized,
     RateLimited,
     Network(String),
+    /// Retried as `Network` is, with the same message.
+    RecordUnresolved,
+    /// Likewise.
+    HomeserverUnreachable,
     /// Homeserver refused a write with a definitive client error (4xx other than 401/403/404/405/413/429).
     Rejected(u16),
     Other(String),
@@ -126,6 +133,7 @@ impl PortError {
             PortError::Unauthorized => "Retryable unauthorized".into(),
             PortError::RateLimited => "Rate limited".into(),
             PortError::Rejected(status) => format!("Homeserver rejected request (status {status})"),
+            PortError::RecordUnresolved | PortError::HomeserverUnreachable => NETWORK_FAILURE.into(),
             PortError::Network(m) | PortError::Other(m) => m.clone(),
         }
     }
@@ -167,7 +175,9 @@ fn app_error_to_port(err: AppError) -> PortError {
         AppError::Server { status: 413 | 507 } => PortError::Quota,
         AppError::Server { status } if (400..500).contains(&status) => PortError::Rejected(status),
         AppError::Server { status } => PortError::Other(format!("Server status {status}")),
-        AppError::Network => PortError::Network("Network failure".into()),
+        AppError::Network => PortError::Network(NETWORK_FAILURE.into()),
+        AppError::RecordUnresolved => PortError::RecordUnresolved,
+        AppError::HomeserverUnreachable => PortError::HomeserverUnreachable,
         AppError::Cancelled => PortError::Other("Cancelled".into()),
         AppError::Validation { message } => PortError::Other(message),
     }
@@ -349,6 +359,8 @@ async fn read_flag_on<P: MigrationPort>(port: &P) -> Result<Option<u32>> {
             Err(PortError::Unsupported) => Err(AppError::Forbidden),
             Err(PortError::RateLimited) => Err(AppError::RateLimited),
             Err(PortError::Network(_)) => Err(AppError::Network),
+            Err(PortError::RecordUnresolved) => Err(AppError::RecordUnresolved),
+            Err(PortError::HomeserverUnreachable) => Err(AppError::HomeserverUnreachable),
             Err(PortError::Quota) => Err(AppError::Server { status: 507 }),
             Err(PortError::Rejected(status)) => Err(AppError::Server { status }),
             Err(PortError::Other(_)) => Err(AppError::Network),
@@ -375,6 +387,8 @@ async fn has_legacy_data_on<P: MigrationPort>(port: &P) -> Result<bool> {
             Err(PortError::Unsupported) => Err(AppError::Forbidden),
             Err(PortError::RateLimited) => Err(AppError::RateLimited),
             Err(PortError::Rejected(status)) => Err(AppError::Server { status }),
+            Err(PortError::RecordUnresolved) => Err(AppError::RecordUnresolved),
+            Err(PortError::HomeserverUnreachable) => Err(AppError::HomeserverUnreachable),
             Err(PortError::Network(_)) | Err(PortError::Other(_)) | Err(PortError::TooLarge) => {
                 Err(AppError::Network)
             }
@@ -683,9 +697,10 @@ where
                 sleep_or_cancel(backoff, cancel).await?;
                 backoff = (backoff.saturating_mul(2)).min(MAX_BACKOFF_MS);
             }
-            Err(PortError::Network(msg)) if retries < NETWORK_RETRIES => {
+            Err(PortError::Network(_) | PortError::RecordUnresolved | PortError::HomeserverUnreachable)
+                if retries < NETWORK_RETRIES =>
+            {
                 retries += 1;
-                let _ = msg;
                 sleep_or_cancel(backoff, cancel).await?;
                 backoff = (backoff.saturating_mul(2)).min(MAX_BACKOFF_MS);
             }
@@ -1606,6 +1621,43 @@ mod tests {
         assert_eq!(app_error_to_port(AppError::AuthRejected), PortError::AuthRejected);
         assert_eq!(read_flag_on(&MemoryPort::new()).await, Ok(None));
         assert_eq!(has_legacy_data_on(&MemoryPort::new()).await, Ok(false));
+    }
+
+    /// An unresolved record and an unreachable homeserver go exactly where `Network` goes: the same retries, the same
+    /// `IO_ERROR` report, and never the end of the session. The preflight reads keep them typed.
+    #[tokio::test]
+    async fn every_connection_failure_is_retried_and_reported_alike() {
+        let network = || app_error_to_port(AppError::Network);
+        for error in [AppError::RecordUnresolved, AppError::HomeserverUnreachable] {
+            let failure = || app_error_to_port(error.clone());
+            for clears in [false, true] {
+                let state = EngineState::new(OWNER.into(), 0);
+                let mut calls = 0;
+                let result = attempt(&state, &CancelToken::new(), || {
+                    calls += 1;
+                    let failed = !clears || calls <= NETWORK_RETRIES;
+                    std::future::ready(if failed { Err(failure()) } else { Ok(()) })
+                })
+                .await;
+                assert!(matches!(result, Ok(outcome) if outcome.is_ok() == clears));
+                assert_eq!(calls, NETWORK_RETRIES + 1);
+            }
+
+            let probe = |failure| async {
+                let mut port = MemoryPort::new();
+                port.fail_exists_path = Some((MIGRATION_FLAG_PATH.into(), failure));
+                run_migration(&port, false, CancelToken::new(), 0, |_| {}).await
+            };
+            let report = probe(failure()).await;
+            assert_eq!(report.error_code.as_deref(), Some("IO_ERROR"));
+            assert_eq!(report, probe(network()).await);
+
+            let mut port = MemoryPort::new();
+            port.fail_get_path = Some((MIGRATION_FLAG_PATH.into(), failure()));
+            port.fail_list_prefix = Some((LEGACY_PREFIX.into(), failure()));
+            assert_eq!(read_flag_on(&port).await, Err(error.clone()));
+            assert_eq!(has_legacy_data_on(&port).await, Err(error.clone()));
+        }
     }
 
     /// A run stopped by cancellation, then one cut short by a failed write, then the user editing migrated objects,

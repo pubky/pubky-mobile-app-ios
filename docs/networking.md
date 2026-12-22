@@ -55,12 +55,12 @@ and connects to 127.0.0.1.
 | 2 | A client with the DHT disabled and only the relay from `Testnet::create_pkarr_relay()` (pkarr's default 5 s relay timeout) resolves the same kind of record. The record was published over the DHT only, so the relay found it on the DHT. The same public read succeeds. | Holds. | `relay_only_client_resolves_a_fresh_record` |
 | 3 | A homeserver started with `config.pkdns.icann_domain = None`. Its record has exactly one HTTPS endpoint, direct (target `.`), and no domain endpoint. Through the crate's own entry points: the grant exchange for a sign-in and a sign-up link, restore, a forced refresh, the SDK's refresh after a stale bearer, put, get, the HEAD before an upload, streamed upload, list, public get and list, delete, the migration engine and sign-out. A storage request the crate builds with `request_async` has the homeserver's key as its host, before it is sent. | Holds: every call succeeds. | `every_storage_call_works_on_a_homeserver_without_a_domain` |
 | 4 | A homeserver record with a direct endpoint and a domain endpoint (`localhost`, HTTPS under a test CA added with `add_root_certificates_pem`). Control: with the direct endpoint on the homeserver's real PubkyTLS port, a fresh client's public read goes to `_pubky.<owner>` over PubkyTLS and nothing reaches the domain. Then the same record shape with the direct endpoint on 127.0.0.1:1, which refuses connections: a fresh client's public read is answered through the domain, and its response URL is `https://localhost:<port>/…`. Each time, a fresh client is checked to resolve the record just published (the direct endpoint's only address is the port chosen). | Holds. The domain received `GET /info`, then the read (once through the crate's `public_get` path, once through the SDK to see the response URL), and nothing else. The direct port refused at once, so the SDK's 1.5 s TCP probe ended early. A direct endpoint that drops packets instead was not tested. | `unreachable_direct_endpoint_falls_back_to_the_domain` |
-| 5 | A record for key A that points at a server holding key B (the testnet's real homeserver). | Holds: the handshake is refused and the SDK reports `RequestErrorKind::TlsVerification`, which is what shows the refusal. The crate reports the public read and the restore as `AppError::Network`, the same as a server that does not answer. Server B's grant-session count also did not change, but that proves little on its own: B would reject this grant even if it arrived. | `homeserver_presenting_another_key_is_refused` |
+| 5 | A record for key A that points at a server holding key B (the testnet's real homeserver). | Holds: the handshake is refused and the SDK reports `RequestErrorKind::TlsVerification`, which is what shows the refusal. The crate reports the public read and the restore as `AppError::HomeserverUnreachable`, the same as a server that does not answer. Server B's grant-session count also did not change, but that proves little on its own: B would reject this grant even if it arrived. | `homeserver_presenting_another_key_is_refused` |
 | 6 | Both endpoints, the direct one refusing connections: every request that reached the domain during sign-in, a forced refresh, a write and sign-out (table below). | Every homeserver request went to the domain, including those the SDK builds and sends itself. | `domain_fallback_carries_exchange_refresh_write_and_sign_out` |
-| 7 | Missing records: a user key with no record at sign-in, a homeserver key with no record at restore, and a public read of a user with no record. | **Sign-in is reported as `AuthRejected`**, the terminal "grant rejected", although nothing was wrong with the grant. The plan expected this and treats it as a defect to fix in N1. Restore and the public read are `Network`, the same as a homeserver that does not answer; a missing record is never `NotFound`. | `missing_user_record_is_auth_rejected_at_sign_in_and_network_elsewhere` |
+| 7 | Missing records: a user key with no record at sign-in, a homeserver key with no record at restore, and a public read of a user with no record. | All three are `AppError::RecordUnresolved`, which is never terminal; a missing record is never `NotFound`. Until the typed errors, sign-in was reported as `AuthRejected`, the terminal "grant rejected", although nothing was wrong with the grant, and the other two as `Network`. | `a_missing_record_is_unresolved_at_sign_in_restore_and_read` |
 
-No claim turned out false. The one result that is wrong for users is claim 7 at sign-in: it is asserted as it behaves
-today, and the test says so.
+No claim turned out false. The one result that was wrong for users, claim 7 at sign-in, is fixed: see "Typed errors"
+below.
 
 ### What reached the domain (claim 6)
 
@@ -231,31 +231,12 @@ the client's PKARR cache. An earlier cold run in another process (00:57) also fo
 
 ## What would need code in this repository
 
-1. A sign-in whose user has no record must not end as `AuthRejected` (claim 7). In the approval path the SDK reports it
-   as `RequestError::Validation`, which `restore_error` maps to `AuthRejected` because a malformed stored secret uses the
-   same variant. Reading the SDK source (pubky 0.20.0), the approval path can return `RequestError::Validation` from two
-   places:
-   - The exchange's homeserver lookup, `Pkdns::require_homeserver_of` (`actors/auth/grant/flow.rs`,
-     `exchange_for_credential`), when the user's lookup finds no packet (pkarr's `ResolveError::NotFound`) or finds a
-     packet with no `_pubky` record. A `_pubky` record whose target is not a key is a `Pkarr` error instead, and so is a
-     lookup that fails for any other reason.
-   - The relay listener, whose polls go through `cross_request`: `classify_transport_host`
-     (`client/http_targets/mod.rs`) rejects a relay URL whose host is a `pubky`-prefixed key, and
-     `prepare_storage_addressing` (`client/http_targets/storage.rs`) rejects one whose host is a key and whose path is a
-     malformed `/storage/…` path. The crate passes the relay URL to the SDK after parsing it only as a URL.
+The errors for a missing record and an unreachable homeserver (claims 5 and 7) are in the crate: see "Typed errors" below.
 
-   So `approve` can map `RequestError::Validation` to a lookup error of its own without reading message text only if it
-   first rules out the relay case, for example by refusing such a relay URL when the flow starts. This is the
-   `RecordUnresolved` error planned in N1.
-2. A missing homeserver record at restore and a missing user record on a public read are `Network` (claim 7). N1's split
-   of `Network` into `RecordUnresolved` and `HomeserverUnreachable` can find the failed lookup in the transport error's
-   source chain (`CouldNotResolveHost`), as planned.
-3. A homeserver presenting another key is `Network` (claim 5). The SDK already classifies it as
-   `RequestErrorKind::TlsVerification`; the crate can map that to its own error instead of `Network`.
-4. Discovery modes (DHT only, relays only, custom relays) need only crate code: the SDK's builder options
+1. Discovery modes (DHT only, relays only, custom relays) need only crate code: the SDK's builder options
    (`no_relays`, `no_dht`, `relays`) already give working clients (claims 1 and 2). This is N1's `NetworkPolicy`, now
    in the crate (see "Discovery policy" below); no app calls it yet.
-5. A route report can tell direct from domain from a request's URL, but only for requests whose URL the crate sees.
+2. A route report can tell direct from domain from a request's URL, but only for requests whose URL the crate sees.
    The crate now has one for its own request (see "Route report and discovery probes" below). A
    public read's response URL has the domain as its host after a fallback and `_pubky.<owner>` over PubkyTLS (claim 4
    asserts both). A storage request the crate builds with `request_async` has the homeserver's key as its host over
@@ -268,11 +249,45 @@ the client's PKARR cache. An earlier cold run in another process (00:57) also fo
 1. A client option that refuses the domain fallback ("direct only"). Today the SDK falls back whenever the TCP probe of
    the direct endpoint fails (claim 4), and the grant exchange, refresh, sign-out and `/info` probe then go to the
    domain without passing through the crate (claim 6). A crate-side check could hold back writes only.
-2. Lookup errors that survive the request path: inside a request a missing record arrives as a transport error, so the
-   crate cannot tell "no record" from "nobody answered" (claim 7, restore and public read). pkarr also reports DHT and
-   relay failures alike; which source answered can be known only when the client has one source (claims 1 and 2).
+2. Lookup errors that survive the request path: inside a request every failed lookup arrives as the same
+   `CouldNotResolveHost`, so `RecordUnresolved` covers both "no record" and "nobody answered" (claim 7, restore and
+   public read), and a phone that is offline usually gets it too. pkarr also reports DHT and relay failures alike; which
+   source answered can be known only when the client has one source (claims 1 and 2).
 3. A distinct error for a user with no record at the grant exchange, rather than a validation error (claim 7, sign-in).
-   The crate can work around it (item 1 above), but that rests on reading the SDK's source, not on its API.
+   The crate works around it ("Typed errors" below), but that rests on reading the SDK's source, not on its API.
+4. The status or cause of a failed bearer refresh. The SDK redacts it (`CredentialRefresh`), so a refresh that could not
+   reach the homeserver stays `Network`.
+
+## Typed errors
+
+Stage N1, second part. `AppError` splits two cases out of `Network` (`src/auth.rs`, `transport_error` and
+`approval_error`), by the types in the error and never by its text:
+
+| Error | When |
+|---|---|
+| `RecordUnresolved` | pkarr's `CouldNotResolveHost` in a transport error's source chain, any `Error::Pkarr`, and a sign-in whose user has no homeserver record. |
+| `HomeserverUnreachable` | The lookup succeeded, then connecting failed or timed out, or the TLS handshake was refused (`RequestErrorKind::Connection`, `Timeout`, `TlsVerification`). |
+| `Network` | Everything the crate cannot tell apart: a failed bearer refresh (the SDK redacts it), a body cut short, an upload whose connection was lost or that the crate's own watchdog stopped, the crate's own time limits on the migration's first reads, a client that could not be built, Android's closed TLS gate, and transport failures of the sign-in relay. |
+
+None of the three is terminal. The apps keep the credential and the saved session on each of them alike, and show the
+same text for each. Only `AuthRejected` ends a session.
+
+**Sign-in.** `await_approval` polls the relay, looks up the user's homeserver and sends it the grant, and one SDK error
+type covers all three. `approve` reads it with `approval_error`:
+
+- A transport failure is the homeserver's only when the failed request is the exchange: its path is
+  `/auth/grant/session` and its origin is not the relay's. Any other is `Network`, and so is one with no URL. A relay on
+  the homeserver's own origin therefore stays `Network` too.
+- `RequestError::Validation` is the user's missing record. In the SDK source (pubky 0.20.0) the approval path can return
+  it from two places. One is the exchange's lookup, `Pkdns::require_homeserver_of` (`actors/auth/grant/flow.rs`,
+  `exchange_for_credential`), when it finds no packet or a packet with no `_pubky` record. The other is the relay
+  listener, for a relay URL addressed by a key (`classify_transport_host` and `prepare_storage_addressing` in
+  `client/http_targets/`), and only when that relay cannot work: a `pubky`-prefixed host, or a key host with a
+  `/storage/` path. Such a relay also reads as `RecordUnresolved`, which is accepted: it is retryable, and neither app
+  can configure one. An ordinary path on a key's host is not affected.
+- At a restore the same variant is a malformed stored secret, and stays `AuthRejected`.
+
+A bump of the SDK has to check those two places again.
 
 ## Discovery policy
 
@@ -352,8 +367,8 @@ keeps the client the build made.
 - Relays only depends on the relays answering. A relay sees which keys the app looks up and from which address. It cannot
   forge a record (records are signed and pkarr checks them), but it can withhold one or serve an older one.
 - Automatic does not say which source answered (claim 2's limit, and the route report's).
-- A failed lookup is still `AppError.network`, in every mode, like a homeserver that does not answer, and a sign-in whose
-  user has no record is still `AuthRejected` (claim 7). The typed errors are the next change.
+- A failed lookup is `RecordUnresolved` in every mode, whether there is no record or the chosen source did not answer. It
+  does not say which source failed.
 - A replacement takes effect for calls that start afterwards, not for anything that holds the old client (above). The
   old client, with its DHT socket, lives until the last holder lets go of it.
 - The results below come from the local testnet only, as everything in this document. Nothing here ran on a phone or
@@ -361,7 +376,8 @@ keeps the client the build made.
 
 What the tests show. Unit tests in `network.rs` (the ordinary set), with no client built and no network: the checks, how
 each mode changes the SDK's builder, and the slot's rules, on a slot of stand-in clients. Two more, for Android's relay
-client, build real clients that ask relays on 127.0.0.1 only. Testnet tests in
+client, build real clients that ask relays on 127.0.0.1 only: `every_client_asks_relays_through_the_relay_client` in
+`network.rs` and `a_probe_asks_relays_through_the_relay_client` in `route_report.rs`. Testnet tests in
 `auth::testnet::networking::policy`, on a slot of their own whose base is the testnet's builder (the app's slot would
 reach the public network), under the same proxy and loopback guards as the rest of this document. The testnet's relay is
 plain `http://` on loopback, which the exported checks refuse, so the tests that name it use a constructor compiled only
@@ -377,7 +393,7 @@ into the tests.
 | On a two-worker runtime like the crate's, one caller held in a build and another waiting for the lock. | A timer and a task unrelated to the slot finish while the build is held; both callers then get the one client built. | `a_slow_build_does_not_stall_the_runtime` |
 | DHT only, with the testnet's relay running, and a record published over the DHT only. | The client has no relay. It finds the user's homeserver, and a public read succeeds. | `dht_only_policy_resolves_a_fresh_record_with_no_relay` |
 | Relays only, with the testnet's relay as the list. | The client has no DHT and that one relay. It finds the same kind of record through the relay, and a public read succeeds. | `relays_only_policy_resolves_through_the_testnet_relay_without_the_dht` |
-| A session restored on the slot's client, then the policy replaced with relays only through one relay that refuses connections, then with DHT only. | The replacement is built at once. A fresh record is not found on the new client (`Network`) and is found on the old one. The session writes, reads and signs out on the old client, and its grant is then refused (`AuthRejected`). After the second replacement the next client finds the record. | `after_a_replacement_new_calls_use_the_new_client_and_a_held_session_signs_out` |
+| A session restored on the slot's client, then the policy replaced with relays only through one relay that refuses connections, then with DHT only. | The replacement is built at once. A fresh record is not found on the new client (`RecordUnresolved`) and is found on the old one. The session writes, reads and signs out on the old client, and its grant is then refused (`AuthRejected`). After the second replacement the next client finds the record. | `after_a_replacement_new_calls_use_the_new_client_and_a_held_session_signs_out` |
 
 Each check was seen to fail when the behaviour under it was broken: with the default policy turning off the relays, and
 with a slot that builds on every call instead of once (the default-policy test); with `http://` relays accepted, with

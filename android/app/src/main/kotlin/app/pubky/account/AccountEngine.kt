@@ -181,7 +181,10 @@ class AccountEngine(
                     forgetSession()
                     AccountState.SignedOut()
                 }
-                is GrantException.Network -> AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE)
+                is GrantException.Network,
+                is GrantException.RecordUnresolved,
+                is GrantException.HomeserverUnreachable,
+                -> AccountState.RestoreFailed(RestoreFailure.HOMESERVER_UNREACHABLE)
                 else -> AccountState.RestoreFailed(RestoreFailure.SESSION_NOT_CHECKED)
             }
             return
@@ -212,11 +215,16 @@ class AccountEngine(
         val flow = if (age in 0 until policy.resumeWindowMillis && isForThisEnvironment(record)) {
             try {
                 client.restoreFlow(record.flowState)
-            } catch (_: GrantException.Network) {
-                // The crate sets up its HTTP client before it looks at the saved flow, so this says nothing about the flow.
-                return pendingSignInUnavailable()
-            } catch (_: GrantException) {
-                null
+            } catch (error: GrantException) {
+                when (error) {
+                    // The crate sets up its HTTP client before it looks at the saved flow, so this says nothing about the
+                    // flow.
+                    is GrantException.Network,
+                    is GrantException.RecordUnresolved,
+                    is GrantException.HomeserverUnreachable,
+                    -> return pendingSignInUnavailable()
+                    else -> null
+                }
             }
         } else {
             null

@@ -600,7 +600,7 @@ async fn restore_errors_and_cancel_flow() {
         )
         .await
         .unwrap(),
-        Err(AppError::Network)
+        Err(AppError::RecordUnresolved)
     ));
 }
 
