@@ -592,9 +592,13 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
   sort, by how many posts Nexus has returned so far (`skip`); a page shorter than 10 is the end and the end is final; a
   page's length is what Nexus returned, malformed and repeated entries included (iOS counts what it kept, so one bad entry
   in a full page ends its list); a failed page shows "Couldn't load more." with Try again and is not the end.
+- A full page that adds nothing new (`PagingEnd`, the same rule for every paged list): paged by time, the cursor has not
+  moved and the same request would bring the same page, so the list ends there. Paged by offset (popularity, people,
+  tags), the next page is another one: the list goes on, and ends after three such pages in a row. iOS ends in neither
+  case, and asks again when the last row comes back into view.
 - Races, as iOS's `FeedPagingRaceTests`: a page asked for before the list was replaced is dropped when it lands, and its
-  failure shows nothing; rows stay unique when pages overlap (only new ids are appended); a full page of repeats is not
-  the end; one ask per list and length, and paging is the screen's, so a row leaving the composition does not cancel it.
+  failure shows nothing; rows stay unique when pages overlap (only new ids are appended);
+  one ask per list and length, and paging is the screen's, so a row leaving the composition does not cancel it.
 - The holder belongs to one viewer and reads through its `NexusReader`, whose ownership of the cache is the epoch it
   activated it at. Every fetch commits under that epoch and its result is returned only if the cache still has that
   owner, so after another account takes the cache nothing the old holder fetches is stored there, `user:` keys included,
@@ -733,7 +737,8 @@ friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). Th
 - The user and the first page of each list of people are cache first, as Home's list is; tags are not cached and do not
   refresh, as on iOS. Saved state holds the open tab only.
 - People come 10 at a time and tags 20, by offset. The offset and the end count what Nexus returned, as Home's paging does,
-  where iOS counts what it kept. A page asked for before a refresh is dropped, which iOS's list does not do.
+  where iOS counts what it kept; pages that add nothing new end the list by [Home's rule](#home-feed). A page asked for
+  before a refresh is dropped, which iOS's list does not do.
 - Everything is read through the viewer's `NexusReader`: after an account change nothing late is shown, stored or told as a
   failure.
 - Who applied a tag is looked up by pubky, cache first, at most 100 at a time. A lookup that failed is made again the next

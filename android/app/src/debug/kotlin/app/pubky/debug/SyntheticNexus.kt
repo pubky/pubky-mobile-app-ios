@@ -572,7 +572,7 @@ class SyntheticNexus(
         private val FANS = (1..20).map { Author(pubky(String.format(Locale.ROOT, "f%03d", it)), "Synthetic Follower $it") }
 
         /** Everyone with a profile. */
-        private val PEOPLE = AUTHORS + FANS
+        val PEOPLE = AUTHORS + FANS
 
         /** Whom each person follows. */
         private val FOLLOWS: Map<Author, List<Author>> =

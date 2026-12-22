@@ -11,8 +11,11 @@ import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
 import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusHttpRequest
+import app.pubky.nexus.NexusHttpResponse
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.TimelinePage
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +75,7 @@ class HomeTimelineViewModelTest {
         NexusCache(directory, now = { now }, ioDispatcher = StandardTestDispatcher(testScheduler))
 
     private fun TestScope.holder(
-        nexus: FakeNexus,
+        nexus: NexusTransport,
         cache: NexusCache = cache(),
         viewer: String = Fixtures.VIEWER,
         filter: FeedFilter = FeedFilter(reach = FeedReach.ALL),
@@ -230,16 +233,40 @@ class HomeTimelineViewModelTest {
     }
 
     @Test
-    fun aFullPageOfRepeatsIsNotTheEndAndMakesOneRequestPerAsk() = test {
+    fun aFullPageOfRepeatsEndsAListPagedByTime() = test {
         val nexus = FakeNexus(olderPage = { _, _ -> Answer.Body(page("NEW", 3_000_000)) })
         val holder = loaded(nexus)
         holder.loadMore()
         advanceUntilIdle()
 
         assertEquals("nothing new to add", ids("NEW"), holder.ids)
-        assertFalse(holder.state.value.reachedEnd)
+        assertTrue("the same cursor would bring the same page", holder.state.value.reachedEnd)
         assertFalse(holder.state.value.isLoadingMore)
-        assertEquals("one request per ask", 1, nexus.olderPageRequests.size)
+        assertNull(holder.loadMore())
+        assertEquals(1, nexus.olderPageRequests.size)
+
+        holder.refresh()
+        advanceUntilIdle()
+        assertFalse("a new list pages again", holder.state.value.reachedEnd)
+    }
+
+    @Test
+    fun aListPagedByOffsetGoesPastRepeatsAndEndsAfterThreePagesOfThemInARow() = test {
+        // Two pages of repeats, one with something new, then repeats for good.
+        val nexus = FakeNexus(olderPage = { count, _ -> Answer.Body(if (count == 3) page("OLD", 1_000_000) else page("NEW", 3_000_000)) })
+        val holder = holder(nexus, filter = FeedFilter(reach = FeedReach.ALL, sort = FeedSort.POPULARITY))
+        holder.onAppear()
+        advanceUntilIdle()
+        for (page in 1..6) {
+            assertFalse("before page $page", holder.state.value.reachedEnd)
+            holder.loadMore()
+            advanceUntilIdle()
+            assertEquals("the screen sees each page", 10 + page * 10, holder.state.value.consumed)
+        }
+        assertEquals(ids("NEW") + ids("OLD"), holder.ids)
+        assertTrue(holder.state.value.reachedEnd)
+        assertNull(holder.loadMore())
+        assertEquals((1..6).map { "${it * 10}" }, nexus.olderPageRequests.map { it.queryValue("skip") })
     }
 
     @Test
@@ -447,17 +474,24 @@ class HomeTimelineViewModelTest {
         first.refresh()
         advanceUntilIdle()
         assertEquals(ids("NEW"), first.ids)
-        assertTrue(first.state.value.lastError is NexusException.Cancelled)
+        assertNull("nothing failed", first.state.value.lastError)
         assertEquals("only the first load asked Nexus", 1, firstNexus.firstPageRequests.size)
         val key = NexusRepository.Key.timeline(first.filter, Fixtures.VIEWER)
         assertNull(cache.read(key, TimelinePage.serializer()))
     }
 
     @Test
-    fun aRefreshOrPageThatLandsAfterAnAccountSwitchIsNeitherShownNorStored() = test {
+    fun aRefreshOrPageThatLandsAfterAnAccountSwitchIsNeitherShownNorStored() =
+        landsAfterAnAccountSwitch(Answer.Body(page("NEWER", 3_000_000)))
+
+    @Test
+    fun aRefreshOrPageThatFailsAfterAnAccountSwitchIsNoError() = landsAfterAnAccountSwitch(Answer.Failure)
+
+    private fun landsAfterAnAccountSwitch(late: Answer) = test {
         val cache = cache()
         val nexus = FakeNexus(
-            firstPage = { count -> Answer.Body(page(if (count == 1) "NEW" else "NEWER", 3_000_000)) },
+            firstPage = { count -> if (count == 1) Answer.Body(page("NEW", 3_000_000)) else late },
+            olderPage = { _, _ -> late },
         )
         val holder = loaded(nexus, cache = cache)
         nexus.hold { it.isFirstPage() || it.isOlderPage() }
@@ -472,11 +506,55 @@ class HomeTimelineViewModelTest {
         advanceUntilIdle()
 
         assertEquals("neither the refresh nor the page is shown", ids("NEW"), holder.ids)
-        assertTrue(holder.state.value.lastError is NexusException.Cancelled)
+        assertNull("nothing failed", holder.state.value.lastError)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
         assertNull("a dropped page is not a paging failure", holder.state.value.pagingError)
         assertFalse(holder.state.value.isRefreshing)
         assertNull(cache.read(NexusRepository.Key.timeline(holder.filter, Fixtures.VIEWER), TimelinePage.serializer()))
         assertNull("nor stored", cache.read(NexusRepository.Key.user(AUTHOR), NexusUserDetails.serializer()))
+    }
+
+    @Test
+    fun aFirstLoadDroppedByAnAccountSwitchIsNoErrorAndNotLoadingForGood() = test {
+        for (late in listOf(Answer.Body(page("LATE", 3_000_000)), Answer.Failure)) {
+            directory = folder.newFolder()
+            val cache = cache()
+            val nexus = FakeNexus(firstPage = { late })
+            nexus.hold { it.isFirstPage() }
+            val holder = holder(nexus, cache = cache)
+            holder.onAppear()
+            advanceUntilIdle()
+            assertEquals(LoadPhase.Loading, holder.state.value.phase)
+
+            cache.activate(Fixtures.AUTHOR_B)
+            nexus.releaseHeld()
+            advanceUntilIdle()
+            assertTrue(holder.state.value.posts.isEmpty())
+            assertNull(holder.state.value.lastError)
+            assertEquals("not failed, and not loading for good", LoadPhase.Idle, holder.state.value.phase)
+        }
+    }
+
+    @Test
+    fun aFirstLoadWhoseRequestWasDroppedLoadsWhenItAppearsAgain() = test {
+        val nexus = FakeNexus()
+        var dropped = true
+        val transport = object : NexusTransport {
+            override suspend fun execute(request: NexusHttpRequest): NexusHttpResponse {
+                if (dropped) throw NexusException.Cancelled()
+                return nexus.execute(request)
+            }
+        }
+        val holder = holder(transport)
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals(LoadPhase.Idle, holder.state.value.phase)
+
+        dropped = false
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals(ids("NEW"), holder.ids)
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
     }
 
     @Test
