@@ -10,6 +10,7 @@
 //! Nothing here may put a grant secret, a bearer, saved flow state or an invite code in an error, in `Debug` or in a log:
 //! every error is built from fixed text, and upstream errors are dropped after their category is read.
 
+use crate::network::http_client;
 use futures_util::StreamExt;
 use pubky::{PubkyHttpClient, PubkySession};
 use std::{
@@ -214,18 +215,6 @@ pub(crate) async fn work<T: Send + 'static>(
         })
         .await
         .map_err(|_| AppError::Network)?
-}
-
-/// One HTTP client per process: it owns the PKARR cache and the connection pool. None before the platform's TLS verifier
-/// can run (`crate::platform::TLS`, closed on Android until the app initialises it): `AppError::Network` instead.
-pub(crate) fn http_client() -> Result<PubkyHttpClient> {
-    crate::platform::TLS.check()?;
-    static CLIENT: OnceLock<PubkyHttpClient> = OnceLock::new();
-    if let Some(client) = CLIENT.get() {
-        return Ok(client.clone());
-    }
-    let client = PubkyHttpClient::new().map_err(|_| AppError::Network)?;
-    Ok(CLIENT.get_or_init(|| client).clone())
 }
 
 #[derive(uniffi::Object, Default)]
@@ -960,9 +949,13 @@ async fn restore_with_client(
 
 /// Restores a grant session from its secret. One mint, which is also the validation: there is no `revalidate`, it would
 /// send a possibly expired bearer without refreshing it and report a healthy grant as gone.
+///
+/// The app's client is fetched under `cancel` too: a caller cancelled before that point gets `Cancelled` and builds
+/// nothing. Fetching it cannot stop half-way (`crate::network::ClientSlot`), so a cancellation never leaves the app's
+/// client slot broken for other callers.
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn restore_session(secret: String, cancel: Arc<CancelToken>) -> Result<Arc<AppSession>> {
-    let client = work(CancelToken::new(), async { http_client() }).await?;
+    let client = work(cancel.clone(), async { http_client() }).await?;
     restore_with_client(secret, client, cancel).await
 }
 

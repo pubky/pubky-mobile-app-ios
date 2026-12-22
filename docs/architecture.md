@@ -81,6 +81,10 @@ under `PubkyApp/Debug/` (compiled only in Debug).
 - Discovery and transport (DHT and relay lookups, a homeserver with no domain, the fallback from an unreachable direct
   endpoint to the domain and what the SDK then sends there, a wrong key, missing records) are tested on a local testnet in
   `auth::testnet::networking`. Results and what they leave to this repository or to the SDK: [networking.md](networking.md).
+- The app's discovery policy (`network.rs`, `setNetworkPolicy`): automatic, DHT only or relays only, with an optional
+  list of `https://` relays. App-wide, set by the app at start before the first client is built, and able to replace
+  the client at once; sessions keep the client they were made with. No app code calls it yet, so the client is still the
+  SDK's default. Its rules and limits: [networking.md](networking.md), "Discovery policy".
 - Read-only network diagnostics (`route_report.rs`): `routeReport` on the app's client, `AppSession.homeserver()` (the
   issuer's key, which it takes), and `createDiscoveryProbe`, whose probes are separate PKARR clients with one source
   each, kept by their caller. Nothing in the app calls them yet; they change nothing the app does. What they return and
@@ -92,17 +96,20 @@ call into the crate is its own contract check. The crate is built with `panic = 
 The Android app calls the same crate through UniFFI's Kotlin bindings, generated `internal` to its `rust-adapter` module
 ([android/README.md](../android/README.md), "The Rust crate"). One part is Android's own: reqwest's default certificate
 verifier, rustls-platform-verifier (pkarr's relay client uses it), asks the system trust store through the JVM and
-panics if used before it has the JVM and the application context. So `http_client()` builds nothing until the app's
-one JNI call (`RustPlatform.nativeInit`, at application start) has handed them over, and answers `AppError::Network`
-until then (`src/platform.rs`). On every other platform that gate starts open. Building the client also binds the
-DHT node's UDP socket at once, so the Android app needs the INTERNET permission (declared by `rust-adapter`) before any
-read can start, even one that is refused for its address.
+panics if used before it has the JVM and the application context. So no client is built (`network.rs`: neither the
+first one nor a replacement for a new discovery policy) until the app's one JNI call (`RustPlatform.nativeInit`, at
+application start) has handed them over, and the crate answers `AppError::Network` until then (`src/platform.rs`). On
+every other platform that gate starts open. Building the client also binds the DHT node's UDP socket at once (unless the
+policy is relays only), so the Android app needs the INTERNET permission (declared by `rust-adapter`) before any read
+can start, even one that is refused for its address.
 
 ## Execution
 
 The crate's calls (`GrantAuthClient`, `AuthenticatedSession`, `PubkySDKClient`) run on one crate-owned multi-thread Tokio
-runtime, over one HTTP client. They are `async`, so they use no thread of Swift's while they wait. The authenticated calls
-take a cancel token that `withTaskCancellationHandler` fires: UniFFI 0.25.3 never cancels a Rust future by itself.
+runtime, over one HTTP client at a time (`network.rs`: built lazily, replaced only when the app sets a different
+discovery policy; a session keeps the client it was made with). They are `async`, so they use no thread of Swift's while
+they wait. The authenticated calls take a cancel token that `withTaskCancellationHandler` fires: UniFFI 0.25.3 never
+cancels a Rust future by itself.
 
 The public reads (`listPublic`, `getPublic`) take no token and run concurrently, so callers sequence dependent operations themselves (`NotificationsModel.markSeen`). The specs builders
 do no IO and run inline. The most expensive one, `v1CreateFile`, hashes the whole file (up to 100 MiB for a video or
