@@ -18,18 +18,26 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 
-/** Hydration and attachment resolution, against a recording fake of Nexus over the synthetic fixtures. */
+/**
+ * Hydration and attachment resolution, against a recording fake of Nexus over the synthetic fixtures. The cache is
+ * never activated here, so it reads and keeps nothing: NexusRepositoryCacheTest covers it.
+ */
 class NexusRepositoryTest {
     @get:Rule
     val timeout: Timeout = Timeout.seconds(30)
+
+    @get:Rule
+    val folder = TemporaryFolder()
 
     private val endpoints = NexusEndpoints(NexusConfiguration.PRODUCTION)
 
     private fun repository(responder: (NexusHttpRequest) -> NexusHttpResponse = FixtureNexus()): Pair<NexusRepository, RecordingTransport> {
         val transport = RecordingTransport(responder)
-        return NexusRepository(NexusClient(transport), endpoints, CrateRulesV1MediaNames) to transport
+        val cache = NexusCache(folder.newFolder())
+        return NexusRepository(NexusClient(transport), endpoints, CrateRulesV1MediaNames, cache) to transport
     }
 
     private fun <T> run(block: suspend () -> T): T = runBlocking { withTimeout(10_000) { block() } }
@@ -60,9 +68,10 @@ class NexusRepositoryTest {
             fileLookups.map { it.bodyStrings("uris") },
         )
 
-        // The requests, in order: the stream, the page's authors and files, the originals, their authors and files.
+        // The requests, in order: the stream, the page's authors and files, the originals and their files. The
+        // originals' author (B) came with the page's authors, so it is not asked for again (iOS finds it in its cache).
         assertEquals(
-            listOf("/v1/stream/posts", "/v1/stream/users/by_ids", "/v0/files/by_ids", "/v1/stream/posts/by_ids", "/v1/stream/users/by_ids", "/v0/files/by_ids"),
+            listOf("/v1/stream/posts", "/v1/stream/users/by_ids", "/v0/files/by_ids", "/v1/stream/posts/by_ids", "/v0/files/by_ids"),
             transport.requests.map { it.path },
         )
         assertEquals(listOf(AUTHOR_A, AUTHOR_B, AUTHOR_C).sorted(), transport.requestsTo("/v1/stream/users/by_ids")[0].bodyStrings("user_ids"))
