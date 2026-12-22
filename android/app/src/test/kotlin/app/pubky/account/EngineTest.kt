@@ -68,6 +68,13 @@ abstract class EngineTest(private val dispatching: String) {
         val wallets = FakeWallets()
         val inbox = AuthCallbackInbox()
         val holder = SessionHolder()
+        val activated = mutableListOf<String>()
+        var activateAccountData: suspend () -> Unit = {}
+
+        /** The profile reads begun, by URL, and what answers each: a profile unless told otherwise. */
+        val profileReads = mutableListOf<String>()
+        var profile: suspend () -> String = { "{}" }
+        val marks = ProfileMarkStore(disk.root.resolve("profile-exists"), StandardTestDispatcher(test.testScheduler))
         var removedAccountData = 0
         var removeAccountData: suspend () -> Unit = {}
         val records = MigrationRecordStore(recordsDirectory, StandardTestDispatcher(test.testScheduler))
@@ -84,9 +91,21 @@ abstract class EngineTest(private val dispatching: String) {
             wallets = WalletOpener(wallets),
             inbox = inbox,
             migrationRecords = records,
-            accountData = {
-                removedAccountData += 1
-                removeAccountData()
+            profiles = ProfileReader {
+                profileReads += it
+                profile()
+            },
+            profileMarks = marks,
+            accountData = object : AccountData {
+                override suspend fun activate(pubky: String) {
+                    activated += pubky
+                    activateAccountData()
+                }
+
+                override suspend fun removeAll() {
+                    removedAccountData += 1
+                    removeAccountData()
+                }
             },
             policy = policy,
             clock = clock,

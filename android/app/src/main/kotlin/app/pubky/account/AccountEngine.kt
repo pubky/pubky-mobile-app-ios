@@ -33,17 +33,31 @@ import app.pubky.session.StoredSession
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
+import kotlin.time.Duration.Companion.seconds
 
-/** Data the app keeps for accounts beside the session and [MigrationRecordStore]: nothing yet. */
-fun interface AccountData {
+/**
+ * Data the app keeps for accounts beside the session, [MigrationRecordStore] and [ProfileMarkStore]: nothing yet. iOS
+ * `AccountScopedStore`.
+ */
+interface AccountData {
+    /**
+     * [pubky] is about to become the active account: whatever is kept for another one goes. Called before anything can read
+     * that data, and again by a retry; local work only. An implementation handles its own failures and must not throw. If it
+     * does, the account is not let in.
+     */
+    suspend fun activate(pubky: String)
+
     /**
      * Removes every account's. Called for an explicit sign-out and nothing else; local work only. An implementation handles
      * its own failures and must not throw: the sign-out goes on past an exception and nothing reports it, so that account's
@@ -71,6 +85,8 @@ class AccountEngine(
     private val wallets: WalletOpener,
     private val inbox: AuthCallbackInbox,
     private val migrationRecords: MigrationRecordStore,
+    private val profiles: ProfileReader,
+    private val profileMarks: ProfileMarkStore,
     private val accountData: AccountData,
     private val policy: SignInPolicy = SignInPolicy(),
     private val clock: AttemptClock = SystemAttemptClock,
@@ -85,6 +101,18 @@ class AccountEngine(
     /** The social v1 gate of one saved session, which only the gate has until it passes. */
     private class Migration(val session: GrantSession, val gate: MigrationGate, val job: Job)
 
+    /**
+     * The session in the holder, from the moment the gate let it through until the login ends. Whatever follows a
+     * suspension checks that it is still [account].
+     */
+    private class Account(val login: SessionLogin) {
+        /**
+         * The `profile.json` read, shared by every wait until its answer is used: one that has started cannot be stopped, so
+         * a retry waits for it. Null again once it has failed, whoever was waiting.
+         */
+        var read: Deferred<ProfilePresence>? = null
+    }
+
     private val _state = MutableStateFlow<AccountState>(AccountState.Launching)
     val state: StateFlow<AccountState> = _state.asStateFlow()
 
@@ -93,6 +121,9 @@ class AccountEngine(
 
     /** From the moment its session is saved or restored until the gate ends or the user signs out of it. */
     private var migration: Migration? = null
+
+    /** Only set where the migration gate has passed, so nothing about a profile can be decided before that. */
+    private var account: Account? = null
 
     /** The last deletion begun, which waits for the ones before it. A new sign-in waits for it, so none hits its records. */
     private var cleanUp: Job? = null
@@ -110,8 +141,14 @@ class AccountEngine(
         restore()
     }
 
+    /**
+     * From [AccountState.RestoreFailed] and [AccountState.ProfileMissing]. As on iOS a session that is already held is not
+     * restored a second time: only its profile is checked again.
+     */
     fun retryRestore() = act {
-        if (_state.value is AccountState.RestoreFailed) restore()
+        if (_state.value !is AccountState.RestoreFailed && _state.value !is AccountState.ProfileMissing) return@act
+        val held = account
+        if (held != null) checkProfile(held) else restore()
     }
 
     private suspend fun restore() {
@@ -376,7 +413,7 @@ class AccountEngine(
     // The migration gate
 
     /**
-     * Starts the blocking social v1 gate on [session], whose record is saved, and signs in only once it passes. The state
+     * Starts the blocking social v1 gate on [session], whose record is saved, and goes on only once it passes. The state
      * stays [AccountState.Restoring] unless the gate has something to show.
      */
     private fun passGate(session: GrantSession, storedSecret: String, entry: MigrationEntry) {
@@ -394,7 +431,7 @@ class AccountEngine(
                 MigrationGateResult.Passed -> {
                     _state.value = AccountState.Restoring
                     saveAgainIfChanged(session, storedSecret)
-                    _state.value = AccountState.SignedIn(holder.install(session))
+                    checkProfile(Account(holder.install(session)).also { account = it })
                 }
                 is MigrationGateResult.Refused -> {
                     forgetSession()
@@ -445,6 +482,59 @@ class AccountEngine(
         }
     }
 
+    // The profile check
+
+    /**
+     * Signs [checked] in once its profile is known to exist: iOS `becomeAuthenticated`. The state stays
+     * [AccountState.Restoring] meanwhile, in which only a refused grant can end the login.
+     */
+    private suspend fun checkProfile(checked: Account) {
+        val pubky = checked.login.owner
+        _state.value = AccountState.Restoring
+        val activated = try {
+            accountData.activate(pubky)
+            true
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            // Another account's data may still be there.
+            false
+        }
+        if (account !== checked) return
+        if (!activated) {
+            _state.value = AccountState.RestoreFailed(RestoreFailure.PROFILE_NOT_CHECKED)
+            return
+        }
+        val marked = profileMarks.isMarked(pubky)
+        if (account !== checked) return
+        if (!marked) {
+            val presence = withTimeoutOrNull(PROFILE_CHECK_TIMEOUT) { read(checked).await() }
+            if (account !== checked) return
+            // An answer that comes later is kept for the next retry.
+            if (presence != null) checked.read = null
+            when (presence) {
+                ProfilePresence.EXISTS -> profileMarks.mark(pubky)
+                ProfilePresence.MISSING -> _state.value = AccountState.ProfileMissing(pubky)
+                ProfilePresence.UNKNOWN ->
+                    _state.value = AccountState.RestoreFailed(RestoreFailure.PROFILE_NOT_CHECKED)
+                null -> _state.value = AccountState.RestoreFailed(RestoreFailure.PROFILE_CHECK_TIMED_OUT)
+            }
+            if (account !== checked || presence != ProfilePresence.EXISTS) return
+        }
+        _state.value = AccountState.SignedIn(checked.login)
+    }
+
+    private fun read(of: Account): Deferred<ProfilePresence> {
+        of.read?.let { return it }
+        // Lazy, so that it is known before it can end.
+        val read = scope.async(start = CoroutineStart.LAZY) {
+            profiles.presence(of.login.owner).also { if (it == ProfilePresence.UNKNOWN) of.read = null }
+        }
+        of.read = read
+        read.start()
+        return read
+    }
+
     // Sign-out
 
     /**
@@ -456,7 +546,9 @@ class AccountEngine(
      */
     fun signOut() = act {
         when (_state.value) {
-            is AccountState.SignedIn, is AccountState.RestoreFailed, is AccountState.UnusableSession -> Unit
+            is AccountState.SignedIn, is AccountState.RestoreFailed, is AccountState.UnusableSession,
+            is AccountState.ProfileMissing,
+            -> Unit
             else -> return@act
         }
         endSession(holder.drop())
@@ -464,11 +556,15 @@ class AccountEngine(
 
     /** An explicit sign-out of [held], or without it of the session the record holds. */
     private fun endSession(held: GrantSession?) {
+        account = null
         cleaningUp(
             first = { _state.value = AccountState.SignedOut() },
             // Before the session's record, as on iOS: whatever an app killed from here on leaves, it is no agreement to
             // migrate.
-            beforeWaiting = ::removeMigrationRecords,
+            beforeWaiting = {
+                removing { migrationRecords.removeAll() }
+                removing { profileMarks.removeAll() }
+            },
         ) {
             inbox.setPending(null)
             val secret = if (held == null) (sessions.read() as? SessionRead.Supported)?.session?.sessionSecret else null
@@ -486,9 +582,9 @@ class AccountEngine(
         }
     }
 
-    private suspend fun removeMigrationRecords() {
+    private suspend fun removing(removeAll: suspend () -> Unit) {
         try {
-            migrationRecords.removeAll()
+            removeAll()
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -496,9 +592,13 @@ class AccountEngine(
         }
     }
 
-    /** The holder has dropped [login], whose grant was refused. The account's data stays. */
+    /**
+     * The holder has dropped [login], whose grant was refused, signed in or while its profile is checked, could not be
+     * checked or is missing: iOS `sessionRejected`. The account's data and the profile's mark stay.
+     */
     private fun rejected(login: SessionLogin) {
-        if (_state.value != AccountState.SignedIn(login)) return
+        if (account?.login != login) return
+        account = null
         forgetSession()
         _state.value = AccountState.SignedOut()
     }
@@ -578,5 +678,10 @@ class AccountEngine(
 
     private fun act(action: suspend () -> Unit) {
         scope.launch { action() }
+    }
+
+    companion object {
+        /** How long a screen waits for the profile's read: iOS and web, 12 seconds. */
+        val PROFILE_CHECK_TIMEOUT = 12.seconds
     }
 }

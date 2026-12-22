@@ -1116,8 +1116,9 @@ to. The engine must be given a scope on the main thread, one per process.
 
 - **Sign-in.** One at a time. The record is saved before the wallet opens, and a failed save fails the attempt. Only
   `GrantFlow.approve` signs in; a callback only moves or ends the attempt it names. The approval's capabilities are
-  checked, its session saved, then taken through the [migration gate](#migration-gate), then installed. A cancel wins
-  until the save begins. A session that arrives after its attempt ended is revoked and never saved.
+  checked, its session saved, then taken through the [migration gate](#migration-gate), then installed, then its
+  [profile checked](#profile-check). A cancel wins until the save begins. A session that arrives after its attempt ended
+  is revoked and never saved.
 - **The end of an attempt.** No approval counts from that moment, but the state says signed out only after the deletion of
   its record was attempted, as on iOS: an app killed in between must not resume what the user was told had ended. Until
   then actions and callbacks do nothing. A deletion that fails does not hold it up.
@@ -1151,10 +1152,10 @@ to. The engine must be given a scope on the main thread, one per process.
   Wallet callbacks change nothing meanwhile. Once it has passed, a secret that changed is saved again *before* the
   session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
   the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
-- **Sign-out.** The holder and the state first, then the migration's records, both other records and the rest of the
-  account's data (`AccountData`, for which nothing exists yet), then the revocation, which nothing waits for. Nothing
-  else calls `AccountData`. A new sign-in waits for deletions still running, so none can take its record. As on iOS,
-  `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
+- **Sign-out.** The holder and the state first, then the migration's records and the profile marks, both other records and
+  the rest of the account's data (`AccountData.removeAll`, for which nothing exists yet and which nothing else calls),
+  then the revocation, which nothing waits for. A new sign-in waits for deletions still running, so none can take its
+  record. As on iOS, `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
   `Migrating`, which has `signOutFromMigration`. The migration's records go first, as on iOS, so an app killed later in
   a sign-out has no agreement left and the account is asked again. A kill before that first deletion has finished, as on
   iOS, or a deletion that fails, can leave the agreement and the session, and the next launch then goes on with the
@@ -1162,11 +1163,40 @@ to. The engine must be given a scope on the main thread, one per process.
   is killed in between, or the deletion fails, the next launch can resume that still-valid sign-in. If `AccountData`
   throws, which it must not, the sign-out still finishes, but nothing reports it and account data may be left behind.
 
+### Profile check
+
+Once the gate has passed and the session is in the holder, iOS's `becomeAuthenticated`:
+
+1. `AccountData.activate(pubky)`: what is kept for another account goes. Nothing implements it yet. If it throws, which it
+   must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
+2. An account with a mark in `ProfileMarkStore` is signed in without a request. The mark is an empty file per pubky in
+   `noBackupFilesDir/profile-exists/`. An explicit sign-out removes every mark, a refused grant none, and one that cannot be
+   kept costs a read.
+3. Otherwise `/pub/social/v1/profile.json` is read (`ProfileReader`, over `PublicReads`), and the body is not looked at:
+
+| Answer | Then |
+|--------|------|
+| The file is there | Marked, `SignedIn`. |
+| 404 | `ProfileMissing(pubky)`: retry looks again, sign-out leaves. Creating a profile is M5. |
+| Anything else | `RestoreFailed(PROFILE_NOT_CHECKED)`. |
+| None within 12 s | `RestoreFailed(PROFILE_CHECK_TIMED_OUT)`. The read goes on. |
+
+The state is `Restoring` meanwhile. The 12 s are coroutine time, which can stand still while the device sleeps: the user
+then waits longer, and nothing else depends on it.
+
+The read cannot be cancelled, so there is one per login: a retry waits for the one still out, a late answer waits for the
+next retry, and a failed one is dropped. It belongs to the engine's `Account`, which exists only from the moment the gate
+has passed until the login ends. So `ProfileMissing` cannot come before the gate, and an answer for an ended login or another
+account changes nothing and leaves no mark. A retry uses the session that is held; unlike iOS it does not read the session's
+record again first. A refused grant ends the login in all of these states, as `sessionRejected` does.
+
 Tests (`src/test/`): `AccountEngineTest` covers sign-in, restore and sign-out with their failures,
 cancels, deadlines and late approvals against slow steps, and relaunches after a simulated process death. It uses the
 in-memory stores, a fake grant client and virtual time, and runs twice: with resumptions queued, and run in place as
 `Dispatchers.Main.immediate` does.
-`AuthCallbackInboxTest` covers the filter. Nothing here has met a real relay, homeserver or wallet.
+`AccountEngineProfileTest` covers the profile check the same way: every answer, the deadline, the shared read, late answers,
+refusals, the mark, sign-out and process death. `AuthCallbackInboxTest` covers the filter. Nothing here has met a real
+relay, homeserver or wallet.
 
 ## Migration gate
 
