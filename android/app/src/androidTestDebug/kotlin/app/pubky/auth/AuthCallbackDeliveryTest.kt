@@ -73,9 +73,12 @@ class AuthCallbackDeliveryTest {
 
     @After
     fun finishActivities() {
-        onMain { activities.alive.toList().forEach(Activity::finish) }
-        waitUntil("the activities are gone") { activities.alive.isEmpty() }
-        application.unregisterActivityLifecycleCallbacks(activities)
+        try {
+            onMain { activities.alive.toList().forEach(Activity::finish) }
+            waitUntil("the activities are gone") { activities.alive.isEmpty() }
+        } finally {
+            application.unregisterActivityLifecycleCallbacks(activities)
+        }
     }
 
     @Test

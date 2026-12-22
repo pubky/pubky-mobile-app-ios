@@ -292,6 +292,13 @@ to settle. The emulator checks under "Not verified" confirm them.
    activity's `launchMode` and `onNewIntent` handling must deliver it to the running instance and not stack a second
    one. Bitkit needs no callback: put no x-callback parameters on Bitkit's link, or accept that it ignores them (not
    verified on Android).
+
+   **Required of the sign-in slice: filter by the pending attempt before buffering.** `AuthCallbackInbox` keeps callbacks
+   that arrive before anything reads them, eight at most, dropping the oldest, so a flood from another app can push out
+   Ring's own. Once the pending attempt is known, callbacks for any other must not enter the buffer. Add a regression
+   test: collection is delayed, more callbacks than the buffer holds arrive for other attempts, and Ring's cancel for the
+   pending attempt is still delivered. Until then a lost callback costs navigation only: the sign-in ends by the user's
+   own cancel or its deadline, because only the relay's approval signs in.
 6. **A debug scheme.** `app.pubky.mobile.debug` installs beside the release build ([`android/README.md`](../android/README.md)).
    If both registered the same callback scheme, Ring's `x-success` would show a chooser. Ring opens any scheme it is
    given, so each build type can register its own, for example `pubkyapp` for release and `pubkyapp-debug` for

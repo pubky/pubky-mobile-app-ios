@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 import java.util.UUID
 
+/** Debug only: the links are written out with the debug build's scheme, not taken from the constant under test. */
 class AuthCallbackTest {
     private val id = "0f9b2b3c-9c0e-4b1b-9a8a-5d0f0e2b7a11"
     private val attempt = UUID.fromString(id)

@@ -69,7 +69,7 @@ Not yet: signing and a launcher icon.
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
 | `app/src/debug/` | The debug build only: `DebugPubkyApplication` (named by its manifest in place of `PubkyApplication`) and the synthetic Nexus behind Home's feed, in `app.pubky.debug`. |
 | `app/src/test/` | JVM unit tests (JUnit 4). |
-| `app/src/testDebug/` | JVM unit tests of `app/src/debug/`. |
+| `app/src/testDebug/` | JVM unit tests of `app/src/debug/`, and those that need the debug build's callback scheme (`AuthCallbackTest`). |
 | `app/src/androidTest/` | Compose UI tests, the Rust smoke test and the Nexus tests on the device (`app.pubky.nexus`); they run on an emulator, against the debug build and (the smoke test and the Nexus tests) the minified one. |
 | `app/src/androidTestDebug/` | Compose UI tests of Home's feed, which only the debug build has; the minified test APK leaves them out. |
 | `app/src/sharedTest/` | Test code both `test` and `androidTest` compile: the JVM stand-in for the crate's v1 media rules and the corpus it is compared on. `androidTest` also reads `src/test/resources/`, the Nexus fixtures. |
@@ -871,21 +871,29 @@ make Android ask which app to open.
 
 `AuthCallback.parse` takes exactly that form, plus Ring's `errorCode` and `errorMessage` on an error. It is stricter than
 iOS, which ignores case, a trailing slash, and unknown or repeated parameters: Ring v2.1 sends none of those. The
-message is dropped, and an unknown code becomes `UNKNOWN` without its text.
+message is dropped, and an unknown code becomes `UNKNOWN` without its text. A link over 8 KiB is not read. That is this
+app's own limit: Ring puts none on its message, so an error with a longer one is lost, with the same cost as an overflow
+(below).
 
 **Receiving one.** `MainActivity` is `singleTask`, so a callback reaches the running instance through `onNewIntent`. A
 callback that starts the app is read in `onCreate`; an activity recreated from saved state or relaunched from Recents
-does not read its old intent again. `AppContainer.authCallbacks` (`AuthCallbackInbox`) holds up to eight in memory, each
-delivered once. Any app or web page can send a callback, so whoever collects them must ignore every attempt but the one
-waiting, and may only navigate or cancel: the relay's approval alone signs in.
+does not read its old intent again. Any app or web page can send a callback, so whoever collects them must ignore every
+attempt but the one waiting, and may only navigate or cancel: the relay's approval alone signs in.
+
+`AppContainer.authCallbacks` (`AuthCallbackInbox`) holds up to eight in memory and delivers each it still holds once. When
+more arrive before anything collects, the oldest is dropped, so a flood from another app can lose Ring's cancel. That
+costs navigation only: the sign-in then ends by the user's own cancel or its deadline. The inbox cannot tell which
+attempt is pending; the sign-in slice must filter by it before buffering (item 5 of "What the Android app needs" in the
+contracts file).
 
 `singleTask` also closes anything opened on top of `MainActivity` in its own task when the app is started again, from the
 launcher or by a callback. A post's web link (`PostText.kt`, the debug build's feed only) opens the browser without
 `FLAG_ACTIVITY_NEW_TASK`, so a browser that stays in this app's task is closed that way; one with a task of its own is
 not. A later in-task picker or browser tab has to allow for it too.
 
-Tests: the wallet choice, every outcome and the parser on the JVM (`src/test/`); the merged manifest, the package manager
-and delivery to the activity on an emulator (`src/androidTestDebug/`, debug only, as the minified build has no caller).
+Tests: the wallet choice and every outcome on the JVM (`src/test/`), and the parser with the debug scheme
+(`src/testDebug/`); the merged manifest, the package manager and delivery to the activity on an emulator
+(`src/androidTestDebug/`, debug only, as the minified build has no caller).
 
 ## Never committed
 

@@ -49,7 +49,10 @@ sealed interface AuthCallback {
     data class Error(override val attempt: UUID, val code: RingErrorCode) : AuthCallback
 
     companion object {
-        /** Longer than any callback Ring builds, error message included; anything over it is not read. */
+        /**
+         * This app's own limit on untrusted input. Ring puts none on `errorMessage`, so an error callback with a longer one
+         * is dropped, and the sign-in then ends by the user's own cancel or its deadline.
+         */
         const val MAX_LENGTH = 8 * 1024
 
         private val UUID_TEXT = Regex("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
