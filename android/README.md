@@ -573,9 +573,11 @@ recorded in the acceptance file.
 
 `:macrobenchmark` (`ReadingBenchmark`) installs the `benchmark` build and measures it from outside, as Macrobenchmark
 does: the release build, minified and not debuggable, over the [synthetic feed](#synthetic-feed-debug). Its posts and
-pictures are made up inside the app, answers take no time, no request fails and no new post arrives, so no measurement
-waits for a network or sends a request. Each measurement first does once, unmeasured, what it measures, so every
-iteration finds the same pages and pictures on disk.
+pictures are made up inside the app, answers take no time and no new post arrives, so no measurement waits for a network
+or sends a request. Home's pages, posts and replies always arrive. The feed keeps its few pictures that are missing (404) or
+damaged, because they are part of its posts: a run that reaches one asks for it again and fails the same way each time.
+Each measurement first does once, unmeasured, what it measures, so every iteration finds the same pages and all other pictures
+on disk. That first time also fails the run if the flings did not move the list.
 
 | Measurement | What it does | Reports |
 |-------------|--------------|---------|

@@ -49,7 +49,7 @@ class ReadingBenchmark {
     }
 
     @Test
-    fun scrollHome() = measureReading(prepare = {}) { scroll(HOME_LIST) }
+    fun scrollHome() = measureReading(HOME_LIST, ANY_CARD)
 
     /** 50,000 characters of text. */
     @Test
@@ -66,17 +66,24 @@ class ReadingBenchmark {
     /** From the tap on the article's card in Home. [number] is `SyntheticNexus.LONG_TEXT` and the two after it. */
     private fun measureArticle(number: Int) {
         val card = By.res(Pattern.compile("post\\.card\\..*:SYNTHETIC0$number"))
-        measureReading(prepare = { scrollTo(card) }) {
+        measureReading(ARTICLE_LIST, ANY_BLOCK, prepare = { scrollTo(card) }) {
             // In the card's own margin, clear of links and of the author.
             val bounds = found(card).visibleBounds
             device.click(bounds.left + bounds.width() / 50, bounds.centerY())
             check(device.wait(Until.hasObject(By.res("article.block.0")), TIMEOUT)) { "article $number did not open" }
-            scroll(ARTICLE_LIST)
         }
     }
 
-    /** Every iteration in a new process, so that the memory is that of [read] alone. */
-    private fun measureReading(prepare: MacrobenchmarkScope.() -> Unit, read: MacrobenchmarkScope.() -> Unit) {
+    /**
+     * Opens [list] with [open] and flings down it, every iteration in a new process, so that the memory is that of this alone. The
+     * unmeasured first time also checks that the flings moved the [rows]: ones that miss the list would measure a still screen.
+     */
+    private fun measureReading(
+        list: String,
+        rows: Pattern,
+        prepare: MacrobenchmarkScope.() -> Unit = {},
+        open: MacrobenchmarkScope.() -> Unit = {},
+    ) {
         var isWarm = false
         fun MacrobenchmarkScope.start() {
             killProcess()
@@ -90,13 +97,18 @@ class ReadingBenchmark {
             setupBlock = {
                 if (!isWarm) {
                     start()
-                    read()
+                    open()
+                    val top = firstOf(rows)
+                    scroll(list)
+                    check(firstOf(rows) != top) { "the flings did not move $list from $top" }
                     isWarm = true
                 }
                 start()
             },
-            measureBlock = read,
-        )
+        ) {
+            open()
+            scroll(list)
+        }
     }
 
     private fun MacrobenchmarkScope.startHome() {
@@ -109,6 +121,12 @@ class ReadingBenchmark {
             found(By.res(list)).withoutSystemGestures(this).fling(Direction.DOWN)
             device.waitForIdle()
         }
+    }
+
+    /** The resource id of the topmost of the [rows] on screen. */
+    private fun MacrobenchmarkScope.firstOf(rows: Pattern): String {
+        found(By.res(rows))
+        return checkNotNull(device.findObjects(By.res(rows)).minByOrNull { it.visibleBounds.top }) { "no $rows on screen" }.resourceName
     }
 
     private fun MacrobenchmarkScope.scrollTo(card: BySelector) {
@@ -133,6 +151,7 @@ class ReadingBenchmark {
         const val HOME_LIST = "home.list"
         const val ARTICLE_LIST = "postDetail.list"
         val ANY_CARD: Pattern = Pattern.compile("post\\.card\\..*")
+        val ANY_BLOCK: Pattern = Pattern.compile("article\\.block\\..*")
         const val FLINGS = 5
         const val TIMEOUT = 10_000L
     }
