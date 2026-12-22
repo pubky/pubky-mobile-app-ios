@@ -123,7 +123,7 @@ they wait. The authenticated calls take a cancel token that `withTaskCancellatio
 cancels a Rust future by itself.
 
 The public reads (`listPublic`, `getPublic`) take no token and run concurrently, so callers sequence dependent operations themselves (`NotificationsModel.markSeen`). The specs builders
-do no IO and run inline. The most expensive one, `v1CreateFile`, hashes the whole file (up to 100 MiB for a video or
+do no IO and run inline, except `v1_create_file_from_path` (see "Binary uploads"). The most expensive one, `v1CreateFile`, hashes the whole file (up to 100 MiB for a video or
 document). Copying the bytes into Rust takes about twice the file size in memory. This runs in the publish task
 off the main actor.
 
@@ -1285,11 +1285,12 @@ rollback. Cancellation or a login change between the check and upload stops the 
 separate requests. If another device stores the same file between them, a subsequent rollback could delete it.
 
 **The PUT**. `SocialWriteService.putMediaFile` calls `put_file` once per attachment. Rust reopens the staged file
-for each send and streams the bytes from disk. Earlier hashing still loads the whole file into memory. The
-homeserver infers the content type from the bytes and path. The watchdog allows 60 seconds for the first body poll
-(including PKARR and connection setup), 60 seconds between polls and 60 seconds for the response after the last
-byte. The crate checks the final URL after the request, so it can detect a changed destination only after a
-redirect has been followed.
+for each send and streams the bytes from disk. Earlier hashing still loads the whole file into memory. The crate's
+`v1_create_file_from_path` gives the same descriptor from a path without doing that, and can be cancelled; it is for
+Android's uploads (M5), nothing calls it yet, and iOS still hashes in memory. The homeserver infers the content type
+from the bytes and path. The watchdog allows 60 seconds for the first body poll (including PKARR and connection
+setup), 60 seconds between polls and 60 seconds for the response after the last byte. The crate checks the final URL
+after the request, so it can detect a changed destination only after a redirect has been followed.
 
 `BlobTransportError(sessionFailure:)` maps 507 to the storage-limit message, a refused grant to a lost session,
 and a retryable 401 to “try again”. A failed file upload stops the publish and leaves other uploads in place.

@@ -4,12 +4,13 @@
 //! Mirrors `src/lib.rs` (0.x `legacy_v0`), keeping every write validated by the crate and preserving unknown
 //! `$unknown` (`extra`) members on edits (web ADR-0027).
 
+use crate::auth::{runtime, AppError, CancelToken};
 use crate::{to_json, SpecsError, SpecsObject, SpecsUserLink};
 use base64::Engine as _;
 use pubky_social_specs::{
     bookmark_filename, bookmark_target, bookmark_uri_builder, create_bookmark, deletion_paths,
     feed_uri_builder, file_uri_builder, follow_uri_builder, frozen_trim, list_prefix_builder,
-    mute_uri_builder, plan_delete, post_uri_builder, private_list_prefix_builder,
+    mime_to_ext, mute_uri_builder, plan_delete, post_uri_builder, private_list_prefix_builder,
     sanitize_tag_label, tag_uri_builder,
     traits::{HasIdPath, HasPath, HashId, Root, Validatable, ValidationCtx, PUB_CTX},
     user_uri_builder, Listing, ObjectKind, ParsedUri as SocialParsedUri, PubkyId as SocialPubkyId,
@@ -21,7 +22,9 @@ use pubky_social_specs::{
     Visibility, MIME_TO_EXT, PROTOCOL, VALIDATION_LIMITS,
 };
 use std::collections::HashMap;
+use std::io::Read;
 use std::str::FromStr;
+use std::sync::Arc;
 
 const PRIV_CTX: ValidationCtx = ValidationCtx { root: Root::Priv };
 
@@ -292,6 +295,51 @@ pub struct V1MediaFile {
     pub content_hash: String,
 }
 
+/// The id of the media whose BLAKE3 hash is `hash`: its first 16 bytes in Crockford base32. A copy of the specs' private
+/// `hash_id_from`, whose only public way in, `PubkySocialFile::create_id`, needs the whole file in memory.
+fn media_id(hash: &blake3::Hash) -> String {
+    const CROCKFORD: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    let half: [u8; 16] = std::array::from_fn(|i| hash.as_bytes()[i]);
+    let bits = u128::from_be_bytes(half);
+    // 25 characters of 5 bits, then the last 3 bits padded with zeros.
+    (0..26)
+        .map(|i| if i < 25 { bits >> (123 - 5 * i) } else { bits << 2 })
+        .map(|digit| char::from(CROCKFORD[(digit & 31) as usize]))
+        .collect()
+}
+
+/// `PubkySocialFile::validate`'s size rule for a file that is not in memory. The limit is the specs' own; only the
+/// oversize text is a copy, since the specs give it for bytes alone.
+fn validate_media_size(size: u64) -> Result<(), SpecsError> {
+    if size > VALIDATION_LIMITS.max_file_size_bytes as u64 {
+        return Err("Validation Error: File size exceeds maximum limit of 100MB".to_string().into());
+    }
+    if size == 0 {
+        PubkySocialFile(Vec::new()).validate(None)?;
+    }
+    Ok(())
+}
+
+/// The one derivation of a descriptor, for `v1_create_file` and `v1_create_file_from_path`. `author` is checked already.
+fn media_file(
+    author: String,
+    size: u64,
+    hash: &blake3::Hash,
+    content_type: &str,
+) -> Result<V1MediaFile, SpecsError> {
+    validate_media_size(size)?;
+    let id = media_id(hash);
+    let filename = format!("{id}.{}", mime_to_ext(content_type));
+    Ok(V1MediaFile {
+        path: PubkySocialFile::create_path(&filename),
+        url: file_uri_builder(author, filename.clone()),
+        id,
+        filename,
+        size,
+        content_hash: base64::engine::general_purpose::STANDARD.encode(hash.as_bytes()),
+    })
+}
+
 /// `/pub/social/v1/files/<hash>.<ext>`: hashes `data` and picks the canonical extension from `content_type`.
 #[uniffi::export]
 pub fn v1_create_file(
@@ -300,24 +348,80 @@ pub fn v1_create_file(
     content_type: String,
 ) -> Result<V1MediaFile, SpecsError> {
     social_pubky(&author)?;
-    let size = data.len() as u64;
-    let content_hash =
-        base64::engine::general_purpose::STANDARD.encode(blake3::hash(&data).as_bytes());
-    let created = PubkySocialFile::create_file(data, &content_type, Root::Pub)?;
-    let filename = created
-        .path
-        .rsplit('/')
-        .next()
-        .unwrap_or(&created.id)
-        .to_string();
-    Ok(V1MediaFile {
-        url: file_uri_builder(author, filename.clone()),
-        id: created.id,
-        filename,
-        path: created.path,
-        size,
-        content_hash,
-    })
+    media_file(author, data.len() as u64, &blake3::hash(&data), &content_type)
+}
+
+/// How much of a file is in memory at a time while it is hashed, and the most that is read after a cancellation.
+const HASH_CHUNK: usize = 64 * 1024;
+
+/// `v1_create_file` for the file at `path`, without holding it in memory: it is read in chunks on a thread of the crate's
+/// own. For the same bytes the descriptor is the same.
+///
+/// - `AppError::Validation`, with `v1_create_file`'s message, for what that refuses: a bad author, an empty file, one over
+///   the limit (refused from its size, before it is read).
+/// - `AppError::NotFound` when `path` gives no whole file: nothing there, not a regular file, not readable, or its length
+///   changed while it was read. A change that keeps the length is not noticed, so stage the file first.
+/// - `AppError::Cancelled` once `cancel` is cancelled. The file is no longer being read when this returns.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn v1_create_file_from_path(
+    author: String,
+    path: String,
+    content_type: String,
+    cancel: Arc<CancelToken>,
+) -> Result<V1MediaFile, AppError> {
+    // Not through `auth::work`, which answers a cancellation at once and would leave this thread to finish its chunk.
+    runtime()
+        .spawn_blocking(move || describe_file(author, &path, &content_type, &cancel))
+        .await
+        .map_err(|_| AppError::Network)?
+}
+
+fn describe_file(
+    author: String,
+    path: &str,
+    content_type: &str,
+    cancel: &CancelToken,
+) -> Result<V1MediaFile, AppError> {
+    let refused = |SpecsError::Validation { message }| AppError::Validation { message };
+    if cancel.is_cancelled() {
+        return Err(AppError::Cancelled);
+    }
+    social_pubky(&author).map_err(refused)?;
+    // Looked at before it is opened: opening a named pipe would wait for a writer.
+    if !std::fs::metadata(path).is_ok_and(|found| found.is_file()) {
+        return Err(AppError::NotFound);
+    }
+    let file = std::fs::File::open(path).map_err(|_| AppError::NotFound)?;
+    let size = file.metadata().map_err(|_| AppError::NotFound)?.len();
+    validate_media_size(size).map_err(refused)?;
+    let hash = hash_exactly(file, size, cancel)?;
+    media_file(author, size, &hash, content_type).map_err(refused)
+}
+
+/// The BLAKE3 hash of `file`, which has to hold exactly `size` bytes: a byte less or more is `NotFound`, the first byte
+/// more ending it. `cancel` is looked at before every read.
+fn hash_exactly(mut file: impl Read, size: u64, cancel: &CancelToken) -> Result<blake3::Hash, AppError> {
+    let mut hasher = blake3::Hasher::new();
+    let mut chunk = vec![0; HASH_CHUNK];
+    let mut total = 0;
+    loop {
+        if cancel.is_cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        let count = match file.read(&mut chunk) {
+            Ok(count) => count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return Err(AppError::NotFound),
+        };
+        total += count as u64;
+        if total > size || (count == 0 && total < size) {
+            return Err(AppError::NotFound);
+        }
+        if count == 0 {
+            return Ok(hasher.finalize());
+        }
+        hasher.update(&chunk[..count]);
+    }
 }
 
 /// `/pub/social/v1/profile.json`. When `existing_json` is supplied, unknown members (`extra`) on the stored profile
@@ -986,5 +1090,258 @@ mod tests {
             vec![format!("/pub/pubky.app/posts/{}", article.id), article.path]
         );
         assert_eq!(plan.media_gc_candidates, vec![file.path]);
+    }
+
+    /// A file in the temp folder, removed when the test ends.
+    struct TempFile(std::path::PathBuf);
+
+    impl TempFile {
+        fn new(name: &str, bytes: &[u8]) -> Self {
+            let path = std::env::temp_dir().join(format!("v1-media-{name}-{}", std::process::id()));
+            std::fs::write(&path, bytes).unwrap();
+            Self(path)
+        }
+
+        /// `size` zero bytes that take no room on disk.
+        fn sparse(name: &str, size: u64) -> Self {
+            let file = Self::new(name, &[]);
+            file.set_len(size);
+            file
+        }
+
+        fn set_len(&self, size: u64) {
+            std::fs::OpenOptions::new().write(true).open(&self.0).unwrap().set_len(size).unwrap();
+        }
+
+        fn path(&self) -> String {
+            self.0.to_str().unwrap().into()
+        }
+    }
+
+    impl Drop for TempFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    fn from_path(author: &str, path: String, content_type: &str) -> Result<V1MediaFile, AppError> {
+        futures_executor::block_on(v1_create_file_from_path(
+            author.into(),
+            path,
+            content_type.into(),
+            CancelToken::new(),
+        ))
+    }
+
+    fn fields(file: V1MediaFile) -> [String; 6] {
+        [file.id, file.filename, file.path, file.url, file.size.to_string(), file.content_hash]
+    }
+
+    /// Both functions against the specs' own `create_file`, which neither calls.
+    fn assert_same_descriptor(bytes: Vec<u8>, content_type: &str) {
+        let label = format!("{} bytes, {content_type:?}", bytes.len());
+        let file = TempFile::new("same", &bytes);
+        let specs = PubkySocialFile::create_file(bytes.clone(), content_type, Root::Pub).unwrap();
+        let expected = [
+            specs.id,
+            specs.path.rsplit_once('/').unwrap().1.to_string(),
+            specs.path.clone(),
+            format!("pubky://{OWNER}{}", specs.path),
+            bytes.len().to_string(),
+            base64::engine::general_purpose::STANDARD.encode(blake3::hash(&bytes).as_bytes()),
+        ];
+        let from_bytes = v1_create_file(OWNER.into(), bytes, content_type.into()).unwrap();
+        assert_eq!(fields(from_bytes), expected, "{label}");
+        let from_file = from_path(OWNER, file.path(), content_type).unwrap();
+        assert_eq!(fields(from_file), expected, "{label}");
+    }
+
+    #[test]
+    fn a_path_and_its_bytes_give_the_specs_descriptor() {
+        let file = TempFile::new("vector", &[1, 2]);
+        assert_eq!(
+            fields(from_path(OWNER, file.path(), "image/png").unwrap()),
+            [
+                "PZBQ010FF079VVZPQG1RNFN6DR".to_string(),
+                "PZBQ010FF079VVZPQG1RNFN6DR.png".to_string(),
+                "/pub/social/v1/files/PZBQ010FF079VVZPQG1RNFN6DR.png".to_string(),
+                v1_public("PZBQ010FF079VVZPQG1RNFN6DR.png"),
+                "2".to_string(),
+                "t9dwBA94Dp3v9rwDir6mbhCLiNCY0W0kzXSG62cQYLI=".to_string(),
+            ]
+        );
+        for size in [
+            1,
+            1024,
+            1025,
+            HASH_CHUNK - 1,
+            HASH_CHUNK,
+            HASH_CHUNK + 1,
+            2 * HASH_CHUNK,
+            3 * HASH_CHUNK + 7,
+        ] {
+            assert_same_descriptor((0..size).map(|i| (i % 251) as u8).collect(), "video/mp4");
+        }
+        let unmapped = ["image/heic", "", " image/png", "IMAGE/PNG; charset=binary"];
+        for content_type in MIME_TO_EXT.iter().map(|(mime, _)| *mime).chain(unmapped) {
+            assert_same_descriptor(vec![1, 2], content_type);
+        }
+    }
+
+    #[test]
+    fn a_path_is_refused_as_its_bytes_are() {
+        let limit = VALIDATION_LIMITS.max_file_size_bytes;
+        let small = TempFile::new("refused-small", &[1, 2]);
+        let empty = TempFile::new("refused-empty", &[]);
+        let oversize = TempFile::sparse("refused-oversize", limit as u64 + 1);
+        for (author, file, size) in [
+            ("not-a-pubky", &small, 2),
+            (OWNER, &empty, 0),
+            (OWNER, &oversize, limit + 1),
+        ] {
+            let SpecsError::Validation { message } =
+                v1_create_file(author.into(), vec![0; size], "image/png".into()).unwrap_err();
+            if author == OWNER {
+                let specs = PubkySocialFile::create_file(vec![0; size], "image/png", Root::Pub);
+                assert_eq!(message, specs.unwrap_err());
+            }
+            assert_eq!(
+                from_path(author, file.path(), "image/png").unwrap_err(),
+                AppError::Validation { message }
+            );
+        }
+        // The largest file allowed, the other side of the limit.
+        let largest = TempFile::sparse("largest", limit as u64);
+        assert_eq!(from_path(OWNER, largest.path(), "video/mp4").unwrap().size, limit as u64);
+    }
+
+    #[test]
+    fn a_path_without_a_readable_file_is_not_found() {
+        let missing = TempFile::new("missing", &[1]);
+        std::fs::remove_file(&missing.0).unwrap();
+        let directory = std::env::temp_dir().to_str().unwrap().to_string();
+        for path in [missing.path(), directory, String::new()] {
+            assert_eq!(from_path(OWNER, path, "image/png").unwrap_err(), AppError::NotFound);
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let locked = TempFile::new("locked", &[1]);
+            std::fs::set_permissions(&locked.0, std::fs::Permissions::from_mode(0)).unwrap();
+            // Root reads it anyway.
+            if std::fs::File::open(&locked.0).is_err() {
+                let refused = from_path(OWNER, locked.path(), "image/png").unwrap_err();
+                assert_eq!(refused, AppError::NotFound);
+            }
+        }
+    }
+
+    /// The file, calling `after` with the number of each read once it is done.
+    struct Watched<F>(std::fs::File, usize, F);
+
+    impl<F: FnMut(usize)> Read for Watched<F> {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            let count = self.0.read(buffer)?;
+            self.1 += 1;
+            (self.2)(self.1);
+            Ok(count)
+        }
+    }
+
+    #[test]
+    fn a_file_whose_length_changes_while_it_is_read_gives_no_hash() {
+        let size = 4 * HASH_CHUNK as u64;
+        // The new length, set after the first read, and the reads until it is noticed.
+        for (new_size, expected_reads) in [
+            (HASH_CHUNK as u64, 2),
+            (size - 1, 5),
+            (size + 1, 5),
+            (100 * size, 5),
+        ] {
+            let file = TempFile::sparse("changed", size);
+            let mut reads = 0;
+            let watched = Watched(std::fs::File::open(&file.0).unwrap(), 0, |read| {
+                reads = read;
+                if read == 1 {
+                    file.set_len(new_size);
+                }
+            });
+            let result = hash_exactly(watched, size, &CancelToken::default());
+            assert_eq!(result, Err(AppError::NotFound), "{new_size}");
+            assert_eq!(reads, expected_reads, "{new_size}");
+        }
+    }
+
+    #[test]
+    fn cancelling_stops_the_reading() {
+        let size = 100 * 1024 * 1024;
+        let file = TempFile::sparse("cancelled", size);
+        // In the middle of the file: the read under way is the last one.
+        let token = CancelToken::new();
+        let mut reads = 0;
+        let watched = Watched(std::fs::File::open(&file.0).unwrap(), 0, |read| {
+            reads = read;
+            if read == 3 {
+                token.cancel();
+            }
+        });
+        assert_eq!(hash_exactly(watched, size, &token), Err(AppError::Cancelled));
+        assert_eq!(reads, 3);
+        // Before the start: even what would be refused is not looked at, as in `put_file`.
+        let cancelled = futures_executor::block_on(v1_create_file_from_path(
+            "not-a-pubky".into(),
+            "nowhere".into(),
+            "image/png".into(),
+            token,
+        ));
+        assert_eq!(cancelled.unwrap_err(), AppError::Cancelled);
+    }
+
+    /// Peak resident memory over what the process held before, measured in a process of its own: the other tests of this
+    /// one would count too. `v1_create_file` is measured after it, to show that the measurement sees a whole file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn hashing_100_mib_from_a_path_stays_under_8_mib() {
+        const CHILD: &str = "V1_MEDIA_MEMORY_CHILD";
+        const MIB: u64 = 1024;
+        fn status_kib(field: &str) -> u64 {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            let line = status.lines().find(|line| line.starts_with(field)).unwrap();
+            line.split_whitespace().nth(1).unwrap().parse().unwrap()
+        }
+        if std::env::var_os(CHILD).is_none() {
+            let name = "social_v1::tests::hashing_100_mib_from_a_path_stays_under_8_mib";
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([name, "--exact", "--test-threads=1", "--nocapture"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            print!("{stdout}");
+            assert!(
+                output.status.success() && stdout.contains("MEDIA_MEMORY"),
+                "{stdout}{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            return;
+        }
+        let size = 100 * 1024 * 1024;
+        let file = TempFile::sparse("memory", size);
+        // The crate's runtime and the code itself, loaded once whatever the size of the file.
+        let small = TempFile::sparse("memory-warm-up", 3 * HASH_CHUNK as u64);
+        from_path(OWNER, small.path(), "video/mp4").unwrap();
+        let baseline = status_kib("VmRSS:");
+        let streamed = from_path(OWNER, file.path(), "video/mp4").unwrap();
+        let path_growth = status_kib("VmHWM:").saturating_sub(baseline);
+        let bytes = std::fs::read(&file.0).unwrap();
+        let whole = v1_create_file(OWNER.into(), bytes, "video/mp4".into()).unwrap();
+        let bytes_growth = status_kib("VmHWM:").saturating_sub(baseline);
+        println!(
+            "MEDIA_MEMORY baseline_kib={baseline} path_growth_kib={path_growth} bytes_growth_kib={bytes_growth}"
+        );
+        assert_eq!(streamed.size, size);
+        assert_eq!(fields(streamed), fields(whole));
+        assert!(path_growth < 8 * MIB, "{path_growth} KiB");
+        assert!(bytes_growth >= 100 * MIB, "{bytes_growth} KiB");
     }
 }
