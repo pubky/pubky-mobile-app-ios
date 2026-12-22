@@ -26,8 +26,10 @@ import app.pubky.pictures.PictureUrls
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -155,7 +157,7 @@ class PostDetailViewModel(
         // Everything cached shows before the first request, so a slow or missing network holds none of it back.
         val postIsFresh = !force && showCachedPost()
         val repliesAreFresh = !force && showCachedReplies()
-        val lookup = if (postIsFresh) null else launch { fetchPost() }
+        val lookup = if (postIsFresh) null else async { fetchPost() }
         launch {
             // A post already on screen names its parent; only an unknown one has to be fetched first.
             val named = repliedUri
@@ -188,7 +190,8 @@ class PostDetailViewModel(
         return cached is LocalFirstRead.Fresh
     }
 
-    private suspend fun fetchPost() {
+    /** Whether it is known by now if Nexus has the post, or why that could not be told: false when the request was cut short. */
+    private suspend fun fetchPost(): Boolean {
         try {
             val (post, article) = reader.read { repository, epoch ->
                 repository.fetchPost(link.author, link.id, reader.viewer, epoch).let { it to read(it) }
@@ -200,10 +203,11 @@ class PostDetailViewModel(
             currentCoroutineContext().ensureActive()
             if (error is NexusException.Cancelled) {
                 isIncomplete = true
-                return
+                return false
             }
             mutableState.update { if (it.post == null) it.copy(postPhase = LoadPhase.Failed(error)) else it }
         }
+        return true
     }
 
     private val repliedUri: String? get() = state.value.post?.repliedUri
@@ -258,7 +262,7 @@ class PostDetailViewModel(
     }
 
     /** [postLookup] is the request for the post that is under way, if any. */
-    private suspend fun fetchReplies(postLookup: Job?) {
+    private suspend fun fetchReplies(postLookup: Deferred<Boolean>?) {
         try {
             val page = reader.read { repository, epoch -> repository.fetchReplies(link.author, link.id, reader.viewer, epoch) }
             currentCoroutineContext().ensureActive()
@@ -270,7 +274,14 @@ class PostDetailViewModel(
                 return
             }
             // Nexus may be about to say that it has the post, and then this is a failure like any other.
-            if (seedIsLocal) postLookup?.join()
+            if (seedIsLocal) {
+                val isLookedUp = postLookup?.await() != false
+                // Cut short, or the login ended during the wait: nothing is decided, as above.
+                if (!isLookedUp || !reader.isOpen) {
+                    isIncomplete = true
+                    return
+                }
+            }
             mutableState.update {
                 when {
                     it.replies.isNotEmpty() -> it

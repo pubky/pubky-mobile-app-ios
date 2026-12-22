@@ -297,6 +297,43 @@ class PostDetailViewModelTest {
     }
 
     @Test
+    fun aLoginThatEndsWhileFailedRepliesWaitForThePostChangesNothing() = test {
+        val seed = checkNotNull(opened(FakeThread()).now.post)
+        cache().removeAll()
+        val nexus = FakeThread().apply { failing += Kind.REPLIES }
+        nexus.hold(Kind.POST)
+        val reader = reader(nexus, cache(), Fixtures.VIEWER)
+        val holder = holder(nexus, seed = seed, reader = reader, seedIsLocal = true).also { it.onAppear() }
+        advanceUntilIdle()
+        val before = holder.now
+        assertEquals("the replies have failed and wait", listOf(1, LoadPhase.Loading), listOf(nexus.count(Kind.REPLIES), before.repliesPhase))
+
+        reader.close()
+        nexus.releaseHeld()
+        advanceUntilIdle()
+        assertEquals(before, holder.now)
+    }
+
+    /** Then nothing is known of the post, and the thread is loaded again when the screen shows again. */
+    @Test
+    fun aPostLookupThatIsCutShortWhileTheLoginGoesOnDecidesNothingAboutFailedReplies() = test {
+        val seed = checkNotNull(opened(FakeThread()).now.post)
+        cache().removeAll()
+        val nexus = FakeThread()
+        nexus.failing += Kind.REPLIES
+        nexus.dropping += Kind.POST
+        val holder = holder(nexus, seed = seed, seedIsLocal = true).also { it.onAppear() }
+        advanceUntilIdle()
+        assertEquals(LoadPhase.Loading, holder.now.repliesPhase)
+
+        nexus.failing.clear()
+        nexus.dropping.clear()
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals(listOf("R0", "R1", "R2"), holder.replyIds)
+    }
+
+    @Test
     fun comingBackAsksForNothing() = test {
         val nexus = FakeThread()
         val holder = opened(nexus)
