@@ -146,7 +146,7 @@ private fun Modifier.opens(open: (() -> Unit)?): Modifier = if (open == null) th
 
 /** The picture, or in its place a spinner while it loads and the picture icon when it cannot be shown. */
 @Composable
-private fun Picture(phase: PicturePhase, scale: ContentScale, modifier: Modifier) {
+internal fun Picture(phase: PicturePhase, scale: ContentScale, modifier: Modifier) {
     Box(modifier, contentAlignment = Alignment.Center) {
         when (phase) {
             is PicturePhase.Loaded -> Image(

@@ -143,6 +143,22 @@
         <item quantity="other">%d reposts</item>
     </plurals>
 
+    <!-- An article's cover and the pictures in it that say nothing of themselves (iOS ArticleCardView, MarkdownBlocksView). -->
+    <string name="article_cover">Cover image</string>
+    <string name="article_image">Image</string>
+    <string name="article_bullet" translatable="false">•</string>
+    <string name="article_ordinal" translatable="false">%1$d.</string>
+    <!-- How many posts a collection has, drawn and said (iOS CollectionCardView). -->
+    <plurals name="collection_posts">
+        <item quantity="one">%d POST</item>
+        <item quantity="other">%d POSTS</item>
+    </plurals>
+    <plurals name="collection_a11y_posts">
+        <item quantity="one">%d post</item>
+        <item quantity="other">%d posts</item>
+    </plurals>
+    <string name="collection_a11y_name">Collection %1$s</string>
+
     <!-- The full-screen viewer of a post's pictures and videos (iOS MediaViewer): its window's title, how far along it is, drawn
          and said, and a video's place. -->
     <string name="media_viewer_title">Pictures and videos</string>

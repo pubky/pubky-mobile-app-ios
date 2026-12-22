@@ -22,9 +22,11 @@ import app.pubky.nexus.NexusUserRelationship
 import app.pubky.nexus.StreamSource
 import kotlinx.coroutines.delay
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 import java.io.IOException
 import java.net.URI
 import java.util.Locale
@@ -57,9 +59,13 @@ import java.util.concurrent.atomic.AtomicInteger
  * people are [pictures]'; Ada and Bo have one, Cy's is missing and Fay's is slow.
  *
  * The profiles: everyone in [PEOPLE] has one, whose counts are those of the lists behind them. Fixture Ada has
- * [ADA_FOLLOWERS] followers, three pages of them, [ADA_TAGS] tags, two pages, a bio, a status, links of every kind and two
- * collections, which are in no feed but hers. The nameless author has no name, bio, links, tags, followers or anything else but
+ * [ADA_FOLLOWERS] followers, three pages of them, [ADA_TAGS] tags, two pages, a bio, a status, links of every kind and
+ * [ADA_COLLECTIONS] collections, which are in no feed but hers. The nameless author has no name, bio, links, tags, followers or anything else but
  * a post. The author without a profile is the pubky this Nexus does not know: 404.
+ *
+ * The articles: post 24 is a v1 one with a cover of its own, every kind of markdown and pictures in its body; post 31 a 0.x one, of kind `long`, with a long
+ * title, whose first attachment is its cover, and which post 22 quotes; post 38 is malformed; the outsider's says it has no cover. The collections, all
+ * Ada's: a 0.x one with a description and a cover, reposted by post 40; a v1 one with a cover; one whose cover is on another host; and a malformed one.
  *
  * The filters: reach picks from the people [VIEWER] follows (Ada and Bo) and is friends with (Ada), or adds
  * [OUTSIDE_POSTS] posts of an author nobody follows; popularity orders by tags, replies and reposts together, so post 5 comes first,
@@ -69,7 +75,7 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * With [withProtected] (the debug app) the feed also holds what is blurred and hidden, [PROTECTED_POSTS] posts between the others: after the
  * first post, a post the moderation account flagged, a repost of it, a flagged post with pictures and a file by an author who is flagged too
- * ([GIL]), another post of theirs that is not flagged, and a repost of a collection of theirs that is; and after post 12, [MUTED_POSTS] posts
+ * ([GIL]), another post of theirs that is not flagged, a repost of a collection of theirs that is, and a flagged article; and after post 12, [MUTED_POSTS] posts
  * in a row by an author the viewer muted ([MO], [SyntheticViewerPolicy]), more than a page, then a repost of one of them.
  *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
@@ -277,7 +283,7 @@ class SyntheticNexus(
     }
 
     /** Without a [kind], everything but collections. */
-    private fun NexusPost.isOf(kind: String?): Boolean = if (kind == null) details.kind != COLLECTION else details.kind == kind
+    private fun NexusPost.isOf(kind: String?): Boolean = if (kind == null) details.kind != COLLECTION else details.kind == kind || (kind == ARTICLE && details.kind == "long")
 
     private fun sorted(posts: List<NexusPost>, sorting: String?): List<NexusPost> {
         val newestFirst = posts.sortedByDescending { it.details.indexedAt }
@@ -457,10 +463,16 @@ class SyntheticNexus(
             // The first of them reposts the post with two pictures, in words of its own.
             add(
                 author,
-                if (kind == NOTE) "Synthetic post $number of $POST_COUNT." else "Synthetic $kind post $number of $POST_COUNT.",
-                kind = kind,
+                articleOf(number, author)
+                    ?: if (number == 40) "" else if (kind == NOTE) "Synthetic post $number of $POST_COUNT." else "Synthetic $kind post $number of $POST_COUNT.",
+                kind = if (number == 31) "long" else kind,
                 attachments = attachmentsOf(number, author),
-                reposted = if (number < KINDS_FROM) postUri(ADA, 10) else null,
+                reposted = when {
+                    number < KINDS_FROM -> postUri(ADA, 10)
+                    number == 22 -> postUri(BO, 31)
+                    number == 40 -> postUri(ADA, COLLECTIONS_FROM + 1)
+                    else -> null
+                },
                 tags = if (number % 4 == 0) listOf("fixtures" to number % 5 + 1) else emptyList(),
                 replies = number % 3,
                 reposts = number % 2,
@@ -469,10 +481,31 @@ class SyntheticNexus(
         return posts
     }
 
+    /** The content of the feed's three article posts; null for the others. */
+    private fun articleOf(number: Int, author: Author): String? = when (number) {
+        24 -> article("A synthetic article in the v1 layout", ARTICLE_BODY, cover = picture(author, SyntheticPicture.WIDE))
+        31 -> article(
+            "A synthetic article of the 0.x layout with a title far too long for one line of a card, so that it wraps",
+            "# Skipped by the excerpt\n\nThe first paragraph of a 0.x article. Its cover is its first attachment.\n\nThe second paragraph.",
+        )
+        38 -> """{"title":"A synthetic article without a body"}"""
+        else -> null
+    }
+
+    /** An article's envelope; without [cover] it says nothing about one, as 0.x ones do. */
+    private fun article(title: String, body: String, cover: String? = null): String = buildJsonObject {
+        put("title", title)
+        put("body", body)
+        if (cover != null) put("cover_image", cover)
+    }.toString()
+
     /** The attachments of the posts from [KINDS_FROM] on: every image, video and file post has some, and some notes. */
     private fun attachmentsOf(number: Int, author: Author): List<String>? = when (number) {
         20 -> listOf(picture(author, SyntheticPicture.WIDE))
         21 -> listOf(file(author, "mp4"))
+        // Shown in its body, as slots 0 and 1.
+        24 -> listOf(picture(author), picture(author, SyntheticPicture.TALL, legacy = true))
+        31 -> listOf(picture(author, legacy = true))
         23 -> listOf(file(author, "pdf"), file(author, "pdf", legacy = true))
         25 -> listOf(picture(author, SyntheticPicture.SLOW))
         26 -> listOf(picture(author, SyntheticPicture.MISSING))
@@ -503,13 +536,21 @@ class SyntheticNexus(
     private fun deletedOriginal(): NexusPost =
         post(BO, postId(DELETED_ORIGINAL), base - POST_COUNT * STEP_MILLIS * 2, "", deleted = true, replies = 1)
 
-    /** Ada's collections, older than every post of the feed; their content is an envelope, which the app still shows raw. */
-    private fun collections(): List<NexusPost> = (1..ADA_COLLECTIONS).map { number ->
+    /** Ada's collections, older than every post of the feed. */
+    private fun collections(): List<NexusPost> = listOf(
+        """{"name":"Synthetic collection 1","description":"Two invented posts, in the 0.x layout.",""" +
+            """"items":["${postUri(ADA, 1)}","${postUri(BO, 9)}"],"cover_image":"${picture(ADA, legacy = true)}"}""",
+        """{"name":"Synthetic collection 2, in the v1 layout and with a name too long for its line",""" +
+            """"items":[{"uri":"${postUri(ADA, 1)}","note":"Not shown."}],"cover_image":"${picture(ADA, SyntheticPicture.WIDE)}"}""",
+        """{"name":"Synthetic collection 3","items":[],"cover_image":"https://pictures.example.com/cover.png"}""",
+        """{"description":"A synthetic collection without a name."}""",
+    ).mapIndexed { index, content ->
         post(
             author = ADA,
-            id = postId(COLLECTIONS_FROM + number),
-            indexedAt = base - (POST_COUNT * 3 + number) * STEP_MILLIS,
-            content = """{"name":"Synthetic collection $number","items":["${postUri(ADA, 1)}"]}""",
+            id = postId(COLLECTIONS_FROM + index + 1),
+            indexedAt = base - (POST_COUNT * 3 + index + 1) * STEP_MILLIS,
+            content = content,
+            tags = if (index == 0) listOf("gathered" to 2) else emptyList(),
             kind = COLLECTION,
         )
     }
@@ -532,6 +573,13 @@ class SyntheticNexus(
             ).flagged(),
             post(GIL, postId(UNFLAGGED), 0, "A post that is not moderated, by an author whose picture is."),
             post(CY, postId(MODERATED_COLLECTION_REPOST), 0, "", reposted = postUri(GIL, MODERATED_COLLECTION)),
+            post(
+                author = GIL,
+                id = postId(MODERATED_ARTICLE),
+                indexedAt = 0,
+                content = article("$HIDDEN_TEXT in a title", "$HIDDEN_TEXT at https://hidden.example.com/article", cover = picture(GIL)),
+                kind = "article",
+            ).flagged(),
         )
         val muted = (1..MUTED_POSTS).map { post(MO, postId(MUTED_FROM + it), 0, "Synthetic post $it by a muted author.") } +
             post(BO, postId(MUTED_REPOST), 0, "", reposted = postUri(MO, MUTED_FROM + 1))
@@ -551,7 +599,7 @@ class SyntheticNexus(
                 author = GIL,
                 id = postId(MODERATED_COLLECTION),
                 indexedAt = base - POST_COUNT * 3 * STEP_MILLIS,
-                content = """{"name":"$HIDDEN_TEXT","items":["${postUri(ADA, 1)}"]}""",
+                content = """{"name":"$HIDDEN_TEXT","description":"$HIDDEN_TEXT","items":["${postUri(ADA, 1)}"],"cover_image":"${picture(GIL)}"}""",
                 kind = COLLECTION,
             ).flagged(),
         )
@@ -565,11 +613,16 @@ class SyntheticNexus(
             author = OUTSIDER,
             id = postId(OUTSIDE_FROM + index + 1),
             indexedAt = base - STEP_MILLIS / 2 - index * STEP_MILLIS,
-            content = "A synthetic $kind from outside your network.",
+            content = if (kind == ARTICLE) {
+                """{"title":"A synthetic article from outside your network","body":"It says it has no cover.","cover_image":null}"""
+            } else {
+                "A synthetic $kind from outside your network."
+            },
             attachments = when (kind) {
                 "image" -> listOf(picture(OUTSIDER))
                 "video" -> listOf(file(OUTSIDER, "mp4"))
                 "file" -> listOf(file(OUTSIDER, "pdf"))
+                ARTICLE -> listOf(picture(OUTSIDER))
                 else -> null
             },
             kind = kind,
@@ -727,9 +780,10 @@ class SyntheticNexus(
         private const val USER_PATH = "v1/user/"
         private const val NOTE = "note"
         private const val COLLECTION = "collection"
+        private const val ARTICLE = "article"
 
         /** The kinds the feed's posts take in turn from [KINDS_FROM] on: seven, so that each of the three authors has every one. */
-        private val KINDS = listOf("image", "video", "link", "file", "article", NOTE, NOTE)
+        private val KINDS = listOf("image", "video", "link", "file", ARTICLE, NOTE, NOTE)
         const val KINDS_FROM = 20
         private const val OUTSIDE_FROM = 700
         const val OUTSIDE_POSTS = 6
@@ -741,17 +795,18 @@ class SyntheticNexus(
         const val UNFLAGGED = 604
         const val MODERATED_COLLECTION_REPOST = 605
         const val MODERATED_COLLECTION = 606
+        const val MODERATED_ARTICLE = 607
         const val MUTED_FROM = 620
         const val MUTED_POSTS = 14
         const val MUTED_REPOST = 640
-        const val PROTECTED_POSTS = 5 + MUTED_POSTS + 1
+        const val PROTECTED_POSTS = 6 + MUTED_POSTS + 1
 
         /** Starts the text of every moderated post: nothing may show or say it before the reader asks. */
         const val HIDDEN_TEXT = "Hidden synthetic words"
 
         /** The real moderation account's tag, so the app's own rules decide. */
         private val MODERATION_TAG = with(ModerationRules.PRODUCTION) { NexusTag(label = labels.first(), taggers = listOf(moderatorId), taggersCount = 1) }
-        private const val COLLECTIONS_FROM = 800
+        const val COLLECTIONS_FROM = 800
         private const val TAGS_IN_USER_VIEW = 5
 
         /** Ada's followers: the three others who follow her and [FANS]. Three pages of ten, the last one short. */
@@ -759,9 +814,40 @@ class SyntheticNexus(
 
         /** Ada's tags: a page of 20 and a short second one. */
         const val ADA_TAGS = 23
-        const val ADA_COLLECTIONS = 2
+        const val ADA_COLLECTIONS = 4
         private val NOT_FOUND = NexusHttpResponse(404, ByteArray(0))
         private const val ARRIVAL_STEP_MILLIS = 1000L
+
+        /** Every kind of block, links that say where they lead and one that does not, and pictures: the post's own, and one on another host. */
+        val ARTICLE_BODY = """
+            The first paragraph of an *invented* article, by **nobody**,
+            on two lines of its source. More at [the docs](https://docs.example.com/start).
+
+            ## A list, a quote and code
+
+            - A bullet
+              - One inside it
+            1. A first step
+            2. A second, see [example.com](https://other.example.com/x)
+
+            > Words that are somebody else's.
+
+            ```
+            val answer = 42 // #notatag
+            ```
+
+            ![A synthetic picture](attachment:0)
+
+            ---
+
+            ### The end
+
+            ![](attachment:1)
+
+            ![Elsewhere](https://pictures.example.com/a.png)
+
+            Thanks for reading, #synthetic readers.
+        """.trimIndent()
 
         private fun pubky(tag: String): String = "synthetic" + "x".repeat(52 - 9 - tag.length) + tag
 

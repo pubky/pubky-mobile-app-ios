@@ -21,7 +21,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
   its pictures, which open in a full-screen viewer, and other attachments (see
-  [Pictures and attachments](#pictures-and-attachments)). Real
+  [Pictures and attachments](#pictures-and-attachments)). Articles and collections have cards of their own, and an article
+  its reading view (see [Articles and collections](#articles-and-collections)). Real
   feeds wait for M3: sign-in and the viewer's own mutes and blur setting, which must gate real data, are still missing; so are
   saved feeds and link previews. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
@@ -640,7 +641,7 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
 
 - The card: the repost line, the author's name ("Unnamed" when there is none) with the avatar, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
   reposted post (8 lines) or "Post not found." or the deleted placeholder, the
-  [attachments](#pictures-and-attachments), tags and counts.
+  [attachments](#pictures-and-attachments), tags and counts. An [article or a collection](#articles-and-collections) shows its own card.
   A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), a tap on the
   author opens their [profile](#profile), one on a picture or a file opens that ([Pictures and attachments](#pictures-and-attachments)),
   and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
@@ -736,7 +737,8 @@ differently.
 - `MentionNames` (in `app.pubky.home`) is iOS's: the mentions on screen are looked up together through the repository's
   cache-first `fetchUserDetails`, as the feed's viewer, and asked for again after 10 minutes, or the next time they are
   shown after a failure. Until a name is known, or when there is none, the mention shows the short pubky.
-- Articles and collections still show their raw content.
+- An article's body is read by `ArticleMarkdown`, with these rules inside each block, but `[text](url)` is a link there; see
+  [Articles and collections](#articles-and-collections).
 - Tested on the JVM (`app.pubky.posttext`, `MentionNamesTest`, `PostLinkHandlerTest`) and on the emulator
   (`PostTextOnDeviceTest` for Android's own regex engine, `PostTextJourneyTest`, `PostCardSemanticsTest`).
 
@@ -793,7 +795,7 @@ Where it departs from iOS:
 - The parent is read after the post it belongs to and shares its row, so it does not arrive out of sight above it.
 - iOS asks for the post, then the replies; here both are asked for at once.
 - The reposted post is a separate button for VoiceOver; here it is an action of the card's one item.
-- Articles and collections open as ordinary posts with raw content.
+- A collection's screen shows its card and replies, without its members; see [Articles and collections](#articles-and-collections).
 
 Covered by `PostDetailViewModelTest` and `NexusRepositoryTest` (JVM) and by `PostDetailJourneyTest`, `PostTextJourneyTest`
 and `PostCardSemanticsTest` (emulator).
@@ -807,8 +809,8 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 
 - The overview: avatar initial, name ("Unnamed" when there is none), short pubky, follower count, "Follows you", the bio
   with its links, a pill that copies the pubky, one that shares the pubky.app address, and the status; "Tagged as"; the
-  links; and the first posts. The other tabs are titled lists with their counts and iOS's empty texts. Collections show raw
-  content, as on Home.
+  links; and the first posts. The other tabs are titled lists with their counts and iOS's empty texts. Articles and collections
+  have the [cards](#articles-and-collections) they have on Home.
 - Links in the Links section: a web address opens in the browser, `mailto:` and `tel:` in the mail app and the dialler, and
   a pubky.app address of a profile or post in the app. Any other scheme has no row.
 - A pubky Nexus does not know says "This content isn't available." with Retry; its tabs still open.
@@ -910,6 +912,44 @@ Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLo
 `MediaViewerJourneyTest` (emulator). Pinching, pulling and double-tapping by touch have no emulator test: their rules are
 `ZoomStateTest`'s.
 
+### Articles and collections
+
+The content of an article (kind `article`, or `long` in 0.x) and of a collection is a JSON envelope. `ArticleContent` and
+`CollectionContent` (`app.pubky.posttext`) read it as iOS's types of those names do, and `PostCovers`, `ArticleViews.kt` and
+`CollectionCard.kt` (`app.pubky.home`) draw it.
+
+- An article needs a text `title` and `body`, a collection a text `name`; `items` are addresses (0.x) or `{uri, note}` (v1), and an entry
+  that is neither is left out. Anything else is malformed, and is shown as a post of any kind is: its content as text, with its attachments.
+- An article's card, in a list, in a repost and above a reply: the newspaper icon and title, the first paragraph in up to three lines and
+  the cover at 16:9. As on iOS it lists no attachments and no reposted post.
+- Its cover: the picture `cover_image` names, at `feed` in a card and `main` on its own screen. A `cover_image` that is null, empty or no
+  picture means no cover. Without the field (0.x) it is the first attachment, if that is a picture the body does not show.
+- An article's own screen: the title, the cover and all of the body. `ArticleMarkdown` reads headings (`#` and underlined), paragraphs, nested
+  bulleted and numbered lists, quotes, fenced and indented code, rules, link definitions and pictures. A picture `attachment:n` is the post's attachment at
+  that place in what the author wrote. No library: it is the block layer over the parser of [post text](#post-text). A body over 50,000 code points, the
+  data model's limit, is shown as it is.
+- A `[text](url)` in the body is a link under its text. A text that reads like the address of another host, and an address the app does
+  not follow, has the real one after it: "paypal.com (evil.example)", as on iOS.
+- A collection's card: the library icon and name, the number of posts, the owner's picture, the age, the description and the tags, over its
+  cover. A tap opens its post, as any card's does, and one on the owner's picture their profile. It has no counts, as on iOS.
+- Covers and pictures come only from where every picture does (`PictureUrls.allows`).
+- TalkBack: a card stays one item, with "Cover image", "Collection …" and "2 posts" in the place they are drawn; the links of the excerpt and the
+  profile of a collection's owner are actions. On an article's own screen the title, the cover and each block are items of
+  their own after the card's, headings are headings, and a block offers its own links.
+
+Where Android departs from iOS:
+
+- A cover, and a picture in a body, on any other host than the CDN's is not shown, and nothing stands in for it. iOS loads them from any host.
+- A collection's own page is a later slice: its screen shows the card and the replies, without its members, and is titled "Post".
+- The card above a reply, which iOS does not have, is an article's or a collection's too.
+- A table is one line of text to a row, HTML stays as typed and footnotes are not read. A bulleted list inside a numbered one keeps its bullets;
+  iOS numbers it.
+- The parts of an open article are separate items for TalkBack. Its links open without "Leave Pubky?", and its text cannot be selected.
+- An excerpt is cut after 1,000 characters, before the three lines are.
+
+Covered by `ArticleContentTest`, `ArticleMarkdownTest`, `PostCoversTest`, `PostLinkHandlerTest` and `PostPresentationTest` (JVM) and by
+`EnvelopeJourneyTest` (emulator).
+
 ### Moderation and mutes
 
 `Protections` (`app.pubky.moderation`) says what is blurred and whose posts are hidden, as the iPhone app's `ModerationModel`,
@@ -919,7 +959,7 @@ Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLo
   (`ModerationRules`; the values, iOS's, are in `NexusConfiguration.moderation`). Never with an empty account id.
 - `ViewerPolicy` is where the viewer's choices come in, read only: the blur setting and the muted authors. The debug build's is
   `SyntheticViewerPolicy`. Reading the real ones from the homeserver is M3's. Without a policy the blur is on.
-- A moderated post shows a placeholder (`ModeratedContent`) for its text and attachments, in a list, on its own screen, reposted
+- A moderated post shows a placeholder (`ModeratedContent`) for its text, attachments, title and cover, in a list, on its own screen, reposted
   and as the parent of a reply; its author, tags and counts stay. A moderated collection's card is the placeholder alone. What is
   blurred is decided while composing, so the content is never drawn first. The placeholder's blurred filler is a fixed text, not
   the post's.
@@ -941,8 +981,7 @@ Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLo
   before. When everything has loaded and all of it is muted, the list says "Every post loaded here is from someone you muted."; if a
   page fails before any post shows, the error and its retry fill the screen.
 
-Where Android departs from iOS: the parent shown above a reply, which iOS does not have, is covered too; a collection is known by its kind
-alone; and a cache that has lost the set of flagged people is wiped, as the system may delete single files of it, where
+Where Android departs from iOS: the parent shown above a reply, which iOS does not have, is covered too; and a cache that has lost the set of flagged people is wiped, as the system may delete single files of it, where
 iOS keeps the set in the account's defaults.
 
 A flagged picture can only be shown by touch: avatars are hidden from accessibility services, as on iOS.
@@ -969,13 +1008,13 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   page; the last is post 2 of the feed and the first has two replies of its own. Post 6 has none. Post 17 answers a
   deleted post and post 18 one this Nexus does not have. The first request for a later page of replies fails once.
 - Profiles: everyone above has one, whose counts match its lists, and so have 20 "Synthetic Follower" accounts. Fixture Ada
-  has 23 followers (three pages), 23 tags (two pages), a bio, a status, links and two collections, which Home's feed holds
+  has 23 followers (three pages), 23 tags (two pages), a bio, a status, links and four collections, which Home's feed holds
   only under the Collections filter. The author without a name has no bio, links, followers or tags either; the one without a profile is unknown
   (404). The first request for a later page of people or tags fails once.
 - Filters: every reach, both sorts and every content list something of their own. The viewer follows Ada and Bo and is
   friends with Ada; All adds six posts of "Outsider Fay", whom nobody follows; Popularity puts post 5 first and has five
   pages for My network; and from post 20 on the plain posts take turns at being an image, a video, a link, a file, an
-  article or a note and say so. Collections are listed only when asked for. Me holds the viewer's one repost, so Me with
+  article or a note and say so, or, for an article, have content of its shape. Collections are listed only when asked for. Me holds the viewer's one repost, so Me with
   Images is empty.
 - Attachments and pictures (`SyntheticPictures`): post 10 has two pictures, one of each file format, and post 19 reposts it. From post
   20 on: a wide (20), a tall (27) and two partly transparent pictures (33, 39); one that takes 4 seconds (25), one that is
@@ -983,9 +1022,13 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   (35); videos (21, 42), audio files (30) and documents (23, 37) of both formats. Ada and Bo have a picture, Cy's is
   missing and Fay's is slow. The pictures are plain coloured PNGs drawn on the device; an interceptor in front of the
   network answers for the CDN, so no connection is opened. Their disk cache is `pictures-synthetic/`.
-- Moderation and mutes (only in the debug app; tests ask for them with `withProtected`), 20 posts between the 42. After the first post: one the
+- Articles: post 24 is a v1 one with a cover, every kind of block, two pictures of its own and one on another host; 31 a 0.x one (`long`)
+  with a long title and its first attachment for a cover, which post 22 quotes; 38 has no body, so it is malformed; Fay's has a null cover.
+  Ada's collections: a 0.x one with a description and a cover, which post 40 reposts; a v1 one with a cover and a long name; one whose cover is
+  on another host; and a malformed one.
+- Moderation and mutes (only in the debug app; tests ask for them with `withProtected`), 21 posts between the 42. After the first post: one the
   moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is
-  flagged too, another post of theirs that is not, and a repost of their flagged collection, which the Collections filter lists. After post 12:
+  flagged too, another post of theirs that is not, a repost of their flagged collection, which the Collections filter lists, and a flagged article. After post 12:
   14 posts in a row by "Muted Mo", more than a page, which Home leaves out, then Bo's repost of one of them, which it shows.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
@@ -1002,18 +1045,13 @@ Where Android departs from iOS, and why:
   [above](#filters).
 - The card has no collect pill or menu (no writes yet). It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
-- Articles and collections show their raw content; iOS
-  parses them. The synthetic feed's articles are plain text and its collections an
-  envelope of their own; real ones wait for M3.
-- Which post a card's tags and counts belong to treats an original of kind `collection` as a collection by its kind
-  alone; iOS also checks that its content parses as one.
 - The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
   changed owner (both above). Counts and the attachment line use plural resources where iOS interpolates a number.
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `HomeFiltersJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest` and `ProfileJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus

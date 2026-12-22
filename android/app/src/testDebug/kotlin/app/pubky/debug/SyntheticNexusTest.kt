@@ -147,7 +147,7 @@ class SyntheticNexusTest {
         val texts = repository(nexus).fetchPosts(nexus.compositeIds, SyntheticNexus.VIEWER.id).posts
             .map { PostContentParser.parse(it.details.content) }
         val runs = texts.flatMap { it.runs }
-        assertEquals(TextStyleMark.entries.toSet(), runs.flatMap { it.marks }.toSet())
+        assertEquals("a note is an article's only", TextStyleMark.entries.toSet() - TextStyleMark.NOTE, runs.flatMap { it.marks }.toSet())
         val links = runs.mapNotNull { it.link }
         assertTrue(links.any { it is PostLink.Tag } && links.any { it is PostLink.Post })
         assertTrue(texts.flatMap { it.mentionedPubkys }.containsAll(listOf(SyntheticNexus.CY.id, SyntheticNexus.DEE.id, SyntheticNexus.UNINDEXED.id)))
@@ -382,7 +382,11 @@ class SyntheticNexusTest {
         val posts = repository.fetchPosts(ids, SyntheticNexus.VIEWER.id).posts
         fun flagged(tags: List<NexusTag>) = ModerationRules.PRODUCTION.isModerated(tags)
         assertEquals(
-            listOf(SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.MODERATED), SyntheticNexus.compositeId(SyntheticNexus.GIL, SyntheticNexus.MODERATED_MEDIA)),
+            listOf(
+                SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.MODERATED),
+                SyntheticNexus.compositeId(SyntheticNexus.GIL, SyntheticNexus.MODERATED_MEDIA),
+                SyntheticNexus.compositeId(SyntheticNexus.GIL, SyntheticNexus.MODERATED_ARTICLE),
+            ),
             posts.filter { flagged(it.post.tags) }.map { it.id },
         )
         assertEquals("every hidden text is behind a flag", posts.filter { flagged(it.post.tags) }, posts.filter { SyntheticNexus.HIDDEN_TEXT in it.details.content })
