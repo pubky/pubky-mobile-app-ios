@@ -104,7 +104,8 @@ private fun SinglePicture(file: NexusFileDetails) {
     val place = Modifier
         .testTag(TestTags.media(file.uri))
         .layout { measurable, constraints ->
-            val size = singlePictureSize(constraints.maxWidth, SINGLE_MAX_HEIGHT.roundToPx(), shape)
+            val maxHeight = SINGLE_MAX_HEIGHT.roundToPx()
+            val size = singlePictureSize(if (constraints.hasBoundedWidth) constraints.maxWidth else maxHeight, maxHeight, shape)
             val placeable = measurable.measure(Constraints.fixed(size.width, size.height))
             layout(placeable.width, placeable.height) { placeable.place(0, 0) }
         }

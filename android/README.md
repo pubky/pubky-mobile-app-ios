@@ -13,7 +13,9 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   Material 3's navigation bar, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
   the app's name in the minified and release builds; the others show one shared "Coming soon" screen. There is no
-  sign-in and no real data yet, and no build makes a Nexus request.
+  real sign-in and no real data yet, and no build makes a Nexus request.
+- The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
+  restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account.
 - Home's feed, in the debug build only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
@@ -44,7 +46,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads), `V1MediaRules` (which
   v1 URIs name media, and their type) and `GrantClient` (sign-in, session restore and sign-out; see
-  [Grant client and session holder](#grant-client-and-session-holder)), which no screen uses yet.
+  [Grant client and session holder](#grant-client-and-session-holder)), which no build uses yet.
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
@@ -57,16 +59,17 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   [Cancellation and object lifetime](#cancellation-and-object-lifetime)), with their JVM unit tests, and
   `BindingLifetimeTest`, the adapter's own instrumented tests against the real library, which CI runs on the emulator.
 - The crate's test library, in `rust-adapter`'s instrumented test APK only: real TLS handshakes through the platform
-  verifier against a loopback server, and Rust calling `V1MigrationProgressCallback` back into Kotlin, debug and with
-  R8 (see [The test library](#the-test-library-tls-and-callbacks-on-the-device)).
+  verifier and through the relay client against a loopback server, and Rust calling `V1MigrationProgressCallback` back
+  into Kotlin, debug and with R8 (see [The test library](#the-test-library-tls-and-callbacks-on-the-device)).
 - The binding contract tests, in `rust-adapter`'s instrumented test APK, debug and with R8: post and article bytes,
   media IDs, the validation limits and the crate's typed errors across the generated Kotlin bindings (see
   [Binding contract](#binding-contract-the-crates-data-rules-in-kotlin)).
 
 - The wallet hand-off (`app.pubky.auth`): opening Pubky Ring or Bitkit with an authorization link, and receiving Ring's
-  callback links. No screen uses it yet (see [Wallet hand-off](#wallet-hand-off)).
+  callback links. No build opens a wallet yet (see [Wallet hand-off](#wallet-hand-off)).
 - The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state.
-  No build constructs it yet, so no build signs in (see [Account engine](#account-engine)).
+  Only the debug build constructs it, over a scripted account, so no build signs in (see
+  [Account engine](#account-engine)).
 
 Not yet: signing and a launcher icon.
 
@@ -108,13 +111,16 @@ Package names (`namespace = "app.pubky"`) are independent of the application ID:
 | `minified` | `app.pubky.mobile.minified` | on (copies `release`, plus `proguard-minified.pro`) | the local debug key | the minified tests: `RustCrateSmokeTest`, `CrateV1MediaNamesTest`, `NexusDecodingTest` |
 
 Debug-only code and dependencies go in `src/debug/` or `debugImplementation`, never in `src/main/`. Today that is the
-synthetic feed (`src/debug/`, see [Home feed](#home-feed)) and two dependencies from Compose: the preview tooling
+synthetic feed and the scripted account (`src/debug/`, see [Home feed](#home-feed) and
+[Scripted account](#scripted-account-debug)) and two dependencies from Compose: the preview tooling
 (`ui-tooling`) and the test manifest (`ui-test-manifest`). Every `assemble` of a variant runs
 `check<Variant>SyntheticFeed` (`app/build.gradle.kts`), a marker-based check: it searches the APK's dex files and
-manifest for strings only the synthetic feed holds (its `.invalid` host, its cache directory name, a fixture author's
-name, which R8 cannot rename, its package and its application class). The minified and release builds fail if they
-contain any marker, the debug build fails if it lacks any, so the search is known to find what it looks for, and a
-variant with no APK to search fails. It finds those strings, not every trace of debug code. Its result is in
+manifest for strings only the debug build holds (the feed's `.invalid` host, its cache directory name, a fixture author's
+name, which R8 cannot rename, the debug code's package and application class, the scripted account's directory and
+secret, and the address of the relay the account engine signs in through). Finding no relay address shows only that the
+string is absent, not that the engine is; the slice that connects a real account takes that marker out. The minified and release
+builds fail if they contain any marker, the debug build fails if it lacks any, so the search is known to find what it
+looks for, and a variant with no APK to search fails. It finds those strings, not every trace of debug code. Its result is in
 `app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
 
 ## Identity
@@ -335,9 +341,10 @@ Linux server.
   one JNI function (`RustPlatform.nativeInit`), which hands rustls-platform-verifier the JVM and the application
   context, and touches the bindings so they check their contract with the library. A missing library or a mismatch
   throws, and the app does not start. Until `nativeInit` has run, the crate builds no HTTP client: every call that
-  needs one fails as `AppError::Network` (`PublicReadException.Unreachable`) instead of reaching the verifier, whose
-  use before initialisation is a panic and so a crash (`../rust/pubky-app-specs-ffi/src/platform.rs`). JNA then loads
-  the same library, by the same name, and gets the same handle.
+  needs one fails as `AppError::Network` (`PublicReadException.Unreachable`). No client the app builds uses the verifier
+  now, but one left on reqwest's default would, and its use before initialisation is a panic and so a crash
+  (`../rust/pubky-app-specs-ffi/src/platform.rs`). JNA then loads the same library, by the same name, and gets the same
+  handle.
 - R8 (`rust-adapter/consumer-rules.pro`): JNA, the generated bindings (JNA reads them by name) and the verifier's
   Kotlin component (Rust calls it by name) are kept whole; `RustPlatform`'s native method keeps its name.
 - The APKs are checked by `../scripts/android_rust.py check-apk`: per ABI, exactly `libpubky_app_specs_ffi.so`,
@@ -421,9 +428,9 @@ the crate's own Rust tests and the JVM stand-ins.
 
 ### The test library: TLS and callbacks on the device
 
-Two things the app relies on cannot be reached through the app's library without a network or a session: a TLS
-handshake through rustls-platform-verifier, and Rust calling a Kotlin callback. The crate's `android-test-hooks` feature
-(`../rust/pubky-app-specs-ffi/src/test_hooks.rs`, off by default) adds entry points for both, and only
+Some things cannot be reached through the app's library without a network or a session: a TLS handshake, through
+rustls-platform-verifier or the PKARR relay client, and Rust calling a Kotlin callback. The crate's `android-test-hooks` feature
+(`../rust/pubky-app-specs-ffi/src/test_hooks.rs`, off by default) adds entry points for them, and only
 `../scripts/build-android-rust.sh` turns it on, for `libpubky_app_specs_ffi_testing.so`, which only the adapter's
 instrumented test APK packages (`androidTest` source set). The app's library, its APKs and the iOS framework never
 contain them: the crate compiles them only for an Android target with the feature on, and `check-libs` and
@@ -431,9 +438,14 @@ contain them: the crate compiles them only for an Android target with the featur
 they were without the feature.
 
 - `test_hooks_https_get(url, timeout_ms)`: one GET through the crate's TLS gate (the check `http_client()` makes) and a
-  reqwest client built as pkarr's relay client builds its own (`reqwest::Client::builder().build()`, pkarr 9.0.0),
-  whose TLS is rustls with rustls-platform-verifier. It is the one path in the crate that uses that verifier: pubky
-  0.20's own ICANN client uses Mozilla's roots without revocation, and its homeserver client verifies PKARR keys.
+  reqwest client with reqwest's default TLS (`reqwest::Client::builder().build()`), rustls with
+  rustls-platform-verifier. On Android this hook is the one path in the crate that uses that verifier: PKARR relay
+  requests go through a client with bundled Mozilla roots and no revocation check (`src/relay_tls.rs`; why, and what it
+  costs: [docs/architecture.md](../docs/architecture.md)), pubky 0.20's own ICANN client has the same policy, and its
+  homeserver client verifies PKARR keys.
+- `test_hooks_relay_get(url, root, timeout_ms)`: one GET through that relay client, trusting only `root` when given one,
+  otherwise the bundled roots, and ignoring proxy variables. It is not behind the TLS gate: the client needs nothing
+  from the JVM.
 - `test_hooks_tls_gate_open()`: whether this library's TLS gate is open, that is whether its `nativeInit` has run in
   this process.
 - `Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit`: the test library's own JNI `nativeInit`, which
@@ -475,6 +487,9 @@ the DER written in the test, no dependency), valid from an hour ago for a day, s
 - `RelayCertificateShapeTest`: the verifier's revocation step (which it runs only for chains to a system root, so a
   test CA cannot reach it through the verifier) run as the component runs it, over a chain to a test CA whose server
   certificate has Let's Encrypt's shape since 2025: a CRL distribution point and no OCSP responder.
+- `RelayClientTlsTest`: the relay client accepts a certificate of that shape whose CRL sits behind blocked cleartext,
+  with no CRL fetch and without `nativeInit`; with the bundled roots it refuses the same chain (`UnknownIssuer`). That
+  the app's clients and the probes are given this client is tested on the host only (`network.rs`, `route_report.rs`).
 
 In the R8 run the callbacks the tests pass are plain classes left to R8, as M3's will be; only `consumer-rules.pro`
 keeps the bindings (the test bindings' package is under `app.pubky.rustadapter.ffi`). `proguard-test.pro` keeps what the
@@ -1062,8 +1077,8 @@ Where Android departs from iOS, and why:
 ## Session storage
 
 `app.pubky.session` holds the first piece of M3: where the session and a pending sign-in are kept. Only the
-[account engine](#account-engine) calls it, and no build constructs that yet, so the app creates no key and no file, and R8 removes the package from the minified and release builds. It needs no R8
-rule: the JSON is read and written by hand, with no generated serializer.
+[account engine](#account-engine) calls it. Only the debug build's [scripted account](#scripted-account-debug) constructs
+that, over files and keys of its own, and R8 removes the package from the minified and release builds. It needs no R8 rule: the JSON is read and written by hand, with no generated serializer.
 
 - `SessionStore` / `EncryptedSessionStore`: one `StoredSession` (schema, strategy, pubky, session secret), in the JSON iOS
   writes. `PendingFlowStore` / `EncryptedPendingFlowStore`: one `PendingFlowRecord`, iOS's fields; `createdAt` is epoch
@@ -1142,8 +1157,8 @@ checks that a crate that is not initialised answers `Network`; it makes no flow 
 
 `app.pubky.auth` is M3's boundary with the wallets, built from
 [`../docs/android-wallet-contracts.md`](../docs/android-wallet-contracts.md). Only the
-[account engine](#account-engine) calls `WalletOpener` and reads callbacks, and no build constructs it yet, so nothing a
-user sees has changed.
+[account engine](#account-engine) calls `WalletOpener` and reads callbacks. No build runs it over the real wallets yet: the
+debug build's [scripted account](#scripted-account-debug) stands in for them.
 
 **Opening a wallet.** `WalletOpener.open(signer, link)` sends the SDK's `pubkyauth://` link, unchanged, to one package. For
 Ring that is `app.pubkyring` if installed, otherwise `to.pubky.ring`; for Bitkit, `to.bitkit`.
@@ -1198,8 +1213,9 @@ Tests: the wallet choice and every outcome on the JVM (`src/test/`), and the par
 
 `AccountEngine` (`app.pubky.account`) joins the stores, the wallet hand-off, the grant client and the session holder: iOS's
 `AppSessionModel` and `PubkyAuthService`. Its reference is `../docs/architecture.md` ("Sign-in: the grant flow", "Session
-restore", "Grant sessions"). **No build constructs it**: not `AppContainer`, `PubkyApplication` or `MainActivity`, so R8
-removes it and the app makes no request. The sign-in screen's slice wires it.
+restore", "Grant sessions"). **Only the debug build constructs it**, over a [scripted account](#scripted-account-debug):
+`AppContainer`, `PubkyApplication` and `MainActivity` do not, so R8 removes it from the other builds and no build makes a
+request with it. The slice that connects a real account wires it.
 
 A screen draws `state` (`AccountState`, typed cases with no copy, link or secret) and calls `start`, `retryRestore`,
 `signIn`, `cancelSignIn`, `onForeground` and `signOut`. Each returns at once and does nothing in a state it does not apply
@@ -1207,8 +1223,9 @@ to. The engine must be given a scope on the main thread, one per process.
 
 - **Sign-in.** One at a time. The record is saved before the wallet opens, and a failed save fails the attempt. Only
   `GrantFlow.approve` signs in; a callback only moves or ends the attempt it names. The approval's capabilities are
-  checked, its session saved, then taken through the [migration gate](#migration-gate), then installed. A cancel wins
-  until the save begins. A session that arrives after its attempt ended is revoked and never saved.
+  checked, its session saved, then taken through the [migration gate](#migration-gate), then installed, then its
+  [profile checked](#profile-check). A cancel wins until the save begins. A session that arrives after its attempt ended
+  is revoked and never saved.
 - **The end of an attempt.** No approval counts from that moment, but the state says signed out only after the deletion of
   its record was attempted, as on iOS: an app killed in between must not resume what the user was told had ended. Until
   then actions and callbacks do nothing. A deletion that fails does not hold it up.
@@ -1242,10 +1259,10 @@ to. The engine must be given a scope on the main thread, one per process.
   Wallet callbacks change nothing meanwhile. Once it has passed, a secret that changed is saved again *before* the
   session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
   the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
-- **Sign-out.** The holder and the state first, then the migration's records, both other records and the rest of the
-  account's data (`AccountData`, for which nothing exists yet), then the revocation, which nothing waits for. Nothing
-  else calls `AccountData`. A new sign-in waits for deletions still running, so none can take its record. As on iOS,
-  `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
+- **Sign-out.** The holder and the state first, then the migration's records and the profile marks, both other records and
+  the rest of the account's data (`AccountData.removeAll`, for which nothing exists yet and which nothing else calls),
+  then the revocation, which nothing waits for. A new sign-in waits for deletions still running, so none can take its
+  record. As on iOS, `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
   `Migrating`, which has `signOutFromMigration`. The migration's records go first, as on iOS, so an app killed later in
   a sign-out has no agreement left and the account is asked again. A kill before that first deletion has finished, as on
   iOS, or a deletion that fails, can leave the agreement and the session, and the next launch then goes on with the
@@ -1253,17 +1270,113 @@ to. The engine must be given a scope on the main thread, one per process.
   is killed in between, or the deletion fails, the next launch can resume that still-valid sign-in. If `AccountData`
   throws, which it must not, the sign-out still finishes, but nothing reports it and account data may be left behind.
 
+### Profile check
+
+Once the gate has passed and the session is in the holder, iOS's `becomeAuthenticated`:
+
+1. `AccountData.activate(pubky)`: what is kept for another account goes. Nothing implements it yet. If it throws, which it
+   must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
+2. An account with a mark in `ProfileMarkStore` is signed in without a request. The mark is an empty file per pubky in
+   `noBackupFilesDir/profile-exists/`. An explicit sign-out removes every mark, a refused grant none, and one that cannot be
+   kept costs a read.
+3. Otherwise `/pub/social/v1/profile.json` is read (`ProfileReader`, over `PublicReads`), and the body is not looked at:
+
+| Answer | Then |
+|--------|------|
+| The file is there | Marked, `SignedIn`. |
+| 404 | `ProfileMissing(pubky)`: retry looks again, sign-out leaves. Creating a profile is M5. |
+| Anything else | `RestoreFailed(PROFILE_NOT_CHECKED)`. |
+| None within 12 s | `RestoreFailed(PROFILE_CHECK_TIMED_OUT)`. The read goes on. |
+
+The state is `Restoring` meanwhile. The 12 s are coroutine time, which can stand still while the device sleeps: the user
+then waits longer, and nothing else depends on it.
+
+The read cannot be cancelled, so there is one per login: a retry waits for the one still out, a late answer waits for the
+next retry, and a failed one is dropped. It belongs to the engine's `Account`, which exists only from the moment the gate
+has passed until the login ends. So `ProfileMissing` cannot come before the gate, and an answer for an ended login or another
+account changes nothing and leaves no mark. A retry uses the session that is held; unlike iOS it does not read the session's
+record again first. A refused grant ends the login in all of these states, as `sessionRejected` does.
+
 Tests (`src/test/`): `AccountEngineTest` covers sign-in, restore and sign-out with their failures,
 cancels, deadlines and late approvals against slow steps, and relaunches after a simulated process death. It uses the
 in-memory stores, a fake grant client and virtual time, and runs twice: with resumptions queued, and run in place as
 `Dispatchers.Main.immediate` does.
-`AuthCallbackInboxTest` covers the filter. Nothing here has met a real relay, homeserver or wallet.
+`AccountEngineProfileTest` covers the profile check the same way: every answer, the deadline, the shared read, late answers,
+refusals, the mark, sign-out and process death. `AuthCallbackInboxTest` covers the filter. Nothing here has met a real
+relay, homeserver or wallet.
+
+## Account screens
+
+`AccountRoute` (`app.pubky.account`) draws an engine's state and is iOS's `RootView`; `AccountRoot` under it takes the state
+and the actions, so a test needs no engine. One screen per state:
+
+| State | Screen |
+|-------|--------|
+| `SignedOut`, `Starting` | `SignInScreen`: both wallets' buttons ("Preparing…" and disabled while starting), a notice, the footer |
+| `WaitingForWallet` | "Waiting for" the wallet, then "Finishing sign-in…"; Cancel |
+| `Launching`, `Restoring` | "Restoring your session…" |
+| `RestoreFailed` | Why, Retry and Sign Out. For a sign-in that could not be picked up there is no session: it says so, and the second button reads "Start over" |
+| `UnusableSession` | Why, and Sign Out |
+| `Migrating` | [`MigrationScreen`](#migration-gate) |
+| `ProfileMissing` | No profile yet and none can be created here; Check again and Sign Out. Until M5 |
+| `SignedIn` | The app's shell |
+
+- Every notice and failure has fixed copy, chosen by an exhaustive `when` (`SignInNoticeCopy.kt`, `StatusScreen.kt`) from
+  `strings_account.xml`; it is iOS's where iOS has any. Nothing a wallet or a callback sent is shown. A missing wallet's
+  notice links to its Google Play page.
+- All but the sign-in and migration screens are one `StatusScreen` that changes its texts in place. For TalkBack, titles are
+  headings, each screen is a named pane, and a changed text or notice is a polite live region, which moves no focus. The
+  sign-in buttons stay the same nodes while a notice appears and while a sign-in starts.
+- **System back** is not taken on these screens: it leaves the app. On the waiting screen too, where the sign-in goes on in
+  the process and only Cancel ends it: taking back would either cancel by accident or do nothing. Migration takes it.
+- `AccountRoute` calls `onForeground` when the app comes back after it was off screen, but not for a rotation, which the
+  engine would take for a return from Ring.
+- The footer's pages open in the browser, where iOS shows the legal ones in an in-app browser. There is no "New here?":
+  sign-up is M5.
+
+Tests: `AccountCopyTest` (every notice, failure and state to its copy), `AccountRootTest` (`src/androidTest/`: every state
+and action, headings and live regions, focus, back, twice the font size on a small display), and `AccountJourneyTest`
+(`src/androidTestDebug/`: whole journeys over the scripted account).
+
+### Scripted account (debug)
+
+The debug build opens these screens only when a launch asks for them:
+
+```sh
+adb shell am start -S -n app.pubky.mobile.debug/app.pubky.MainActivity --es pubky.account signIn
+```
+
+It is the real engine, records and Keystore encryption over `ScriptedAccount` (`src/debug/`), which stands in for the
+relay, the homeserver, the wallets and the profile read. It makes no request and opens no wallet or store. Its records are in
+`noBackupFilesDir/account-synthetic/` with Keystore keys of their own, and a fresh launch starts them anew; after a process
+death the activity goes on from them. Signed in, it shows the synthetic feed. The shell has no sign-out yet. Without the
+extra the build starts in the feed and constructs no engine; so it does for an unknown script, with a warning in the log
+that lists the names.
+
+| Script | Plays |
+|--------|-------|
+| `signIn` | Signed out; either wallet approves after 3 s |
+| `starting` | A sign-in that stays at "Preparing…" |
+| `notStarted` | The first sign-in fails to start; the next works |
+| `waiting` | The wallet never answers |
+| `cancelled`, `declined` | Ring comes back with a cancel or an error (Bitkit never comes back) |
+| `noWallet`, `walletBroken` | Neither wallet is installed, or neither opens |
+| `bitkitCannotSignIn` | Bitkit has no key; Ring works |
+| `permissionsMissing` | The approval lacks permissions |
+| `signedIn`, `restoring` | A saved session that restores, or never finishes |
+| `offline`, `notChecked`, `storeUnavailable`, `signInUnavailable` | A restore that fails once in that way |
+| `otherVersion`, `keyLost` | A saved session that can never be used |
+| `migration`, `migrationNotChecked` | An account to migrate, or one whose check fails once |
+| `noProfile`, `profileNotChecked`, `profileLate` | A profile missing once, unreadable once, or slower than the 12 s |
+
+`ScriptedAccountTest` (`src/testDebug/`) plays every script on virtual time.
 
 ## Migration gate
 
 An account whose data is still in the 0.x layout is migrated to social v1 before the app may use it.
 `app.pubky.migration` is iOS's `PubkyApp/Migration/`: the copying is the crate's (`run_social_v1_migration`), the
-decisions are `MigrationGate`'s, step by step as `SocialMigrationModel`. The account engine runs it, so no build does yet.
+decisions are `MigrationGate`'s, step by step as `SocialMigrationModel`. The account engine runs it, so only the debug build's
+scripted account does yet.
 
 1. A record on this device that says "migrated" passes without a request.
 2. The account's flag is read. A current one passes and is recorded. A refused grant ends the session. Any other
@@ -1296,7 +1409,7 @@ killed during the first run asks again. Killed at the summary, the account is si
 again.
 
 **The screen** is iOS's `SocialMigrationView`: `MigrationScreen` draws one stage and calls four actions,
-`MigrationRoute` connects it to the engine, and no build opens it yet. Its copy is in `strings_migration.xml`. It scrolls
+`MigrationRoute` connects it to the engine, and the [account's screens](#account-screens) open it. Its copy is in `strings_migration.xml`. It scrolls
 when a large font size needs it. System back is taken and does nothing: the way out is to sign out, where a stage offers
 it. TalkBack is told of each new stage and step; the count can be read but is not announced. As on iOS, nothing keeps
 the display awake.

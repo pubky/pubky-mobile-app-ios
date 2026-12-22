@@ -3591,6 +3591,7 @@ dependencies = [
  "pubky-social-specs",
  "pubky-testnet",
  "reqwest",
+ "rustls",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
@@ -3600,6 +3601,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-util",
  "uniffi",
+ "webpki-roots 1.0.9",
 ]
 
 [[package]]

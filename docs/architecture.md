@@ -94,9 +94,20 @@ The generated bindings run `uniffiEnsureInitialized()` on the first call and `fa
 call into the crate is its own contract check. The crate is built with `panic = "abort"`: a Rust panic is a crash.
 
 The Android app calls the same crate through UniFFI's Kotlin bindings, generated `internal` to its `rust-adapter` module
-([android/README.md](../android/README.md), "The Rust crate"). One part is Android's own: reqwest's default certificate
-verifier, rustls-platform-verifier (pkarr's relay client uses it), asks the system trust store through the JVM and
-panics if used before it has the JVM and the application context. So no client is built (`network.rs`: neither the
+([android/README.md](../android/README.md), "The Rust crate"). Two parts are Android's own.
+
+The first is the certificate check on PKARR relay requests (`src/relay_tls.rs`). pkarr would use reqwest's default
+verifier, rustls-platform-verifier, whose revocation check on Android refuses the default relays' Let's Encrypt
+certificates as revoked: they name a CRL over `http://`, which the app's cleartext policy blocks, and no OCSP responder.
+So on Android every client the crate builds, the discovery probes included, asks relays through a client of its own that
+trusts the Mozilla roots bundled in the library (`webpki-roots`) and checks the chain, the validity period and the host
+name, but not revocation. The SDK's client for ordinary HTTPS hosts has the same policy. The cost: a revoked relay
+certificate is accepted until it expires, and roots added to or removed from the device's store do not count for relays.
+A relay still cannot forge a record, because pkarr verifies every packet's signature. iOS keeps the platform verifier.
+
+The second is a gate. rustls-platform-verifier asks the system trust store through the JVM and panics if used before it
+has the JVM and the application context. No client the app builds on Android uses it now, but any client left on
+reqwest's default would. So no client is built (`network.rs`: neither the
 first one nor a replacement for a new discovery policy) until the app's one JNI call (`RustPlatform.nativeInit`, at
 application start) has handed them over, and the crate answers `AppError::Network` until then (`src/platform.rs`). On
 every other platform that gate starts open. Building the client also binds the DHT node's UDP socket at once (unless the

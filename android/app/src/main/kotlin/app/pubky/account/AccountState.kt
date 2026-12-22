@@ -15,7 +15,7 @@ sealed interface AccountState {
     /** [AccountEngine.start] has not run. */
     data object Launching : AccountState
 
-    /** The saved session is being read and checked, or an approved sign-in saved and checked. */
+    /** The saved session is being read and checked, or an approved sign-in saved and checked, up to its profile. */
     data object Restoring : AccountState
 
     data class SignedOut(val notice: SignInNotice? = null) : AccountState
@@ -42,7 +42,13 @@ sealed interface AccountState {
      */
     data class Migrating(val pubky: String, val stage: MigrationStage) : AccountState
 
-    /** The session is in the holder; authenticated calls run as [login]. */
+    /**
+     * The session is valid and migrated, and the homeserver has no `profile.json` for [pubky]: iOS `onboarding`. A holding
+     * state until Android can create a profile. [AccountEngine.retryRestore] looks again, [AccountEngine.signOut] leaves.
+     */
+    data class ProfileMissing(val pubky: String) : AccountState
+
+    /** The session is in the holder and its profile exists; authenticated calls run as [login]. */
     data class SignedIn(val login: SessionLogin) : AccountState
 }
 
@@ -91,6 +97,12 @@ enum class RestoreFailure {
 
     /** Whether the account is migrated to social v1 could not be found out. */
     MIGRATION_NOT_CHECKED,
+
+    /** Whether the account has a profile could not be found out. Its session is held. */
+    PROFILE_NOT_CHECKED,
+
+    /** As [PROFILE_NOT_CHECKED], and the read has not ended yet: a retry waits for the same one. */
+    PROFILE_CHECK_TIMED_OUT,
 }
 
 enum class UnusableReason {

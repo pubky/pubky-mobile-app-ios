@@ -1,5 +1,5 @@
-//! Test-only entry points for rust-adapter's instrumented tests on Android: a TLS probe through the relay client's
-//! verification path, a query of the TLS gate, a driver that calls `V1MigrationProgressCallback` from a Rust thread,
+//! Test-only entry points for rust-adapter's instrumented tests on Android: a TLS probe through reqwest's default
+//! verifier, one through the relay client's configuration, a query of the TLS gate, a driver that calls `V1MigrationProgressCallback` from a Rust thread,
 //! and the test library's own JNI `nativeInit`.
 //!
 //! Compiled only into an Android build with the off-by-default `android-test-hooks` feature (`target_os = "android"`
@@ -13,7 +13,7 @@ use crate::auth::{work, CancelToken, Result};
 use crate::social_v1_engine::{V1MigrationProgress, V1MigrationProgressCallback};
 use std::time::Duration;
 
-/// How one HTTPS GET of `test_hooks_https_get` ended: a status, or the error and every error under it.
+/// How one HTTPS GET of `test_hooks_https_get` or `test_hooks_relay_get` ended: a status, or the error and every error under it.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct TestHooksHttpsResult {
     /// The response's status, when the request got a response.
@@ -23,24 +23,46 @@ pub struct TestHooksHttpsResult {
     pub error_chain: Vec<String>,
 }
 
-/// One GET of `url`, through the TLS gate that `http_client()` checks and a reqwest client built as pkarr's relay
-/// client builds its own (`reqwest::Client::builder().build()`, `pkarr` 9.0.0 `RelayBackend::new`): reqwest's default
-/// TLS, which is rustls with rustls-platform-verifier. `AppError::Network` while the gate is closed, as every crate call
+/// One GET of `url`, through the TLS gate that `http_client()` checks and a reqwest client with reqwest's default TLS
+/// (`reqwest::Client::builder().build()`), which is rustls with rustls-platform-verifier. No client the app builds uses
+/// that verifier on Android any more (`crate::relay_tls`); this keeps its set-up tested. `AppError::Network` while the gate is closed, as every crate call
 /// that needs a client answers before `nativeInit`.
 #[uniffi::export(async_runtime = "tokio")]
 pub async fn test_hooks_https_get(url: String, timeout_ms: u64) -> Result<TestHooksHttpsResult> {
     crate::platform::TLS.check()?;
     work(CancelToken::new(), async move {
-        let outcome = match reqwest::Client::builder().timeout(Duration::from_millis(timeout_ms)).build() {
-            Ok(client) => client.get(url).send().await.map(|response| response.status().as_u16()),
-            Err(error) => Err(error),
-        };
-        Ok(match outcome {
-            Ok(status) => TestHooksHttpsResult { status: Some(status), error_chain: Vec::new() },
-            Err(error) => TestHooksHttpsResult { status: None, error_chain: error_chain(&error) },
-        })
+        Ok(get(reqwest::Client::builder(), url, timeout_ms).await)
     })
     .await
+}
+
+/// One GET of `url` with the client the app gives pkarr for relay requests on Android (`crate::relay_tls`), but for the
+/// proxy variables, which it ignores: trusting only `root` (DER) when there is one, otherwise the bundled roots. Not
+/// behind the TLS gate: this client needs nothing from the JVM, and would abort the process here if it did.
+#[uniffi::export(async_runtime = "tokio")]
+pub async fn test_hooks_relay_get(url: String, root: Option<Vec<u8>>, timeout_ms: u64) -> Result<TestHooksHttpsResult> {
+    use crate::relay_tls::{bundled_roots, relay_client_builder};
+    let roots = match root {
+        Some(root) => {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(root.into()).map_err(|_| crate::auth::AppError::Network)?;
+            roots
+        }
+        None => bundled_roots(),
+    };
+    let builder = relay_client_builder(roots)?.no_proxy();
+    work(CancelToken::new(), async move { Ok(get(builder, url, timeout_ms).await) }).await
+}
+
+async fn get(builder: reqwest::ClientBuilder, url: String, timeout_ms: u64) -> TestHooksHttpsResult {
+    let outcome = match builder.timeout(Duration::from_millis(timeout_ms)).build() {
+        Ok(client) => client.get(url).send().await.map(|response| response.status().as_u16()),
+        Err(error) => Err(error),
+    };
+    match outcome {
+        Ok(status) => TestHooksHttpsResult { status: Some(status), error_chain: Vec::new() },
+        Err(error) => TestHooksHttpsResult { status: None, error_chain: error_chain(&error) },
+    }
 }
 
 /// Whether this library's TLS gate is open (`nativeInit` ran in this process).
