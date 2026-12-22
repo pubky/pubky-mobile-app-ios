@@ -111,10 +111,10 @@ synthetic feed and the scripted account (`src/debug/`, see [Home feed](#home-fee
 `check<Variant>SyntheticFeed` (`app/build.gradle.kts`), a marker-based check: it searches the APK's dex files and
 manifest for strings only the debug build holds (the feed's `.invalid` host, its cache directory name, a fixture author's
 name, which R8 cannot rename, the debug code's package and application class, the scripted account's directory and
-secret, and the relay the account engine signs in through, which shows that no other build has the engine: the slice that
-connects a real account takes that one out). The minified and release builds fail if they
-contain any marker, the debug build fails if it lacks any, so the search is known to find what it looks for, and a
-variant with no APK to search fails. It finds those strings, not every trace of debug code. Its result is in
+secret, and the address of the relay the account engine signs in through). Finding no relay address shows only that the
+string is absent, not that the engine is; the slice that connects a real account takes that marker out. The minified and release
+builds fail if they contain any marker, the debug build fails if it lacks any, so the search is known to find what it
+looks for, and a variant with no APK to search fails. It finds those strings, not every trace of debug code. Its result is in
 `app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
 
 ## Identity
@@ -1241,7 +1241,8 @@ It is the real engine, records and Keystore encryption over `ScriptedAccount` (`
 relay, the homeserver, the wallets and the profile read. It makes no request and opens no wallet or store. Its records are in
 `noBackupFilesDir/account-synthetic/` with Keystore keys of their own, and a fresh launch starts them anew; after a process
 death the activity goes on from them. Signed in, it shows the synthetic feed. The shell has no sign-out yet. Without the
-extra the build starts in the feed and constructs no engine.
+extra the build starts in the feed and constructs no engine; so it does for an unknown script, with a warning in the log
+that lists the names.
 
 | Script | Plays |
 |--------|-------|

@@ -32,6 +32,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.then
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -46,6 +47,7 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -300,12 +302,27 @@ class AccountRootTest {
         val buttons = listOf(StatusAction.RETRY, StatusAction.SIGN_OUT).map { TestTags.statusButton(it.name) }
         for (at in listOf(AccountState.RestoreFailed(RestoreFailure.PROFILE_CHECK_TIMED_OUT), AccountState.ProfileMissing("pubky"))) {
             go(at)
-            for (tag in status) compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+            for (tag in status) {
+                compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
+                assertNotCutOff(tag)
+            }
             for (tag in buttons) compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().assertHasClickAction()
         }
         go(waiting(AuthSigner.RING))
         press(TestTags.statusButton(StatusAction.CANCEL_SIGN_IN.name))
         assertEquals(listOf("CANCEL_SIGN_IN"), done)
+    }
+
+    /** A text squeezed into less height than it needs can still count as displayed. */
+    private fun assertNotCutOff(tag: String) {
+        val node = compose.onNodeWithTag(tag).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.runOnUiThread { node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) }
+        val layout = layouts.single()
+        val needed = layout.multiParagraph.height
+        assertFalse("$tag overflows its height", layout.didOverflowHeight)
+        assertTrue("$tag is ${node.size.height} px high and needs $needed", node.size.height >= needed)
+        assertEquals("$tag is laid out to its end", layout.layoutInput.text.length, layout.getLineEnd(layout.lineCount - 1))
     }
 
     private companion object {

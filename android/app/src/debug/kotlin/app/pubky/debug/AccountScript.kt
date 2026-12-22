@@ -56,7 +56,7 @@ enum class AccountScript(
         /** The launch extra that asks for one. */
         const val EXTRA = "pubky.account"
 
-        fun named(value: String): AccountScript =
-            requireNotNull(entries.find { it.value == value }) { "$EXTRA is one of ${entries.map { it.value }}" }
+        /** Null for a name that is no script's: any app can start the activity with any extra. */
+        fun named(value: String): AccountScript? = entries.find { it.value == value }
     }
 }

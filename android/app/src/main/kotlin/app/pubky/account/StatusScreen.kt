@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -164,18 +165,19 @@ fun StatusScreen(copy: StatusCopy, act: (StatusAction) -> Unit, modifier: Modifi
         val scroll = key(copy.tag) { rememberScrollState() }
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
             modifier = Modifier
                 .verticalScroll(scroll)
                 .heightIn(min = maxHeight)
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.s4, vertical = Spacing.s6),
         ) {
+            // In a column that scrolls, weights share what is left of its minimum height, which may be nothing. So only the
+            // spacers around the texts have one: the texts themselves always get the height they need.
+            Spacer(Modifier.weight(1f))
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(Spacing.s2, Alignment.CenterVertically),
-                // In a column that scrolls, a weight takes what is left of its minimum height.
-                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(Spacing.s2),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 if (copy.icon == null) {
                     CircularProgressIndicator(
@@ -216,6 +218,7 @@ fun StatusScreen(copy: StatusCopy, act: (StatusAction) -> Unit, modifier: Modifi
                     )
                 }
             }
+            Spacer(Modifier.weight(1f))
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3), modifier = Modifier.padding(top = Spacing.s6)) {
                 for (button in copy.buttons) {
                     key(button.action) {

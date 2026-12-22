@@ -117,8 +117,18 @@ class AccountJourneyTest {
         assertEquals(null, application.scriptedAccount)
     }
 
-    private fun launch(script: AccountScript) {
-        val intent = Intent(application, MainActivity::class.java).putExtra(AccountScript.EXTRA, script.value)
+    /** Any app can start the activity with any extra. */
+    @Test
+    fun aScriptThatDoesNotExistShowsTheFeed() {
+        launch("other")
+        waitFor(TestTags.SCREEN_HOME)
+        assertEquals(null, application.scriptedAccount)
+    }
+
+    private fun launch(script: AccountScript) = launch(script.value)
+
+    private fun launch(script: String) {
+        val intent = Intent(application, MainActivity::class.java).putExtra(AccountScript.EXTRA, script)
         scenario = ActivityScenario.launch(intent)
     }
 

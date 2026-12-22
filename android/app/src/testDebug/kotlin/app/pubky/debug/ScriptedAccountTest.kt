@@ -21,6 +21,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -181,6 +182,6 @@ class ScriptedAccountTest {
     @Test
     fun everyScriptIsFoundByItsNameAndNoOther() {
         for (script in AccountScript.entries) assertEquals(script, AccountScript.named(script.value))
-        assertTrue(runCatching { AccountScript.named("other") }.exceptionOrNull() is IllegalArgumentException)
+        assertNull(AccountScript.named("other"))
     }
 }

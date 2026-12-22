@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Application
 import android.content.Intent
 import android.os.Bundle
+import android.util.Log
 import androidx.compose.runtime.Composable
 import app.pubky.AppContainer
 import app.pubky.HomeFeedSource
@@ -67,9 +68,15 @@ class DebugPubkyApplication : PubkyApplication() {
         /** A rebuilt activity finds the account it had, unless the process was killed in between: then its records are left. */
         private fun openAccount(intent: Intent?, fresh: Boolean) {
             if (fresh) dropScriptedAccount()
-            val script = intent?.getStringExtra(AccountScript.EXTRA) ?: return
+            val name = intent?.getStringExtra(AccountScript.EXTRA) ?: return
             if (scriptedAccount != null) return
-            scriptedAccount = ScriptedAccount.on(this@DebugPubkyApplication, AccountScript.named(script)).also { it.start(fresh) }
+            val script = AccountScript.named(name)
+            if (script == null) {
+                val names = AccountScript.entries.joinToString { it.value }
+                Log.w("ScriptedAccount", "Unknown ${AccountScript.EXTRA}, showing the synthetic feed. It is one of: $names")
+                return
+            }
+            scriptedAccount = ScriptedAccount.on(this@DebugPubkyApplication, script).also { it.start(fresh) }
         }
 
         override fun onActivityStarted(activity: Activity) = Unit
