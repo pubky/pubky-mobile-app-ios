@@ -5,6 +5,8 @@ import app.pubky.auth.AuthSigner
 import app.pubky.auth.RingErrorCode
 import app.pubky.auth.WalletOpenOutcome
 import app.pubky.migration.MigrationStage
+import app.pubky.preferences.ViewerPreferencesState
+import app.pubky.preferences.ViewerPreferencesState.NotKnown
 import app.pubky.session.SessionLogin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -122,18 +124,29 @@ class AccountCopyTest {
 
     @Test
     fun onlyStatesWithoutAScreenOfTheirOwnHaveAStatus() {
-        assertEquals(restoringCopy, statusOf(AccountState.Launching))
-        assertEquals(restoringCopy, statusOf(AccountState.Restoring))
-        assertEquals(copyOf(RestoreFailure.PROFILE_NOT_CHECKED), statusOf(AccountState.RestoreFailed(RestoreFailure.PROFILE_NOT_CHECKED)))
-        assertEquals(copyOf(UnusableReason.DAMAGED), statusOf(AccountState.UnusableSession(UnusableReason.DAMAGED)))
-        assertEquals(profileMissingCopy, statusOf(AccountState.ProfileMissing("pubky")))
+        assertEquals(restoringCopy, statusOf(AccountState.Launching, NotKnown))
+        assertEquals(restoringCopy, statusOf(AccountState.Restoring, NotKnown))
+        assertEquals(copyOf(RestoreFailure.PROFILE_NOT_CHECKED), statusOf(AccountState.RestoreFailed(RestoreFailure.PROFILE_NOT_CHECKED), NotKnown))
+        assertEquals(copyOf(UnusableReason.DAMAGED), statusOf(AccountState.UnusableSession(UnusableReason.DAMAGED), NotKnown))
+        assertEquals(profileMissingCopy, statusOf(AccountState.ProfileMissing("pubky"), NotKnown))
         assertEquals(listOf(StatusAction.RETRY, StatusAction.SIGN_OUT), profileMissingCopy.buttons.map { it.action })
         val own = listOf(
             AccountState.SignedOut(),
             AccountState.Starting,
             AccountState.Migrating("pubky", MigrationStage.Checking),
-            AccountState.SignedIn(SessionLogin("pubky", 1)),
         )
-        for (state in own) assertNull("$state", statusOf(state))
+        for (state in own) assertNull("$state", statusOf(state, NotKnown))
+    }
+
+    @Test
+    fun theShellWaitsUntilTheAccountsOwnPreferencesAreKnown() {
+        fun known(pubky: String, isFresh: Boolean) = ViewerPreferencesState.Known(pubky, true, emptySet(), isFresh)
+        val signedIn = AccountState.SignedIn(SessionLogin("pubky", 1))
+        assertEquals(restoringCopy, statusOf(signedIn, NotKnown))
+        assertEquals("another account's", restoringCopy, statusOf(signedIn, known("another", isFresh = true)))
+        assertEquals(preferencesUnavailableCopy, statusOf(signedIn, ViewerPreferencesState.Unavailable))
+        assertEquals(listOf(StatusAction.RETRY, StatusAction.SIGN_OUT), preferencesUnavailableCopy.buttons.map { it.action })
+        assertNull(statusOf(signedIn, known("pubky", isFresh = true)))
+        assertNull("from this device's copy", statusOf(signedIn, known("pubky", isFresh = false)))
     }
 }

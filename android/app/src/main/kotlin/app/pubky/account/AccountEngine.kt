@@ -48,7 +48,7 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * Data the app keeps for accounts beside the session, [MigrationRecordStore] and [ProfileMarkStore]: iOS `AccountScopedStore`.
- * [app.pubky.preferences.ViewerPreferences] is the first; no build connects it yet.
+ * [app.pubky.preferences.ViewerPreferences] is the first ([AccountGraph]).
  */
 interface AccountData {
     /**

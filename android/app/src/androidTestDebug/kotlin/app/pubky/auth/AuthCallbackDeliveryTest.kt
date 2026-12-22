@@ -68,7 +68,7 @@ class AuthCallbackDeliveryTest {
     @Before
     fun watchActivities() {
         application.registerActivityLifecycleCallbacks(activities)
-        // As the sign-in engine does, which no build runs yet: until it is told, the inbox delivers nothing.
+        // As the sign-in engine does, which runs only for an account: until it is told, the inbox delivers nothing.
         inbox.setPending(attempt)
         while (nextCallback(timeoutMillis = 100) != null) continue
     }

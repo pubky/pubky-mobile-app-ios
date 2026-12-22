@@ -16,6 +16,7 @@ import app.pubky.auth.SystemAttemptClock
 import app.pubky.auth.WalletOpener
 import app.pubky.auth.WalletPlatform
 import app.pubky.migration.MigrationRecordStore
+import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.rustadapter.GrantClient
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantFlow
@@ -49,6 +50,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -84,6 +86,11 @@ class ScriptedAccount(
     private val wallets = WalletOpener(Wallets())
     private val migrationRecords = MigrationRecordStore(File(directory, "migration"), ioDispatcher)
     private val profileMarks = ProfileMarkStore(File(directory, "profile-exists"), ioDispatcher)
+
+    /** Always known: the synthetic feed brings a policy of its own. */
+    private val preferences = MutableStateFlow(
+        ViewerPreferencesState.Known(PUBKY, blursModerated = true, mutedAuthors = emptySet(), isFresh = true),
+    )
 
     /** What was opened in place of a wallet or a store page: a package, or the page's address. Never a sign-in's link. */
     val opened = mutableListOf<String>()
@@ -151,7 +158,14 @@ class ScriptedAccount(
     fun openPlayPage(signer: AuthSigner): Boolean = wallets.openPlayPage(signer)
 
     @Composable
-    fun Route(shell: @Composable () -> Unit) = AccountRoute(engine, ::openPlayPage, shell)
+    fun Route(shell: @Composable () -> Unit) = AccountRoute(
+        engine = engine,
+        preferences = preferences,
+        openPlayPage = ::openPlayPage,
+        onReturn = engine::onForeground,
+        retry = engine::retryRestore,
+        shell = shell,
+    )
 
     private fun first(what: String): Boolean = used.add(what)
 
@@ -303,15 +317,33 @@ class ScriptedAccount(
         private val failure = StoreFailure(StoreFailure.Source.KEYSTORE, "Synthetic")
 
         /** On the device, over real encrypted files and Keystore keys of its own. */
-        fun on(context: Context, script: AccountScript): ScriptedAccount {
-            val directory = File(context.noBackupFilesDir, DIRECTORY)
-            val keys = PrefixedKeys("$DIRECTORY.", AndroidKeystoreKeys())
+        fun on(context: Context, script: AccountScript): ScriptedAccount = under(
+            context.noBackupFilesDir,
+            AndroidKeystoreKeys(),
+            script,
+            CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+        )
+
+        /** Its records in a directory of their own under [root], which a real account's share, and so do their [keys]. */
+        internal fun under(
+            root: File,
+            keys: KeySource,
+            script: AccountScript,
+            scope: CoroutineScope,
+            clock: AttemptClock = SystemAttemptClock,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        ): ScriptedAccount {
+            val directory = File(root, DIRECTORY)
+            val ownKeys = PrefixedKeys("$DIRECTORY.", keys)
+            fun record(purpose: RecordPurpose) = EncryptedRecordFile(directory, purpose, ownKeys, ioDispatcher)
             return ScriptedAccount(
                 script = script,
-                scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+                scope = scope,
                 directory = directory,
-                sessionStore = EncryptedSessionStore(EncryptedRecordFile(directory, RecordPurpose.SESSION, keys)),
-                pendingFlowStore = EncryptedPendingFlowStore(EncryptedRecordFile(directory, RecordPurpose.PENDING_FLOW, keys)),
+                sessionStore = EncryptedSessionStore(record(RecordPurpose.SESSION)),
+                pendingFlowStore = EncryptedPendingFlowStore(record(RecordPurpose.PENDING_FLOW)),
+                clock = clock,
+                ioDispatcher = ioDispatcher,
             )
         }
     }

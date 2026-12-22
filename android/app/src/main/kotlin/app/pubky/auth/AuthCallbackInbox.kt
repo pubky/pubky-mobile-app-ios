@@ -46,6 +46,13 @@ class AuthCallbackInbox {
         changed.trySend(Unit)
     }
 
+    /** As in a new process. For tests, which share one, and only while nothing collects [callbacks]. */
+    internal fun startAnew() = synchronized(lock) {
+        waiting.clear()
+        decided = false
+        pending = null
+    }
+
     /**
      * The intent an activity was created with. A recreated activity ([savedInstanceState] is set: a rotation, or a return
      * after the process was killed) still has the intent it first started with, and so has one relaunched from Recents;

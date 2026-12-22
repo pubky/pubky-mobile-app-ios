@@ -12,17 +12,17 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
-  the app's name in the minified and release builds; the others show one shared "Coming soon" screen. There is no
-  real sign-in and no real data yet, and no build makes a Nexus request.
+  the app's name in the minified and release builds; the others show one shared "Coming soon" screen. Only the debug build
+  signs in, on request (see [Real account](#real-account-debug)), and shows no posts then: no build makes a Nexus request.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
-  restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account.
+  restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
 - Home's feed, in the debug build only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
   its pictures and other attachments (see [Pictures and attachments](#pictures-and-attachments)). Real
-  feeds wait for M3: sign-in and the viewer's own mutes and blur setting, which must gate real data, are still missing; so are
-  saved feeds and link previews. The reader chooses the reach, sort and content in the filter drawer (see
+  feeds wait for the next part of M3, which puts one behind the signed-in viewer's own mutes and blur setting; saved feeds and
+  link previews are missing too. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
   reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
@@ -46,7 +46,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads), `V1MediaRules` (which
   v1 URIs name media, and their type) and `GrantClient` (sign-in, session restore and sign-out; see
-  [Grant client and session holder](#grant-client-and-session-holder)), which no build uses yet.
+  [Grant client and session holder](#grant-client-and-session-holder)), which only the debug build's real account uses.
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
@@ -66,12 +66,13 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   [Binding contract](#binding-contract-the-crates-data-rules-in-kotlin)).
 
 - The wallet hand-off (`app.pubky.auth`): opening Pubky Ring or Bitkit with an authorization link, and receiving Ring's
-  callback links. No build opens a wallet yet (see [Wallet hand-off](#wallet-hand-off)).
+  callback links. Only the debug build's real account opens a wallet (see [Wallet hand-off](#wallet-hand-off)).
 - The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state.
-  Only the debug build constructs it, over a scripted account, so no build signs in (see
-  [Account engine](#account-engine)).
-- The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver. No build constructs it yet (see
+  Only the debug build constructs it (see [Account engine](#account-engine)).
+- The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
   [Viewer preferences](#viewer-preferences)).
+- The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
+  met a real wallet, relay or homeserver yet.
 
 Not yet: signing and a launcher icon.
 
@@ -120,7 +121,8 @@ synthetic feed and the scripted account (`src/debug/`, see [Home feed](#home-fee
 manifest for strings only the debug build holds (the feed's `.invalid` host, its cache directory name, a fixture author's
 name, which R8 cannot rename, the debug code's package and application class, the scripted account's directory and
 secret, and the address of the relay the account engine signs in through). Finding no relay address shows only that the
-string is absent, not that the engine is; the slice that connects a real account takes that marker out. The minified and release
+string is absent, not that the engine is; that marker stays until the minified and release builds connect a real
+account too. The minified and release
 builds fail if they contain any marker, the debug build fails if it lacks any, so the search is known to find what it
 looks for, and a variant with no APK to search fails. It finds those strings, not every trace of debug code. Its result is in
 `app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
@@ -1079,8 +1081,9 @@ Where Android departs from iOS, and why:
 ## Session storage
 
 `app.pubky.session` holds the first piece of M3: where the session and a pending sign-in are kept. Only the
-[account engine](#account-engine) calls it. Only the debug build's [scripted account](#scripted-account-debug) constructs
-that, over files and keys of its own, and R8 removes the package from the minified and release builds. It needs no R8 rule: the JSON is read and written by hand, with no generated serializer.
+[account engine](#account-engine) calls it. Only the debug build constructs that: the [real account](#real-account-debug) over
+the files below, the [scripted account](#scripted-account-debug) over files and keys of its own. R8 removes the package from the
+minified and release builds. It needs no R8 rule: the JSON is read and written by hand, with no generated serializer.
 
 - `SessionStore` / `EncryptedSessionStore`: one `StoredSession` (schema, strategy, pubky, session secret), in the JSON iOS
   writes. `PendingFlowStore` / `EncryptedPendingFlowStore`: one `PendingFlowRecord`, iOS's fields; `createdAt` is epoch
@@ -1130,7 +1133,7 @@ the minified build has none to test. In-memory stores for other tests are in `sr
 
 ## Grant client and session holder
 
-Only the [account engine](#account-engine) uses them, and no shipped build constructs that yet.
+Only the [account engine](#account-engine) uses them, and only the debug build constructs that.
 
 **`GrantClient`** (`rust-adapter`) is the app's way to the crate's grant sign-in, iOS's `GrantAuthClient`: start a
 sign-in or restore a saved one (`GrantFlow`: its link, `save`, `approve`, `cancel`), restore a session
@@ -1160,8 +1163,8 @@ checks that a crate that is not initialised answers `Network`; it makes no flow 
 
 `app.pubky.auth` is M3's boundary with the wallets, built from
 [`../docs/android-wallet-contracts.md`](../docs/android-wallet-contracts.md). Only the
-[account engine](#account-engine) calls `WalletOpener` and reads callbacks. No build runs it over the real wallets yet: the
-debug build's [scripted account](#scripted-account-debug) stands in for them.
+[account engine](#account-engine) calls `WalletOpener` and reads callbacks. Only the debug build's
+[real account](#real-account-debug) opens the real wallets; its [scripted account](#scripted-account-debug) stands in for them.
 
 **Opening a wallet.** `WalletOpener.open(signer, link)` sends the SDK's `pubkyauth://` link, unchanged, to one package. For
 Ring that is `app.pubkyring` if installed, otherwise `to.pubky.ring`; for Bitkit, `to.bitkit`.
@@ -1196,7 +1199,7 @@ depends on what the engine last told it (`setPending`):
 
 | Told | Kept |
 |------|------|
-| Nothing yet: the launch is still deciding, or (today) no engine runs | The first eight different callbacks; none is delivered until the engine decides. The first, because the one that started the app is Ring's. |
+| Nothing yet: the launch is still deciding, or no engine runs (no real account was opened) | The first eight different callbacks; none is delivered until the engine decides. The first, because the one that started the app is Ring's. |
 | A pending attempt | Only that attempt's, so another app's flood cannot push out Ring's cancel. |
 | No pending attempt | One: they are all stale and mean the same. |
 
@@ -1216,9 +1219,15 @@ Tests: the wallet choice and every outcome on the JVM (`src/test/`), and the par
 
 `AccountEngine` (`app.pubky.account`) joins the stores, the wallet hand-off, the grant client and the session holder: iOS's
 `AppSessionModel` and `PubkyAuthService`. Its reference is `../docs/architecture.md` ("Sign-in: the grant flow", "Session
-restore", "Grant sessions"). **Only the debug build constructs it**, over a [scripted account](#scripted-account-debug):
-`AppContainer`, `PubkyApplication` and `MainActivity` do not, so R8 removes it from the other builds and no build makes a
-request with it. The slice that connects a real account wires it.
+restore", "Grant sessions"). **Only the debug build constructs it**, for a [real](#real-account-debug) or a
+[scripted](#scripted-account-debug) account: `AppContainer`, `PubkyApplication` and `MainActivity` do not, so R8 removes it from
+the other builds.
+
+`AccountGraph` joins it to everything it needs, and to the [viewer preferences](#viewer-preferences) as its `AccountData`.
+`AccountGraph.on` is the real one: `RustGrantClient`, the encrypted stores, the wallets on the device, the container's
+callback inbox and every record in its own place. It is in `src/main/` for the other builds to use later, and apart from
+`AppContainer` because every build has that one: the check for the relay's address (see [Build types](#build-types)) would
+fail.
 
 A screen draws `state` (`AccountState`, typed cases with no copy, link or secret) and calls `start`, `retryRestore`,
 `signIn`, `cancelSignIn`, `onForeground` and `signOut`. Each returns at once and does nothing in a state it does not apply
@@ -1263,7 +1272,7 @@ to. The engine must be given a scope on the main thread, one per process.
   session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
   the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
 - **Sign-out.** The holder and the state first, then the migration's records and the profile marks, both other records and
-  the rest of the account's data (`AccountData.removeAll`, which nothing else calls; no build connects any data yet),
+  the rest of the account's data (`AccountData.removeAll`, which nothing else calls: the viewer preferences' copies),
   then the revocation, which nothing waits for. A new sign-in waits for deletions still running, so none can take its
   record. As on iOS, `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
   `Migrating`, which has `signOutFromMigration`. The migration's records go first, as on iOS, so an app killed later in
@@ -1278,7 +1287,7 @@ to. The engine must be given a scope on the main thread, one per process.
 Once the gate has passed and the session is in the holder, iOS's `becomeAuthenticated`:
 
 1. `AccountData.activate(pubky)`: what is kept for another account goes. [`ViewerPreferences`](#viewer-preferences)
-   implements it; no build connects it yet. If it throws, which it must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
+   implements it. If it throws, which it must not, the account is not let in (`RestoreFailed(PROFILE_NOT_CHECKED)`).
 2. An account with a mark in `ProfileMarkStore` is signed in without a request. The mark is an empty file per pubky in
    `noBackupFilesDir/profile-exists/`. An explicit sign-out removes every mark, a refused grant none, and one that cannot be
    kept costs a read.
@@ -1322,7 +1331,7 @@ and the actions, so a test needs no engine. One screen per state:
 | `UnusableSession` | Why, and Sign Out |
 | `Migrating` | [`MigrationScreen`](#migration-gate) |
 | `ProfileMissing` | No profile yet and none can be created here; Check again and Sign Out. Until M5 |
-| `SignedIn` | The app's shell |
+| `SignedIn` | The app's shell, once the account's own [preferences](#viewer-preferences) are `Known`. Until then "Restoring your session…"; when they are `Unavailable`, a screen that says so, with Retry and Sign Out |
 
 - Every notice and failure has fixed copy, chosen by an exhaustive `when` (`SignInNoticeCopy.kt`, `StatusScreen.kt`) from
   `strings_account.xml`; it is iOS's where iOS has any. Nothing a wallet or a callback sent is shown. A missing wallet's
@@ -1332,8 +1341,10 @@ and the actions, so a test needs no engine. One screen per state:
   sign-in buttons stay the same nodes while a notice appears and while a sign-in starts.
 - **System back** is not taken on these screens: it leaves the app. On the waiting screen too, where the sign-in goes on in
   the process and only Cancel ends it: taking back would either cancel by accident or do nothing. Migration takes it.
-- `AccountRoute` calls `onForeground` when the app comes back after it was off screen, but not for a rotation, which the
-  engine would take for a return from Ring.
+- When the app comes back after it was off screen, `AccountRoute` tells the engine (`onForeground`) and has the preferences read
+  again. A rotation is no return: the engine would take it for one from Ring.
+- `statusOf` alone decides whether the shell may show. A read after a return never takes it away: known preferences stay
+  known.
 - The footer's pages open in the browser, where iOS shows the legal ones in an in-app browser. There is no "New here?":
   sign-up is M5.
 
@@ -1351,10 +1362,10 @@ adb shell am start -S -n app.pubky.mobile.debug/app.pubky.MainActivity --es pubk
 
 It is the real engine, records and Keystore encryption over `ScriptedAccount` (`src/debug/`), which stands in for the
 relay, the homeserver, the wallets and the profile read. It makes no request and opens no wallet or store. Its records are in
-`noBackupFilesDir/account-synthetic/` with Keystore keys of their own, and a fresh launch starts them anew; after a process
-death the activity goes on from them. Signed in, it shows the synthetic feed. The shell has no sign-out yet. Without the
-extra the build starts in the feed and constructs no engine; so it does for an unknown script, with a warning in the log
-that lists the names.
+`noBackupFilesDir/account-synthetic/` with Keystore keys of their own, never the [real account's](#real-account-debug), and a
+fresh launch starts them anew; after a process death the activity goes on from them. Signed in, it shows the synthetic feed. The
+shell has no sign-out yet. Without the extra the build starts in the feed and constructs no engine, unless the real account is in
+use; an unknown name shows the feed too, with a warning in the log that lists the names.
 
 | Script | Plays |
 |--------|-------|
@@ -1374,12 +1385,69 @@ that lists the names.
 
 `ScriptedAccountTest` (`src/testDebug/`) plays every script on virtual time.
 
+### Real account (debug)
+
+The debug build signs in with a real wallet when a launch asks for it:
+
+```sh
+ACTIVITY=app.pubky.mobile.debug/app.pubky.MainActivity
+adb shell am start -S -n $ACTIVITY --es pubky.account real          # the real account
+adb shell am start -S -n $ACTIVITY --es pubky.account feed          # back to the synthetic feed
+# The real account, signed out first. Only through this activity, which only adb can start:
+adb shell am start -S -n app.pubky.mobile.debug/app.pubky.debug.AdbActivity --es pubky.account realSignOut
+```
+
+**The real account is remembered** on disk (`noBackupFilesDir/debug-real-account`), because Ring's callback can start the app
+after its process was killed and brings no extra. While it is, every launch without the extra opens the real account: a
+callback, the launcher icon, a plain `am start`. A launch that asks for anything else (`feed`, a script, an unknown name)
+forgets it and leaves its records alone, so `real` finds the session again. The extra is read when the activity starts fresh,
+so stop the app first (`-S`).
+
+- **What it does.** The whole of the sign-in, the restore, the migration (which writes to the homeserver, and only once the user
+  has agreed on its screen, or when the account has nothing to migrate and is marked so), the profile check and the
+  preferences. **Use a test pubky.** Its Home then shows the app's name and no post: its shell is an `AppContainer` without a
+  feed, so it cannot reach the synthetic one, its viewer or its policy.
+- **`realSignOut`** stands in for Settings, which the shell does not have yet. It waits until the restore has ended, since the engine
+  takes no sign-out before, then calls `AccountEngine.signOut` (or `signOutFromMigration` while an account is being
+  migrated). Offline it therefore waits for the restore to fail, and
+  as long as a restore that hangs does. Any app can start `MainActivity`, so there the name means nothing and shows the feed, as
+  an unknown one; `AdbActivity`, an alias in the debug manifest, needs a permission that the adb shell has and ordinary apps
+  cannot get. Without a session it does nothing; a sign-in that still waits
+  for its wallet is ended by its own Cancel. It happens once: a rotation or a return from Recents does not repeat it.
+- **One engine per process**, built by the first launch that shows the real account and kept, also while a later launch in
+  that process shows something else.
+
+Tests: `AccountGraphTest` (`src/test/`: withholding, retry, the reads on a return, account switch, sign-out, a grant refused during
+the read), `PreferencesPolicyTest`, `RealAccountTest` in `src/testDebug/` (what is remembered, `realSignOut`, and records kept
+apart) and `RealAccountTest` in `src/androidTestDebug/` (the real graph up to the sign-in screen, and a callback without the
+extra). They make no request. The instrumented ones delete the real account's records on the device they run on.
+
+**Manual checks, on an emulator with real wallets. None has been run.** Record each in
+[`../docs/acceptance-android.md`](../docs/acceptance-android.md). The wallets' limits on an emulator are in
+[`../docs/android-wallet-contracts.md`](../docs/android-wallet-contracts.md), "Not verified". Start each with the `real` command
+above; "killed" means `adb shell am kill app.pubky.mobile.debug` while the app is in the background, which keeps its task,
+where `force-stop` and `-S` do not.
+
+| Check | Steps | Expected | Run |
+|-------|-------|----------|-----|
+| Sign-in with Ring | Sign in with Pubky Ring, approve | Ring returns to the app by itself; "Finishing sign-in…", then Home with the app's name | not run |
+| Sign-in with Bitkit | Sign in with Bitkit, approve, switch back by hand | "Waiting for Bitkit" stays until the approval has arrived, without "Finishing sign-in…"; then Home with the app's name | not run |
+| Killed while Ring is in front | Start with Ring, kill the app, approve within 3 minutes | The callback starts the app in the real account, not in the feed, and the sign-in finishes | not run |
+| Killed while Bitkit is in front | The same with Bitkit; open the app from the launcher icon | The real account, not the feed. A resumed sign-in does not know its wallet, so here it is "Finishing sign-in…" until the approval has arrived, then Home | not run |
+| Cancel | Start with Ring, come back by hand, Cancel. Again, cancelling in Ring | "Sign-in cancelled" both times; an approval given afterwards signs nobody in | not run |
+| Decline | Make Ring's approval fail | "Pubky Ring couldn't complete the sign-in" | not run |
+| Restore | Signed in, launch with `-S` and no extra | Home, without a wallet | not run |
+| Offline restore and retry | Signed in, `adb shell cmd connectivity airplane-mode enable`, launch; then `disable`, Retry | "Couldn't restore your session", then Home | not run |
+| Preferences withheld | Signed in for the first time, go offline while "Restoring your session…" shows after the approval | "Couldn't load your settings" or a failed restore, never Home; Retry online shows Home | not run |
+| Return to the front | On Home, change the blur setting on web, leave and return | Home stays, also offline | not run |
+| Sign-out | The `realSignOut` command above | The sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file | not run |
+
 ## Migration gate
 
 An account whose data is still in the 0.x layout is migrated to social v1 before the app may use it.
 `app.pubky.migration` is iOS's `PubkyApp/Migration/`: the copying is the crate's (`run_social_v1_migration`), the
-decisions are `MigrationGate`'s, step by step as `SocialMigrationModel`. The account engine runs it, so only the debug build's
-scripted account does yet.
+decisions are `MigrationGate`'s, step by step as `SocialMigrationModel`. The account engine runs it, so only the debug build
+does yet.
 
 1. A record on this device that says "migrated" passes without a request.
 2. The account's flag is read. A current one passes and is recorded. A refused grant ends the session. Any other
@@ -1428,8 +1496,9 @@ a small display.
 
 `ViewerPreferences` (`app.pubky.preferences`) knows whom the signed-in viewer muted and whether they blur moderated content,
 which a signed-in Home needs before it may show anything. It is the reading half of iOS's `PreferencesModel` and
-`PreferencesSyncService`. **No build constructs it yet**: the slice that connects a real account does, as the engine's
-`AccountData`, and calls `load(login)` once signed in and on each return to the front. **It never writes to the homeserver**: no
+`PreferencesSyncService`. `AccountGraph` constructs it, as the engine's `AccountData`, and calls `load(login)` once signed in and
+on each return to the front; only the debug build's [real account](#real-account-debug) does so yet. The shell shows only
+once it is `Known` for the signed-in account ([Account screens](#account-screens)). **It never writes to the homeserver**: no
 settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
 
 | Read | From |
@@ -1452,8 +1521,13 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
   is not encrypted. Activating another account removes the others' copies, an explicit sign-out all of them; a refused grant
   leaves them.
 - An answer counts only while its login is current, in the holder too, so a late one changes neither state nor disk. A
-  refused grant ends the login through `SessionHolder.perform`; nothing here handles it again.
-- There is no deadline of its own: `NotKnown` lasts until the crate's reads answer or fail.
+  refused grant ends the login through `SessionHolder.perform`; `AccountGraph` then clears the state in memory (`forget`).
+- `NotKnown` lasts at most 12 s of coroutine time, as the [profile check](#profile-check). A half that has not answered by then
+  counts as failed. Its request goes on, since a public read cannot be cancelled: a retry waits for the same one, and an answer that
+  still comes is shown and saved while the login lasts.
+- Once the login has ended, a refused grant included, nothing is known in memory and the policy blurs again.
+- `PreferencesPolicy` is the state as a feed's `ViewerPolicy`, in snapshot state. It blurs while nothing is known, but cannot
+  name the muted then, so it is no permission to show a feed. No feed uses it yet.
 
 Tests (`src/test/`): `ViewerPreferencesReaderTest` (paths, the fallback, parsing), `ViewerPreferencesStoreTest`, and
 `ViewerPreferencesTest` (failures and reconnect, restart, account switch, late answers, sign-out). `ListAllPagesTest` in
