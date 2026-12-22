@@ -24,9 +24,9 @@ import java.net.InetAddress
 import kotlin.time.Duration.Companion.days
 
 /**
- * Real TLS handshakes through the crate's verification path on the device: reqwest with rustls-platform-verifier, the
- * TLS configuration pkarr's relay client uses, through the crate's TLS gate, against a loopback server this test
- * controls. No public network and no public CA: the server's certificates come from a CA made for this run
+ * Real TLS handshakes through rustls-platform-verifier on the device: reqwest's default TLS, through the crate's TLS
+ * gate, against a loopback server this test controls. No client the app builds uses that verifier on Android any more
+ * (relay requests: [RelayClientTlsTest]); this keeps its set-up tested, for one that would fall back to the default. No public network and no public CA: the server's certificates come from a CA made for this run
  * ([TestCa]) and installed as a user CA through a device owner ([DeviceOwnerCa]), the only way to make the verifier
  * trust it (see there).
  *

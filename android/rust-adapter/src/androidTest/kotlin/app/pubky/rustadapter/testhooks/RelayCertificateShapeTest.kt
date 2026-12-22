@@ -36,6 +36,8 @@ import javax.net.ssl.X509TrustManager
  * component reports as `Revoked`. The CRL is served on loopback, once where the test APK's network security config
  * allows cleartext (127.0.0.1) and once where it does not (`localhost`), which is where any app that allows no cleartext
  * is, the Pubky app included.
+ *
+ * This is why the crate gives pkarr a relay client that does not use that verifier on Android ([RelayClientTlsTest]).
  */
 @RunWith(AndroidJUnit4::class)
 class RelayCertificateShapeTest {

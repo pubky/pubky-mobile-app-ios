@@ -6,7 +6,8 @@ import app.pubky.rustadapter.ffi._UniFFILib
 /**
  * The shared Rust crate's process-wide setup. The application calls [initialize] once, at start, before anything that
  * can reach the network: until then the crate builds no HTTP client and every network call fails as unreachable,
- * because its TLS verifier (rustls-platform-verifier) cannot run without the JVM and the application context.
+ * because reqwest's default TLS verifier (rustls-platform-verifier) cannot run without the JVM and the application
+ * context. No client the crate builds on Android uses it today, but one left on that default would crash the app.
  */
 object PubkyCore {
     private const val LIBRARY = "pubky_app_specs_ffi"

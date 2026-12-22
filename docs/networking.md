@@ -298,7 +298,8 @@ Only the sources change. Bootstrap nodes, timeouts, caches and everything else s
 
 **Defaults.** With no policy ever set, the client is exactly the SDK's default, `PubkyHttpClient::new()`: automatic,
 pkarr's default bootstrap nodes and default relays, built on first use, one per process. That is what both apps get
-today. `NetworkPolicy(discovery: .automatic, relays: [])` is the same policy, and setting it changes nothing.
+today, except that on Android relay requests, in every mode and in the relay probe, check the relay's certificate
+against roots bundled in the library ([architecture.md](architecture.md), `src/relay_tls.rs`). `NetworkPolicy(discovery: .automatic, relays: [])` is the same policy, and setting it changes nothing.
 
 **Checks.** Every relay in the list must be an `https://` URL with a host and no user name, password, query or
 fragment, and must be written as one: the text starts with `https://` (the scheme in any case), the host follows at once
@@ -359,7 +360,8 @@ keeps the client the build made.
   against the public DHT, the default relays or a real homeserver.
 
 What the tests show. Unit tests in `network.rs` (the ordinary set), with no client built and no network: the checks, how
-each mode changes the SDK's builder, and the slot's rules, on a slot of stand-in clients. Testnet tests in
+each mode changes the SDK's builder, and the slot's rules, on a slot of stand-in clients. Two more, for Android's relay
+client, build real clients that ask relays on 127.0.0.1 only. Testnet tests in
 `auth::testnet::networking::policy`, on a slot of their own whose base is the testnet's builder (the app's slot would
 reach the public network), under the same proxy and loopback guards as the rest of this document. The testnet's relay is
 plain `http://` on loopback, which the exported checks refuse, so the tests that name it use a constructor compiled only

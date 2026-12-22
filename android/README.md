@@ -53,8 +53,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   [Cancellation and object lifetime](#cancellation-and-object-lifetime)), with their JVM unit tests, and
   `BindingLifetimeTest`, the adapter's own instrumented tests against the real library, which CI runs on the emulator.
 - The crate's test library, in `rust-adapter`'s instrumented test APK only: real TLS handshakes through the platform
-  verifier against a loopback server, and Rust calling `V1MigrationProgressCallback` back into Kotlin, debug and with
-  R8 (see [The test library](#the-test-library-tls-and-callbacks-on-the-device)).
+  verifier and through the relay client against a loopback server, and Rust calling `V1MigrationProgressCallback` back
+  into Kotlin, debug and with R8 (see [The test library](#the-test-library-tls-and-callbacks-on-the-device)).
 - The binding contract tests, in `rust-adapter`'s instrumented test APK, debug and with R8: post and article bytes,
   media IDs, the validation limits and the crate's typed errors across the generated Kotlin bindings (see
   [Binding contract](#binding-contract-the-crates-data-rules-in-kotlin)).
@@ -329,9 +329,10 @@ Linux server.
   one JNI function (`RustPlatform.nativeInit`), which hands rustls-platform-verifier the JVM and the application
   context, and touches the bindings so they check their contract with the library. A missing library or a mismatch
   throws, and the app does not start. Until `nativeInit` has run, the crate builds no HTTP client: every call that
-  needs one fails as `AppError::Network` (`PublicReadException.Unreachable`) instead of reaching the verifier, whose
-  use before initialisation is a panic and so a crash (`../rust/pubky-app-specs-ffi/src/platform.rs`). JNA then loads
-  the same library, by the same name, and gets the same handle.
+  needs one fails as `AppError::Network` (`PublicReadException.Unreachable`). No client the app builds uses the verifier
+  now, but one left on reqwest's default would, and its use before initialisation is a panic and so a crash
+  (`../rust/pubky-app-specs-ffi/src/platform.rs`). JNA then loads the same library, by the same name, and gets the same
+  handle.
 - R8 (`rust-adapter/consumer-rules.pro`): JNA, the generated bindings (JNA reads them by name) and the verifier's
   Kotlin component (Rust calls it by name) are kept whole; `RustPlatform`'s native method keeps its name.
 - The APKs are checked by `../scripts/android_rust.py check-apk`: per ABI, exactly `libpubky_app_specs_ffi.so`,
@@ -415,9 +416,9 @@ the crate's own Rust tests and the JVM stand-ins.
 
 ### The test library: TLS and callbacks on the device
 
-Two things the app relies on cannot be reached through the app's library without a network or a session: a TLS
-handshake through rustls-platform-verifier, and Rust calling a Kotlin callback. The crate's `android-test-hooks` feature
-(`../rust/pubky-app-specs-ffi/src/test_hooks.rs`, off by default) adds entry points for both, and only
+Some things cannot be reached through the app's library without a network or a session: a TLS handshake, through
+rustls-platform-verifier or the PKARR relay client, and Rust calling a Kotlin callback. The crate's `android-test-hooks` feature
+(`../rust/pubky-app-specs-ffi/src/test_hooks.rs`, off by default) adds entry points for them, and only
 `../scripts/build-android-rust.sh` turns it on, for `libpubky_app_specs_ffi_testing.so`, which only the adapter's
 instrumented test APK packages (`androidTest` source set). The app's library, its APKs and the iOS framework never
 contain them: the crate compiles them only for an Android target with the feature on, and `check-libs` and
@@ -425,9 +426,14 @@ contain them: the crate compiles them only for an Android target with the featur
 they were without the feature.
 
 - `test_hooks_https_get(url, timeout_ms)`: one GET through the crate's TLS gate (the check `http_client()` makes) and a
-  reqwest client built as pkarr's relay client builds its own (`reqwest::Client::builder().build()`, pkarr 9.0.0),
-  whose TLS is rustls with rustls-platform-verifier. It is the one path in the crate that uses that verifier: pubky
-  0.20's own ICANN client uses Mozilla's roots without revocation, and its homeserver client verifies PKARR keys.
+  reqwest client with reqwest's default TLS (`reqwest::Client::builder().build()`), rustls with
+  rustls-platform-verifier. On Android this hook is the one path in the crate that uses that verifier: PKARR relay
+  requests go through a client with bundled Mozilla roots and no revocation check (`src/relay_tls.rs`; why, and what it
+  costs: [docs/architecture.md](../docs/architecture.md)), pubky 0.20's own ICANN client has the same policy, and its
+  homeserver client verifies PKARR keys.
+- `test_hooks_relay_get(url, root, timeout_ms)`: one GET through that relay client, trusting only `root` when given one,
+  otherwise the bundled roots, and ignoring proxy variables. It is not behind the TLS gate: the client needs nothing
+  from the JVM.
 - `test_hooks_tls_gate_open()`: whether this library's TLS gate is open, that is whether its `nativeInit` has run in
   this process.
 - `Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit`: the test library's own JNI `nativeInit`, which
@@ -469,6 +475,9 @@ the DER written in the test, no dependency), valid from an hour ago for a day, s
 - `RelayCertificateShapeTest`: the verifier's revocation step (which it runs only for chains to a system root, so a
   test CA cannot reach it through the verifier) run as the component runs it, over a chain to a test CA whose server
   certificate has Let's Encrypt's shape since 2025: a CRL distribution point and no OCSP responder.
+- `RelayClientTlsTest`: the relay client accepts a certificate of that shape whose CRL sits behind blocked cleartext,
+  with no CRL fetch and without `nativeInit`; with the bundled roots it refuses the same chain (`UnknownIssuer`). That
+  the app's clients and the probes are given this client is tested on the host only (`network.rs`, `route_report.rs`).
 
 In the R8 run the callbacks the tests pass are plain classes left to R8, as M3's will be; only `consumer-rules.pro`
 keeps the bindings (the test bindings' package is under `app.pubky.rustadapter.ffi`). `proguard-test.pro` keeps what the

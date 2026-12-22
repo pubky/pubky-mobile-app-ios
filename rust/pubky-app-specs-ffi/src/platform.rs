@@ -1,9 +1,11 @@
 //! The platform's TLS precondition, and its Android entry point.
 //!
-//! reqwest's default certificate verifier is rustls-platform-verifier. pkarr's relay client uses it, through the app's
-//! client (`crate::network`). On Android the verifier asks the system's trust store through the JVM, and must first be
-//! given the JVM and the application context: a verification before that panics, and with `panic = "abort"` the panic
-//! is a crash. So nothing builds a client until `TLS` is open, neither the first one nor a replacement for a new
+//! reqwest's default certificate verifier is rustls-platform-verifier. On Android it asks the system's trust store
+//! through the JVM, and must first be given the JVM and the application context: a verification before that panics, and
+//! with `panic = "abort"` the panic is a crash. No client the crate builds on Android uses it today: pkarr's relay client
+//! did, and now checks certificates against bundled roots (`crate::relay_tls`); the SDK's own clients never did; only a
+//! test hook still does (`crate::test_hooks`). The gate stays, so that a client that falls back to reqwest's default
+//! cannot crash the app. So nothing builds a client until `TLS` is open, neither the first one nor a replacement for a new
 //! discovery policy (`ClientSlot::client` and `ClientSlot::set`), nor a discovery probe; each answers
 //! `AppError::Network` instead. Elsewhere the gate starts open.
 //!
