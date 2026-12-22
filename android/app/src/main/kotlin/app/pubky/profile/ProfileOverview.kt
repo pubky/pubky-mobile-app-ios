@@ -193,7 +193,7 @@ private fun ProfileHeader(
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
         Sharing(large, Spacing.s4) {
-            Avatar(name = details.name.trim().ifEmpty { null }, size = 64.dp)
+            Avatar(name = details.name.trim().ifEmpty { null }, size = 64.dp, user = details)
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s1)) {
                 Text(
                     text = shownName(details),

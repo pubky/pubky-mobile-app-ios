@@ -17,9 +17,10 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - Home's feed, in the debug build only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
   page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
-  inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)). Real
+  inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
+  its pictures and other attachments (see [Pictures and attachments](#pictures-and-attachments)). Real
   feeds wait for M3: sign-in, and the mutes and moderation blur that must gate real data, are still missing; so are
-  saved feeds, and images and link previews. The reader chooses the reach, sort and content in the filter drawer (see
+  saved feeds and link previews. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
 - Another user's profile, read only, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
@@ -73,6 +74,7 @@ Not yet: signing and a launcher icon.
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
+| `app/src/main/kotlin/app/pubky/pictures/` | Pictures: where they may come from, the client that fetches them, and their loading and caches over Coil. |
 | `app/src/main/kotlin/app/pubky/posttext/` | Post text as data: the parser, its links and its cache. Plain Kotlin, no Android class. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
 | `app/src/main/res/values/strings.xml` | All copy. Nothing user-visible is a literal in Kotlin. |
@@ -561,6 +563,7 @@ given.
 | rustls-platform-verifier (Kotlin) | 0.1.1 | The `rustls-platform-verifier-android` crate in `../rust/pubky-app-specs-ffi/Cargo.lock`; must match it. |
 | OkHttp | 5.5.1 (with Okio 3.18.1 and AndroidX Startup 1.2.0, its dependencies) | Maven Central (`com.squareup.okhttp3:okhttp`), the newest release. The Nexus client's HTTP. |
 | kotlinx.serialization | JSON runtime 1.13.0; compiler plugin 2.5.0 (Kotlin's) | Maven Central (`org.jetbrains.kotlinx:kotlinx-serialization-json`), the newest release. The Nexus client's JSON. |
+| Coil (`coil-core`, `coil-network-okhttp`) | 3.7.0 | Maven Central (`io.coil-kt.coil3`), the newest release. Decodes, scales and caches pictures. Its Compose and `ImageView` modules are not used. It moves Okio to 3.18.2 and adds AndroidX ExifInterface 1.4.2. |
 | MockWebServer (tests only) | 5.5.1 (`mockwebserver3`) | Maven Central; OkHttp's own test server, at OkHttp's version. |
 
 ## Dependency verification
@@ -614,9 +617,9 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
   only the filter and a scroll anchor (the top post's id and offset) with the viewer they belong to, in its
   `SavedStateHandle`; another account's holder never reads them.
 
-- The card: the repost line, the author's name ("Unnamed" when there is none) with an initial in place of the avatar
-  image, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
-  reposted post (8 lines) or "Post not found." or the deleted placeholder, an attachment count, tags and counts.
+- The card: the repost line, the author's name ("Unnamed" when there is none) with the avatar, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
+  reposted post (8 lines) or "Post not found." or the deleted placeholder, the
+  [attachments](#pictures-and-attachments), tags and counts.
   A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), a tap on the
   author opens their [profile](#profile), and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
   labels and counts are figures.
@@ -803,7 +806,7 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 Where it departs from iOS:
 
 - No Follow, Mute, Edit profile, Sign out, status picker or tag editing: they write. Tags are labels and have no search
-  button. The avatar does not enlarge, as pictures are not loaded.
+  button. The avatar does not enlarge yet.
 - The viewer's own profile is shown as anyone's, without "You", its own empty texts or Notifications.
 - "Tagged as" without tags says "No tags yet", where iOS shows only its "+". A nameless profile's title is "Unnamed", where
   iOS's is empty.
@@ -819,6 +822,46 @@ Where it departs from iOS:
 Covered by `ProfileViewModelsTest`, `ProfileTabTest`, `ProfileLinksTest`, `ProfileStatusTest` and `SyntheticNexusTest` (JVM)
 and by `ProfileJourneyTest`, `ProfileListsTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
 
+### Pictures and attachments
+
+Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMedia`, `Avatar`), as the iPhone app's
+`ImageLoader`, `MediaAttachmentsView` and `AvatarView` do.
+
+- Loading: `Pictures` is iOS's `ImageLoader` over [Coil](https://coil-kt.github.io/coil/), one for the process. A picture is
+  decoded at the first of iOS's size steps (64 to 2048 pixels) that covers what is drawn, never larger than it is. Up to
+  64 MB stay decoded in memory, looked up while composing, so a row that scrolls back has its picture in its first frame;
+  up to 256 MB stay on disk. Requests for the same picture share one load, which runs on when the row that asked is gone, and
+  requests for two sizes of it share one download. What a row shows belongs to the address it asks for, so a reused row
+  never shows another's picture.
+- A failure is not remembered: the picture is asked for again when it next comes on screen. Coil by itself would keep a 404,
+  and a file it cannot decode, on disk and answer from there; `PictureHttp` turns every answer but 200 into a failure before
+  Coil sees it, and `Pictures` removes what could not be decoded.
+- Where from: `PictureUrls.allows` lets through `https` addresses on the configured CDN's own host and port, without a user name
+  or password, and nothing else is ever asked for. `PictureHttp`'s client sends no cookie, credential or `Referer`, keeps no
+  cookie and follows no redirect, which could lead to another host.
+- Avatars: the profile's picture (`/static/avatar/…`) wherever an avatar is drawn; the initial, or the outline without a name,
+  while it loads, when it fails and without one. Always hidden from accessibility services.
+- Attachments, under a card's text and its reposted post, in the reposted post itself and on the post's own screen: one picture
+  whole at its own shape, at most 384 dp tall; several pictures and videos in two columns of 208 dp tiles, an odd last one
+  across both; at most four in a card, "+N" on the last, and all of them on the post's own screen (`PostMediaLayout`). A
+  picture's place is held while it loads and when it fails, at the shape it had when last seen, else at 16:10. A single
+  picture not seen before takes its own shape when it arrives, as on iOS: Nexus does not say what that is.
+- A video is a tile with its name, an audio file and any other file a row with its name, and its size when Nexus knows it
+  (0.x files only). None can be played or opened yet, so none has a Play button or a download arrow. Nothing in the media is
+  a control: a tap on a picture does what a tap on the card does.
+- Which attachments: v1 addresses are read by the shared crate's rules (`CrateV1MediaNames`) and asked for at
+  `/v1/static/files/`; only 0.x ones are looked up with `files/by_ids` (see [Nexus](#nexus)). When Nexus knows none of a
+  post's attachments, the card says how many there are.
+- TalkBack hears the attachments as one phrase of the card, in the place they are drawn: "2 pictures: a.png, b.png", then
+  videos, how many more there are, audio files and other files. A v1 file has no name but its hash, which is read out, as
+  on iOS.
+
+Where Android departs from iOS: no full-screen viewer, player or opening of files yet; the file being published is not
+shown from the device, as there is no publishing; the place of a picture seen before is held at its own shape.
+
+Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLoadsTest`, `PostMediaLayoutTest` and
+`SyntheticNexusTest` (JVM) and by `PicturesTest` and `MediaJourneyTest` (emulator).
+
 ### Synthetic feed (debug)
 
 `app/src/debug/` swaps the application for `DebugPubkyApplication`, whose container reads Home through
@@ -832,7 +875,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   holds and pages on from its cursor. Each older page asked for by time repeats the two posts before
   its cursor; one asked for by offset (Popularity) starts at that offset and repeats none. The last page is short.
   Among them: tags, a reply, the viewer's own repost, a quote, a long post, an author without a name and one without a
-  profile, a deleted post, attachments, reposts of a deleted and of a missing post, and each case of
+  profile, a deleted post, reposts of a deleted and of a missing post, and each case of
   [post text](#post-text): markdown, mentions, links under `example.com`, and other schemes that stay text.
 - Threads: every post has as many replies as it counts. Post 5 ("Line 1 of a long synthetic post") has 62, more than a
   page; the last is post 2 of the feed and the first has two replies of its own. Post 6 has none. Post 17 answers a
@@ -846,6 +889,12 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   pages for My network; and from post 20 on the plain posts take turns at being an image, a video, a link, a file, an
   article or a note and say so. Collections are listed only when asked for. Me holds the viewer's one repost, so Me with
   Images is empty.
+- Attachments and pictures (`SyntheticPictures`): post 10 has two pictures, one of each file format, and post 19 reposts it. From post
+  20 on: a wide (20), a tall (27) and two partly transparent pictures (33, 39); one that takes 4 seconds (25), one that is
+  missing (26, 404) and one that is no picture (32); two, three, five and six attachments (28, 33, 34, 41), and four with a video
+  (35); videos (21, 42), audio files (30) and documents (23, 37) of both formats. Ada and Bo have a picture, Cy's is
+  missing and Fay's is slow. The pictures are plain coloured PNGs drawn on the device; an interceptor in front of the
+  network answers for the CDN, so no connection is opened. Their disk cache is `pictures-synthetic/`.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
@@ -861,7 +910,7 @@ Where Android departs from iOS, and why:
   [above](#filters).
 - The card has no collect pill or menu (no writes yet). It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
-- Attachments are a count, not media, until media previews come. Articles and collections show their raw content; iOS
+- Articles and collections show their raw content; iOS
   parses them. The synthetic feed's articles are plain text and its collections an
   envelope of their own; real ones wait for M3.
 - Which post a card's tags and counts belong to treats an original of kind `collection` as a collection by its kind
@@ -898,8 +947,8 @@ The bootstrap, bookmarks, hot, search and notifications come in later slices.
   `/v1/static/files/`; only 0.x attachments go to `v0/files/by_ids`. Which v1 URIs name media, and their type, is the
   crate's `v1_media_filename` and `media_type_for_filename`; the repository takes them as `V1MediaNames`. In the app
   that is `CrateV1MediaNames`, over `rust-adapter`'s `V1MediaRules` (which turns the one failure the bindings raise
-  for these, a string with a lone surrogate, into "not media" and `application/octet-stream`). No build uses it yet:
-  the debug build's synthetic feed has no v1 media and brings its own names. The JVM tests cannot load the crate and
+  for these, a string with a lone surrogate, into "not media" and `application/octet-stream`). The debug
+  build's synthetic feed, the only one so far, uses it too. The JVM tests cannot load the crate and
   use `CrateRulesV1MediaNames` (`src/sharedTest/`), a stand-in that follows the crate's own checks: a 52-character
   z-base32 owner ending in `y` or `o`, a 26-character Crockford hash whose two padding bits are zero, no query or
   fragment.

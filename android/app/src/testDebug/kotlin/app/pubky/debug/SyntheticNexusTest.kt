@@ -1,5 +1,6 @@
 package app.pubky.debug
 
+import app.pubky.nexus.CrateRulesV1MediaNames
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedKind
 import app.pubky.nexus.FeedReach
@@ -8,15 +9,20 @@ import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusFilesByIdsBody
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.SocialUri
+import app.pubky.nexus.TimelinePost
 import app.pubky.nexus.UserStreamSource
 import app.pubky.posttext.InAppLinkResolver
 import app.pubky.posttext.PostContentParser
 import app.pubky.posttext.PostLink
+import app.pubky.pictures.PictureUrls
 import app.pubky.posttext.TextStyleMark
 import app.pubky.profile.ProfileTab
 import kotlinx.coroutines.test.runTest
+import okhttp3.Request
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -39,7 +45,7 @@ class SyntheticNexusTest {
 
     /** Home's reads over [nexus], as the debug build wires them, with the cache activated for the synthetic viewer. */
     private suspend fun repository(nexus: SyntheticNexus, root: File = folder.root, now: Long = this.now): NexusRepository {
-        val source = syntheticHomeFeed(root, nexus)
+        val source = syntheticHomeFeed(root, nexus, CrateRulesV1MediaNames)
         val repository = NexusRepository(
             client = NexusClient(source.transport),
             endpoints = NexusEndpoints(source.configuration),
@@ -54,7 +60,7 @@ class SyntheticNexusTest {
 
     @Test
     fun itsCacheIsNotTheOneRealAccountsUseAndItsHostNeverResolves() {
-        val feed = syntheticHomeFeed(folder.root, source())
+        val feed = syntheticHomeFeed(folder.root, source(), CrateRulesV1MediaNames)
         assertNotEquals(NexusCache.DIRECTORY_NAME, feed.cacheDirectory.name)
         assertEquals(folder.root, feed.cacheDirectory.parentFile)
         assertTrue(URI(SyntheticNexus.CONFIGURATION.nexusUrl).host.endsWith(".invalid"))
@@ -307,6 +313,53 @@ class SyntheticNexusTest {
         val friends = FeedFilter(reach = FeedReach.FRIENDS)
         assertTrue(runCatching { repository.fetchTimeline(friends, viewer) }.exceptionOrNull() is NexusException.Network)
         assertTrue(repository.fetchTimeline(friends, viewer).posts.isNotEmpty())
+    }
+
+    /** The feed mixes both file formats, in posts and in the posts they repost. */
+    @Test
+    fun everyAttachmentIsResolvedAndOnlyLegacyOnesAreLookedUp() = runTest(timeout = 10.seconds) {
+        val nexus = source()
+        val posts = repository(nexus).fetchPosts(nexus.compositeIds, SyntheticNexus.VIEWER.id).posts
+        for (post in posts) {
+            assertEquals(post.id, nexus.filesOf(post.id).map { it.uri to it.name }, post.attachments.map { it.uri to it.name })
+        }
+        val quote = posts.first { it.original?.attachments.orEmpty().isNotEmpty() }
+        assertEquals("a reposted post's too", nexus.filesOf(SyntheticNexus.compositeId(SyntheticNexus.ADA, 10)).map { it.uri }, quote.original?.attachments?.map { it.uri })
+
+        val all = posts.flatMap { nexus.filesOf(it.id) }
+        assertEquals(setOf(true, false), all.map { it.isLegacy }.toSet())
+        val lookups = synchronized(nexus.requests) { nexus.requests.filter { "files/by_ids" in it.url } }
+        val asked = lookups.flatMap { NexusClient.json.decodeFromString(NexusFilesByIdsBody.serializer(), checkNotNull(it.body).decodeToString()).uris }
+        assertEquals(all.filter { it.isLegacy }.map { it.uri }.toSet(), asked.toSet())
+        assertEquals("no v1 address is looked up", emptyList<String>(), asked.filter(SocialUri::isV1Address))
+    }
+
+    @Test
+    fun itsPicturesAreAnsweredHereAtTheAddressesTheAppBuildsAndTheMissingAndCorruptOnesFail() = runTest(timeout = 10.seconds) {
+        val nexus = source()
+        val urls = PictureUrls(SyntheticNexus.CONFIGURATION)
+        fun answer(url: String): ByteArray? = runCatching {
+            nexus.pictures.client.newCall(Request.Builder().url(url).build()).execute().use { it.body.bytes() }
+        }.getOrNull()
+        val posts: List<TimelinePost> = repository(nexus).fetchPosts(nexus.compositeIds, SyntheticNexus.VIEWER.id).posts
+        val seen = mutableSetOf<SyntheticPicture>()
+        for (post in posts) {
+            for ((file, details) in nexus.filesOf(post.id).zip(post.attachments)) {
+                val picture = file.picture ?: continue
+                seen += picture
+                val url = urls.attachment(details)
+                assertTrue(url, urls.allows(url))
+                assertEquals(url, !file.isLegacy, "/v1/static/files/" in url)
+                val body = answer(url)
+                assertEquals(url, picture == SyntheticPicture.MISSING, body == null)
+                val isPng = body?.take(4) == listOf(0x89.toByte(), 'P'.code.toByte(), 'N'.code.toByte(), 'G'.code.toByte())
+                assertEquals(url, picture != SyntheticPicture.MISSING && picture != SyntheticPicture.CORRUPT, isPng)
+            }
+        }
+        assertEquals(SyntheticPicture.entries.toSet(), seen)
+        val avatars = repository(nexus).fetchPosts(nexus.compositeIds, SyntheticNexus.VIEWER.id).posts.mapNotNull { it.author }.distinctBy { it.id }
+        assertTrue(answer(checkNotNull(urls.avatar(avatars.first { it.id == SyntheticNexus.ADA.id }))) != null)
+        assertTrue(answer(checkNotNull(urls.avatar(avatars.first { it.id == SyntheticNexus.CY.id }))) == null)
     }
 
     @Test

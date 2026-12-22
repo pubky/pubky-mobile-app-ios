@@ -53,6 +53,20 @@ object TestTags {
     /** The text of the post in a preview: a reposted post's, or a parent's. */
     const val POST_PREVIEW_TEXT = "post.previewText"
 
+    /** A post's attachments, and one of them by its file's URI. */
+    const val POST_MEDIA = "post.media"
+
+    fun media(uri: String): String = "post.media.$uri"
+
+    /** The "+N" of a card that leaves pictures or videos out. */
+    const val POST_MEDIA_MORE = "post.mediaMore"
+
+    // What is drawn in the place of a picture attachment, and an avatar's picture once it is there.
+    const val PICTURE_LOADED = "picture.loaded"
+    const val PICTURE_LOADING = "picture.loading"
+    const val PICTURE_FAILED = "picture.failed"
+    const val AVATAR_PICTURE = "avatar.picture"
+
     // A post's detail and its thread.
     const val SCREEN_POST = "screen.postDetail"
     const val POST_DETAIL_BACK = "postDetail.back"

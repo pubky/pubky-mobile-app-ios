@@ -1,6 +1,7 @@
 package app.pubky
 
 import android.content.ComponentCallbacks2
+import android.content.Context
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.home.HomeUiState
 import app.pubky.nexus.NexusCache
@@ -11,6 +12,9 @@ import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.V1MediaNames
+import app.pubky.pictures.PictureSource
+import app.pubky.pictures.PictureUrls
+import app.pubky.pictures.Pictures
 import app.pubky.rustadapter.PublicReads
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,6 +35,8 @@ class HomeFeedSource(
     val v1MediaNames: V1MediaNames,
     /** The cache's directory: one [NexusCache] is built over it, here, for the life of the process. */
     val cacheDirectory: File,
+    /** Where the pictures of its people and posts come from, at [configuration]'s CDN. */
+    val pictures: PictureSource,
 )
 
 /**
@@ -71,12 +77,21 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
         NexusReader(source.viewer, repository)
     }
 
+    private var builtPictures: Pictures? = null
+
+    /** The feed's pictures, built on first use and kept for the process, as [nexusCache] is; null without a feed. */
+    @Synchronized
+    fun pictures(context: Context): Pictures? {
+        val source = homeFeedSource ?: return null
+        return builtPictures ?: Pictures(context, PictureUrls(source.configuration), source.pictures).also { builtPictures = it }
+    }
+
     fun homeUiState(): HomeUiState = HomeUiState(titleRes = R.string.app_name)
 
     /**
      * The system asked the app to use less memory ([ComponentCallbacks2.onTrimMemory]): the cache's memory layer is
      * emptied when [level] calls for it. Its files still answer, so nothing shown is lost. A cache that was never built
-     * is not built for this.
+     * is not built for this. Decoded pictures go too, without this: Coil listens for itself.
      */
     fun onTrimMemory(level: Int) {
         if (!trimsNexusMemory(level) || !nexusCacheHolder.isInitialized()) return

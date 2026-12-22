@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -23,6 +25,7 @@ import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
 import app.pubky.home.homeTimelineHolder
 import app.pubky.home.link
+import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
 import app.pubky.profile.UserProfileRoute
@@ -55,61 +58,63 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
     val openPost: (PostLink.Post) -> Unit = remember(navController) { { navController.openPost(it) } }
     val openProfile: (PostLink.Profile) -> Unit = remember(navController) { { navController.openProfile(it) } }
     val reader = container.homeReader
-    Scaffold(
-        // Tags double as resource IDs, so UI Automator finds what Compose tests find.
-        modifier = Modifier.semantics { testTagsAsResourceId = true },
-        containerColor = PubkyColors.Background,
-        bottomBar = {
-            PubkyBottomBar(
-                selected = selected,
-                onSelect = { navController.select(it, alreadySelected = it == selected) },
-            )
-        },
-    ) { padding ->
-        NavHost(
-            navController = navController,
-            startDestination = TopLevelDestination.Start.graphRoute,
-            modifier = Modifier.padding(padding).consumeWindowInsets(padding),
-        ) {
-            TopLevelDestination.entries.forEach { destination ->
-                navigation(startDestination = destination.startRoute, route = destination.graphRoute) {
-                    composable(destination.startRoute) {
-                        when (destination) {
-                            TopLevelDestination.Home -> {
-                                // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
-                                if (reader != null) {
-                                    HomeTimelineRoute(reader, openPost, openProfile)
-                                } else {
-                                    HomeScreen(state = container.homeUiState())
+    CompositionLocalProvider(LocalPictures provides container.pictures(LocalContext.current)) {
+        Scaffold(
+            // Tags double as resource IDs, so UI Automator finds what Compose tests find.
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
+            containerColor = PubkyColors.Background,
+            bottomBar = {
+                PubkyBottomBar(
+                    selected = selected,
+                    onSelect = { navController.select(it, alreadySelected = it == selected) },
+                )
+            },
+        ) { padding ->
+            NavHost(
+                navController = navController,
+                startDestination = TopLevelDestination.Start.graphRoute,
+                modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+            ) {
+                TopLevelDestination.entries.forEach { destination ->
+                    navigation(startDestination = destination.startRoute, route = destination.graphRoute) {
+                        composable(destination.startRoute) {
+                            when (destination) {
+                                TopLevelDestination.Home -> {
+                                    // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
+                                    if (reader != null) {
+                                        HomeTimelineRoute(reader, openPost, openProfile)
+                                    } else {
+                                        HomeScreen(state = container.homeUiState())
+                                    }
                                 }
+                                else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                             }
-                            else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                         }
-                    }
-                    if (destination == TopLevelDestination.Home && reader != null) {
-                        composable(PostRoute.pattern) { entry ->
-                            val post = PostRoute.post(entry.arguments) ?: return@composable
-                            // Home is always under its posts; as on iOS, a post it has loaded shows at once.
-                            val home = remember(entry) { navController.getBackStackEntry(destination.startRoute) }
-                            val feed = homeTimelineHolder(reader, home)
-                            PostDetailRoute(
-                                reader = reader,
-                                post = post,
-                                seed = { feed.state.value.posts.firstOrNull { it.link == post } },
-                                openPost = openPost,
-                                openProfile = openProfile,
-                                back = { navController.back(entry) },
-                            )
-                        }
-                        composable(ProfileRoute.pattern) { entry ->
-                            val profile = ProfileRoute.profile(entry.arguments) ?: return@composable
-                            UserProfileRoute(
-                                reader = reader,
-                                pubky = profile.pubky,
-                                openPost = openPost,
-                                openProfile = openProfile,
-                                back = { navController.back(entry) },
-                            )
+                        if (destination == TopLevelDestination.Home && reader != null) {
+                            composable(PostRoute.pattern) { entry ->
+                                val post = PostRoute.post(entry.arguments) ?: return@composable
+                                // Home is always under its posts; as on iOS, a post it has loaded shows at once.
+                                val home = remember(entry) { navController.getBackStackEntry(destination.startRoute) }
+                                val feed = homeTimelineHolder(reader, home)
+                                PostDetailRoute(
+                                    reader = reader,
+                                    post = post,
+                                    seed = { feed.state.value.posts.firstOrNull { it.link == post } },
+                                    openPost = openPost,
+                                    openProfile = openProfile,
+                                    back = { navController.back(entry) },
+                                )
+                            }
+                            composable(ProfileRoute.pattern) { entry ->
+                                val profile = ProfileRoute.profile(entry.arguments) ?: return@composable
+                                UserProfileRoute(
+                                    reader = reader,
+                                    pubky = profile.pubky,
+                                    openPost = openPost,
+                                    openProfile = openProfile,
+                                    back = { navController.back(entry) },
+                                )
+                            }
                         }
                     }
                 }

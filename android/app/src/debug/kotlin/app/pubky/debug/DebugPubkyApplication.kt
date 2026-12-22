@@ -6,6 +6,9 @@ import android.os.Bundle
 import app.pubky.AppContainer
 import app.pubky.HomeFeedSource
 import app.pubky.PubkyApplication
+import app.pubky.nexus.CrateV1MediaNames
+import app.pubky.nexus.V1MediaNames
+import app.pubky.pictures.PictureSource
 import java.io.File
 
 /**
@@ -66,12 +69,18 @@ class DebugPubkyApplication : PubkyApplication() {
  * Home's feed in the debug build: [nexus] as [SyntheticNexus.VIEWER], cached in its own directory under [cacheRoot],
  * never the directory real accounts will use ([app.pubky.nexus.NexusCache.DIRECTORY_NAME]).
  */
-fun syntheticHomeFeed(cacheRoot: File, nexus: SyntheticNexus): HomeFeedSource = HomeFeedSource(
+fun syntheticHomeFeed(
+    cacheRoot: File,
+    nexus: SyntheticNexus,
+    /** The crate's rules, as for real posts; the JVM tests, which cannot load the crate, bring a stand-in. */
+    v1MediaNames: V1MediaNames = CrateV1MediaNames,
+): HomeFeedSource = HomeFeedSource(
     viewer = SyntheticNexus.VIEWER.id,
     transport = nexus,
     configuration = SyntheticNexus.CONFIGURATION,
-    v1MediaNames = SyntheticNexus.NO_V1_MEDIA,
+    v1MediaNames = v1MediaNames,
     cacheDirectory = File(cacheRoot, SyntheticNexus.CACHE_DIRECTORY_NAME),
+    pictures = PictureSource(nexus.pictures.client, File(cacheRoot, SyntheticNexus.PICTURE_DIRECTORY_NAME)),
 )
 
 /**
