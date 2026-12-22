@@ -659,7 +659,9 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
   author; "Open profile of …" for a mention or a profile link, by name once it is known), and not also a link inside the
   text. A mention of the card's own author is not offered twice. "Open 2 pictures" and "Open file …" are actions too. A card
   offers its first 24 links and files, at most 12 of them files, so 28 actions at most with its author, the reposted post and the
-  pictures of the two: Compose fails on an item with 32 or more. Later links and files can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule
+  pictures of the two: Compose fails on an item with 32 or more. In a list, later links and files can only be tapped. On the post's own
+  screen, and in each block of an article there, "More links" is offered after 23 links and puts the next ones in their place, starting over
+  after the last; files after the twelfth can only be tapped there too. Errors are polite live regions. Buttons keep their design height (Try again's capsule
   is 40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
   reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
 
@@ -756,8 +758,25 @@ Where it departs from iOS:
 - An internationalised host is shown, and opened, in its ASCII form (`xn--…`). What iOS shows was not checked.
 - Common named character references (`&amp;`, `&mdash;`…) are read, not all of HTML's; numeric ones are.
 - Line breaks and spaces inside inline code are kept as typed. What iOS does with them was not checked.
-- A web link opens at once. iOS asks "Leave Pubky?" first unless that setting is off; Android has no settings yet.
+- A web link asks ["Leave Pubky?"](#leave-pubky) first, as on iOS.
 - Text cannot be selected, and the viewer's own mention takes Nexus's name (iOS prefers the profile saved on the device).
+
+### Leave Pubky?
+
+A web link somebody else wrote opens only after a question, as iOS's `ExternalLinkGate`: "Leave Pubky?", the whole address, "Open
+<host>" and "Cancel". The address is the destination itself, because the words of a link, an article's or a profile's, need not
+say where it goes. `ExternalLinkGate` (`app.pubky.navigation`) wraps the shell, and `LocalExternalLinks` is the only thing in it that
+opens web links: those of post text, articles, bios and a profile's Links section, and a post's files.
+
+- It follows the viewer's `privacy.showConfirm`, on unless they turned it off ([Viewer preferences](#viewer-preferences)), and reads it
+  at each tap. Nothing on Android changes it yet.
+- iOS opens pages of pubky.app without asking in one place, a profile's Links section, and so does this. The web app skips the question for
+  them everywhere. `mailto:` and `tel:`, which only that section opens, do not ask.
+- The question survives a rotation and closes with the shell, at a login's end say. Its address is never in Android's saved state, since a
+  link can carry an invite or an access token, so it is closed after process death. The sign-in screen's own links do not ask.
+
+Covered by `ExternalLinksTest` (JVM), and by `ExternalLinkGateTest`, `PostTextJourneyTest`, `EnvelopeJourneyTest` and
+`MediaViewerJourneyTest` (emulator).
 
 ### Post detail
 
@@ -815,7 +834,7 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
   with its links, a pill that copies the pubky, one that shares the pubky.app address, and the status; "Tagged as"; the
   links; and the first posts. The other tabs are titled lists with their counts and iOS's empty texts. Articles and collections
   have the [cards](#articles-and-collections) they have on Home.
-- Links in the Links section: a web address opens in the browser, `mailto:` and `tel:` in the mail app and the dialler, and
+- Links in the Links section: a web address opens in the browser, after ["Leave Pubky?"](#leave-pubky) unless it is on pubky.app, `mailto:` and `tel:` in the mail app and the dialler, and
   a pubky.app address of a profile or post in the app. Any other scheme has no row.
 - A pubky Nexus does not know says "This content isn't available." with Retry; its tabs still open.
 - The user and the first page of each list of people are cache first, as Home's list is; tags are not cached and do not
@@ -846,7 +865,7 @@ Where it departs from iOS:
 - A tab is at least 48 dp wide, so on a narrow phone the tabs scroll sideways.
 - iOS counts the entries it kept, so one bad entry in a full page of people or tags ends its list; it also keeps a page
   asked for before a refresh. A lookup of taggers that failed is made again here, and not on iOS.
-- A web link opens at once, without "Leave Pubky?", and one whose host a browser would rewrite (`127.1`) has no row.
+- A web link whose host a browser would rewrite (`127.1`) has no row.
 
 Covered by `ProfileViewModelsTest`, `ProfileTabTest`, `ProfileLinksTest`, `ProfileStatusTest` and `SyntheticNexusTest` (JVM)
 and by `ProfileJourneyTest`, `ProfileListsTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
@@ -907,7 +926,6 @@ Where Android departs from iOS:
 
 - No player yet, so a video's page in the viewer says what it is, where iOS plays it.
 - Pictures and files are actions of the card's one item, where VoiceOver finds a button for each.
-- A file opens at once, as every web link here does: "Leave Pubky?" is not on Android yet.
 - The viewer leaves the status bar visible: hiding it would move the list behind. A pulled picture follows the finger exactly and zoom
   stops at its limits, without iOS's rubber band.
 - The file being published is not shown from the device, as there is no publishing; the place of a picture seen before is held at its
@@ -951,7 +969,7 @@ Where Android departs from iOS:
 - The card above a reply, which iOS does not have, is an article's or a collection's too.
 - A table is one line of text to a row, HTML stays as typed and footnotes are not read. A bulleted list inside a numbered one keeps its bullets;
   iOS numbers it.
-- The parts of an open article are separate items for TalkBack. Its links open without "Leave Pubky?", and its text cannot be selected.
+- The parts of an open article are separate items for TalkBack, and its text cannot be selected.
 - An excerpt is cut after 1,000 characters, at a space where there is one, before the three lines are.
 
 Covered by `ArticleContentTest`, `ArticleMarkdownTest`, `PostCoversTest`, `PostLinkHandlerTest` and `PostPresentationTest` (JVM) and by
@@ -1565,8 +1583,8 @@ a small display.
 
 ## Viewer preferences
 
-`ViewerPreferences` (`app.pubky.preferences`) knows whom the signed-in viewer muted and whether they blur moderated content,
-which a signed-in Home needs before it may show anything. It is the reading half of iOS's `PreferencesModel` and
+`ViewerPreferences` (`app.pubky.preferences`) knows whom the signed-in viewer muted, whether they blur moderated content and
+whether a web link asks ["Leave Pubky?"](#leave-pubky), which a signed-in Home needs before it may show anything. It is the reading half of iOS's `PreferencesModel` and
 `PreferencesSyncService`. `AccountGraph` constructs it, as the engine's `AccountData`, and calls `load(login)` once signed in and
 on each return to the front; only the debug build's [real account](#real-account-debug) does so yet. The shell shows only
 once it is `Known` for the signed-in account ([Account screens](#account-screens)). **It never writes to the homeserver**: no
@@ -1574,7 +1592,7 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
 
 | Read | From |
 |------|------|
-| Settings | `/priv/app.pubky/v1/settings.json` through the session; only when that is missing, the public `/pub/pubky.app/settings.json`. Only `privacy.blurCensored`, `updatedAt` and `version` are kept. A missing field has its default (blur on). What is not a JSON object is a failure. |
+| Settings | `/priv/app.pubky/v1/settings.json` through the session; only when that is missing, the public `/pub/pubky.app/settings.json`. Only `privacy.blurCensored`, `privacy.showConfirm`, `updatedAt` and `version` are kept. A missing field has its default (both on). What is not a JSON object is a failure. |
 | Mutes | The names in `/priv/social/v1/mutes/`, all pages, with no 0.x fallback. No directory is no mutes. A name that is no pubky is ignored. |
 
 | `state` | When |
@@ -1588,7 +1606,7 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
   when they are strictly newer (iOS's and web's rule) or the homeserver has none. At the same stamp the homeserver's win,
   where iOS keeps its own and pushes them: nothing on Android changes them.
 - The copy (`ViewerPreferencesStore`) is a JSON file per account in `noBackupFilesDir/viewer-preferences/`, replaced
-  atomically. It names its pubky, and one that is damaged or another account's counts as none. It holds no credential, so it
+  atomically. It names its pubky, and one that is damaged or another account's counts as none; one saved before the link setting was read means on. It holds no credential, so it
   is not encrypted. Activating another account removes the others' copies, an explicit sign-out all of them; a refused grant
   leaves them.
 - An answer counts only while its login is current, in the holder too, so a late one changes neither state nor disk. A

@@ -54,3 +54,6 @@ data class HomeTimelineState(
  * screen's state so that a screen rebuilt after process death can return to the same post when it is shown again.
  */
 data class ScrollAnchor(val postId: String, val offset: Int)
+
+/** What a load that something else cancelled leaves behind when it started from this: not loading, which only a running one is. */
+internal fun LoadPhase.unlessLoading(): LoadPhase = if (this == LoadPhase.Loading) LoadPhase.Idle else this

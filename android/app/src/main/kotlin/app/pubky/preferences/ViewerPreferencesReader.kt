@@ -22,6 +22,8 @@ data class ViewerSettings(
     /** Epoch milliseconds of the last change. */
     val updatedAt: Long = 0,
     val version: Long = 1,
+    /** `privacy.showConfirm`: a web link asks "Leave Pubky?" before it opens. */
+    val confirmsLinks: Boolean = true,
 ) {
     /** Web's conflict rule: a higher version, or the same version with a newer stamp. */
     fun isNewerThan(other: ViewerSettings): Boolean =
@@ -32,10 +34,12 @@ data class ViewerSettings(
         fun parse(text: String): ViewerSettings? {
             val json = decodeRecord(text.encodeToByteArray()) ?: return null
             val default = ViewerSettings()
+            val privacy = json["privacy"] as? JsonObject
             return ViewerSettings(
-                blursModerated = (json["privacy"] as? JsonObject)?.boolean("blurCensored") ?: default.blursModerated,
+                blursModerated = privacy?.boolean("blurCensored") ?: default.blursModerated,
                 updatedAt = json.wholeNumber("updatedAt") ?: default.updatedAt,
                 version = json.wholeNumber("version") ?: default.version,
+                confirmsLinks = privacy?.boolean("showConfirm") ?: default.confirmsLinks,
             )
         }
 

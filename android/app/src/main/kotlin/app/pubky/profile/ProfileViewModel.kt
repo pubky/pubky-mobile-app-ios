@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.pubky.home.LoadPhase
+import app.pubky.home.unlessLoading
 import app.pubky.nexus.LocalFirstRead
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
@@ -52,9 +53,9 @@ class ProfileViewModel(
 
     private var loadJob: Job? = null
 
-    /** Loads the profile the first time the screen shows; later calls do nothing. */
+    /** Loads the profile the first time the screen shows, and again while none has been loaded; else does nothing. */
     fun onAppear() {
-        if (loadJob == null) load(force = false)
+        if (state.value.phase == LoadPhase.Idle && loadJob?.isActive != true) load(force = false)
     }
 
     /** Pull to refresh, and the retry of a failed load: asks Nexus whatever the cache holds. */
@@ -71,6 +72,7 @@ class ProfileViewModel(
     }
 
     private suspend fun performLoad(force: Boolean) {
+        val before = state.value.phase
         try {
             if (!force) {
                 val cached = reader.read { repository, _ -> repository.cachedUser(pubky, reader.viewer) }
@@ -83,7 +85,11 @@ class ProfileViewModel(
             show(user)
         } catch (error: NexusException) {
             currentCoroutineContext().ensureActive()
-            if (error is NexusException.Cancelled) return
+            if (error is NexusException.Cancelled) {
+                // As Home's: nothing failed, and appearing again loads it.
+                mutableState.update { if (it.phase == LoadPhase.Loading) it.copy(phase = before.unlessLoading()) else it }
+                return
+            }
             mutableState.update { if (it.user == null) it.copy(phase = LoadPhase.Failed(error)) else it }
         }
     }

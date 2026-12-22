@@ -5,13 +5,16 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import app.pubky.nexus.NexusTag
 
 /**
- * What the viewer has chosen about other people's posts, read only. Both are read while composing, so an implementation
+ * What the viewer has chosen about other people's posts, read only. All of it is read while composing, so an implementation
  * whose answers change backs them with snapshot state; the set may be replaced or changed in place. The synthetic
  * feed's is fixed (`SyntheticViewerPolicy`); a real account's is [app.pubky.preferences.PreferencesPolicy].
  */
 interface ViewerPolicy {
     /** The Privacy setting "Blur censored posts or profile pictures", on unless the viewer turned it off. */
     val blursModerated: Boolean
+
+    /** The Privacy setting "Show confirmation before redirecting": "Leave Pubky?" before a web link opens, on unless the viewer turned it off. */
+    val confirmsLinks: Boolean get() = true
 
     /** The pubkys the viewer muted. */
     val mutedAuthors: Set<String>
@@ -32,6 +35,9 @@ class Protections(
 ) {
     /** The composite post ids, and the pubkys for avatars, the viewer chose to see. */
     private val revealed = mutableStateSetOf<String>()
+
+    /** Whether a web link asks "Leave Pubky?" before it opens. */
+    val confirmsLinks: Boolean get() = policy?.confirmsLinks ?: true
 
     private val blurs: Boolean get() = policy?.blursModerated ?: true
 

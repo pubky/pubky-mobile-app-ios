@@ -91,6 +91,10 @@
 
     <!-- A web link was tapped and no app on the device opens web pages. -->
     <string name="post_link_no_browser">No app can open this link.</string>
+    <!-- Asked before a web link opens, above its whole address (iOS ExternalLinkGate); the button names the host. -->
+    <string name="leave_title">Leave Pubky?</string>
+    <string name="leave_open">Open %1$s</string>
+    <string name="leave_cancel">Cancel</string>
 
     <!-- What TalkBack says for a card and its parts (iOS's VoiceOver labels). -->
     <!-- The number of pictures and videos a card leaves out, on the last one it shows; and how it is said. -->
@@ -128,6 +132,8 @@
     <string name="post_a11y_open_original">Open the original post</string>
     <!-- The card's action for a web link in its text: the link's host, or its address when two links share a host. -->
     <string name="post_a11y_open_link">Open link: %1$s</string>
+    <!-- On a post\'s own screen, puts the next links of the post in the place of the ones offered. -->
+    <string name="post_a11y_more_links">More links</string>
     <!-- The card's action for its author, and for a mention or profile link in its text. -->
     <string name="post_a11y_open_profile">Open profile of %1$s</string>
     <plurals name="post_a11y_tags">

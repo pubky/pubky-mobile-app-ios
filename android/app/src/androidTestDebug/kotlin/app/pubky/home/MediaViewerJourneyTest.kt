@@ -179,12 +179,21 @@ class MediaViewerJourneyTest {
         val id = SyntheticNexus.compositeId(SyntheticNexus.CY, 23)
         val files = nexus.filesOf(id)
         scrollTo(id)
-        for (file in files) inCard(TestTags.media(file.uri), id).assertHeightIsAtLeast(48.dp).performClick()
-        waitFor { started.size == 2 }
+        fun leave() {
+            val before = started.size
+            compose.onNodeWithTag(TestTags.LEAVE_OPEN).performClick()
+            waitFor { started.size == before + 1 && !exists(TestTags.LEAVE) }
+        }
+        for (file in files) {
+            inCard(TestTags.media(file.uri), id).assertHeightIsAtLeast(48.dp).performClick()
+            leave()
+        }
         val actions = actions(id).filter { action -> files.any { it.name in action.label } }
         assertEquals(files.map { context.getString(R.string.post_a11y_open_file, it.name) }, actions.map { it.label })
-        compose.runOnUiThread { for (action in actions) action.action() }
-        waitFor { started.size == 4 }
+        for (action in actions) {
+            compose.runOnUiThread { action.action() }
+            leave()
+        }
         assertEquals((files + files).map { "https://synthetic-nexus.invalid${mainPath(it)}" }, started.map { it.dataString })
         for (intent in started.toList()) {
             assertEquals(Intent.ACTION_VIEW, intent.action)

@@ -139,6 +139,7 @@ class EnvelopeJourneyTest {
         // A labelled link leads where it says, as an action of its own paragraph.
         val link = compose.onNodeWithTag(TestTags.articleBlock(0)).fetchSemanticsNode().config[SemanticsActions.CustomActions].single()
         compose.runOnUiThread { link.action() }
+        compose.onNodeWithTag(TestTags.LEAVE_OPEN).performClick()
         waitFor { started.size == 1 }
         assertEquals("https://docs.example.com/start", started.single().dataString)
         assertTrue("the card offers none of them", actions(v1Article).none { "example" in it.label })

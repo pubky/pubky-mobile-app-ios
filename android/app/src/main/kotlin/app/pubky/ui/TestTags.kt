@@ -93,6 +93,12 @@ object TestTags {
     /** What stands in for a moderated post or collection, in a card or a preview (iOS's identifier). */
     const val POST_MODERATED = "post.moderated"
 
+    // "Leave Pubky?", asked before a web link opens: the question, the address and its two buttons.
+    const val LEAVE = "leave"
+    const val LEAVE_ADDRESS = "leave.address"
+    const val LEAVE_OPEN = "leave.open"
+    const val LEAVE_CANCEL = "leave.cancel"
+
     // A post's detail and its thread.
     const val SCREEN_POST = "screen.postDetail"
     const val POST_DETAIL_BACK = "postDetail.back"

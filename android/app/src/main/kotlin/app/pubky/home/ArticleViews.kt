@@ -201,7 +201,7 @@ private fun BlockText(
     isHeading: Boolean = false,
     around: @Composable (text: @Composable () -> Unit) -> Unit = { it() },
 ) {
-    val actions = rememberLinkActions(listOf(text), links, mentionNames)
+    val actions = rememberLinkActions(listOf(text), links, mentionNames, reachesAll = true)
     Box(
         modifier.semantics(mergeDescendants = true) {
             if (isHeading) heading()

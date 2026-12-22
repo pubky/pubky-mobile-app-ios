@@ -8,6 +8,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.pubky.home.LoadPhase
 import app.pubky.home.PagingEnd
+import app.pubky.home.unlessLoading
 import app.pubky.nexus.LocalFirstRead
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusPolicy
@@ -59,8 +60,9 @@ class UserListViewModel(
 
     private val end = PagingEnd(NexusPolicy.USERS_PER_PAGE, byOffset = true)
 
+    /** Loads the list the first time it shows, and again while none has been loaded; else does nothing. */
     fun onAppear() {
-        if (loadJob == null) load(force = false)
+        if (state.value.phase == LoadPhase.Idle && loadJob?.isActive != true) load(force = false)
     }
 
     /** Pull to refresh, and the retry of a failed first load. */
@@ -80,6 +82,7 @@ class UserListViewModel(
     }
 
     private suspend fun performLoad(force: Boolean) {
+        val before = state.value.phase
         try {
             if (!force) {
                 val cached = reader.read { repository, _ -> repository.cachedUsers(source, pubky, reader.viewer) }
@@ -92,7 +95,11 @@ class UserListViewModel(
             replace(page)
         } catch (error: NexusException) {
             currentCoroutineContext().ensureActive()
-            if (error is NexusException.Cancelled) return
+            if (error is NexusException.Cancelled) {
+                // As Home's: nothing failed, and appearing again loads it.
+                mutableState.update { if (it.phase == LoadPhase.Loading) it.copy(phase = before.unlessLoading()) else it }
+                return
+            }
             mutableState.update { if (it.users.isEmpty()) it.copy(phase = LoadPhase.Failed(error)) else it }
         }
     }
