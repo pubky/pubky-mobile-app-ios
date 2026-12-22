@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Signing in, waiting, restoring and failing, worded as iOS's SignInView, WaitingForRingView and StatusViews. -->
+<resources>
+    <string name="wallet_ring" translatable="false">Pubky Ring</string>
+    <string name="wallet_bitkit" translatable="false">Bitkit</string>
+
+    <!-- What a screen reader calls the sign-in screen. -->
+    <string name="sign_in_pane">Sign in</string>
+    <!-- The title, on two lines: "Unlock" in the brand colour, then "the web." -->
+    <string name="sign_in_title_brand">Unlock</string>
+    <string name="sign_in_title_rest">the web.</string>
+    <string name="sign_in_lead">Your keys, your content, your rules.</string>
+    <string name="sign_in_ring">Sign in with Pubky Ring</string>
+    <string name="sign_in_bitkit">Sign in with Bitkit</string>
+    <string name="sign_in_preparing">Preparing…</string>
+
+    <!-- The footer's legal copy: the Terms, the Privacy Policy, the age limit and Pubky Core, each a link. -->
+    <string name="sign_in_legal">By joining, continuing, or creating a Pubky account, you agree to the %1$s, %2$s, and confirm you are %3$s Pubky is powered by %4$s and was built by Synonym Software, S.A. de C.V. ©2026. All rights reserved.</string>
+    <string name="sign_in_legal_terms">Terms of Service</string>
+    <string name="sign_in_legal_privacy">Privacy Policy</string>
+    <string name="sign_in_legal_age">over 18 years old.</string>
+    <string name="sign_in_legal_core" translatable="false">Pubky Core</string>
+    <string name="sign_in_age_title">Age minimum: 18</string>
+    <string name="sign_in_age_body">You can only use Pubky if you are over 18 years old.</string>
+    <string name="sign_in_age_ok">OK</string>
+    <string name="sign_in_synonym" translatable="false">Synonym</string>
+    <string name="sign_in_tether">a Tether company</string>
+    <string name="sign_in_github" translatable="false">GitHub</string>
+    <string name="sign_in_x" translatable="false">X</string>
+    <string name="sign_in_telegram" translatable="false">Telegram</string>
+
+    <!-- The sign-in screen's notice. -->
+    <string name="notice_cancelled_title">Sign-in cancelled</string>
+    <string name="notice_cancelled_detail">No changes were made. You can try again whenever you’re ready.</string>
+    <string name="notice_expired_title">Sign-in expired</string>
+    <string name="notice_expired_detail">That sign-in request is no longer valid. Start a new one to continue.</string>
+    <string name="notice_declined_title">Pubky Ring couldn’t complete the sign-in</string>
+    <string name="notice_declined_failed_detail">Ring reported that the authorization failed. Try again from the start.</string>
+    <string name="notice_declined_error_detail">Ring ran into an error while authorizing. Try again from the start.</string>
+    <string name="notice_ring_unavailable_title">Pubky Ring isn’t available</string>
+    <string name="notice_ring_missing_detail">Pubky Ring needs to be installed on this device to sign in. Install it, then try again.</string>
+    <string name="notice_ring_not_opened_detail">Pubky Ring is installed on this device but couldn’t be opened. Try again.</string>
+    <string name="notice_get_ring">Get Pubky Ring</string>
+    <string name="notice_bitkit_unavailable_title">Bitkit isn’t available</string>
+    <string name="notice_bitkit_missing_detail">Bitkit needs to be installed on this device to sign in with it. Install it, then try again.</string>
+    <string name="notice_bitkit_cannot_sign_in_detail">Bitkit on this device can’t sign you in right now. Try Pubky Ring instead.</string>
+    <string name="notice_bitkit_not_opened_detail">Bitkit is installed on this device but couldn’t be opened. Try again.</string>
+    <string name="notice_get_bitkit">Get Bitkit</string>
+    <string name="notice_failed_title">Sign-in failed</string>
+    <string name="notice_failed_detail">The sign-in couldn’t be completed. Check your connection and try again.</string>
+    <string name="notice_not_saved_title">Couldn’t save your session</string>
+    <string name="notice_not_saved_detail">Your approval was received but the session couldn’t be stored securely, so it was revoked. Try again.</string>
+    <string name="notice_permissions_upgrade_title">Update your permissions</string>
+    <string name="notice_permissions_upgrade_detail">Pubky needs updated permissions for the new data format, so you were signed out. Sign in again to approve them.</string>
+    <string name="notice_permissions_missing_title">Permissions not granted</string>
+    <string name="notice_permissions_missing_detail">Pubky needs all requested permissions to sign in. Make sure Pubky Ring or Bitkit is up to date and approve all permissions when you try again.</string>
+
+    <!-- Waiting for the wallet, whose name both texts take. -->
+    <string name="waiting_title">Waiting for %1$s</string>
+    <string name="waiting_body">Approve the request in %1$s, then come back to this app.</string>
+    <string name="waiting_cancel">Cancel</string>
+    <string name="finishing_title">Finishing sign-in…</string>
+    <string name="finishing_body">Confirming your approval with your homeserver.</string>
+
+    <string name="restoring_title">Restoring your session…</string>
+    <string name="account_sign_out">Sign Out</string>
+
+    <string name="restore_failed_title">Couldn’t restore your session</string>
+    <string name="restore_failed_store">Couldn’t read the saved session from this device’s secure storage.</string>
+    <string name="restore_failed_unreachable">Couldn’t reach your homeserver to check the saved session.</string>
+    <string name="restore_failed_not_checked">The saved session couldn’t be checked.</string>
+    <string name="restore_failed_migration">Couldn’t reach your homeserver to check the account update.</string>
+    <string name="restore_failed_profile">Could not determine the account profile. Try again.</string>
+    <string name="restore_failed_profile_timeout">Your session is saved, but account data is still loading. Try again.</string>
+    <string name="restore_failed_note">Your saved session is kept. You can retry, or sign out to remove it from this device.</string>
+    <string name="restore_failed_retry">Retry</string>
+
+    <!-- A sign-in the app was closed during. There is no session yet. -->
+    <string name="pending_failed_title">Couldn’t continue your sign-in</string>
+    <string name="pending_failed_body">The sign-in you started couldn’t be picked up again.</string>
+    <string name="pending_failed_note">You can retry, or start over with a new sign-in.</string>
+    <string name="pending_failed_start_over">Start over</string>
+
+    <string name="unusable_title">This session can’t be used</string>
+    <string name="unusable_unsupported">A saved session from another version of this app was found and this version can’t read it. Sign out to remove it, then sign in again.</string>
+    <string name="unusable_unreadable">The saved session on this device can no longer be read. Sign out to remove it, then sign in again.</string>
+
+    <string name="profile_missing_title">No profile yet</string>
+    <string name="profile_missing_body">This pubky has no profile yet, and creating one isn’t possible in the Android app yet.</string>
+    <string name="profile_missing_note">Once it has a profile, check again. To use another pubky, sign out.</string>
+    <string name="profile_missing_retry">Check again</string>
+</resources>

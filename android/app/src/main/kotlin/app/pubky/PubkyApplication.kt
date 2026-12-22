@@ -1,6 +1,9 @@
 package app.pubky
 
 import android.app.Application
+import android.content.Intent
+import androidx.compose.runtime.Composable
+import app.pubky.navigation.PubkyApp
 import app.pubky.rustadapter.PubkyCore
 
 /**
@@ -12,6 +15,15 @@ open class PubkyApplication : Application() {
 
     /** The container this build runs with. Called once, on first use of [container]. */
     protected open fun createContainer(): AppContainer = AppContainer()
+
+    /**
+     * What the activity opened with [intent] shows: the shell, signed in or not, as this build has no accounts yet. The debug
+     * build can show the account's screens instead (`src/debug/`).
+     */
+    @Composable
+    open fun Content(intent: Intent) {
+        PubkyApp(container = container)
+    }
 
     override fun onCreate() {
         super.onCreate()
