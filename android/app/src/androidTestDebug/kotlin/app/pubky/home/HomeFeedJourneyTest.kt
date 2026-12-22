@@ -1,13 +1,13 @@
 package app.pubky.home
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
-import androidx.compose.ui.test.then
-import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -17,9 +17,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.then
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.SavedStateHandle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.AppContainer
@@ -32,6 +35,7 @@ import app.pubky.ui.theme.PubkyTheme
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -41,9 +45,9 @@ import java.util.UUID
 
 /**
  * Home's feed on the debug build's synthetic Nexus (no network), driven as a reader would: R1's journey (overlapping
- * pages, a failed page and its retry, the end), refresh, a tab switch, the first-load error and a large font. Each test
- * has its own source and its own empty cache directory. Process death is covered by the holder's JVM tests. Debug-only (`src/androidTestDebug/`): the minified test APK
- * has no synthetic feed to drive.
+ * pages, a failed page and its retry, the end), refresh, a tab switch, a recreation, a holder rebuilt after process
+ * death, the first-load error and a large font. Each test has its own source and its own empty cache directory.
+ * Debug-only (`src/androidTestDebug/`): the minified test APK has no synthetic feed to drive.
  */
 @RunWith(AndroidJUnit4::class)
 class HomeFeedJourneyTest {
@@ -92,7 +96,7 @@ class HomeFeedJourneyTest {
     }
 
     @Test
-    fun aRefreshKeepsThePostBeingReadInPlaceAndEveryRowOnce() {
+    fun aRefreshKeepsThePostBeingReadInPlaceWhenTheNewFirstPageHoldsIt() {
         val nexus = show(SyntheticNexus.Script(newPostsPerRefresh = 2))
         val ids = nexus.compositeIds
         waitFor { exists(TestTags.postCard(ids[0])) }
@@ -100,16 +104,14 @@ class HomeFeedJourneyTest {
         compose.waitForIdle()
         val top = card(ids[2]).getBoundsInRoot().top
 
-        refreshByAction()
-        val arrived = nexus.compositeIds.take(2)
-        waitFor { hasKey(arrived[0]) }
+        val now = refreshAndWaitForNewPosts(nexus)
         compose.waitForIdle()
 
-        // Two posts arrived above; the one being read has not moved.
+        // The list is the new first page: two posts arrived above, then the first eight of before, each once. The post
+        // being read is on that page, and has not moved.
+        assertEquals(ids.take(8), now.subList(2, 10))
+        now.take(10).forEachIndexed { index, id -> assertEquals(id, index, indexOf(id)) }
         assertEquals(top, card(ids[2]).getBoundsInRoot().top)
-        assertEquals(0, indexOf(arrived[0]))
-        assertEquals(1, indexOf(arrived[1]))
-        (0 until 8).forEach { assertEquals(ids[it], it + 2, indexOf(ids[it])) }
     }
 
     @Test
@@ -117,9 +119,35 @@ class HomeFeedJourneyTest {
         val nexus = show(SyntheticNexus.Script(newPostsPerRefresh = 1))
         waitFor { exists(TestTags.postCard(nexus.compositeIds[0])) }
 
-        refreshByAction()
-        waitFor { nexus.compositeIds[0].let { hasKey(it) && exists(TestTags.postCard(it)) } }
-        card(nexus.compositeIds[0]).assertIsDisplayed()
+        val now = refreshAndWaitForNewPosts(nexus)
+        waitFor { exists(TestTags.postCard(now[0])) }
+        card(now[0]).assertIsDisplayed()
+    }
+
+    /**
+     * A refresh replaces the list with the new first page, as iOS's `replaceList` does: pages loaded before are not kept,
+     * so a post further down is no longer listed, and the pages after the first are asked for again as the reader goes
+     * on, with no post twice and none skipped.
+     */
+    @Test
+    fun aRefreshAfterSeveralPagesStartsAgainFromTheNewFirstPageAndPagesOnWithoutAGap() {
+        val nexus = show(SyntheticNexus.Script(failOlderPages = emptySet(), newPostsPerRefresh = 2))
+        val ids = nexus.compositeIds
+        // Three pages: ten posts, then eight new ones a page (pages overlap by two).
+        pageDownTo(ids, ids[20])
+        compose.waitForIdle()
+        val pagesBefore = nexus.script.olderPageRequests.get()
+        assertTrue(pagesBefore >= 2)
+
+        val now = refreshAndWaitForNewPosts(nexus)
+        // The post being read, on the third page, came back only by paging again, from the new first page's end.
+        pageDownTo(now, ids[20])
+        compose.waitForIdle()
+
+        assertTrue(nexus.script.olderPageRequests.get() >= pagesBefore + 2)
+        val reading = indexOf(ids[20])
+        assertEquals(now.indexOf(ids[20]), reading)
+        now.take(reading + 1).forEachIndexed { index, id -> assertEquals(id, index, indexOf(id)) }
     }
 
     @Test
@@ -155,6 +183,62 @@ class HomeFeedJourneyTest {
         assertEquals(requests, nexus.requests.size)
     }
 
+    /** As iOS's list does when its end comes back into view: the failed page is asked for again, once. */
+    @Test
+    fun comingBackWithAFailedPageAndTheLastPostOnScreenAsksForThatPageAgain() {
+        val nexus = show(SyntheticNexus.Script(failOlderPages = setOf(1), newPostsPerRefresh = 0))
+        val ids = nexus.compositeIds
+        waitFor { exists(TestTags.postCard(ids[0])) }
+        list().performScrollToKey(ids[9])
+        waitFor { exists(TestTags.HOME_PAGING_RETRY) }
+        list().performScrollToNode(hasTestTag(TestTags.HOME_PAGING_ERROR))
+        card(ids[9]).assertIsDisplayed()
+        assertEquals(1, nexus.script.olderPageRequests.get())
+
+        compose.onNodeWithTag(TestTags.TAB_SEARCH).performClick()
+        compose.onNodeWithTag(TestTags.SCREEN_SEARCH).assertIsDisplayed()
+        assertEquals(1, nexus.script.olderPageRequests.get())
+        compose.onNodeWithTag(TestTags.TAB_HOME).performClick()
+
+        waitFor { hasKey(ids[10]) }
+        assertEquals(2, nexus.script.olderPageRequests.get())
+        assertFalse(exists(TestTags.HOME_PAGING_ERROR))
+    }
+
+    /**
+     * Process death, as the screen sees it: a new holder over the saved state of the one before, whose first load fails.
+     * The failed load and the retry's loading do not replace the saved position; the list returns to it, and records
+     * the reader's position again from there.
+     */
+    @Test
+    fun aHolderRebuiltAfterProcessDeathKeepsTheSavedPostThroughAFailedFirstLoadAndReturnsToIt() {
+        val nexus = SyntheticNexus(latencyMillis = 0, script = SyntheticNexus.Script(failFirstPages = 1, newPostsPerRefresh = 0))
+        val reader = checkNotNull(AppContainer(syntheticHomeFeed(cacheRoot, nexus)).homeReader)
+        val ids = nexus.compositeIds
+        // What the holder before process death saved: the second post at the top. Saved state is read and written on
+        // the main thread, as the screen does.
+        val saved = SavedStateHandle()
+        compose.runOnUiThread { HomeTimelineViewModel(reader, saved).onScrolled(ScrollAnchor(ids[1], 0)) }
+        // Where a holder rebuilt from what is saved now would return to.
+        val savedAnchor = { compose.runOnUiThread { HomeTimelineViewModel(reader, copyOf(saved)).restoredAnchor } }
+        // The rebuilt holder starts from those values, and saves into the same place.
+        val holder = compose.runOnUiThread { HomeTimelineViewModel(reader, saved) }
+        compose.setContent { PubkyTheme { HomeTimelineHost(holder = holder, viewer = reader.viewer) } }
+
+        waitFor { exists(TestTags.HOME_RETRY) }
+        assertEquals(ScrollAnchor(ids[1], 0), savedAnchor())
+
+        compose.onNodeWithTag(TestTags.HOME_RETRY).performClick()
+        waitFor { exists(TestTags.postCard(ids[1])) }
+        compose.waitForIdle()
+        assertTrue(isFirstShown(ids[1]))
+        assertEquals(ScrollAnchor(ids[1], 0), savedAnchor())
+
+        // From there on, where the reader goes is saved.
+        list().performScrollToKey(ids[3])
+        waitFor { savedAnchor()?.postId == ids[3] }
+    }
+
     /**
      * What an activity recreation (rotation, any configuration change) does to Home: its saved state is restored into a
      * new composition while the navigation entry, and so the holder, live on. Uses this test's own source and cache, so
@@ -180,9 +264,13 @@ class HomeFeedJourneyTest {
         assertEquals(requests, nexus.requests.size)
     }
 
+    /**
+     * The retry is Figma's 40 dp capsule (its semantics bounds) inside Material's 48 dp touch target: a tap just outside
+     * the capsule, above it and then below it, still retries. The first retry fails again, so both edges are tried.
+     */
     @Test
     fun aFailedFirstLoadAndItsRetryStayUsableAtTwiceTheFontSizeOnANarrowScreen() {
-        val nexus = SyntheticNexus(latencyMillis = 0, script = SyntheticNexus.Script(failFirstPages = 1, newPostsPerRefresh = 0))
+        val nexus = SyntheticNexus(latencyMillis = 0, script = SyntheticNexus.Script(failFirstPages = 2, newPostsPerRefresh = 0))
         val container = AppContainer(syntheticHomeFeed(cacheRoot, nexus))
         compose.setContent {
             val narrowAndLarge = DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then
@@ -193,8 +281,18 @@ class HomeFeedJourneyTest {
         }
         val first = nexus.compositeIds[0]
 
+        val outside = 3.5.dp
         waitFor { exists(TestTags.HOME_RETRY) }
-        compose.onNodeWithTag(TestTags.HOME_RETRY).assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithTag(TestTags.HOME_RETRY).assertIsDisplayed().performTouchInput {
+            click(Offset(centerX, -outside.toPx()))
+        }
+        // The retry was asked, and failed: the error and its button are back.
+        waitFor { nexus.script.firstPagesToFail.get() == 0 }
+        compose.waitForIdle()
+        waitFor { exists(TestTags.HOME_RETRY) }
+        compose.onNodeWithTag(TestTags.HOME_RETRY).assertIsDisplayed().performTouchInput {
+            click(Offset(centerX, height + outside.toPx()))
+        }
         waitFor { exists(TestTags.postCard(first)) }
 
         // Authors' names wrap instead of being cut at this size.
@@ -202,7 +300,7 @@ class HomeFeedJourneyTest {
         assertTrue(authors.isNotEmpty())
         authors.forEach { node ->
             val layout = mutableListOf<TextLayoutResult>()
-            node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
+            assertTrue(node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout) == true)
             assertFalse(layout.single().hasVisualOverflow)
         }
     }
@@ -231,16 +329,51 @@ class HomeFeedJourneyTest {
 
     private fun hasKey(id: String): Boolean = indexOf(id) >= 0
 
-    /** What TalkBack offers in place of the pull: the list's Refresh action. */
+    /** What TalkBack offers in place of the pull: the list's Refresh action. Returns at once; the refresh runs on. */
     private fun refreshByAction() {
         val label = context.getString(R.string.home_refresh_action)
         val action = list().fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == label }
         compose.runOnUiThread { action.action() }
     }
 
+    /**
+     * Refreshes by the action and waits until it has been answered and shown: until the source holds new posts (it adds
+     * them when the refresh asks), then until the list starts with the newest of them. Returns the source's ids then.
+     */
+    private fun refreshAndWaitForNewPosts(nexus: SyntheticNexus): List<String> {
+        val before = nexus.compositeIds
+        refreshByAction()
+        waitFor { nexus.compositeIds != before }
+        val after = nexus.compositeIds
+        assertNotEquals(before.first(), after.first())
+        waitFor { indexOf(after.first()) == 0 }
+        return after
+    }
+
+    /** Shows each post of [ids] in turn, as a reader scrolling down would, which pages on, until [target] is listed. */
+    private fun pageDownTo(ids: List<String>, target: String) {
+        for (id in ids) {
+            waitFor { hasKey(id) }
+            list().performScrollToKey(id)
+            if (id == target) return
+        }
+        error("$target is not in the feed")
+    }
+
+    /** Whether the post [id] is the first row, at the top of the list (under the list's top padding). */
+    private fun isFirstShown(id: String): Boolean {
+        val top = list().getBoundsInRoot().top + LIST_TOP_PADDING
+        return kotlin.math.abs((card(id).getBoundsInRoot().top - top).value) < 0.5f
+    }
+
+    private fun copyOf(handle: SavedStateHandle) = SavedStateHandle(handle.keys().associateWith { handle.get<Any?>(it) })
+
     private fun waitFor(condition: () -> Boolean) = compose.waitUntil(timeoutMillis = TIMEOUT_MILLIS, condition = condition)
 
     private companion object {
         const val TIMEOUT_MILLIS = 10_000L
+
+        /** `PostList`'s vertical content padding. */
+        val LIST_TOP_PADDING = 6.dp
     }
 }

@@ -452,9 +452,9 @@ Then add the macOS and Windows `aapt2` entries again if the AGP version changed 
 ## Home feed
 
 `app.pubky.home` is the iPhone app's Home for the default stream (network reach, newest first, as `FeedFilter` and iOS
-default): `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its states, and `PostCard` is a read-only
-`PostCardView`. Only the debug build has a feed to show (below); the minified and release builds show the app's name
-on Home, as before, until M3 brings sign-in and the protections real feeds need.
+default): `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
+states, and `PostCard` is a read-only `PostCardView`. Only the debug build has a feed to show (below); the minified
+and release builds show the app's name on Home, as before, until M3 brings sign-in and the protections real feeds need.
 
 - Loading, as iOS: a fresh cached first page is shown with no request; a stale one is shown while it refreshes; a miss
   shows the loading state; a first load that fails with nothing cached shows the error with Try again; a refresh that
@@ -476,23 +476,30 @@ on Home, as before, until M3 brings sign-in and the protections real feeds need.
   image, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
   reposted post (8 lines) or "Post not found." or the deleted placeholder, an attachment count, tags and counts.
   Nothing on it is a control yet, and nothing looks like one: tags are labels and counts are figures.
-- Accessibility: Home's title and the empty state's are headings; each card is one TalkBack item read in the order it
-  is drawn, with the tags and counts spoken as words; errors are polite live regions; buttons are at least 48 dp; at
-  1.5 times the font size and above the card's header and the reposted post's wrap instead of cutting names off, and
-  the centred states scroll instead of clipping.
+- Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
+  single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
+  post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
+  (`PostCardSemanticsTest`). Errors are polite live regions. Buttons keep their design height (Try again's capsule is
+  40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
+  reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
 
 What survives what:
 
 - A switch to another destination and back, and rotation or any other configuration change: the posts (the holder lives
-  in the navigation entry) and the scroll position (saved with the entry). Nothing is asked again. A configuration
-  change restores the position by row, so a refresh that lands during the change itself can shift it by the posts it
-  added.
+  in the navigation entry) and the scroll position (saved with the entry). Nothing is asked again, with one exception:
+  when a page has failed and the last post is on screen, coming back asks for that page again, as iOS does when the end
+  of its list comes back into view. A configuration change restores the position by row, so a refresh that lands
+  during the change itself can shift it by the posts it added.
 - Process death: only the scroll anchor, the top post's id and its offset, with the viewer it belongs to (in the
   holder's `SavedStateHandle`), never posts. The new holder reads the cached first page (fresh: no request; stale: shown
   while it refreshes) and the list returns to the anchor when that page holds it, else to the top. Later pages are not
-  cached, as on iOS, so a position past the first page comes back as the top.
-- A refresh: the post being read stays where it is, and a new list or a refresh error that arrives while the very top
-  is shown keeps the very top, so what it brought, or why it failed, is seen.
+  cached, as on iOS, so a position past the first page comes back as the top. Until the list has returned (a failed
+  first load, the loading state, the top before the return), nothing is recorded over the saved anchor.
+- A refresh replaces the list with the new first page, as iOS's `replaceList` does; pages loaded before are not kept.
+  When that page still holds the post at the top of the screen, the post stays where it is. When it does not (the
+  reader was further down), that post is no longer listed and the list cannot keep it in place; the pages after the
+  first are asked for again as the reader goes down, each post once and none skipped. A new list or a refresh error
+  that arrives while the very top is shown keeps the very top, so what it brought, or why it failed, is seen.
 
 ### Synthetic feed (debug)
 
@@ -516,8 +523,9 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
 Where Android departs from iOS, and why:
 
 - No navigation bar logo, filters or discovery buttons: the app's name, as a heading, stands in until the drawers come.
-- The card is not a button and has no collect pill, menu or links (no post detail, profiles or writes yet), so TalkBack
-  reads it as one item in drawing order; iOS reads "Post by …, time" as the card's button, then its parts.
+- The card is not a button and has no collect pill, menu or links (no post detail, profiles or writes yet), so it is
+  one accessibility item whose text follows the drawing order; iOS's card is a button labelled "Post by …, time",
+  then its parts. What TalkBack says for it has not been heard on a device.
 - Attachments are a count, not media, until media previews come. Articles and collections show their raw content; iOS
   parses them. Only real data has them, which waits for M3.
 - Which post a card's tags and counts belong to treats an original of kind `collection` as a collection by its kind
@@ -526,9 +534,10 @@ Where Android departs from iOS, and why:
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
   changed owner (both above). Counts and the attachment line use plural resources where iOS interpolates a number.
 
-Verified by JVM tests (`HomeTimelineViewModelTest`, `PostPresentationTest`, `SyntheticNexusTest`, `AppContainerTest`)
-and by Compose tests on an emulator (`HomeFeedJourneyTest`, in `app/src/androidTestDebug/`; `AppNavigationTest`
-recreates the debug app's activity).
+Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `SyntheticNexusTest`,
+`AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
+(`HomeFeedJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+app's activity).
 
 ## Nexus
 

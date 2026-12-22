@@ -25,8 +25,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -54,9 +55,12 @@ import java.util.Locale
  * a link, the counts are plain figures (iOS's pills are buttons), and the collect pill and post menu, which only act, are
  * left out. Text is plain, links and mentions included, and no picture is loaded.
  *
- * TalkBack reads the card as one item, in the order it is drawn: the repost line, the author, the date and time, the
- * text, the reposted post, the attachments, the tags and the counts. The short key and the compact age are replaced by
- * the full date and time, as iOS's card label says it.
+ * The card is one accessibility item whose text is one list in the order the card is drawn: the repost line, the author,
+ * the date and time, the text, the reposted post (its author, date and time and text), the attachments, each tag and the
+ * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
+ * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
+ * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
+ * label says it.
  */
 @Composable
 fun PostCard(post: TimelinePost, viewer: String?, now: Long, modifier: Modifier = Modifier) {
@@ -161,14 +165,14 @@ private fun AuthorRow(name: String?, pubky: String, indexedAt: Long, now: Long) 
     }
 }
 
-/** Lucide clock and the compact age; read as the full date and time. */
+/** Lucide clock and the compact age; said as the full date and time. */
 @Composable
 private fun Age(indexedAt: Long, now: Long, iconSize: Int) {
     val spoken = accessibleDateTime(indexedAt)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.s1),
-        modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
+        modifier = Modifier.spokenText(spoken),
     ) {
         Icon(painterResource(R.drawable.ic_clock), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(iconSize.dp))
         Text(text = ageText(PostAge.of(indexedAt, now)), style = LabelStyle, color = PubkyColors.MutedForeground)
@@ -273,7 +277,7 @@ private fun Tags(tags: List<NexusTag>) {
                     .background(colour, TagShape)
                     .background(PubkyColors.Background.copy(alpha = 0.7f), TagShape)
                     .padding(horizontal = Spacing.s3, vertical = 6.dp)
-                    .clearAndSetSemantics { contentDescription = spoken },
+                    .spokenText(spoken),
             ) {
                 Text(tag.label, style = TagStyle, color = PubkyColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (tag.taggersCount > 0) {
@@ -284,7 +288,7 @@ private fun Tags(tags: List<NexusTag>) {
     }
 }
 
-/** Tags, replies and reposts as plain figures with their Lucide icons; read as one phrase. */
+/** Tags, replies and reposts as plain figures with their Lucide icons; said as one phrase. */
 @Composable
 private fun Counts(tags: Long, replies: Long, reposts: Long) {
     val spoken = listOf(
@@ -295,7 +299,7 @@ private fun Counts(tags: Long, replies: Long, reposts: Long) {
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.s4),
         verticalArrangement = Arrangement.spacedBy(Spacing.s2),
-        modifier = Modifier.clearAndSetSemantics { contentDescription = spoken },
+        modifier = Modifier.spokenText(spoken),
     ) {
         Count(R.drawable.ic_tag, tags)
         Count(R.drawable.ic_message_circle, replies)
@@ -335,6 +339,12 @@ private fun accessibleDateTime(epochMillis: Long): String {
             .format(Instant.ofEpochMilli(epochMillis).atZone(ZoneId.systemDefault()))
     }
 }
+
+/**
+ * Replaces what this part of the card says with [phrase], as text: in the card's merged item it then takes its place in
+ * the one list of text, in drawing order (see [PostCard]).
+ */
+private fun Modifier.spokenText(phrase: String): Modifier = clearAndSetSemantics { text = AnnotatedString(phrase) }
 
 @Composable
 private fun currentLocale(): Locale = LocalLocale.current.platformLocale

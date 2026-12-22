@@ -70,7 +70,8 @@ import kotlinx.coroutines.launch
  *
  * What survives what:
  * - Switching bottom-bar destinations and back, and rotation: the holder and its posts (the navigation entry keeps both),
- *   and the scroll position (saved with the entry).
+ *   and the scroll position (saved with the entry). Coming back asks for nothing, except a page that failed while the
+ *   last post is on screen: the end showing again asks for it, as iOS's last row does when it appears.
  * - Process death: the scroll anchor (the top post's id and offset), never posts. The new holder reads the cached first
  *   page again (fresh: no request; stale: shown while it refreshes), and the list returns to the anchor when that page
  *   holds it, else to the top. Later pages are not cached, as on iOS.
@@ -79,34 +80,53 @@ import kotlinx.coroutines.launch
 fun HomeTimelineRoute(reader: NexusReader, modifier: Modifier = Modifier) {
     key(reader.viewer) {
         val holder: HomeTimelineViewModel = viewModel(key = "home:${reader.viewer}", factory = HomeTimelineViewModel.factory(reader))
-        val state by holder.state.collectAsStateWithLifecycle()
-        val listState = rememberLazyListState()
-        LaunchedEffect(holder) { holder.onAppear() }
-
-        // Records the top post for a rebuild after process death.
-        LaunchedEffect(holder, listState) {
-            snapshotFlow { anchorOf(listState) }.distinctUntilChanged().collect { holder.onScrolled(it) }
-        }
-        // After process death, once the first list shows: back to the anchor if it is there, else the top.
-        LaunchedEffect(holder, state.generation) {
-            val anchor = holder.restoredAnchor ?: return@LaunchedEffect
-            if (state.phase != LoadPhase.Loaded || state.posts.isEmpty()) return@LaunchedEffect
-            holder.consumeRestoredAnchor()
-            val index = state.posts.indexOfFirst { it.id == anchor.postId }
-            val leading = if (state.lastError != null) 1 else 0
-            if (index >= 0) listState.scrollToItem(index + leading, anchor.offset) else listState.scrollToItem(0)
-        }
-
-        HomeTimeline(
-            state = state,
-            listState = listState,
-            viewer = reader.viewer,
-            refresh = { holder.refresh().join() },
-            retry = { holder.retry() },
-            loadMore = { holder.loadMore() },
-            modifier = modifier,
-        )
+        HomeTimelineHost(holder = holder, viewer = reader.viewer, modifier = modifier)
     }
+}
+
+/**
+ * The screen over [holder]: loading on first show, the return to a saved position after process death, and the
+ * recording of the position for the next one. Split from [HomeTimelineRoute] so a test can hand it a holder rebuilt from
+ * saved state.
+ */
+@Composable
+internal fun HomeTimelineHost(holder: HomeTimelineViewModel, viewer: String, modifier: Modifier = Modifier) {
+    val state by holder.state.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    LaunchedEffect(holder) { holder.onAppear() }
+
+    // Until the list has returned to a saved position (or found its post gone), what it shows is not where the reader
+    // was: the loading state, a failed first load, the top of a list before the return. Nothing is recorded until then.
+    var restorationSettled by remember(holder) { mutableStateOf(holder.restoredAnchor == null) }
+
+    // Records the post at the top for a rebuild after process death, once a post is laid out.
+    LaunchedEffect(holder, listState) {
+        snapshotFlow { if (restorationSettled) anchorOf(listState) else null }
+            .filterNotNull()
+            .distinctUntilChanged()
+            .collect { holder.onScrolled(it) }
+    }
+    // After process death, once the first list shows: back to the anchor if it is there, else the top.
+    LaunchedEffect(holder, state.generation) {
+        val anchor = holder.restoredAnchor ?: return@LaunchedEffect
+        if (state.phase != LoadPhase.Loaded || state.posts.isEmpty()) return@LaunchedEffect
+        val index = state.posts.indexOfFirst { it.id == anchor.postId }
+        val leading = if (state.lastError != null) 1 else 0
+        // Measures the list at once, so recording starts from the position returned to.
+        if (index >= 0) listState.scrollToItem(index + leading, anchor.offset) else listState.scrollToItem(0)
+        holder.consumeRestoredAnchor()
+        restorationSettled = true
+    }
+
+    HomeTimeline(
+        state = state,
+        listState = listState,
+        viewer = viewer,
+        refresh = { holder.refresh().join() },
+        retry = { holder.retry() },
+        loadMore = { holder.loadMore() },
+        modifier = modifier,
+    )
 }
 
 /** The screen for [state]; [refresh] returns once the refresh has finished, as iOS's `refreshable` awaits it. */
@@ -170,9 +190,10 @@ private fun PostList(
     val refreshLabel = stringResource(R.string.home_refresh_action)
 
     // A new list, or a refresh error row, arriving while the very top is shown keeps the very top, so what a refresh
-    // brought, or why it failed, is seen (the list keeps its offset, as iOS's does); anywhere else the post at the top
-    // stays in place, which is the lazy list's own rule. Runs before the change is measured, so the position read is
-    // the one the old rows were shown at.
+    // brought, or why it failed, is seen (the list keeps its offset, as iOS's does). Anywhere else the post at the top
+    // stays in place when the new list holds it, which is the lazy list's own rule (it follows the row's key); a refresh
+    // replaces the list with its first page, so a post further down is no longer there to keep. Runs before the change
+    // is measured, so the position read is the one the old rows were shown at.
     val seen = remember { SeenTop(state.generation, state.lastError) }
     SideEffect {
         if (seen.generation != state.generation || seen.error !== state.lastError) {
