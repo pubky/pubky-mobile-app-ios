@@ -1,8 +1,10 @@
 package app.pubky
 
+import app.pubky.compose.OwnPosts
 import app.pubky.moderation.Protections
 import app.pubky.nexus.NexusReader
 import app.pubky.pictures.Pictures
+import app.pubky.session.SessionLogin
 import java.util.UUID
 
 /** What the shell shows posts from: the reads of one viewer, what is blurred and hidden for them, and the pictures. */
@@ -10,7 +12,12 @@ class Feed(
     val reader: NexusReader,
     val protections: Protections,
     val pictures: Pictures?,
+    /** The login it belongs to. The default is of a made-up viewer, who has none: a real one's epoch is never 0. */
+    login: SessionLogin = SessionLogin(reader.viewer, epoch = 0),
 ) {
+    /** What the viewer did in this login that Nexus does not know yet. */
+    val ownPosts = OwnPosts(reader, login)
+
     /** No two feeds share it, in this process or another. */
     val id: String = UUID.randomUUID().toString()
 }

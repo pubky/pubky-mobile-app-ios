@@ -266,6 +266,18 @@ class NexusCache(
     }
 
     /**
+     * Drops the entries under [keys] in one step, or none when the cache has moved on from [epoch]: they would be the next login's.
+     * As with [writeAll], a step that has started is finished.
+     */
+    suspend fun remove(keys: Collection<String>, epoch: Long) = locked {
+        if (epoch != epochCounter.get()) return@locked
+        for (key in keys) {
+            forget(key)
+            fileFor(key).delete()
+        }
+    }
+
+    /**
      * Wipes every entry and the owner record (sign-out). The cache reads nothing and keeps nothing until the next
      * [activate], and writes from fetches that started before are dropped.
      */

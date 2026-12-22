@@ -9,6 +9,7 @@ import app.pubky.account.ProfileMarkStore
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
+import app.pubky.compose.ComposerDraftStore
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.migration.MigrationStage
 import app.pubky.preferences.SavedPreferences
@@ -112,6 +113,7 @@ class RealAccountTest {
             migrationRecords = records.migrations,
             profileMarks = records.marks,
             preferencesStore = records.preferences,
+            drafts = ComposerDraftStore(File(disk.root, "composer-drafts"), io()),
             getPublic = { if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound() },
             clock = FakeClock { currentTime },
         )

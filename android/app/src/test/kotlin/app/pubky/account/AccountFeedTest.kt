@@ -4,6 +4,9 @@ import app.pubky.Feed
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
+import app.pubky.compose.ComposerDraftStore
+import app.pubky.compose.PostKind
+import app.pubky.compose.PreparedPost
 import app.pubky.home.AUTHOR
 import app.pubky.home.FakeNexus
 import app.pubky.home.ids
@@ -18,11 +21,13 @@ import app.pubky.nexus.NexusConfiguration
 import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusRepository
+import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.PictureStore
 import app.pubky.preferences.SavedPreferences
 import app.pubky.preferences.ViewerPreferencesStore
 import app.pubky.preferences.ViewerSettings
 import app.pubky.rustadapter.GrantException
+import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.PublicReadException
 import app.pubky.session.FakeSession
 import app.pubky.session.InMemoryPendingFlowStore
@@ -111,6 +116,7 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         val pictures = Pictures(picturesOnDisk)
         val cacheDisk = Disk(io)
         val copies = ViewerPreferencesStore(disk.root.resolve("viewer-preferences"), io)
+        val drafts = ComposerDraftStore(disk.root.resolve("composer-drafts"), io)
         val repository = NexusRepository(
             NexusClient(nexus, io),
             NexusEndpoints(NexusConfiguration.PRODUCTION),
@@ -128,6 +134,7 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             migrationRecords = MigrationRecordStore(disk.root.resolve("migration"), io),
             profileMarks = ProfileMarkStore(disk.root.resolve("profile-exists"), io),
             preferencesStore = copies,
+            drafts = drafts,
             getPublic = { if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound() },
             clock = FakeClock { test.currentTime },
         ).also { it.feed = feeds }
@@ -269,6 +276,43 @@ class AccountFeedTest(private val isImmediate: Boolean) {
 
         assertTrue(home(first).exceptionOrNull() is NexusException.Cancelled)
         assertEquals(ids("NEW"), home(second).getOrThrow())
+    }
+
+    /** What was published, edited and deleted is the login's, also when the same account signs in next. */
+    @Test
+    fun whatTheViewerDidEndsWithTheLoginAndALateAnswerChangesNothingInTheNext() = onProcess { process ->
+        suspend fun FakeSession.actIn(feed: Feed): Triple<PreparedPost, TimelinePost, CompletableDeferred<Unit>> {
+            val login = (process.graph.engine.state.value as AccountState.SignedIn).login
+            val url = "pubky://$pubky/pub/social/v1/posts/1"
+            val post = PreparedPost(login, PostVersion("1", "1", url, "$url/1.json", "{}"), "mine", PostKind.NOTE, null, null, emptyList(), emptyList())
+            feed.ownPosts.published.record(post, emptyList(), author = null)
+            return Triple(post, checkNotNull(feed.ownPosts.published.post("$pubky:1")), CompletableDeferred())
+        }
+        val session = restore(process, session())
+        val first = checkNotNull(process.feed).ownPosts
+        val (published, shown, answer) = session.actIn(checkNotNull(process.feed))
+        first.edited.record(published.copy(content = "edited"), shown)
+        assertEquals("edited", first.edited.shown(shown).details.content)
+        val deleting = process.scope.async { first.deleted.delete(shown) { answer.await() } }
+        runCurrent()
+        assertTrue(first.deleted.isDeleted(shown))
+
+        refuse(process, session)
+        signIn(process, session())
+        val feed = checkNotNull(process.feed)
+        assertEquals(ids("NEW"), home(feed).getOrThrow())
+        answer.complete(Unit)
+        runCurrent()
+        assertTrue(deleting.isCompleted)
+        for (posts in listOf(first, feed.ownPosts)) {
+            // A composer that finishes late, whichever feed it asks for.
+            posts.published.record(published, emptyList(), author = null)
+            posts.edited.record(published, shown)
+            assertEquals(emptyList<TimelinePost>(), posts.published.onTop(FeedFilter(), emptyList()))
+            assertSame(shown, posts.edited.shown(shown))
+            assertFalse(posts.deleted.isDeleted(shown))
+        }
+        assertEquals("the page of the new login stays", ids("NEW"), feed.reader.read { repository, _ -> repository.cachedTimeline(FeedFilter(), PUBKY) }.valueOrNull?.posts?.map { it.id })
     }
 
     @Test
