@@ -41,6 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pubky.R
+import app.pubky.moderation.LocalProtections
+import app.pubky.moderation.Protections
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusTag
@@ -67,6 +69,9 @@ import java.util.Locale
  * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), and with [openProfile] the author
  * opens their profile. Nothing else looks like a control: the counts are plain figures (iOS's pills are buttons), and the
  * collect pill and post menu, which only act, are left out.
+ *
+ * A moderated post shows [ModeratedContent] instead of its text and attachments until the viewer chooses to see it; the
+ * author, the tags, the counts and the post it reposts stay, and the reposted post is judged by its own tags.
  *
  * [isExpanded] is the post on its own screen: all of its text and media, the full date and time under it in place of the age, and
  * no opening of itself.
@@ -101,16 +106,32 @@ fun PostCard(
     val opened = if (isExpanded) null else openedPost(post, viewer)
     val original = if (deleted || !reposted) null else post.original?.asTimelinePost()?.link
     val openOriginal: (() -> Unit)? = if (openPost != null && original != null) ({ openPost(original) }) else null
-    val text = if (deleted) null else shownText(post.details, textCache)
-    val originalText = if (deleted || !reposted) null else post.original?.let { shownText(it.post.details, textCache) }
+    val protections = LocalProtections.current
+    // Read in this composition, not set by an effect: neither the text nor the media is ever drawn first. Without the text there
+    // are no links to offer and no mentions to look up; without the media no picture is requested.
+    val blurred = !deleted && protections.isBlurred(post.id, post.post.tags)
+    val embedded = if (deleted || !reposted) null else post.original?.takeUnless { it.isTombstone }?.asTimelinePost()
+    val originalBlurred = embedded != null && protections.isBlurred(embedded.id, embedded.post.tags)
+    if (blurred && post.details.kind == COLLECTION) {
+        ModeratedCollection(post.id, modifier) { protections.reveal(post.id) }
+        return
+    }
+    val text = if (deleted || blurred) null else shownText(post.details, textCache)
+    val originalText = if (deleted || !reposted || originalBlurred) null else post.original?.let { shownText(it.post.details, textCache) }
     val author = PostLink.Profile(post.details.author)
     val openAuthor: (() -> Unit)? = if (openProfile != null) ({ openProfile(author) }) else null
     val openAuthorLabel = stringResource(R.string.post_a11y_open_profile, displayName(post) ?: shortPubky(author.pubky))
     val openOriginalLabel = stringResource(R.string.post_a11y_open_original)
+    val revealLabel = stringResource(R.string.post_moderated_show)
+    val revealOriginalLabel = stringResource(R.string.post_moderated_show_original)
     val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links, mentionNames, author)
     val actions = buildList {
         if (openAuthor != null) add(CustomAccessibilityAction(openAuthorLabel) { openAuthor(); true })
         if (openOriginal != null && original != opened) add(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true })
+        if (blurred) add(CustomAccessibilityAction(revealLabel) { protections.reveal(post.id); true })
+        if (embedded != null && originalBlurred) {
+            add(CustomAccessibilityAction(if (blurred) revealOriginalLabel else revealLabel) { protections.reveal(embedded.id); true })
+        }
         addAll(linkActions)
     }
     Column(
@@ -135,23 +156,26 @@ fun PostCard(
         AuthorRow(displayName(post), post.author, pubky = post.details.author, indexedAt = post.details.indexedAt.takeUnless { isExpanded }, now = now, open = openAuthor)
         if (deleted) {
             Text(
-                text = stringResource(if (post.details.kind == "collection") R.string.post_collection_deleted else R.string.post_deleted),
+                text = stringResource(if (post.details.kind == COLLECTION) R.string.post_collection_deleted else R.string.post_deleted),
                 style = CaptionStyle,
                 color = PubkyColors.MutedForeground,
                 modifier = Modifier.testTag(TestTags.POST_TOMBSTONE),
             )
         } else {
+            if (blurred) ModeratedContent(post.details.kind) { protections.reveal(post.id) }
             if (text != null) {
                 val lines = if (isExpanded) Int.MAX_VALUE else CARD_LINES
                 PostText(text, mentionNames, links, maxLines = lines, modifier = Modifier.testTag(TestTags.POST_TEXT))
             }
             if (reposted) {
-                RepostPreview(original = post.original, now = now, open = openOriginal) {
+                RepostPreview(original = post.original, now = now, open = openOriginal, reveal = if (originalBlurred) revealOf(protections, embedded) else null) {
                     if (originalText != null) PreviewText(originalText, mentionNames, links)
                 }
             }
             val attached = post.details.attachments.orEmpty().size
-            if (post.attachments.isNotEmpty()) PostMedia(post.attachments, showsAll = isExpanded) else if (attached > 0) AttachmentCount(attached)
+            if (!blurred) {
+                if (post.attachments.isNotEmpty()) PostMedia(post.attachments, showsAll = isExpanded) else if (attached > 0) AttachmentCount(attached)
+            }
         }
         if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
         if (!deleted) {
@@ -167,6 +191,22 @@ fun PostCard(
         }
     }
 }
+
+/** The card of a moderated collection, all of it the placeholder (iOS `blurredCollection`): activating it shows the collection. */
+@Composable
+private fun ModeratedCollection(id: String, modifier: Modifier, reveal: () -> Unit) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .testTag(TestTags.postCard(id))
+            .clip(CardShape)
+            .background(PubkyColors.Card)
+            .clickable(onClickLabel = stringResource(R.string.post_moderated_show), role = Role.Button, onClick = reveal)
+            .padding(Spacing.s6),
+    ) { ModeratedContent(COLLECTION, reveal) }
+}
+
+private fun revealOf(protections: Protections, post: TimelinePost?): (() -> Unit)? = post?.let { { protections.reveal(it.id) } }
 
 /** A post's text, parsed once per content; null when there is none to show (no content, or deleted). */
 @Composable
@@ -258,10 +298,10 @@ private fun BoxScope.BehindTap(open: () -> Unit) =
  * the card's one accessibility item, which offers this as an action instead.
  */
 @Composable
-private fun RepostPreview(original: EmbeddedPost?, now: Long, open: (() -> Unit)?, text: @Composable () -> Unit) {
+private fun RepostPreview(original: EmbeddedPost?, now: Long, open: (() -> Unit)?, reveal: (() -> Unit)?, text: @Composable () -> Unit) {
     Box(Modifier.fillMaxWidth().testTag(TestTags.POST_REPOST_PREVIEW).previewSurface()) {
         if (open != null) BehindTap(open)
-        PreviewContent(original, now, text)
+        PreviewContent(original, now, reveal, text)
     }
 }
 
@@ -280,13 +320,18 @@ internal fun ParentPreview(
     textCache: PostTextCache = PostTextCache.shared,
 ) {
     val links = rememberPostLinkHandler(openPost, openProfile)
-    val text = parent?.let { shownText(it.post.details, textCache) }
+    val protections = LocalProtections.current
+    val shown = parent?.takeUnless { it.isTombstone }?.asTimelinePost()
+    val reveal = if (shown != null && protections.isBlurred(shown.id, shown.post.tags)) revealOf(protections, shown) else null
+    val revealLabel = stringResource(R.string.post_moderated_show)
+    val text = if (reveal != null) null else parent?.let { shownText(it.post.details, textCache) }
     val linkActions = rememberLinkActions(listOfNotNull(text), links, mentionNames)
+    val actions = if (reveal != null) listOf(CustomAccessibilityAction(revealLabel) { reveal(); true }) else linkActions
     val open = parent?.asTimelinePost()?.link
     Box(
         modifier
             .fillMaxWidth()
-            .semantics(mergeDescendants = true) { if (linkActions.isNotEmpty()) customActions = linkActions }
+            .semantics(mergeDescendants = true) { if (actions.isNotEmpty()) customActions = actions }
             .previewSurface()
             .then(
                 if (open == null) {
@@ -296,7 +341,7 @@ internal fun ParentPreview(
                 },
             ),
     ) {
-        PreviewContent(parent, now) { if (text != null) PreviewText(text, mentionNames, links) }
+        PreviewContent(parent, now, reveal) { if (text != null) PreviewText(text, mentionNames, links) }
     }
 }
 
@@ -309,10 +354,10 @@ internal fun Modifier.previewSurface(): Modifier = clip(CardShape).background(Pu
 
 /**
  * What a preview shows: the post's author and age, its [text], then its attachments, as a card shows them. A deleted post is the deleted line alone; one Nexus
- * does not have says "Post not found.".
+ * does not have says "Post not found.". With [reveal] the post is moderated: a placeholder stands in for text and attachments.
  */
 @Composable
-private fun PreviewContent(original: EmbeddedPost?, now: Long, text: @Composable () -> Unit) {
+private fun PreviewContent(original: EmbeddedPost?, now: Long, reveal: (() -> Unit)?, text: @Composable () -> Unit) {
     val box = Modifier.fillMaxWidth().padding(Spacing.s4)
     when {
         original == null -> Text(stringResource(R.string.post_not_found), style = CaptionStyle, color = PubkyColors.MutedForeground, modifier = box)
@@ -359,8 +404,12 @@ private fun PreviewContent(original: EmbeddedPost?, now: Long, text: @Composable
                         }
                     }
                 }
-                text()
-                if (post.attachments.isNotEmpty()) PostMedia(post.attachments)
+                if (reveal != null) {
+                    ModeratedContent(post.details.kind, reveal)
+                } else {
+                    text()
+                    if (post.attachments.isNotEmpty()) PostMedia(post.attachments)
+                }
             }
         }
     }

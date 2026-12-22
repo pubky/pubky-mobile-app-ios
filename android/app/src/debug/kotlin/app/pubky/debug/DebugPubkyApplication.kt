@@ -6,6 +6,7 @@ import android.os.Bundle
 import app.pubky.AppContainer
 import app.pubky.HomeFeedSource
 import app.pubky.PubkyApplication
+import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.V1MediaNames
 import app.pubky.pictures.PictureSource
@@ -22,7 +23,7 @@ import java.io.File
  * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail. See android/README.md, "Synthetic feed".
  */
 class DebugPubkyApplication : PubkyApplication() {
-    val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir)) }
+    val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir), withProtected = true) }
 
     override fun createContainer(): AppContainer = AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus))
 
@@ -74,6 +75,7 @@ fun syntheticHomeFeed(
     nexus: SyntheticNexus,
     /** The crate's rules, as for real posts; the JVM tests, which cannot load the crate, bring a stand-in. */
     v1MediaNames: V1MediaNames = CrateV1MediaNames,
+    policy: ViewerPolicy = SyntheticViewerPolicy,
 ): HomeFeedSource = HomeFeedSource(
     viewer = SyntheticNexus.VIEWER.id,
     transport = nexus,
@@ -81,6 +83,7 @@ fun syntheticHomeFeed(
     v1MediaNames = v1MediaNames,
     cacheDirectory = File(cacheRoot, SyntheticNexus.CACHE_DIRECTORY_NAME),
     pictures = PictureSource(nexus.pictures.client, File(cacheRoot, SyntheticNexus.PICTURE_DIRECTORY_NAME)),
+    policy = policy,
 )
 
 /**

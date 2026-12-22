@@ -1,8 +1,10 @@
 package app.pubky.ui
 
+import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -12,6 +14,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -23,6 +27,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pubky.R
+import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.pictures.LocalPictures
 import app.pubky.ui.theme.InterTight
@@ -34,9 +39,15 @@ import java.util.Locale
  * A round avatar, the iPhone app's `AvatarView`: [user]'s picture when their profile has one, cropped to fill. While it
  * loads, when it fails and without one, the initial of [name] on the secondary fill, or the user outline when there is no
  * name. Decorative: the name beside it says who it is, so it is hidden from accessibility services.
+ *
+ * The picture of someone the moderation account flagged is blurred under an eye-off icon until a tap shows it
+ * ([app.pubky.moderation.Protections]). It is requested all the same, as on iOS. The tap is taken only then; every other
+ * avatar leaves its taps to what it is drawn on. Where nothing can be blurred ([canBlur], before Android 12) the initial
+ * stands in for the picture under that icon, so none of the picture is drawn.
  */
 @Composable
-fun Avatar(name: String?, size: Dp, user: NexusUserDetails?, modifier: Modifier = Modifier) {
+fun Avatar(name: String?, size: Dp, user: NexusUserDetails?, modifier: Modifier = Modifier, canBlur: Boolean = CAN_BLUR) {
+    val protections = LocalProtections.current
     val initial = name?.let(::initialOf)
     val picture = rememberPicture(LocalPictures.current?.urls?.avatar(user), size)
     Box(
@@ -48,12 +59,13 @@ fun Avatar(name: String?, size: Dp, user: NexusUserDetails?, modifier: Modifier 
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
-        if (picture is PicturePhase.Loaded) {
+        val covered = user != null && picture is PicturePhase.Loaded && protections.isAvatarBlurred(user.id)
+        if (picture is PicturePhase.Loaded && (!covered || canBlur)) {
             Image(
                 bitmap = picture.image,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize().testTag(TestTags.AVATAR_PICTURE),
+                modifier = Modifier.fillMaxSize().testTag(TestTags.AVATAR_PICTURE).then(if (covered) Modifier.blur(AVATAR_BLUR) else Modifier),
             )
         } else if (initial != null) {
             // Sized with the circle, not the font scale: a larger initial would not fit it.
@@ -62,17 +74,38 @@ fun Avatar(name: String?, size: Dp, user: NexusUserDetails?, modifier: Modifier 
                 text = initial,
                 style = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = fontSize),
                 color = PubkyColors.SecondaryForeground,
+                modifier = Modifier.alpha(if (covered) COVERED_ALPHA else 1f),
             )
         } else {
             Icon(
                 painter = painterResource(R.drawable.ic_user_round),
                 contentDescription = null,
                 tint = PubkyColors.MutedForeground,
-                modifier = Modifier.size(size * 0.45f),
+                modifier = Modifier.size(size * 0.45f).alpha(if (covered) COVERED_ALPHA else 1f),
             )
+        }
+        if (covered) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.fillMaxSize().testTag(TestTags.AVATAR_BLURRED).clickable { protections.reveal(user.id) },
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_eye_off),
+                    contentDescription = null,
+                    tint = PubkyColors.Foreground,
+                    modifier = Modifier.size(minOf(size / 2, 40.dp)),
+                )
+            }
         }
     }
 }
+
+/** iOS's blur of a flagged picture, and how faint the initial is under the icon where there is no blur. */
+private val AVATAR_BLUR = 4.dp
+private const val COVERED_ALPHA = 0.3f
+
+/** `Modifier.blur` does nothing before Android 12. */
+internal val CAN_BLUR: Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 /**
  * The first character a reader sees in [name], upper-cased: a whole grapheme (an emoji with its modifiers, a letter

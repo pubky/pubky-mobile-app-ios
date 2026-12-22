@@ -67,6 +67,12 @@ object TestTags {
     const val PICTURE_FAILED = "picture.failed"
     const val AVATAR_PICTURE = "avatar.picture"
 
+    /** What covers a flagged person's picture until it is tapped. */
+    const val AVATAR_BLURRED = "avatar.blurred"
+
+    /** What stands in for a moderated post or collection, in a card or a preview (iOS's identifier). */
+    const val POST_MODERATED = "post.moderated"
+
     // A post's detail and its thread.
     const val SCREEN_POST = "screen.postDetail"
     const val POST_DETAIL_BACK = "postDetail.back"

@@ -25,6 +25,7 @@ import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
 import app.pubky.home.homeTimelineHolder
 import app.pubky.home.link
+import app.pubky.moderation.LocalProtections
 import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
@@ -58,7 +59,10 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
     val openPost: (PostLink.Post) -> Unit = remember(navController) { { navController.openPost(it) } }
     val openProfile: (PostLink.Profile) -> Unit = remember(navController) { { navController.openProfile(it) } }
     val reader = container.homeReader
-    CompositionLocalProvider(LocalPictures provides container.pictures(LocalContext.current)) {
+    CompositionLocalProvider(
+        LocalPictures provides container.pictures(LocalContext.current),
+        LocalProtections provides (container.protections ?: LocalProtections.current),
+    ) {
         Scaffold(
             // Tags double as resource IDs, so UI Automator finds what Compose tests find.
             modifier = Modifier.semantics { testTagsAsResourceId = true },

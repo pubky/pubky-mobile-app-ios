@@ -37,6 +37,12 @@ data class CacheEntry<T>(val value: T, val storedAt: Long) {
 /** One value to store under [key], for [NexusCache.writeAll]. */
 class CacheWrite<T>(val key: String, val serializer: KSerializer<T>, val value: T)
 
+/**
+ * A record the cached pages cannot be shown without: [NexusCache.activate] hands it to [restored], and when it is missing, wipes
+ * the cache and starts it at [initial]. The system may delete any file of the cache by itself.
+ */
+class RequiredRecord<T>(val key: String, val serializer: KSerializer<T>, val initial: T, val restored: (T) -> Unit)
+
 /** Outcome of a local-first read: what to show now and whether a refresh is still needed (iOS `LocalFirstRead`). */
 sealed interface LocalFirstRead<out T> {
     /** A fresh hit: no request is made. */
@@ -119,8 +125,10 @@ class NexusCache(
      *
      * Returns the [epoch] as this activation left it, read in the same locked step: a caller that keeps it as its own
      * (as [NexusReader] does) never takes the epoch of another account's activation that ran just after.
+     *
+     * [required] is read, or started, in the same step ([RequiredRecord]).
      */
-    suspend fun activate(pubky: String): Long = locked {
+    suspend fun activate(pubky: String, required: RequiredRecord<*>? = null): Long = locked {
         val record = ownerRecord(pubky)
         if (owner != pubky) {
             owner = null
@@ -138,7 +146,19 @@ class NexusCache(
             owner = null
             if (wipe() && writeAtomically(ownerFile, record.encodeToByteArray())) owner = pubky
         }
+        if (required != null) restore(required, pubky)
         epochCounter.get()
+    }
+
+    private fun <T> restore(required: RequiredRecord<T>, pubky: String) {
+        val saved = readLocked(required.key, required.serializer)
+        if (saved == null) {
+            owner = null
+            if (wipe() && writeAtomically(ownerFile, ownerRecord(pubky).encodeToByteArray())) owner = pubky
+            // Its age is never asked for.
+            if (owner != null) store(CacheWrite(required.key, required.serializer, required.initial), storedAt = 0)
+        }
+        required.restored(saved?.value ?: required.initial)
     }
 
     /** The entry under [key], from memory or else from its file; null when there is none or it cannot be read. */
@@ -165,17 +185,24 @@ class NexusCache(
      * Cancellation: a caller cancelled before the step starts (while it waits for the lock) stores nothing. Once it has
      * started, the step does not suspend, so it stores everything, never a part, even when the caller is cancelled
      * meanwhile and gets a `CancellationException` on return.
+     *
+     * [first] runs at the start of the step when the epoch still holds, even while the cache keeps nothing, and what it
+     * returns is stored before [writes]: a process killed in between never leaves them without it.
      */
-    suspend fun writeAll(writes: List<CacheWrite<*>>, epoch: Long): Boolean = locked {
-        if (owner == null || epoch != epochCounter.get()) return@locked false
+    suspend fun writeAll(writes: List<CacheWrite<*>>, epoch: Long, first: () -> CacheWrite<*>? = { null }): Boolean = locked {
+        if (epoch != epochCounter.get()) return@locked false
+        val before = first()
+        if (owner == null) return@locked false
         val storedAt = now()
         directory.mkdirs()
         var kept = true
+        if (before != null) kept = store(before, storedAt, dropsOldFile = true)
         for (write in writes) kept = store(write, storedAt) && kept
         kept
     }
 
-    private fun <T> store(write: CacheWrite<T>, storedAt: Long): Boolean {
+    /** With [dropsOldFile], a file that cannot be written leaves none: an older one beside newer pages would be wrong. */
+    private fun <T> store(write: CacheWrite<T>, storedAt: Long, dropsOldFile: Boolean = false): Boolean {
         val element = try {
             json.encodeToJsonElement(write.serializer, write.value)
         } catch (_: SerializationException) {
@@ -185,7 +212,8 @@ class NexusCache(
         }
         remember(write.key, element.toString(), storedAt)
         val envelope = JsonObject(mapOf(STORED_AT to JsonPrimitive(storedAt), VALUE to element))
-        writeAtomically(fileFor(write.key), envelope.toString().encodeToByteArray())
+        val file = fileFor(write.key)
+        if (!writeAtomically(file, envelope.toString().encodeToByteArray()) && dropsOldFile) file.delete()
         return true
     }
 

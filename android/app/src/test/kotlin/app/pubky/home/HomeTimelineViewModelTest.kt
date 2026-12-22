@@ -881,4 +881,25 @@ class HomeTimelineViewModelTest {
         holder.consumeRestoredAnchor()
         assertNull(holder.restoredAnchor)
     }
+
+    // Muted authors
+
+    /** The holder keeps every post, so paging past pages that are all muted goes on from Nexus's cursor, not a shown post's. */
+    @Test
+    fun pagesThatAreAllMutedArePagedPastToTheFirstPostThatShows() = test {
+        val nexus = FakeNexus(
+            olderPage = { count, _ ->
+                Answer.Body(if (count < 3) page("OLD$count-", 2_000_000L - count * 1_000) else "[${Fixtures.postJson(Fixtures.AUTHOR_B, "SHOWN", 5)}]")
+            },
+        )
+        val holder = loaded(nexus)
+        val muted = setOf(AUTHOR)
+        assertEquals(VisibleFeed.Body.Paging, VisibleFeed(holder.state.value, muted).body)
+        while (VisibleFeed(holder.state.value, muted).endsHidden) {
+            holder.loadMore()
+            advanceUntilIdle()
+        }
+        assertEquals(listOf("${Fixtures.AUTHOR_B}:SHOWN"), VisibleFeed(holder.state.value, muted).posts.map { it.id })
+        assertEquals(listOf(2_999_990L, 1_998_990L, 1_997_990L), nexus.olderPageRequests.map { it.queryValue("start")?.toLong() })
+    }
 }

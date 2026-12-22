@@ -60,9 +60,11 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.FeedReach
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
+import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostLink
 import app.pubky.ui.ListTags
 import app.pubky.ui.PubkyButton
@@ -183,7 +185,8 @@ private val FeedReach.emptyDetailRes: Int
 
 /**
  * The posts of [holder], Home's or a profile's tab (iOS `PostListView`), and their states: loading on first show, the
- * return to a saved position after process death, and the recording of the position for the next one.
+ * return to a saved position after process death, and the recording of the position for the next one. Posts by authors the viewer
+ * muted are left out ([VisibleFeed]).
  */
 @Composable
 internal fun TimelineList(
@@ -218,6 +221,14 @@ private fun ShownList(
 ) {
     val filter = state.filter
     val listState = rememberLazyListState()
+    val muted = LocalProtections.current.mutedAuthors
+    val visible = remember(state, muted) { VisibleFeed(state, muted) }
+
+    // Past a hidden last post, page by page, until one that shows ends the list or Nexus has no more. Also when a mute
+    // arrives that hides the last post.
+    LaunchedEffect(holder, state.generation, state.consumed, visible.endsHidden) {
+        if (visible.endsHidden) holder.loadMore()
+    }
 
     // Until the list has returned to a saved position (or found its post gone), what it shows is not where the reader
     // was: the loading state, a failed first load, the top of a list before the return. Nothing is recorded until then.
@@ -231,10 +242,10 @@ private fun ShownList(
             .collect { holder.onScrolled(it, of = filter) }
     }
     // After process death, once the first list shows: back to the anchor if it is there, else the top.
-    LaunchedEffect(holder, state.generation) {
+    LaunchedEffect(holder, state.generation, visible.posts.isEmpty()) {
         val anchor = holder.restoredAnchor ?: return@LaunchedEffect
-        if (state.phase != LoadPhase.Loaded || state.posts.isEmpty()) return@LaunchedEffect
-        val index = state.posts.indexOfFirst { it.id == anchor.postId }
+        if (state.phase != LoadPhase.Loaded || visible.posts.isEmpty()) return@LaunchedEffect
+        val index = visible.posts.indexOfFirst { it.id == anchor.postId }
         val leading = if (state.lastError != null) 1 else 0
         // Measures the list at once, so recording starts from the position returned to.
         if (index >= 0) listState.scrollToItem(index + leading, anchor.offset) else listState.scrollToItem(0)
@@ -245,10 +256,12 @@ private fun ShownList(
     when (val phase = state.phase) {
         LoadPhase.Idle, LoadPhase.Loading -> Loading(tags)
         is LoadPhase.Failed -> FailedFirstLoad(phase.error, tags) { holder.retry() }
-        LoadPhase.Loaded -> if (state.posts.isEmpty()) {
-            EmptyList(emptyTitle, emptyDetail, tags)
-        } else {
-            PostList(holder, state, listState, viewer, tags, openPost, openProfile)
+        LoadPhase.Loaded -> when (val body = visible.body) {
+            VisibleFeed.Body.Posts -> PostList(holder, state, visible.posts, listState, viewer, tags, openPost, openProfile)
+            VisibleFeed.Body.Empty -> EmptyList(emptyTitle, emptyDetail, tags)
+            VisibleFeed.Body.AllMuted -> EmptyList(emptyTitle, stringResource(R.string.home_empty_muted), tags)
+            is VisibleFeed.Body.PagingFailed -> FailedFirstLoad(body.error, tags) { holder.loadMore() }
+            VisibleFeed.Body.Paging -> Loading(tags)
         }
     }
 }
@@ -257,6 +270,8 @@ private fun ShownList(
 private fun PostList(
     holder: HomeTimelineViewModel,
     state: HomeTimelineState,
+    /** Those of [state] that are shown. */
+    posts: List<TimelinePost>,
     listState: LazyListState,
     viewer: String,
     tags: ListTags,
@@ -278,7 +293,7 @@ private fun PostList(
     }
 
     val loadMore: () -> Unit = { holder.loadMore() }
-    LoadMoreAtEnd(listState, state.generation, state.posts.lastOrNull()?.id, state.consumed, loadMore)
+    LoadMoreAtEnd(listState, state.generation, posts.lastOrNull()?.id, state.consumed, loadMore)
 
     val now = remember(state.generation, state.posts.size) { System.currentTimeMillis() }
     RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
@@ -304,7 +319,7 @@ private fun PostList(
                     )
                 }
             }
-            items(state.posts, key = { it.id }, contentType = { RowKey.Post }) { post ->
+            items(posts, key = { it.id }, contentType = { RowKey.Post }) { post ->
                 PostCard(post = post, viewer = viewer, now = now, mentionNames = holder.mentionNames, openPost = openPost, openProfile = openProfile)
             }
             pagingRow(state.isLoadingMore, state.pagingError != null, tags, loadMore)

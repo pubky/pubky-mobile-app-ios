@@ -53,7 +53,7 @@ class NexusReader(val viewer: String, val repository: NexusRepository) {
         when {
             // The epoch this activation left, not one read after it: another account's reader may activate the same
             // cache in between, and its epoch must never become this reader's.
-            epoch == null -> cache.activate(viewer).also { activatedEpoch = it }
+            epoch == null -> repository.activate(viewer).also { activatedEpoch = it }
             cache.epoch() != epoch -> throw NexusException.Cancelled()
             else -> epoch
         }
