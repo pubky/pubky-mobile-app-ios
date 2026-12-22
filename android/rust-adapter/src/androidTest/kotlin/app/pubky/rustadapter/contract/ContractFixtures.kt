@@ -53,7 +53,35 @@ internal object ContractFixtures {
         return result
     }
 
+    /**
+     * Runs [mint], an edit of the version [head], and checks the ID it returns against both branches of the crate's
+     * successor rule (pubky-social-specs `mint_timestamp_micros_above`): strictly above [head] always, and either an
+     * ordinary mint inside the clock window, as [mintedNow] checks, or, when the clock is not past the head (a head
+     * minted by a faster clock, or an edit in the instant of its create), a salted successor within one minute above
+     * the head.
+     */
+    fun <T> mintedAbove(head: String, id: (T) -> String, mint: () -> T): T {
+        val floor = timestampMicros(head)
+        val before = System.currentTimeMillis() * 1_000
+        val result = mint()
+        val after = (System.currentTimeMillis() + 1) * 1_000 + MINT_MARGIN_MICROS
+        val minted = id(result)
+        val micros = timestampMicros(minted)
+        assertTrue("$minted ($micros) is not above the head $head ($floor)", micros > floor)
+        val fromClock = micros in before..after
+        val successor = micros in (floor + 1)..(floor + SUCCESSOR_SPREAD_MICROS)
+        assertTrue(
+            "$minted ($micros) is neither inside the clock window [$before, $after] nor within " +
+                "$SUCCESSOR_SPREAD_MICROS µs above the head ($floor)",
+            fromClock || successor,
+        )
+        return result
+    }
+
     private const val MINT_MARGIN_MICROS = 1_000_000L
+
+    /** pubky-social-specs 1.0.0 `SUCCESSOR_SPREAD_MICROS`: how far above its head a salted successor may land. */
+    private const val SUCCESSOR_SPREAD_MICROS = 60_000_000L
 
     /** [block] must fail with the crate's typed validation error carrying exactly [message]. */
     fun assertSpecsValidation(message: String, block: () -> Any?) {

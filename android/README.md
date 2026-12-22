@@ -370,18 +370,19 @@ the whole test APK.
 - `PostBytesContractTest`: `v1_create_post`, `v1_edit_post`, `v1_create_article` and `v1_edit_article` give exactly the
   JSON written in the test, with non-ASCII text, emoji (a skin tone, a ZWJ sequence), line breaks, tabs, quotes,
   backslashes, U+2028, a control character, attachments, a parent, an embed, a lock and unknown members kept on edit;
-  one case compares the UTF-8 bytes. IDs and paths hold the time: each ID must decode (Crockford base32, in the test)
-  to a time between two clock readings around the call, and an edit's ID must sort after the head. A string with a
-  lone surrogate never reaches Rust: the bindings' encoder throws `CharacterCodingException`.
+  one case compares the UTF-8 bytes. IDs and paths hold the time, decoded in the test (Crockford base32). A first
+  version's IDs must fall between two clock readings around the call. An edit's ID must be above the head and, by the
+  crate's successor rule, either between the clock readings or, when the clock is not past the head, within one minute
+  above it. A string with a lone surrogate never reaches Rust: the bindings' encoder throws `CharacterCodingException`.
 - `MediaIdsContractTest`: `v1_create_file` and `v1_hash_bytes` for the crate's `[1, 2]` vector and for a zero byte,
   zero and high bytes, all 256 byte values, two chunks and 1 MiB, against IDs and hashes computed beforehand with a
   BLAKE3 implementation written apart from the crate; how the declared type picks the extension (case, parameters, an
   unknown or empty type giving `bin`); empty data refused; `v1_media_filename` and `media_type_for_filename` on the
   crate's own cases.
 - `ValidationLimitsContractTest`: `v1_validation_limits_json`, read with Android's `org.json`, holds exactly the 34
-  limits of pubky-social-specs 1.0.0 with their values; note content, attachment count, alt and name, article title
+  limits of pubky-social-specs 1.0.0 with their values, each a JSON integer (or an array of strings); note content, attachment count, alt and name, article title
   and body, tag label, profile name and bio are accepted at their limit and refused one past it, measured in code
-  points (the long inputs are characters outside the BMP). Not at the limit: the 100 MiB media cap, the post and object
+  points (every input at and past a limit is characters outside the BMP, so a count of UTF-16 units would differ). Not at the limit: the 100 MiB media cap, the post and object
   byte caps, and the collection, feed, link and bookmark limits.
 - `TypedErrorsContractTest`: `SpecsError` and `AppError` arrive as their generated variants with their messages
   intact. `AppError::Validation` (a bad key, refused before the TLS gate) and `AppError::Network` (the closed gate) come

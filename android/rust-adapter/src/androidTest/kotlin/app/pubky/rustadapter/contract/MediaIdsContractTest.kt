@@ -46,6 +46,7 @@ class MediaIdsContractTest {
         assertEquals("dMtEH9CHdkypw2lNp0Lr4wy+swYKFwCcqBglx6jRA0M=", file.contentHash)
         assertEquals(1_048_576uL, file.size)
         assertEquals("EK5M87YGGXV4SAE3D56TEGQBWC.mp4", file.filename)
+        assertEquals("EK5M87YGGXV4SAE3D56TEGQBWC", v1HashBytes(bytes))
     }
 
     @Test

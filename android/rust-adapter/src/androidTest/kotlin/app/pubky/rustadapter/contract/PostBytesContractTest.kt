@@ -8,6 +8,7 @@ import app.pubky.rustadapter.contract.ContractFixtures.MEDIA
 import app.pubky.rustadapter.contract.ContractFixtures.OTHER_MEDIA
 import app.pubky.rustadapter.contract.ContractFixtures.PARENT
 import app.pubky.rustadapter.contract.ContractFixtures.assertSpecsValidation
+import app.pubky.rustadapter.contract.ContractFixtures.mintedAbove
 import app.pubky.rustadapter.contract.ContractFixtures.mintedNow
 import app.pubky.rustadapter.ffi.V1Attachment
 import app.pubky.rustadapter.ffi.V1PostObject
@@ -71,7 +72,7 @@ class PostBytesContractTest {
     fun anEditReplacesTheContentOnlyAndKeepsUnknownMembers() {
         val created = v1CreatePost(AUTHOR, "Caption", "image", PARENT, EMBED, ATTACHMENTS, LOCK)
         val stored = created.json.removeSuffix("}") + ""","client_ext":{"k":["ü",1]}}"""
-        val edited = mintedNow({ listOf(it.editId) }) {
+        val edited = mintedAbove(created.editId, { it.editId }) {
             v1EditPost(AUTHOR, created.id, created.editId, stored, "  Edited ✓\nnew line  ")
         }
         assertEquals(
@@ -105,7 +106,7 @@ class PostBytesContractTest {
     fun anArticleEditRewritesTheEnvelopeAndKeepsThePost() {
         val created = v1CreateArticle(AUTHOR, "Title", "Body", MEDIA, listOf(V1Attachment(MEDIA, "alt", null)), null)
         val stored = created.json.removeSuffix("}") + ""","post_ext":true}"""
-        val edited = mintedNow({ listOf(it.editId) }) {
+        val edited = mintedAbove(created.editId, { it.editId }) {
             v1EditArticle(AUTHOR, created.id, created.editId, stored, " New “T” ", "B\n", null)
         }
         assertEquals(

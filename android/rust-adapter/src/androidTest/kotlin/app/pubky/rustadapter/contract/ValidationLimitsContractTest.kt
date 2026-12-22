@@ -13,6 +13,7 @@ import app.pubky.rustadapter.ffi.v1ValidationLimitsJson
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 
@@ -68,9 +69,17 @@ class ValidationLimitsContractTest {
         )
         assertEquals(expected.keys, limits.keys().asSequence().toSet())
         for ((key, value) in expected) {
-            val actual = when (value) {
-                is List<*> -> limits.getJSONArray(key).strings()
-                else -> limits.getInt(key)
+            // The raw parsed value, not getInt or getString, which would accept "2000" and truncate 2000.5.
+            val raw = limits.get(key)
+            val actual: Any = when (value) {
+                is List<*> -> {
+                    assertTrue("$key is a JSON array: $raw", raw is JSONArray)
+                    val array = raw as JSONArray
+                    List(array.length()) { index ->
+                        array.get(index).also { assertTrue("$key[$index] is a JSON string: $it", it is String) }
+                    }
+                }
+                else -> raw.also { assertTrue("$key is a JSON integer: $raw (${raw.javaClass.name})", it is Int) }
             }
             assertEquals(key, value, actual)
         }
@@ -116,10 +125,11 @@ class ValidationLimitsContractTest {
 
     @Test
     fun aTagLabelIsOneToTwentyCodePoints() {
-        val twenty = "é".repeat(20)
+        // Outside the BMP, so 20 code points are 40 UTF-16 units: a count of units would refuse the twenty.
+        val twenty = emoji(20)
         assertEquals(twenty, v1ValidateTagLabel(twenty))
-        assertSpecsValidation("Validation Error: Tag '${twenty}é' exceeds maximum length of 20 characters") {
-            v1ValidateTagLabel(twenty + "é")
+        assertSpecsValidation("Validation Error: Tag '${emoji(21)}' exceeds maximum length of 20 characters") {
+            v1ValidateTagLabel(emoji(21))
         }
         assertSpecsValidation("Validation Error: Tag '' is shorter than minimum length of 1 character") {
             v1ValidateTagLabel("")
@@ -147,6 +157,4 @@ class ValidationLimitsContractTest {
 
     /** [count] code points, each U+1F600 (two UTF-16 units, four UTF-8 bytes). */
     private fun emoji(count: Int) = "😀".repeat(count)
-
-    private fun JSONArray.strings(): List<String> = List(length()) { getString(it) }
 }
