@@ -1746,9 +1746,10 @@ when it is read.
   recent-first lists without a tag that would admit it, a reply after the loaded ones. A count is Nexus's from before the
   earliest of them plus all of them, or Nexus's count now when that is higher. `record` is told the replies and reposts from before,
   and takes the viewer's own two counts from their cached profile, or from the post published before this one when that dropped the
-  profile, where iOS then adds to Nexus's count and can count one twice. Without a cached profile, or an earlier post that knew
-  its counts, those two can be one too high until a list brings the post or its 15 minutes are up, as on iOS.
-  When the earlier of two reposts of one post is deleted before Nexus has either, it leaves the count of reposts; on iOS its share stays.
+  profile, where iOS then adds to Nexus's count and can count one twice. Where neither knew the counts, or the cached profile had
+  the post already, each outstanding post can be counted twice in those two, until a list brings it or its 15 minutes are up, as on iOS.
+  When the earlier of two reposts of one post is deleted before Nexus has either, it leaves the count of reposts, where on iOS its share
+  stays; once its own entry has expired or a list brought it, the count is one too high here too, until the later entry goes.
 - **`EditedPosts`** puts the new text on every copy indexed up to the moment the homeserver accepted the edit, a reposted one included.
   A later copy is Nexus's answer, and a tombstone always stays one.
 - **`DeletedPosts`** acts before the request starts and takes it back when that fails or is cancelled. A post with replies, reposts or tags,
