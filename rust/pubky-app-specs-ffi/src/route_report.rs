@@ -12,8 +12,8 @@
 //! The client follows redirects, as it does for every request: neither pubky 0.20 nor reqwest has a setting for one
 //! request, and a separate client would not share the caches the report is there to read. A redirect therefore means
 //! more requests, to wherever it points (reqwest drops `Authorization` and `Cookie` on a hop to another host). So the
-//! route is read from the URL the SDK built, which is its transport choice, and a followed redirect is reported beside
-//! it with the final URL.
+//! route is read from the URL the SDK built, which is its transport choice, and the URL the last response came from is
+//! reported beside it. `redirected` says only that those two differ: it cannot tell that no redirect happened.
 //!
 //! None of these calls takes a cancel token. Once started, a call runs to its end, bounded by pkarr's timeouts and the
 //! report's own limit, even after the Swift task awaiting it is cancelled: a caller that no longer wants the result
@@ -102,10 +102,11 @@ pub struct RouteReport {
     pub route: RouteKind,
     /// The URL the SDK built for the request, which `route` is read from. `None` only when it built none.
     pub url: Option<String>,
-    /// The URL of the last response, when one came. After a followed redirect it is not `url`.
+    /// The URL of the last response, when one came. After redirects it is where they ended, which can be `url` again.
     pub final_url: Option<String>,
-    /// Whether the client followed a redirect: `status` and `final_url` are then another URL's answer, not the
-    /// homeserver's own at `url`.
+    /// Whether the last response came from a URL other than `url`: `status` and `final_url` are then another URL's
+    /// answer, not the homeserver's own at `url`. `false` does not mean no redirect was followed: a chain that ends
+    /// back at `url` reports `false`, and so does one that fails part-way, which leaves no response and no `final_url`.
     pub redirected: bool,
     /// The HTTP status of the last response, when one came. Any status counts as an answer.
     pub status: Option<u16>,

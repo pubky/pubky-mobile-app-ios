@@ -1,5 +1,8 @@
 package app.pubky.nexus
 
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+
 /** Stream sources `v1/stream/posts` accepts that the reader needs (iOS `StreamSource`, web `StreamSource`). */
 enum class StreamSource(val wire: String) {
     ALL("all"),
@@ -169,4 +172,10 @@ object NexusPolicy {
 
     /** Ids per `by_ids` request when resolving repost originals. */
     const val BY_IDS_CHUNK = 20
+
+    /** `ttlPostMs`: how long a cached post or post stream is fresh. */
+    val POST_TTL: Duration = 300.seconds
+
+    /** `ttlUserMs`: how long a cached user is fresh. */
+    val USER_TTL: Duration = 600.seconds
 }

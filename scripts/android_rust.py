@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """Build steps and static checks for the Android side of the shared Rust crate. Standard library only.
 
-    android_rust.py internalize SRC DEST        copy UniFFI's Kotlin bindings, every top-level declaration `internal`,
-                                                with error fields named `message` fixed (see fix_message_fields)
+    android_rust.py internalize [--package PACKAGE --library NAME] SRC DEST
+                                                copy UniFFI's Kotlin bindings, every top-level declaration `internal`,
+                                                with error fields named `message` fixed (see fix_message_fields); with
+                                                --package and --library, moved to that package and loading lib<NAME>.so
+                                                (the test library's bindings, see retarget_kotlin)
     android_rust.py check-libs DIR ABI...       check DIR/<abi>/libpubky_app_specs_ffi.so for each ABI, and nothing else
+    android_rust.py check-test-libs DIR ABI...  the same for the test library, DIR/<abi>/libpubky_app_specs_ffi_testing.so
     android_rust.py check-apk APK ABI...        check the native libraries an APK packages
     android_rust.py check-test-apk DEXDUMP APP_APK TEST_APK PREFIX...
                                                 check that the test APK's code under each class PREFIX finds every
                                                 class and member it uses in one of the two APKs or in Android itself
 
-scripts/build-android-rust.sh runs the first two; CI runs check-apk on the debug and minified APKs, and check-test-apk on
+scripts/build-android-rust.sh runs the first three; CI runs check-apk on the debug and minified APKs, and check-test-apk on
 the minified app and its instrumentation APK. The ELF and ZIP checks read the files themselves, so they need no NDK;
 check-test-apk reads the DEX files through the build tools' dexdump.
 
@@ -23,7 +27,16 @@ What a library must be (check-libs):
   - exporting UniFFI's contract-version function, which the bindings call first, and the JNI entry point that
     initialises the TLS verifier (rust-adapter's RustPlatform.nativeInit): each a defined GLOBAL or WEAK function with
     default or protected visibility (a hidden or local symbol cannot be found by JNA or the JVM);
+  - exporting no test entry point: no symbol whose name matches TEST_HOOKS (`test_hooks`, `testhooks`, any case), which
+    every name in the crate's off-by-default `android-test-hooks` feature (src/test_hooks.rs) carries;
+  - no SONAME, or its own file name;
   - DIR/<abi> a directory and the library in it a regular file.
+
+What the test library must be (check-test-libs): the same, except that it is libpubky_app_specs_ffi_testing.so, its
+SONAME is that name (the two libraries share every UniFFI symbol name, and are told apart by file and SONAME), and it
+must export the test entry points: the test JNI entry point and each of TEST_UNIFFI_FUNCTIONS, every one matching
+TEST_HOOKS. So the pattern the shipped libraries are checked against is proven, on every build, to match the names the
+feature really exports.
 
 What an APK must hold (check-apk):
   - under lib/, exactly one directory per expected ABI, each holding exactly APK_LIBRARIES (so a dependency that starts
@@ -31,7 +44,12 @@ What an APK must hold (check-apk):
   - every native library stored uncompressed, its data starting on a 16 KiB boundary in the file, so the system maps it
     straight from the APK on 16 KiB-page devices;
   - every native library an ELF file for its ABI's machine with 16 KiB LOAD alignment; the crate's library also passes
-    every check-libs rule.
+    every check-libs rule;
+  - nothing of the test library, whatever a library is called: no native library exports a name matching TEST_HOOKS
+    or carries the test library's SONAME, and no classes*.dex holds the test bindings' package
+    (TEST_BINDINGS_DESCRIPTOR) or the test library's name (TEST_LIBRARY_NAME, which the bindings load by and which
+    survives R8 as a string even when class names do not). The DEX check is a search of the files' bytes, which hold
+    every class name and string constant as plain (modified) UTF-8.
 
 What a minified instrumentation APK must find (check-test-apk): the instrumentation APK leaves out every library the app
 already has, and runs against the app's copies of them. When R8 has removed one of those classes or members from the
@@ -64,6 +82,19 @@ APK_LIBRARIES = frozenset({LIBRARY, JNA_LIBRARY, "libandroidx.graphics.path.so"}
 CONTRACT_SYMBOL = "ffi_pubky_app_specs_ffi_uniffi_contract_version"
 JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_RustPlatform_nativeInit"
 REQUIRED_SYMBOLS = (CONTRACT_SYMBOL, JNI_INIT_SYMBOL)
+# The test library: the crate built with its `android-test-hooks` feature, packaged only in rust-adapter's test APK.
+TEST_LIBRARY = "libpubky_app_specs_ffi_testing.so"
+TEST_JNI_INIT_SYMBOL = "Java_app_pubky_rustadapter_testhooks_TestHooksPlatform_nativeInit"
+TEST_UNIFFI_PREFIX = "uniffi_pubky_app_specs_ffi_fn_func_test_hooks_"
+# Every UniFFI function src/test_hooks.rs exports; the test library must export each.
+TEST_UNIFFI_FUNCTIONS = tuple(
+    TEST_UNIFFI_PREFIX + name for name in ("https_get", "tls_gate_open", "drive_migration_progress")
+)
+# What the test bindings leave in a DEX file: their package as a class-name prefix, and the library they load.
+TEST_BINDINGS_DESCRIPTOR = "Lapp/pubky/rustadapter/ffi/testhooks/"
+TEST_LIBRARY_NAME = "pubky_app_specs_ffi_testing"
+# Every name the feature adds matches; no shipped library may export one.
+TEST_HOOKS = re.compile(r"test_?hooks", re.IGNORECASE)
 PAGE_ALIGNMENT = 16384
 
 # ELF e_machine per Android ABI.
@@ -80,6 +111,7 @@ STT_FUNC = 2
 STV_DEFAULT, STV_PROTECTED = 0, 3
 DT_NULL = 0
 DT_NEEDED = 1
+DT_SONAME = 14
 
 
 class CheckError(Exception):
@@ -133,16 +165,51 @@ def fix_message_fields(source: str) -> str:
     return _MESSAGE_FIELD.sub(r"\1        override val `message`: String\n\2", source)
 
 
-def internalize_tree(source: Path, destination: Path) -> list[Path]:
+BINDINGS_PACKAGE = "app.pubky.rustadapter.ffi"
+BINDINGS_LIBRARY = "pubky_app_specs_ffi"
+
+
+def retarget_kotlin(source: str, package: str, library: str) -> str:
+    """Moves one generated bindings file to `package` and makes it load lib`library`.so, for the test library's
+    bindings to sit beside the production ones. UniFFI 0.25.3's library mode takes no --config, so this replaces what
+    uniffi.toml set: the one `package` line and the two "pubky_app_specs_ffi" literals (the component name the bindings
+    load, and findLibraryName's default). Anything else fails, so a UniFFI change cannot leave the copy loading the
+    production library."""
+    if not re.fullmatch(r"[a-z0-9_]+", library):
+        raise CheckError(f"{library!r} is not a library name (lib<name>.so's <name>)")
+    lines = source.splitlines(keepends=True)
+    packages = [index for index, line in enumerate(lines) if line.startswith("package ")]
+    if len(packages) != 1 or lines[packages[0]].strip().rstrip(";") != f"package {BINDINGS_PACKAGE}":
+        raise CheckError(f"expected one 'package {BINDINGS_PACKAGE}' line, found {len(packages)}")
+    lines[packages[0]] = f"package {package}\n"
+    text = "".join(lines)
+    literal = f'"{BINDINGS_LIBRARY}"'
+    if text.count(literal) != 2:
+        raise CheckError(f"expected the library name {literal} twice, found it {text.count(literal)} time(s)")
+    return text.replace(literal, f'"{library}"')
+
+
+def internalize_tree(
+    source: Path, destination: Path, package: str | None = None, library: str | None = None
+) -> list[Path]:
     files = sorted(source.rglob("*.kt"))
     if not files:
         raise CheckError(f"no Kotlin files under {source}")
     written = []
     for file in files:
-        target = destination / file.relative_to(source)
+        relative = file.relative_to(source)
+        if package is not None:
+            # The generated tree mirrors the package; move the file with it.
+            old = Path(*BINDINGS_PACKAGE.split("."))
+            if relative.parent != old:
+                raise CheckError(f"{file}: not under {old}")
+            relative = Path(*package.split(".")) / relative.name
+        target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
             text = fix_message_fields(file.read_text(encoding="utf-8"))
+            if package is not None:
+                text = retarget_kotlin(text, package, library or BINDINGS_LIBRARY)
             target.write_text(internalize_kotlin(text), encoding="utf-8")
         except CheckError as error:
             raise CheckError(f"{file}: {error}") from None
@@ -179,6 +246,8 @@ class Elf:
     sections: list[Section]
     needed: list[str]
     exported_functions: set[str]  # defined GLOBAL or WEAK functions with default or protected visibility
+    exported_names: set[str] = field(default_factory=set)  # the same, of any symbol type (functions, data, ...)
+    soname: str | None = None
 
 
 def _cstring(table: bytes, offset: int) -> str:
@@ -224,7 +293,9 @@ def parse_elf(data: bytes) -> Elf:
         return data[table.offset : table.offset + table.size]
 
     needed = []
+    soname = None
     exported = set()
+    exported_names = set()
     for section in sections:
         if section.type == SHT_DYNAMIC:
             strings = strings_for(section)
@@ -234,18 +305,20 @@ def parse_elf(data: bytes) -> Elf:
                     break
                 if tag == DT_NEEDED:
                     needed.append(_cstring(strings, value))
+                elif tag == DT_SONAME:
+                    soname = _cstring(strings, value)
         elif section.type == SHT_DYNSYM:
             strings = strings_for(section)
             size = section.entsize or 24
             for entry in range(section.offset + size, section.offset + section.size, size):
                 st_name, st_info, st_other, st_shndx = struct.unpack_from("<IBBH", data, entry)
                 bind, kind, visibility = st_info >> 4, st_info & 0xF, st_other & 0x3
-                if st_shndx != 0 and bind in (STB_GLOBAL, STB_WEAK) and kind == STT_FUNC and visibility in (
-                    STV_DEFAULT,
-                    STV_PROTECTED,
-                ):
-                    exported.add(_cstring(strings, st_name))
-    return Elf(machine, elf_type, segments, sections, needed, exported)
+                if st_shndx != 0 and bind in (STB_GLOBAL, STB_WEAK) and visibility in (STV_DEFAULT, STV_PROTECTED):
+                    name = _cstring(strings, st_name)
+                    exported_names.add(name)
+                    if kind == STT_FUNC:
+                        exported.add(name)
+    return Elf(machine, elf_type, segments, sections, needed, exported, exported_names, soname)
 
 
 def _check_loadable(elf: Elf, abi: str) -> list[str]:
@@ -266,20 +339,30 @@ def _check_loadable(elf: Elf, abi: str) -> list[str]:
     return problems
 
 
+def _test_hook_exports(elf: Elf) -> list[str]:
+    """An exported test entry point, which no shipped library may have, whatever its name."""
+    hooks = sorted(name for name in elf.exported_names if TEST_HOOKS.search(name))
+    if not hooks:
+        return []
+    shown = ", ".join(hooks[:5]) + (f" and {len(hooks) - 5} more" if len(hooks) > 5 else "")
+    return [f"exports test entry points (the android-test-hooks feature): {shown}"]
+
+
 def check_foreign_library(data: bytes, abi: str) -> list[str]:
-    """Problems with a library someone else built (JNA's, Compose's): only what loading it on the device needs."""
-    try:
-        return _check_loadable(parse_elf(data), abi)
-    except CheckError as error:
-        return [str(error)]
-
-
-def check_library(data: bytes, abi: str) -> list[str]:
-    """Every problem with one packaged copy of the crate's library for `abi`; empty when it passes."""
+    """Problems with a library someone else built (JNA's, Compose's): what loading it on the device needs, and no trace
+    of the test library (a copy of it under another name)."""
     try:
         elf = parse_elf(data)
     except CheckError as error:
         return [str(error)]
+    problems = _check_loadable(elf, abi) + _test_hook_exports(elf)
+    if elf.soname == TEST_LIBRARY:
+        problems.append(f"has the test library's SONAME {TEST_LIBRARY!r}")
+    return problems
+
+
+def _check_crate_library(elf: Elf, abi: str) -> list[str]:
+    """What the shipped and the test library share: loadable, stripped, system libraries only, the required exports."""
     problems = _check_loadable(elf, abi)
     if any(section.type == SHT_SYMTAB for section in elf.sections):
         problems.append("not stripped: has a symbol table")
@@ -295,9 +378,58 @@ def check_library(data: bytes, abi: str) -> list[str]:
     return problems
 
 
-def check_libs(directory: Path, abis: list[str]) -> list[str]:
+def check_library(data: bytes, abi: str) -> list[str]:
+    """Every problem with one packaged copy of the crate's library for `abi`; empty when it passes."""
+    try:
+        elf = parse_elf(data)
+    except CheckError as error:
+        return [str(error)]
+    problems = _check_crate_library(elf, abi) + _test_hook_exports(elf)
+    if elf.soname not in (None, LIBRARY):
+        problems.append(f"has SONAME {elf.soname!r}, not {LIBRARY!r} or none")
+    return problems
+
+
+# An APK's DEX files: classes.dex, classes2.dex, ... at the top level.
+_DEX_FILE = re.compile(r"classes\d*\.dex")
+
+
+def check_dex(name: str, data: bytes) -> list[str]:
+    """Problems with one of an APK's DEX files: any trace of the test bindings."""
+    problems = []
+    for trace, what in (
+        (TEST_BINDINGS_DESCRIPTOR, "the test bindings' package"),
+        (TEST_LIBRARY_NAME, "the test library's name"),
+    ):
+        if trace.encode() in data:
+            problems.append(f"{name}: holds {what} ({trace})")
+    return problems
+
+
+def check_test_library(data: bytes, abi: str) -> list[str]:
+    """Every problem with one copy of the test library for `abi`; empty when it passes."""
+    try:
+        elf = parse_elf(data)
+    except CheckError as error:
+        return [str(error)]
+    problems = _check_crate_library(elf, abi)
+    for symbol in (TEST_JNI_INIT_SYMBOL,) + TEST_UNIFFI_FUNCTIONS:
+        if symbol not in elf.exported_functions:
+            problems.append(f"does not export {symbol}")
+    unmatched = sorted(
+        name for name in elf.exported_functions
+        if (name == TEST_JNI_INIT_SYMBOL or name.startswith(TEST_UNIFFI_PREFIX)) and not TEST_HOOKS.search(name)
+    )
+    if unmatched:
+        problems.append(f"test entry points the shipped-library check would miss: {', '.join(unmatched)}")
+    if elf.soname != TEST_LIBRARY:
+        problems.append(f"has SONAME {elf.soname!r}, not {TEST_LIBRARY!r}")
+    return problems
+
+
+def check_libs(directory: Path, abis: list[str], library: str = LIBRARY, check=check_library) -> list[str]:
     """Problems with a jniLibs-style directory: a real directory holding exactly `abis`, each a real directory holding
-    exactly the crate's library as a regular file (no symbolic links, the directory itself included)."""
+    exactly `library` as a regular file that passes `check` (no symbolic links, the directory itself included)."""
     unknown = sorted(set(abis) - set(ABI_MACHINES))
     if unknown:
         return [f"unsupported ABI: {', '.join(unknown)}"]
@@ -322,17 +454,17 @@ def check_libs(directory: Path, abis: list[str]) -> list[str]:
             problems.append(f"{abi_dir} is not a directory")
             continue
         files = sorted(entry.name for entry in abi_dir.iterdir())
-        if files != [LIBRARY]:
-            problems.append(f"{abi_dir} holds {files}, expected exactly [{LIBRARY!r}]")
-        if LIBRARY not in files:
+        if files != [library]:
+            problems.append(f"{abi_dir} holds {files}, expected exactly [{library!r}]")
+        if library not in files:
             continue  # reported just above
-        library = abi_dir / LIBRARY
-        if library.is_symlink():
-            problems.append(f"{library} is a symbolic link")
-        elif not library.is_file():
-            problems.append(f"{library} is not a file")
+        path = abi_dir / library
+        if path.is_symlink():
+            problems.append(f"{path} is a symbolic link")
+        elif not path.is_file():
+            problems.append(f"{path} is not a file")
         else:
-            problems.extend(f"{abi}/{LIBRARY}: {problem}" for problem in check_library(library.read_bytes(), abi))
+            problems.extend(f"{abi}/{library}: {problem}" for problem in check(path.read_bytes(), abi))
     return problems
 
 
@@ -388,6 +520,9 @@ def check_apk(path: Path, abis: list[str]) -> list[str]:
                 problems.append(f"{info.filename}: data at offset {offset:#x} is not 16 KiB aligned")
             check = check_library if name == LIBRARY else check_foreign_library
             problems.extend(f"{info.filename}: {problem}" for problem in check(apk.read(info), abi))
+        for info in apk.infolist():
+            if _DEX_FILE.fullmatch(info.filename):
+                problems.extend(check_dex(info.filename, apk.read(info)))
     return problems
 
 
@@ -556,7 +691,17 @@ def check_test_apk(dexdump: Path, app_apk: Path, test_apk: Path, prefixes: list[
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) >= 3 and argv[0] == "internalize":
+    if len(argv) == 7 and argv[0] == "internalize" and argv[1] == "--package" and argv[3] == "--library":
+        package, library, source, destination = argv[2], argv[4], Path(argv[5]), Path(argv[6])
+        try:
+            written = internalize_tree(source, destination, package, library)
+        except CheckError as error:
+            print(f"android_rust: {error}", file=sys.stderr)
+            return 1
+        print(f"android_rust: wrote {len(written)} internal binding file(s) for {package} to {destination}",
+              file=sys.stderr)
+        return 0
+    if len(argv) == 3 and argv[0] == "internalize":
         source, destination = Path(argv[1]), Path(argv[2])
         try:
             written = internalize_tree(source, destination)
@@ -572,7 +717,18 @@ def main(argv: list[str]) -> int:
             print(f"android_rust: {problem}", file=sys.stderr)
         if problems:
             return 1
-        print(f"android_rust: {', '.join(abis)} passed (ABI, 16 KiB LOAD alignment, stripped, needed)", file=sys.stderr)
+        print(f"android_rust: {', '.join(abis)} passed (ABI, 16 KiB LOAD alignment, stripped, needed, no test entry "
+              "points)", file=sys.stderr)
+        return 0
+    if len(argv) >= 3 and argv[0] == "check-test-libs":
+        directory, abis = Path(argv[1]), argv[2:]
+        problems = check_libs(directory, abis, TEST_LIBRARY, check_test_library)
+        for problem in problems:
+            print(f"android_rust: {problem}", file=sys.stderr)
+        if problems:
+            return 1
+        print(f"android_rust: test library {', '.join(abis)} passed (ABI, 16 KiB LOAD alignment, stripped, needed, "
+              "test entry points)", file=sys.stderr)
         return 0
     if len(argv) >= 3 and argv[0] == "check-apk":
         apk, abis = Path(argv[1]), argv[2:]

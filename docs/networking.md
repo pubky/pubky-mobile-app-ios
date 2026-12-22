@@ -98,7 +98,7 @@ release mode only.
 
 | Export (Swift name) | What it does |
 |---|---|
-| `routeReport(homeserver:)` | On the app's own client: the homeserver key's HTTPS endpoints, one request started, the transport the SDK chose for it, whether a redirect was followed, timings. |
+| `routeReport(homeserver:)` | On the app's own client: the homeserver key's HTTPS endpoints, one request started, the transport the SDK chose for it, whether its answer came from another URL, timings. |
 | `AppSession.homeserver()` | The key of the homeserver that issued the session, the one every owned request goes to: what to pass to the report. The default homeserver's key stays the caller's to pass. |
 | `createDiscoveryProbe(source:)` | A PKARR client that asks the DHT only (`.dht`, from the default bootstrap nodes) or pkarr's default relays only (`.relays`). |
 | `DiscoveryProbe.resolve(publicKey:)` | One lookup of a key on that source, past every cache (`ResolvePolicy::NetworkOnly`): how it ended, the record's endpoints, the time it took. |
@@ -126,8 +126,10 @@ and `Cookie` headers on a hop to another host. It returns:
   when that URL has the key as its host (or `_pubky.<key>`), and `Domain` with the host's name when it names a domain,
   even if the report's own lookup found nothing (the SDK looked up for itself, or used a choice it had cached).
   `Unresolved` when the SDK built a URL to the key itself but no endpoint was found and no answer came, or built none.
-- `url`, the URL the SDK built. `finalUrl`, the URL of the last response when one came. `redirected` is true when a
-  redirect was followed; `status` and `finalUrl` are then another URL's answer, not the homeserver's own at `url`.
+- `url`, the URL the SDK built. `finalUrl`, the URL of the last response when one came. `redirected` is true when that
+  last response came from a URL other than `url`; `status` and `finalUrl` are then another URL's answer, not the
+  homeserver's own at `url`. `false` does not prove that no redirect happened: redirects that lead back to `url` report
+  `false`, and so does a chain that fails part-way, which leaves no response and no `finalUrl` (`failure` is set).
 - `status` (any HTTP status is an answer), and `failure` when no answer came (`Timeout`, `Connection`,
   `TlsVerification`, `Other`: a category, never error text).
 - `lookupMs` and `requestMs`. The request time runs to the last response's headers and includes the SDK's own lookup

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This module's instrumented test APK only (app.pubky.rustadapter.test), never the app. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- testOnly: Android lets `dpm remove-active-admin` drop a device owner only when its package is test-only, so
+         PlatformTlsTest can undo the device ownership it takes. Cleartext HTTP to 127.0.0.1 only, for
+         RelayCertificateShapeTest's loopback CRL server. -->
+    <application
+        android:networkSecurityConfig="@xml/test_network_security_config"
+        android:testOnly="true">
+
+        <!-- Lets PlatformTlsTest install its test CA as a device owner (DeviceOwnerCa). -->
+        <receiver
+            android:name="app.pubky.rustadapter.testhooks.TestDeviceAdmin"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/test_device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- MigrationProgressCallbackTest's throwing callback aborts its process: this one, not the test runner's. -->
+        <service
+            android:name="app.pubky.rustadapter.testhooks.CallbackCrashService"
+            android:exported="false"
+            android:process=":callback_crash" />
+    </application>
+
+</manifest>

@@ -23,6 +23,10 @@ mod route_report;
 mod social_v1;
 mod social_v1_engine;
 mod social_v1_migrate;
+// Test-only entry points, absent from every shipped library: this crate's unit tests, or an Android build with the
+// off-by-default `android-test-hooks` feature (never an iOS or host build, feature or not). See the module's docs.
+#[cfg(any(test, all(target_os = "android", feature = "android-test-hooks")))]
+mod test_hooks;
 
 use base64::Engine as _;
 use pubky_social_specs::legacy_v0::{

@@ -1,30 +1,32 @@
 package app.pubky.nexus
 
+// Each enum's rawValue is the iOS case's raw value, spelled out so that R8's renaming never changes a cache key.
+
 /** The filter drawer's reach (iOS `FeedReach`, web `REACH`). Titles are UI copy and come with the drawer. */
-enum class FeedReach(val source: StreamSource) {
-    NETWORK(StreamSource.WOT),
-    FOLLOWING(StreamSource.FOLLOWING),
-    FRIENDS(StreamSource.FRIENDS),
-    ME(StreamSource.AUTHOR),
-    ALL(StreamSource.ALL),
+enum class FeedReach(val source: StreamSource, val rawValue: String) {
+    NETWORK(StreamSource.WOT, "network"),
+    FOLLOWING(StreamSource.FOLLOWING, "following"),
+    FRIENDS(StreamSource.FRIENDS, "friends"),
+    ME(StreamSource.AUTHOR, "me"),
+    ALL(StreamSource.ALL, "all"),
 }
 
 /** The drawer's sort (iOS `FeedSort`, web `SORT`). */
-enum class FeedSort(val sorting: StreamSorting) {
-    RECENT(StreamSorting.TIMELINE),
-    POPULARITY(StreamSorting.ENGAGEMENT),
+enum class FeedSort(val sorting: StreamSorting, val rawValue: String) {
+    RECENT(StreamSorting.TIMELINE, "recent"),
+    POPULARITY(StreamSorting.ENGAGEMENT, "popularity"),
 }
 
 /** The drawer's content filter (iOS `FeedKind`, web `CONTENT`): its Nexus `/v1` `kind`, null for no filter. */
-enum class FeedKind(val kind: String?) {
-    ALL(null),
-    POSTS("note"),
-    COLLECTIONS("collection"),
-    ARTICLES("article"),
-    IMAGES("image"),
-    VIDEOS("video"),
-    LINKS("link"),
-    FILES("file"),
+enum class FeedKind(val kind: String?, val rawValue: String) {
+    ALL(null, "all"),
+    POSTS("note", "posts"),
+    COLLECTIONS("collection", "collections"),
+    ARTICLES("article", "articles"),
+    IMAGES("image", "images"),
+    VIDEOS("video", "videos"),
+    LINKS("link", "links"),
+    FILES("file", "files"),
 }
 
 /**
@@ -43,6 +45,11 @@ data class FeedFilter(
 ) {
     /** Popularity streams page by offset; timeline streams by `indexed_at` cursor. */
     val pagesByOffset: Boolean get() = sort == FeedSort.POPULARITY
+
+    /** This filter's part of the timeline cache key: iOS `cacheKeyComponent`, character for character. */
+    val cacheKeyComponent: String
+        get() = (author ?: reach.rawValue) + (if (authorReplies) ":replies" else "") +
+            ":${sort.rawValue}:${kind.rawValue}:${tags.joinToString(",")}"
 
     fun query(viewer: String): PostStreamQuery {
         val source = when {

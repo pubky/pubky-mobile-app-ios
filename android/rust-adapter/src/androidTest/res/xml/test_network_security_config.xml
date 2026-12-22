@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The test APK's own: cleartext HTTP only to 127.0.0.1 (a loopback CRL server), as no production app allows.
+     It adds no trust anchor: rustls-platform-verifier does not read a network security config (see DeviceOwnerCa). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>
