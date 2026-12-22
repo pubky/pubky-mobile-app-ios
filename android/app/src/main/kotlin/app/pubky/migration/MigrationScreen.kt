@@ -11,10 +11,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.LinearProgressIndicator
@@ -24,6 +26,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -100,9 +104,14 @@ fun MigrationScreen(
                 .fillMaxWidth()
                 .padding(horizontal = Spacing.s4, vertical = Spacing.s6),
         ) {
-            Image(painterResource(R.drawable.pubky_logo), contentDescription = stringResource(R.string.migration_logo))
-            // In a column that scrolls, weights share what is left of its minimum height.
-            Spacer(Modifier.heightIn(min = Spacing.s6).weight(1f))
+            Image(
+                painter = painterResource(R.drawable.pubky_logo),
+                contentDescription = stringResource(R.string.migration_logo),
+                modifier = Modifier.testTag(TestTags.MIGRATION_LOGO),
+            )
+            // In a column that scrolls, weights share what is left of its minimum height: nothing, where the stage needs more.
+            Spacer(Modifier.height(Spacing.s6))
+            Spacer(Modifier.weight(1f))
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s4)) {
                 if (stage == MigrationStage.Checking) {
                     CircularProgressIndicator(color = PubkyColors.Brand, modifier = Modifier.clearAndSetSemantics {})
@@ -170,15 +179,18 @@ private fun ProgressPanel(running: MigrationStage.Running) {
             }
         }
         // Says nothing of its own: the step and the count beside it do.
-        val bar = Modifier.fillMaxWidth().clearAndSetSemantics {}
+        // A plain bar, as on iOS: the track is the bar's background, so Material draws no gap in it, and there is no dot at its end.
+        val bar = Modifier.fillMaxWidth().clip(CircleShape).background(PubkyColors.Secondary).clearAndSetSemantics {}
         if (total > 0) {
             LinearProgressIndicator(
                 progress = { (done.toDouble() / total).coerceAtMost(1.0).toFloat() },
                 modifier = bar,
                 color = PubkyColors.Brand,
+                trackColor = Color.Transparent,
+                drawStopIndicator = {},
             )
         } else {
-            LinearProgressIndicator(modifier = bar, color = PubkyColors.Brand)
+            LinearProgressIndicator(modifier = bar, color = PubkyColors.Brand, trackColor = Color.Transparent)
         }
         if (running.resumed) {
             Text(

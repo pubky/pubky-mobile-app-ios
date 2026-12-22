@@ -6,11 +6,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.absoluteOffset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -109,7 +112,9 @@ fun SignInScreen(
                         signIn(AuthSigner.BITKIT)
                     }
                 }
-                Spacer(Modifier.heightIn(min = Spacing.s8).weight(1f))
+                // Two spacers: where the column scrolls a weight is given no height, whatever its minimum.
+                Spacer(Modifier.height(Spacing.s8))
+                Spacer(Modifier.weight(1f))
                 SignInFooter(openLink)
             }
         }
@@ -163,7 +168,12 @@ private fun NoticeCard(copy: SignInNoticeCopy, getWallet: (AuthSigner) -> Unit, 
             modifier = Modifier.testTag(TestTags.SIGN_IN_NOTICE_DETAIL).semantics { liveRegion = LiveRegionMode.Polite },
         )
         copy.missingWallet?.let { wallet ->
-            TextButton(onClick = { getWallet(wallet) }, modifier = Modifier.testTag(TestTags.SIGN_IN_GET_WALLET)) {
+            TextButton(
+                onClick = { getWallet(wallet) },
+                // The button's padding is wider than its text: moved so that the text lines up with the notice's.
+                modifier = Modifier.offset(x = -TEXT_BUTTON_PADDING).testTag(TestTags.SIGN_IN_GET_WALLET),
+                contentPadding = PaddingValues(horizontal = TEXT_BUTTON_PADDING, vertical = Spacing.s2),
+            ) {
                 Text(
                     text = stringResource(
                         when (wallet) {
@@ -196,6 +206,9 @@ private fun Swirl(modifier: Modifier) {
 
 private val SWIRL_WIDTH = 299.5.dp
 private val SWIRL_HEIGHT = 304.5.dp
+
+/** Material's own for a text button. */
+private val TEXT_BUTTON_PADDING = 12.dp
 
 /** Figma: 96 + 32 from the top, less the logo's own 24 + 36 above it. */
 private val TITLE_TOP = 68.dp

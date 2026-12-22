@@ -26,6 +26,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -361,7 +363,22 @@ internal fun RefreshableList(refresh: suspend () -> Unit, list: @Composable (ref
         }
     }
     val refreshLabel = stringResource(R.string.home_refresh_action)
-    PullToRefreshBox(isRefreshing = pulling, onRefresh = pull, modifier = Modifier.fillMaxSize()) {
+    val pullState = rememberPullToRefreshState()
+    PullToRefreshBox(
+        isRefreshing = pulling,
+        onRefresh = pull,
+        modifier = Modifier.fillMaxSize(),
+        state = pullState,
+        // Material's own, in the colour of the app's other spinners.
+        indicator = {
+            PullToRefreshDefaults.Indicator(
+                state = pullState,
+                isRefreshing = pulling,
+                modifier = Modifier.align(Alignment.TopCenter),
+                color = PubkyColors.Brand,
+            )
+        },
+    ) {
         list(CustomAccessibilityAction(refreshLabel) { pull(); true })
     }
 }

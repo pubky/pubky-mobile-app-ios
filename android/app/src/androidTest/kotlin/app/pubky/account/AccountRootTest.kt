@@ -25,7 +25,9 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onChild
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -345,6 +347,32 @@ class AccountRootTest {
         go(waiting(AuthSigner.RING))
         press(TestTags.statusButton(StatusAction.CANCEL_SIGN_IN.name))
         assertEquals(listOf("CANCEL_SIGN_IN"), done)
+    }
+
+    @Test
+    fun theFooterKeepsItsDistanceFromTheButtonsWhereASmallScreenScrolls() = footerKeepsItsDistance(DpSize(320.dp, 568.dp), fontScale = 1f)
+
+    @Test
+    fun theFooterKeepsItsDistanceFromTheButtonsAtTwiceTheFontSize() = footerKeepsItsDistance(DpSize(411.dp, 731.dp), fontScale = 2f)
+
+    /** iOS's `Spacer(minLength: 32)`, with a notice and without, whether or not the screen has room to spare. */
+    private fun footerKeepsItsDistance(size: DpSize, fontScale: Float) {
+        show(DeviceConfigurationOverride.ForcedSize(size) then DeviceConfigurationOverride.FontScale(fontScale))
+        for (at in listOf(AccountState.SignedOut(), AccountState.SignedOut(SignInNotice.Failed), missingRing)) {
+            go(at)
+            val buttons = compose.onNodeWithTag(TestTags.SIGN_IN_BITKIT).getUnclippedBoundsInRoot().bottom
+            val footer = compose.onNodeWithTag(TestTags.SIGN_IN_FOOTER).getUnclippedBoundsInRoot().top
+            assertTrue("$at: ${footer - buttons} between them", (footer - buttons).value >= 31.5f)
+        }
+    }
+
+    @Test
+    fun theLinkToAMissingWalletStartsWhereTheNoticesTextDoes() {
+        show()
+        go(missingRing)
+        val detail = compose.onNodeWithTag(TestTags.SIGN_IN_NOTICE_DETAIL).getUnclippedBoundsInRoot().left
+        val link = compose.onNodeWithTag(TestTags.SIGN_IN_GET_WALLET, useUnmergedTree = true).onChild().getUnclippedBoundsInRoot().left
+        assertEquals(detail.value, link.value, 0.5f)
     }
 
     /** A text squeezed into less height than it needs can still count as displayed. */

@@ -3,7 +3,6 @@ package app.pubky.profile
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +22,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -96,47 +96,89 @@ internal fun TaggedList(holder: ProfileTagsViewModel, user: NexusUser?, tags: Li
 
 /**
  * iOS `TaggedTagRow`: the tag, up to five of the people who applied it, each opening their profile, and how many more. The
- * people go under the tag, on as many lines as they need, where they do not fit beside it.
+ * people go under the tag, still at the end, where they do not fit beside it.
  */
 @Composable
 private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, openProfile: (PostLink.Profile) -> Unit) {
-    FlowRow(
-        horizontalArrangement = Arrangement.SpaceBetween,
-        itemVerticalAlignment = Alignment.CenterVertically,
+    val people = tag.taggers.distinct().take(TAGGERS_SHOWN)
+    val more = tag.taggersCount - TAGGERS_SHOWN
+    TagAndPeople(
+        tag = { TagLabel(tag, Modifier.testTag(TestTags.profileTagLabel(tag.label))) },
+        pictures = people.size,
         modifier = Modifier.fillMaxWidth().testTag(TestTags.profileTag(tag.label)),
     ) {
-        TagLabel(tag, Modifier.testTag(TestTags.profileTagLabel(tag.label)))
-        FlowRow(itemVerticalAlignment = Alignment.CenterVertically) {
-            for (pubky in tag.taggers.distinct().take(TAGGERS_SHOWN)) {
-                val details = taggers[pubky]
-                val name = details?.let { shownName(it) } ?: shortPubky(pubky)
-                val spoken = stringResource(R.string.post_a11y_open_profile, name)
-                // Beside each other, where iOS overlaps them by 8 pt, each in a target of its own.
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .testTag(TestTags.tagger(tag.label, pubky))
-                        .size(TAGGER_TARGET)
-                        .clip(CircleShape)
-                        .clickable(role = Role.Button) { openProfile(PostLink.Profile(pubky)) }
-                        .semantics { contentDescription = spoken },
-                ) {
-                    Avatar(name = if (details == null) pubky else details.name.trim().ifEmpty { null }, size = 28.dp, user = details)
-                }
+        for (pubky in people) {
+            val details = taggers[pubky]
+            val name = details?.let { shownName(it) } ?: shortPubky(pubky)
+            val spoken = stringResource(R.string.post_a11y_open_profile, name)
+            // Beside each other, where iOS overlaps them by 8 pt, each in a target of its own.
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .testTag(TestTags.tagger(tag.label, pubky))
+                    .size(TAGGER_TARGET)
+                    .clip(CircleShape)
+                    .clickable(role = Role.Button) { openProfile(PostLink.Profile(pubky)) }
+                    .semantics { contentDescription = spoken },
+            ) {
+                Avatar(name = if (details == null) pubky else details.name.trim().ifEmpty { null }, size = TAGGER_PICTURE, user = details)
             }
-            val more = tag.taggersCount - TAGGERS_SHOWN
-            if (more > 0) {
-                val spoken = pluralStringResource(R.plurals.profile_a11y_more_taggers, more.toInt(), more)
-                Text(
-                    text = stringResource(R.string.profile_more_taggers, more),
-                    style = LabelStyle,
-                    color = PubkyColors.MutedForeground,
-                    modifier = Modifier.padding(start = Spacing.s1).semantics { contentDescription = spoken },
-                )
+        }
+        if (more > 0) {
+            val spoken = pluralStringResource(R.plurals.profile_a11y_more_taggers, more.toInt(), more)
+            Text(
+                text = stringResource(R.string.profile_more_taggers, more),
+                style = LabelStyle,
+                color = PubkyColors.MutedForeground,
+                modifier = Modifier
+                    .padding(start = Spacing.s1)
+                    .testTag(TestTags.moreTaggers(tag.label))
+                    .semantics { contentDescription = spoken },
+            )
+        }
+    }
+}
+
+/**
+ * The tag at the start, and at the end [people]: the first [pictures] of them pictures in their targets, then "+N" if there
+ * are more. Beside the tag where all fit, else under it, on as many lines as they need. Every line ends at the same edge to the
+ * eye: a picture that is last on its line ends there, and its wider target goes on past it.
+ */
+@Composable
+private fun TagAndPeople(tag: @Composable () -> Unit, pictures: Int, modifier: Modifier, people: @Composable () -> Unit) {
+    Layout(contents = listOf(tag, people), modifier = modifier) { (tags, others), constraints ->
+        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+        val label = tags.single().measure(loose)
+        val placeables = others.map { it.measure(loose) }
+        val past = ((TAGGER_TARGET - TAGGER_PICTURE) / 2).roundToPx()
+        fun pastTheEnd(line: List<Int>): Int = if (line.last() < pictures) past else 0
+        fun widthOf(line: List<Int>): Int = line.sumOf { placeables[it].width } - pastTheEnd(line)
+
+        val width = constraints.maxWidth
+        val lines = mutableListOf<List<Int>>()
+        for (index in placeables.indices) {
+            val longer = lines.lastOrNull()?.plus(index)
+            if (longer != null && widthOf(longer) <= width) lines[lines.lastIndex] = longer else lines += listOf(index)
+        }
+        val beside = lines.isEmpty() || (lines.size == 1 && label.width + widthOf(lines.single()) <= width)
+        val heights = lines.map { line -> line.maxOf { placeables[it].height } }
+        val first = if (beside) maxOf(label.height, heights.firstOrNull() ?: 0) else label.height
+        layout(width, if (beside) first else first + heights.sum()) {
+            label.placeRelative(0, (first - label.height) / 2)
+            var top = if (beside) 0 else first
+            lines.forEachIndexed { index, line ->
+                val height = if (beside) first else heights[index]
+                var start = width - widthOf(line)
+                for (person in line) {
+                    placeables[person].placeRelative(start, top + (height - placeables[person].height) / 2)
+                    start += placeables[person].width
+                }
+                top += height
             }
         }
     }
 }
 
 private val TAGGER_TARGET = 48.dp
+private val TAGGER_PICTURE = 28.dp
 private const val TAGGERS_SHOWN = 5

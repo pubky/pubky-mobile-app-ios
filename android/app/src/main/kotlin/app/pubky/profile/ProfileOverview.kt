@@ -286,7 +286,8 @@ private fun Pills(pubky: String, large: Boolean) {
             variant = PubkyButtonVariant.Secondary,
             size = PubkyButtonSize.Small,
             icon = R.drawable.ic_key_round,
-            modifier = pill.semantics {
+            labelStyle = PillLabel,
+            modifier = pill.testTag(TestTags.PROFILE_COPY).semantics {
                 contentDescription = copy
                 liveRegion = LiveRegionMode.Polite
             },
@@ -297,7 +298,8 @@ private fun Pills(pubky: String, large: Boolean) {
             variant = PubkyButtonVariant.Secondary,
             size = PubkyButtonSize.Small,
             icon = R.drawable.ic_link,
-            modifier = pill.semantics { contentDescription = share },
+            labelStyle = PillLabel,
+            modifier = pill.testTag(TestTags.PROFILE_SHARE).semantics { contentDescription = share },
         )
     }
 }
@@ -460,6 +462,9 @@ private fun Context.startOrSay(intent: Intent) {
 
 private const val TAGS_SHOWN = 6
 private const val COPIED_MILLIS = 1_500L
+
+/** `text-xs/bold`: iOS's `HeaderPill`, smaller than the label of its other buttons. */
+private val PillLabel = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp)
 
 /** `text-base/medium`. */
 private val MediumBody = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 24.sp)

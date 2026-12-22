@@ -14,6 +14,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -29,6 +30,7 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -183,6 +185,17 @@ class MigrationScreenTest {
             assertFalse(compose.activity.isFinishing)
         }
         assertEquals(emptyList<String>(), done)
+    }
+
+    @Test
+    fun theLogoKeepsItsDistanceFromAStageThatScrolls() {
+        show(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)) then DeviceConfigurationOverride.FontScale(2f))
+        for (at in listOf(MigrationStage.Confirm, MigrationStage.Blocked(MigrationBlock.Incomplete))) {
+            go(at)
+            val logo = compose.onNodeWithTag(TestTags.MIGRATION_LOGO).getUnclippedBoundsInRoot().bottom
+            val title = compose.onNodeWithTag(TestTags.MIGRATION_TITLE).getUnclippedBoundsInRoot().top
+            assertTrue("$at: ${title - logo} between them", (title - logo).value >= 23.5f)
+        }
     }
 
     @Test

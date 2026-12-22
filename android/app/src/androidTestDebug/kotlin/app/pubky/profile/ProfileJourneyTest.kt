@@ -1,7 +1,10 @@
 package app.pubky.profile
 
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -17,7 +20,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -205,6 +212,28 @@ class ProfileJourneyTest {
         waitForProfileAgain(list, card)
         tab(ProfileTab.FOLLOWERS).assertIsSelected()
         assertEquals(cardTop, compose.onNodeWithTag(card).getBoundsInRoot().top)
+    }
+
+    @Test
+    fun bothPillsAreOneLineOnANarrowScreen() {
+        val nexus = nexus()
+        compose.setContent {
+            DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp))) {
+                PubkyTheme { PubkyApp(container = container(nexus)) }
+            }
+        }
+        show(TestTags.HOME_LIST, adaPost)
+        authorOf(TestTags.HOME_LIST, adaPost).performClick()
+        waitForProfile(ada.name)
+        val pills = listOf(TestTags.PROFILE_COPY, TestTags.PROFILE_SHARE).map { compose.onNodeWithTag(it) }
+        for (pill in pills) {
+            val layouts = mutableListOf<TextLayoutResult>()
+            val action = pill.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action
+            compose.runOnUiThread { action?.invoke(layouts) }
+            assertEquals(1, layouts.single().lineCount)
+        }
+        val (copy, share) = pills.map { it.getBoundsInRoot().height.value }
+        assertEquals(share, copy, 0.5f)
     }
 
     @Test

@@ -117,6 +117,10 @@ object TestTags {
     const val PROFILE_OVERVIEW = "profile.overview"
     const val PROFILE_NAME = "profile.name"
     const val PROFILE_BIO = "profile.bio"
+
+    /** The pills that copy the pubky and share the profile. */
+    const val PROFILE_COPY = "profile.copy"
+    const val PROFILE_SHARE = "profile.share"
     const val PROFILE_ERROR = "profile.error"
     const val PROFILE_RETRY = "profile.retry"
     const val PROFILE_LINKS_EMPTY = "profile.linksEmpty"
@@ -146,8 +150,12 @@ object TestTags {
 
     fun tagger(label: String, pubky: String): String = "profile.tagger.$label.$pubky"
 
+    /** How many more applied it. */
+    fun moreTaggers(label: String): String = "profile.moreTaggers.$label"
+
     // The social v1 migration, by iOS's identifiers.
     const val SCREEN_MIGRATION = "screen.migration"
+    const val MIGRATION_LOGO = "migration.logo"
     const val MIGRATION_TITLE = "migration.title"
     const val MIGRATION_BODY = "migration.subtitle"
     const val MIGRATION_STEP = "migration.progress.phase"
