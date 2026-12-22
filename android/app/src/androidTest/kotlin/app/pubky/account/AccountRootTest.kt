@@ -42,6 +42,7 @@ import app.pubky.auth.RingErrorCode
 import app.pubky.auth.WalletOpenOutcome
 import app.pubky.migration.MigrationScreen
 import app.pubky.migration.MigrationStage
+import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.session.SessionLogin
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
@@ -60,6 +61,7 @@ class AccountRootTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var state by mutableStateOf<AccountState>(AccountState.Launching)
+    private var preferences by mutableStateOf<ViewerPreferencesState>(known("pubky"))
     private val done = mutableListOf<String>()
     private lateinit var inputMode: InputModeManager
 
@@ -69,6 +71,7 @@ class AccountRootTest {
             PubkyTheme {
                 AccountRoot(
                     state = state,
+                    preferences = preferences,
                     signIn = { done += "sign in $it" },
                     getWallet = { done += "get $it" },
                     openLink = { done += it },
@@ -85,6 +88,8 @@ class AccountRootTest {
         compose.runOnIdle { state = to }
         compose.waitForIdle()
     }
+
+    private fun known(pubky: String) = ViewerPreferencesState.Known(pubky, true, emptySet(), isFresh = true)
 
     private fun text(id: Int, vararg arguments: Any): String = compose.activity.getString(id, *arguments)
 
@@ -238,6 +243,35 @@ class AccountRootTest {
         press(TestTags.statusButton(StatusAction.RETRY.name))
         press(TestTags.statusButton(StatusAction.SIGN_OUT.name))
         assertEquals(listOf("SIGN_OUT", "RETRY", "SIGN_OUT"), done)
+    }
+
+    @Test
+    fun theShellWaitsForTheAccountsOwnPreferences() {
+        show()
+        val shell = TestTags.SCREEN_HOME
+        fun prefer(to: ViewerPreferencesState) {
+            compose.runOnIdle { preferences = to }
+            compose.waitForIdle()
+        }
+        prefer(ViewerPreferencesState.NotKnown)
+        go(AccountState.SignedIn(SessionLogin("pubky", 1)))
+        compose.onNodeWithTag(TestTags.SCREEN_RESTORING).assertIsDisplayed()
+        assertAbsent(shell)
+        prefer(known("another"))
+        compose.onNodeWithTag(TestTags.SCREEN_RESTORING).assertIsDisplayed()
+        assertAbsent(shell)
+
+        prefer(ViewerPreferencesState.Unavailable)
+        compose.onNodeWithTag(TestTags.SCREEN_PREFERENCES_UNAVAILABLE).assertIsDisplayed()
+        compose.onNodeWithTag(TestTags.STATUS_TITLE).assertTextEquals(text(R.string.preferences_unavailable_title))
+        assertAbsent(shell)
+        press(TestTags.statusButton(StatusAction.RETRY.name))
+        press(TestTags.statusButton(StatusAction.SIGN_OUT.name))
+        assertEquals(listOf("RETRY", "SIGN_OUT"), done)
+
+        prefer(known("pubky"))
+        compose.onNodeWithTag(shell).assertIsDisplayed()
+        assertAbsent(TestTags.SCREEN_PREFERENCES_UNAVAILABLE)
     }
 
     @Test

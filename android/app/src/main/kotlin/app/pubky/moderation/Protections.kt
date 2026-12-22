@@ -6,8 +6,8 @@ import app.pubky.nexus.NexusTag
 
 /**
  * What the viewer has chosen about other people's posts, read only. Both are read while composing, so an implementation
- * whose answers change backs them with snapshot state; the set may be replaced or changed in place. The debug build's is
- * fixed (`SyntheticViewerPolicy`); the one that reads the viewer's settings and mutes comes with real accounts.
+ * whose answers change backs them with snapshot state; the set may be replaced or changed in place. The synthetic
+ * feed's is fixed (`SyntheticViewerPolicy`); a real account's is [app.pubky.preferences.PreferencesPolicy].
  */
 interface ViewerPolicy {
     /** The Privacy setting "Blur censored posts or profile pictures", on unless the viewer turned it off. */

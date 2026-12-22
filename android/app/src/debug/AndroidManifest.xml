@@ -6,6 +6,15 @@
 
     <application
         android:name=".debug.DebugPubkyApplication"
-        tools:replace="android:name" />
+        tools:replace="android:name">
+
+        <!-- For the launch extra that signs the real account out (AccountLaunches). Any app can start MainActivity; the
+             adb shell holds this permission and ordinary apps cannot. -->
+        <activity-alias
+            android:name="app.pubky.debug.AdbActivity"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
+            android:targetActivity="app.pubky.MainActivity" />
+    </application>
 
 </manifest>

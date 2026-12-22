@@ -89,4 +89,9 @@
     <string name="profile_missing_body">This pubky has no profile yet, and creating one isn’t possible in the Android app yet.</string>
     <string name="profile_missing_note">Once it has a profile, check again. To use another pubky, sign out.</string>
     <string name="profile_missing_retry">Check again</string>
+
+    <!-- Signed in, but the viewer's own settings are not known, so nothing of other people's may be shown. -->
+    <string name="preferences_unavailable_title">Couldn’t load your settings</string>
+    <string name="preferences_unavailable_body">Your blur setting and the people you muted couldn’t be read from your homeserver.</string>
+    <string name="preferences_unavailable_note">You’re still signed in, but no posts are shown without them. You can retry, or sign out.</string>
 </resources>

@@ -1,0 +1,108 @@
+package app.pubky.account
+
+import android.content.Context
+import app.pubky.auth.AndroidWalletPlatform
+import app.pubky.auth.AttemptClock
+import app.pubky.auth.AuthCallbackInbox
+import app.pubky.auth.SystemAttemptClock
+import app.pubky.auth.WalletOpener
+import app.pubky.migration.MigrationRecordStore
+import app.pubky.moderation.ViewerPolicy
+import app.pubky.preferences.PreferencesPolicy
+import app.pubky.preferences.ViewerPreferences
+import app.pubky.preferences.ViewerPreferencesReader
+import app.pubky.preferences.ViewerPreferencesStore
+import app.pubky.rustadapter.GrantClient
+import app.pubky.rustadapter.PublicReads
+import app.pubky.rustadapter.RustGrantClient
+import app.pubky.session.EncryptedPendingFlowStore
+import app.pubky.session.EncryptedSessionStore
+import app.pubky.session.PendingFlowStore
+import app.pubky.session.SessionHolder
+import app.pubky.session.SessionStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+
+/**
+ * The account's parts joined: [engine], and [preferences] as its data, read whenever an account is signed in. One per
+ * process, on the main thread, and it lives as long as [scope]: its stores order their work within one instance.
+ *
+ * Only the debug build constructs one, when asked to. It is not in [app.pubky.AppContainer], which every build has: the
+ * minified and release builds must not contain the engine yet (`check<Variant>SyntheticFeed` in app/build.gradle.kts).
+ */
+class AccountGraph(
+    scope: CoroutineScope,
+    client: GrantClient,
+    sessions: SessionStore,
+    pendingFlows: PendingFlowStore,
+    val wallets: WalletOpener,
+    inbox: AuthCallbackInbox,
+    migrationRecords: MigrationRecordStore,
+    profileMarks: ProfileMarkStore,
+    preferencesStore: ViewerPreferencesStore,
+    /** [PublicReads.get], or a test's stand-in for it. */
+    getPublic: suspend (url: String) -> String,
+    clock: AttemptClock = SystemAttemptClock,
+) {
+    private val holder = SessionHolder()
+
+    val preferences = ViewerPreferences(scope, holder, ViewerPreferencesReader(holder, getPublic), preferencesStore)
+
+    /** For the signed-in account's feed, and only once [preferences] are known. */
+    val viewerPolicy: ViewerPolicy = PreferencesPolicy(preferences.state, scope)
+
+    val engine = AccountEngine(
+        scope = scope,
+        client = client,
+        sessions = sessions,
+        pendingFlows = pendingFlows,
+        holder = holder,
+        wallets = wallets,
+        inbox = inbox,
+        migrationRecords = migrationRecords,
+        profiles = ProfileReader(getPublic),
+        profileMarks = profileMarks,
+        accountData = preferences,
+        clock = clock,
+    )
+
+    init {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect(::followAccount) }
+    }
+
+    /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */
+    fun onReturn() {
+        engine.onForeground()
+        followAccount(engine.state.value)
+    }
+
+    /** The Retry of whichever screen offers one. */
+    fun retry() {
+        if (engine.state.value is AccountState.SignedIn) preferences.retry() else engine.retryRestore()
+    }
+
+    /** Also ends the policy's answers with the login, however that ended. */
+    private fun followAccount(state: AccountState) {
+        if (state is AccountState.SignedIn) preferences.load(state.login) else preferences.forget()
+    }
+
+    companion object {
+        /**
+         * The real one: the crate, the wallets on this device, and every record in its own place. It makes no request until
+         * its engine is started and finds something saved, or the user signs in. [inbox] is the one the activity fills.
+         */
+        fun on(context: Context, scope: CoroutineScope, inbox: AuthCallbackInbox, publicReads: PublicReads) = AccountGraph(
+            scope = scope,
+            client = RustGrantClient(),
+            sessions = EncryptedSessionStore(context),
+            pendingFlows = EncryptedPendingFlowStore(context),
+            wallets = WalletOpener(AndroidWalletPlatform(context)),
+            inbox = inbox,
+            migrationRecords = MigrationRecordStore(context),
+            profileMarks = ProfileMarkStore(context),
+            preferencesStore = ViewerPreferencesStore(context),
+            getPublic = publicReads::get,
+        )
+    }
+}
