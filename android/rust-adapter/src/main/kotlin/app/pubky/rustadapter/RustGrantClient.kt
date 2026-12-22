@@ -3,6 +3,7 @@ package app.pubky.rustadapter
 import app.pubky.rustadapter.ffi.AppSession
 import app.pubky.rustadapter.ffi.FlowKind
 import app.pubky.rustadapter.ffi.GrantAuthFlow
+import app.pubky.rustadapter.ffi.StorageListOptions
 import app.pubky.rustadapter.ffi.XCallback
 import app.pubky.rustadapter.ffi.hasCapabilities
 import app.pubky.rustadapter.ffi.restoreGrantFlow
@@ -81,6 +82,27 @@ private class RustGrantSession(session: AppSession) : GrantSession {
     override suspend fun exportSecret(): String = grantCall { owner.borrow { it.exportSecret() } }
 
     override suspend fun signOut() = grantCall { owner.borrow { session -> withCancelToken { token -> session.signOut(token) } } }
+
+    override suspend fun getText(url: String): String? = grantCall {
+        owner.borrow { session -> withCancelToken { token -> session.getText(url, token) } }
+    }
+
+    // One token and one borrow for all pages: it is cancelled as one call, and a session closed meanwhile is freed after it.
+    override suspend fun listAll(url: String): List<String> = grantCall {
+        owner.borrow { session ->
+            withCancelToken { token ->
+                listAllPages { cursor ->
+                    val options = StorageListOptions(
+                        reverse = false,
+                        shallow = false,
+                        limit = LIST_PAGE_LIMIT.toUShort(),
+                        cursor = cursor,
+                    )
+                    session.list(url, options, token)
+                }
+            }
+        }
+    }
 
     override suspend fun readMigrationFlag(): Long? = grantCall {
         owner.borrow { session -> withCancelToken { token -> session.readMigrationFlag(token) } }?.toLong()

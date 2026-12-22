@@ -244,6 +244,10 @@ class ScriptedAccount(
         override suspend fun exportSecret(): String = SESSION_SECRET
         override suspend fun signOut() = delay(pace)
 
+        // An account with nothing stored: no screen reads any of it yet.
+        override suspend fun getText(url: String): String? = null
+        override suspend fun listAll(url: String): List<String> = emptyList()
+
         override suspend fun readMigrationFlag(): Long? {
             answer("flag", script.flag)
             return if (script.needsMigration) null else REVISION
