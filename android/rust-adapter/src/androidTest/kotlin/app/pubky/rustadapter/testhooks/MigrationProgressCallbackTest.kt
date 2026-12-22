@@ -128,8 +128,13 @@ class MigrationProgressCallbackTest {
     }
 
     /**
-     * How [pid] ended, once the system has recorded it. Android has no notification for that record, so this checks
-     * again every 50 ms, for [WAIT_SECONDS] at most: a bounded poll, not a delay.
+     * How [pid] ended, once the system has recorded all of it. Android has no notification for that record, so this
+     * checks again every 50 ms, for [WAIT_SECONDS] at most: a bounded poll, not a delay.
+     *
+     * The record is written in two steps: the native crash report makes it with reason `REASON_CRASH_NATIVE` and
+     * status 0, and zygote's wait status for the process sets the signal later (`AppExitInfoTracker`'s
+     * `updateExistingExitInfoRecordLocked`). So a crash record counts as complete only once its status is set too; at
+     * the deadline the latest record is returned as it is, for the assertions to report.
      */
     @TargetApi(Build.VERSION_CODES.R)
     private fun exitInfo(context: Context, pid: Int): ApplicationExitInfo {
@@ -137,7 +142,7 @@ class MigrationProgressCallbackTest {
         val deadline = SystemClock.elapsedRealtime() + TimeUnit.SECONDS.toMillis(WAIT_SECONDS)
         while (true) {
             val exit = activities.getHistoricalProcessExitReasons(context.packageName, pid, 1).firstOrNull()
-            if (exit != null && exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) return exit
+            if (exit != null && exit.reason == ApplicationExitInfo.REASON_CRASH_NATIVE && exit.status != 0) return exit
             if (SystemClock.elapsedRealtime() > deadline) {
                 return exit ?: throw AssertionError("no exit record for process $pid")
             }
