@@ -1,9 +1,9 @@
 package app.pubky.home
 
 import android.os.SystemClock
-import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusPolicy
 import app.pubky.nexus.NexusReader
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -63,8 +63,11 @@ class MentionNames(
     private suspend fun lookUp(pubkys: List<String>) {
         val found = try {
             reader.read { repository, epoch -> repository.fetchUserDetails(pubkys, reader.viewer, epoch) }
-        } catch (_: NexusException) {
+        } catch (error: Exception) {
+            // Whatever went wrong, the names are asked for again the next time they are shown, and the batches after
+            // this one still go out. Only this scope's own cancellation ends the lookups.
             settled -= pubkys.toSet()
+            if (error is CancellationException) throw error
             return
         }
         val current = now()

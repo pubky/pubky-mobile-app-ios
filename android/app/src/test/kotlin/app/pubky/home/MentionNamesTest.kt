@@ -49,6 +49,9 @@ class MentionNamesTest {
 
         @Volatile var failing = false
 
+        /** Thrown by the next request, once. */
+        @Volatile var unexpected: Exception? = null
+
         /** While set, a request waits for [gate] after completing [arrived]. */
         @Volatile var gate: CompletableDeferred<Unit>? = null
         val arrived = CompletableDeferred<Unit>()
@@ -58,6 +61,10 @@ class MentionNamesTest {
             calls += ids
             arrived.complete(Unit)
             gate?.await()
+            unexpected?.let {
+                unexpected = null
+                throw it
+            }
             if (failing) throw IOException("no route to host")
             return ok(ids.mapNotNull { id -> names[id]?.let { Fixtures.userJson(id, it) } }.joinToString(",", "[", "]"))
         }
@@ -151,6 +158,25 @@ class MentionNamesTest {
         idle()
         assertEquals(2, server.calls.size)
         assertEquals(mapOf(ALICE to "Alice"), store.names.value)
+    }
+
+    @Test
+    fun anUnexpectedFailureLosesNeitherItsPubkysNorTheBatchesAfterIt() = test {
+        val server = NameServer(mapOf(ALICE to "Alice", BOB to "Bob"))
+        val gate = CompletableDeferred<Unit>()
+        server.gate = gate
+        server.unexpected = IllegalStateException("not a Nexus failure")
+        val store = store(server)
+        store.ask(ALICE)
+        server.arrived.await()
+        store.ask(BOB)
+        gate.complete(Unit)
+        idle()
+        assertEquals("the queued batch went out", mapOf(BOB to "Bob"), store.names.value)
+        store.ask(ALICE, BOB)
+        idle()
+        assertEquals(listOf(listOf(ALICE), listOf(BOB), listOf(ALICE)), server.calls)
+        assertEquals(mapOf(ALICE to "Alice", BOB to "Bob"), store.names.value)
     }
 
     @Test

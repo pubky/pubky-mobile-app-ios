@@ -40,8 +40,6 @@ import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.TimelinePost
-import app.pubky.posttext.InAppLinkResolver
-import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
 import app.pubky.posttext.RichText
 import app.pubky.ui.Avatar
@@ -67,8 +65,8 @@ import java.util.Locale
  * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
- * label says it. Each web link in the card's text and the reposted post's is also an action of the item, so TalkBack
- * reaches it without finding the link inside the text.
+ * label says it. Each web link in the card's text and the reposted post's is an action of the item, up to
+ * [MAX_LINK_ACTIONS] for the card, and not a link inside the text, so TalkBack offers each once.
  */
 @Composable
 fun PostCard(
@@ -85,7 +83,7 @@ fun PostCard(
     val links = rememberPostLinkHandler()
     val text = if (deleted) null else shownText(post.details, textCache)
     val originalText = if (deleted || !reposted) null else post.original?.let { shownText(it.post.details, textCache) }
-    val linkActions = linkActions(listOfNotNull(text, originalText), links)
+    val linkActions = rememberLinkActions(listOfNotNull(text, originalText), links)
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -134,19 +132,14 @@ fun PostCard(
 private fun shownText(details: NexusPostDetails, cache: PostTextCache): RichText? =
     remember(details, cache) { if (details.isTombstone || details.content.isEmpty()) null else postText(details, cache) }
 
-/** An accessibility action for each address the card's texts link to, once per address, in order. */
+/** The card's links as accessibility actions, the texts' together ([linkActions]). */
 @Composable
-private fun linkActions(texts: List<RichText>, links: PostLinkHandler): List<CustomAccessibilityAction> {
+private fun rememberLinkActions(texts: List<RichText>, links: PostLinkHandler): List<CustomAccessibilityAction> {
     val resources = LocalResources.current
     return remember(texts, links, resources) {
-        val usable = texts.flatMap { it.runs }.mapNotNull { it.link }.distinct()
-            .mapNotNull { link -> links.actionFor(link)?.let { link to it } }
-        val labels = usable.map { (link, _) -> InAppLinkResolver.PRODUCTION.label(link) }
-        usable.mapIndexed { index, (link, action) ->
-            val shared = labels.count { it == labels[index] } > 1
-            val label = if (shared && link is PostLink.External) link.url.address else labels[index]
-            CustomAccessibilityAction(resources.getString(R.string.post_a11y_open_link, label)) {
-                action()
+        linkActions(texts, links).map { link ->
+            CustomAccessibilityAction(resources.getString(R.string.post_a11y_open_link, link.name)) {
+                link.open()
                 true
             }
         }

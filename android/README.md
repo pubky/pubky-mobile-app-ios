@@ -34,8 +34,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   component; the application initialises the crate at start (see [The Rust crate](#the-rust-crate)). The adapter's
   public API so far is `PubkyCore` (initialisation) and `PublicReads` (the crate's public reads), which no screen uses
   yet.
-- JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules, post text
-  and the synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
+- JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
+  synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys) and the Rust smoke test
   (`RustCrateSmokeTest`), which CI runs on an x86_64 emulator (see [Emulator check](#emulator-check)).
 - CI: the `android-build` job in `../.github/workflows/ci.yml` builds the Rust crate for both ABIs and checks the
@@ -601,8 +601,9 @@ and release builds show the app's name on Home, as before, until M3 brings sign-
 - Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
   post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
-  (`PostCardSemanticsTest`). Each web link in the text, and in the reposted post's, is also an action of the card ("Open
-  link: example.com", or the whole address when two links share a host). Errors are polite live regions. Buttons keep their design height (Try again's capsule is
+  (`PostCardSemanticsTest`). Each web link in the text, and in the reposted post's, is an action of the card ("Open
+  link: example.com", or the whole address when two links share a host), and not also a link inside the text. A card
+  offers its first 24: Compose fails on an item with 32 actions or more. Later links can only be tapped. Errors are polite live regions. Buttons keep their design height (Try again's capsule is
   40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
   reposted post's wrap instead of cutting names off, and the centred states scroll instead of clipping.
 
@@ -636,7 +637,11 @@ differently.
   host; `pubky://` and pubky.app addresses, shown as the profile, post or tag they lead to. `[text](url)` reads
   `text (url)`, so an address is never hidden. Headings, lists, line breaks and HTML tags stay as typed.
 - Links: `PostLink` has a case for a profile, a tag, a post and a web address, and `WebUrl` can only be made from an
-  `http` or `https` address with a host. Any other scheme is text, and there is no way to pass one to the browser.
+  `http` or `https` address with a host. Any other scheme is text, and there is no way to pass one to the browser. The
+  host shown is the one the browser goes to: an address whose host a browser would rewrite (`127.1`, `0x7f000001`), an
+  IPv6 literal, a port over 65535 and a host over 253 characters are text.
+- A link cut off by the card's line limit takes no taps; it is still among the card's actions for TalkBack.
+- Content over 2,000 code points, the crate's limit for these kinds, is shown as it is, so the parser's work is bounded.
 - What can be tapped is decided in one place, `PostLinkHandler.actionFor`: a web link opens in the browser; a profile,
   tag or post has no screen yet, so its text looks like the text around it, takes no taps and is not offered to TalkBack.
 - `PostTextCache` keeps each parse, by content, within iOS's budget (400,000 characters, least recently used out first).
@@ -644,6 +649,8 @@ differently.
   cache-first `fetchUserDetails`, as the feed's viewer, and asked for again after 10 minutes, or the next time they are
   shown after a failure. Until a name is known, or when there is none, the mention shows the short pubky.
 - Articles and collections still show their raw content.
+- Tested on the JVM (`app.pubky.posttext`, `MentionNamesTest`, `PostLinkHandlerTest`) and on the emulator
+  (`PostTextOnDeviceTest` for Android's own regex engine, `PostTextJourneyTest`, `PostCardSemanticsTest`).
 
 Where it departs from iOS:
 

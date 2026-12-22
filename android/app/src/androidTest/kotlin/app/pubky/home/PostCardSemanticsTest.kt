@@ -1,9 +1,23 @@
 package app.pubky.home
 
+import android.text.Spanned
+import android.text.style.ClickableSpan
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.width
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.R
@@ -19,6 +33,7 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -87,7 +102,7 @@ class PostCardSemanticsTest {
         assertFalse(SemanticsProperties.ContentDescription in card)
     }
 
-    /** A link inside the text is not a stop of its own for TalkBack, so the card offers each address once, by its host. */
+    /** The card offers each address once, by its host. */
     @Test
     fun eachWebLinkOfTheTextAndOfTheRepostedPostIsAnActionOfTheCard() {
         val original = EmbeddedPost(
@@ -119,6 +134,67 @@ class PostCardSemanticsTest {
             listOf("See example.com example.com example.org #tag @${shortPubky(ORIGINAL_AUTHOR.id)}", "At example.org, tel:+15550100"),
             card[SemanticsProperties.Text].map { it.text }.filter { "example" in it },
         )
+    }
+
+    /**
+     * What the platform's accessibility node of a card holds, with more links in its two texts than Compose lets an item
+     * have actions (it throws from 32): the first [MAX_LINK_ACTIONS] as actions, and none a second time as a link span.
+     */
+    @Test
+    fun aCardFullOfLinksOffersEachOnceUpToTheLimit() {
+        fun links(numbers: IntRange) = numbers.joinToString(" ") { "https://h$it.example" }
+        val original = EmbeddedPost(
+            post = post(ORIGINAL_AUTHOR.id, "0000ORIGINAL", ORIGINAL_AT, links(21..40)),
+            author = ORIGINAL_AUTHOR,
+            attachments = emptyList(),
+        )
+        val quote = TimelinePost(
+            post = post(REPOSTER.id, "0000QUOTE", REPOST_AT, links(1..20), reposted = original.post.details.uri),
+            author = REPOSTER,
+            attachments = emptyList(),
+            original = original,
+        )
+        lateinit var view: View
+        compose.setContent {
+            view = LocalView.current
+            PubkyTheme { PostCard(post = quote, viewer = null, now = REPOST_AT) }
+        }
+
+        fun nodeInfo(id: Int): AccessibilityNodeInfo? =
+            compose.runOnUiThread { view.accessibilityNodeProvider.createAccessibilityNodeInfo(id) }
+        val tag = TestTags.postCard(quote.id)
+        val card = checkNotNull(nodeInfo(compose.onNodeWithTag(tag).fetchSemanticsNode().id))
+        assertEquals(
+            (1..MAX_LINK_ACTIONS).map { context.getString(R.string.post_a11y_open_link, "h$it.example") },
+            card.actionList.mapNotNull { it.label?.toString() },
+        )
+
+        val texts = compose.onAllNodes(hasAnyAncestor(hasTestTag(tag)) and hasText("h", substring = true), useUnmergedTree = true)
+            .fetchSemanticsNodes().mapNotNull { nodeInfo(it.id)?.text }.filter { ".example" in it }
+        assertEquals("the post's text and the reposted post's", 2, texts.size)
+        for (text in texts) {
+            assertEquals(0, (text as? Spanned)?.getSpans(0, text.length, ClickableSpan::class.java)?.size ?: 0)
+        }
+    }
+
+    /** The lines are full, with no line break: the case where Compose counts all the hidden text as the last line's. */
+    @Test
+    fun aLinkCutOffByTheEllipsisTakesNoTaps() {
+        val content = "https://shown.example " + "words ".repeat(300) + "https://hidden.example"
+        val long = TimelinePost(post = post(REPOSTER.id, "0000LONG", REPOST_AT, content), author = REPOSTER, attachments = emptyList())
+        compose.setContent {
+            PubkyTheme { Box(Modifier.width(320.dp)) { PostCard(post = long, viewer = null, now = REPOST_AT) } }
+        }
+        val text = compose.onNodeWithTag(TestTags.POST_TEXT, useUnmergedTree = true).fetchSemanticsNode()
+        val layouts = mutableListOf<TextLayoutResult>()
+        compose.runOnUiThread { text.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layouts) }
+        assertTrue("the end of the text is cut off", layouts.single().hasVisualOverflow)
+
+        // Each link that takes taps is a node of its own over the text it covers.
+        val links = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.LinkTestMarker), useUnmergedTree = true)
+        val regions = links.fetchSemanticsNodes().map { it.boundsInRoot }.filter { !it.isEmpty }
+        assertEquals(1, regions.size)
+        assertEquals("on the first line, where the shown link is", text.boundsInRoot.top, regions.single().top, 8f)
     }
 
     private fun dateTime(epochMillis: Long): String =
