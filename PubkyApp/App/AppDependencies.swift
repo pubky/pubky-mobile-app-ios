@@ -26,6 +26,10 @@ struct AppDependencies {
     var drafts: any ComposerDraftStore = UserDefaultsComposerDraftStore()
     /// The invite code waiting for Ring.
     var pendingInvites: any PendingInviteStore = UserDefaultsPendingInviteStore()
+    #if DEBUG
+    /// The Debug network diagnostics screen (Settings ▸ Help). Kept for the process's life, and its probes with it.
+    var networkDiagnostics: NetworkDiagnosticsContext?
+    #endif
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
@@ -64,7 +68,7 @@ struct AppDependencies {
                 try await SocialWriteService(sdk: sdk, holder: holder, pubky: pubky).fetchBookmarkedURIs()
             }
         )
-        return AppDependencies(
+        let dependencies = AppDependencies(
             model: model,
             nexus: nexus,
             linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
@@ -78,7 +82,20 @@ struct AppDependencies {
             imageLoader: .shared,
             memoryWarnings: cache.observeMemoryWarnings()
         )
+        #if DEBUG
+        return dependencies.with(networkDiagnostics: .live(holder: holder))
+        #else
+        return dependencies
+        #endif
     }
+
+    #if DEBUG
+    func with(networkDiagnostics: NetworkDiagnosticsContext) -> AppDependencies {
+        var copy = self
+        copy.networkDiagnostics = networkDiagnostics
+        return copy
+    }
+    #endif
 
     /// Production builds always use the live wiring. Debug builds honour `-uiFixture <name>`. Photos left from the last
     /// run (a draft, local copies of a post) are deleted first.

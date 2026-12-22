@@ -26,6 +26,9 @@ protocol AuthenticatedSession: Sendable {
     var pubky: String { get }
     /// The capability entries granted to this session (e.g. `["/pub/pubky.app/:rw", ...]`).
     var capabilities: [String] { get }
+    /// The key (bare z-base32) of the homeserver that issued the session, which every owned request goes to. A public
+    /// key, not a secret. Read only by the Debug network diagnostics screen; nil when a fake does not say.
+    var homeserver: String? { get }
     /// What `GrantAuthClient.restoreSession` takes back. A bearer-equivalent secret: Keychain only.
     func exportSecret() async throws -> String
     /// PUT of UTF-8 content at a `pubky://…/pub/…` or `/priv/…` path of the session's own user.
@@ -53,6 +56,8 @@ protocol AuthenticatedSession: Sendable {
 }
 
 extension AuthenticatedSession {
+    var homeserver: String? { nil }
+
     /// Lists every entry under `path` (ending in `/`) across cursor pages. Returns `[]` on 404.
     func listAll(path: String, limit: UInt16 = 500, reverse: Bool = false, shallow: Bool = false) async throws -> [String] {
         var results: [String] = []

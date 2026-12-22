@@ -804,6 +804,9 @@ final class FakeAppSession: AuthenticatedSession {
         self.sdk = sdk
     }
 
+    /// The production homeserver's key, so the network diagnostics screen shows a signed-in fixture's session target.
+    var homeserver: String? { AppConfiguration.production.homeserver }
+
     func exportSecret() async throws -> String {
         await sdk.waitWhileExportHeld(secret: secret)
         try sdk.recordExport()
