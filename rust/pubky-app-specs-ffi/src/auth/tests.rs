@@ -147,6 +147,80 @@ async fn lost_connection_recovery_rules() {
     }
 }
 
+/// A forced refresh that got no answer does not end the upload: it goes on inside the same four sends, and ends as
+/// `Network`, not `Unauthorized`, while no refresh got through. A lost refresh is not a completed force. Any other
+/// failure of the refresh ends the call at once.
+#[tokio::test]
+async fn lost_refresh_recovery_rules() {
+    use AppError::*;
+    // 401s before the upload is accepted, the refreshes' answers in order, result, sends, completed forces
+    for (refused, refreshes, expected, sends, forces) in [
+        // Lost once: the next send goes through, or is refused and the second refresh is not lost.
+        (2, vec![Err(Network)], Ok(()), 3, 0),
+        (3, vec![Err(Network), Ok(())], Ok(()), 4, 1),
+        // A refresh got through and the homeserver still refuses.
+        (4, vec![Err(Network), Ok(())], Err(Unauthorized), 4, 1),
+        // Always lost.
+        (4, vec![Err(Network), Err(Network)], Err(Network), 4, 0),
+        // Refused, or failed with a status, after a lost one.
+        (4, vec![Err(Network), Err(AuthRejected)], Err(AuthRejected), 3, 0),
+        (4, vec![Err(Network), Err(RateLimited)], Err(RateLimited), 3, 0),
+        // The first refresh's own failures.
+        (4, vec![Err(AuthRejected)], Err(AuthRejected), 2, 0),
+        (4, vec![Err(Forbidden)], Err(Forbidden), 2, 0),
+        (4, vec![Err(RateLimited)], Err(RateLimited), 2, 0),
+        (4, vec![Err(Server { status: 503 })], Err(Server { status: 503 }), 2, 0),
+    ] {
+        let label = format!("refused={refused} refreshes={refreshes:?}");
+        let metrics = Metrics::default();
+        let answers = std::sync::Mutex::new(refreshes.into_iter());
+        let attempts = AtomicU64::new(0);
+        let result = recover(
+            &Mutex::new(()),
+            &metrics,
+            || async { "x".to_string() },
+            || std::future::ready(answers.lock().unwrap().next().expect("one refresh too many")),
+            || {
+                std::future::ready(if attempts.fetch_add(1, SeqCst) < refused {
+                    unauthorized()
+                } else {
+                    Ok(())
+                })
+            },
+        )
+        .await;
+        assert_eq!(result, expected, "{label}");
+        assert_eq!(metrics.sends.load(SeqCst), sends, "{label}");
+        assert_eq!(metrics.forces.load(SeqCst), forces, "{label}");
+        assert_eq!(answers.lock().unwrap().next(), None, "{label}");
+    }
+}
+
+/// A refresh of ours was lost, then another call replaced the bearer: the grant is refreshed, so a later 401 is a 401.
+#[tokio::test]
+async fn a_bearer_replaced_after_a_lost_refresh_counts_as_refreshed() {
+    let metrics = Metrics::default();
+    let bearer = AtomicU64::new(0);
+    let sends = AtomicU64::new(0);
+    let result = recover(
+        &Mutex::new(()),
+        &metrics,
+        || async { bearer.load(SeqCst).to_string() },
+        || async { Err(AppError::Network) },
+        || async {
+            if sends.fetch_add(1, SeqCst) == 2 {
+                bearer.fetch_add(1, SeqCst);
+            }
+            unauthorized::<()>()
+        },
+    )
+    .await;
+    assert_eq!(result, Err(AppError::Unauthorized));
+    assert_eq!(metrics.sends.load(SeqCst), 4);
+    assert_eq!(metrics.skipped.load(SeqCst), 1);
+    assert_eq!(metrics.forces.load(SeqCst), 0);
+}
+
 fn server_error(code: u16) -> pubky::Error {
     pubky::Error::Request(pubky::errors::RequestError::Server {
         status: pubky::StatusCode::from_u16(code).unwrap(),

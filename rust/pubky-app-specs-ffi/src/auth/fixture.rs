@@ -34,12 +34,19 @@ struct State {
     /// The bearer each answered mint handed out, in order.
     tokens: Vec<String>,
     refuse_mints: bool,
-    /// Statuses for the next storage requests. Once it is empty, storage answers as a homeserver would.
+    /// Statuses for the next storage requests, or `NO_ANSWER`. Once it is empty, storage answers as a homeserver would.
     script: VecDeque<u16>,
+    /// This many of the next mints are carried out and counted, and their connection closed without an answer.
+    lose_mints: u64,
+    /// Answers leave the connection open for the client's next request, as a homeserver's do.
+    keep_alive: bool,
     files: HashMap<String, Vec<u8>>,
     /// Anything that is neither storage, a mint nor `/info`.
     unexpected: Vec<String>,
 }
+
+/// In `State::script`: the request is received and its connection closed cleanly without an answer.
+const NO_ANSWER: u16 = 0;
 
 struct Homeserver {
     key: Keypair,
@@ -149,11 +156,24 @@ where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
 {
     let mut stream = BufReader::new(stream);
+    while serve_one(&mut stream, state, issuer).await {}
+    let _ = stream.shutdown().await;
+}
+
+/// One request and its answer. Whether the connection stays open for another.
+async fn serve_one<S>(
+    stream: &mut BufReader<S>,
+    state: &StdMutex<State>,
+    issuer: &pubky::PublicKey,
+) -> bool
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     let mut head = vec![];
     loop {
         let mut line = String::new();
         if stream.read_line(&mut line).await.unwrap_or(0) == 0 {
-            return;
+            return false;
         }
         if line == "\r\n" {
             break;
@@ -173,21 +193,22 @@ where
     // A streamed upload (`put_file`) arrives chunked; everything else with a Content-Length.
     let body =
         if header("transfer-encoding").is_some_and(|value| value.eq_ignore_ascii_case("chunked")) {
-            match read_chunked(&mut stream).await {
+            match read_chunked(stream).await {
                 Some(body) => body,
-                None => return,
+                None => return false,
             }
         } else {
             let length = header("content-length").map_or(0, |value| value.parse().unwrap());
             let mut body = vec![0; length];
             if stream.read_exact(&mut body).await.is_err() {
-                return;
+                return false;
             }
             body
         };
     let bearer =
         header("authorization").and_then(|value| value.strip_prefix("Bearer ").map(str::to_string));
 
+    let keep_alive = state.lock().unwrap().keep_alive;
     let (status, answer) = {
         let mut state = state.lock().unwrap();
         if method == "GET" && target == "/info" {
@@ -218,7 +239,12 @@ where
                         created_at: now,
                     },
                 };
-                (200, serde_json::to_vec(&response).unwrap())
+                if state.lose_mints > 0 {
+                    state.lose_mints -= 1;
+                    (NO_ANSWER, Vec::new())
+                } else {
+                    (200, serde_json::to_vec(&response).unwrap())
+                }
             }
         } else if target.starts_with("/storage/") {
             state.storage.push(Received {
@@ -253,18 +279,20 @@ where
             (404, Vec::new())
         }
     };
-    let mut stream = stream.into_inner();
+    if status == NO_ANSWER {
+        return false;
+    }
+    let connection = if keep_alive { "keep-alive" } else { "close" };
     let _ = stream
         .write_all(
             format!(
-                "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n",
+                "HTTP/1.1 {status} Fixture\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: {connection}\r\n\r\n",
                 answer.len()
             )
             .as_bytes(),
         )
         .await;
-    let _ = stream.write_all(&answer).await;
-    let _ = stream.shutdown().await;
+    stream.write_all(&answer).await.is_ok() && stream.flush().await.is_ok() && keep_alive
 }
 
 /// A `pubky-grant-credential-v1` secret as SDK 0.17.1 encoded it: `v1:<issuer>:<proof-of-possession secret>:<grant JWS>`,
@@ -469,6 +497,84 @@ async fn replayable_calls_counted_at_the_homeserver() {
             assert_eq!(homeserver.storage().len(), bearers.len(), "{label}");
         }
     }
+}
+
+/// A stale streamed upload whose next request is lost: the homeserver answers a 401, leaves the connection open, and then
+/// closes it without answering what the client sends next. That is no answer about the grant or the file, so the upload
+/// goes on and is stored once, whether the lost request was the forced refresh or the next send.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_upload_survives_a_connection_closed_under_its_next_request() {
+    // what is lost, storage script, mints whose answer is lost, bearers the homeserver saw (by mint), mints, forces
+    let scenarios = [
+        // The second 401 forces a refresh, which is carried out and never answered. The next send refreshes again first.
+        ("the refresh", vec![401, 401], 1, vec![0, 0, 2], 2, 0),
+        // The second send is lost instead: the third goes out after the forced refresh.
+        ("the next send", vec![401, NO_ANSWER], 0, vec![0, 0, 1], 1, 1),
+    ];
+    let file =
+        std::env::temp_dir().join(format!("grant-auth-fixture-stale-{}", std::process::id()));
+    tokio::fs::write(&file, vec![7; 16 << 10]).await.unwrap();
+    for (lost, script, lose_mints, bearers, refreshes, forces) in scenarios {
+        let (homeserver, session, storage_path) = held().await;
+        homeserver.with(|state| {
+            state.keep_alive = true;
+            state.script = script.into();
+            state.lose_mints = lose_mints;
+        });
+        let result = tokio::time::timeout(
+            Duration::from_secs(30),
+            session.clone().put_file(
+                PATH.into(),
+                file.to_str().unwrap().into(),
+                CancelToken::new(),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, Ok(()), "{lost}");
+        assert_eq!(
+            seen(&homeserver, &storage_path, Call::PutText),
+            bearers,
+            "{lost}"
+        );
+        assert_eq!(homeserver.mints() - 1, refreshes, "{lost}");
+        let forced = session.metrics.forces.load(std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(forced, forces, "{lost}");
+        homeserver.with(|state| {
+            assert!(state.unexpected.is_empty(), "{lost}: {:?}", state.unexpected);
+            assert_eq!(state.files.get(&storage_path), Some(&vec![7; 16 << 10]), "{lost}");
+        });
+    }
+    tokio::fs::remove_file(file).await.unwrap();
+}
+
+/// No refresh gets through any more, as on a phone that lost its network during the forced one: one more send, in which
+/// the SDK only tries the refresh again and no upload leaves, then the retryable `Network`. Not the whole budget.
+#[tokio::test(flavor = "multi_thread")]
+async fn refreshes_that_never_get_through_cost_one_more_send() {
+    let (homeserver, session, storage_path) = held().await;
+    homeserver.with(|state| {
+        state.script = vec![401; 8].into();
+        state.lose_mints = u64::MAX;
+    });
+    let file = std::env::temp_dir().join(format!("grant-auth-fixture-gone-{}", std::process::id()));
+    tokio::fs::write(&file, b"x").await.unwrap();
+    let result = tokio::time::timeout(
+        Duration::from_secs(30),
+        session.clone().put_file(
+            PATH.into(),
+            file.to_str().unwrap().into(),
+            CancelToken::new(),
+        ),
+    )
+    .await
+    .unwrap();
+    assert_eq!(result, Err(AppError::Network));
+    assert_eq!(seen(&homeserver, &storage_path, Call::PutText), [0, 0]);
+    assert_eq!(homeserver.mints() - 1, 2);
+    let sends = session.metrics.sends.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(sends, 3);
+    tokio::fs::remove_file(file).await.unwrap();
 }
 
 /// The HEAD before an upload and the upload itself, on a homeserver whose record has only a direct (PubkyTLS) endpoint:

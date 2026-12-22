@@ -3585,6 +3585,7 @@ dependencies = [
  "blake3",
  "futures-executor",
  "futures-util",
+ "hyper",
  "jni",
  "pubky",
  "pubky-homeserver",
