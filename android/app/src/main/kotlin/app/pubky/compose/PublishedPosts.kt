@@ -22,8 +22,10 @@ import app.pubky.session.SessionLogin
  * The posts, replies, quotes and reposts the viewer published, as Nexus will report them: iOS `LocalPostsModel`, for posts made of
  * text. One is merged into a list until a loaded list has it ([reconcile]), or its time is up ([OwnPosts]).
  *
- * A count is never Nexus's plus what was published here, which counts a post twice once Nexus has indexed it and no list has
- * brought it yet. It is Nexus's count from before the earliest of them plus all of them, or Nexus's count now when that is higher.
+ * A count is Nexus's from before the earliest of them plus all of them, or Nexus's count now when that is higher: Nexus's count now plus
+ * all of them would take a post twice once Nexus has indexed it and no list has brought it yet. That is what is left where the count
+ * from before is not known. So the viewer's own two counts, without a cached profile or an earlier post that knew them, can be one too
+ * high until a list brings the post or its time is up, as on iOS.
  */
 class PublishedPosts internal constructor(
     private val reader: NexusReader,
@@ -145,7 +147,10 @@ class PublishedPosts internal constructor(
         counted(post.post.counts.replies, current().filter { it.parentCompositeId == post.id }) { it.parentReplyCount }
 
     fun repostCount(post: TimelinePost): Long =
-        counted(post.post.counts.reposts, current().filter { it.repostedCompositeId == post.id && !it.isDeleted }) { it.originalRepostCount }
+        current().filter { it.repostedCompositeId == post.id }.let { own ->
+            // The count from before a later one can have a deleted one in it; that from before the earliest has none of them.
+            counted(post.post.counts.reposts, own, added = own.count { !it.isDeleted }) { it.originalRepostCount }
+        }
 
     /** The viewer's own posts, of which their profile [reported] so many. */
     fun ownPostCount(reported: Long): Long = counted(reported, current().filter { it.parentCompositeId == null }) { it.viewerPosts }
@@ -153,9 +158,10 @@ class PublishedPosts internal constructor(
     /** The same for their replies. */
     fun ownReplyCount(reported: Long): Long = counted(reported, current().filter { it.parentCompositeId != null }) { it.viewerReplies }
 
-    private inline fun counted(reported: Long, own: List<Entry>, before: (Entry) -> Long?): Long {
-        val earliest = own.firstOrNull() ?: return reported
-        return maxOf(reported, (before(earliest) ?: reported) + own.size)
+    /** [added] is how many of [own] count; with none, what Nexus [reported] stands. */
+    private inline fun counted(reported: Long, own: List<Entry>, added: Int = own.size, before: (Entry) -> Long?): Long {
+        if (added == 0) return reported
+        return maxOf(reported, (before(own.first()) ?: reported) + added)
     }
 
     /** Whether the viewer deleted [compositeId]. It is not listed then, but stays recorded for the counts. */

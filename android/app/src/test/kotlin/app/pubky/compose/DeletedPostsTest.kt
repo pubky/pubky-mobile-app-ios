@@ -40,6 +40,29 @@ class DeletedPostsTest {
         body(OwnPostsRig(disk.root, UnconfinedTestDispatcher(testScheduler)))
     }
 
+    /** The second was published when the first had been counted already; iOS then keeps the first in the count. */
+    @Test
+    fun theEarlierOfTwoRepostsDeletedLeavesNothingInTheCountUntilItIsRefused() = onRig { rig ->
+        val original = "$FRIEND:P"
+        fun count(reported: Long = 2) = rig.published.repostCount(nexusPost("P", FRIEND, reposts = reported))
+        rig.published.record(rig.prepared("1", "", reposted = original), emptyList(), null, original = nexusPost("P", FRIEND, reposts = 2).embedded())
+        val repost = rig.published.onTop(FeedFilter(), emptyList()).single()
+        rig.published.record(rig.prepared("2", "Look", reposted = original), emptyList(), null, original = nexusPost("P", FRIEND, reposts = 3).embedded())
+        assertEquals(4L, count())
+
+        rig.deleted.delete(repost) {
+            assertEquals("gone before the answer", 3L, count())
+            throw WriteException.TryAgain(500)
+        }
+        assertEquals("back", 4L, count())
+        rig.deleted.delete(repost) {}
+        assertEquals(3L, count())
+        assertEquals("Nexus has counted the quote", 3L, count(reported = 3))
+
+        rig.deleted.delete(rig.published.onTop(FeedFilter(), emptyList()).single()) {}
+        assertEquals("with none left, what Nexus says", 2L, count())
+    }
+
     @Test
     fun aPostNothingPointsAtLeavesTheListsAndAnyOtherStaysAsATombstone() = onRig { rig ->
         val linked = listOf(nexusPost("2", replies = 1), nexusPost("3", reposts = 1), nexusPost("4", tags = listOf(NexusTag("a", listOf(FRIEND), 1))))

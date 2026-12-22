@@ -1744,17 +1744,20 @@ when it is read.
 
 - **`PublishedPosts`** holds a published post as Nexus will report it, until a loaded list has it (`reconcile`). It goes on top of the
   recent-first lists without a tag that would admit it, a reply after the loaded ones. A count is Nexus's from before the
-  earliest of them plus all of them, or Nexus's count now when that is higher, so that nothing is counted twice: `record` is told the
-  replies and reposts from before, and takes the viewer's own two counts from their cached profile, or from the post published before
-  this one when that dropped the profile, where iOS then adds to Nexus's count and can count one twice.
+  earliest of them plus all of them, or Nexus's count now when that is higher. `record` is told the replies and reposts from before,
+  and takes the viewer's own two counts from their cached profile, or from the post published before this one when that dropped the
+  profile, where iOS then adds to Nexus's count and can count one twice. Without a cached profile, or an earlier post that knew
+  its counts, those two can be one too high until a list brings the post or its 15 minutes are up, as on iOS.
+  When the earlier of two reposts of one post is deleted before Nexus has either, it leaves the count of reposts; on iOS its share stays.
 - **`EditedPosts`** puts the new text on every copy indexed up to the moment the homeserver accepted the edit, a reposted one included.
   A later copy is Nexus's answer, and a tombstone always stays one.
 - **`DeletedPosts`** acts before the request starts and takes it back when that fails or is cancelled. A post with replies, reposts or tags,
   the viewer's own that Nexus lacks included, stays as a tombstone; any other leaves the lists and its parent's and the viewer's
   counts. A second deletion of the same post sends nothing while the first is on its way.
 
-Recording drops the cached pages that would show the old state (`NexusCache.remove`), in one step and only while the cache still has the
-epoch of that login; iOS removes them one by one, whoever's the cache is by then. Once the login has ended (`NexusReader.isOpen`)
+Recording drops the cached pages that show the old state (`NexusCache.remove`), in one step and only while the cache still has the
+epoch of that login; iOS removes them one by one, whoever's the cache is by then. The old state can come back into the cache: a request
+under way, or a new one while Nexus is still behind, stores it again, as on iOS. The overlays, not the cache, are what covers it. Once the login has ended (`NexusReader.isOpen`)
 nothing is shown, recorded or dropped, and a post prepared in another login is not recorded, where iOS relies on its models
 going away with their screen.
 
