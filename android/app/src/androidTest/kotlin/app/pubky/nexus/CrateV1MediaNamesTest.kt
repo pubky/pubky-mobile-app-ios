@@ -32,6 +32,22 @@ class CrateV1MediaNamesTest {
     }
 
     @Test
+    fun theCrateAcceptsTheFixturesPublicMediaAndRefusesThePrivateFile() {
+        // The v1 media URIs of src/test/resources/nexus/ (mixed-feed.json, posts-by-ids.json).
+        val public = listOf(
+            "8871ZKDXXQYF62W49MYTGBKTVC.png",
+            "K8M03SKMSPPEMKZCD1TNHVQ584.mp4",
+            "H8P8GGZJV3DTG2GEDR6YMPZRTW.jpg",
+        )
+        for (name in public) {
+            assertEquals(name, CrateV1MediaNames.filename("pubky://$FIXTURE_OWNER/pub/social/v1/files/$name"))
+        }
+        assertNull(
+            CrateV1MediaNames.filename("pubky://$FIXTURE_OWNER/priv/social/v1/files/SVRW04D1KK45EM4CMHG6SBQ3NG.png"),
+        )
+    }
+
+    @Test
     fun theCrateAndTheStandInGiveTheSameTypes() {
         val filenames = V1MediaNamesCorpus.filenames + V1MediaNamesCorpus.uris.mapNotNull(CrateV1MediaNames::filename)
         val disagreements = filenames.mapNotNull { filename ->
@@ -54,6 +70,7 @@ class CrateV1MediaNamesTest {
 
     private companion object {
         const val OWNER = "h3trkwbj8p4df99xid7tq955eu6s54zhgh5yrigmttz3soz5g7cy"
+        const val FIXTURE_OWNER = "cf7w976qet3stfe18jq6539gsisonzh1xi5ceq4ppgek5t1pgo7o"
         const val HASH = "AKSZ57W2RFKHV1EHK007FQQ8TW"
     }
 }
