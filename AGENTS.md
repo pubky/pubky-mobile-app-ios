@@ -108,8 +108,8 @@ Unit and UI tests are offline: they run against the fakes in `PubkyApp/Debug/`. 
 to the real Nexus, a homeserver, pubky.app and Homegate for a public account. They need network but no secret; run
 them when you change a Nexus model, endpoint or policy, or a homeserver or support route.
 
-Before pushing Swift changes, run `swiftformat .` with the SwiftFormat version pinned in `.swiftformat`
-(`--minversion`) and `.github/workflows/lint.yml`; CI's `SwiftFormat` check fails otherwise.
+Before pushing Swift changes, run `swiftformat .` with the version pinned in `.github/workflows/lint.yml`, matching
+`--minversion` in `.swiftformat`.
 
 ## Done means
 
@@ -159,11 +159,13 @@ For any user-visible change:
 
 ## Merging
 
-Whoever merges, and the independent reviewer of a `rust/` change, reads [`docs/merging.md`](docs/merging.md) first:
-which checks must pass for which paths, and when the iOS `ui-test (…)` shards may be left running.
+Whoever merges, and the independent reviewer (below), reads [`docs/merging.md`](docs/merging.md) first: which checks
+must pass for which paths, and when the iOS `ui-test (…)` shards may be left running.
 
 ## Independent review
 
 Before merge, a reviewer who has not seen the author's reasoning reads the diff: a person, or an agent started fresh
-with only the requirement, this file and the diff. Address what it finds or answer it in the PR. A self-review is
-not an independent review and is not described as one.
+with only the requirement, this file, the applicable rules it links to and the diff. The reviewer reads
+[`docs/merging.md`](docs/merging.md), and [`android/AGENTS.md`](android/AGENTS.md) for a change that affects Android,
+including one under `rust/` or `shared/`. Address what it finds or answer it in the PR. A self-review is not an
+independent review and is not described as one.
