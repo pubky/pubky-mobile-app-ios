@@ -1,5 +1,7 @@
 package app.pubky.account
 
+import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.ui.test.assertTextEquals
@@ -13,6 +15,7 @@ import app.pubky.MainActivity
 import app.pubky.R
 import app.pubky.auth.AuthCallbackKind
 import app.pubky.auth.AuthCallbackLinks
+import app.pubky.debug.AccountLaunches
 import app.pubky.debug.AccountScript
 import app.pubky.debug.DebugPubkyApplication
 import app.pubky.session.EncryptedPendingFlowStore
@@ -91,9 +94,7 @@ class RealAccountTest {
         scenario = ActivityScenario.launch(callback().setClass(application, MainActivity::class.java))
         waitFor(TestTags.SCREEN_SIGN_IN)
         assertNotNull(application.realAccount)
-        // The inbox is the process's, so here the engine before may have had it drop the first one. The next one reaches the
-        // new engine, which alone can say that nothing waited for it.
-        application.startActivity(callback().addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // It waited for no sign-in, which only an engine that got it can say.
         waitFor(TestTags.SIGN_IN_NOTICE)
         compose.onNodeWithTag(TestTags.SIGN_IN_NOTICE_TITLE).assertTextEquals(application.getString(R.string.notice_expired_title))
     }
@@ -111,9 +112,32 @@ class RealAccountTest {
         assertEquals(SessionRead.Supported(real), runBlocking { sessions.read() })
     }
 
-    private fun launch(account: String?) {
+    /** The real engine is not even built, so nothing asks a server about this session either. */
+    @Test
+    fun anotherAppCannotSignTheRealAccountOut() {
+        val real = StoredSession("synthetic-pubky", "synthetic-secret")
+        runBlocking { sessions.write(real) }
+        launch(AccountLaunches.REAL_SIGN_OUT)
+        waitFor(TestTags.SCREEN_HOME)
+        assertNull(application.realAccount)
+        assertEquals(SessionRead.Supported(real), runBlocking { sessions.read() })
+    }
+
+    @Test
+    fun theSignOutIsTakenFromTheActivityOnlyAdbCanStart() {
+        val adb = ComponentName(application, AccountLaunches.ADB_ACTIVITY)
+        val declared = application.packageManager.getActivityInfo(adb, 0)
+        assertEquals(Manifest.permission.DUMP, declared.permission)
+        assertEquals(MainActivity::class.java.name, declared.targetActivity)
+        // This app may start its own.
+        launch(AccountLaunches.REAL_SIGN_OUT, adb)
+        waitFor(TestTags.SCREEN_SIGN_IN)
+        assertNotNull(application.realAccount)
+    }
+
+    private fun launch(account: String?, activity: ComponentName = ComponentName(application, MainActivity::class.java)) {
         scenario?.close()
-        val intent = Intent(application, MainActivity::class.java)
+        val intent = Intent().setComponent(activity)
         if (account != null) intent.putExtra(AccountScript.EXTRA, account)
         scenario = ActivityScenario.launch(intent)
     }

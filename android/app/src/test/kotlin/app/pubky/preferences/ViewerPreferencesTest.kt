@@ -15,16 +15,21 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val OTHER = "synthetic-other"
 
@@ -345,6 +350,108 @@ class ViewerPreferencesTest {
             }
         }
         signIn(process, session())
+        assertEquals(NotKnown, process.state)
+        assertEquals(0, directory.list()?.size)
+    }
+
+    /** A request that never answers and, as a public read, does not end when it is cancelled. */
+    private class Stuck {
+        val answer = CompletableDeferred<String>()
+        var requests = 0
+        suspend fun get(): String {
+            requests += 1
+            return withContext(NonCancellable) { answer.await() }
+        }
+    }
+
+    private fun TestScope.passTheLimit() {
+        advanceTimeBy(ViewerPreferences.READ_TIMEOUT)
+        runCurrent()
+    }
+
+    @Test
+    fun aHalfThatNeverAnswersCountsAsFailedAndTheOtherCounts() = onProcess { process ->
+        val never: List<Pair<FakeSession.() -> Unit, SavedPreferences>> = listOf(
+            Pair({ text = { awaitCancellation() } }, SavedPreferences(mutes = setOf(key("someone")))),
+            Pair({ listing = { awaitCancellation() } }, SavedPreferences(settings = ViewerSettings(false, 1, 1))),
+        )
+        for ((hang, saved) in never) {
+            process.preferences.removeAll()
+            signIn(process, session().apply(hang))
+            advanceTimeBy(ViewerPreferences.READ_TIMEOUT - 1.milliseconds)
+            runCurrent()
+            assertEquals("until the limit", NotKnown, process.state)
+            passTheLimit()
+            assertEquals(Unavailable, process.state)
+            assertEquals(saved, process.store.read(PUBKY))
+        }
+    }
+
+    @Test
+    fun aCompleteCopyStandsInForAHomeserverThatNeverAnswers() = onProcess { process ->
+        process.store.write(PUBKY, SavedPreferences(ViewerSettings(blursModerated = false), setOf(key("someone"))))
+        signIn(
+            process,
+            session().apply {
+                text = { awaitCancellation() }
+                listing = { awaitCancellation() }
+            },
+        )
+        assertEquals(NotKnown, process.state)
+        passTheLimit()
+        assertEquals(known(fresh = false), process.state)
+    }
+
+    @Test
+    fun retriesShareAPublicReadThatIgnoresCancellationAndItsAnswerCounts() = onProcess { process ->
+        val stuck = Stuck()
+        process.legacy = stuck::get
+        signIn(process, session().apply { text = { null } })
+        passTheLimit()
+        assertEquals(Unavailable, process.state)
+        repeat(3) {
+            process.preferences.retry()
+            runCurrent()
+            assertEquals(NotKnown, process.state)
+            passTheLimit()
+            assertEquals(Unavailable, process.state)
+        }
+        assertEquals(1, stuck.requests)
+
+        process.preferences.retry()
+        runCurrent()
+        stuck.answer.complete(document(blurs = false, updatedAt = 1))
+        runCurrent()
+        assertEquals(known(), process.state)
+    }
+
+    @Test
+    fun anAnswerAfterTheLimitIsShownAndSavedWhileTheLoginLasts() = onProcess { process ->
+        val stuck = Stuck()
+        process.legacy = stuck::get
+        signIn(process, session().apply { text = { null } })
+        passTheLimit()
+        stuck.answer.complete(document(blurs = false, updatedAt = 1))
+        runCurrent()
+        assertEquals(known(fresh = false), process.state)
+        assertEquals(SavedPreferences(ViewerSettings(false, 1, 1), setOf(key("someone"))), process.store.read(PUBKY))
+    }
+
+    @Test
+    fun anAnswerAfterTheLimitChangesNothingOnceTheLoginHasEnded() = onProcess { process ->
+        val stuck = Stuck()
+        process.legacy = stuck::get
+        signIn(process, session().apply { text = { null } })
+        passTheLimit()
+        process.holder.drop()
+        process.preferences.removeAll()
+        signIn(process, session(OTHER, mutes = listOf("mine"), blurs = true))
+        val other = known("mine", blurs = true, pubky = OTHER)
+        assertEquals(other, process.state)
+        process.holder.drop()
+        process.preferences.removeAll()
+        stuck.answer.complete(document(blurs = false, updatedAt = 9))
+        runCurrent()
         assertEquals(NotKnown, process.state)
         assertEquals(0, directory.list()?.size)
     }

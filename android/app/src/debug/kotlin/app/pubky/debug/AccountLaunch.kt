@@ -28,13 +28,16 @@ internal sealed interface AccountLaunch {
 internal class AccountLaunches(private val marker: File) {
     constructor(context: Context) : this(File(context.noBackupFilesDir, "debug-real-account"))
 
-    /** [asked] is the extra's value, or null without one. */
-    fun choose(asked: String?): AccountLaunch {
+    /**
+     * [asked] is the extra's value, or null without one. Any app can send any, so the one that deletes the account's records
+     * is a name like any unknown one unless the launch is [fromAdb] ([ADB_ACTIVITY]).
+     */
+    fun choose(asked: String?, fromAdb: Boolean = false): AccountLaunch {
         val launch = when (asked) {
             null -> return if (marker.exists()) AccountLaunch.Real() else AccountLaunch.Feed()
             REAL -> AccountLaunch.Real()
-            REAL_SIGN_OUT -> AccountLaunch.Real(signsOut = true)
             FEED -> AccountLaunch.Feed()
+            REAL_SIGN_OUT if fromAdb -> AccountLaunch.Real(signsOut = true)
             else -> AccountScript.named(asked)?.let(AccountLaunch::Script) ?: AccountLaunch.Feed(unknown = asked)
         }
         if (launch is AccountLaunch.Real) remember() else forget()
@@ -58,6 +61,9 @@ internal class AccountLaunches(private val marker: File) {
         const val REAL = "real"
         const val REAL_SIGN_OUT = "realSignOut"
         const val FEED = "feed"
+
+        /** The activity's other name (`src/debug/AndroidManifest.xml`), which only the adb shell may start. */
+        const val ADB_ACTIVITY = "app.pubky.debug.AdbActivity"
     }
 }
 

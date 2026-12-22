@@ -68,13 +68,13 @@ class AccountGraph(
     )
 
     init {
-        scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect { loadPreferences(it) } }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect(::followAccount) }
     }
 
     /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */
     fun onReturn() {
         engine.onForeground()
-        loadPreferences(engine.state.value)
+        followAccount(engine.state.value)
     }
 
     /** The Retry of whichever screen offers one. */
@@ -82,8 +82,9 @@ class AccountGraph(
         if (engine.state.value is AccountState.SignedIn) preferences.retry() else engine.retryRestore()
     }
 
-    private fun loadPreferences(state: AccountState) {
-        if (state is AccountState.SignedIn) preferences.load(state.login)
+    /** Also ends the policy's answers with the login, however that ended. */
+    private fun followAccount(state: AccountState) {
+        if (state is AccountState.SignedIn) preferences.load(state.login) else preferences.forget()
     }
 
     companion object {

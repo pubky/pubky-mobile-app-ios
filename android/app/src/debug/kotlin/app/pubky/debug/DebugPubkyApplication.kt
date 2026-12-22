@@ -90,6 +90,7 @@ class DebugPubkyApplication : PubkyApplication() {
         realScope?.cancel()
         realScope = null
         realAccount = null
+        container.authCallbacks.startAnew()
     }
 
     /** Also for tests, which leave the next one an app without an account. */
@@ -122,7 +123,8 @@ class DebugPubkyApplication : PubkyApplication() {
             val fresh = savedInstanceState == null
             if (fresh) dropScriptedAccount()
             showsRealAccount = false
-            when (val launch = launches.choose(intent?.getStringExtra(AccountScript.EXTRA))) {
+            val fromAdb = intent?.component?.className == AccountLaunches.ADB_ACTIVITY
+            when (val launch = launches.choose(intent?.getStringExtra(AccountScript.EXTRA), fromAdb)) {
                 is AccountLaunch.Real -> {
                     // Opened from Recents it still has the intent of its first launch, whose sign-out is done.
                     val isRepeat = !fresh || (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
@@ -132,7 +134,7 @@ class DebugPubkyApplication : PubkyApplication() {
                     scriptedAccount = ScriptedAccount.on(this@DebugPubkyApplication, launch.script).also { it.start(fresh) }
                 }
                 is AccountLaunch.Feed -> if (launch.unknown != null) {
-                    val names = listOf(AccountLaunches.REAL, AccountLaunches.REAL_SIGN_OUT, AccountLaunches.FEED) +
+                    val names = listOf(AccountLaunches.REAL, AccountLaunches.FEED) +
                         AccountScript.entries.map { it.value }
                     Log.w("DebugAccount", "Unknown ${AccountScript.EXTRA}, showing the synthetic feed. It is one of: ${names.joinToString()}")
                 }

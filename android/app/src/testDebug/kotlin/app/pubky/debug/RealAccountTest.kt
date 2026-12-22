@@ -53,7 +53,7 @@ class RealAccountTest {
     private val keys = FakeKeys()
 
     /** A new process each time: only the disk is shared. */
-    private fun launch(asked: String?) = AccountLaunches(marker).choose(asked)
+    private fun launch(asked: String?, fromAdb: Boolean = false) = AccountLaunches(marker).choose(asked, fromAdb)
 
     @Test
     fun aLaunchWithoutTheExtraOpensTheRealAccountOnceItWasAskedFor() {
@@ -61,7 +61,7 @@ class RealAccountTest {
         assertEquals(AccountLaunch.Real(), launch("real"))
         assertEquals(AccountLaunch.Real(), launch(null))
         assertEquals("again", AccountLaunch.Real(), launch(null))
-        assertEquals(AccountLaunch.Real(signsOut = true), launch("realSignOut"))
+        assertEquals(AccountLaunch.Real(signsOut = true), launch("realSignOut", fromAdb = true))
         assertEquals("the sign-out is not repeated", AccountLaunch.Real(), launch(null))
     }
 
@@ -71,6 +71,8 @@ class RealAccountTest {
             "feed" to AccountLaunch.Feed(),
             "signIn" to AccountLaunch.Script(AccountScript.SIGN_IN),
             "other" to AccountLaunch.Feed(unknown = "other"),
+            // Not from adb, so from any app.
+            "realSignOut" to AccountLaunch.Feed(unknown = "realSignOut"),
         )
         for ((asked, shown) in others) {
             launch("real")

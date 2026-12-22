@@ -246,6 +246,23 @@ class AccountGraphTest(private val isImmediate: Boolean) {
         assertFalse(process.showsShell)
     }
 
+    @Test
+    fun aGrantRefusedDuringAReloadEndsThePolicysAnswersAndKeepsTheCopy() = onProcess { process ->
+        val muted = "someone".padEnd(52, 'y')
+        val session = restore(process, session().apply { listing = { listOf("$it$muted.json") } })
+        assertFalse(process.graph.viewerPolicy.blursModerated)
+        assertEquals(setOf(muted), process.graph.viewerPolicy.mutedAuthors)
+
+        session.text = { throw GrantException.AuthRejected() }
+        process.graph.onReturn()
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), process.state)
+        assertEquals(NotKnown, process.preferences)
+        assertTrue(process.graph.viewerPolicy.blursModerated)
+        assertEquals(emptySet<String>(), process.graph.viewerPolicy.mutedAuthors)
+        assertEquals(setOf("$PUBKY.json"), copies)
+    }
+
     companion object {
         @JvmStatic
         @Parameterized.Parameters(name = "immediate={0}")

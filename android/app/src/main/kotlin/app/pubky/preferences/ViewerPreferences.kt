@@ -5,15 +5,18 @@ import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.seconds
 
 /** Whether the app may show the viewer other people's content, and how. Only [Known] says yes. */
 sealed interface ViewerPreferencesState {
@@ -38,12 +41,12 @@ sealed interface ViewerPreferencesState {
  * never writes to the homeserver, where iOS's sync also pushes the settings.
  *
  * The homeserver is asked first. This device's copy stands in for whatever could not be read, per half (settings, mutes),
- * and a failed read is never taken for "no mutes, blur on". An account that has neither file nor mutes does get that answer:
+ * and a failed read, or one without an answer within [READ_TIMEOUT], is never taken for "no mutes, blur on". An account that has neither file nor mutes does get that answer:
  * the homeserver said so.
  *
  * As [app.pubky.account.AccountEngine] it needs a [scope] that runs one thing at a time (the main thread), on which it is
  * also called. An answer counts only while its login is the current one, here and in [holder]. A refused grant ends the login
- * there, and nothing here reacts to it.
+ * there; whoever follows the engine then calls [forget].
  */
 class ViewerPreferences(
     private val scope: CoroutineScope,
@@ -55,6 +58,10 @@ class ViewerPreferences(
         var known = SavedPreferences()
         var hasReadCopy = false
         var reading: Job? = null
+
+        /** The last request for each half, which outlives a [reading] that stopped waiting for it. */
+        var settings: Deferred<Boolean>? = null
+        var mutes: Deferred<Boolean>? = null
     }
 
     private val _state = MutableStateFlow<ViewerPreferencesState>(ViewerPreferencesState.NotKnown)
@@ -95,8 +102,13 @@ class ViewerPreferences(
         store.removeAll()
     }
 
-    private fun forget() {
-        account?.reading?.cancel()
+    /** The login has ended, or another begins: nothing is known in memory any more. The saved copies stay. */
+    fun forget() {
+        account?.run {
+            reading?.cancel()
+            settings?.cancel()
+            mutes?.cancel()
+        }
         account = null
         _state.value = ViewerPreferencesState.NotKnown
     }
@@ -110,29 +122,41 @@ class ViewerPreferences(
             of.hasReadCopy = true
         }
 
-        val (settings, mutes) = coroutineScope {
-            val settings = async { attempt { reader.settings(of.login) } }
-            val mutes = async { attempt { reader.mutes(of.login) } }
-            settings.await() to mutes.await()
-        }
+        val settings = of.settings.takeUnless { it?.isCompleted == true }
+            ?: ask(of, { reader.settings(of.login) }) { copy(settings = newer(this.settings, it)) }.also { of.settings = it }
+        val mutes = of.mutes.takeUnless { it?.isCompleted == true }
+            ?: ask(of, { reader.mutes(of.login) }) { copy(mutes = it) }.also { of.mutes = it }
+        // Awaited, not cancelled: a public read holds up its cancellation until its request has ended.
+        withTimeoutOrNull(READ_TIMEOUT) { awaitAll(settings, mutes) }
         if (!isCurrent(of)) return
 
-        of.known = SavedPreferences(
-            settings = if (settings == null) of.known.settings else newer(of.known.settings, settings.value),
-            mutes = if (mutes == null) of.known.mutes else mutes.value,
-        )
-        // Before the state, whose observers may end the login: the write is then already ahead of the removal.
-        val known = of.known
-        if (settings != null || mutes != null) scope.launch(start = CoroutineStart.UNDISPATCHED) { store.write(pubky, known) }
+        val answered = listOf(settings, mutes).map { it.isCompleted && it.await() }
         // Over before the state says so, for a retry that comes from inside that change.
         of.reading = null
+        publish(of, hasNews = answered.any { it }, isFresh = answered.all { it })
+    }
+
+    /**
+     * Asks for one half, and has [take] put the answer into what is known. True when there was one. It ends when the request
+     * does, which may be long after [read] stopped waiting: a retry then waits for the same request, so there is never a second
+     * one, and an answer nobody waits for is shown as it comes.
+     */
+    private fun <T> ask(of: Account, request: suspend () -> T, take: SavedPreferences.(T) -> SavedPreferences): Deferred<Boolean> =
+        scope.async {
+            val answer = attempt(request) ?: return@async false
+            if (!isCurrent(of)) return@async false
+            of.known = of.known.take(answer.value)
+            if (of.reading == null) publish(of, hasNews = true, isFresh = false)
+            true
+        }
+
+    private fun publish(of: Account, hasNews: Boolean, isFresh: Boolean) {
+        val pubky = of.login.owner
+        // Before the state, whose observers may end the login: the write is then already ahead of the removal.
+        val known = of.known
+        if (hasNews) scope.launch(start = CoroutineStart.UNDISPATCHED) { store.write(pubky, known) }
         _state.value = if (known.settings != null && known.mutes != null) {
-            ViewerPreferencesState.Known(
-                pubky = pubky,
-                blursModerated = known.settings.blursModerated,
-                mutedAuthors = known.mutes,
-                isFresh = settings != null && mutes != null,
-            )
+            ViewerPreferencesState.Known(pubky, known.settings.blursModerated, known.mutes, isFresh)
         } else {
             ViewerPreferencesState.Unavailable
         }
@@ -158,5 +182,10 @@ class ViewerPreferences(
     } catch (_: Exception) {
         currentCoroutineContext().ensureActive()
         null
+    }
+
+    companion object {
+        /** How long a read waits for the homeserver, as [app.pubky.account.AccountEngine.PROFILE_CHECK_TIMEOUT]. */
+        val READ_TIMEOUT = 12.seconds
     }
 }

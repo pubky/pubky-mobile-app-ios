@@ -121,7 +121,8 @@ synthetic feed and the scripted account (`src/debug/`, see [Home feed](#home-fee
 manifest for strings only the debug build holds (the feed's `.invalid` host, its cache directory name, a fixture author's
 name, which R8 cannot rename, the debug code's package and application class, the scripted account's directory and
 secret, and the address of the relay the account engine signs in through). Finding no relay address shows only that the
-string is absent, not that the engine is; the slice that connects a real account takes that marker out. The minified and release
+string is absent, not that the engine is; that marker stays until the minified and release builds connect a real
+account too. The minified and release
 builds fail if they contain any marker, the debug build fails if it lacks any, so the search is known to find what it
 looks for, and a variant with no APK to search fails. It finds those strings, not every trace of debug code. Its result is in
 `app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
@@ -1391,8 +1392,9 @@ The debug build signs in with a real wallet when a launch asks for it:
 ```sh
 ACTIVITY=app.pubky.mobile.debug/app.pubky.MainActivity
 adb shell am start -S -n $ACTIVITY --es pubky.account real          # the real account
-adb shell am start -S -n $ACTIVITY --es pubky.account realSignOut   # the same, signed out first
 adb shell am start -S -n $ACTIVITY --es pubky.account feed          # back to the synthetic feed
+# The real account, signed out first. Only through this activity, which only adb can start:
+adb shell am start -S -n app.pubky.mobile.debug/app.pubky.debug.AdbActivity --es pubky.account realSignOut
 ```
 
 **The real account is remembered** on disk (`noBackupFilesDir/debug-real-account`), because Ring's callback can start the app
@@ -1407,7 +1409,10 @@ so stop the app first (`-S`).
   feed, so it cannot reach the synthetic one, its viewer or its policy.
 - **`realSignOut`** stands in for Settings, which the shell does not have yet. It waits until the restore has ended, since the engine
   takes no sign-out before, then calls `AccountEngine.signOut` (or `signOutFromMigration` while an account is being
-  migrated). Offline it therefore waits for the restore to fail. Without a session it does nothing; a sign-in that still waits
+  migrated). Offline it therefore waits for the restore to fail, and
+  as long as a restore that hangs does. Any app can start `MainActivity`, so there the name means nothing and shows the feed, as
+  an unknown one; `AdbActivity`, an alias in the debug manifest, needs a permission that the adb shell has and ordinary apps
+  cannot get. Without a session it does nothing; a sign-in that still waits
   for its wallet is ended by its own Cancel. It happens once: a rotation or a return from Recents does not repeat it.
 - **One engine per process**, built by the first launch that shows the real account and kept, also while a later launch in
   that process shows something else.
@@ -1426,16 +1431,16 @@ where `force-stop` and `-S` do not.
 | Check | Steps | Expected | Run |
 |-------|-------|----------|-----|
 | Sign-in with Ring | Sign in with Pubky Ring, approve | Ring returns to the app by itself; "Finishing sign-in…", then Home with the app's name | not run |
-| Sign-in with Bitkit | Sign in with Bitkit, approve, switch back by hand | The same, without a callback | not run |
+| Sign-in with Bitkit | Sign in with Bitkit, approve, switch back by hand | "Waiting for Bitkit" stays until the approval has arrived, without "Finishing sign-in…"; then Home with the app's name | not run |
 | Killed while Ring is in front | Start with Ring, kill the app, approve within 3 minutes | The callback starts the app in the real account, not in the feed, and the sign-in finishes | not run |
-| Killed while Bitkit is in front | The same with Bitkit; open the app from the launcher icon | The same | not run |
+| Killed while Bitkit is in front | The same with Bitkit; open the app from the launcher icon | The real account, not the feed. A resumed sign-in does not know its wallet, so here it is "Finishing sign-in…" until the approval has arrived, then Home | not run |
 | Cancel | Start with Ring, come back by hand, Cancel. Again, cancelling in Ring | "Sign-in cancelled" both times; an approval given afterwards signs nobody in | not run |
 | Decline | Make Ring's approval fail | "Pubky Ring couldn't complete the sign-in" | not run |
 | Restore | Signed in, launch with `-S` and no extra | Home, without a wallet | not run |
 | Offline restore and retry | Signed in, `adb shell cmd connectivity airplane-mode enable`, launch; then `disable`, Retry | "Couldn't restore your session", then Home | not run |
 | Preferences withheld | Signed in for the first time, go offline while "Restoring your session…" shows after the approval | "Couldn't load your settings" or a failed restore, never Home; Retry online shows Home | not run |
 | Return to the front | On Home, change the blur setting on web, leave and return | Home stays, also offline | not run |
-| Sign-out | Launch with `realSignOut` | The sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file | not run |
+| Sign-out | The `realSignOut` command above | The sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file | not run |
 
 ## Migration gate
 
@@ -1516,8 +1521,11 @@ settings, no mutes, no `last_read`. iOS pushes its settings during a sync.
   is not encrypted. Activating another account removes the others' copies, an explicit sign-out all of them; a refused grant
   leaves them.
 - An answer counts only while its login is current, in the holder too, so a late one changes neither state nor disk. A
-  refused grant ends the login through `SessionHolder.perform`; nothing here handles it again.
-- There is no deadline of its own: `NotKnown` lasts until the crate's reads answer or fail.
+  refused grant ends the login through `SessionHolder.perform`; `AccountGraph` then clears the state in memory (`forget`).
+- `NotKnown` lasts at most 12 s of coroutine time, as the [profile check](#profile-check). A half that has not answered by then
+  counts as failed. Its request goes on, since a public read cannot be cancelled: a retry waits for the same one, and an answer that
+  still comes is shown and saved while the login lasts.
+- Once the login has ended, a refused grant included, nothing is known in memory and the policy blurs again.
 - `PreferencesPolicy` is the state as a feed's `ViewerPolicy`, in snapshot state. It blurs while nothing is known, but cannot
   name the muted then, so it is no permission to show a feed. No feed uses it yet.
 
