@@ -1,10 +1,12 @@
 package app.pubky.debug
 
 import app.pubky.HomeFeedSource
+import app.pubky.compose.Composers
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.V1MediaNames
 import app.pubky.pictures.PictureSource
+import app.pubky.session.SessionLogin
 import java.io.File
 
 /**
@@ -17,6 +19,9 @@ fun syntheticHomeFeed(
     /** The crate's rules, as for real posts; the JVM tests, which cannot load the crate, bring a stand-in. */
     v1MediaNames: V1MediaNames = CrateV1MediaNames,
     policy: ViewerPolicy = SyntheticViewerPolicy,
+    /** The debug build's, which can write; the benchmark's feed is only read. */
+    login: SessionLogin = SessionLogin(SyntheticNexus.VIEWER.id, epoch = 0),
+    composers: Composers.Factory? = null,
 ): HomeFeedSource = HomeFeedSource(
     viewer = SyntheticNexus.VIEWER.id,
     transport = nexus,
@@ -25,6 +30,8 @@ fun syntheticHomeFeed(
     cacheDirectory = File(cacheRoot, SyntheticNexus.CACHE_DIRECTORY_NAME),
     pictures = PictureSource(nexus.pictures.client, File(cacheRoot, SyntheticNexus.PICTURE_DIRECTORY_NAME)),
     policy = policy,
+    login = login,
+    composers = composers,
 )
 
 /**

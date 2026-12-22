@@ -75,8 +75,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
   [Viewer preferences](#viewer-preferences)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
-  one in. No build constructs either (see [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows
-  it, and one draft per account; nothing records or saves either yet.
+  one in. Only the debug build's synthetic feed has it, over a homeserver in the app's own process; no build can write to a real one (see
+  [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows it, and one draft per account.
 - The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
   met a real wallet, the public relay or a public homeserver yet.
 - A run of that account code against a homeserver that exists only for the run, with a stand-in for the wallet (see
@@ -1150,12 +1150,15 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
   filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
+- Writing (only in the debug app, `ScriptedWrites`): the "+" publishes to a map in the process, through the app's own write path. `--es pubky.synthetic.write
+  failOnce` makes the next post fail, `slow` lets each take 5 seconds, `failTags` refuses the tags and `success` is as without it. What was
+  published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so.
 
 Where Android departs from iOS, and why:
 
 - No navigation bar logo or discovery button: the app's name, as a heading, stands in for the logo. The filters are
   [above](#filters).
-- The card has no collect pill or menu (no writes yet). It is one accessibility item that opens the post and
+- The card has no collect pill or menu (writing from a card is later work). It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
 - The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
@@ -1163,7 +1166,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `OwnPostsJourneyTest`, `ComposerInputTest` and `ComposerScreenTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `OwnPostsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1708,8 +1711,9 @@ device, the minified build, arm64-v8a, a real wallet, or a real network and its 
 
 ## Writing posts
 
-`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts made of text. No build constructs `PostWriteService` or opens the composer, so
-no build can write a post.
+`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts made of text. Only the debug build constructs `PostWriteService`, for the
+[synthetic feed](#synthetic-feed-debug) and over a session that is a map in its own process, so no build can write to a real homeserver. The real
+account in the debug build has no "+", and the release, minified and benchmark builds have none of it.
 
 **`ComposeRules`** are iOS's: a composer counts UTF-16 units of the text as typed and takes the part of an insertion that fits,
 cut between characters, while the write path checks what the specs count, code points of the trimmed text. The first link of a
@@ -1795,6 +1799,24 @@ across emoji, deleting around what is composed, a mention chosen and Post tapped
 from the tag field, and what the field says an edit replaced. `ComposerScreenTest` has the
 question, a failure and its line, the tags, 320 dp with twice the text size, and a moderated post above a reply and under a quote.
 
+### The way in, and what comes after
+
+`Composers` is iOS's `ComposePresenter` and `PublishNoticeCenter`: the one composer a login can have open, and the notice of what it published. A
+`Feed` has it when it was given a `Composers.Factory`, which only the debug build's synthetic feed is. It ends with the login: the composer
+closes, a publish sends nothing more, and an answer that comes late records nothing and shows no notice.
+
+- **The "+"** floats over Home as on iOS. What Home scrolls ends above it, so that it covers nothing of the last card for good.
+- **The notice** stays four seconds, or as long as an accessibility service asks for. View opens the new post, for a reply the post it answers, and
+  for a repost without words the original; there is none for what is on screen already, nor after an edit.
+- **What survives what.** A rotation, or any other recreation of the activity, finds the open composer in the process, publishing or not: nothing of it is
+  in the activity's saved state. A process that ends leaves the draft and only that, saved each time the app leaves the foreground and never for a
+  letter. The next process opens it again once, whether the task was kept or not, and never over a composer that is open; a tap on "+" waits until
+  the draft has been read. So there is one place for each case, and an older text cannot replace a newer one. A process killed in the
+  foreground loses what was typed since the last save, as on iOS.
+
+Tests: `ComposersTest` (JVM); `ComposerJourneyTest`, `ComposerRecreationTest` in the debug app itself, and `AccountFeedJourneyTest` for a login that ends
+while a post is on its way (CI's emulator).
+
 ### What Nexus does not know yet
 
 Nexus indexes a homeserver seconds to minutes late. `OwnPosts` is what the viewer did meanwhile, in memory and part of a login's
@@ -1838,7 +1860,7 @@ The screens ask it, and with nothing recorded they show the very objects Nexus g
 - Each list tells `OwnPosts` what Nexus gave it (`reconcile`) in an effect. As on iOS, a post one list has brought then leaves another that
   was loaded before, until that one refreshes.
 
-Nothing in any build records yet. Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, `OwnPostsTest`, `VisibleFeedTest`,
+Only the composer records yet; the actions of a card are later work. Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, `OwnPostsTest`, `VisibleFeedTest`,
 `PostDetailViewModelTest`, and `AccountFeedTest` for the end of a login (JVM); `OwnPostsJourneyTest` records into the synthetic feed
 (emulator).
 
@@ -1849,7 +1871,7 @@ reopens without a request), the text, the tags and the tag being typed. There is
 `noBackupFilesDir/composer-drafts`, written as the [viewer preferences](#viewer-preferences) are (`AccountFiles`, which both use).
 A damaged draft, or one that names another account, counts as none. An explicit sign-out removes every draft after the preferences
 and before the cached feed; a login that ended by itself leaves it for the same account. The activation of another account removes it, as
-it does everything kept for the one before; iOS keeps it. Saving and reopening come with the composer.
+it does everything kept for the one before; iOS keeps it. The composer over the synthetic feed keeps its own in `composer-drafts-synthetic`.
 
 Tests: `ComposerDraftStoreTest`, and `AccountGraphTest` for the ends of a login.
 

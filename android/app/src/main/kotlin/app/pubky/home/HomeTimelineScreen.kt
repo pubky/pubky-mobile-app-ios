@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -63,6 +64,8 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.compose.COMPOSE_BUTTON
+import app.pubky.compose.ComposeButton
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.FeedReach
@@ -101,9 +104,11 @@ fun HomeTimelineRoute(
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
     modifier: Modifier = Modifier,
+    /** Opens the composer for a new post; null, where nothing can be written, shows no "+". */
+    compose: (() -> Unit)? = null,
 ) {
     key(reader.viewer) {
-        HomeTimelineHost(homeTimelineHolder(reader), reader.viewer, openPost, openProfile, modifier)
+        HomeTimelineHost(homeTimelineHolder(reader), reader.viewer, openPost, openProfile, modifier, compose)
     }
 }
 
@@ -123,21 +128,27 @@ internal fun HomeTimelineHost(
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
     modifier: Modifier = Modifier,
+    compose: (() -> Unit)? = null,
 ) {
     val state by holder.state.collectAsStateWithLifecycle()
     var showsFilters by rememberSaveable { mutableStateOf(false) }
     val filtersButton = remember { FocusRequester() }
     Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
         HomeTopBar(openFilters = { showsFilters = true }, filtersButton)
-        TimelineList(
-            holder = holder,
-            viewer = viewer,
-            tags = TestTags.HOME,
-            emptyTitle = stringResource(R.string.home_empty_title),
-            emptyDetail = stringResource(state.filter.reach.emptyDetailRes),
-            openPost = openPost,
-            openProfile = openProfile,
-        )
+        Box(Modifier.fillMaxSize()) {
+            TimelineList(
+                holder = holder,
+                viewer = viewer,
+                tags = TestTags.HOME,
+                emptyTitle = stringResource(R.string.home_empty_title),
+                emptyDetail = stringResource(state.filter.reach.emptyDetailRes),
+                openPost = openPost,
+                openProfile = openProfile,
+                // The end of what scrolls comes clear of the "+".
+                endSpace = if (compose != null) COMPOSE_BUTTON + Spacing.s3 else 0.dp,
+            )
+            if (compose != null) ComposeButton(compose, Modifier.align(Alignment.BottomEnd).padding(end = Spacing.s3))
+        }
     }
     // A choice applies at once and leaves the drawer open, as on iOS.
     FilterDrawer(
@@ -201,13 +212,15 @@ internal fun TimelineList(
     emptyDetail: String,
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
+    /** Kept free under the end of what scrolls. */
+    endSpace: Dp = 0.dp,
 ) {
     val state by holder.state.collectAsStateWithLifecycle()
     LaunchedEffect(holder) { holder.onAppear() }
     // Another filter's list starts from its own top, with nothing of the one before it: no position, no pull. Keyed by a
     // string because a filter's hash differs between processes, and the key is part of where the position is saved.
     key(state.filter.cacheKeyComponent) {
-        ShownList(holder, state, viewer, tags, emptyTitle, emptyDetail, openPost, openProfile)
+        ShownList(holder, state, viewer, tags, emptyTitle, emptyDetail, openPost, openProfile, endSpace)
     }
 }
 
@@ -222,6 +235,7 @@ private fun ShownList(
     emptyDetail: String,
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
+    endSpace: Dp,
 ) {
     val filter = state.filter
     val listState = rememberLazyListState()
@@ -263,12 +277,12 @@ private fun ShownList(
 
     when (val phase = state.phase) {
         LoadPhase.Idle, LoadPhase.Loading -> Loading(tags)
-        is LoadPhase.Failed -> FailedFirstLoad(phase.error, tags) { holder.retry() }
+        is LoadPhase.Failed -> FailedFirstLoad(phase.error, tags, endSpace) { holder.retry() }
         LoadPhase.Loaded -> when (val body = visible.body) {
-            VisibleFeed.Body.Posts -> PostList(holder, state, visible.posts, onTop.firstOrNull()?.id, listState, viewer, tags, openPost, openProfile)
-            VisibleFeed.Body.Empty -> EmptyList(emptyTitle, emptyDetail, tags)
-            VisibleFeed.Body.AllMuted -> EmptyList(emptyTitle, stringResource(R.string.home_empty_muted), tags)
-            is VisibleFeed.Body.PagingFailed -> FailedFirstLoad(body.error, tags) { holder.loadMore() }
+            VisibleFeed.Body.Posts -> PostList(holder, state, visible.posts, onTop.firstOrNull()?.id, listState, viewer, tags, openPost, openProfile, endSpace)
+            VisibleFeed.Body.Empty -> EmptyList(emptyTitle, emptyDetail, tags, endSpace)
+            VisibleFeed.Body.AllMuted -> EmptyList(emptyTitle, stringResource(R.string.home_empty_muted), tags, endSpace)
+            is VisibleFeed.Body.PagingFailed -> FailedFirstLoad(body.error, tags, endSpace) { holder.loadMore() }
             VisibleFeed.Body.Paging -> Loading(tags)
         }
     }
@@ -287,6 +301,7 @@ private fun PostList(
     tags: ListTags,
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
+    endSpace: Dp,
 ) {
     // A new list, a post of the viewer's own, or a refresh error row, arriving while the very top is shown keeps the very top, so what a refresh
     // brought, or why it failed, is seen (the list keeps its offset, as iOS's does). Anywhere else the post at the top
@@ -312,7 +327,7 @@ private fun PostList(
     RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
         LazyColumn(
             state = listState,
-            contentPadding = PaddingValues(horizontal = Spacing.s4, vertical = 6.dp),
+            contentPadding = PaddingValues(start = Spacing.s4, top = 6.dp, end = Spacing.s4, bottom = 6.dp + endSpace),
             verticalArrangement = Arrangement.spacedBy(Spacing.s3),
             modifier = Modifier
                 .fillMaxSize()
@@ -452,14 +467,14 @@ internal fun PagingRetryRow(retry: () -> Unit, retryTag: String, modifier: Modif
 
 /** A centred column that scrolls when a large font makes it taller than the screen, so nothing is clipped. */
 @Composable
-internal fun CentredState(tag: String, content: @Composable () -> Unit) {
+internal fun CentredState(tag: String, endSpace: Dp = 0.dp, content: @Composable () -> Unit) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize().testTag(tag)) {
         Column(
             modifier = Modifier
                 .verticalScroll(rememberScrollState())
                 .heightIn(min = maxHeight)
                 .fillMaxWidth()
-                .padding(horizontal = Spacing.s8),
+                .padding(start = Spacing.s8, end = Spacing.s8, bottom = endSpace),
             verticalArrangement = Arrangement.spacedBy(Spacing.s3, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) { content() }
@@ -481,8 +496,8 @@ private fun Loading(tags: ListTags) {
 
 /** A list that loaded with nothing in it (iOS `PostListView`'s and `UserListView`'s empty state). */
 @Composable
-internal fun EmptyList(title: String, detail: String, tags: ListTags) {
-    CentredState(tags.empty) {
+internal fun EmptyList(title: String, detail: String, tags: ListTags, endSpace: Dp = 0.dp) {
+    CentredState(tags.empty, endSpace) {
         Text(
             text = title,
             style = MaterialTheme.typography.headlineLarge,
@@ -500,8 +515,8 @@ internal fun EmptyList(title: String, detail: String, tags: ListTags) {
 
 /** iOS `FeedErrorView`: the first load failed with nothing cached. */
 @Composable
-internal fun FailedFirstLoad(error: NexusException, tags: ListTags, retry: () -> Unit) {
-    CentredState(tags.error) {
+internal fun FailedFirstLoad(error: NexusException, tags: ListTags, endSpace: Dp = 0.dp, retry: () -> Unit) {
+    CentredState(tags.error, endSpace) {
         Icon(
             painter = painterResource(R.drawable.ic_triangle_alert),
             contentDescription = null,

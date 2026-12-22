@@ -934,7 +934,7 @@ class SyntheticNexus(
 
         private fun pubky(tag: String): String = "synthetic" + "x".repeat(52 - 9 - tag.length) + tag
 
-        val VIEWER = Author(pubky("view"), "Synthetic Viewer")
+        val VIEWER = Author(pubky("sefy"), "Synthetic Viewer")
         val ADA = Author(
             pubky("aday"),
             "Fixture Ada",

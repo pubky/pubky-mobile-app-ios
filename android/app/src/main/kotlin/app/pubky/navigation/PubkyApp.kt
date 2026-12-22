@@ -5,13 +5,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -24,7 +28,11 @@ import androidx.navigation.compose.rememberNavController
 import app.pubky.AppContainer
 import app.pubky.Feed
 import app.pubky.R
+import app.pubky.compose.ComposeContext
+import app.pubky.compose.Composer
+import app.pubky.compose.Composers
 import app.pubky.compose.LocalOwnPosts
+import app.pubky.compose.PublishNoticeBanner
 import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
 import app.pubky.home.HomeUiState
@@ -68,6 +76,8 @@ fun PubkyApp(
     feed: Feed?,
     navController: NavHostController = rememberNavController(),
     withoutFeed: HomeUiState = HomeUiState(R.string.app_name),
+    /** Null shows no way to write. */
+    composers: Composers? = feed?.composers,
 ) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val selected = TopLevelDestination.containing(
@@ -85,6 +95,7 @@ fun PubkyApp(
         LocalMediaViewer provides mediaViewer,
         LocalOwnPosts provides feed?.ownPosts,
     ) {
+        composers?.let { ComposerHost(it) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
         ExternalLinkGate {
             Scaffold(
@@ -110,7 +121,7 @@ fun PubkyApp(
                                     TopLevelDestination.Home -> {
                                         // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
                                         if (reader != null) {
-                                            HomeTimelineRoute(reader, openPost, openProfile)
+                                            HomeTimelineRoute(reader, openPost, openProfile, compose = composers?.let { { it.start(ComposeContext.Post) } })
                                         } else {
                                             HomeScreen(state = withoutFeed)
                                         }
@@ -147,9 +158,21 @@ fun PubkyApp(
                         }
                     }
                 }
+                composers?.notice?.let { notice ->
+                    val top = backStackEntry?.takeIf { it.destination.route == PostRoute.pattern }?.let { PostRoute.post(it.arguments) }
+                    PublishNoticeBanner(notice, top, view = openPost, dismiss = { composers.dismiss(notice) }, Modifier.padding(padding))
+                }
             }
         }
     }
+}
+
+/** The composer of [composers] over the app: the one open, or the one whose draft the last process left. */
+@Composable
+private fun ComposerHost(composers: Composers) {
+    LaunchedEffect(composers) { composers.restore() }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { composers.saveDraft() }
+    composers.open?.let { model -> key(model) { Composer(model, close = composers::close) } }
 }
 
 private fun NavHostController.select(destination: TopLevelDestination, alreadySelected: Boolean) {

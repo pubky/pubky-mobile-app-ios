@@ -52,7 +52,8 @@ data class TagOutcome(val written: List<String>, val failed: List<String>) {
  * part of `SocialWriteService` it needs. One is made for one [login], and everything it sends goes through [SessionHolder.perform]
  * as that login: once it has ended nothing more is written, not even after a new sign-in to the same pubky.
  *
- * Failures are [WriteException]s; a cancelled caller gets its cancellation. No build constructs it yet.
+ * Failures are [WriteException]s; a cancelled caller gets its cancellation. The debug build constructs one, over
+ * a scripted session and for the synthetic feed; no build has one that reaches a homeserver yet.
  */
 class PostWriteService(
     private val holder: SessionHolder,

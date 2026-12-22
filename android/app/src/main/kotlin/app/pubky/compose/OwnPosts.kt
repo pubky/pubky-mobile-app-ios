@@ -23,7 +23,7 @@ import app.pubky.session.SessionLogin
  * for [LIFETIME_MILLIS], checked whenever it is read. All on the main thread. Once the login has ended ([NexusReader.isOpen]) nothing
  * is shown and nothing is recorded any more, whatever answers late.
  *
- * Nothing records yet: that comes with the composer and the actions of a card.
+ * Only the composer records yet; the actions of a card come later.
  */
 class OwnPosts(
     private val reader: NexusReader,

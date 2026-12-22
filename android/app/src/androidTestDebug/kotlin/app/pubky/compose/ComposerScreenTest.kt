@@ -40,7 +40,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/** The composer's screen by itself: no build opens it yet. */
+/** The composer's screen by itself; `ComposerJourneyTest` has the app around it. */
 @RunWith(AndroidJUnit4::class)
 class ComposerScreenTest {
     @get:Rule

@@ -243,7 +243,7 @@ abstract class SyntheticFeedCheck : DefaultTask() {
         /** The package of the feed and of the debug build's code. */
         const val PACKAGE_MARKER = "app/pubky/debug/"
 
-        /** What only the debug build holds: kept in step with DebugPubkyApplication, ScriptedAccount and RealNexus too. */
+        /** What only the debug build holds: kept in step with DebugPubkyApplication, ScriptedAccount, RealNexus and ScriptedWrites too. */
         val MARKERS = FEED_MARKERS + PACKAGE_MARKER + listOf(
             "account-synthetic",
             "synthetic-account-secret",
@@ -252,6 +252,8 @@ abstract class SyntheticFeedCheck : DefaultTask() {
             "DebugPubkyApplication",
             // The real feed's pictures (RealNexus): only the debug build has a real feed yet.
             "real-account-pictures",
+            // The composer over the synthetic feed (ScriptedWrites): only the debug build has a way to write yet.
+            "composer-drafts-synthetic",
         )
     }
 }

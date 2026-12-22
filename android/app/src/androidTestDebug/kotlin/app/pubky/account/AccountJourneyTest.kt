@@ -77,6 +77,7 @@ class AccountJourneyTest {
         }
         waitFor(TestTags.SCREEN_RESTORING)
         waitFor(TestTags.SCREEN_HOME)
+        assertEquals("an account cannot write yet", 0, compose.onAllNodesWithTag(TestTags.HOME_COMPOSE).fetchSemanticsNodes().size)
         compose.runOnIdle { account.engine.signOut() }
         waitFor(TestTags.SCREEN_SIGN_IN)
         assertEquals(0, compose.onAllNodesWithTag(TestTags.SIGN_IN_NOTICE).fetchSemanticsNodes().size)
