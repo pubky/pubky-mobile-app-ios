@@ -45,10 +45,10 @@ final class NetworkDiagnosticsUITests: XCTestCase {
         let screen = element(app, "screen.networkDiagnostics")
         let dht = element(app, "networkDiagnostics.dht.Outcome")
         XCTAssertTrue(scrollTo(dht, in: screen))
-        XCTAssertTrue(dht.label.contains("found"), dht.label)
+        XCTAssertEqual(dht.label, "Outcome, found")
         let relays = element(app, "networkDiagnostics.relays.Outcome")
         XCTAssertTrue(scrollTo(relays, in: screen))
-        XCTAssertTrue(relays.label.contains("found"), relays.label)
+        XCTAssertEqual(relays.label, "Outcome, found")
 
         for _ in 0..<8 where !app.buttons["networkDiagnostics.copy"].isHittable { screen.swipeDown() }
         app.buttons["networkDiagnostics.copy"].tap()
