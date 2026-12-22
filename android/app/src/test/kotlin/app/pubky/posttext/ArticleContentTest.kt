@@ -88,6 +88,8 @@ class ArticleContentTest {
             "（https://example.com/a)" to "/b",
             "**（https://example.com.**" to "other.example/path",
             "（[text](https://example.com." to "other.example/path)",
+            // The label is no address in the complete paragraph, whose link goes on past the next space.
+            "x[https://example.com" to ". more](https://other.example)",
             "（https:\\//example.com." to "other.example/path",
             "\u3000pk:" + "y".repeat(51) to "o",
             "（pubky://" + "y".repeat(52) + "/pub/pubky.app/posts/0000" to "000000000",

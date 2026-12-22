@@ -98,9 +98,9 @@ internal fun excerptOf(article: ArticleContent, cache: PostTextCache): RichText?
     val end = if (excerpt[EXCERPT_LENGTH - 1].isHighSurrogate()) EXCERPT_LENGTH - 1 else EXCERPT_LENGTH
     val cut = cache.text(excerpt.take(end))
     if (cut.runs.none { it.link != null }) return cut
-    // An address or a mention the cut goes through would lead elsewhere: a link stays only if it is the same one in the text up to
-    // the next space, which ends any of them.
-    val whole = PostContentParser.read(excerpt.take(excerpt.indexOf(' ', end).takeIf { it >= 0 } ?: excerpt.length)).runs.mapNotNull { it.link }
+    // An address or a mention the cut goes through would lead elsewhere: a link stays only if the complete paragraph offers the same
+    // one at the same place in the order.
+    val whole = PostContentParser.read(excerpt).runs.mapNotNull { it.link }
     var position = 0
     return RichText(cut.runs.map { run -> if (run.link == null || run.link == whole.getOrNull(position++)) run else run.copy(link = null, mention = null) })
 }
