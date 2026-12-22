@@ -2,10 +2,15 @@
 
 Rules for anyone, human or agent, changing this repository. `CLAUDE.md` is a symlink to this file.
 
-Read first: [`README.md`](README.md) for what the iPhone app does, [`docs/architecture.md`](docs/architecture.md) for how
-it is built (sign-in, sessions, the Rust crate, the write side), and [`docs/fixtures.md`](docs/fixtures.md) for the
-debug fixtures and `-ui*` launch flags. Behaviour and data follow the web app (`pubky/franky`); design follows the
-"Pubky SHADCN" Figma library. When those docs and this file disagree with the code, the code wins: fix the doc.
+Open a document when the task needs it, not all of them up front. [`README.md`](README.md) says what the iPhone app
+does and what works today. [`docs/architecture.md`](docs/architecture.md) is how it is built (sign-in, sessions, the
+Rust crate, the write side); it is long, so find the section for the area you are changing by its headings and read
+that, not the whole file. [`docs/fixtures.md`](docs/fixtures.md) has the debug fixtures and `-ui*` launch flags, for UI
+tests and the simulator check. Behaviour and data follow the web app (`pubky/pubky-app`); design follows the "Pubky
+SHADCN" Figma library. When those docs and this file disagree with the code, the code wins: fix the doc.
+
+**Android:** before changing anything under `android/` or the Android scripts in `scripts/` (`ANDROID_ONLY_EXACT_FILES`
+in `scripts/ci-plan.py`), read [`android/AGENTS.md`](android/AGENTS.md). The Android rules are there, not here.
 
 ## Platforms and layout
 
@@ -21,17 +26,17 @@ iPhone app's behaviour; [`docs/feature-parity.md`](docs/feature-parity.md) lists
 | `docs/` | Architecture, the debug fixtures, the iPhone and Android acceptance records, the feature parity matrix. |
 
 - Setup, Commands, Done means, Tests, the simulator check and the files named under Pull requests (`README.md`'s "What works
-  today", `docs/fixtures.md`, `Config/Local.xcconfig`, `Vendor/`) are the iOS ones. Android's are under
-  [Android](#android) below.
+  today", `docs/fixtures.md`, `Config/Local.xcconfig`, `Vendor/`) are the iOS ones. Android's are in
+  [`android/AGENTS.md`](android/AGENTS.md).
 - Android follows the iPhone app for behaviour, the web app for product meaning and the Figma library for visual
   intent. It uses Android's own navigation, system controls and accessibility, not a copy of iOS chrome.
 - A change under `rust/` or `shared/` is a change to every app that consumes it. For `rust/`, run the crate's own
   tests first (the commands are in `docs/architecture.md`, under "Maintenance"). For both, run each consuming app's
   build and unit tests, and its UI tests when behaviour a user sees changed. A platform you could not run locally is
   listed under "Not verified" with what CI covered for it.
-- Each platform builds without the other's toolchain: `scripts/bootstrap.sh` and `build_ios.sh` never need the
-  Android NDK, and the Android build never needs Xcode. Generated bindings and compiled libraries stay git-ignored,
-  as `Packages/PubkyAppSpecsKit/Vendor/` is.
+- Each platform builds without the other's toolchain: `scripts/bootstrap.sh` and
+  `rust/pubky-app-specs-ffi/build_ios.sh` never need the Android NDK, and the Android build never needs Xcode.
+  Generated bindings and compiled libraries stay git-ignored, as `Packages/PubkyAppSpecsKit/Vendor/` is.
 - A change to behaviour a user sees, on either platform or both, updates that journey's row in
   `docs/feature-parity.md` in the same PR, or adds a row. A difference between the platforms is recorded there with
   an owner, as that file defines one, never left implicit.
@@ -103,6 +108,9 @@ Unit and UI tests are offline: they run against the fakes in `PubkyApp/Debug/`. 
 to the real Nexus, a homeserver, pubky.app and Homegate for a public account. They need network but no secret; run
 them when you change a Nexus model, endpoint or policy, or a homeserver or support route.
 
+Before pushing Swift changes, run `swiftformat .` with the SwiftFormat version pinned in `.swiftformat`
+(`--minversion`) and `.github/workflows/lint.yml`; CI's `SwiftFormat` check fails otherwise.
+
 ## Done means
 
 - The build succeeds and the unit tests pass.
@@ -149,103 +157,10 @@ For any user-visible change:
   `docs/feature-parity.md` when behaviour a user sees changes on either platform.
 - Never commit `Config/Local.xcconfig`, the `Vendor/` build output, secrets or tokens.
 
-## Android
+## Merging
 
-[`android/README.md`](android/README.md) has the layout, the pins and where each came from, and the identity
-(application ID, minimum Android version) the maintainer decided.
-
-### Android setup
-
-- Linux x86_64: `scripts/bootstrap-android.sh` installs the pinned JDK, Android command-line tools, SDK platform,
-  build tools and NDK into your home directory, checking every download against a pinned checksum; then
-  `eval "$(scripts/bootstrap-android.sh --print-env)"` sets `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_NDK_HOME`. Apple
-  Silicon: the manual steps in `android/README.md`, not yet run on a Mac.
-- `scripts/build-android-rust.sh` builds the shared crate for arm64-v8a and x86_64, generates its Kotlin bindings and
-  checks the libraries, into the git-ignored `android/rust-adapter/generated/`. The Gradle build needs it: run it once
-  per checkout and again after any change under `rust/`.
-- Every version is in `android/gradle/libs.versions.toml` (and the JDK release and command-line tools in the script).
-  Change a version there, never in a module's build file, then regenerate `android/gradle/verification-metadata.xml`
-  as `android/README.md` ("Dependency verification") says and review its diff.
-
-### Android commands
-
-From `android/`:
-
-| What | Command |
-|------|---------|
-| Debug build | `./gradlew assembleDebug` |
-| Minified build (R8, signed with the debug key) | `./gradlew assembleMinified` |
-| Unit tests only (the fast loop) | `./gradlew testDebugUnitTest` |
-| Android lint (any warning fails) | `./gradlew lint` |
-| Compile the UI tests | `./gradlew assembleDebugAndroidTest` |
-| UI tests and `rust-adapter`'s instrumented tests (needs a running emulator) | `./gradlew connectedDebugAndroidTest` |
-| Minified Rust smoke test (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified connectedMinifiedAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=app.pubky.RustCrateSmokeTest` |
-| `rust-adapter`'s instrumented tests with R8 over its test APK (needs a running emulator) | `./gradlew -Ppubky.testBuildType=minified :rust-adapter:connectedReleaseAndroidTest` |
-
-CI's `android-build` job runs all of these except the three that need an emulator, and its `android-emulator` job runs
-those three on an x86_64 emulator with 16 KiB pages (`scripts/ci-android-emulator.sh`); the `android` job is their
-stable status check.
-
-### Android done means and tests
-
-- The debug and minified builds succeed, lint passes and the unit tests pass. When anything a user can see or touch
-  changed, the UI tests pass on an emulator too, and the emulator check below is done.
-- Unit tests are JUnit tests in `android/app/src/test/` (or the module's own `src/test/`); UI tests are Compose tests in
-  `src/androidTest/`. The same rules as iOS: one test per behaviour, a bug fix starts with a failing test, a UI test
-  covers a whole journey.
-- Every element a UI test touches has a test tag in `app.pubky.ui.TestTags`, and the test queries that constant,
-  never visible copy. Copy is a string resource, never a literal in Kotlin.
-- Debug-only code and dependencies live in `src/debug/` or `debugImplementation`, never in `src/main/`.
-
-### Emulator check before an Android PR is ready
-
-There is no physical Android phone: every Android result is an emulator result and is recorded as one. This
-repository's Linux server cannot run an emulator (no KVM); use the maintainer's MacBook (ARM64 image) or CI.
-
-1. Install the debug build (or the minified build when the change touches R8 or the Rust integration) on an emulator.
-2. Drive the changed flow by hand, including its failure path.
-3. Attach a screenshot, or a video for anything that moves, to the PR, with the emulator image and variant.
-4. List in the PR what an emulator cannot show (wallet hand-offs on real hardware, the hardware-backed Keystore, real
-   radios, camera and pickers). Record runs in [`docs/acceptance-android.md`](docs/acceptance-android.md); never
-   record anything there that was not run.
-
-### Android: never committed
-
-`android/local.properties`, keystores (`*.jks`, `*.keystore`, `*.p12`) and signing properties, build output
-(`build/`, `.gradle/`, `.kotlin/`), generated UniFFI bindings (`uniffi/`), native libraries (`jniLibs/`, `*.so`) and
-everything in `android/rust-adapter/generated/`.
-`.gitignore` lists them; never force-add one. The Android build never needs Xcode or the iOS Rust build, and
-`scripts/bootstrap.sh` never needs anything `scripts/bootstrap-android.sh` installs.
-
-## Merging: checks that must pass
-
-`main` has no branch protection, so this is a rule whoever merges follows (a maintainer decision). Merge only when
-every check CI's planner (`scripts/ci-plan.py`, run by `preflight`) selects for the PR's paths has passed. A job the
-planner skips is not applicable: the `ui-test`, `rust-linux` and `android` checks pass when the plan skipped their job.
-`preflight`'s job summary shows the plan and its reasons.
-
-| Paths changed | Must pass |
-|---------------|-----------|
-| Docs and other non-build files only | `preflight` and lint's `SwiftFormat` |
-| Apple paths (`PubkyApp*/`, `PubkyApp.xcodeproj/`, `Config/`, `Packages/`, `project.yml`, the Apple-only scripts and `.github/actions/setup/`) | `preflight`, `SwiftFormat`, `build-and-unit-test`, `project-drift` when planned, and every `ui-test (…)` shard the planner selects, then `ui-test` |
-| `android/` and the files in `ANDROID_ONLY_EXACT_FILES` in `scripts/ci-plan.py`, each added, modified or deleted in place | `preflight`, `SwiftFormat`, `android-build`, `android` and the emulator job (below) |
-| Shared `rust/` and `shared/` | every platform: the Apple jobs with their UI tests, `rust-linux-tests` and `rust-linux`, the Android jobs and the emulator job |
-| A rename or copy (or another status than add, modify or delete) of any path outside the non-build files, an Android-only one included | every platform, plus `project-drift` when planned |
-| `ci.yml`, the planner and its tests, any unknown path | every platform, plus `project-drift` when planned |
-
-- Once the `android-emulator` job exists in `ci.yml`, it must pass for every change under `android/`, `rust/` and
-  `shared/`.
-- The table is what the planner schedules. Separately, the merge rule for UI tests: a change under `PubkyApp/`,
-  `Config/` or `project.yml`, and a `rust/` change outside the exception below, waits for every `ui-test (…)` shard
-  CI runs for it to pass, none left running. For any other Apple path (a change only to unit tests, for example),
-  the requirement is whatever `scripts/ci-plan.py` schedules.
-- One exception, for a `rust/` change: the iOS `ui-test (…)` shards may be left running and not waited for only when
-  all three hold. (a) Every changed Rust line is test-only (`#[cfg(test)]`), Android-only
-  (`cfg(target_os = "android")`), or comments and docs. (b) The independent review confirmed that the locked
-  dependency and feature tree for the iOS targets (`aarch64-apple-ios` and `aarch64-apple-ios-sim`) is unchanged.
-  (c) `build-and-unit-test` passed.
-- A UI-test run left running is still a backstop: if it fails because of the merged change, `main` is broken, and
-  fixing it comes before any other merge.
+Whoever merges, and the independent reviewer of a `rust/` change, reads [`docs/merging.md`](docs/merging.md) first:
+which checks must pass for which paths, and when the iOS `ui-test (…)` shards may be left running.
 
 ## Independent review
 
