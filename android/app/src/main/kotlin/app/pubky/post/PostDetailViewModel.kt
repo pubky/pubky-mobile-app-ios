@@ -9,7 +9,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import app.pubky.home.LoadPhase
 import app.pubky.home.MentionNames
+import app.pubky.home.OpenArticle
 import app.pubky.home.ScrollAnchor
+import app.pubky.home.isArticle
+import app.pubky.home.openArticle
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.LocalFirstRead
 import app.pubky.nexus.NexusException
@@ -19,7 +22,11 @@ import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.TimelinePage
 import app.pubky.nexus.TimelinePost
+import app.pubky.pictures.PictureUrls
 import app.pubky.posttext.PostLink
+import app.pubky.posttext.PostTextCache
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -29,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * One post and its thread: the iPhone app's `PostDetailModel` (`PubkyApp/Model/PostDetailModel.swift`), read only.
@@ -37,6 +45,7 @@ import kotlinx.coroutines.launch
  *   refreshes, a miss as loading. A failure is shown only where there is nothing to show instead; a refresh that fails
  *   leaves what is there, without a word, as on iOS.
  * - [seed] is the post as Home already has it, shown at once while the post itself is read.
+ * - An article is read, on [reading], before it shows: a long one would hold the main thread. Until then the post is loading.
  * - The parent (a reply's `replied`) is not on iOS's screen; it is read like the post, under the post's own cache key,
  *   so following it finds it there.
  * - iOS shows the first 50 replies. Here the same first page is followed by more, by Home's paging rules
@@ -53,11 +62,17 @@ class PostDetailViewModel(
     private val link: PostLink.Post,
     private val savedState: SavedStateHandle,
     seed: TimelinePost? = null,
+    /** Where an article's pictures are; without it none is shown. */
+    private val pictureUrls: PictureUrls? = null,
+    private val reading: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
     private val compositeId = "${link.author}:${link.id}"
 
+    /** The seed, while it is an article that is still to be read. */
+    private var unreadSeed = seed?.takeIf { it.id == compositeId && isArticle(it.details) }
+
     private val mutableState = MutableStateFlow(
-        if (seed?.id == compositeId) PostDetailState(post = seed, postPhase = LoadPhase.Loaded) else PostDetailState(),
+        if (seed?.id == compositeId && unreadSeed == null) PostDetailState(post = seed, postPhase = LoadPhase.Loaded) else PostDetailState(),
     )
     val state: StateFlow<PostDetailState> = mutableState.asStateFlow()
 
@@ -119,6 +134,11 @@ class PostDetailViewModel(
     }
 
     private suspend fun performLoad(force: Boolean) = coroutineScope {
+        unreadSeed?.let { seed ->
+            val article = read(seed)
+            unreadSeed = null
+            mutableState.update { it.showing(seed, article) }
+        }
         // Everything cached shows before the first request, so a slow or missing network holds none of it back.
         val postIsFresh = !force && showCachedPost()
         val repliesAreFresh = !force && showCachedReplies()
@@ -140,11 +160,12 @@ class PostDetailViewModel(
 
     /** Shows the cached post, or the loading state; true when it needs no request. */
     private suspend fun showCachedPost(): Boolean {
-        val cached = cached { it.cachedPost(compositeId, reader.viewer) }
+        var article: OpenArticle? = null
+        val cached = cached { repository -> repository.cachedPost(compositeId, reader.viewer).also { article = it.valueOrNull?.let { post -> read(post) } } }
         val post = cached.valueOrNull
         mutableState.update {
             when {
-                post != null -> it.showing(post)
+                post != null -> it.showing(post, article)
                 it.post == null -> it.copy(postPhase = LoadPhase.Loading)
                 else -> it
             }
@@ -154,9 +175,11 @@ class PostDetailViewModel(
 
     private suspend fun fetchPost() {
         try {
-            val post = reader.read { repository, epoch -> repository.fetchPost(link.author, link.id, reader.viewer, epoch) }
+            val (post, article) = reader.read { repository, epoch ->
+                repository.fetchPost(link.author, link.id, reader.viewer, epoch).let { it to read(it) }
+            }
             currentCoroutineContext().ensureActive()
-            mutableState.update { it.showing(post) }
+            mutableState.update { it.showing(post, article) }
         } catch (error: NexusException) {
             currentCoroutineContext().ensureActive()
             if (error is NexusException.Cancelled) {
@@ -169,9 +192,14 @@ class PostDetailViewModel(
 
     private val repliedUri: String? get() = state.value.post?.repliedUri
 
+    /** The article [post] holds, if any; any other post is not worth a change of thread. */
+    private suspend fun read(post: TimelinePost): OpenArticle? =
+        if (isArticle(post.details)) withContext(reading) { openArticle(post, pictureUrls, PostTextCache.shared) } else null
+
     /** With [post] in place; a parent that is not the one it names goes with the post that named it. */
-    private fun PostDetailState.showing(post: TimelinePost): PostDetailState = copy(
+    private fun PostDetailState.showing(post: TimelinePost, article: OpenArticle?): PostDetailState = copy(
         post = post,
+        article = article,
         postPhase = LoadPhase.Loaded,
         parent = if (post.repliedUri == this.post?.repliedUri) parent else ParentState.None,
     )
@@ -276,9 +304,9 @@ class PostDetailViewModel(
         private const val KEY_ROW = "post.anchorRow"
         private const val KEY_OFFSET = "post.anchorOffset"
 
-        fun factory(reader: NexusReader, link: PostLink.Post, seed: () -> TimelinePost?): ViewModelProvider.Factory =
+        fun factory(reader: NexusReader, link: PostLink.Post, pictureUrls: PictureUrls?, seed: () -> TimelinePost?): ViewModelProvider.Factory =
             viewModelFactory {
-                initializer { PostDetailViewModel(reader, link, createSavedStateHandle(), seed()) }
+                initializer { PostDetailViewModel(reader, link, createSavedStateHandle(), seed(), pictureUrls) }
             }
     }
 }

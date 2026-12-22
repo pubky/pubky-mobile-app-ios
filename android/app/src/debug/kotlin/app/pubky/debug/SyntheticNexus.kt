@@ -78,6 +78,9 @@ import java.util.concurrent.atomic.AtomicInteger
  * ([GIL]), another post of theirs that is not flagged, a repost of a collection of theirs that is, and a flagged article; and after post 12, [MUTED_POSTS] posts
  * in a row by an author the viewer muted ([MO], [SyntheticViewerPolicy]), more than a page, then a repost of one of them.
  *
+ * With [withLongArticles] (the debug app) three articles as long as an article may be follow post 3: one of [LONG_ARTICLE_LENGTH] characters of
+ * text, one of [LONG_ARTICLE_ITEMS] short list items, and one that shows its [LONG_ARTICLE_FILES] pictures [LONG_ARTICLE_PICTURES] times.
+ *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
  * it brought and that the post being read stays in place, and the first request for a later page of replies, and the first for a later page of
@@ -92,6 +95,8 @@ class SyntheticNexus(
     val script: Script = Script(),
     /** Whether the feed holds moderated posts and posts by a muted author. */
     private val withProtected: Boolean = false,
+    /** Whether the feed holds the three longest articles ([LONG_ARTICLES]). */
+    private val withLongArticles: Boolean = false,
 ) : NexusTransport {
     /** Which requests fail, as a network failure would. Counters are per source instance and thread-safe. */
     class Script(
@@ -136,7 +141,8 @@ class SyntheticNexus(
     val pictures = SyntheticPictures(latencyMillis, ::pictureAt)
 
     private val feed: List<NexusPost> = buildFeed().let { posts ->
-        if (withProtected) (posts + protectedPosts()).sortedByDescending { it.details.indexedAt } else posts
+        val more = (if (withProtected) protectedPosts() else emptyList()) + if (withLongArticles) longArticles() else emptyList()
+        if (more.isEmpty()) posts else (posts + more).sortedByDescending { it.details.indexedAt }
     }
 
     private val outside: List<NexusPost> = outsidePosts()
@@ -594,6 +600,21 @@ class SyntheticNexus(
         return after(1, flagged) + after(12, muted)
     }
 
+    private fun longArticles(): List<NexusPost> = after(
+        3,
+        LONG_ARTICLES.map { (number, body) ->
+            post(
+                author = BO,
+                id = postId(number),
+                indexedAt = 0,
+                content = article("A synthetic article that is as long as one may be, number ${number - LONG_TEXT + 1}", body, cover = picture(BO, SyntheticPicture.WIDE)),
+                tags = listOf("long-read" to 1),
+                attachments = if (number == LONG_PICTURES) List(LONG_ARTICLE_FILES) { picture(BO) } else null,
+                kind = ARTICLE,
+            )
+        },
+    )
+
     /** [posts] in order between post [number] of the feed and the next one. */
     private fun after(number: Int, posts: List<NexusPost>): List<NexusPost> = posts.mapIndexed { index, post ->
         post.copy(details = post.details.copy(indexedAt = base - number * STEP_MILLIS - (index + 1) * STEP_MILLIS / (posts.size + 1)))
@@ -856,6 +877,34 @@ class SyntheticNexus(
 
             Thanks for reading, #synthetic readers.
         """.trimIndent()
+
+        // The posts of [withLongArticles], for [postId].
+        const val LONG_TEXT = 651
+        const val LONG_LIST = 652
+        const val LONG_PICTURES = 653
+
+        /** The most an article may hold ([app.pubky.posttext.ArticleMarkdown.MAX_BODY_CODE_POINTS]). */
+        const val LONG_ARTICLE_LENGTH = 50_000
+        const val LONG_ARTICLE_ITEMS = 10_000
+        const val LONG_ARTICLE_PICTURES = 2_000
+        const val LONG_ARTICLE_FILES = 40
+
+        /** Their bodies, by the number of their post. */
+        val LONG_ARTICLES: Map<Int, String> by lazy {
+            mapOf(
+                LONG_TEXT to generateSequence(1) { it + 1 }.map { number ->
+                    if (number % 8 == 1) {
+                        "## Part ${number / 8 + 1}"
+                    } else {
+                        "Paragraph $number of an **invented** article, with [a link](https://docs.example.com/$number) and " +
+                            "a few more words, so that it takes several lines of a phone's screen. ".repeat(4).trim()
+                    }
+                }.runningFold(StringBuilder()) { text, part -> text.append(part).append("\n\n") }
+                    .first { it.length >= LONG_ARTICLE_LENGTH }.substring(0, LONG_ARTICLE_LENGTH),
+                LONG_LIST to "- a\n".repeat(LONG_ARTICLE_ITEMS),
+                LONG_PICTURES to (0 until LONG_ARTICLE_PICTURES).joinToString("\n\n") { "![](attachment:${it % LONG_ARTICLE_FILES})" },
+            )
+        }
 
         private fun pubky(tag: String): String = "synthetic" + "x".repeat(52 - 9 - tag.length) + tag
 

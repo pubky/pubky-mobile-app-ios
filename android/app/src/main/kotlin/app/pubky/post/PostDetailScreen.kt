@@ -39,19 +39,28 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.home.ArticleEnd
+import app.pubky.home.ArticlePart
+import app.pubky.home.ArticlePartRow
+import app.pubky.home.ArticleTop
 import app.pubky.home.LoadMoreAtEnd
 import app.pubky.home.LoadPhase
 import app.pubky.home.MentionNames
+import app.pubky.home.OpenArticle
 import app.pubky.home.PagingRetryRow
 import app.pubky.home.ParentPreview
 import app.pubky.home.PostCard
+import app.pubky.home.PostLinkHandler
 import app.pubky.home.RefreshableList
 import app.pubky.home.SpinnerRow
 import app.pubky.home.anchorOf
 import app.pubky.home.messageFor
 import app.pubky.home.previewSurface
+import app.pubky.home.rememberPostLinkHandler
+import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
+import app.pubky.pictures.LocalPictures
 import app.pubky.posttext.PostLink
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.SectionLabel
@@ -80,9 +89,10 @@ fun PostDetailRoute(
     back: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val pictureUrls = LocalPictures.current?.urls
     key(reader.viewer) {
         val holder: PostDetailViewModel =
-            viewModel(key = "post:${reader.viewer}", factory = PostDetailViewModel.factory(reader, post, seed))
+            viewModel(key = "post:${reader.viewer}", factory = PostDetailViewModel.factory(reader, post, pictureUrls, seed))
         PostDetailHost(holder, reader.viewer, openPost, openProfile, back, modifier)
     }
 }
@@ -100,6 +110,10 @@ internal fun PostDetailHost(
     val state by holder.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     LaunchedEffect(holder) { holder.onAppear() }
+    val protections = LocalProtections.current
+    // A moderated article is a card with a placeholder until its reader asks to see it.
+    val article = state.post?.let { post -> state.article.takeUnless { protections.isBlurred(post.id, post.post.tags) } }
+    val links = rememberPostLinkHandler(openPost, openProfile)
 
     // As Home's: nothing is recorded until the screen has returned to a restored position.
     var restorationSettled by remember(holder) { mutableStateOf(holder.restoredAnchor == null) }
@@ -114,7 +128,7 @@ internal fun PostDetailHost(
     LaunchedEffect(holder, complete) {
         val anchor = holder.restoredAnchor
         if (!complete || anchor == null) return@LaunchedEffect
-        val index = (listOf(ROW_POST, ROW_REPLIES) + state.replies.map { it.id }).indexOf(anchor.postId)
+        val index = rowsOf(article, state.replies).indexOf(anchor.postId)
         if (index >= 0) listState.scrollToItem(index, anchor.offset) else listState.scrollToItem(0)
         holder.consumeRestoredAnchor()
         restorationSettled = true
@@ -132,7 +146,7 @@ internal fun PostDetailHost(
                     .testTag(TestTags.POST_DETAIL_LIST)
                     .semantics { customActions = listOf(refreshAction) },
             ) {
-                thread(state, viewer, holder.mentionNames, openPost, openProfile, loadMore = { holder.loadMore() })
+                thread(state, article, links, viewer, holder.mentionNames, openPost, openProfile, loadMore = { holder.loadMore() })
             }
         }
     }
@@ -140,11 +154,14 @@ internal fun PostDetailHost(
 }
 
 /**
- * The rows. The parent shares the post's row: as a row of its own, arriving after the post, it would be inserted above
+ * The rows. The blocks of an article are rows of their own ([ArticleTop]). The parent shares the post's row: as a row of its own, arriving after the post, it would be inserted above
  * what the list keeps in place, out of sight.
  */
 private fun LazyListScope.thread(
     state: PostDetailState,
+    /** Null also while its post is covered. */
+    article: OpenArticle?,
+    links: PostLinkHandler,
     viewer: String,
     mentionNames: MentionNames,
     openPost: (PostLink.Post) -> Unit,
@@ -158,7 +175,11 @@ private fun LazyListScope.thread(
             post != null -> Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
                 val now = remember(post) { System.currentTimeMillis() }
                 Parent(state.parent, now, mentionNames, openPost, openProfile)
-                PostCard(post, viewer, now, mentionNames = mentionNames, openPost = openPost, openProfile = openProfile, isExpanded = true)
+                if (article != null) {
+                    ArticleTop(post, article, now, openProfile)
+                } else {
+                    PostCard(post, viewer, now, mentionNames = mentionNames, openPost = openPost, openProfile = openProfile, isExpanded = true)
+                }
             }
             phase is LoadPhase.Failed -> Text(
                 text = stringResource(messageFor(phase.error)),
@@ -173,6 +194,14 @@ private fun LazyListScope.thread(
             )
             else -> SpinnerRow()
         }
+    }
+    val post = state.post
+    if (post != null && article != null) {
+        val parts = article.parts
+        items(parts.size, key = { articleRow(parts[it]) }, contentType = { parts[it].block.javaClass }) {
+            ArticlePartRow(parts[it], isFirst = it == 0, mentionNames, links)
+        }
+        item(key = ROW_ARTICLE_END, contentType = ROW_ARTICLE_END) { ArticleEnd(post) }
     }
     item(key = ROW_REPLIES, contentType = ROW_REPLIES) {
         val title = if (state.replies.isEmpty()) {
@@ -273,8 +302,23 @@ private fun StatusText(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** The keys of the rows a position can be saved at, in order. */
+internal fun rowsOf(article: OpenArticle?, replies: List<TimelinePost>): List<String> = buildList {
+    add(ROW_POST)
+    if (article != null) {
+        article.parts.mapTo(this, ::articleRow)
+        add(ROW_ARTICLE_END)
+    }
+    add(ROW_REPLIES)
+    replies.mapTo(this) { it.id }
+}
+
+/** The key of a block of an article, by its place in the body. */
+internal fun articleRow(part: ArticlePart): String = "article.${part.index}"
+
 // The rows that are not replies. A reply's key is its composite id, which has a colon, so none of these can be one.
 internal const val ROW_POST = "post"
+internal const val ROW_ARTICLE_END = "article.end"
 internal const val ROW_REPLIES = "replies"
 internal const val ROW_STATUS = "status"
 internal const val ROW_PAGING_ERROR = "pagingError"

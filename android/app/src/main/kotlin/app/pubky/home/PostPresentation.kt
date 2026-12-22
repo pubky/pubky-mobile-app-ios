@@ -124,7 +124,10 @@ private val ARTICLES = setOf("article", "long")
 
 /** The article [details] hold; null for any other kind, and for a malformed one, which is shown as any post is (iOS). */
 internal fun articleOf(details: NexusPostDetails, cache: PostTextCache): ArticleContent? =
-    if (details.kind.lowercase(Locale.ROOT) in ARTICLES) cache.article(details.content) else null
+    if (isArticle(details)) cache.article(details.content) else null
+
+/** Whether [details] say they are an article; their content may still be malformed. */
+internal fun isArticle(details: NexusPostDetails): Boolean = details.kind.lowercase(Locale.ROOT) in ARTICLES
 
 /** The collection [details] hold; null for any other kind, and for a malformed one. */
 internal fun collectionOf(details: NexusPostDetails, cache: PostTextCache): CollectionContent? =

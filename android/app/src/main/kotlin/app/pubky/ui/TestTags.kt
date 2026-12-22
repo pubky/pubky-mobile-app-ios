@@ -77,11 +77,11 @@ object TestTags {
     /** What covers a flagged person's picture until it is tapped. */
     const val AVATAR_BLURRED = "avatar.blurred"
 
-    // An article's title, excerpt and cover in a card, and its body on its own screen, whose blocks are tagged by their place.
+    // An article's title, excerpt and cover in a card; on its own screen the blocks of its body, tagged by their place, and what follows them.
     const val ARTICLE_TITLE = "article.title"
     const val ARTICLE_EXCERPT = "article.excerpt"
     const val ARTICLE_COVER = "article.cover"
-    const val ARTICLE_BODY = "article.body"
+    const val ARTICLE_END = "article.end"
 
     fun articleBlock(position: Int): String = "article.block.$position"
 

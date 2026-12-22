@@ -25,8 +25,10 @@ import app.pubky.nexus.ok
 import app.pubky.nexus.path
 import app.pubky.posttext.PostLink
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -45,6 +47,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.rules.Timeout
 import java.io.File
 import java.io.IOException
+import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
@@ -142,10 +145,11 @@ class PostDetailViewModelTest {
         viewer: String = Fixtures.VIEWER,
         saved: SavedStateHandle = SavedStateHandle(),
         seed: TimelinePost? = null,
+        reading: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
     ): PostDetailViewModel {
         val client = NexusClient(nexus, StandardTestDispatcher(testScheduler))
         val repository = NexusRepository(client, NexusEndpoints(NexusConfiguration.PRODUCTION), CrateRulesV1MediaNames, cache)
-        return PostDetailViewModel(NexusReader(viewer, repository), PostLink.Post(AUTHOR, POST), saved, seed)
+        return PostDetailViewModel(NexusReader(viewer, repository), PostLink.Post(AUTHOR, POST), saved, seed, reading = reading)
     }
 
     /** The holder after its first load has settled. */
@@ -242,6 +246,52 @@ class PostDetailViewModelTest {
         holder.onAppear()
         advanceUntilIdle()
         assertEquals(asked, nexus.requests.size)
+    }
+
+    // Articles
+
+    /** Runs nothing until [release]: a thread that is busy reading. */
+    private class HeldThread(private val io: CoroutineDispatcher) : CoroutineDispatcher() {
+        private val held = mutableListOf<() -> Unit>()
+        val heldCount get() = held.size
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            held += { io.dispatch(context, block) }
+        }
+
+        fun release() = held.toList().also { held.clear() }.forEach { it() }
+    }
+
+    @Test
+    fun anArticleIsReadOnAnotherThreadAndShownWithItsPostFromHomeTheCacheAndNexus() = test {
+        val seed = checkNotNull(opened(FakeThread(post = article("the title"))).now.post)
+        val reading = HeldThread(StandardTestDispatcher(testScheduler))
+        val nexus = FakeThread(post = article("the new title"))
+        now += 6.minutes.inWholeMilliseconds
+        val holder = holder(nexus, seed = seed, reading = reading).also { it.onAppear() }
+        fun title() = holder.now.article?.content?.title
+        // The seed, then the cached post, then Nexus's: each waits for its reading and leaves what is there until then.
+        for (before in listOf(null, "the title", "the title")) {
+            advanceUntilIdle()
+            assertEquals(1, reading.heldCount)
+            assertEquals(before, title())
+            assertEquals("the post never without its article", before == null, holder.now.post == null)
+            reading.release()
+        }
+        advanceUntilIdle()
+        assertEquals("the new title", title())
+        assertEquals(0, reading.heldCount)
+    }
+
+    @Test
+    fun aPositionCanBeSavedAtAnyRowOfAnArticleAndOfItsReplies() = test {
+        val shown = opened(FakeThread(post = article("the title", body = "One.\\n\\n![](attachment:0)\\n\\nThree."))).now
+        val replies = shown.replies.map { it.id }
+        assertEquals(
+            listOf(ROW_POST, "article.0", "article.2", ROW_ARTICLE_END, ROW_REPLIES) + replies,
+            rowsOf(shown.article, shown.replies),
+        )
+        assertEquals("covered, or no article", listOf(ROW_POST, ROW_REPLIES) + replies, rowsOf(null, shown.replies))
     }
 
     // Failures
@@ -540,6 +590,10 @@ class PostDetailViewModelTest {
 
         fun post(id: String, content: String, replied: String? = null): String =
             Fixtures.postJson(AUTHOR, id, 500, content, replied = replied?.let { "pubky://$AUTHOR/pub/pubky.app/posts/$it" })
+
+        /** [POST] as an article; [body] escaped for the JSON inside the JSON. */
+        fun article(title: String, body: String = "One."): String =
+            post(POST, """{\"title\":\"$title\",\"body\":\"$body\"}""").replace("\"kind\":\"short\"", "\"kind\":\"article\"")
 
         /** Replies `<prefix>0…` up to [count], oldest first from [base], one millisecond apart, without those before [from]. */
         fun replies(prefix: String, base: Long, count: Int, from: Int = 0): String = (from until count).joinToString(",", "[", "]") {

@@ -46,6 +46,7 @@ import app.pubky.R
 import app.pubky.moderation.LocalProtections
 import app.pubky.moderation.Protections
 import app.pubky.nexus.EmbeddedPost
+import app.pubky.nexus.NexusPostCounts
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.NexusUserDetails
@@ -74,7 +75,7 @@ import java.util.Locale
  * and with [openProfile] the author opens their profile. Nothing else looks like a control: the counts are plain figures (iOS's pills are buttons), and the
  * collect pill and post menu, which only act, are left out.
  *
- * An article shows [ArticleCard] in place of its text, attachments and reposted post, and on its own screen [ArticleDetail]; a
+ * An article shows [ArticleCard] in place of its text, attachments and reposted post (its own screen draws it with [ArticleTop] instead); a
  * collection is a card of its own, [CollectionCard]. One whose content is malformed is shown as any post is, its content as text.
  *
  * A moderated post shows [ModeratedContent] instead of its text and attachments until the viewer chooses to see it; the
@@ -146,8 +147,7 @@ fun PostCard(
     val revealLabel = stringResource(R.string.post_moderated_show)
     val revealOriginalLabel = stringResource(R.string.post_moderated_show_original)
     val files = remember(media, originalMedia) { fileActions(listOfNotNull(media, originalMedia)) }
-    // On its own screen each part of an article offers its own links.
-    val texts = listOfNotNull(body?.text.takeUnless { article != null && isExpanded }, originalBody?.text)
+    val texts = listOfNotNull(body?.text, originalBody?.text)
     val linkActions = rememberLinkActions(texts, links, mentionNames, author, MAX_LINK_ACTIONS - files.size, reachesAll = isExpanded)
     val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded)
     val offered = remember(texts, links, author, files.size) {
@@ -200,11 +200,7 @@ fun PostCard(
                     val lines = if (isExpanded) Int.MAX_VALUE else CARD_LINES
                     PostText(body.text, mentionNames, links, maxLines = lines, modifier = Modifier.testTag(TestTags.POST_TEXT))
                 }
-                is ShownBody.Article -> if (isExpanded) {
-                    ArticleDetail(body.article, post.details, post.attachments, mentionNames, links, textCache)
-                } else {
-                    ArticleCard(body.article, body.text, post.details, post.attachments, mentionNames, links)
-                }
+                is ShownBody.Article -> ArticleCard(body.article, body.text, post.details, post.attachments, mentionNames, links)
                 is ShownBody.Collection, null -> Unit
             }
             if (reposted) {
@@ -225,11 +221,7 @@ fun PostCard(
             val target = actionTarget(post, viewer, textCache)
             if (target != null) {
                 if (target.post.tags.isNotEmpty()) Tags(target.post.tags)
-                Counts(
-                    tags = target.post.counts.uniqueTags,
-                    replies = target.post.counts.replies,
-                    reposts = target.post.counts.reposts,
-                )
+                Counts(target.post.counts)
             }
         }
     }
@@ -337,7 +329,7 @@ private fun RepostLine() {
  * lies behind the content and without semantics, and the card offers it as an action.
  */
 @Composable
-private fun AuthorRow(name: String?, user: NexusUserDetails?, pubky: String, indexedAt: Long?, now: Long, open: (() -> Unit)?) {
+internal fun AuthorRow(name: String?, user: NexusUserDetails?, pubky: String, indexedAt: Long?, now: Long, open: (() -> Unit)?) {
     val reflows = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     val shownName = name ?: stringResource(R.string.post_unnamed)
     val author = @Composable {
@@ -573,7 +565,7 @@ internal fun Tags(tags: List<NexusTag>) {
 /** One tag and its count, as [Tags] draws it. */
 @Composable
 internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier) {
-    val spoken = stringResource(R.string.post_a11y_tag, tag.label, tag.taggersCount.toInt())
+    val spoken = tagPhrase(tag)
     val colour = remember(tag.label) { tagColour(tag.label) }
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -592,24 +584,31 @@ internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier) {
     }
 }
 
+/** What a listener hears for a tag. */
+@Composable
+internal fun tagPhrase(tag: NexusTag): String = stringResource(R.string.post_a11y_tag, tag.label, tag.taggersCount.toInt())
+
 /** Tags, replies and reposts as plain figures with their Lucide icons; said as one phrase. */
 @Composable
-private fun Counts(tags: Long, replies: Long, reposts: Long) {
-    val spoken = listOf(
-        pluralStringResource(R.plurals.post_a11y_tags, tags.toInt(), tags.toInt()),
-        pluralStringResource(R.plurals.post_a11y_replies, replies.toInt(), replies.toInt()),
-        pluralStringResource(R.plurals.post_a11y_reposts, reposts.toInt(), reposts.toInt()),
-    ).joinToString(", ")
+internal fun Counts(counts: NexusPostCounts) {
+    val spoken = countsPhrase(counts)
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.s4),
         verticalArrangement = Arrangement.spacedBy(Spacing.s2),
         modifier = Modifier.spokenText(spoken),
     ) {
-        Count(R.drawable.ic_tag, tags)
-        Count(R.drawable.ic_message_circle, replies)
-        Count(R.drawable.ic_repeat, reposts)
+        Count(R.drawable.ic_tag, counts.uniqueTags)
+        Count(R.drawable.ic_message_circle, counts.replies)
+        Count(R.drawable.ic_repeat, counts.reposts)
     }
 }
+
+@Composable
+internal fun countsPhrase(counts: NexusPostCounts): String = listOf(
+    pluralStringResource(R.plurals.post_a11y_tags, counts.uniqueTags.toInt(), counts.uniqueTags.toInt()),
+    pluralStringResource(R.plurals.post_a11y_replies, counts.replies.toInt(), counts.replies.toInt()),
+    pluralStringResource(R.plurals.post_a11y_reposts, counts.reposts.toInt(), counts.reposts.toInt()),
+).joinToString(", ")
 
 @Composable
 private fun Count(icon: Int, value: Long) {
@@ -636,7 +635,7 @@ private fun ageText(age: PostAge): String = when (age) {
 
 /** The date and time a listener hears for a post (iOS `RelativeTime.accessibleString`). */
 @Composable
-private fun accessibleDateTime(epochMillis: Long): String {
+internal fun accessibleDateTime(epochMillis: Long): String {
     val locale = currentLocale()
     return remember(epochMillis, locale) {
         DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(locale)

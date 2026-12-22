@@ -2,6 +2,7 @@ package app.pubky.post
 
 import androidx.compose.runtime.Immutable
 import app.pubky.home.LoadPhase
+import app.pubky.home.OpenArticle
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.TimelinePost
@@ -32,6 +33,8 @@ sealed interface ParentState {
 @Immutable
 data class PostDetailState(
     val post: TimelinePost? = null,
+    /** The article [post] holds, read before the post shows; null when it is no article, or a malformed one. */
+    val article: OpenArticle? = null,
     val postPhase: LoadPhase = LoadPhase.Idle,
     val parent: ParentState = ParentState.None,
     val replies: List<TimelinePost> = emptyList(),

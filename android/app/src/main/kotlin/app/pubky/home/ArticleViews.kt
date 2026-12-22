@@ -20,19 +20,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -44,10 +51,12 @@ import androidx.compose.ui.unit.sp
 import app.pubky.R
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusPostDetails
+import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.LocalPictures
 import app.pubky.posttext.ArticleBlock
 import app.pubky.posttext.ArticleContent
 import app.pubky.posttext.PostContentParser
+import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
 import app.pubky.posttext.RichText
 import app.pubky.ui.TestTags
@@ -69,7 +78,8 @@ internal fun ArticleCard(
     mentionNames: MentionNames?,
     links: PostLinkHandler,
 ) {
-    val cover = articleCover(article, details, files, isFull = false)
+    val urls = LocalPictures.current?.urls
+    val cover = remember(article, details, files, urls) { urls?.let { PostCovers(it).article(article, details, files, isFull = false) } }
     val spokenCover = stringResource(R.string.article_cover)
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3), modifier = Modifier.fillMaxWidth()) {
         Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
@@ -109,51 +119,96 @@ internal fun excerptOf(article: ArticleContent, cache: PostTextCache): RichText?
 }
 
 /**
- * The article to read, on its own screen (iOS `ArticleDetailView`, `MarkdownBlocksView`): the title, the cover, the body.
+ * The top of an article to read, on its own screen (iOS `ArticleDetailView`): the author, the title and the cover. The body
+ * ([ArticlePartRow]) and [ArticleEnd] are rows of their own in the screen's list, so that only what is near the screen of a long
+ * one is drawn and only its pictures are asked for; together they look like one card ([cardPart]).
  *
- * Each part is an accessibility item of its own beside the card's, so a long text is read, and its headings and links are
- * reached, part by part. The links of a part are its actions.
+ * The author's row is the card's accessibility item, and says what the rest of a card would: the date and time, the tags and the counts.
+ * The title, the cover and each block are items of their own after it, so a long text is read, and its headings and links are
+ * reached, part by part. The links of a block are its actions.
  */
 @Composable
-internal fun ArticleDetail(
-    article: ArticleContent,
-    details: NexusPostDetails,
-    files: List<NexusFileDetails>,
-    mentionNames: MentionNames?,
-    links: PostLinkHandler,
-    cache: PostTextCache,
-) {
-    val cover = articleCover(article, details, files, isFull = true)
+internal fun ArticleTop(post: TimelinePost, article: OpenArticle, now: Long, openProfile: (PostLink.Profile) -> Unit) {
+    // A picture of the post that is open in the viewer closes when an edit made the post an article.
+    rememberMediaOpener(post, hidesMedia = true)
+    val author = PostLink.Profile(post.details.author)
+    val openAuthorLabel = stringResource(R.string.post_a11y_open_profile, displayName(post) ?: shortPubky(author.pubky))
     val spokenCover = stringResource(R.string.article_cover)
-    val blocks = remember(article, cache) { cache.blocks(article.body) }
-    Column(verticalArrangement = Arrangement.spacedBy(Spacing.s4), modifier = Modifier.fillMaxWidth()) {
+    val spokenRest = listOf(accessibleDateTime(post.details.indexedAt)) + post.post.tags.map { tagPhrase(it) } + countsPhrase(post.post.counts)
+    Column(
+        verticalArrangement = Arrangement.spacedBy(Spacing.s4),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(TestTags.postCard(post.id))
+            .semantics(mergeDescendants = true) {
+                customActions = listOf(CustomAccessibilityAction(openAuthorLabel) { openProfile(author); true })
+            }
+            .cardPart(isFirst = true)
+            .padding(start = Spacing.s6, top = Spacing.s6, end = Spacing.s6),
+    ) {
+        Box {
+            AuthorRow(displayName(post), post.author, pubky = author.pubky, indexedAt = null, now = now, open = { openProfile(author) })
+            Box(Modifier.semantics { this[SemanticsProperties.Text] = spokenRest.map(::AnnotatedString) })
+        }
         Text(
-            article.title,
+            article.content.title,
             style = headingStyle(1),
             color = PubkyColors.Foreground,
             modifier = Modifier.testTag(TestTags.ARTICLE_TITLE).semantics(mergeDescendants = true) { heading() },
         )
-        if (cover != null) ArticlePicture(cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).picture(spokenCover))
-        if (blocks.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3), modifier = Modifier.fillMaxWidth().testTag(TestTags.ARTICLE_BODY)) {
-                blocks.forEachIndexed { index, block ->
-                    Block(block, details, files, mentionNames, links, Modifier.testTag(TestTags.articleBlock(index)))
-                }
-            }
-        }
+        if (article.cover != null) ArticlePicture(article.cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).picture(spokenCover))
     }
 }
 
+/** One block of an open article's body (iOS `MarkdownBlocksView`), as a row of its screen's list. */
 @Composable
-private fun Block(
-    block: ArticleBlock,
-    details: NexusPostDetails,
-    files: List<NexusFileDetails>,
-    mentionNames: MentionNames?,
-    links: PostLinkHandler,
-    modifier: Modifier,
-) {
-    when (block) {
+internal fun ArticlePartRow(part: ArticlePart, isFirst: Boolean, mentionNames: MentionNames?, links: PostLinkHandler) =
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .cardPart()
+            .padding(start = Spacing.s6, top = if (isFirst) PART_GAP else 0.dp, end = Spacing.s6),
+    ) { Block(part, mentionNames, links, Modifier.testTag(TestTags.articleBlock(part.index))) }
+
+/** What follows an open article's body in its card: the full date and time, the tags and the counts, as one accessibility item. */
+@Composable
+internal fun ArticleEnd(post: TimelinePost) =
+    Column(
+        verticalArrangement = Arrangement.spacedBy(Spacing.s4),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(TestTags.ARTICLE_END)
+            .semantics(mergeDescendants = true) {}
+            .cardPart(isLast = true)
+            .padding(start = Spacing.s6, top = PART_GAP, end = Spacing.s6, bottom = Spacing.s6),
+    ) {
+        Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
+        if (post.post.tags.isNotEmpty()) Tags(post.post.tags)
+        Counts(post.post.counts)
+    }
+
+/**
+ * The surface of a card drawn over several rows of a list whose rows stand [Spacing.s3] apart, as an article's blocks do in one card:
+ * it reaches over that space towards the rows of the card before and after, both ways, as the other row may be off screen.
+ */
+private fun Modifier.cardPart(isFirst: Boolean = false, isLast: Boolean = false): Modifier = drawBehind {
+    val gap = Spacing.s3.roundToPx().toFloat()
+    val top = if (isFirst) 0f else -gap
+    val height = size.height - top + if (isLast) 0f else gap
+    val corner = CornerRadius(8.dp.toPx())
+    val card = RoundRect(
+        Rect(Offset(0f, top), Size(size.width, height)),
+        topLeft = if (isFirst) corner else CornerRadius.Zero,
+        topRight = if (isFirst) corner else CornerRadius.Zero,
+        bottomRight = if (isLast) corner else CornerRadius.Zero,
+        bottomLeft = if (isLast) corner else CornerRadius.Zero,
+    )
+    drawPath(Path().apply { addRoundRect(card) }, PubkyColors.Card)
+}
+
+@Composable
+private fun Block(part: ArticlePart, mentionNames: MentionNames?, links: PostLinkHandler, modifier: Modifier) {
+    when (val block = part.block) {
         is ArticleBlock.Heading ->
             BlockText(block.text, mentionNames, links, modifier.padding(top = Spacing.s2), PubkyColors.Foreground, headingStyle(block.level), isHeading = true)
         is ArticleBlock.Paragraph -> BlockText(block.text, mentionNames, links, modifier)
@@ -179,11 +234,8 @@ private fun Block(
                 modifier = Modifier.padding(Spacing.s3),
             )
         }
-        is ArticleBlock.Image -> {
-            val urls = LocalPictures.current?.urls
-            val url = remember(block, details, files, urls) { urls?.let { PostCovers(it).inBody(block.address, details, files) } }
-            val spoken = block.alt.ifBlank { stringResource(R.string.article_image) }
-            if (url != null) ArticlePicture(url, PLACEHOLDER_SHAPE, modifier.picture(spoken))
+        is ArticleBlock.Image -> part.picture?.let { url ->
+            ArticlePicture(url, PLACEHOLDER_SHAPE, modifier.picture(block.alt.ifBlank { stringResource(R.string.article_image) }))
         }
         ArticleBlock.Rule -> Box(modifier.fillMaxWidth().padding(vertical = Spacing.s2).height(1.dp).background(PubkyColors.Border))
     }
@@ -208,12 +260,6 @@ private fun BlockText(
             if (actions.isNotEmpty()) customActions = actions
         },
     ) { around { PostText(text, mentionNames, links, maxLines = Int.MAX_VALUE, style = style, color = color) } }
-}
-
-@Composable
-private fun articleCover(article: ArticleContent, details: NexusPostDetails, files: List<NexusFileDetails>, isFull: Boolean): String? {
-    val urls = LocalPictures.current?.urls ?: return null
-    return remember(article, details, files, isFull, urls) { PostCovers(urls).article(article, details, files, isFull) }
 }
 
 /** A picture cropped to [shape]; its place stays while it loads and when it fails. */
@@ -246,6 +292,9 @@ private fun headingStyle(level: Int): TextStyle = when (level) {
     3 -> CardTitleStyle
     else -> CardTitleStyle.copy(fontSize = 18.sp, lineHeight = 28.sp)
 }
+
+/** What stands between the title or the cover and the body, and between that and [ArticleEnd], beyond the list's own space. */
+private val PART_GAP = Spacing.s4 - Spacing.s3
 
 private const val COVER_SHAPE = 16f / 9f
 private const val EXCERPT_LINES = 3
