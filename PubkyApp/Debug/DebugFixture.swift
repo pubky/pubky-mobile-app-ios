@@ -90,6 +90,12 @@ enum DebugFixture: String, CaseIterable {
     /// page when signing in on a slow network.
     static let liveMutesArgument = "-uiLiveMutes"
 
+    /// `-uiLiveNetworkDiagnostics` with a fixture: Settings ▸ Help ▸ Network diagnostics makes the crate's real calls
+    /// (read-only, on the public network) and asks about the default homeserver, as when signed out: the fixture's session
+    /// is a fake with no homeserver of its own. For recording simulator runs in docs/networking.md (Settings needs a
+    /// signed-in user, which Ring cannot give the simulator). Not for UI tests: they must stay offline.
+    static let liveNetworkDiagnosticsArgument = "-uiLiveNetworkDiagnostics"
+
     /// `-uiAttachSampleImage` with a fixture: every composer opens with one photo attached, a JPEG drawn at runtime
     /// (UI tests cannot drive the system photo picker).
     static let sampleImageArgument = "-uiAttachSampleImage"
@@ -388,7 +394,7 @@ enum DebugFixture: String, CaseIterable {
         }
         let pendingInvites = UserDefaultsPendingInviteStore(suiteName: Self.inviteSuiteName)
         if !arguments.contains(Self.keepInviteArgument) { pendingInvites.remove() }
-        return AppDependencies(
+        let dependencies = AppDependencies(
             model: model,
             nexus: nexus,
             linkPreviews: LinkPreviewService(http: http, webURL: AppConfiguration.production.webURL),
@@ -404,6 +410,13 @@ enum DebugFixture: String, CaseIterable {
             drafts: drafts,
             pendingInvites: pendingInvites
         )
+        // Fixed answers, so Settings ▸ Help ▸ Network diagnostics never reaches the network in a fixture run, unless asked.
+        let diagnostics: NetworkDiagnosticsContext = if arguments.contains(Self.liveNetworkDiagnosticsArgument) {
+            NetworkDiagnosticsContext(client: LiveNetworkDiagnosticsClient(), defaultHomeserver: AppConfiguration.production.homeserver, boundHomeserver: { nil }, environment: NetworkDiagnosticsContext.currentEnvironment)
+        } else {
+            .live(holder: holder, client: FixtureNetworkDiagnosticsClient())
+        }
+        return dependencies.with(networkDiagnostics: diagnostics)
     }
 
     /// `-uiAttachSampleFiles` with a fixture: every composer opens with a video as if from Photos, a WAV and a PDF as if
