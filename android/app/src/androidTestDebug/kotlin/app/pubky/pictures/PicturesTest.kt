@@ -90,6 +90,27 @@ class PicturesTest {
         assertEquals(2, requestsFor(corrupt))
     }
 
+    /** The next process has only what is on disk: a copy, as this process still has the directory open. */
+    @Test
+    fun aPictureSeenBeforeIsShownAfterARelaunchOfflineAndAnotherOnceBackOnline() = runBlocking {
+        assertNotNull(pictures.load(PictureRequest(plain, 256)))
+        val relaunchedRoot = File(cacheRoot.path + "-relaunched")
+        try {
+            cacheRoot.copyRecursively(relaunchedRoot)
+            val relaunched = Pictures(context, PictureUrls(SyntheticNexus.CONFIGURATION), syntheticHomeFeed(relaunchedRoot, nexus).pictures)
+            nexus.isOffline = true
+            assertNull("not in memory", relaunched.cached(PictureRequest(plain, 256)))
+            assertNotNull(relaunched.load(PictureRequest(plain, 256)))
+            assertNull(relaunched.load(PictureRequest(wide, 256)))
+
+            nexus.isOffline = false
+            assertNotNull(relaunched.load(PictureRequest(wide, 256)))
+            assertEquals("downloaded once, by the process before", 1, requestsFor(plain))
+        } finally {
+            relaunchedRoot.deleteRecursively()
+        }
+    }
+
     /** What a sign-out does, while one picture is still on its way. */
     @Test
     fun removingThemAllLeavesNoneInMemoryOrOnDiskAndNoneArrivesLate() = runBlocking {
