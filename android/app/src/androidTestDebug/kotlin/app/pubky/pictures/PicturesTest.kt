@@ -90,6 +90,30 @@ class PicturesTest {
         assertEquals(2, requestsFor(corrupt))
     }
 
+    /** What a sign-out does, while one picture is still on its way. */
+    @Test
+    fun removingThemAllLeavesNoneInMemoryOrOnDiskAndNoneArrivesLate() = runBlocking {
+        assertNotNull(pictures.load(PictureRequest(plain, 256)))
+        nexus.pictures.gate = CountDownLatch(1)
+        val late = async { pictures.load(PictureRequest(slow, 256)) }
+        try {
+            withTimeout(10_000) { while (requestsFor(slow) == 0) delay(10) }
+            withTimeout(10_000) { pictures.removeAll() }
+        } finally {
+            nexus.pictures.gate?.countDown()
+        }
+        assertNull(late.await())
+        assertNull(pictures.cached(PictureRequest(plain, 256)))
+        assertNull(pictures.shape(plain))
+        assertNull("none until an account is in again", pictures.load(PictureRequest(plain, 256)))
+        nexus.pictures.gate = null
+
+        pictures.open()
+        assertNotNull(pictures.load(PictureRequest(plain, 256)))
+        assertNotNull(pictures.load(PictureRequest(slow, 256)))
+        assertEquals("downloaded again", listOf(2, 2), listOf(requestsFor(plain), requestsFor(slow)))
+    }
+
     @Test
     fun anAddressOffTheCdnIsNeverAskedFor() = runBlocking {
         for (url in listOf("https://attacker.example/a.png", plain.replace("https:", "http:"), "file://${context.filesDir}/a.png")) {

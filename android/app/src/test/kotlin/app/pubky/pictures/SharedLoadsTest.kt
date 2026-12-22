@@ -3,6 +3,7 @@ package app.pubky.pictures
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -57,5 +58,25 @@ class SharedLoadsTest {
         val answers = ArrayDeque(listOf(null, "loaded"))
         assertEquals(null, loads.load("a") { answers.removeFirst() })
         assertEquals("loaded", loads.load("a") { answers.removeFirst() })
+    }
+
+    @Test
+    fun stoppingEndsWhatRunsAndRefusesNewLoadsUntilTheyMayStartAgain() = runTest {
+        val loads = SharedLoads<String, String>(backgroundScope)
+        var stored = false
+        val waiting = async {
+            loads.load("a") {
+                awaitCancellation()
+                stored = true
+                "loaded"
+            }
+        }
+        runCurrent()
+        loads.stop()
+        assertEquals("who waits is told there is none", null, waiting.await())
+        assertEquals(null, loads.load("a") { "loaded" })
+        assertEquals(false, stored)
+        loads.resume()
+        assertEquals("loaded", loads.load("a") { "loaded" })
     }
 }

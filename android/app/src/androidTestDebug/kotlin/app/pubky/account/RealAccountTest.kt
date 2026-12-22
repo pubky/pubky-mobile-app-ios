@@ -74,6 +74,7 @@ class RealAccountTest {
         waitFor(TestTags.SCREEN_SIGN_IN)
         assertEquals(AccountState.SignedOut(), application.realAccount!!.engine.state.value)
         assertNull(application.scriptedAccount)
+        assertNull("nothing to ask Nexus with", application.realAccount!!.feed!!.state.value.feed)
 
         launch(null)
         waitFor(TestTags.SCREEN_SIGN_IN)

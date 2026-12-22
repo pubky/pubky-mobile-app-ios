@@ -52,6 +52,9 @@ class AccountGraph(
     /** For the signed-in account's feed, and only once [preferences] are known. */
     val viewerPolicy: ViewerPolicy = PreferencesPolicy(preferences.state, scope)
 
+    /** Shown to the account once signed in with its preferences known; set before [engine] starts, or not at all. */
+    var feed: AccountFeed? = null
+
     val engine = AccountEngine(
         scope = scope,
         client = client,
@@ -60,6 +63,7 @@ class AccountGraph(
         holder = holder,
         wallets = wallets,
         inbox = inbox,
+        feedData = { feed },
         migrationRecords = migrationRecords,
         profiles = ProfileReader(getPublic),
         profileMarks = profileMarks,
@@ -69,6 +73,7 @@ class AccountGraph(
 
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect(::followAccount) }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { preferences.state.collect { followWithFeed() } }
     }
 
     /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */
@@ -85,6 +90,11 @@ class AccountGraph(
     /** Also ends the policy's answers with the login, however that ended. */
     private fun followAccount(state: AccountState) {
         if (state is AccountState.SignedIn) preferences.load(state.login) else preferences.forget()
+        followWithFeed()
+    }
+
+    private fun followWithFeed() {
+        feed?.follow(engine.state.value, preferences.state.value, viewerPolicy)
     }
 
     companion object {
