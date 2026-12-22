@@ -1,0 +1,235 @@
+package app.pubky.home
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.LocalFirstRead
+import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusPolicy
+import app.pubky.nexus.NexusReader
+import app.pubky.nexus.TimelinePage
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/**
+ * The Home list: the iPhone app's `HomeTimelineModel` (`PubkyApp/Model/HomeTimelineModel.swift`) for one feed, the
+ * default filter. A local-first first page, a refresh by pull, and paging by the same cursor rules (`indexed_at` for a
+ * recent feed, an offset for a popular one).
+ *
+ * - Fresh cache: shown, no request. Stale cache: shown while it refreshes. Miss: [LoadPhase.Loading]. A first load that
+ *   fails with nothing cached is [LoadPhase.Failed] with a retry; a refresh that fails keeps the posts and reports
+ *   [HomeTimelineState.lastError].
+ * - Every replacement of the list starts a new generation. A page asked for against an earlier list is dropped when it
+ *   lands: appended to the new one it would leave a gap (its cursor was the old tail) or repeat what is there. It no
+ *   longer holds up paging of the new list, and only the page of the current generation clears the paging flag.
+ * - A page keeps only the posts not already listed, so rows stay unique when pages overlap. Only a short page from
+ *   Nexus is the end; a full page of repeats is not, and a failed page is not either.
+ * - [loadMore] runs the page in this holder's own scope, never the caller's: a row leaving the composition cannot
+ *   cancel a page and stall paging.
+ *
+ * Everything runs on the main thread ([viewModelScope]), as iOS's model is `@MainActor`; the repository and cache move
+ * their own work off it. One holder belongs to one account ([reader]); the screen keys it by the viewer.
+ *
+ * Saved state holds only the [ScrollAnchor] and the viewer it belongs to, never posts: after process death a new holder
+ * reads the cached first page again and the screen returns to the anchor if that page holds it.
+ */
+class HomeTimelineViewModel(
+    private val reader: NexusReader,
+    private val savedState: SavedStateHandle,
+    val filter: FeedFilter = FeedFilter(),
+) : ViewModel() {
+    private val mutableState = MutableStateFlow(HomeTimelineState())
+    val state: StateFlow<HomeTimelineState> = mutableState.asStateFlow()
+
+    private var loadJob: Job? = null
+
+    /** Which load owns [HomeTimelineState.isRefreshing]: a load another one replaced must not clear it. */
+    private var loadToken = 0
+
+    /**
+     * How many posts Nexus has returned for this list so far, repeats included: the `skip` of the next page of a
+     * popularity feed. Its ranking shifts between requests, so counting only the posts kept would ask for the overlap
+     * again.
+     */
+    private var consumed = 0
+
+    /**
+     * Where a screen rebuilt from saved state (after process death) should return to, once the list shows; null when
+     * there is nothing to return to, it was used, or the saved state belongs to another account.
+     */
+    var restoredAnchor: ScrollAnchor? = readAnchor()
+        private set
+
+    /** Loads the list the first time the screen shows; later calls do nothing (iOS `onAppear`). */
+    fun onAppear() {
+        if (state.value.phase != LoadPhase.Idle || loadJob?.isActive == true) return
+        load(force = false)
+    }
+
+    /** Pull to refresh: asks Nexus whatever the cache holds. */
+    fun refresh(): Job = load(force = true)
+
+    /** The retry of a failed first load. */
+    fun retry(): Job = load(force = true)
+
+    /**
+     * Asks for the page after the last post, unless one is already being asked for, the list has ended, or there is no
+     * loaded list. Returns the page's job, or null when nothing was asked. A failed page is asked again by the next
+     * call: the retry row, or the end of the list coming into view again.
+     */
+    fun loadMore(): Job? {
+        val current = state.value
+        if (current.isLoadingMore || current.reachedEnd || current.phase != LoadPhase.Loaded || current.posts.isEmpty()) {
+            return null
+        }
+        val requested = current.generation
+        val before = current.posts.last().details.indexedAt
+        val skip = consumed
+        mutableState.update { it.copy(isLoadingMore = true, pagingError = null) }
+        return viewModelScope.launch { loadNextPage(requested, before, skip) }
+    }
+
+    /**
+     * Records the post at the top of the visible list, for [restoredAnchor] after process death. Ignored while a restored
+     * anchor is still to be applied: until the screen has returned to it ([consumeRestoredAnchor]), what it shows (the
+     * loading state, a failed first load, the top of the list before the return) is not where the reader was, and
+     * recording it would lose the saved position at the next process death.
+     */
+    fun onScrolled(anchor: ScrollAnchor) {
+        if (restoredAnchor != null) return
+        savedState[KEY_VIEWER] = reader.viewer
+        savedState[KEY_POST] = anchor.postId
+        savedState[KEY_OFFSET] = anchor.offset
+    }
+
+    /** The screen has used [restoredAnchor] (or found its post missing): it applies once. */
+    fun consumeRestoredAnchor() {
+        restoredAnchor = null
+    }
+
+    private fun readAnchor(): ScrollAnchor? {
+        // Saved for another account: none of it applies here.
+        if (savedState.get<String>(KEY_VIEWER) != reader.viewer) return null
+        val post = savedState.get<String>(KEY_POST) ?: return null
+        return ScrollAnchor(post, savedState.get<Int>(KEY_OFFSET) ?: 0)
+    }
+
+    // Loading
+
+    private fun load(force: Boolean): Job {
+        loadJob?.cancel()
+        val token = ++loadToken
+        val job = viewModelScope.launch { performLoad(force, token) }
+        loadJob = job
+        return job
+    }
+
+    private suspend fun performLoad(force: Boolean, token: Int) {
+        try {
+            // A pull shows its indicator at once; no cache read comes first.
+            if (force) markBusy(showedCache = false)
+            if (!force) {
+                var showedCache = false
+                when (val cached = reader.read { repository, _ -> repository.cachedTimeline(filter, reader.viewer) }) {
+                    is LocalFirstRead.Fresh -> {
+                        apply(cached.value)
+                        return
+                    }
+                    is LocalFirstRead.Stale -> {
+                        apply(cached.value)
+                        showedCache = true
+                    }
+                    LocalFirstRead.Miss -> Unit
+                }
+                markBusy(showedCache)
+            }
+            // Stored, and returned, only while the cache is still this account's ([NexusReader.read]).
+            val page = reader.read { repository, epoch -> repository.fetchTimeline(filter, reader.viewer, epoch) }
+            currentCoroutineContext().ensureActive()
+            apply(page)
+            mutableState.update { it.copy(lastError = null) }
+        } catch (error: NexusException) {
+            currentCoroutineContext().ensureActive()
+            mutableState.update {
+                if (it.posts.isEmpty()) it.copy(phase = LoadPhase.Failed(error)) else it.copy(lastError = error)
+            }
+        } finally {
+            if (token == loadToken) mutableState.update { it.copy(isRefreshing = false) }
+        }
+    }
+
+    /** The first load with nothing shown is [LoadPhase.Loading]; anything else refreshes under the posts. */
+    private fun markBusy(showedCache: Boolean) {
+        mutableState.update {
+            if (it.posts.isEmpty() && !showedCache) it.copy(phase = LoadPhase.Loading) else it.copy(isRefreshing = true)
+        }
+    }
+
+    private fun apply(page: TimelinePage) {
+        consumed = page.posts.size
+        mutableState.update {
+            it.copy(
+                posts = page.posts,
+                generation = it.generation + 1,
+                isLoadingMore = false,
+                pagingError = null,
+                reachedEnd = page.posts.size < NexusPolicy.POSTS_PER_PAGE,
+                phase = LoadPhase.Loaded,
+            )
+        }
+    }
+
+    private suspend fun loadNextPage(requested: Int, before: Long, skip: Int) {
+        try {
+            val older = reader.read { repository, epoch ->
+                repository.fetchMoreTimeline(filter, reader.viewer, before, skip, epoch)
+            }
+            // The cursor came from the list as it was when the page was asked for; if a load has replaced it since,
+            // this page does not continue the list on screen.
+            if (requested != state.value.generation) return
+            consumed += older.size
+            mutableState.update { current ->
+                val known = current.posts.mapTo(HashSet()) { it.id }
+                current.copy(
+                    posts = current.posts + older.filter { it.id !in known },
+                    // Only a short page from Nexus is the end. A full page that repeats what is shown (its ranking
+                    // shifted) is not, and a failed request is not either.
+                    reachedEnd = current.reachedEnd || older.size < NexusPolicy.POSTS_PER_PAGE,
+                    lastError = null,
+                    pagingError = null,
+                )
+            }
+        } catch (error: NexusException) {
+            // Something other than this holder cancelled the request: nothing failed. Nor is a failure of a page for
+            // a list that has been replaced worth showing.
+            if (requested != state.value.generation || error is NexusException.Cancelled) return
+            mutableState.update { it.copy(pagingError = error) }
+        } finally {
+            // Only the page of the current list may clear the flag: after a refresh replaced the list, a newer page may
+            // be running and must not be marked finished by this one.
+            if (requested == state.value.generation) mutableState.update { it.copy(isLoadingMore = false) }
+        }
+    }
+
+    companion object {
+        private const val KEY_VIEWER = "home.viewer"
+        private const val KEY_POST = "home.anchorPost"
+        private const val KEY_OFFSET = "home.anchorOffset"
+
+        /** The holder for [reader]'s Home, with the saved state of the screen that owns it. */
+        fun factory(reader: NexusReader): ViewModelProvider.Factory = viewModelFactory {
+            initializer { HomeTimelineViewModel(reader, createSavedStateHandle()) }
+        }
+    }
+}

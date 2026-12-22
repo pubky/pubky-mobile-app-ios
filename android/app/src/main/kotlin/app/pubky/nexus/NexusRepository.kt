@@ -118,13 +118,13 @@ class NexusRepository(
     }
 
     /**
-     * What one fetch will store, held back until it has succeeded. [epoch] is the cache's when the fetch started; a
-     * commit after the cache changed owner or was wiped is dropped. [users] are the details this fetch has decoded so
+     * What one fetch will store, held back until it has succeeded. [epoch] is the cache's when the fetch started, or the
+     * one its caller's ownership was checked at ([NexusReader]); a commit after the cache moved on from it (another
+     * owner, a wipe) is dropped. [users] are the details this fetch has decoded so
      * far: iOS stores them on arrival and its next hydration pass finds them fresh in the cache, so a later pass here
      * looks in [users] before asking Nexus again.
      */
-    private inner class Pending {
-        val epoch: Long = cache.epoch()
+    private inner class Pending(val epoch: Long = cache.epoch()) {
         private val writes = mutableListOf<CacheWrite<*>>()
         val users = HashMap<String, NexusUserDetails>()
 
@@ -157,9 +157,13 @@ class NexusRepository(
     suspend fun cachedTimeline(filter: FeedFilter, viewer: String): LocalFirstRead<TimelinePage> =
         cache.localFirst(Key.timeline(filter, viewer), TimelinePage.serializer(), NexusPolicy.POST_TTL)
 
-    /** The first page of [filter]'s stream as [viewer] sees it; stored as the resumable unit. */
-    suspend fun fetchTimeline(filter: FeedFilter, viewer: String): TimelinePage {
-        val pending = Pending()
+    /**
+     * The first page of [filter]'s stream as [viewer] sees it; stored as the resumable unit. With [epoch] (the caller's
+     * ownership of the cache, [NexusReader]) nothing is stored once the cache has moved on from it, even when the change
+     * came before this fetch started.
+     */
+    suspend fun fetchTimeline(filter: FeedFilter, viewer: String, epoch: Long? = null): TimelinePage {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
         val posts = client.getLossy(NexusSerializers.post, endpoints.postStream(filter.query(viewer)))
         val page = TimelinePage(hydrate(posts, viewer, pending))
         pending.store(Key.timeline(filter, viewer), TimelinePage.serializer(), page)
@@ -169,16 +173,22 @@ class NexusRepository(
 
     /**
      * The next page: `start = before - 1` for timeline sorts, the [skip] offset for popularity. Not stored, as on iOS:
-     * the first page is the resumable unit. Its authors' details are.
+     * the first page is the resumable unit. Its authors' details are, under [epoch] as [fetchTimeline] stores.
      */
-    suspend fun fetchMoreTimeline(filter: FeedFilter, viewer: String, before: Long?, skip: Int): List<TimelinePost> {
+    suspend fun fetchMoreTimeline(
+        filter: FeedFilter,
+        viewer: String,
+        before: Long?,
+        skip: Int,
+        epoch: Long? = null,
+    ): List<TimelinePost> {
         var query = filter.query(viewer)
         if (filter.pagesByOffset) {
             query = query.copy(skip = skip)
         } else if (before != null) {
             query = query.copy(start = before - 1)
         }
-        val pending = Pending()
+        val pending = epoch?.let { Pending(it) } ?: Pending()
         val posts = hydrate(client.getLossy(NexusSerializers.post, endpoints.postStream(query)), viewer, pending)
         pending.commit()
         return posts

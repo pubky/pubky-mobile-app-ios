@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The debug build runs the debug application, which gives Home its synthetic feed (src/debug/kotlin). The minified and
+     release builds keep src/main's PubkyApplication and contain none of this. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application
+        android:name=".debug.DebugPubkyApplication"
+        tools:replace="android:name" />
+
+</manifest>
