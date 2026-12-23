@@ -83,8 +83,10 @@ under `PubkyApp/Debug/` (compiled only in Debug).
   `auth::testnet::networking`. Results and what they leave to this repository or to the SDK: [networking.md](networking.md).
 - The app's discovery policy (`network.rs`, `setNetworkPolicy`): automatic, DHT only or relays only, with an optional
   list of `https://` relays. App-wide, set by the app at start before the first client is built, and able to replace
-  the client at once; sessions keep the client they were made with. No app code calls it yet, so the client is still the
-  SDK's default. Its rules and limits: [networking.md](networking.md), "Discovery policy".
+  the client at once; sessions keep the client they were made with. The iPhone app
+  sets relays only for now (`PubkyApp/SDK/DiscoveryPolicy.swift`, applied by `AppDependencies.start()` before the session
+  model starts): on a phone the DHT node used a full core after a background period. Android sets nothing, so its client is
+  the SDK's default, automatic. The rules, limits and measurement: [networking.md](networking.md), "Discovery policy".
 - Read-only network diagnostics (`route_report.rs`): `routeReport` on the app's client, `AppSession.homeserver()` (the
   issuer's key, which it takes), and `createDiscoveryProbe`, whose probes are separate PKARR clients with one source
   each, kept by their caller. Nothing in the app calls them yet; they change nothing the app does. What they return and

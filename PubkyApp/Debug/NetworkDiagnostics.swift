@@ -281,7 +281,8 @@ enum NetworkDiagnosticsText {
     static let notes = [
         "Nothing runs until Run is tapped. Calls cannot be cancelled: results that arrive after this screen closes, or after a newer run started, are ignored.",
         "A report can leave the direct-or-domain choice cached in the app's client for up to 60 s, so the app's next requests to this homeserver may reuse it.",
-        "The probes are created once per process and kept, so a DHT probe that still finds the record after time in the background shows its socket recovered. The app's own client also asks relays, which would hide a dead DHT socket.",
+        "The probes are created once per process and kept, so a DHT probe that still finds the record after time in the background shows its socket recovered. The app's own client asks relays only.",
+        "The DHT probe starts a DHT node of its own. After time in the background that node can use a full core until the app is force-quit, so force-quit the app when you are done.",
     ]
 
     static func render(environment: String, startedAt: Date?, target: DiagnosticTarget?, report: DiagnosticStep<RouteReportResult>, dht: DiagnosticStep<ProbeRun>, relays: DiagnosticStep<ProbeRun>) -> String {

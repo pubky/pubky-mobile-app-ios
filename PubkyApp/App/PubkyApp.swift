@@ -20,7 +20,7 @@ struct PubkyApp: App {
                 #if DEBUG
                 .environment(\.networkDiagnostics, dependencies.networkDiagnostics)
                 #endif
-                .task { await dependencies.model.start() }
+                .task { await dependencies.start() }
                 .onOpenURL { url in
                     Task { await dependencies.model.handle(url: url) }
                 }
