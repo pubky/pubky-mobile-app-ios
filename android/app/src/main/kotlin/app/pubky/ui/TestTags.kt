@@ -81,6 +81,15 @@ object TestTags {
     /** Says what happened to accessibility services, and shows nothing. */
     const val ANNOUNCEMENT = "announcement"
 
+    // The controls of a video or an audio file, by its URI.
+    fun mediaPlay(uri: String): String = "media.play.$uri"
+
+    fun mediaPause(uri: String): String = "media.pause.$uri"
+
+    fun mediaSeek(uri: String): String = "media.seek.$uri"
+
+    fun mediaFailed(uri: String): String = "media.failed.$uri"
+
     // The full-screen viewer (iOS's identifiers), and the picture or video on its page, by its file's URI.
     const val MEDIA_VIEWER = "media.viewer"
     const val MEDIA_VIEWER_CLOSE = "media.viewer.close"

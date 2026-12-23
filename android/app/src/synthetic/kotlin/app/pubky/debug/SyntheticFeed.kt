@@ -28,7 +28,7 @@ fun syntheticHomeFeed(
     configuration = SyntheticNexus.CONFIGURATION,
     v1MediaNames = v1MediaNames,
     cacheDirectory = File(cacheRoot, SyntheticNexus.CACHE_DIRECTORY_NAME),
-    pictures = PictureSource(nexus.pictures.client, File(cacheRoot, SyntheticNexus.PICTURE_DIRECTORY_NAME)),
+    pictures = PictureSource(nexus.pictures.client, File(cacheRoot, SyntheticNexus.PICTURE_DIRECTORY_NAME), nexus.media.client),
     policy = policy,
     login = login,
     composers = composers,

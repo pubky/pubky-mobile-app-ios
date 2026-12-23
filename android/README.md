@@ -20,7 +20,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
   page-error and paging states, pull to refresh, paging and its race rules, and a post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
-  its pictures, which open in a full-screen viewer, and other attachments (see
+  its pictures, which open in a full-screen viewer, its videos and audio, which play, and other attachments (see
   [Pictures and attachments](#pictures-and-attachments)). Articles and collections have cards of their own, and an article
   its reading view (see [Articles and collections](#articles-and-collections)). The same screens show the real
   feed of a [real account](#real-account-debug), under its own mutes and blur setting. Saved feeds and
@@ -92,7 +92,7 @@ Not yet: signing and a launcher icon.
 | `app/` | The application. Feature packages under `app.pubky` (`home/`, `post/`, `navigation/`), not a module per feature; shared UI in `ui/`, the theme in `ui/theme/`. |
 | `app/src/main/kotlin/app/pubky/AppContainer.kt` | The composition root: the one place the object graph is built. `PubkyApplication` owns it. |
 | `app/src/main/kotlin/app/pubky/compose/` | The rules of writing a post, and the service that writes it. No screen yet, and nothing constructs the service. |
-| `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state. |
+| `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state; playing videos and audio: the rules, and the player over Media3. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
 | `app/src/main/kotlin/app/pubky/pictures/` | Pictures: where they may come from, the client that fetches them, and their loading and caches over Coil. |
@@ -140,7 +140,7 @@ string is absent, not that the engine is; that marker stays until the minified a
 account too. The minified and release
 builds fail if they contain any marker, the debug build fails if it lacks any, so the search is known to find what it
 looks for, and a variant with no APK to search fails. The `benchmark` build is the one exception, by its name: it
-must hold the feed's three markers and fails on any of the account's or the debug application's. It finds those strings, not every trace of debug code. Its result is in
+must hold the feed's four markers and fails on any of the account's or the debug application's. It finds those strings, not every trace of debug code. Its result is in
 `app/build/reports/synthetic-feed/`. App bundles (`bundle…`) are not checked; no build is distributed yet.
 
 ## Identity
@@ -668,6 +668,7 @@ given.
 | OkHttp | 5.5.1 (with Okio 3.18.1 and AndroidX Startup 1.2.0, its dependencies) | Maven Central (`com.squareup.okhttp3:okhttp`), the newest release. The Nexus client's HTTP. |
 | kotlinx.serialization | JSON runtime 1.13.0; compiler plugin 2.5.0 (Kotlin's) | Maven Central (`org.jetbrains.kotlinx:kotlinx-serialization-json`), the newest release. The Nexus client's JSON. |
 | Coil (`coil-core`, `coil-network-okhttp`) | 3.7.0 | Maven Central (`io.coil-kt.coil3`), the newest release. Decodes, scales and caches pictures. Its Compose and `ImageView` modules are not used. It moves Okio to 3.18.2 and adds AndroidX ExifInterface 1.4.2. |
+| Media3 (`media3-exoplayer`, `media3-datasource-okhttp`) | 1.11.2 | Google Maven (`androidx.media3`), the newest stable (1.12.0-rc02 is a release candidate), looked up on 23 December 2026. Plays videos and audio, over the OkHttp above; its UI and session modules are not used. It adds Guava 33.3.1, and 1.0 MB to the benchmark APK, the minified build that has a feed (0.5 MB compressed). |
 | Macrobenchmark (`benchmark-macro-junit4`), UI Automator (`:macrobenchmark` only, never in the app) | 1.5.0; 2.4.1 | Google Maven (`androidx.benchmark`, `androidx.test.uiautomator`), the newest stable of each, looked up on 22 December 2026. |
 | MockWebServer (tests only) | 5.5.1 (`mockwebserver3`) | Maven Central; OkHttp's own test server, at OkHttp's version. |
 
@@ -977,15 +978,14 @@ Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMed
   picture's place is held while it loads and when it fails, at the shape it had when last seen, else at 16:10. A single
   picture not seen before takes its own shape when it arrives, as on iOS: Nexus does not say what that is. A picture of an
   extreme shape is a line within the same width and height (`singlePictureSize`).
-- A video is a tile with its name, an audio file and any other file a row with its name, and its size when Nexus knows it
-  (0.x files only). Neither videos nor audio can be played yet, so none has a Play button, and a tap on one does what a tap on the
-  card does.
+- A video is a tile with its name and Play, an audio file a row with Play and its name, any other file a row with its name, and its
+  size when Nexus knows it (0.x files only). A tap beside the button does what a tap on the card does. See [Playback](#playback).
 - A file that is no picture, video or audio opens in the browser, as a web link in post text does (`openInBrowser`), at its `main`
   address, and has iOS's download arrow. Only an address `PictureUrls.allows` accepts opens; without one the row is plain.
 - A tap on a picture, in a card, in the reposted post, in the parent above a reply and on the post's own screen, opens the full-screen
   viewer on it, and so does the "+N", also on a video. The viewer (`app.pubky.media`, iOS's `MediaViewer`) holds every picture and
-  video of that post and no other's, one to a page, with "2/3" when there is more than one, and a close button. A video's page says
-  what it is and its name.
+  video of that post and no other's, one to a page, with "2/3" when there is more than one, and a close button. A video
+  plays on its page.
 - The viewer follows its post while the card it is in is composed: a refresh that changes the attachments changes its pages, and it closes when
   the picture on screen, or the post, is gone. A card that is scrolled or rotated away, or gone from the list, leaves it as it is.
 - In the viewer a picture is the `main` variant at the largest size step, 2048 pixels. The card's own, still in memory, stands in until
@@ -1006,7 +1006,6 @@ Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMed
 
 Where Android departs from iOS:
 
-- No player yet, so a video's page in the viewer says what it is, where iOS plays it.
 - Pictures and files are actions of the card's one item, where VoiceOver finds a button for each.
 - The viewer leaves the status bar visible: hiding it would move the list behind. A pulled picture follows the finger exactly and zoom
   stops at its limits, without iOS's rubber band.
@@ -1017,6 +1016,45 @@ Covered by `PictureRequestTest`, `PictureUrlsTest`, `PictureHttpTest`, `SharedLo
 `ZoomStateTest`, `MediaOpenerTest` and `SyntheticNexusTest` (JVM) and by `PicturesTest`, `SinglePictureTest`, `MediaJourneyTest` and
 `MediaViewerJourneyTest` (emulator). Pinching, pulling and double-tapping by touch have no emulator test: their rules are
 `ZoomStateTest`'s.
+
+### Playback
+
+`app.pubky.media` plays a post's videos and audio as iOS's `MediaPlayback.swift` does: in a card, in the reposted post, in the parent above a
+reply, on the post's own screen and, for videos, on their page of the viewer. `MediaPlayback` and `PlaybackCoordinator` are the rules, in plain Kotlin behind
+`PlaybackEngine`; `ExoEngine` is the player, Media3's ExoPlayer with controls of our own; `VideoAttachment` and `AudioAttachment` draw it.
+
+- No player exists and nothing is requested before Play. One thing plays at a time in the whole app: starting one pauses the one before, and so does
+  opening the viewer or the composer. At its end a file is back at the start, showing Play, and
+  the player is stopped: Media3 has dropped what it played and would otherwise fetch the beginning again at once. The next Play fetches it; a jump before that
+  only moves the position. What a player that was let go still reports changes nothing.
+- The player is let go when its tile, row or page leaves the composition, and also when it is scrolled out of sight in an item that stays, as in a long
+  post on its own screen: once the whole tile or row is out of sight, as on iOS, not when only its controls are. One started from a card's action
+  while out of sight is scrolled to, and let go when that scroll does not bring it into sight.
+- The sound: audio focus is asked for with the first Play and given back when nothing plays (`SystemAudioSession`), so another app's music goes on, as
+  on iOS. ExoPlayer's own handling keeps the focus while paused, so it is off. A call, another app taking the sound, or headphones unplugged
+  pauses, and only the user resumes. While a call holds the sound, Play does nothing. The media volume applies.
+- In the background: it pauses when the activity stops and stays paused on the way back. There is no service, notification or picture-in-picture.
+- Rotation and process death end the player with the activity. The position is in the saved state, so the next Play goes on from there instead
+  of from the start; it does not start by itself, because after process death that would be sound nobody asked for, and rotation is the same rebuild. Scrolling
+  away and back starts from the beginning, as on iOS.
+- Where from: the file's `main` address, and only one `PictureUrls.allows` accepts; without one there is no Play button. `MediaHttp`'s client is
+  the pictures' client but for asking in parts: no cookie, credential, `Referer`, cache or redirect. The player reads that one file and no playlist, and
+  its bytes are kept in memory only. Media3's log is off, as its messages can hold the address.
+- A file that cannot be fetched or played goes back to Play with "Couldn't play this file." under it; Play tries again from where it was, or from the
+  start when that play had got no further (within half a second), so that a place that cannot be decoded does not block the file. A network failure is
+  retried up to three times in a row first, counted anew after progress; an answer that says no is not, and neither is a file that breaks off
+  when neither its length nor its duration is known, because Media3 would start it over for ever. A failure while paused (the system can take the decoder) only goes back to Play.
+- TalkBack: a card stays one item and offers "Play video …", "Play …" or "Pause …" for its first six videos and audio files, and, once a video is
+  open, a jump of 10 seconds either way. They come out of the 24 actions its links and files share. On a page of the viewer the button and the position are controls.
+- Media3 brings two permissions, which the manifest removes: `ACCESS_NETWORK_STATE` and `WAKE_LOCK`.
+
+Where Android departs from iOS: the controls are our own and stay in sight, without a time or a full-screen button; a failure is said in words, where iOS's video
+player draws a crossed-out glyph and its audio row goes back to Play; rotation pauses, where iOS plays on; opening the viewer or the composer pauses the card's video;
+after its end a video keeps its last picture until the next Play, also when the slider is moved, where iOS goes back to the first one.
+A file the viewer has just published does not play from the device yet: `MediaPlayers.playback` is where its address will be chosen.
+
+Covered by `MediaPlaybackTest`, `MediaHttpTest` and `MediaOpenerTest` (JVM) and `PlaybackJourneyTest` (emulator, with real decoding), and, beside a card's pills and menu and for each way into the composer, by `CardActionsJourneyTest`. No test hears the sound or
+unplugs headphones, and nothing was tried with TalkBack speaking.
 
 ### Articles and collections
 
@@ -1132,8 +1170,17 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   20 on: a wide (20), a tall (27) and two partly transparent pictures (33, 39); one that takes 4 seconds (25), one that is
   missing (26, 404) and one that is no picture (32); two, three, five and six attachments (28, 33, 34, 41), and four with a video
   (35); videos (21, 42), audio files (30) and documents (23, 37) of both formats. Ada and Bo have a picture, Cy's is
-  missing and Fay's is slow. The pictures are plain coloured PNGs drawn on the device; an interceptor in front of the
+  missing and Fay's is slow. Every video is one generated clip and every audio file one generated tone (`SyntheticMedia`), four seconds each. The pictures are plain coloured PNGs drawn on the device; an interceptor in front of the
   network answers for the CDN, so no connection is opened. Their disk cache is `pictures-synthetic/`.
+- The clip and the tone were made with ffmpeg from its own generators, and are in the source as Base64 (1.5 and 4 KB):
+
+  ```sh
+  ffmpeg -f lavfi -i "color=c=0x1E4D8C:size=160x100:rate=5:duration=4,drawbox=x='mod(t*40\,160)':y=30:w=40:h=40:color=0x2F855A:t=fill" \
+    -c:v libx264 -profile:v baseline -level 1.0 -pix_fmt yuv420p -preset veryslow -crf 30 -g 5 -an -map_metadata -1 \
+    -fflags +bitexact -flags:v +bitexact -bsf:v 'filter_units=remove_types=6' -movflags +faststart clip.mp4
+  ffmpeg -f lavfi -i "sine=frequency=440:sample_rate=16000:duration=4,volume=0.2" -ac 1 -c:a libmp3lame -b:a 8k \
+    -map_metadata -1 -id3v2_version 0 -fflags +bitexact tone.mp3
+  ```
 - Articles: post 24 is a v1 one with a cover, every kind of block, two pictures of its own and one on another host; 31 a 0.x one (`long`)
   with a long title and its first attachment for a cover, which post 22 quotes; 38 has no body, so it is malformed; Fay's has a null cover.
   Ada's collections: a 0.x one with a description and a cover, which post 40 reposts; a v1 one with a cover and a long name; one whose cover is

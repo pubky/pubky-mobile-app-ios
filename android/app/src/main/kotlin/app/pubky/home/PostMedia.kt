@@ -39,6 +39,9 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pubky.R
+import app.pubky.media.AudioAttachment
+import app.pubky.media.MediaPlayback
+import app.pubky.media.VideoAttachment
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.pictures.LocalPictures
 import app.pubky.ui.PicturePhase
@@ -53,8 +56,9 @@ import app.pubky.ui.theme.Spacing
  * a row for each audio and other file. While a picture loads, and when it fails, its place stays.
  *
  * With [opener] a tap on a picture opens the full-screen viewer on it, one on the "+N" does on the last tile, also when that
- * is a video, and one on a file opens it in the browser, which its download arrow says. A video or audio file cannot be played
- * yet: it says what it is, without iOS's Play button, and a tap goes to whatever the media is drawn on. To an accessibility
+ * is a video, and one on a file opens it in the browser, which its download arrow says. It also makes a
+ * video and an audio file play where they are; without it, or off the CDN, they only say what they are. A tap beside their buttons goes to whatever the
+ * media is drawn on. To an accessibility
  * service the whole is one phrase, in the place it is drawn: how many of each there are and their names. The card offers
  * what can be opened as its actions ([rememberMediaActions]).
  */
@@ -63,15 +67,22 @@ internal fun PostMedia(files: List<NexusFileDetails>, opener: MediaOpener? = nul
     val layout = remember(files, showsAll) { PostMediaLayout(files, showsAll) }
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.s2),
-        modifier = Modifier.fillMaxWidth().testTag(TestTags.POST_MEDIA).spokenText(spoken(layout)),
+        modifier = Modifier.fillMaxWidth().testTag(TestTags.POST_MEDIA).spokenText(spoken(layout, opener)),
     ) {
         val single = layout.single
         when {
             single == null -> if (layout.shown.isNotEmpty()) MediaGrid(layout, opener)
             single.isImage -> SinglePicture(single, opener?.view(single))
-            else -> Tile(single, hidden = 0, open = null, Modifier.fillMaxWidth().aspectRatio(PLACEHOLDER_SHAPE))
+            else -> Tile(single, hidden = 0, open = null, opener?.playback(single), Modifier.fillMaxWidth().aspectRatio(PLACEHOLDER_SHAPE))
         }
-        for (file in layout.audios) FileRow(file, R.drawable.ic_music, iconSize = 16.dp, nameColour = PubkyColors.SecondaryForeground, size = null, open = null)
+        for (file in layout.audios) {
+            val playback = opener?.playback(file)
+            if (playback != null) {
+                AudioAttachment(file, playback, Modifier.testTag(TestTags.media(file.uri)))
+                continue
+            }
+            FileRow(file, R.drawable.ic_music, iconSize = 16.dp, nameColour = PubkyColors.SecondaryForeground, size = null, open = null)
+        }
         for (file in layout.others) {
             FileRow(file, R.drawable.ic_file, iconSize = 20.dp, nameColour = PubkyColors.Foreground, size = sizeLabel(file.size), open = opener?.download(file))
         }
@@ -85,7 +96,7 @@ private fun MediaGrid(layout: PostMediaLayout, opener: MediaOpener?) {
             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s3)) {
                 for (file in row) {
                     val last = index == layout.rows.lastIndex && file === row.last()
-                    Tile(file, hidden = if (last) layout.hidden else 0, open = opener?.view(file), Modifier.weight(1f).height(TILE_HEIGHT))
+                    Tile(file, hidden = if (last) layout.hidden else 0, open = opener?.view(file), opener?.playback(file).takeIf { file.isVideo }, Modifier.weight(1f).height(TILE_HEIGHT))
                 }
             }
         }
@@ -120,11 +131,13 @@ private fun SinglePicture(file: NexusFileDetails, open: (() -> Unit)?) {
 }
 
 @Composable
-private fun Tile(file: NexusFileDetails, hidden: Int, open: (() -> Unit)?, modifier: Modifier) {
-    // A video plays where it is, once it can: only its "+N" leads to the viewer.
+private fun Tile(file: NexusFileDetails, hidden: Int, open: (() -> Unit)?, playback: MediaPlayback?, modifier: Modifier) {
+    // A video plays where it is: only its "+N" leads to the viewer.
     val place = modifier.testTag(TestTags.media(file.uri)).clip(CardShape).background(PubkyColors.Secondary)
     Box(if (file.isVideo) place else place.opens(open)) {
-        if (file.isVideo) {
+        if (playback != null) {
+            VideoAttachment(file, playback, Modifier.fillMaxSize(), controlsInset = if (hidden > 0) 64.dp else 0.dp)
+        } else if (file.isVideo) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Spacing.s2, Alignment.CenterVertically),
@@ -223,9 +236,10 @@ internal fun sizeLabel(bytes: Long): String? = if (bytes > 0) Formatter.formatSh
 @Composable
 internal fun mediaPhrase(files: List<NexusFileDetails>): String = spoken(remember(files) { PostMediaLayout(files, showsAll = true) })
 
-/** "2 pictures: a.png, b.png", then the videos, how many of both are left out, the audio files and the other files. */
+/** "2 pictures: a.png, b.png", then the videos, how many of both are left out, the audio files and the other files; then what could not be played. */
 @Composable
-private fun spoken(layout: PostMediaLayout): String {
+private fun spoken(layout: PostMediaLayout, opener: MediaOpener? = null): String {
+    val failed = (layout.shown.filter { it.isVideo } + layout.audios).filter { opener?.playback(it)?.hasFailed == true }
     val phrases = listOf(
         named(R.plurals.post_a11y_pictures, layout.pictureCount, layout.shown.filter { it.isImage }),
         named(R.plurals.post_a11y_videos, layout.videoCount, layout.shown.filter { it.isVideo }),
@@ -233,7 +247,7 @@ private fun spoken(layout: PostMediaLayout): String {
         named(R.plurals.post_a11y_audio, layout.audios.size, layout.audios),
         named(R.plurals.post_a11y_files, layout.others.size, layout.others),
     )
-    return phrases.filterNotNull().joinToString(", ")
+    return (phrases.filterNotNull() + failed.map { stringResource(R.string.media_a11y_failed, it.name) }).joinToString(", ")
 }
 
 /** How many there are and the names of those that are drawn; null for none. */

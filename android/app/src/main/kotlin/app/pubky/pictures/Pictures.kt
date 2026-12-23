@@ -5,6 +5,8 @@ import android.util.LruCache
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import app.pubky.media.MediaHttp
+import app.pubky.media.MediaPlayers
 import coil3.Image
 import coil3.ImageLoader
 import coil3.annotation.ExperimentalCoilApi
@@ -28,8 +30,11 @@ import okhttp3.OkHttpClient
 import java.io.File
 import java.io.IOException
 
-/** Where a build's pictures come from: [client] ([PictureHttp.client]) and the directory of their disk cache, which nothing else uses. */
-class PictureSource(val client: OkHttpClient, val directory: File)
+/**
+ * Where a build's pictures come from: [client] ([PictureHttp.client]) and the directory of their disk cache, which nothing else uses; and
+ * [media], which fetches the videos and audio files of the same CDN.
+ */
+class PictureSource(val client: OkHttpClient, val directory: File, val media: OkHttpClient = MediaHttp.client())
 
 /** What an account leaves of pictures on the device and in memory. */
 interface PictureStore {
@@ -48,6 +53,9 @@ interface PictureStore {
 class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) : PictureStore {
     private val context = context.applicationContext
     private val loads = SharedLoads<PictureRequest, ImageBitmap?>(CoroutineScope(SupervisorJob() + Dispatchers.Default))
+
+    /** What plays the videos and audio files the pictures stand among. */
+    val players = MediaPlayers(this.context, urls, source.media)
 
     /** The shapes of pictures seen, by address, for as long as the process lives. */
     private val shapes = LruCache<String, Float>(SHAPES)

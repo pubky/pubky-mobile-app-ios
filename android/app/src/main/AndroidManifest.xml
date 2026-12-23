@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Media3 asks for these: to watch the kind of network, and to play with the screen off. The app does neither (app.pubky.media.ExoEngine). -->
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.WAKE_LOCK"
+        tools:node="remove" />
 
     <!-- The wallets a sign-in is handed to (app.pubky.auth.AuthSigner): Android 11 and later hides an installed app that
          is not declared here. Pubky Ring's announced replacement, Pubky Ring, and Bitkit. -->

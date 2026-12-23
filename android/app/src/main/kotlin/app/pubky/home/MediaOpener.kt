@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import app.pubky.R
 import app.pubky.media.LocalMediaViewer
+import app.pubky.media.MediaPlayback
 import app.pubky.media.MediaViewerHolder
 import app.pubky.media.ViewedMedia
 import app.pubky.navigation.LocalExternalLinks
@@ -17,8 +18,8 @@ import app.pubky.pictures.PictureUrls
 import app.pubky.posttext.WebUrl
 
 /**
- * What can be opened of the attachments [files] of the post [postId]: its pictures and videos in the full-screen viewer, and
- * a file in the browser, at an address of the CDN and no other. Made only for a post that is not covered, so nothing hidden
+ * What can be opened and played of the attachments [files] of the post [postId]: its pictures and videos in the full-screen viewer, a
+ * file in the browser, and a video or audio file where it is, at an address of the CDN and no other. Made only for a post that is not covered, so nothing hidden
  * can be opened by touch or by an accessibility service.
  */
 internal class MediaOpener(
@@ -26,8 +27,14 @@ internal class MediaOpener(
     val files: List<NexusFileDetails>,
     private val viewer: MediaViewerHolder?,
     private val urls: PictureUrls?,
+    private val newPlayback: (NexusFileDetails) -> MediaPlayback? = { null },
     private val openWeb: (WebUrl) -> Unit,
 ) {
+    private val playbacks = HashMap<String, MediaPlayback?>()
+
+    /** The one playback of the video or audio file [file] in this card, for its place and the card's actions; null when it cannot be played. */
+    fun playback(file: NexusFileDetails): MediaPlayback? = playbacks.getOrPut(file.uri) { newPlayback(file) }
+
     /** Opens the viewer on [file]; null where it cannot be. */
     fun view(file: NexusFileDetails): (() -> Unit)? {
         val holder = viewer ?: return null
@@ -53,7 +60,7 @@ internal class MediaOpener(
 @Composable
 internal fun rememberMediaOpener(post: TimelinePost?, hidesMedia: Boolean): MediaOpener? {
     val viewer = LocalMediaViewer.current
-    val urls = LocalPictures.current?.urls
+    val pictures = LocalPictures.current
     val external = LocalExternalLinks.current
     val shown = if (hidesMedia) emptyList() else post?.attachments.orEmpty()
     val before = remember { arrayOfNulls<String>(1) }
@@ -63,8 +70,8 @@ internal fun rememberMediaOpener(post: TimelinePost?, hidesMedia: Boolean): Medi
         before[0] = post?.id
     }
     if (post == null || shown.isEmpty()) return null
-    return remember(post.id, post.attachments, viewer, urls, external) {
-        MediaOpener(post.id, post.attachments, viewer, urls, external::open)
+    return remember(post.id, post.attachments, viewer, pictures, external) {
+        MediaOpener(post.id, post.attachments, viewer, pictures?.urls, { pictures?.players?.playback(it) }, external::open)
     }
 }
 
@@ -82,11 +89,13 @@ internal fun fileActions(openers: List<MediaOpener>): List<FileAction> {
     val usable = openers.flatMap { opener ->
         PostMediaLayout(opener.files, showsAll = true).others.mapNotNull { file -> opener.download(file)?.let { file.name to it } }
     }.take(MAX_FILE_ACTIONS)
-    val uses = usable.groupingBy { it.first }.eachCount()
-    return usable.mapIndexed { index, (name, open) ->
-        val number = usable.take(index + 1).count { it.first == name }
-        FileAction(if (uses.getValue(name) > 1) "$name, $number" else name, open)
-    }
+    return numbered(usable.map { it.first }).zip(usable) { name, (_, open) -> FileAction(name, open) }
+}
+
+/** [names], with a number after each that is there more than once. */
+internal fun numbered(names: List<String>): List<String> {
+    val uses = names.groupingBy { it }.eachCount()
+    return names.mapIndexed { index, name -> if (uses.getValue(name) > 1) "$name, ${names.take(index + 1).count { it == name }}" else name }
 }
 
 /**

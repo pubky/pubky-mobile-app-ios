@@ -4,6 +4,7 @@ import android.content.ClipboardManager
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -38,6 +40,7 @@ import app.pubky.R
 import app.pubky.debug.ScriptedWrites
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.syntheticHomeFeed
+import app.pubky.media.endlessPlayback
 import app.pubky.navigation.PubkyApp
 import app.pubky.navigation.TopLevelDestination
 import app.pubky.navigation.openPost
@@ -437,6 +440,151 @@ class CardActionsJourneyTest {
         waitFor { exists(TestTags.COMPOSER_PARENT) }
     }
 
+    // Videos and audio in a card with pills and a menu
+
+    /** Of its own and of the post it quotes: videos and audio, pictures and files; and more links than fit. The jumps come once a video is open. */
+    @Test
+    fun aCardThatAlsoPlaysHasRoomForEveryAction() {
+        val film = nexus.filesOf(numbered(42)).single()
+        val songs = nexus.filesOf(numbered(30))
+        val picture = nexus.filesOf(numbered(28)).last()
+        val documents = nexus.filesOf(numbered(23))
+        val quotedFilm = nexus.filesOf(numbered(35)).first()
+        val id = "${SyntheticNexus.BO.id}:SYNTHETICPLAYS"
+        val files = listOf(film, picture) + songs + documents
+        nexus.index(post(id, (1..30).joinToString(" ") { "https://h$it.example" }, files.map { it.uri }, reposted = uriOf(numbered(35))))
+        show()
+        fun check(vararg more: String) {
+            val expected = listOf(R.string.post_a11y_reply, R.string.post_a11y_repost, R.string.post_menu_more).map(context::getString) +
+                songs.map { context.getString(R.string.media_play, it.name) } +
+                documents.map { context.getString(R.string.post_a11y_open_file, it.name) } +
+                context.getString(R.string.media_play_video, quotedFilm.name) + more
+            waitFor { actionsOf(id).map { it.label }.containsAll(expected) }
+            val labels = actionsOf(id).map { it.label }
+            assertTrue("${labels.size}", labels.size < 32)
+            assertEquals("each once", labels.distinct(), labels)
+            assertTrue("a link", labels.any { "h1.example" in it })
+            val node = node(TestTags.postCard(id)).fetchSemanticsNode().id
+            val described = compose.runOnUiThread { view.accessibilityNodeProvider.createAccessibilityNodeInfo(node) }
+            assertTrue(checkNotNull(described).actionList.mapNotNull { it.label?.toString() }.containsAll(labels))
+        }
+        val play = context.getString(R.string.media_play_video, film.name)
+        fun checkBeforeAndWhilePlaying() {
+            check(play)
+            whileNoFileArrives {
+                val action = actionsOf(id).single { it.label == play }
+                compose.runOnUiThread { action.action() }
+                check(*listOf(R.string.media_pause, R.string.media_a11y_forward, R.string.media_a11y_back).map { context.getString(it, film.name) }.toTypedArray())
+            }
+        }
+        node(TestTags.HOME_LIST).performScrollToKey(id)
+        checkBeforeAndWhilePlaying()
+        open(id)
+        checkBeforeAndWhilePlaying()
+    }
+
+    /** All but the restored draft, which is `ComposerJourneyTest`'s. */
+    @Test
+    fun everyWayIntoTheComposerPausesWhatPlays() {
+        val own = "${SyntheticNexus.VIEWER.id}:SYNTHETICOWN"
+        nexus.index(post(own, "Words to edit.", emptyList()))
+        show()
+        val playback = endlessPlayback(coordinator)
+        fun check(way: String, typed: String = "", asksToDiscard: Boolean = typed.isNotEmpty(), open: () -> Unit) {
+            compose.runOnUiThread { playback.play() }
+            assertTrue(way, isPlaying())
+            open()
+            waitFor { exists(TestTags.COMPOSER_TEXT) }
+            waitFor { !isPlaying() }
+            if (typed.isNotEmpty()) node(TestTags.COMPOSER_TEXT).performTextInput(typed)
+            node(TestTags.COMPOSER_CANCEL).performClick()
+            if (asksToDiscard) {
+                waitFor { exists(TestTags.COMPOSER_DISCARD) }
+                node(TestTags.COMPOSER_DISCARD).performClick()
+            }
+            waitFor { !exists(TestTags.SCREEN_COMPOSER) }
+            assertFalse("$way: it stays paused", isPlaying())
+        }
+        check("a new post") { node(TestTags.HOME_COMPOSE).performClick() }
+        check("a reply") { tap(answered, TestTags.POST_REPLY) }
+        check("a repost") { tap(answered, TestTags.POST_REPOST) }
+        check("a quote, which is a repost with text", typed = "What I say to it.") { tap(answered, TestTags.POST_REPOST) }
+        check("an edit", asksToDiscard = true) { choose(own, TestTags.POST_MENU_EDIT) }
+        open(answered)
+        waitFor { exists(TestTags.POST_DETAIL_REPLY_BAR) }
+        check("the reply bar") { node(TestTags.POST_DETAIL_REPLY_BAR).performClick() }
+    }
+
+    @Test
+    fun playThePillsTheMenuAndTheCardEachTakeOnlyTheirOwnTap() {
+        val film = nexus.filesOf(numbered(42)).single().uri
+        val id = "${SyntheticNexus.BO.id}:SYNTHETICPLAYS"
+        nexus.index(post(id, "It plays a video.", listOf(film)))
+        val play = TestTags.mediaPlay(film)
+        fun opened() = listOf(TestTags.SCREEN_COMPOSER, TestTags.POST_MENU_COPY_LINK, TestTags.SCREEN_POST, TestTags.MEDIA_VIEWER).filter(::exists)
+        show()
+        tap(id, TestTags.POST_REPLY)
+        waitFor { opened() == listOf(TestTags.SCREEN_COMPOSER) }
+        node(TestTags.COMPOSER_CANCEL).performClick()
+        waitFor { opened().isEmpty() }
+        tap(id, TestTags.POST_REPOST)
+        waitFor { opened() == listOf(TestTags.SCREEN_COMPOSER) }
+        node(TestTags.COMPOSER_CANCEL).performClick()
+        waitFor { opened().isEmpty() }
+        choose(id, TestTags.POST_MENU_COPY_LINK) { assertEquals(listOf(TestTags.POST_MENU_COPY_LINK), opened()) }
+        assertFalse(isPlaying())
+        whileNoFileArrives {
+            assertEquals("nothing was played", emptyList<String>(), nexus.media.requests.toList())
+            tap(id, play)
+            waitFor { isPlaying() }
+            compose.waitForIdle()
+            assertEquals(emptyList<String>(), opened())
+            choose(id, TestTags.POST_MENU_COPY_LINK)
+            assertTrue("the menu leaves it playing", isPlaying())
+
+            node(TestTags.HOME_LIST).performScrollToKey(id)
+            node(TestTags.postCard(id)).performTouchInput { click(topCenter + Offset(0f, 10f)) }
+            waitFor { TestTags.SCREEN_POST in opened() && !exists(TestTags.SCREEN_HOME) }
+            assertEquals(listOf(TestTags.SCREEN_POST), opened())
+        }
+    }
+
+    /** As on iOS: the media goes from the card, or the card itself does, and what is gone from sight is let go. */
+    @Test
+    fun deletingAPostStopsWhatPlaysInIt() {
+        val film = nexus.filesOf(numbered(42)).single().uri
+        val song = nexus.filesOf(numbered(30)).first().uri
+        val (gone, kept, opened) = listOf("SYNTHETICGONE", "SYNTHETICKEPT", "SYNTHETICOPENED").map { "${SyntheticNexus.VIEWER.id}:$it" }
+        nexus.index(post(gone, "It plays a video.", listOf(film)))
+        nexus.index(post(kept, "It plays a song, and has an answer.", listOf(song), replies = 1))
+        nexus.index(post(opened, "It plays on its own screen.", listOf(film)))
+        show()
+        fun playAndDelete(id: String, file: String) {
+            within(TestTags.postCard(id), TestTags.mediaPlay(file)).performScrollTo().performClick()
+            waitFor { isPlaying() }
+            within(TestTags.postCard(id), TestTags.POST_MENU).performScrollTo().performClick()
+            waitFor { exists(TestTags.POST_MENU_DELETE) }
+            node(TestTags.POST_MENU_DELETE).performClick()
+            waitFor { exists(TestTags.POST_DELETE_CONFIRM) }
+            assertTrue("it plays until the deletion is confirmed", isPlaying())
+            confirm()
+            waitFor { !isPlaying() }
+        }
+        whileNoFileArrives {
+            node(TestTags.HOME_LIST).performScrollToKey(gone)
+            playAndDelete(gone, film)
+            waitFor { indexOf(TestTags.HOME_LIST, gone) < 0 }
+            node(TestTags.HOME_LIST).performScrollToKey(kept)
+            playAndDelete(kept, song)
+            waitFor { context.getString(R.string.post_deleted) in spoken(kept) }
+            open(opened)
+            waitFor { isDrawn(opened, TestTags.POST_MENU) }
+            playAndDelete(opened, film)
+            waitFor { exists(TestTags.SCREEN_HOME) && !exists(TestTags.SCREEN_POST) }
+        }
+        assertEquals(3, writes.deleted.size)
+    }
+
     @Test
     fun atTheLargestTextOnTheNarrowestScreenThePillsAreWholeAndNothingLiesOverThem() {
         show(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(2f))
@@ -473,6 +621,25 @@ class CardActionsJourneyTest {
             if (size == null) shell() else DeviceConfigurationOverride(size, shell)
         }
         waitFor { exists(TestTags.HOME_LIST) && indexOf(TestTags.HOME_LIST, answered) >= 0 }
+    }
+
+    private val coordinator get() = checkNotNull(container.pictures(context)).players.coordinator
+
+    private fun isPlaying(): Boolean = compose.runOnUiThread { coordinator.isPlaying }
+
+    /** Runs [block] while every video and audio file asked for is kept waiting, by the lock its request is noted under: none reaches its end. */
+    private fun whileNoFileArrives(block: () -> Unit) = synchronized(nexus.media.requests, block)
+
+    /** The post that is number [number] in the feed. */
+    private fun numbered(number: Int): String = nexus.compositeIds.single { it.substringAfter("SYNTHETIC").toIntOrNull() == number }
+
+    private fun post(id: String, text: String, attachments: List<String>, reposted: String? = null, replies: Long = 0) = id.split(':').let { (author, post) ->
+        NexusPost(
+            details = NexusPostDetails(post, text, origin + 5_000, author, "short", uriOf(id), attachments = attachments),
+            counts = NexusPostCounts(tags = 0, uniqueTags = 0, replies = replies, reposts = 0),
+            tags = emptyList(),
+            relationships = NexusPostRelationships(reposted = reposted, mentioned = emptyList()),
+        )
     }
 
     /** The pill [pill] of the card of [id] in Home. */
