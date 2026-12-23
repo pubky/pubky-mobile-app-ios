@@ -1,5 +1,9 @@
 package app.pubky.notifications
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import app.pubky.home.LoadPhase
 import app.pubky.home.queryValue
 import app.pubky.nexus.Fixtures
@@ -208,6 +212,31 @@ class NotificationsPagingTest {
         runCurrent()
         assertEquals(TWO_PAGES, rig.state.items.size)
         assertFalse(rig.state.reachedEnd || rig.state.isLoadingMore)
+    }
+
+    @Test
+    fun aFilteredListDoesNotGoOnForARowThatHasScrolledAway() = onRig(5 * PER_PAGE, follows { it < 4 }) { rig ->
+        rig.load()
+        rig.model.filter("follow")
+        val gate = CompletableDeferred<Unit>()
+        rig.nexus.gate = gate
+        var isShown by mutableStateOf(true)
+        rig.scope.launch { whileShown({ isShown }) { rig.model.loadMoreIfNeeded(rig.state.visible.last()) } }
+        runCurrent()
+        assertTrue(rig.state.isLoadingMore)
+
+        isShown = false
+        Snapshot.sendApplyNotifications()
+        runCurrent()
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals("the page under way lands", TWO_PAGES, rig.state.items.size)
+        assertFalse(rig.state.isLoadingMore)
+        assertEquals("and none after it is asked for", 2, rig.nexus.pages.size)
+
+        isShown = true
+        whileShown({ isShown }) { rig.model.loadMoreIfNeeded(rig.state.visible.last()) }
+        assertTrue("until the row is back", rig.state.reachedEnd)
     }
 
     @Test

@@ -691,7 +691,7 @@ private fun Count(icon: Int, value: Long) {
 }
 
 @Composable
-private fun ageText(age: PostAge): String = when (age) {
+internal fun ageText(age: PostAge): String = when (age) {
     PostAge.Now -> stringResource(R.string.post_age_now)
     is PostAge.Minutes -> stringResource(R.string.post_age_minutes, age.count)
     is PostAge.Hours -> stringResource(R.string.post_age_hours, age.count)

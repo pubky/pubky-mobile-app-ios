@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The viewer's notifications (app.pubky.notifications): the iPhone app's words (`NotificationsView`). -->
+<resources>
+    <string name="notifications_title">Notifications</string>
+    <string name="notifications_empty">No notifications yet.</string>
+    <string name="notifications_empty_filtered">No notifications of this type.</string>
+
+    <!-- What the bottom bar's Profile says while there are new ones. -->
+    <plurals name="notifications_badge">
+        <item quantity="one">Your profile, %d new notification</item>
+        <item quantity="other">Your profile, %d new notifications</item>
+    </plurals>
+    <!-- The badge itself, for more than it has room for. -->
+    <string name="notifications_badge_many">99+</string>
+
+    <!-- What a listener hears of a row that is new: its text. -->
+    <string name="notifications_a11y_new">%1$s, new</string>
+
+    <!-- A row. %1$s is who did it: their name, or the start and end of their key. -->
+    <string name="notification_someone">Someone</string>
+    <string name="notification_follow">%1$s followed you</string>
+    <string name="notification_unfollow">%1$s unfollowed you</string>
+    <string name="notification_new_friend">%1$s is now your friend</string>
+    <string name="notification_tag_post">%1$s tagged your post</string>
+    <string name="notification_tag_collection">%1$s tagged your collection</string>
+    <string name="notification_tag_article">%1$s tagged your article</string>
+    <string name="notification_tag_profile">%1$s tagged your profile</string>
+    <string name="notification_untag_profile">%1$s removed a tag from your profile</string>
+    <string name="notification_untag_post">%1$s removed a tag from your post</string>
+    <string name="notification_reply_post">%1$s replied to your post</string>
+    <string name="notification_reply_collection">%1$s replied to your collection</string>
+    <string name="notification_reply_article">%1$s replied to your article</string>
+    <string name="notification_repost_post">%1$s reposted your post</string>
+    <string name="notification_repost_collection">%1$s reposted your collection</string>
+    <string name="notification_repost_article">%1$s reposted your article</string>
+    <string name="notification_mention_post">%1$s mentioned you in post</string>
+    <string name="notification_mention_collection">%1$s mentioned you in a collection</string>
+    <string name="notification_mention_article">%1$s mentioned you in an article</string>
+    <string name="notification_deleted_post">%1$s deleted a post</string>
+    <string name="notification_deleted_collection">%1$s deleted a collection</string>
+    <string name="notification_deleted_article">%1$s deleted an article</string>
+    <string name="notification_edited">%1$s edited a post you have interacted with</string>
+    <!-- A type this version does not know, by its name. -->
+    <string name="notification_unknown">%1$s: %2$s</string>
+
+    <!-- The type filter. -->
+    <string name="notifications_filter_all">Show All</string>
+    <string name="notifications_filter_follows">Follows</string>
+    <string name="notifications_filter_friends">Friends</string>
+    <string name="notifications_filter_tags">Tags</string>
+    <string name="notifications_filter_profile_tags">Profile tags</string>
+    <string name="notifications_filter_mentions">Mentions</string>
+    <string name="notifications_filter_replies">Replies</string>
+    <string name="notifications_filter_reposts">Reposts</string>
+    <string name="notifications_filter_deleted">Deleted</string>
+    <string name="notifications_filter_edited">Edited</string>
+    <string name="notifications_filter_removed_tags">Removed tags</string>
+</resources>

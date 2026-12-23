@@ -79,8 +79,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   makes the pubky. Only the debug build shows it (see [Signing up](#signing-up)).
 - The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and changed
   there from [Settings](#settings) and, for a mute, a profile (see [Viewer preferences](#viewer-preferences)).
-- The viewer's notifications and their read mark (`app.pubky.notifications`), without a screen: no build makes them yet (see
-  [Notifications](#notifications)).
+- The viewer's notifications (`app.pubky.notifications`), in the debug build only: a tab on their own profile, a badge in the bottom bar and the
+  read mark shared with web and iPhone (see [Notifications](#notifications)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
   one in, or an article with a cover. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
   [real account](#real-account-debug), which writes to its own homeserver and has not met one yet (see
@@ -972,12 +972,12 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
   The route holds the pubky only. Coming back, a destination switch and rotation keep the open tab and each tab's list and
   position, and ask for nothing. After process death the profile and its tab come back and the lists are read again from the
   cache or Nexus; a position past the first page is not kept.
+- The viewer's own profile starts with a [Notifications](#notifications) tab, in the debug build; it opens on the overview all the same.
 - Accessibility: each tab says its title, its count and whether it is selected. A person's card is one button, and Follow on it another.
 
 Where it departs from iOS:
 
 - The avatar does not enlarge yet.
-- The viewer's own profile has no Notifications.
 - Where nothing can be written, tags are labels and "Tagged as" without any says "No tags yet"; else it has [chips and a "+"](#tagging), as iOS. A nameless profile's title is "Unnamed", where
   iOS's is empty.
 - The whole card of a person opens them; on iOS only their name row does. Taggers' avatars stand beside each other, not
@@ -1305,6 +1305,9 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is
   flagged too, another post of theirs that is not, a repost of their flagged collection, which the Collections filter lists, and a flagged article. After post 12:
   14 posts in a row by "Muted Mo", more than a page, which Home leaves out, then Bo's repost of one of them, which it shows.
+- Notifications (`SyntheticNotifications`): 46, of which four are new, on two full pages and a short one. The first page has every type, one the app does not know and a
+  malformed entry; the only removed profile tag is on the third. The first request for an older page fails once. The read mark goes to the homeserver in the
+  process, so a new process has four new ones again.
 - Searching for people by name or id finds all of the above, muted and flagged ones too. Posts are found by their text, and tags by their start. The
   posts with a tag are those that say so; the hot `topic-…` ones are on every post, so that their list pages, and the hot tags are on Ada, Bo and Cy too. A search for "fixture"
   takes five times as long as any other.
@@ -1316,7 +1319,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
   filter than the default, except Me. `pubky.synthetic.failHot` does it for Hot's tags and people, one request each, and `pubky.synthetic.failSearch` for a search, three requests
-  for a text. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
+  for a text. `pubky.synthetic.failNotifications` does it for the newest notifications, which are asked for as soon as the app shows. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
 - Hot (`SyntheticHot`): tags and people for each reach and timeframe, 45 tags among everybody, fewer the nearer the reach, and none among
   friends today. What is asked for all time takes five times as long, so that a choice made after it is answered first.
 - Writing (only in the debug app, `ScriptedWrites`): the "+", articles, the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
@@ -1445,20 +1448,30 @@ Where Android departs from iOS, and why:
 ## Notifications
 
 `Notifications` (`app.pubky.notifications`) is iOS's `NotificationsModel`: one login's notifications and until when they are read. It is
-made with the login's `Feed` and over with it; an answer that comes later is neither shown, saved nor written.
+made with the login's `Feed` and over with it; an answer that comes later is neither shown, saved nor written. Only the debug build makes one,
+over the synthetic feed and for the [real account](#real-account-debug); elsewhere there is no tab and no badge.
 
 - **Reading.** `v1/user/{pubky}/notifications`, 20 a page, the first one cached as iOS caches it. A malformed entry is left out and the
   rest of its page kept; a type the app does not know is kept too. After each page one request asks who the people of the rows shown are,
   each of them once.
 - **Paging.** An older page is asked for from the time of the oldest entry on, itself included, so that others of that millisecond are not lost; what is
   listed already is left out. When as many share one time as a page holds, the next page starts a millisecond earlier. Only a short page is the end. A page that failed can be asked for again. Under a type filter it pages on until a
-  row lands, and stops at the end, at a failure and at a page that brings nothing new.
+  row lands, and stops at the end, at a failure, at a page that brings nothing new and when the row that asked leaves the screen; the page under way still lands.
 - **The read mark** is `/priv/app.pubky/v1/last_read.json`, `{"timestamp":<Unix ms>}`, which web and iOS share; where there is none, the
   0.x `/pub/pubky.app/last_read` is read instead. The later of this device's and the homeserver's counts, and it only ever moves forward,
   whatever order answers come in. Showing the list writes the newest notification's time, one write after the other, each only after the
   homeserver's mark was read and is older. When that read or the write fails, this device keeps its mark and the next one carries it.
 - **This device's mark** (`LastReadStore`) is a JSON file per account in `noBackupFilesDir/notifications-last-seen/`. The end of a session, by
   a sign-out or a refused grant, and a launch without one remove every account's.
+- **When.** The shell (`NotificationsHost`) loads them once it shows, for the badge. A pull loads them again. Both, and each return to the front, ask for
+  the homeserver's mark.
+- **The tab** (`NotificationsTab`) is the first on the viewer's own profile: the title with how many are loaded, the type filter, and a card with a row for
+  each. A row leads where iOS's does; a deleted post and an unknown type lead nowhere and are disabled.
+- **The badge** on the bottom bar's Profile counts what is new among what is loaded, "99+" at most. Showing the tab clears it; the rows that were new
+  keep their dot for the rest of the login.
+- The tab and the filter outlive rotation and the process. The list is then read again, from the cache or Nexus.
+- **For TalkBack** a row is one button that says its text and ", new", as iOS's does; like there, its time is not said. While there are new ones Profile says
+  "Your profile, 4 new notifications". At 1.5 times the font size and above a row's time goes under its text, which is then shown whole.
 - Between the read of the homeserver's mark and the write, another client can write a later one, which is then replaced: the homeserver
   offers no conditional write here. iOS and web have the same gap.
 
@@ -1472,9 +1485,13 @@ It differs from iOS in these points:
 | Whether a page was full counts what Nexus returned. | It counts the entries kept. | One malformed entry would end the list. |
 | A page asked for before a refresh is dropped. | It is added to the new list. | As in Android's other lists. |
 | An actor that is no pubky is not asked for. | It is. | Nexus refuses the whole request for one. |
+| Under a filter that shows nothing yet, a failed page shows its retry row, and a page that brings nothing new ends in "No notifications of this type." | The spinner stays in both cases. | It would never go. |
+| The badge is said with "notification" for one. | "1 new notifications". | Android's plural resources. |
+| "Profile" is said by its label while nothing is new. | "Your profile". | The bar's items are named by the label under them. |
 
 Tests (`src/test/`): `NotificationsLastReadTest` (the mark, two devices in turn, late answers, the end of the login),
-`NotificationsPagingTest`, and `NotificationsAccountTest` (the mark on the device over sign-out and a refused grant).
+`NotificationsPagingTest`, `NotificationsAccountTest` (the mark on the device over sign-out and a refused grant) and `NotificationPresentationTest`
+(every type's text and destination). On CI's emulator: `NotificationsJourneyTest`.
 
 ## Session storage
 

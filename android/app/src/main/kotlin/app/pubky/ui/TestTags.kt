@@ -246,6 +246,14 @@ object TestTags {
 
     fun profileList(rawValue: String): ListTags = ListTags("profile.$rawValue")
 
+    // The viewer's Notifications tab: its list, the filter's button and its entries by type (null is "Show All"), and the rows.
+    val NOTIFICATIONS = profileList("notifications")
+    const val NOTIFICATIONS_FILTER = "notifications.filter"
+
+    fun notificationsFilter(type: String?): String = "notifications.filter.${type ?: "all"}"
+
+    fun notification(id: String): String = "notification.$id"
+
     /** The link at [position] in a profile's Links section. */
     fun profileLink(position: Int): String = "profile.link.$position"
 

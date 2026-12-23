@@ -15,6 +15,7 @@ import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.V1MediaNames
+import app.pubky.notifications.Notifications
 import app.pubky.pictures.PictureSource
 import app.pubky.pictures.PictureUrls
 import app.pubky.pictures.Pictures
@@ -53,6 +54,8 @@ class HomeFeedSource(
     val recentSearches: RecentSearchStore? = null,
     /** What [policy] answers from, for the viewer to change; null where that is fixed. */
     val preferences: ViewerPreferences? = null,
+    /** Null shows no notifications. */
+    val notifications: Notifications.Factory? = null,
 )
 
 /**
@@ -122,6 +125,7 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
             source.composers,
             source.recentSearches,
             source.preferences,
+            source.notifications,
         ).also { builtFeed = it }
     }
 

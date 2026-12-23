@@ -53,6 +53,9 @@ import app.pubky.media.LocalMediaViewer
 import app.pubky.media.MediaViewer
 import app.pubky.media.MediaViewerHolder
 import app.pubky.moderation.LocalProtections
+import app.pubky.notifications.LocalNotifications
+import app.pubky.notifications.NotificationsHost
+import app.pubky.notifications.newNotifications
 import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
@@ -131,6 +134,7 @@ fun PubkyApp(
         LocalTagging provides composers?.tagging,
         LocalOwnProfile provides composers?.profile,
         LocalViewerPreferences provides preferences,
+        LocalNotifications provides feed?.notifications,
         LocalAnnouncer provides announcer,
         LocalOpenTag provides openTag.takeIf { feed != null },
     ) {
@@ -138,6 +142,7 @@ fun PubkyApp(
             ComposerHost(it)
             DeletionConfirmation(it)
         }
+        feed?.notifications?.let { NotificationsHost(it) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
         ExternalLinkGate {
             Scaffold(
@@ -148,6 +153,7 @@ fun PubkyApp(
                     PubkyBottomBar(
                         selected = selected,
                         onSelect = { navController.select(it, alreadySelected = it == selected) },
+                        newNotifications = newNotifications(feed?.notifications),
                     )
                 },
             ) { padding ->

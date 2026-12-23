@@ -129,7 +129,7 @@ class ProfileJourneyTest {
         waitForProfile(context.getString(R.string.post_unnamed))
         compose.onNodeWithTag(TestTags.PROFILE_OVERVIEW).performScrollToKey("links")
         compose.onNodeWithTag(TestTags.PROFILE_LINKS_EMPTY).assertIsDisplayed()
-        for (tab in ProfileTab.entries - ProfileTab.OVERVIEW - ProfileTab.POSTS) {
+        for (tab in ProfileTab.shown(withNotifications = false) - ProfileTab.OVERVIEW - ProfileTab.POSTS) {
             open(tab, 0)
             waitFor { exists(tags(tab).empty) }
         }

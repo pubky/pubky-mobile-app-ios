@@ -150,7 +150,7 @@ internal fun statusOf(state: AccountState, preferences: ViewerPreferencesState):
  * lifecycle starts anew: the engine would take it for the user coming back from Ring.
  */
 @Composable
-private fun ReturnEffect(onReturn: () -> Unit) {
+internal fun ReturnEffect(onReturn: () -> Unit) {
     val activity = LocalActivity.current
     // Saved, as an activity that was turned in the background is only rebuilt on the way back.
     var left by rememberSaveable { mutableStateOf(false) }

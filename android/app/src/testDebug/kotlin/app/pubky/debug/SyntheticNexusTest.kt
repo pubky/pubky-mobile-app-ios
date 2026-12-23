@@ -98,6 +98,31 @@ class SyntheticNexusTest {
     }
 
     @Test
+    fun theNotificationsHaveEveryTypeOneThatIsMalformedAndAPageThatFailsOnce() = runTest(timeout = 10.seconds) {
+        val nexus = source(SyntheticNexus.Script(failNotifications = 1))
+        val repository = repository(nexus)
+        val viewer = SyntheticNexus.VIEWER.id
+        assertTrue(runCatching { repository.fetchNotifications(viewer) }.exceptionOrNull() is NexusException.Network)
+        val first = repository.fetchNotifications(viewer)
+        assertEquals("one is malformed", first.returned - 1, first.items.size)
+        assertEquals(SyntheticNotifications.FIRST_PAGE, first.items.size)
+        assertEquals(SyntheticNotifications.NEW, first.items.count { it.timestamp > nexus.notifications.readUntil })
+
+        val all = first.items.toMutableList()
+        assertTrue(runCatching { repository.fetchNotifications(viewer, start = all.last().timestamp) }.exceptionOrNull() is NexusException.Network)
+        do {
+            val page = repository.fetchNotifications(viewer, start = all.last().timestamp)
+            all += page.items
+        } while (page.returned == NexusPolicy.NOTIFICATIONS_PER_PAGE)
+        assertEquals(SyntheticNotifications.COUNT - 1, all.distinctBy { it.id }.size)
+        val known = setOf(
+            "follow", "unfollow", "lost_friend", "new_friend", "tag_post", "tag_profile", "untag_profile", "untag_post", "reply", "repost",
+            "mention", "post_deleted", "post_edited",
+        )
+        assertEquals(known + "synthetic_type", all.mapTo(HashSet()) { it.body.type })
+    }
+
+    @Test
     fun scriptedFailuresAreNetworkFailuresAndNewPostsArriveOnTop() = runTest(timeout = 10.seconds) {
         val nexus = source(SyntheticNexus.Script(failFirstPages = 1, failOlderPages = setOf(1), newPostsPerRefresh = 1))
         val repository = repository(nexus)

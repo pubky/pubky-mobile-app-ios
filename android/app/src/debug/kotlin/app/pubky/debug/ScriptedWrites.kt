@@ -11,6 +11,9 @@ import app.pubky.compose.PostWrites
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.WriteException
 import app.pubky.nexus.SocialUri.PostRef
+import app.pubky.notifications.LastReadService
+import app.pubky.notifications.LastReadStore
+import app.pubky.notifications.Notifications
 import app.pubky.preferences.ViewerPreferences
 import app.pubky.preferences.ViewerPreferencesReader
 import app.pubky.preferences.ViewerPreferencesStore
@@ -108,6 +111,17 @@ class ScriptedWrites(
     /** For tests: the viewer's settings file as the homeserver has it. */
     val settingsJson: String? get() = session.stored[session.settingsUrl]
 
+    /** The viewer's notifications, read until [readUntil] when nothing on this homeserver says otherwise yet. */
+    fun notifications(store: LastReadStore, scope: CoroutineScope, readUntil: Long): Notifications.Factory {
+        session.stored.putIfAbsent(session.lastReadUrl, """{"timestamp":$readUntil}""")
+        return Notifications.Factory { reader, login ->
+            Notifications(reader, LastReadService(holder, login, getPublic = { throw PublicReadException.NotFound() }), store.of(login.owner), scope)
+        }
+    }
+
+    /** For tests: the read mark as the homeserver has it. */
+    val lastReadJson: String? get() = session.stored[session.lastReadUrl]
+
     /** The viewer's `profile.json`. For tests: another client changes it, or deletes it with null, without a word to this one. */
     var profileJson: String?
         get() = session.stored[session.profileUrl]
@@ -186,6 +200,7 @@ class ScriptedWrites(
     private inner class Session : GrantSession {
         override val pubky = SyntheticNexus.VIEWER.id
         val profileUrl = "pubky://$pubky/pub/social/v1/profile.json"
+        val lastReadUrl = "pubky://$pubky/priv/app.pubky/v1/last_read.json"
 
         val settingsUrl = "pubky://$pubky/priv/app.pubky/v1/settings.json"
 
@@ -206,6 +221,12 @@ class ScriptedWrites(
         override suspend fun listAll(url: String): List<String> = synchronized(stored) { stored.keys.filter { it.startsWith(url) } }
 
         override suspend fun putText(url: String, text: String) {
+            // Written because a list was looked at, so it takes no turn of the script's, which is about what the viewer does.
+            if (url == lastReadUrl) {
+                delay(latencyMillis)
+                stored[url] = text
+                return
+            }
             sent += url to text
             val losesAnswer = script == Script.LOSE_ANSWER && "/posts/" in url
             answer(url) { stored[url] = text }
@@ -252,6 +273,9 @@ class ScriptedWrites(
 
         /** Apart from the real accounts' drafts. */
         const val DRAFTS_DIRECTORY_NAME = "composer-drafts-synthetic"
+
+        /** Apart from the real accounts' marks. */
+        const val LAST_READ_DIRECTORY_NAME = "notifications-last-seen-synthetic"
 
         /** [SyntheticNexus.VIEWER]'s, who has a name and nothing else. */
         val PROFILE_JSON = """{"name":"${SyntheticNexus.VIEWER.name}","bio":null,"image":null,"links":null,"status":null}"""

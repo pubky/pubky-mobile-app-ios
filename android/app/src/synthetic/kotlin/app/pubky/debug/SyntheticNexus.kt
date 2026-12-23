@@ -23,6 +23,7 @@ import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.NexusUserLink
 import app.pubky.nexus.NexusUserRelationship
 import app.pubky.nexus.StreamSource
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -95,6 +96,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * Search finds the feed's posts by their text, people by the start of their name and labels by theirs; tags are carried as the posts say, and the
  * hot topics of [SyntheticHot] by all. A search for [SLOW_SEARCH] takes [SLOW] times as long.
  *
+ * The viewer's notifications are [SyntheticNotifications]'.
+ *
  * What fails and what changes is [script]'s: by default the third older-page request fails once, so the page error and
  * its retry can be seen, and every first-page request after the first finds one new post on top, so a refresh shows what
  * it brought and that the post being read stays in place, and the first request for a later page of replies, and the first for a later page of
@@ -139,7 +142,17 @@ class SyntheticNexus(
         failHot: Int = 0,
         /** The next this-many requests of a search fail; a search for a text makes three. */
         failSearch: Int = 0,
+        /** The next this-many requests for the newest notifications fail. */
+        failNotifications: Int = 0,
+        /** The ordinals (1 is the first) of the requests for older notifications that fail. */
+        val failNotificationPages: Set<Int> = setOf(1),
     ) {
+        val notificationsToFail = AtomicInteger(failNotifications)
+        val notificationPageRequests = AtomicInteger(0)
+
+        /** While set, older notifications are answered once it is over; the request is counted at once. */
+        @Volatile
+        var holdNotificationPages: Job? = null
         val searchesToFail = AtomicInteger(failSearch)
         val hotToFail = AtomicInteger(failHot)
         val filtersToFail = AtomicInteger(failFilters)
@@ -153,6 +166,9 @@ class SyntheticNexus(
     }
 
     private val base: Long = origin
+
+    /** What the others did that concerns the viewer. */
+    val notifications = SyntheticNotifications(origin)
 
     /** Every attachment of every post by its URI, filled as the posts below are built. */
     private val files = LinkedHashMap<String, SyntheticFile>()
@@ -253,6 +269,7 @@ class SyntheticNexus(
             else -> when {
                 path.startsWith(POST_PATH) && path.endsWith("/tags") -> postTags(path.removePrefix(POST_PATH).removeSuffix("/tags").replace('/', ':'), query(url))
                 path.startsWith(POST_PATH) -> view(path.removePrefix(POST_PATH).replace('/', ':'))
+                path == "$USER_PATH${VIEWER.id}/notifications" -> notifications(query(url))
                 path.startsWith(USER_PATH) -> profile(path.removePrefix(USER_PATH), query(url))
                 path.startsWith(NAME_SEARCH_PATH) -> search(path.removePrefix(NAME_SEARCH_PATH), query(url)) { it.name.orEmpty() }
                 path.startsWith(TAG_SEARCH_PATH) -> labels(URLDecoder.decode(path.removePrefix(TAG_SEARCH_PATH), "UTF-8"), query(url))
@@ -308,6 +325,14 @@ class SyntheticNexus(
     /** The replies to the post at [uri], oldest first: those of the feed, then those that were [index]ed. */
     private fun repliesTo(uri: String?): List<NexusPost> = repliesByParent[uri].orEmpty().map(::counted) +
         indexed().filter { uri != null && compositeIdAt(it.relationships.replied) == compositeIdAt(uri) }.sortedBy { it.details.indexedAt }
+
+    private suspend fun notifications(query: Map<String, String>): NexusHttpResponse {
+        val start = query["start"]?.toLongOrNull()
+        val fails = if (start == null) script.notificationsToFail.failsNext() else script.notificationPageRequests.incrementAndGet() in script.failNotificationPages
+        if (start != null) script.holdNotificationPages?.join()
+        if (fails) throw IOException("synthetic notifications failure")
+        return NexusHttpResponse(200, notifications.page(start, query["limit"]?.toIntOrNull() ?: PAGE).encodeToByteArray())
+    }
 
     private fun profile(path: String, query: Map<String, String>): NexusHttpResponse {
         val person = people[path.substringBefore('/')]
