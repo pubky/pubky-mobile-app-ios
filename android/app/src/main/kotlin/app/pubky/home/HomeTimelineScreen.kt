@@ -68,6 +68,9 @@ import app.pubky.bookmarks.LocalBookmarks
 import app.pubky.compose.COMPOSE_BUTTON
 import app.pubky.compose.ComposeButton
 import app.pubky.compose.LocalOwnPosts
+import app.pubky.feeds.FeedTabsBar
+import app.pubky.feeds.SavedFeeds
+import app.pubky.feeds.SavedFeedsState
 import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedReach
@@ -87,16 +90,17 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
 /**
- * Home with a feed: the iPhone app's `HomeTimelineView` list and its filter drawer, without the saved-feed tabs and the
- * discovery drawer, which come later. It opens on [reader]'s default stream. The holder is keyed by the viewer, so another
- * account never sees this one's holder or its saved filter and scroll position.
+ * Home with a feed: the iPhone app's `HomeTimelineView` list, its filter drawer and the tabs of the viewer's saved feeds,
+ * without the discovery drawer, which comes later. It opens on [reader]'s default stream. The holder is keyed by the viewer,
+ * so another account never sees this one's holder or its saved filter and scroll position.
  *
  * What survives what:
  * - Switching bottom-bar destinations and back, and rotation: the holder and its posts (the navigation entry keeps both),
- *   the filter, an open drawer, and the scroll position (saved with the entry). Coming back asks for nothing, except a
+ *   the filter, the chosen saved feed, an open drawer, and the scroll position (saved with the entry). Coming back asks for nothing, except a
  *   page that failed while the last post is on screen: the end showing again asks for it, as iOS's last row does when it
  *   appears.
- * - Process death: the filter and the scroll anchor (the top post's id and offset), never posts. The new holder reads the
+ * - Process death: the drawer's filter, the chosen feed's id and the scroll anchor (the top post's id and offset), never posts. A chosen
+ *   feed is shown again once the saved feeds are known, if it is still among them. The new holder reads the
  *   filter's cached first page again (fresh: no request; stale: shown while it refreshes), and the list returns to the anchor when that page
  *   holds it, else to the top. Later pages are not cached, as on iOS.
  */
@@ -110,9 +114,11 @@ fun HomeTimelineRoute(
     compose: (() -> Unit)? = null,
     /** What it opens with; null for the default. */
     filter: FeedFilter? = null,
+    /** Null, where none can be read, leaves the drawer's tab alone. */
+    savedFeeds: SavedFeeds? = null,
 ) {
     key(reader.viewer) {
-        HomeTimelineHost(homeTimelineHolder(reader, filter = filter), reader.viewer, openPost, openProfile, modifier, compose)
+        HomeTimelineHost(homeTimelineHolder(reader, filter = filter), reader.viewer, openPost, openProfile, modifier, compose, savedFeeds)
     }
 }
 
@@ -134,12 +140,17 @@ internal fun HomeTimelineHost(
     openProfile: (PostLink.Profile) -> Unit,
     modifier: Modifier = Modifier,
     compose: (() -> Unit)? = null,
+    savedFeeds: SavedFeeds? = null,
 ) {
     val state by holder.state.collectAsStateWithLifecycle()
+    val saved = savedFeeds?.state?.collectAsStateWithLifecycle()?.value ?: NO_FEEDS
+    LaunchedEffect(savedFeeds) { savedFeeds?.onAppear() }
+    LaunchedEffect(holder, saved) { holder.follow(saved) }
     var showsFilters by rememberSaveable { mutableStateOf(false) }
     val filtersButton = remember { FocusRequester() }
     Column(modifier = modifier.fillMaxSize().testTag(TestTags.SCREEN_HOME)) {
         HomeTopBar(openFilters = { showsFilters = true }, filtersButton)
+        FeedTabsBar(state.drawerFilter.reach, saved.feeds, state.feedId, holder::select)
         Box(Modifier.fillMaxSize()) {
             TimelineList(
                 holder = holder,
@@ -158,7 +169,7 @@ internal fun HomeTimelineHost(
     // A choice applies at once and leaves the drawer open, as on iOS.
     FilterDrawer(
         isOpen = showsFilters,
-        filter = state.filter,
+        filter = state.drawerFilter,
         change = holder::change,
         close = { showsFilters = false },
         onClosed = { filtersButton.requestFocus() },
@@ -192,6 +203,9 @@ internal fun HomeTopBar(openFilters: () -> Unit, filtersButton: FocusRequester, 
         )
     }
 }
+
+/** Where none can be read there are none. */
+private val NO_FEEDS = SavedFeedsState(phase = SavedFeedsState.Phase.LOADED)
 
 /** iOS `PostListView.defaultEmptyDetail`. */
 private val FeedReach.emptyDetailRes: Int
@@ -271,7 +285,12 @@ private fun ShownList(
     }
     // After process death, once the first list shows: back to the anchor if it is there, else the top.
     LaunchedEffect(holder, state.generation, visible.posts.isEmpty()) {
-        val anchor = holder.restoredAnchor ?: return@LaunchedEffect
+        val anchor = holder.restoredAnchor
+        if (anchor == null) {
+            // Also when the feed it was in is gone, and the drawer's own list is shown in its place.
+            restorationSettled = true
+            return@LaunchedEffect
+        }
         if (state.phase != LoadPhase.Loaded || visible.posts.isEmpty()) return@LaunchedEffect
         val index = visible.posts.indexOfFirst { it.id == anchor.postId }
         val leading = if (state.lastError != null) 1 else 0

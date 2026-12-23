@@ -25,6 +25,10 @@ import app.pubky.compose.FakeSocialObjects
 import app.pubky.compose.PostKind
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.nexusPost
+import app.pubky.feeds.CustomFeed
+import app.pubky.feeds.FEED_FILES
+import app.pubky.feeds.SavedFeeds
+import app.pubky.feeds.feedsOf
 import app.pubky.home.AUTHOR
 import app.pubky.home.Answer
 import app.pubky.home.FakeNexus
@@ -182,7 +186,7 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             clock = FakeClock { test.currentTime },
             ioDispatcher = io,
         )
-        val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures, composers = countedComposers())
+        val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures, composers = countedComposers(), savedFeeds = graph.savedFeeds())
             .also { graph.feed = it }
         val feed: Feed? get() = feeds.state.value.feed
 
@@ -495,6 +499,50 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         // The one file that may have the same name is the new account's own record of flagged people.
         assertTrue("${cached.size}", cached.size <= 1 && entries.size > 1)
         assertEquals(1, nexus.firstPageRequests.size)
+    }
+
+    /** They are private, and the cache is the only place on the device that has them. */
+    @Test
+    fun theSavedFeedsLeaveTheDeviceWithASignOutAndStayForTheSameAccountAfterARefusedGrant() = onProcess { process ->
+        fun withFeeds() = session().apply {
+            val settings = text
+            listing = { directory -> if (directory == feedsOf(PUBKY)) FEED_FILES.keys.map { "$directory$it.json" } else emptyList() }
+            text = { url -> if (url.startsWith(feedsOf(PUBKY))) FEED_FILES[url.substringAfterLast('/').removeSuffix(".json")] else settings(url) }
+        }
+        fun onDisk() = directory.walk().filter { it.isFile }.count { "Mining" in it.readText() }
+        fun shown() = process.feed?.savedFeeds?.state?.value?.feeds.orEmpty().map { it.name }
+        fun appear() {
+            checkNotNull(process.feed?.savedFeeds).onAppear()
+            runCurrent()
+        }
+        val first = restore(process, withFeeds())
+        appear()
+        assertEquals(listOf("Mining", "Bitcoin"), shown())
+        assertEquals(1, onDisk())
+        val ended = checkNotNull(process.feed?.savedFeeds)
+        refuse(process, first)
+        assertEquals(emptyList<CustomFeed>(), ended.state.value.feeds)
+        assertEquals(1, onDisk())
+
+        val again = signIn(process, withFeeds())
+        appear()
+        assertEquals(listOf("Mining", "Bitcoin"), shown())
+        assertFalse("from the cache", feedsOf(PUBKY) in again.reads)
+
+        // Signed out while they are listed again.
+        refuse(process, again)
+        val answer = CompletableDeferred<Unit>()
+        signIn(process, withFeeds().also { late -> late.text.let { text -> late.text = { url -> if (url.startsWith(feedsOf(PUBKY))) answer.await(); text(url) } } })
+        assertEquals("still there for the sign-out to remove", 1, onDisk())
+        process.repository.cache.remove(SavedFeeds.cacheKey(PUBKY))
+        checkNotNull(process.feed?.reader).read { repository, epoch -> repository.cache.write("other", String.serializer(), "Mining", epoch) }
+        appear()
+        process.graph.engine.signOut()
+        runCurrent()
+        assertEquals(0, onDisk())
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(0, onDisk())
     }
 
     /** As on iOS: a login cannot be restored without its homeserver, and what is cached waits behind that. */

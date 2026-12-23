@@ -30,6 +30,12 @@ sealed interface LoadPhase {
 data class HomeTimelineState(
     /** What [posts] lists, or will once it has loaded. */
     val filter: FeedFilter = FeedFilter(),
+    /** What the filter drawer is set to: [filter], unless that is a saved feed's, which never changes this one. */
+    val drawerFilter: FeedFilter = filter,
+    /** The saved feed the reader chose, by its id, since two can have the same filter; null for the drawer's own list. */
+    val feedId: String? = null,
+    /** After process death: [feedId] was chosen, but what it lists is not known yet, so nothing is loaded. */
+    val awaitsFeed: Boolean = false,
     val posts: List<TimelinePost> = emptyList(),
     val phase: LoadPhase = LoadPhase.Idle,
     /** A refresh (stale cache or pull) is running while posts are already shown. */

@@ -11,6 +11,7 @@ import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.OkHttpNexusTransport
+import app.pubky.feeds.SavedFeeds
 import app.pubky.notifications.Notifications
 import app.pubky.pictures.PictureHttp
 import app.pubky.pictures.PictureSource
@@ -40,15 +41,20 @@ class RealNexus(context: Context, transport: NexusTransport = OkHttpNexusTranspo
     )
 
     /** For one account graph, whose [composers] write for it; the one before has ended. */
-    fun accountFeed(composers: Composers.Factory, recentSearches: RecentSearchStore? = null, notifications: Notifications.Factory? = null) =
-        AccountFeed(
-            repository,
-            NexusConfiguration.PRODUCTION.moderation,
-            pictures,
-            composers = composers,
-            recentSearches = recentSearches,
-            notifications = notifications,
-        )
+    fun accountFeed(
+        composers: Composers.Factory,
+        recentSearches: RecentSearchStore? = null,
+        notifications: Notifications.Factory? = null,
+        savedFeeds: SavedFeeds.Factory? = null,
+    ) = AccountFeed(
+        repository,
+        NexusConfiguration.PRODUCTION.moderation,
+        pictures,
+        composers = composers,
+        recentSearches = recentSearches,
+        notifications = notifications,
+        savedFeeds = savedFeeds,
+    )
 
     companion object {
         /** A name only this build has: `check<Variant>SyntheticFeed` looks for it. */

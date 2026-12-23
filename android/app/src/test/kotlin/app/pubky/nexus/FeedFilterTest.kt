@@ -51,6 +51,17 @@ class FeedFilterTest {
         }
     }
 
+    /** What a saved feed asks for: its tags beside everything its reach sends, joined by a comma. */
+    @Test
+    fun theTagsOfASavedFeedGoWithEveryReach() {
+        val endpoints = NexusEndpoints(NexusConfiguration.PRODUCTION)
+        for (reach in FeedReach.entries) {
+            fun parameters(tags: List<String>) = endpoints.postStream(FeedFilter(reach, tags = tags).query(viewer)).substringAfter('?').split('&')
+            assertEquals("$reach", listOf("tags=mining,bitcoin"), parameters(listOf("mining", "bitcoin")) - parameters(emptyList()).toSet())
+            assertEquals("$reach", emptyList<String>(), parameters(emptyList()) - parameters(listOf("mining", "bitcoin")).toSet())
+        }
+    }
+
     @Test
     fun anAuthorFeedIgnoresReach() {
         assertEquals(PostStreamQuery(StreamSource.AUTHOR, authorId = "a", viewerId = viewer), FeedFilter(reach = FeedReach.FOLLOWING, author = "a").query(viewer))

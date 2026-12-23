@@ -24,9 +24,9 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   its pictures, which open in a full-screen viewer, its videos and audio, which play, and other attachments (see
   [Pictures and attachments](#pictures-and-attachments)). Articles and collections have cards of their own, and an article
   its reading view (see [Articles and collections](#articles-and-collections)). The same screens show the real
-  feed of a [real account](#real-account-debug), under its own mutes and blur setting. Saved feeds and
-  link previews are missing. The reader chooses the reach, sort and content in the filter drawer (see
-  [Filters](#filters)).
+  feed of a [real account](#real-account-debug), under its own mutes and blur setting. Link previews are missing.
+  The reader chooses the reach, sort and content in the filter drawer (see [Filters](#filters)), or one of their saved feeds
+  in the tabs under the top bar (see [Saved feeds](#saved-feeds)).
 - Hot, in the debug and benchmark builds only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
 - Search, in the debug and benchmark builds only, on the same data (see [Search](#search)): tags, people and posts for a text, and what carries the chosen tags.
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
@@ -740,7 +740,7 @@ Then add the macOS and Windows `aapt2` entries again if the AGP version changed 
 ## Home feed
 
 `app.pubky.home` is the iPhone app's Home. It opens on the default stream (network reach, newest first, as `FeedFilter`
-and iOS default) and lists what its [filters](#filters) say: `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
+and iOS default) and lists what its [filters](#filters) or a [saved feed](#saved-feeds) say: `HomeTimelineViewModel` is `HomeTimelineModel`, `HomeTimelineScreen.kt` is `HomeTimelineView`'s list and its
 states, and `PostCard` is a read-only `PostCardView`. Only the debug build has a feed to show (below); the minified
 and release builds show the app's name on Home, as before, until they get sign-in.
 
@@ -763,7 +763,7 @@ and release builds show the app's name on Home, as before, until they get sign-i
   activated it at. Every fetch commits under that epoch and its result is returned only if the cache still has that
   owner, so after another account takes the cache nothing the old holder fetches is stored there, `user:` keys included,
   or shown, and a request that fails then is not told as a failure; the old holder's next read fails as cancelled. For process death it keeps
-  only the filter and a scroll anchor (the top post's id and offset) with the viewer they belong to, in its
+  only the drawer's filter, the chosen saved feed's id and a scroll anchor (the top post's id and offset) with the viewer they belong to, in its
   `SavedStateHandle`; another account's holder never reads them.
 
 - The card: the repost line, the author's name ("Unnamed" when there is none) with the avatar, the short pubky, the relative time (the full date and time for TalkBack), the text (up to 12 lines), the
@@ -796,7 +796,7 @@ What survives what:
   when a page has failed and the last post is on screen, coming back asks for that page again, as iOS does when the end
   of its list comes back into view. A configuration change restores the position by row, so a refresh that lands
   during the change itself can shift it by the posts it added.
-- Process death: only the filter and the scroll anchor, the top post's id and its offset, with the viewer they belong to
+- Process death: only the drawer's filter, the chosen [saved feed](#saved-feeds)'s id and the scroll anchor, the top post's id and its offset, with the viewer they belong to
   (in the holder's `SavedStateHandle`), never posts. The new holder reads that filter's cached first page (fresh: no request; stale: shown
   while it refreshes) and the list returns to the anchor when that page holds it, else to the top. Later pages are not
   cached, as on iOS, so a position past the first page comes back as the top. Until the list has returned (a failed
@@ -816,7 +816,8 @@ Collections, Articles, Images, Videos, Links, Files), with iOS's icons and a che
 - A choice applies at once and leaves the drawer open, as on iOS. System back, a tap beside the drawer, a swipe towards
   its edge and TalkBack's dismiss close it. It is a dialog with its own window, so neither the list nor the bottom bar
   behind it can be reached, which Material's navigation drawer allows.
-- `HomeTimelineViewModel.apply` is iOS's `apply(filter:)`: the old posts go at once, the new filter loads as a first load
+- A choice (`HomeTimelineViewModel.change`) is made to the drawer's own filter and shows it, also from a saved feed; the option it has already
+  changes nothing. The old list gives way as in iOS's `apply(filter:)`: the old posts go at once, the new filter loads as a first load
   does (its cached page, else the loading state; the error with Retry when it fails with nothing cached) and starts from its
   top. Each filter has its own cache entry, under iOS's key. The filter already shown changes nothing.
 - A first page or a later one still out for the old filter is dropped, its failure too, even when the reader has come back
@@ -832,13 +833,41 @@ Collections, Articles, Images, Videos, Links, Files), with iOS's icons and a che
 
 Where it departs from iOS:
 
-- No saved feeds or their tabs, so nothing outside the drawer names the filter in use, as iOS's first tab does with the
-  reach. No tag filters or discovery drawer.
+- No discovery drawer.
 - The drawer is 256 dp wide, where iOS's is 224, and its options are at least 48 dp high, Android's smallest target.
 - Android restores the filter after process death; iOS, relaunched, starts from the default.
 
 Covered by `HomeTimelineViewModelTest`, `FeedFilterTest` and `SyntheticNexusTest` (JVM) and by `HomeFiltersJourneyTest`
 (emulator).
+
+### Saved feeds
+
+`app.pubky.feeds` has the tabs under Home's top bar (`FeedTabsBar`, iOS's): the drawer's own list first, named after its reach, then the
+feeds the viewer saved, on any client, the oldest first. Only the debug build reads them; the benchmark build has the drawer's tab alone.
+
+- A saved feed is a private file of the viewer's, `/priv/social/v1/feeds/<id>.json`, listed and read through the signed-in session alone
+  (`SavedFeedsService`, as the feed's login). A file that cannot be read, or is no feed, is left out and hides none of the others.
+- `CustomFeed` keeps the file's filters as they are stored, unknown ones too, and derives what its tab lists by iOS's lenient mapping: an
+  unknown reach is All, an unknown sort Recent, unknown content All, and `followers` is Following. The layout and the profile tags change nothing here.
+  Its tags go to Nexus with whatever its reach sends.
+- `SavedFeeds` is `CustomFeedsModel`, one for each login. The list is kept in the account's [Nexus cache](#nexus-cache) for 10 minutes, under iOS's
+  key, and nowhere else on the device. An explicit sign-out wipes that cache, and so does another account's sign-in; after a refused grant it waits
+  for the same account. An answer that comes after the login has ended is neither shown nor stored.
+- While they load, when there are none and when they cannot be listed, there is the drawer's tab alone and nothing is said, as on iOS. A
+  listing that fails is not tried again by itself in the same login, also as on iOS.
+- The chosen tab goes by the feed's id, since two feeds can list the same and one what the drawer does. A feed that lists what is shown already
+  moves the choice and leaves the list alone. Choosing one never changes the drawer's filter, which its tab goes back to.
+- After process death the chosen feed comes back with its place in the list once the saved feeds are known, which the cache tells at once. The
+  saved state has its id, never its name or tags. When it is gone or cannot be listed, the drawer's list shows.
+- Accessibility: a tab has the role, says its name and whether it is selected, and is at least 48 dp high and wide. The strip scrolls sideways,
+  so no name is cut at any text size, and brings the chosen tab into view.
+
+Where it departs from iOS: when the chosen feed turns out to be deleted elsewhere, Home goes back to the drawer's list, where iOS selects the
+drawer's tab over the posts of the deleted feed; the choice survives process death; a listing goes on when Home is left, where iOS starts it
+again; and a feed's icon shows when Android has it, which is fewer than iOS has. Without it both show a tag.
+
+Covered by `CustomFeedTest`, `SavedFeedsTest`, `SavedFeedSelectionTest`, `FeedFilterTest` and `AccountFeedTest` (JVM) and by
+`SavedFeedsJourneyTest` (emulator).
 
 ### Post text
 
@@ -1330,7 +1359,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   failOnce` makes the next post, deletion, or change of a follow, a mute, the settings or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files and an article with a cover, `failUpload`
   refuses the next file, also a new avatar, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. `refusePreference` refuses the next change of a setting or a mute for good. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so (`index`, and `indexProfile` for a profile).
-  The map starts with the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`), a settings file and the mute of the synthetic feed's muted author.
+  The map starts with two [saved feeds](#saved-feeds), Bitcoin and Pubky, and the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`), a settings file and the mute of the synthetic feed's muted author.
   Settings and mutes begin anew with each process.
 
 Where Android departs from iOS, and why:
@@ -1345,7 +1374,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `SavedFeedsJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `BookmarksJourneyTest`, `CollectionsJourneyTest`, `SettingsJourneyTest`, `HelpAndLegalJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1950,7 +1979,7 @@ so stop the app first (`-S`).
   `Protections` of its own, the same pubky signing in again too. When a login ends, however it does, its reader is closed and the cache's epoch
   moves on, so a late answer of Nexus is neither shown nor stored. (A picture still loading after a refused grant may be kept: pictures are
   public, are found by their address alone, and stay for the same account anyway.)
-- **What stays on the device** follows iOS's rule for its Nexus cache, here for the pictures too. An explicit sign-out removes the cached feed and pictures. A refused
+- **What stays on the device** follows iOS's rule for its Nexus cache, here for the pictures too. An explicit sign-out removes the cached feed, the [saved feeds](#saved-feeds) and the pictures. A refused
   grant keeps them for the same account. Another account's sign-in removes them before it is let in. iOS never removes its pictures,
   neither at sign-out nor for another account. Removing pictures from the disk is best effort: files that cannot be deleted keep nobody
   from signing out or in, and that removal is not repeated.

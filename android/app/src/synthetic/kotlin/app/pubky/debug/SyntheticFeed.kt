@@ -2,6 +2,7 @@ package app.pubky.debug
 
 import app.pubky.HomeFeedSource
 import app.pubky.compose.Composers
+import app.pubky.feeds.SavedFeeds
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.V1MediaNames
@@ -29,6 +30,8 @@ fun syntheticHomeFeed(
     preferences: ViewerPreferences? = null,
     /** The debug build's alone. */
     notifications: Notifications.Factory? = null,
+    /** The debug build's alone. */
+    savedFeeds: SavedFeeds.Factory? = null,
 ): HomeFeedSource = HomeFeedSource(
     viewer = SyntheticNexus.VIEWER.id,
     transport = nexus,
@@ -42,6 +45,7 @@ fun syntheticHomeFeed(
     recentSearches = recentSearches,
     preferences = preferences,
     notifications = notifications,
+    savedFeeds = savedFeeds,
 )
 
 /**
