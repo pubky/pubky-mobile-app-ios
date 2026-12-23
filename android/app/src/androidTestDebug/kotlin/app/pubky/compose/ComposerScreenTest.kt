@@ -188,7 +188,8 @@ class ComposerScreenTest {
         row.zipWithNext { left, right -> assertTrue("$left $right", left.right <= right.left) }
         assertTrue("${row.last()}", row.last().right <= 320.dp)
         assertEquals(string(R.string.composer_add_article), described(TestTags.COMPOSER_ADD_ARTICLE))
-        node(TestTags.COMPOSER_ADD_ARTICLE).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        assertTakesTouches(node(TestTags.COMPOSER_ADD_ARTICLE))
+        node(TestTags.COMPOSER_ADD_ARTICLE).performClick()
         waitFor { exists(TestTags.COMPOSER_ARTICLE_BODY) }
         node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused().performTextInput("a".repeat(100))
         fun open(part: String) {
