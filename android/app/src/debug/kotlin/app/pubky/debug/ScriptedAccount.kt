@@ -189,11 +189,11 @@ class ScriptedAccount(
     /** What writes to [homeserver] as the signed-in account, as [app.pubky.account.AccountGraph.composers] does to a real one. */
     fun composers(objects: SocialObjects, files: MediaFiles, scratch: AttachmentScratch?) = Composers.Factory { reader, ownPosts, login ->
         val posts = PostWriteService(holder, login, objects)
+        val tools = scratch?.let { AttachmentTools.of(holder, login, posts, files, it) }
         Composers(
             posts, reader, ownPosts, drafts, scope,
-            SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects),
-            scratch?.let { AttachmentTools.of(holder, login, posts, files, it) },
-            scratch?.let { DeviceAvatarTools.of(holder, login, files, it) },
+            SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
+            tools?.let { DeviceAvatarTools(it.scratch, it.publisher::uploadAlone) },
         )
     }
 
