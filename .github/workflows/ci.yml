@@ -646,7 +646,8 @@ jobs:
     needs: [preflight, android-build]
     if: needs.preflight.outputs.run_android == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Passing runs took 18 to 29 minutes in December 2026, depending on the runner, and the tests keep growing.
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
