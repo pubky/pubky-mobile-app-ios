@@ -1325,7 +1325,7 @@ Only the [account engine](#account-engine) uses them, and only the debug build c
 **`GrantClient`** (`rust-adapter`) is the app's way to the crate's grant sign-in, iOS's `GrantAuthClient`: start a
 sign-in or restore a saved one (`GrantFlow`: its link, `save`, `approve`, `cancel`), restore a session
 (`GrantSession`: `exportSecret`, `signOut`, the reads `getText` and `listAll`, the writes `putText` and `delete`, which only
-the [write service](#writing-posts) calls, and the three calls of the [migration](#migration-gate)), and compare capabilities. `listAll` is iOS's, page by page until a short one, except that it
+the [write service](#writing-posts) calls, `exists` and `putFile` for the [uploads](#attachments), and the three calls of the [migration](#migration-gate)), and compare capabilities. `listAll` is iOS's, page by page until a short one, except that it
 never returns part of a listing: a later page that is a 404, or a cursor that comes back, is a failure. `RustGrantClient` is the real one, over `withCancelToken` and `RustObjectOwner`; tests stand in for the
 interface. Every failure is a `GrantException`, one case per crate error, with no message, cause or suppressed error.
 As on iOS, anything unexpected from the bindings is `Network`. `Closed` is Android's own: a call on an object already
@@ -1836,7 +1836,24 @@ from Android 9 to 16):
 So `PickOrigin` has no video, and one offered as a photo is refused by its bytes. An MP4 chosen as a document goes byte for byte, as on
 iOS and web.
 
-Tests: `AttachmentTypesTest` and `AttachmentIntakeTest` (JVM); `StagingTest` over the platform's resolver and pipes and the system's
+**`AttachmentUploadService`** uploads them for one login: iOS's `MediaWriteService`, up to the post. `describe` asks the crate for every
+address first (`MediaFiles`, over `v1_create_file_from_path`), so a file that cannot be described means no request at all. The post is
+made with those addresses, `upload` stores the files, and the caller sends the post.
+
+- Two uploads run at once, each an existence check and then a PUT. After a failure none starts, those under way are waited for, and
+  the first failure in the order of the attachments is the result. What was stored stays for the next attempt.
+- `rollback` is for a post the homeserver definitely refused. It deletes only the files the check found definitely absent (404 or 410): up to
+  three DELETEs each, 500 ms and then 1 s apart, and a 404 is success. It answers the addresses that are gone.
+- Attachments with the same bytes and type have one address, and are one upload and one rollback. iOS uploads each of them: two that
+  start together can both find the file absent, PUT it at the same time and delete it twice.
+- Everything runs through `SessionHolder.perform` for the login it was made for, so after a sign-out nothing more is sent, not even once the
+  same account is back.
+
+When to roll back, that a post sent again never is, and the table of the files a post owns belong to the slice that joins this to the post.
+
+Tests: `AttachmentUploadServiceTest`, `AttachmentTypesTest` and `AttachmentIntakeTest` (JVM); `RustMediaFilesTest` (`rust-adapter`) and
+`StagedUploadTest`, the descriptor from a path and what staging and hashing 100 MiB allocate; the testnet's `deleteLeavesNothing`, a real
+upload and rollback; `StagingTest` over the platform's resolver and pipes and the system's
 media store, with what staging 100 MiB allocates, and `PicturePreparerTest`, which reads the bytes of what would be uploaded (emulator).
 
 ## Migration gate

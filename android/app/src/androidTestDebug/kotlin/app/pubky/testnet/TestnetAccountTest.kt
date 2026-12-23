@@ -10,6 +10,8 @@ import app.pubky.account.AccountState
 import app.pubky.account.ProfileMarkStore
 import app.pubky.account.RestoreFailure
 import app.pubky.account.SignInNotice
+import app.pubky.attachments.AttachmentUploadService
+import app.pubky.attachments.PreparedAttachment
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.RingErrorCode
@@ -31,6 +33,7 @@ import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
+import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
@@ -283,6 +286,25 @@ class TestnetAccountTest {
         assertEquals("the other posts stay", before, writer.list(writer.posts))
         // As after a lost answer: what is gone is no failure.
         writer.service.delete(ref.id)
+
+        // Nor do the attachments of a post that was refused, unless they were there before it.
+        val file = File.createTempFile("synthetic", null, context.cacheDir).apply { writeText("Synthetic, soon gone") }
+        try {
+            val uploads = AttachmentUploadService(writer.holder, writer.login, RustMediaFiles)
+            val described = uploads.describe(listOf(PreparedAttachment(file, "synthetic.png", "image/png", file.length())))
+            val url = described.single().url
+            val first = uploads.upload(described)
+            assertEquals(file.readText(), writer.read(url))
+            val second = uploads.upload(described)
+            assertEquals(listOf(true, false), (first + second).map { it.wasAbsent })
+            assertEquals(emptySet<String>(), uploads.rollback(second))
+            assertEquals(file.readText(), writer.read(url))
+            // The second time it is a 404.
+            repeat(2) { assertEquals(setOf(url), uploads.rollback(first)) }
+            assertEquals(null, writer.read(url))
+        } finally {
+            file.delete()
+        }
     }
 
     /** The write service as the login the device has saved. The first [losesAnswers] PUTs are stored, but seem to fail. */
