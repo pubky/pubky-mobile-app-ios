@@ -23,6 +23,7 @@ import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.NexusUserLink
 import app.pubky.nexus.NexusUserRelationship
 import app.pubky.nexus.StreamSource
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
@@ -148,6 +149,10 @@ class SyntheticNexus(
     ) {
         val notificationsToFail = AtomicInteger(failNotifications)
         val notificationPageRequests = AtomicInteger(0)
+
+        /** While set, older notifications are answered once it is over; the request is counted at once. */
+        @Volatile
+        var holdNotificationPages: Job? = null
         val searchesToFail = AtomicInteger(failSearch)
         val hotToFail = AtomicInteger(failHot)
         val filtersToFail = AtomicInteger(failFilters)
@@ -321,9 +326,10 @@ class SyntheticNexus(
     private fun repliesTo(uri: String?): List<NexusPost> = repliesByParent[uri].orEmpty().map(::counted) +
         indexed().filter { uri != null && compositeIdAt(it.relationships.replied) == compositeIdAt(uri) }.sortedBy { it.details.indexedAt }
 
-    private fun notifications(query: Map<String, String>): NexusHttpResponse {
+    private suspend fun notifications(query: Map<String, String>): NexusHttpResponse {
         val start = query["start"]?.toLongOrNull()
         val fails = if (start == null) script.notificationsToFail.failsNext() else script.notificationPageRequests.incrementAndGet() in script.failNotificationPages
+        if (start != null) script.holdNotificationPages?.join()
         if (fails) throw IOException("synthetic notifications failure")
         return NexusHttpResponse(200, notifications.page(start, query["limit"]?.toIntOrNull() ?: PAGE).encodeToByteArray())
     }

@@ -109,9 +109,9 @@ class SyntheticNexusTest {
         assertEquals(SyntheticNotifications.NEW, first.items.count { it.timestamp > nexus.notifications.readUntil })
 
         val all = first.items.toMutableList()
-        assertTrue(runCatching { repository.fetchNotifications(viewer, before = all.last().timestamp) }.exceptionOrNull() is NexusException.Network)
+        assertTrue(runCatching { repository.fetchNotifications(viewer, start = all.last().timestamp) }.exceptionOrNull() is NexusException.Network)
         do {
-            val page = repository.fetchNotifications(viewer, before = all.last().timestamp)
+            val page = repository.fetchNotifications(viewer, start = all.last().timestamp)
             all += page.items
         } while (page.returned == NexusPolicy.NOTIFICATIONS_PER_PAGE)
         assertEquals(SyntheticNotifications.COUNT - 1, all.distinctBy { it.id }.size)

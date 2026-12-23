@@ -1456,7 +1456,7 @@ over the synthetic feed and for the [real account](#real-account-debug); elsewhe
   each of them once.
 - **Paging.** An older page is asked for from the time of the oldest entry on, itself included, so that others of that millisecond are not lost; what is
   listed already is left out. When as many share one time as a page holds, the next page starts a millisecond earlier. Only a short page is the end. A page that failed can be asked for again. Under a type filter it pages on until a
-  row lands, and stops at the end, at a failure and at a page that brings nothing new.
+  row lands, and stops at the end, at a failure, at a page that brings nothing new and when the row that asked leaves the screen; the page under way still lands.
 - **The read mark** is `/priv/app.pubky/v1/last_read.json`, `{"timestamp":<Unix ms>}`, which web and iOS share; where there is none, the
   0.x `/pub/pubky.app/last_read` is read instead. The later of this device's and the homeserver's counts, and it only ever moves forward,
   whatever order answers come in. Showing the list writes the newest notification's time, one write after the other, each only after the

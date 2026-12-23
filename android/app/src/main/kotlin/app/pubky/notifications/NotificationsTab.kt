@@ -32,6 +32,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -73,6 +74,8 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -96,8 +99,12 @@ internal fun NotificationsTab(
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val visible = state.visible
+    // The header is before the rows, so the last row is at their number, and the paging row after it.
+    val whileEndIsShown: (suspend () -> Unit) -> Unit = { load ->
+        scope.launch { whileShown({ listState.layoutInfo.visibleItemsInfo.lastOrNull().let { it != null && it.index >= visible.size } }, load) }
+    }
     LoadMoreAtEnd(listState, state.generation, visible.lastOrNull()?.id, state.items.size) {
-        visible.lastOrNull()?.let { last -> scope.launch { notifications.loadMoreIfNeeded(last) } }
+        visible.lastOrNull()?.let { last -> whileEndIsShown { notifications.loadMoreIfNeeded(last) } }
     }
     val now = remember(state.generation, state.items.size) { System.currentTimeMillis() }
     RefreshableList(refresh = { notifications.refresh().join() }) { refreshAction ->
@@ -136,7 +143,7 @@ internal fun NotificationsTab(
                     }
                     when {
                         state.isLoadingMore || state.pagingError != null ->
-                            pagingRow(state.isLoadingMore, state.pagingError != null, TestTags.NOTIFICATIONS) { scope.launch { notifications.loadMore() } }
+                            pagingRow(state.isLoadingMore, state.pagingError != null, TestTags.NOTIFICATIONS) { whileEndIsShown { notifications.loadMore() } }
                         visible.isNotEmpty() -> Unit
                         state.items.isEmpty() -> empty(R.string.notifications_empty)
                         state.reachedEnd || state.isStalled -> empty(R.string.notifications_empty_filtered)
@@ -147,6 +154,20 @@ internal fun NotificationsTab(
             }
         }
     }
+}
+
+/**
+ * Runs [load] until it is done or what asked for it is no longer shown, as iOS's row does with its task: under a filter it would else read
+ * on to the end of the history for a row that has scrolled away. The page under way lands all the same ([Notifications.loadMore]).
+ */
+internal suspend fun whileShown(isShown: () -> Boolean, load: suspend () -> Unit) = coroutineScope {
+    val loading = launch { load() }
+    val watching = launch {
+        snapshotFlow(isShown).first { !it }
+        loading.cancel()
+    }
+    loading.join()
+    watching.cancel()
 }
 
 private enum class Part { HEADER, STATE }

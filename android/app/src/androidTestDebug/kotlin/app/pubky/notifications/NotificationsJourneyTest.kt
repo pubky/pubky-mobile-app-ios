@@ -1,6 +1,9 @@
 package app.pubky.notifications
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -34,6 +37,7 @@ import app.pubky.navigation.PubkyApp
 import app.pubky.profile.ProfileTab
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import org.junit.After
@@ -138,6 +142,35 @@ class NotificationsJourneyTest {
         waitFor { exists(TestTags.NOTIFICATIONS.pagingRetry) }
         node(TestTags.NOTIFICATIONS.pagingRetry).performScrollTo().performClick()
         waitFor { items().size > SyntheticNotifications.FIRST_PAGE && !exists(TestTags.NOTIFICATIONS.pagingRetry) }
+    }
+
+    @Test
+    fun aFilteredListDoesNotReadOnOnceItsLastRowHasScrolledAway() {
+        val asked = nexus.script.notificationPageRequests
+        asked.set(1)
+        // So low that the header alone fills it.
+        compose.setContent { PubkyTheme { Box(Modifier.size(320.dp, 100.dp)) { NotificationsTab(model(), SyntheticNexus.VIEWER.id, {}, {}) } } }
+        waitFor { items().isNotEmpty() }
+        compose.runOnUiThread { model().filter("reply") }
+        compose.waitForIdle()
+        val last = items().last { it.body.type == "reply" }
+        assertFalse(exists(row(last)))
+        assertEquals("the end is not on screen", 1, asked.get())
+
+        // Neither of the two older pages has a reply, so the row would go on to the end.
+        val held = Job()
+        nexus.script.holdNotificationPages = held
+        node(TestTags.NOTIFICATIONS.list).performScrollToKey(last.id)
+        waitFor { asked.get() == 2 }
+        node(TestTags.NOTIFICATIONS.list).performScrollToIndex(0)
+        waitFor { !exists(row(last)) }
+        held.complete()
+        waitFor { items().size > SyntheticNotifications.FIRST_PAGE }
+        compose.waitForIdle()
+        assertEquals(2, asked.get())
+
+        node(TestTags.NOTIFICATIONS.list).performScrollToKey(last.id)
+        waitFor { model().state.value.reachedEnd }
     }
 
     @Test
