@@ -6,6 +6,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
+import app.pubky.attachments.AttachmentPublisher
+import app.pubky.attachments.AttachmentRefusal
+import app.pubky.attachments.AttachmentTools
+import app.pubky.attachments.PickOrigin
+import app.pubky.attachments.PickedContent
+import app.pubky.attachments.PostOutcomeUnknownException
+import app.pubky.attachments.PreparationException
+import app.pubky.attachments.UploadedAttachment
 import app.pubky.home.MentionNames
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusException
@@ -19,16 +27,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.util.Locale
+import java.util.UUID
 
 /**
- * One composer, from the first letter until the homeserver has the post: iOS's `ComposerModel`, for posts made of text.
+ * One composer, from the first letter until the homeserver has the post: iOS's `ComposerModel`, without articles.
  *
  * The text is [textField]'s alone. The keyboard and this change it there, and nothing copies it back, so what an input method is still
  * composing is never replaced by an older text. The limit waits for it: it applies to what was put in once that is no longer being
  * composed ([textChanged]). Until then the text can be over the limit, which the counter shows and Post does not take.
  *
  * A publish makes one [PreparedPost] and keeps it until it is accepted, so trying again sends the same post and never a second one.
- * A change of the text or the tags drops it.
+ * A change of the text, the tags or the attachments drops it. With attachments ([DraftAttachments]) it is kept only while it may have been
+ * stored ([PostOutcomeUnknownException]); a try that failed for certain has left nothing, and the next one uploads again.
  *
  * It belongs to [reader]'s login and is over with it ([end]): no further step of a publish starts, and nothing that answers late is
  * recorded. On the main thread, in [scope], which outlives the activity.
@@ -42,6 +52,8 @@ class ComposerModel(
     /** Null keeps none. */
     private val drafts: ComposerDrafts? = null,
     draft: ComposerDraft? = null,
+    /** Null attaches nothing. */
+    tools: AttachmentTools? = null,
     /** The post was accepted, and is shown as [OwnPosts] has it: this composer is done. */
     private val onPublished: (Published) -> Unit = {},
 ) {
@@ -120,6 +132,17 @@ class ComposerModel(
     private var prepared: PreparedPost? = null
     private var publishing: Job? = null
 
+    /** Names it in the saved state of the activity, for what is picked while another activity is built. */
+    val id: String = UUID.randomUUID().toString()
+
+    private val publisher = tools?.publisher
+
+    /** The post with attachments that may have been stored: the next try sends it again. */
+    private var unanswered: PostOutcomeUnknownException? = null
+
+    /** An edit has none: it leaves the post's files as they are. */
+    val attachments = DraftAttachments(tools.takeUnless { context is ComposeContext.Edit }, writes.limits.attachments, scope, ::contentChanged)
+
     /** The homeserver has the post, so its draft is not to come back. */
     private var isAccepted = false
     private var hasEnded = false
@@ -150,10 +173,13 @@ class ComposerModel(
     /** An edit keeps the post's files. */
     private val keepsFiles: Boolean get() = (context as? ComposeContext.Edit)?.post?.details?.attachments.orEmpty().isNotEmpty()
 
-    val canPublish: Boolean get() = isEditable && !isOverLimit && (hasText || isRepost || keepsFiles)
+    private val hasAttachments: Boolean get() = attachments.items.isNotEmpty()
+
+    val canPublish: Boolean get() =
+        isEditable && !attachments.isLoading && !isOverLimit && (hasText || hasAttachments || isRepost || keepsFiles)
 
     /** Whether closing would lose something. */
-    val hasContent: Boolean get() = hasText || explicitTags.isNotEmpty() || tagDraft.isNotEmpty() || keepsFiles
+    val hasContent: Boolean get() = hasText || explicitTags.isNotEmpty() || tagDraft.isNotEmpty() || hasAttachments || keepsFiles
 
     // The text
 
@@ -290,11 +316,39 @@ class ComposerModel(
         }
     }
 
+    // Attachments
+
+    /** Whether this composer attaches files at all. */
+    val attachesFiles: Boolean = tools != null && !isEdit
+
+    val canAttach: Boolean get() = isEditable && attachments.room > 0
+
+    /** What a picker gave; nothing when it was closed. */
+    fun attach(picks: List<PickedContent>, origin: PickOrigin) {
+        if (!attachesFiles || !isEditable || hasEnded || picks.isEmpty()) return
+        // What was not attached takes the place of the failure. A post that waits to be sent again still does.
+        if (phase is Phase.Failed) phase = Phase.Editing
+        attachments.add(picks, origin)
+    }
+
+    /** This device has no such picker. */
+    internal fun pickerFailed(refusal: AttachmentRefusal) {
+        attachments.clearRefused()
+        attachments.refuse(refusal)
+    }
+
+    fun removeAttachment(id: Int) {
+        if (!isEditable) return
+        if (phase is Phase.Failed) phase = Phase.Editing
+        attachments.remove(id)
+    }
+
     // Publishing
 
     /** Nothing is prepared for what it is now, and the last failure was another's. */
     private fun contentChanged() {
         prepared = null
+        unanswered = null
         if (phase is Phase.Failed) phase = Phase.Editing
     }
 
@@ -307,6 +361,7 @@ class ComposerModel(
         if (!canPublish) return
         phase = Phase.Publishing
         mentions.dismiss()
+        attachments.clearRefused()
         // As they were checked: the field can still change before it becomes read-only.
         val text = known
         val tags = explicitTags
@@ -314,38 +369,77 @@ class ComposerModel(
             try {
                 send(text, tags)
             } catch (error: WriteException) {
-                if (isCurrent) phase = Phase.Failed(ComposeFailure.of(error, context))
+                fail(ComposeFailure.of(error, context))
+            } catch (error: PreparationException) {
+                fail(ComposeFailure.of(error, context))
+            } catch (error: PostOutcomeUnknownException) {
+                unanswered = error
+                fail(ComposeFailure.of(error.failure, context))
             }
         }
     }
 
     private val isCurrent: Boolean get() = !hasEnded && reader.isOpen
 
+    private fun fail(failure: ComposeFailure) {
+        if (isCurrent) phase = Phase.Failed(failure)
+    }
+
     private suspend fun send(text: String, explicitTags: List<String>) {
-        val post = prepared ?: prepare(text, explicitTags).also { prepared = it }
+        val sent = (if (publisher != null && hasAttachments) sendWithFiles(publisher, text, explicitTags) else sendText(text, explicitTags)) ?: return
         if (!isCurrent) return
-        writes.publish(post)
-        if (!isCurrent) return
-        // Before the tags: the app can be killed while those are written.
-        isAccepted = true
-        if (!isEdit) drafts?.remove()
-        val tags = if (isEdit) TagOutcome(emptyList(), emptyList()) else writes.writeTags(post)
-        if (!isCurrent) return
-        record(post, tags)
+        val (post, tags) = sent
+        record(post, tags, sent.uploads)
         if (!isCurrent) return
         prepared = null
+        unanswered = null
         phase = Phase.Published
         onPublished(Published(PostLink.Post(post.login.owner, post.version.id), someTagsFailed = tags.failed.isNotEmpty(), post.isPlainRepost))
     }
 
-    private suspend fun prepare(text: String, explicitTags: List<String>): PreparedPost = when (context) {
-        ComposeContext.Post -> writes.prepare(text, explicitTags = explicitTags)
-        is ComposeContext.Reply -> writes.prepare(text, parent = context.parent.ref, explicitTags = explicitTags)
-        is ComposeContext.Repost -> writes.prepare(text, original = context.original.ref, explicitTags = explicitTags)
-        is ComposeContext.Edit -> writes.prepareEdit(context.post.ref, text)
+    private data class Sent(val post: PreparedPost, val tags: TagOutcome, val uploads: List<UploadedAttachment> = emptyList()) {
+        override fun toString(): String = "Sent(<redacted>)"
     }
 
-    private suspend fun record(post: PreparedPost, tags: TagOutcome) {
+    /** Null when the composer was over before the tags. */
+    private suspend fun sendText(text: String, explicitTags: List<String>): Sent? {
+        val post = prepared ?: prepare(text, explicitTags).also { prepared = it }
+        if (!isCurrent) return null
+        writes.publish(post)
+        if (!isCurrent) return null
+        accepted()
+        return Sent(post, if (isEdit) TagOutcome(emptyList(), emptyList()) else writes.writeTags(post))
+    }
+
+    private suspend fun sendWithFiles(publisher: AttachmentPublisher, text: String, explicitTags: List<String>): Sent {
+        val items = attachments.items
+        val published = unanswered?.let { publisher.resend(it, ::accepted) } ?: publisher.publish(
+            attachments = items.mapNotNull { it.attachment },
+            onPrepared = { index, picture -> attachments.prepared(items[index].id, picture) },
+            onAccepted = ::accepted,
+        ) { newPost(text, explicitTags, it) }
+        return Sent(published.post, published.tags, published.uploads)
+    }
+
+    /** The homeserver has the post. Told before the tags: the app can be killed while those are written. */
+    private fun accepted() {
+        if (!isCurrent) return
+        isAccepted = true
+        if (!isEdit) drafts?.remove()
+    }
+
+    private suspend fun prepare(text: String, explicitTags: List<String>): PreparedPost =
+        if (context is ComposeContext.Edit) writes.prepareEdit(context.post.ref, text) else newPost(text, explicitTags)
+
+    private fun newPost(text: String, explicitTags: List<String>, files: List<PostAttachment> = emptyList()): PreparedPost = writes.prepare(
+        content = text,
+        parent = (context as? ComposeContext.Reply)?.parent?.ref,
+        original = (context as? ComposeContext.Repost)?.original?.ref,
+        explicitTags = explicitTags,
+        attachments = files,
+    )
+
+    private suspend fun record(post: PreparedPost, tags: TagOutcome, uploads: List<UploadedAttachment>) {
         // A post of its own is recorded with its tags.
         if (post.isPlainRepost) TagTarget.ofPost(post.tagTarget)?.let { ownPosts.tags.showWritten(tags.written, it) }
         when (context) {
@@ -356,6 +450,7 @@ class ComposerModel(
                 author = author,
                 parentReplyCount = (context as? ComposeContext.Reply)?.parent?.post?.counts?.replies,
                 original = (context as? ComposeContext.Repost)?.original?.let { EmbeddedPost(it.post, it.author, it.attachments) },
+                uploads = uploads,
             )
         }
     }
@@ -377,11 +472,21 @@ class ComposerModel(
         end()
     }
 
-    /** Closed, or its login has ended: nothing more is sent, saved or shown. */
+    /**
+     * Closed, or its login has ended: nothing more is sent, saved or shown. The files of its attachments are deleted, those a publish still
+     * uses once it has stopped; those of a published post are [OwnPosts]'s by then.
+     */
     fun end() {
         hasEnded = true
-        publishing?.cancel()
         mentions.dismiss()
+        attachments.stopLoading()
+        val running = publishing
+        running?.cancel()
+        if (running == null) deleteFiles() else running.invokeOnCompletion { deleteFiles() }
+    }
+
+    private fun deleteFiles() {
+        if (phase != Phase.Published) attachments.deleteAll()
     }
 
     private fun tidiedTag(text: String): String {

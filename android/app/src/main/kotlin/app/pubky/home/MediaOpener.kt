@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.media.LocalMediaViewer
 import app.pubky.media.MediaPlayback
 import app.pubky.media.MediaViewerHolder
@@ -62,6 +63,7 @@ internal fun rememberMediaOpener(post: TimelinePost?, hidesMedia: Boolean): Medi
     val viewer = LocalMediaViewer.current
     val pictures = LocalPictures.current
     val external = LocalExternalLinks.current
+    val own = LocalOwnPosts.current
     val shown = if (hidesMedia) emptyList() else post?.attachments.orEmpty()
     val before = remember { arrayOfNulls<String>(1) }
     LaunchedEffect(viewer, post?.id, shown) {
@@ -70,8 +72,10 @@ internal fun rememberMediaOpener(post: TimelinePost?, hidesMedia: Boolean): Medi
         before[0] = post?.id
     }
     if (post == null || shown.isEmpty()) return null
-    return remember(post.id, post.attachments, viewer, pictures, external) {
-        MediaOpener(post.id, post.attachments, viewer, pictures?.urls, { pictures?.players?.playback(it) }, external::open)
+    // Made anew when the device's copies go: what plays then is the CDN's.
+    val local = shown.map { own?.localFile(it.uri) }
+    return remember(post.id, post.attachments, local, viewer, pictures, external) {
+        MediaOpener(post.id, post.attachments, viewer, pictures?.urls, { pictures?.players?.playback(it, own?.localFile(it.uri)) }, external::open)
     }
 }
 

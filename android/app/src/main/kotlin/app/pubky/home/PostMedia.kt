@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.media.AudioAttachment
 import app.pubky.media.MediaPlayback
 import app.pubky.media.VideoAttachment
@@ -49,6 +50,7 @@ import app.pubky.ui.TestTags
 import app.pubky.ui.rememberPicture
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import java.io.File
 
 /**
  * A post's attachments ([PostMediaLayout]), after iOS's `MediaAttachmentsView`: a single picture whole at its own shape, at
@@ -111,7 +113,7 @@ private fun MediaGrid(layout: PostMediaLayout, opener: MediaOpener?) {
 private fun SinglePicture(file: NexusFileDetails, open: (() -> Unit)?) {
     val pictures = LocalPictures.current
     val url = pictures?.urls?.attachment(file)
-    val phase = rememberPicture(url, SINGLE_MAX_HEIGHT)
+    val phase = rememberPicture(url, SINGLE_MAX_HEIGHT, localFile(file))
     val shape = when (phase) {
         is PicturePhase.Loaded -> phase.image.width.toFloat() / phase.image.height
         else -> url?.let { pictures.shape(it) } ?: PLACEHOLDER_SHAPE
@@ -129,6 +131,10 @@ private fun SinglePicture(file: NexusFileDetails, open: (() -> Unit)?) {
     // A picture with transparent parts shows the card through them, as on iOS; only the placeholder has a fill.
     Picture(phase, ContentScale.Fit, if (phase is PicturePhase.Loaded) place else place.background(PubkyColors.Secondary))
 }
+
+/** The device's copy of [file], which the viewer published a moment ago; null when the CDN's is to be shown. */
+@Composable
+internal fun localFile(file: NexusFileDetails): File? = LocalOwnPosts.current?.localFile(file.uri)
 
 @Composable
 private fun Tile(file: NexusFileDetails, hidden: Int, open: (() -> Unit)?, playback: MediaPlayback?, modifier: Modifier) {
@@ -148,7 +154,7 @@ private fun Tile(file: NexusFileDetails, hidden: Int, open: (() -> Unit)?, playb
             }
         } else {
             val url = LocalPictures.current?.urls?.attachment(file)
-            Picture(rememberPicture(url, TILE_POINTS), ContentScale.Crop, Modifier.fillMaxSize())
+            Picture(rememberPicture(url, TILE_POINTS, localFile(file)), ContentScale.Crop, Modifier.fillMaxSize())
         }
         if (hidden > 0) MoreBadge(hidden, Modifier.align(Alignment.BottomEnd).opens(open))
     }

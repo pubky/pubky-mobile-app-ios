@@ -7,6 +7,7 @@ import app.pubky.nexus.FeedKind
 import app.pubky.nexus.FeedReach
 import app.pubky.nexus.FeedSort
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusFileDetails
 import app.pubky.nexus.NexusPost
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
@@ -15,6 +16,7 @@ import app.pubky.nexus.NexusUser
 import app.pubky.nexus.TimelinePost
 import app.pubky.session.SessionLogin
 import app.pubky.social.OwnTags
+import java.io.File
 
 /**
  * What the viewer published, edited and deleted in one login, shown before Nexus knows it (seconds to minutes): iOS's
@@ -36,23 +38,39 @@ class OwnPosts(
     val deleted = DeletedPosts(reader, published, tags, now)
 
     /**
-     * [post] as Nexus gave it, as it is now, and the post it reposts too: the edited text, a tombstone where it is deleted, and the
-     * counts with what the viewer added and took away. The same object when nothing applies. Once per post: the counts are not to be
+     * [post] as Nexus gave it, as it is now, and the post it reposts too: the edited text, a tombstone where it is deleted, the files it
+     * was published with ([localFile]), and the counts with what the viewer added and took away. The same object when nothing applies. Once per post: the counts are not to be
      * worked out from counts this has given.
      */
     fun shown(post: TimelinePost): TimelinePost {
         if (isEmpty) return post
         val edited = edited.shown(post)
         val own = shown(edited.post)
+        val files = attachments(edited)
         val original = edited.original?.let(::shownOriginal)
-        return if (own === edited.post && original === edited.original) edited else edited.copy(post = own, original = original)
+        val isUnchanged = own === edited.post && files === edited.attachments && original === edited.original
+        return if (isUnchanged) edited else edited.copy(post = own, attachments = files, original = original)
     }
 
     /** The same for a post drawn inside another. */
-    fun shown(post: EmbeddedPost): EmbeddedPost = shown(post.asTimelinePost()).let { if (it.post === post.post) post else post.copy(post = it.post) }
+    fun shown(post: EmbeddedPost): EmbeddedPost = shown(post.asTimelinePost()).let {
+        if (it.post === post.post && it.attachments === post.attachments) post else post.copy(post = it.post, attachments = it.attachments)
+    }
+
+    /** The files of [post]: as the viewer published them while the device keeps them, else as Nexus gave them. */
+    fun attachments(post: TimelinePost): List<NexusFileDetails> = if (reader.isOpen) published.files.shown(post.details, post.attachments) else post.attachments
+
+    /** The device's copy of the file at [uri], if the viewer published it a moment ago: shown and played in place of the CDN's. */
+    fun localFile(uri: String): File? = if (reader.isOpen) published.files.file(uri) else null
+
+    /** The login has ended. */
+    fun deleteFiles() = published.files.deleteAll()
 
     private fun shownOriginal(original: EmbeddedPost): EmbeddedPost =
-        shown(original.post).let { if (it === original.post) original else original.copy(post = it) }
+        shown(original.post).let { post ->
+            val files = attachments(original.asTimelinePost())
+            if (post === original.post && files === original.attachments) original else original.copy(post = post, attachments = files)
+        }
 
     private fun shown(post: NexusPost): NexusPost {
         if (post.details.isTombstone) return post

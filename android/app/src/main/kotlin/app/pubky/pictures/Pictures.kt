@@ -47,7 +47,8 @@ interface PictureStore {
 /**
  * The app's pictures (iOS `ImageLoader`), over Coil: decoded no larger than they are drawn ([PictureRequest]), kept
  * decoded in up to [MEMORY_BYTES] and as downloaded in up to [DISK_BYTES]. Requests for the same picture at the same time
- * share one load, and requests for two sizes of it share one download. Only what [PictureUrls.allows] is ever asked for. A failure is not
+ * share one load, and requests for two sizes of it share one download. Only what [PictureUrls.allows] is ever asked for, and
+ * a file of the app itself is read where it is. A failure is not
  * remembered. Built once per process and directory: the disk cache's directory has one owner.
  */
 class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) : PictureStore {
@@ -80,15 +81,18 @@ class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) :
 
     /** The decoded picture if it is in memory: looked up while composing, so that a row that scrolls back has it at once. */
     fun cached(request: PictureRequest): ImageBitmap? {
-        if (!urls.allows(request.url)) return null
+        if (!isAllowed(request)) return null
         return loader.memoryCache?.get(MemoryCache.Key(request.memoryKey))?.image?.toImageBitmap()
     }
 
     /** The picture, from memory, disk or the network; null when it cannot be had now. Asking again tries again. */
     suspend fun load(request: PictureRequest): ImageBitmap? {
-        if (!urls.allows(request.url)) return null
+        if (!isAllowed(request)) return null
         return cached(request) ?: loads.load(request) { fetch(request) }
     }
+
+    /** The app's own files are given by itself alone: an address, whoever wrote it, never leads to one. */
+    private fun isAllowed(request: PictureRequest) = request.file != null || urls.allows(request.url)
 
     override suspend fun removeAll() {
         loads.stop()
@@ -111,7 +115,7 @@ class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) :
     private suspend fun fetch(request: PictureRequest): ImageBitmap? {
         val result = loader.execute(
             ImageRequest.Builder(context)
-                .data(request.url)
+                .data(request.file ?: request.url)
                 .memoryCacheKey(request.memoryKey)
                 .diskCacheKey(request.url)
                 .size(request.maxPixelSize, request.maxPixelSize)
@@ -122,7 +126,7 @@ class Pictures(context: Context, val urls: PictureUrls, source: PictureSource) :
         )
         if (result !is SuccessResult) {
             // What cannot be decoded is on disk already, and would fail from there for ever.
-            loader.diskCache?.remove(request.url)
+            if (request.file == null) loader.diskCache?.remove(request.url)
             return null
         }
         val image = result.image.toImageBitmap()

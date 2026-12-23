@@ -54,6 +54,7 @@ import app.pubky.home.bodyOf
 import app.pubky.home.displayName
 import app.pubky.home.isAudio
 import app.pubky.home.isVideo
+import app.pubky.home.localFile
 import app.pubky.home.mediaPhrase
 import app.pubky.home.shortPubky
 import app.pubky.home.sizeLabel
@@ -92,7 +93,8 @@ internal fun ReadOnly(spoken: String, modifier: Modifier = Modifier, content: @C
  * viewer's avatar by a line. What is moderated and was not shown yet is covered as in a card: neither its text nor a request for its pictures.
  */
 @Composable
-internal fun ComposerParent(parent: TimelinePost, mentionNames: MentionNames) {
+internal fun ComposerParent(answered: TimelinePost, mentionNames: MentionNames) {
+    val parent = withOwnFiles(answered)
     val blurred = LocalProtections.current.isBlurred(parent.id, parent.post.tags)
     val body = remember(parent) { bodyOf(parent.details, PostTextCache.shared) }
     val name = displayName(parent) ?: stringResource(R.string.post_unnamed)
@@ -184,7 +186,7 @@ private fun Thumbnails(files: List<NexusFileDetails>) {
                 if (file.isVideo) {
                     Icon(painterResource(R.drawable.ic_video), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(24.dp))
                 } else {
-                    Picture(rememberPicture(LocalPictures.current?.urls?.attachment(file), THUMBNAIL), ContentScale.Crop, Modifier.fillMaxSize())
+                    Picture(rememberPicture(LocalPictures.current?.urls?.attachment(file), THUMBNAIL, localFile(file)), ContentScale.Crop, Modifier.fillMaxSize())
                 }
                 val hidden = files.size - shown.size
                 if (hidden > 0 && index == shown.lastIndex) {
@@ -200,7 +202,8 @@ private fun Thumbnails(files: List<NexusFileDetails>) {
 
 /** The post a repost has under its text: its card. */
 @Composable
-internal fun ComposerOriginal(original: TimelinePost, mentionNames: MentionNames, modifier: Modifier) {
+internal fun ComposerOriginal(reposted: TimelinePost, mentionNames: MentionNames, modifier: Modifier) {
+    val original = withOwnFiles(reposted)
     val blurred = LocalProtections.current.isBlurred(original.id, original.post.tags)
     val body = remember(original) { bodyOf(original.details, PostTextCache.shared) }
     val spoken = spokenPost(original, body, blurred)
@@ -211,13 +214,21 @@ internal fun ComposerOriginal(original: TimelinePost, mentionNames: MentionNames
     ) { RepostedPost(original, mentionNames) }
 }
 
+/** [post] with the files its card shows: those the viewer published a moment ago, else Nexus's. */
+@Composable
+private fun withOwnFiles(post: TimelinePost): TimelinePost {
+    val files = LocalOwnPosts.current?.attachments(post) ?: return post
+    return if (files === post.attachments) post else post.copy(attachments = files)
+}
+
 /** The files of the post that is edited, which stay as they are. */
 @Composable
 internal fun EditedFiles(post: TimelinePost, modifier: Modifier) {
-    if (post.attachments.isEmpty()) return
-    val names = post.attachments.joinToString(", ") { it.name }
+    val files = withOwnFiles(post).attachments
+    if (files.isEmpty()) return
+    val names = files.joinToString(", ") { it.name }
     ReadOnly(stringResource(R.string.composer_a11y_attached, names), modifier.testTag(TestTags.COMPOSER_EDIT_ATTACHMENTS)) {
-        PostMedia(post.attachments, showsAll = true)
+        PostMedia(files, showsAll = true)
     }
 }
 

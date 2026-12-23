@@ -49,7 +49,7 @@ class DebugPubkyApplication : PubkyApplication() {
     override fun createContainer(): AppContainer {
         val drafts = ComposerDraftStore(File(noBackupFilesDir, ScriptedWrites.DRAFTS_DIRECTORY_NAME))
         // Never cancelled: its composer lives as long as the process.
-        return AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus, login = scriptedWrites.login, composers = scriptedWrites.composers(drafts, MainScope())))
+        return AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus, login = scriptedWrites.login, composers = scriptedWrites.composers(drafts, MainScope(), AttachmentScratch.of(this))))
     }
 
     /** The account a launch asked for with [AccountScript.EXTRA], until a launch without it. Main thread only. */

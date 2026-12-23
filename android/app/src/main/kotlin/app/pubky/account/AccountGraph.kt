@@ -2,6 +2,7 @@ package app.pubky.account
 
 import android.content.Context
 import app.pubky.attachments.AttachmentScratch
+import app.pubky.attachments.AttachmentTools
 import app.pubky.auth.AndroidWalletPlatform
 import app.pubky.auth.AttemptClock
 import app.pubky.auth.AuthCallbackInbox
@@ -18,8 +19,10 @@ import app.pubky.preferences.ViewerPreferences
 import app.pubky.preferences.ViewerPreferencesReader
 import app.pubky.preferences.ViewerPreferencesStore
 import app.pubky.rustadapter.GrantClient
+import app.pubky.rustadapter.MediaFiles
 import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
+import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
@@ -122,8 +125,10 @@ class AccountGraph(
      * account was let in (migration, profile and preferences), and every write goes through [holder] as that login, so none is sent after it.
      * The drafts are the ones a sign-out and another account remove.
      */
-    fun composers(objects: SocialObjects) = Composers.Factory { reader, ownPosts, login ->
-        Composers(PostWriteService(holder, login, objects), reader, ownPosts, drafts, scope, SocialWriteService(holder, login, objects))
+    fun composers(objects: SocialObjects, files: MediaFiles = RustMediaFiles) = Composers.Factory { reader, ownPosts, login ->
+        val posts = PostWriteService(holder, login, objects)
+        val tools = AttachmentTools.of(holder, login, posts, files, attachments)
+        Composers(posts, reader, ownPosts, drafts, scope, SocialWriteService(holder, login, objects), tools)
     }
 
     /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */

@@ -223,7 +223,7 @@ class ComposerInputTest {
                         request = asked
                         awaitCancellation()
                     },
-                ) { ComposerContent(rig.model, cancel = {}) }
+                ) { ComposerContent(rig.model, ComposerPickers({}, {}), cancel = {}) }
             }
         }
         compose.waitUntil(10_000) { request != null }

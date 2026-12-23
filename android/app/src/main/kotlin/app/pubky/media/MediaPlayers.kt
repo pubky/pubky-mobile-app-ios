@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.net.Uri
 import app.pubky.nexus.NexusFileDetails
 import app.pubky.pictures.PictureUrls
 import okhttp3.Call
@@ -11,6 +12,7 @@ import okhttp3.CookieJar
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Response
+import java.io.File
 import java.util.concurrent.TimeUnit
 
 /** Makes the players of attachments, whose files are requested with [source] ([MediaHttp.client]). */
@@ -24,10 +26,10 @@ class MediaPlayers(
 
     /**
      * How [file] is played; null when its `main` address is not one of the CDN's. The one place that decides where a file plays
-     * from: one the viewer has just published will play from the device here (iOS `MediaAttachmentsView.playbackURL`).
+     * from: one the viewer has just published from [local], the device's copy (iOS `MediaAttachmentsView.playbackURL`).
      */
-    fun playback(file: NexusFileDetails): MediaPlayback? {
-        val url = urls.full(file).takeIf(urls::allows) ?: return null
+    fun playback(file: NexusFileDetails, local: File? = null): MediaPlayback? {
+        val url = local?.let { Uri.fromFile(it).toString() } ?: urls.full(file).takeIf(urls::allows) ?: return null
         return MediaPlayback(coordinator) { startAt -> ExoEngine(context, url, source, startAt) }
     }
 

@@ -11,6 +11,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import app.pubky.pictures.LocalPictures
 import app.pubky.pictures.PictureRequest
+import java.io.File
 
 /** What there is to draw of a picture now. */
 sealed interface PicturePhase {
@@ -26,12 +27,13 @@ sealed interface PicturePhase {
  * from the first composition on. The phase belongs to the request: when a row is reused for another picture it starts
  * over, and what the earlier one still brings goes nowhere. Without a [url], or without pictures ([LocalPictures]),
  * there is none to wait for: [PicturePhase.Failed]. A failed picture is asked for again when it next comes on screen.
+ * The device's own copy is read from [file] instead.
  */
 @Composable
-fun rememberPicture(url: String?, points: Dp): PicturePhase {
+fun rememberPicture(url: String?, points: Dp, file: File? = null): PicturePhase {
     val pictures = LocalPictures.current
     val density = LocalDensity.current.density
-    val request = remember(url, points, density) { url?.let { PictureRequest.of(it, points.value, density) } }
+    val request = remember(url, points, density, file) { url?.let { PictureRequest.of(it, points.value, density, file) } }
     val shown = remember(request, pictures) { ShownPicture(startOf(request?.let { pictures?.cached(it) }, waits = request != null && pictures != null)) }
     LaunchedEffect(shown) {
         if (shown.phase == PicturePhase.Loading && request != null && pictures != null) {
