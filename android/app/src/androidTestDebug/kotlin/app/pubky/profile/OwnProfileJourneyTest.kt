@@ -1,18 +1,27 @@
 package app.pubky.profile
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.WindowInsets
 import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -30,6 +39,8 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.Insets
+import androidx.core.view.WindowInsetsCompat
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -45,6 +56,8 @@ import app.pubky.navigation.openProfile
 import app.pubky.posttext.PostLink
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import org.junit.After
@@ -54,8 +67,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.io.File
-import java.util.UUID
 
 /** The viewer's own profile and their status, over the synthetic Nexus and [ScriptedWrites]. */
 @RunWith(AndroidJUnit4::class)
@@ -221,6 +232,32 @@ class OwnProfileJourneyTest {
         val field = node(TestTags.STATUS_CUSTOM).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         field.performImeAction()
         assertEquals("nothing is typed", ProfileStatus.OPTIONS.size, chosen.size)
+    }
+
+    /** One without an emoji too; and a keyboard that opens leaves the field its frame. */
+    @Test
+    fun theWordsOfEveryStatusBeginInOneLineAndTheWholeFieldStaysOverTheKeyboard() {
+        val keyboard = mutableStateOf(0.dp)
+        compose.setContent {
+            // In the place of the device's, which may show none.
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, with(LocalDensity.current) { keyboard.value.roundToPx() }))
+                .build()
+            DeviceConfigurationOverride(DeviceConfigurationOverride.WindowInsets(insets)) {
+                PubkyTheme {
+                    Box(Modifier.height(640.dp)) { StatusChoices(current = "", typed = rememberTextFieldState(), maxLength = 50, choose = {}) }
+                }
+            }
+        }
+        val words = listOf(R.string.profile_status_available, R.string.profile_status_sick, R.string.profile_status_none)
+            .map { compose.onNodeWithText(string(it), useUnmergedTree = true).getBoundsInRoot().left }
+        assertEquals("$words", 1, words.distinct().size)
+        val field = node(TestTags.STATUS_CUSTOM).performScrollTo().performClick().assertIsFocused()
+        keyboard.value = 400.dp
+        compose.waitForIdle()
+        val bounds = field.getUnclippedBoundsInRoot()
+        assertEquals("all of it is seen", bounds, field.getBoundsInRoot())
+        assertTrue("$bounds", bounds.top >= 0.dp && bounds.bottom <= 240.dp)
     }
 
     private fun SyntheticNexus.Author.with(status: String?) = SyntheticNexus.Author(id, name, bio, links, status, avatar)
