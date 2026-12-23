@@ -33,6 +33,14 @@ class TestnetScreens(val feed: Feed) {
     /** The viewer's profile, its Replies tab. */
     val ownReplies = Listing(FeedFilter(author = feed.reader.viewer, authorReplies = true))
 
+    /** The screens draw what Nexus gave once before their effect tells [own] of it: then as well as afterwards, each post is there once. */
+    private fun reconcile(loaded: List<TimelinePost>, drawn: () -> List<TimelinePost>) {
+        val first = drawn().map { it.id }
+        assertEquals("each once as soon as it is loaded", first.distinct(), first)
+        own.reconcile(loaded)
+        assertEquals("and the same ones after that", first, drawn().map { it.id })
+    }
+
     inner class Listing(private val filter: FeedFilter) {
         private val holder = HomeTimelineViewModel(feed.reader, SavedStateHandle(), filter)
 
@@ -42,7 +50,7 @@ class TestnetScreens(val feed: Feed) {
             val loaded = holder.state.value
             assertEquals(LoadPhase.Loaded, loaded.phase)
             assertEquals(null, loaded.lastError)
-            own.reconcile(loaded.posts)
+            reconcile(loaded.posts) { cards }
         }
 
         /** The posts as the cards are given them, which is what a card's actions take. */
@@ -70,7 +78,7 @@ class TestnetScreens(val feed: Feed) {
         holder.refresh().join()
         val loaded = holder.state.value
         assertEquals(LoadPhase.Loaded, loaded.repliesPhase)
-        own.reconcile(loaded.replies)
+        reconcile(loaded.replies) { own.replies(id, loaded.replies) }
         val replies = own.replies(id, loaded.replies)
         val parent = (loaded.parent as? ParentState.Shown)?.post
             ?: compositeIdOf(loaded.post?.repliedUri)?.let { own.published.post(it) }?.asEmbedded()
