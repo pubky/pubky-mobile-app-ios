@@ -1,5 +1,5 @@
-@preconcurrency import PubkyAppSpecsKit
 import os
+@preconcurrency import PubkyAppSpecsKit
 
 /// How the iPhone app looks up homeservers: the PKARR relays only, for now. The crate's own default also asks the
 /// Mainline DHT, and Android keeps that.
