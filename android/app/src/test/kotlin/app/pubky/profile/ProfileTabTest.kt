@@ -15,7 +15,7 @@ class ProfileTabTest {
         val counts = NexusUserCounts(
             tagged = 7, tags = 3, uniqueTags = 2, posts = 128, replies = 11, collections = 4, following = 40, followers = 12, friends = 8,
         )
-        assertEquals(listOf(null, 128L, 11L, 12L, 40L, 8L, 2L, 4L), ProfileTab.entries.map { it.count(counts) })
+        assertEquals(listOf(null, null, 128L, 11L, 12L, 40L, 8L, 2L, 4L), ProfileTab.entries.map { it.count(counts) })
     }
 
     @Test
@@ -31,10 +31,17 @@ class ProfileTabTest {
         assertNull(url(ProfileTab.TAGGED))
     }
 
-    /** Friends and Tagged say the same to everyone, as on iOS. */
+    /** Friends and Tagged say the same to everyone, as on iOS; nobody else sees Notifications. */
     @Test
     fun theViewersOwnEmptyTabsSpeakToThem() {
         val same = ProfileTab.entries.filter { it.emptyDetailRes(isOwn = true) == it.emptyDetailRes(isOwn = false) }
-        assertEquals(listOf(ProfileTab.FRIENDS, ProfileTab.TAGGED), same)
+        assertEquals(listOf(ProfileTab.NOTIFICATIONS, ProfileTab.FRIENDS, ProfileTab.TAGGED), same)
+    }
+
+    @Test
+    fun notificationsComeFirstWhereTheyAreShown() {
+        assertEquals(ProfileTab.NOTIFICATIONS, ProfileTab.shown(withNotifications = true).first())
+        assertEquals(ProfileTab.entries.drop(1), ProfileTab.shown(withNotifications = false))
+        assertEquals("where a profile opens", ProfileTab.OVERVIEW, ProfileTab.of(null))
     }
 }

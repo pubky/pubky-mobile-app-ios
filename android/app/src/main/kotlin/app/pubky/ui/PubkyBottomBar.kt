@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
@@ -20,12 +22,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import app.pubky.R
 import app.pubky.navigation.TopLevelDestination
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.PubkyTheme
@@ -47,6 +53,8 @@ fun PubkyBottomBar(
     selected: TopLevelDestination?,
     onSelect: (TopLevelDestination) -> Unit,
     modifier: Modifier = Modifier,
+    /** iOS's badge on the viewer's profile; 0 shows none. */
+    newNotifications: Int = 0,
 ) {
     // Material's NavigationBar, without the 8 dp it puts between items: with six items that gap left each one under
     // 48 dp wide on a 320 dp screen. The same row for every width; the items keep Material's tab role, selected state
@@ -70,12 +78,15 @@ fun PubkyBottomBar(
                     unselectedTextColor = PubkyColors.MutedForeground,
                 )
                 TopLevelDestination.entries.forEachIndexed { index, destination ->
+                    val badge = if (destination == TopLevelDestination.Profile) newNotifications else 0
+                    // Material says only the label of an item, not what is on its icon.
+                    val spoken = if (badge > 0) pluralStringResource(R.plurals.notifications_badge, badge, badge) else null
                     // The item takes an equal weight of whatever row it is in, so each has one of its own, of its width.
                     Row(Modifier.weight(labels.widths[index].toFloat())) {
                         NavigationBarItem(
                             selected = destination == selected,
                             onClick = { onSelect(destination) },
-                            icon = { Icon(painter = painterResource(destination.iconRes), contentDescription = null) },
+                            icon = { DestinationIcon(destination, badge) },
                             label = {
                                 Text(
                                     text = stringResource(destination.labelRes),
@@ -86,7 +97,7 @@ fun PubkyBottomBar(
                                 )
                             },
                             colors = colors,
-                            modifier = Modifier.testTag(destination.tabTag),
+                            modifier = Modifier.testTag(destination.tabTag).semantics { if (spoken != null) contentDescription = spoken },
                         )
                     }
                 }
@@ -94,6 +105,19 @@ fun PubkyBottomBar(
         }
     }
 }
+
+@Composable
+private fun DestinationIcon(destination: TopLevelDestination, badge: Int) = BadgedBox(
+    badge = {
+        if (badge > 0) {
+            Badge(containerColor = PubkyColors.Brand, contentColor = PubkyColors.Background) {
+                Text(if (badge > MOST_IN_BADGE) stringResource(R.string.notifications_badge_many) else badge.toString())
+            }
+        }
+    },
+) { Icon(painter = painterResource(destination.iconRes), contentDescription = null) }
+
+private const val MOST_IN_BADGE = 99
 
 /** The labels' style and each item's width in pixels. */
 private class FittingLabels(val style: TextStyle, val widths: List<Int>)

@@ -15,6 +15,7 @@ import app.pubky.account.AccountShell
 import app.pubky.attachments.AttachmentScratch
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.navigation.PubkyApp
+import app.pubky.notifications.LastReadStore
 import app.pubky.preferences.PreferencesPolicy
 import app.pubky.preferences.ViewerPreferences
 import app.pubky.rustadapter.RustSocialObjects
@@ -36,7 +37,8 @@ import java.io.File
  * on an empty cache and the failed refresh on a cached one; `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do
  * the same for the requests for a single post and for a post's first replies, and `pubky.synthetic.failProfiles` for a
  * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail, and
- * `pubky.synthetic.failHot` the next N requests for hot tags or active people. `pubky.synthetic.failSearch` makes the next N
+ * `pubky.synthetic.failHot` the next N requests for hot tags or active people, and `pubky.synthetic.failNotifications` those for the newest
+ * notifications. `pubky.synthetic.failSearch` makes the next N
  * requests of a search fail: a text makes three. See android/README.md, "Synthetic feed".
  * `--es pubky.synthetic.write <script>` says what becomes of a post that is published ([ScriptedWrites]).
  * A launch with any of these and without `pubky.account` shows the synthetic feed, also when the real account is remembered.
@@ -60,6 +62,9 @@ class DebugPubkyApplication : PubkyApplication() {
         val scope = MainScope()
         val preferences = scriptedWrites.preferences(File(noBackupFilesDir, ScriptedWrites.PREFERENCES_DIRECTORY_NAME), scope).also { syntheticPreferences = it }
         val recentSearches = RecentSearchStore(File(noBackupFilesDir, "recent-searches-synthetic"))
+        // The homeserver begins anew with each process, and so does what was read, or the badge would show once only.
+        val marks = File(noBackupFilesDir, ScriptedWrites.LAST_READ_DIRECTORY_NAME).also { it.deleteRecursively() }
+        val notifications = scriptedWrites.notifications(LastReadStore(marks), scope, syntheticNexus.notifications.readUntil)
         return AppContainer(
             syntheticHomeFeed(
                 cacheDir,
@@ -69,6 +74,7 @@ class DebugPubkyApplication : PubkyApplication() {
                 composers = scriptedWrites.composers(drafts, scope, AttachmentScratch.of(this)),
                 recentSearches = recentSearches,
                 preferences = preferences,
+                notifications = notifications,
             ),
         )
     }
@@ -107,7 +113,7 @@ class DebugPubkyApplication : PubkyApplication() {
         val account = realAccount ?: AccountGraph.on(this, scope, container.authCallbacks, container.publicReads).also {
             realAccount = it
             // The one place where a build writes to a real homeserver.
-            it.feed = realNexus.value.accountFeed(it.composers(RustSocialObjects), it.recentSearches)
+            it.feed = realNexus.value.accountFeed(it.composers(RustSocialObjects), it.recentSearches, it.notifications())
             it.engine.start()
         }
         if (signsOut) scope.launch { account.engine.signOutOnceSettled() }
@@ -158,6 +164,7 @@ class DebugPubkyApplication : PubkyApplication() {
             if (extras.containsKey(EXTRA_FAIL_PROFILES)) script.profilesToFail.set(extras.getInt(EXTRA_FAIL_PROFILES))
             if (extras.containsKey(EXTRA_FAIL_REPLIES)) script.repliesToFail.set(extras.getInt(EXTRA_FAIL_REPLIES))
             if (extras.containsKey(EXTRA_FAIL_HOT)) script.hotToFail.set(extras.getInt(EXTRA_FAIL_HOT))
+            if (extras.containsKey(EXTRA_FAIL_NOTIFICATIONS)) script.notificationsToFail.set(extras.getInt(EXTRA_FAIL_NOTIFICATIONS))
             if (extras.containsKey(EXTRA_FAIL_SEARCH)) script.searchesToFail.set(extras.getInt(EXTRA_FAIL_SEARCH))
             extras.getString(ScriptedWrites.EXTRA)?.let(::choose)
         }
@@ -214,6 +221,7 @@ class DebugPubkyApplication : PubkyApplication() {
         const val EXTRA_FAIL_FIRST_PAGES = "pubky.synthetic.failFirstPages"
         const val EXTRA_FAIL_FILTERS = "pubky.synthetic.failFilters"
         const val EXTRA_FAIL_HOT = "pubky.synthetic.failHot"
+        const val EXTRA_FAIL_NOTIFICATIONS = "pubky.synthetic.failNotifications"
         const val EXTRA_FAIL_POSTS = "pubky.synthetic.failPosts"
         const val EXTRA_FAIL_PROFILES = "pubky.synthetic.failProfiles"
         const val EXTRA_FAIL_REPLIES = "pubky.synthetic.failReplies"

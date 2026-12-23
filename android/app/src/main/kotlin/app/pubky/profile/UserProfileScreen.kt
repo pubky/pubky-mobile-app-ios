@@ -33,6 +33,8 @@ import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusUser
 import app.pubky.nexus.NexusUserCounts
 import app.pubky.nexus.NexusUserDetails
+import app.pubky.notifications.LocalNotifications
+import app.pubky.notifications.NotificationsTab
 import app.pubky.posttext.PostLink
 import app.pubky.ui.IconTab
 import app.pubky.ui.IconTabBar
@@ -76,6 +78,9 @@ fun UserProfileRoute(
         val state = if (user === loaded.user) loaded else loaded.copy(user = user)
         val tabs = rememberSaveableStateHolder()
         val isOwn = pubky == reader.viewer
+        val notifications = LocalNotifications.current.takeIf { isOwn }
+        val shownTabs = ProfileTab.shown(withNotifications = notifications != null)
+        val tab = state.tab.takeIf { it in shownTabs } ?: ProfileTab.OVERVIEW
         val title = when {
             isOwn -> stringResource(R.string.profile_own_title)
             user == null -> stringResource(R.string.profile_title)
@@ -83,13 +88,15 @@ fun UserProfileRoute(
         }
         Column(modifier.fillMaxSize().testTag(if (isOwn) TestTags.SCREEN_PROFILE else TestTags.SCREEN_USER_PROFILE)) {
             ScreenTopBar(title, back, TestTags.PROFILE_BACK)
-            ProfileTabBar(state.tab, user?.counts, holder::select)
+            ProfileTabBar(shownTabs, tab, user?.counts, holder::select)
             // Each tab keeps its scroll position while another is open.
-            tabs.SaveableStateProvider(state.tab.rawValue) {
-                if (state.tab == ProfileTab.OVERVIEW) {
+            tabs.SaveableStateProvider(tab.rawValue) {
+                if (tab == ProfileTab.NOTIFICATIONS && notifications != null) {
+                    NotificationsTab(notifications, reader.viewer, openPost, openProfile)
+                } else if (tab == ProfileTab.OVERVIEW) {
                     ProfileOverview(state, holder, timelineHolder(reader, pubky, ProfileTab.POSTS), reader.viewer, openPost, openProfile, signOut, edit)
                 } else {
-                    TitledTab(state.tab, user) { TabList(state.tab, user, reader, pubky, openPost, openProfile) }
+                    TitledTab(tab, user) { TabList(tab, user, reader, pubky, openPost, openProfile) }
                 }
             }
         }
@@ -159,13 +166,13 @@ private fun TabList(
 
 /** Each tab says its title, and its count once known. */
 @Composable
-private fun ProfileTabBar(selected: ProfileTab, counts: NexusUserCounts?, select: (ProfileTab) -> Unit) {
-    val tabs = ProfileTab.entries.map { tab ->
+private fun ProfileTabBar(tabs: List<ProfileTab>, selected: ProfileTab, counts: NexusUserCounts?, select: (ProfileTab) -> Unit) {
+    val icons = tabs.map { tab ->
         val title = stringResource(tab.titleRes)
         val count = counts?.let(tab::count)
         IconTab(tab.iconRes, if (count == null) title else stringResource(R.string.profile_tab_with_count, title, count), TestTags.profileTab(tab.rawValue))
     }
-    IconTabBar(tabs, selected.ordinal) { select(ProfileTab.entries[it]) }
+    IconTabBar(icons, tabs.indexOf(selected)) { select(tabs[it]) }
 }
 
 /** iOS `SectionTitle`: `text-2xl/light`, muted. One line, more at the large font sizes. */
@@ -192,6 +199,7 @@ internal fun shownName(user: NexusUserDetails): String = user.name.trim().ifEmpt
 
 private val ProfileTab.iconRes: Int
     get() = when (this) {
+        ProfileTab.NOTIFICATIONS -> R.drawable.ic_bell
         ProfileTab.OVERVIEW -> R.drawable.ic_circle_user_round
         ProfileTab.POSTS -> R.drawable.ic_sticky_note
         ProfileTab.REPLIES -> R.drawable.ic_message_circle
@@ -204,6 +212,7 @@ private val ProfileTab.iconRes: Int
 
 private val ProfileTab.titleRes: Int
     get() = when (this) {
+        ProfileTab.NOTIFICATIONS -> R.string.notifications_title
         ProfileTab.OVERVIEW -> R.string.profile_title
         ProfileTab.POSTS -> R.string.profile_tab_posts
         ProfileTab.REPLIES -> R.string.profile_tab_replies
@@ -217,6 +226,8 @@ private val ProfileTab.titleRes: Int
 /** What an empty tab says; the overview shows the Posts tab's detail alone. */
 private val ProfileTab.emptyTitleRes: Int
     get() = when (this) {
+        // Its list says so itself, in one line.
+        ProfileTab.NOTIFICATIONS -> R.string.notifications_empty
         ProfileTab.OVERVIEW, ProfileTab.POSTS -> R.string.profile_posts_empty_title
         ProfileTab.REPLIES -> R.string.profile_replies_empty_title
         ProfileTab.FOLLOWERS -> R.string.profile_followers_empty_title
@@ -229,6 +240,7 @@ private val ProfileTab.emptyTitleRes: Int
 /** [isOwn]: to the viewer, of their own profile. Friends and Tagged say the same to everyone, as on iOS. */
 @StringRes
 internal fun ProfileTab.emptyDetailRes(isOwn: Boolean): Int = when (this) {
+    ProfileTab.NOTIFICATIONS -> R.string.notifications_empty
     ProfileTab.OVERVIEW, ProfileTab.POSTS -> if (isOwn) R.string.profile_own_posts_empty else R.string.profile_posts_empty
     ProfileTab.REPLIES -> if (isOwn) R.string.profile_own_replies_empty else R.string.profile_replies_empty
     ProfileTab.FOLLOWERS -> if (isOwn) R.string.profile_own_followers_empty else R.string.profile_followers_empty
