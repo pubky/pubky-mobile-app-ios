@@ -1846,6 +1846,8 @@ when it is read.
   the post already, each outstanding post can be counted twice in those two, until a list brings it or its 15 minutes are up, as on iOS.
   When the earlier of two reposts of one post is deleted before Nexus has either, it leaves the count of reposts, where on iOS its share
   stays; once its own entry has expired or a list brought it, the count is one too high here too, until the later entry goes.
+  A known limit, as on iOS: when the viewer answers or reposts one post twice and Nexus has only the first of the two, the count is one
+  too low until it has both.
 - **`EditedPosts`** puts the new text on every copy indexed up to the moment the homeserver accepted the edit, a reposted one included.
   A later copy is Nexus's answer, and a tombstone always stays one.
 - **`DeletedPosts`** acts before the request starts and takes it back when that fails or is cancelled. A post with replies, reposts or tags,

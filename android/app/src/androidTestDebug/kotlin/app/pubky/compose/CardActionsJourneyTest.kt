@@ -140,6 +140,8 @@ class CardActionsJourneyTest {
         waitFor { exists(TestTags.COMPOSER_REPOST_PREVIEW) }
         publish("")
         val repost = newest()
+        viewLeadsToTheOriginal(repost.id)
+        backHome()
         waitFor { indexOf(TestTags.HOME_LIST, repost.id) == 0 && says(answered, R.plurals.post_a11y_reposts, 2) }
         node(TestTags.HOME_LIST).performScrollToKey(repost.id)
         assertTrue("it shows the original's counts", says(repost.id, R.plurals.post_a11y_reposts, 2))
@@ -159,8 +161,16 @@ class CardActionsJourneyTest {
         waitFor { exists(TestTags.COMPOSER_PARENT) }
         publish("To the original.")
         assertTrue(writes.sent.last().second.contains(answered.substringAfter(':')))
+        viewLeadsToTheOriginal(repost.id)
+    }
+
+    /** Taps the notice's "View": what opens is the screen of [answered] with its replies, not that of [repost]. */
+    private fun viewLeadsToTheOriginal(repost: String) {
+        waitFor { exists(TestTags.PUBLISH_NOTICE_VIEW) }
         node(TestTags.PUBLISH_NOTICE_VIEW).performClick()
-        waitFor { exists(TestTags.SCREEN_POST) && exists(TestTags.postCard(answered)) }
+        waitFor { exists(TestTags.SCREEN_POST) && !exists(TestTags.SCREEN_HOME) && exists(TestTags.postCard(answered)) }
+        assertFalse(exists(TestTags.postCard(repost)))
+        waitFor { indexOf(TestTags.POST_DETAIL_LIST, nexus.replyIds(answered).first()) >= 0 }
     }
 
     @Test
