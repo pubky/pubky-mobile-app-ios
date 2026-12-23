@@ -291,6 +291,20 @@ object TestTags {
     const val COMPOSER_PICK_FILES = "composer.pickFiles"
     const val COMPOSER_ATTACHMENTS = "composer.attachments"
 
+    // The composer of an article: its body has the place of the post's text.
+    const val COMPOSER_ADD_ARTICLE = "composer.articleButton"
+    const val COMPOSER_ARTICLE_SECTIONS = "composer.articleSections"
+    const val COMPOSER_ARTICLE_BODY = "composer.articleBody"
+    const val COMPOSER_ARTICLE_WARNING = "composer.articleLengthWarning"
+    const val COMPOSER_ARTICLE_TITLE = "composer.articleTitle"
+    const val COMPOSER_ARTICLE_PREVIEW = "composer.articlePreview"
+    const val COMPOSER_COVER = "composer.cover"
+    const val COMPOSER_COVER_ADD = "composer.cover.add"
+    const val COMPOSER_COVER_REMOVE = "composer.cover.remove"
+
+    /** [section] in lower case. */
+    fun composerArticleSection(section: String): String = "composer.articleSection.$section"
+
     fun composerAttachment(index: Int): String = "composer.attachment.$index"
 
     fun composerRemoveAttachment(index: Int): String = "composer.removeAttachment.$index"

@@ -216,7 +216,7 @@ internal fun ComposerOriginal(reposted: TimelinePost, mentionNames: MentionNames
 
 /** [post] with the files its card shows: those the viewer published a moment ago, else Nexus's. */
 @Composable
-private fun withOwnFiles(post: TimelinePost): TimelinePost {
+internal fun withOwnFiles(post: TimelinePost): TimelinePost {
     val files = LocalOwnPosts.current?.attachments(post) ?: return post
     return if (files === post.attachments) post else post.copy(attachments = files)
 }

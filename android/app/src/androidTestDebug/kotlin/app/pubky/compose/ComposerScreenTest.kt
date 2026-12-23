@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DeviceConfigurationOverride
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
@@ -31,6 +33,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.R
 import app.pubky.attachments.PickOrigin
+import app.pubky.attachments.TestPictures
 import app.pubky.attachments.TestProvider
 import app.pubky.debug.SyntheticNexus
 import app.pubky.nexus.TimelinePost
@@ -174,6 +177,50 @@ class ComposerScreenTest {
         } finally {
             isAnswered.countDown()
         }
+    }
+
+    @Test
+    fun everyPartOfAnArticleIsInReachOnANarrowScreenWithTwiceTheTextSize() {
+        show(ComposerRig(), DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)) then DeviceConfigurationOverride.FontScale(2f))
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        val row = listOf(TestTags.COMPOSER_MENTION, TestTags.COMPOSER_ADD_IMAGE, TestTags.COMPOSER_ADD_ARTICLE, TestTags.COMPOSER_COUNTER)
+            .map { node(it).assertIsDisplayed().getBoundsInRoot() }
+        row.zipWithNext { left, right -> assertTrue("$left $right", left.right <= right.left) }
+        assertTrue("${row.last()}", row.last().right <= 320.dp)
+        assertEquals(string(R.string.composer_add_article), described(TestTags.COMPOSER_ADD_ARTICLE))
+        node(TestTags.COMPOSER_ADD_ARTICLE).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        waitFor { exists(TestTags.COMPOSER_ARTICLE_BODY) }
+        node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused().performTextInput("a".repeat(100))
+        fun open(part: String) {
+            node(TestTags.composerArticleSection(part)).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+            compose.waitForIdle()
+            val fixed = listOf(TestTags.COMPOSER_CANCEL, TestTags.COMPOSER_POST).map { node(it).assertIsDisplayed().getBoundsInRoot() }
+            assertTrue("$fixed", fixed[0].left >= 0.dp && fixed[0].right <= fixed[1].left && fixed[1].right <= 320.dp)
+        }
+        open("title")
+        node(TestTags.COMPOSER_ARTICLE_TITLE).assertIsDisplayed().performTextInput("A title that is wider than the screen")
+        node(TestTags.COMPOSER_TAG_FIELD).performScrollTo().assertIsDisplayed()
+        open("header")
+        node(TestTags.COMPOSER_COVER_ADD).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.runOnUiThread {
+            rig.model.attach(listOf(TestProvider(app).serve(TestPictures.jpeg(TestPictures.marked(40, 30))).content()), PickOrigin.PHOTO_LIBRARY)
+        }
+        waitFor { exists(TestTags.COMPOSER_COVER) && !rig.model.attachments.isLoading }
+        node(TestTags.COMPOSER_COVER_REMOVE).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        open("preview")
+        waitFor { exists(TestTags.articleBlock(0)) }
+        node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey("tags")
+        node(TestTags.COMPOSER_TAG_FIELD).assertIsDisplayed()
+        open("content")
+        node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused()
+
+        // Near its limit the body says so, aloud too.
+        compose.runOnUiThread { rig.model.textField.edit { replace(0, length, "a ".repeat(24_960)) } }
+        waitFor { exists(TestTags.COMPOSER_ARTICLE_WARNING) }
+        assertEquals(listOf(string(R.string.article_limit_near)), spoken(TestTags.COMPOSER_ARTICLE_WARNING))
+        node(TestTags.COMPOSER_ARTICLE_WARNING).performScrollTo().assertIsDisplayed()
+        assertEquals(LiveRegionMode.Polite, node(TestTags.COMPOSER_ARTICLE_WARNING).fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
+        assertEquals(string(R.string.composer_publish_article), described(TestTags.COMPOSER_POST))
     }
 
     @Test

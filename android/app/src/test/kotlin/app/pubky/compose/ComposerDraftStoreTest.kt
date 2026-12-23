@@ -34,6 +34,21 @@ class ComposerDraftStoreTest {
     }
 
     @Test
+    fun anArticleKeepsItsTitleAlsoAnEmptyOne() = runTest {
+        for (title in listOf("Title \"1\"", "")) {
+            store().write(PUBKY, draft.copy(articleTitle = title))
+            assertEquals(draft.copy(articleTitle = title), store().read(PUBKY))
+        }
+    }
+
+    @Test
+    fun aDraftOfTheVersionWithoutArticlesStillOpens() = runTest {
+        directory.mkdirs()
+        directory.resolve("$PUBKY.json").writeText("""{"pubky":"$PUBKY","text":" Olá \n👍","tags":["a","b"],"tagDraft":"c"}""")
+        assertEquals(draft, store().read(PUBKY))
+    }
+
+    @Test
     fun eachAccountHasItsOwn() = runTest {
         store().write(PUBKY, draft)
         store().write("another", draft.copy(text = "other"))
@@ -71,12 +86,12 @@ class ComposerDraftStoreTest {
     fun itHasContentWhenSomethingIsWorthKeeping() {
         val empty = ComposerDraft(ComposerDraft.Target.Reply(answered), " \n", listOf(" "), "\t")
         assertFalse(empty.hasContent)
-        for (filled in listOf(empty.copy(text = "a"), empty.copy(tags = listOf("a")), empty.copy(tagDraft = "a"))) assertTrue(filled.hasContent)
+        for (filled in listOf(empty.copy(text = "a"), empty.copy(tags = listOf("a")), empty.copy(tagDraft = "a"), empty.copy(articleTitle = "a"))) assertTrue(filled.hasContent)
     }
 
     @Test
     fun nothingOfItIsPrinted() {
-        val printed = listOf(draft, draft.copy(target = ComposerDraft.Target.Reply(answered)).target, ComposerDraft.Target.Repost(answered)).joinToString()
-        for (text in listOf("Olá", "asked", "quoted", FRIEND)) assertFalse(text, text in printed)
+        val printed = listOf(draft.copy(articleTitle = "headline"), draft.copy(target = ComposerDraft.Target.Reply(answered)).target, ComposerDraft.Target.Repost(answered)).joinToString()
+        for (text in listOf("Olá", "headline", "asked", "quoted", FRIEND)) assertFalse(text, text in printed)
     }
 }

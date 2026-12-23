@@ -34,7 +34,6 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -46,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pubky.R
 import app.pubky.home.CardShape
@@ -120,15 +120,20 @@ internal fun ComposerAttachments(model: ComposerModel, modifier: Modifier) {
     }
 }
 
+/** The picture of [item], which stays while its sanitized copy, which takes its place, is read. For one item only: `key` it. */
 @Composable
-private fun Tile(item: DraftAttachment, index: Int, count: Int) {
+internal fun rememberDraftPicture(item: DraftAttachment, side: Dp): PicturePhase {
     val file = item.attachment?.file?.takeIf { item.kind == DraftAttachment.Kind.IMAGE }
     // Its name is random, and it is no address: only the file is ever read.
-    val phase = rememberPicture(file?.name, SIDE, file)
-    // The picture stays while its sanitized copy, which takes its place, is read.
-    var thumbnail by remember { mutableStateOf<ImageBitmap?>(null) }
-    LaunchedEffect(phase) { if (phase is PicturePhase.Loaded) thumbnail = phase.image }
-    val shown = (phase as? PicturePhase.Loaded)?.image ?: thumbnail
+    val phase = rememberPicture(file?.name, side, file)
+    var last by remember { mutableStateOf<PicturePhase.Loaded?>(null) }
+    LaunchedEffect(phase) { if (phase is PicturePhase.Loaded) last = phase }
+    return if (phase is PicturePhase.Loaded) phase else last ?: if (item.isLoading) PicturePhase.Loading else phase
+}
+
+@Composable
+private fun Tile(item: DraftAttachment, index: Int, count: Int) {
+    val shown = (rememberDraftPicture(item, SIDE) as? PicturePhase.Loaded)?.image
     val spoken = attachmentPhrase(item, index, count)
     val fill = if (shown != null || item.kind == DraftAttachment.Kind.VIDEO) Color.Black else PubkyColors.Secondary
     Box(

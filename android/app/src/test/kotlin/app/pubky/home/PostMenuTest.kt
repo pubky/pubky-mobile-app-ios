@@ -75,11 +75,10 @@ class PostMenuTest {
         }
     }
 
-    /** iOS edits its articles too; Android has no editor for them yet. */
     @Test
     fun onlyWhatTheComposerWritesCanBeEdited() {
-        for (kind in listOf("short", "note", "link", "video", "image", "file")) assertTrue(kind, entries(nexusPost("1", kind = kind)).canEdit)
-        for (kind in listOf("long", "article", "collection", "one of tomorrow's")) assertFalse(kind, entries(nexusPost("1", kind = kind)).canEdit)
+        for (kind in listOf("short", "note", "link", "video", "image", "file", "long", "article")) assertTrue(kind, entries(nexusPost("1", kind = kind)).canEdit)
+        for (kind in listOf("collection", "one of tomorrow's")) assertFalse(kind, entries(nexusPost("1", kind = kind)).canEdit)
     }
 
     @Test

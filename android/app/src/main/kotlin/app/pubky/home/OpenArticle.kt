@@ -1,5 +1,7 @@
 package app.pubky.home
 
+import app.pubky.nexus.NexusFileDetails
+import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.PictureUrls
 import app.pubky.posttext.ArticleBlock
@@ -38,20 +40,32 @@ internal fun openArticle(post: TimelinePost, urls: PictureUrls?, cache: PostText
         cache.text(post.details.content)
         return null
     }
+    return openArticle(content, post.details.content, post.details, post.attachments, urls, cache)
+}
+
+/** The same for [content] that no post holds yet, or with which the post of [details] is being edited. */
+internal fun openArticle(
+    content: ArticleContent,
+    source: String,
+    details: NexusPostDetails?,
+    files: List<NexusFileDetails>,
+    urls: PictureUrls?,
+    cache: PostTextCache,
+): OpenArticle {
     val covers = urls?.let(::PostCovers)
     // A body can show one picture many times.
     val pictures = HashMap<String, String?>()
     val parts = cache.blocks(content.body).mapIndexedNotNull { index, block ->
         if (block !is ArticleBlock.Image) return@mapIndexedNotNull ArticlePart(index, block)
-        val url = pictures.getOrPut(block.address) { covers?.inBody(block.address, post.details, post.attachments) }
+        val url = pictures.getOrPut(block.address) { covers?.inBody(block.address, details, files) }
         // One that cannot be shown leaves no gap.
         url?.let { ArticlePart(index, block, it) }
     }
     return OpenArticle(
-        source = post.details.content,
+        source = source,
         content = content,
-        cover = covers?.article(content, post.details, post.attachments, isFull = true),
-        coverAddress = PostCovers.coverAddress(content, post.details),
+        cover = covers?.article(content, details, files, isFull = true),
+        coverAddress = PostCovers.coverAddress(content, details),
         parts = parts,
     )
 }

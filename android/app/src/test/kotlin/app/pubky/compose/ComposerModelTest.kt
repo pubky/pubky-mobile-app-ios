@@ -1,5 +1,6 @@
 package app.pubky.compose
 
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.ui.text.TextRange
@@ -237,11 +238,15 @@ class ComposerModelTest {
     private fun ComposerModel.asKeyboard(change: (TextFieldBuffer) -> Unit) = asUser(restartsKeyboard = false, change)
 
     private fun ComposerModel.asUser(restartsKeyboard: Boolean = true, change: (TextFieldBuffer) -> Unit) {
-        val buffer = MAIN_BUFFER.invoke(textField) as TextFieldBuffer
+        textField.asUser(inputTransformation, restartsKeyboard, change)
+        textChanged()
+    }
+
+    private fun TextFieldState.asUser(transformation: InputTransformation, restartsKeyboard: Boolean, change: (TextFieldBuffer) -> Unit) {
+        val buffer = MAIN_BUFFER.invoke(this) as TextFieldBuffer
         CLEAR_CHANGES.invoke(CHANGES.invoke(buffer))
         change(buffer)
-        COMMIT.invoke(null, textField, inputTransformation, restartsKeyboard, COMMIT.parameterTypes[3].enumConstants!!.first { "$it" == "MergeIfPossible" })
-        textChanged()
+        COMMIT.invoke(null, this, transformation, restartsKeyboard, COMMIT.parameterTypes[3].enumConstants!!.first { "$it" == "MergeIfPossible" })
     }
 
     @Test
@@ -719,6 +724,32 @@ class ComposerModelTest {
         model.saveDraft()
         runCurrent()
         assertNull(rig.store.read(VIEWER))
+    }
+
+    @Test
+    fun aWordComposedInAnArticlesTitleIsCutToWhatFitsAndAPasteIsRefusedWhole() = composing { rig ->
+        val model = rig.composer()
+        model.startArticle()
+        val title = checkNotNull(model.article).title
+        fun type(text: String, isComposed: Boolean) {
+            title.field.asUser(title.inputTransformation, restartsKeyboard = false) { buffer ->
+                val from = buffer.length
+                buffer.replace(from, from, text)
+                if (isComposed) COMPOSE.invoke(buffer, from, from + text.length, null)
+                buffer.selection = TextRange(from + text.length)
+            }
+            model.titleChanged()
+        }
+        type(a(98), isComposed = false)
+        type("abc", isComposed = false)
+        assertEquals(a(98), title.field.text.toString())
+        type("日本語", isComposed = true)
+        assertEquals("left alone meanwhile", a(98) + "日本語", title.field.text.toString())
+        assertFalse(model.canPublish)
+        // Another part takes the field away.
+        model.show(ArticleSection.CONTENT)
+        assertEquals(a(98) + "日本", title.field.text.toString())
+        assertNull(title.field.composition)
     }
 
     private companion object {
