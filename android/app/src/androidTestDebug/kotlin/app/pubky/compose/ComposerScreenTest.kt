@@ -164,6 +164,8 @@ class ComposerScreenTest {
             assertEquals(rig.target.getString(R.string.composer_a11y_audio, 1, 2, "A song with a long name.mp3"), described(TestTags.composerAttachment(0)))
             assertEquals(rig.target.getString(R.string.composer_a11y_loading_picture, 2, 2), described(TestTags.composerAttachment(1)))
             node(TestTags.COMPOSER_POST).assertIsNotEnabled()
+            // Up to the row, then along it: one call scrolls only the nearest of the two.
+            node(TestTags.COMPOSER_ATTACHMENTS).performScrollTo()
             val remove = node(TestTags.composerRemoveAttachment(1)).performScrollTo().assertIsDisplayed()
             assertEquals(string(R.string.composer_a11y_remove_attachment), described(TestTags.composerRemoveAttachment(1)))
             remove.performClick()
