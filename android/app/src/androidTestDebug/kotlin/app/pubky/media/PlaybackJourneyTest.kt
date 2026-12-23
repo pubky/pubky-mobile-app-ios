@@ -358,7 +358,7 @@ class PlaybackJourneyTest {
         onMain { playback.release() }
     }
 
-    /** The length an earlier answer told still holds, and Media3 goes on from where the file broke off instead of starting it over. */
+    /** The length an earlier answer told still holds after a second answer that tells none and breaks off too. */
     @Test
     fun aFileWhoseLengthOnlyTheFirstAnswerTellsIsAskedForAgain() {
         val starts = Collections.synchronizedList(mutableListOf<Int>())
@@ -374,7 +374,8 @@ class PlaybackJourneyTest {
         }
         waitFor { onMain { !playback.isPlaying } }
         onMain { assertFalse(playback.hasFailed) }
-        assertEquals(List(3) { it * LESS_THAN_A_FRAME }, synchronized(starts) { starts.toList() })
+        // Media3 takes nothing as read before it has a whole frame, so each request is for the start.
+        assertEquals(listOf(0, 0, 0), synchronized(starts) { starts.toList() })
         onMain { playback.release() }
     }
 
