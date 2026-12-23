@@ -41,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -173,6 +174,14 @@ internal fun ComposerContent(model: ComposerModel, pickers: ComposerPickers, can
         val caret = remember { CaretPlace() }
         var room by remember { mutableStateOf(IntSize.Zero) }
         LaunchedEffect(isLow, room) { if (isLow) caret.bringIntoView() }
+        var wasLow by remember { mutableStateOf(isLow) }
+        LaunchedEffect(isLow) {
+            if (wasLow == isLow) return@LaunchedEffect
+            wasLow = isLow
+            // The header has left the scrolling column or come into it, which moved the text under the same offset. Known once that is laid out.
+            withFrameNanos {}
+            caret.bringIntoView()
+        }
         val barHeight = maxHeight / if (isLow) 4 else 2
         Column(Modifier.fillMaxSize()) {
             ComposerTopBar(model, cancel)

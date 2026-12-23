@@ -24,6 +24,9 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -32,6 +35,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextInputSelection
 import androidx.compose.ui.test.then
@@ -232,6 +236,48 @@ class ComposerScreenTest {
         node(TestTags.COMPOSER_ARTICLE_BODY).performTextInputSelection(TextRange(100))
         assertCaretStaysInSight(TestTags.COMPOSER_ARTICLE_BODY, TextRange(100))
         reach(TestTags.COMPOSER_TAG_FIELD)
+    }
+
+    @Test
+    fun aCaretAtTheTopStaysInSightWhenTheKeyboardCloses() {
+        showArticle()
+        val body = TestTags.COMPOSER_ARTICLE_BODY
+        node(body).performTextInput("a ".repeat(500))
+        node(body).performTextInputSelection(TextRange(500))
+        keyboard = KEYBOARD
+        waitFor { isCaretInSight(body) }
+        compose.waitForIdle()
+
+        // The title line and the tabs leave the column over it, so the same offset would show what is under its line.
+        scrollToCaret(body)
+        assertTrue("${caretLine(body)}", isCaretInSight(body))
+        keyboard = 0.dp
+        compose.waitForIdle()
+        assertTrue("${caretLine(body)}", isCaretInSight(body))
+        node(body).assertIsFocused()
+
+        // Another height of the same layout leaves the place that was scrolled to.
+        scrollToCaret(body, past = 200.dp)
+        assertFalse("${caretLine(body)}", isCaretInSight(body))
+        val top = caretLine(body).first.top
+        keyboard = 30.dp
+        compose.waitForIdle()
+        assertEquals(top, caretLine(body).first.top, 1f)
+    }
+
+    /** Scrolls the part until the caret's line is the first one seen, or [past] it. */
+    private fun scrollToCaret(field: String, past: Dp = 0.dp) {
+        val (line, room) = caretLine(field)
+        val by = line.top - room.top + with(compose.density) { past.toPx() }
+        compose.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag(field)), useUnmergedTree = true)
+            .performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
+        compose.waitForIdle()
+        assertEquals(room.top - (by - (line.top - room.top)), caretLine(field).first.top, 2f)
+    }
+
+    private fun isCaretInSight(field: String): Boolean {
+        val (line, room) = caretLine(field)
+        return line.top >= room.top - 1 && line.bottom <= room.bottom + 1
     }
 
     @Test

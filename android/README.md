@@ -2043,7 +2043,7 @@ that is shown; the body is its text and the cover its one attachment. So everyth
 - **"Edit post"** on the viewer's own article opens the title and the body, without Header and without tags; the cover stays as it is. An article
   whose envelope cannot be read opens as plain text, `long` or not, as on iOS: the field holds 2,000 characters of it or what it had, and only a whole envelope can be saved.
 - **A draft** comes back as an article with its title, body, tags and half-typed tag, and without its cover, as on iOS. One saved by a version without articles still opens.
-- **A rotation** keeps the part, both texts with their carets, and the cover.
+- **A rotation** keeps the part, both texts with their carets, and the cover. Nothing gives the title the focus back, and whether the focus or the keyboard survives is not tested.
 
 **Long bodies.** On the JVM of a development machine a letter typed into 50,000 characters usually costs the model under a millisecond, and 7 ms at most when the result
 has to be cut; what takes longer (hashtags, the check before a publish and the preview, up to 50 ms) runs in the background. The field itself lays its whole text out again for
@@ -2063,7 +2063,8 @@ Where Android departs from iOS, and why:
 - TalkBack is offered no link actions in the preview, as its links do nothing. Picking a cover clears the line of the last failure, as attaching does in a post.
 
 **On a low screen**, less than 200 dp over the keyboard and twice that with twice the text size, the title line and the tabs scroll with the part and the failure line takes a quarter of the
-height at most; Cancel and Publish Article stay. The field keeps its focus, and its caret's line is brought into sight. `ComposerScreenTest` checks that line at 320 x 480 dp with twice the text size, also after a
+height at most; Cancel and Publish Article stay. When one layout takes the other's place the field keeps its focus and its caret's line is
+brought into sight; another height of the ordinary layout moves nothing. `ComposerScreenTest` checks that line at 320 x 480 dp with twice the text size, also after a
 failed publish, with a keyboard of 260 dp that the test makes up as window insets. CI's emulator reports a hardware keyboard and may never show its own: the run's output says so
 (`device-keyboard`), and no real keyboard has been checked by hand.
 
