@@ -18,6 +18,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -55,10 +56,13 @@ import app.pubky.moderation.LocalProtections
 import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
+import app.pubky.preferences.LocalViewerPreferences
 import app.pubky.profile.EditProfileRoute as EditProfileScreen
 import app.pubky.profile.LocalOwnProfile
 import app.pubky.profile.UserProfileRoute
 import app.pubky.search.SearchRoute
+import app.pubky.settings.PreferencesErrorBanner
+import app.pubky.settings.SettingsRoute
 import app.pubky.social.LocalFollows
 import app.pubky.social.LocalTagging
 import app.pubky.ui.Announcements
@@ -114,6 +118,8 @@ fun PubkyApp(
     val postActions = remember(feed, composers) { if (feed == null || composers == null) null else ComposerActions(composers, feed.ownPosts, feed.reader, leave = navController::closePost) }
     val announcer = remember { Announcer() }
     val ownProfile = composers?.profile
+    // Who cannot write has nothing to change them with.
+    val preferences = feed?.preferences?.takeIf { composers != null }
     val editProfile: (() -> Unit)? = remember(navController, ownProfile) { if (ownProfile == null) null else ({ navController.openEditProfile() }) }
     CompositionLocalProvider(
         LocalPictures provides feed?.pictures,
@@ -124,6 +130,7 @@ fun PubkyApp(
         LocalFollows provides composers?.follows,
         LocalTagging provides composers?.tagging,
         LocalOwnProfile provides composers?.profile,
+        LocalViewerPreferences provides preferences,
         LocalAnnouncer provides announcer,
         LocalOpenTag provides openTag.takeIf { feed != null },
     ) {
@@ -164,6 +171,8 @@ fun PubkyApp(
                                         SearchRoute(feed.reader, feed.recentSearches, openPost, openProfile)
                                     destination == TopLevelDestination.Profile && reader != null ->
                                         UserProfileRoute(reader, reader.viewer, openPost, openProfile, back = null, signOut = signOut, edit = editProfile)
+                                    destination == TopLevelDestination.Settings && reader != null && preferences != null ->
+                                        SettingsRoute(preferences, reader, openProfile, signOut, editProfile)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                                 }
                             }
@@ -220,6 +229,7 @@ fun PubkyApp(
                 val unfollowed = follows?.lastError
                 val untagged = tags?.lastError
                 val undeleted = deleted?.lastError
+                val unsaved = preferences?.failure?.collectAsStateWithLifecycle()?.value
                 val unchanged = ownProfile?.lastError
                 // One at a time, in iOS's order: the next has its time after it, and the notice last.
                 if (unfollowed != null) {
@@ -228,6 +238,8 @@ fun PubkyApp(
                     TagErrorBanner(untagged, tags::dismissError, Modifier.padding(padding))
                 } else if (undeleted != null) {
                     WriteErrorBanner(undeleted, deleted::dismissError, Modifier.padding(padding))
+                } else if (unsaved != null) {
+                    PreferencesErrorBanner(unsaved, preferences::dismissFailure, Modifier.padding(padding))
                 } else if (unchanged != null) {
                     ProfileErrorBanner(unchanged, ownProfile::dismissError, Modifier.padding(padding))
                 } else {

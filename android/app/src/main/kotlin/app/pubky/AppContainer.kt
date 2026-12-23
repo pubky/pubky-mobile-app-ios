@@ -18,6 +18,7 @@ import app.pubky.nexus.V1MediaNames
 import app.pubky.pictures.PictureSource
 import app.pubky.pictures.PictureUrls
 import app.pubky.pictures.Pictures
+import app.pubky.preferences.ViewerPreferences
 import app.pubky.rustadapter.PublicReads
 import app.pubky.search.RecentSearchStore
 import app.pubky.session.SessionLogin
@@ -50,6 +51,8 @@ class HomeFeedSource(
     val composers: Composers.Factory? = null,
     /** Null remembers searches for the life of the process. */
     val recentSearches: RecentSearchStore? = null,
+    /** What [policy] answers from, for the viewer to change; null where that is fixed. */
+    val preferences: ViewerPreferences? = null,
 )
 
 /**
@@ -111,7 +114,15 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
     /** What the shell shows; null in a build without a feed. */
     @Synchronized
     fun feed(context: Context): Feed? = builtFeed ?: homeFeedSource?.let { source ->
-        Feed(checkNotNull(homeReader), checkNotNull(protections), pictures(context), source.login, source.composers, source.recentSearches).also { builtFeed = it }
+        Feed(
+            checkNotNull(homeReader),
+            checkNotNull(protections),
+            pictures(context),
+            source.login,
+            source.composers,
+            source.recentSearches,
+            source.preferences,
+        ).also { builtFeed = it }
     }
 
     fun homeUiState(): HomeUiState = HomeUiState(titleRes = R.string.app_name)

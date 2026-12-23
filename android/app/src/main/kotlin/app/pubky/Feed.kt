@@ -5,6 +5,7 @@ import app.pubky.compose.OwnPosts
 import app.pubky.moderation.Protections
 import app.pubky.nexus.NexusReader
 import app.pubky.pictures.Pictures
+import app.pubky.preferences.ViewerPreferences
 import app.pubky.search.RecentSearchStore
 import app.pubky.search.RecentSearches
 import app.pubky.session.SessionLogin
@@ -21,6 +22,8 @@ class Feed(
     composers: Composers.Factory? = null,
     /** Where searches are remembered; null remembers them in this feed only. */
     recentSearches: RecentSearchStore? = null,
+    /** What the viewer sets and whom they mute, where they can change it. */
+    val preferences: ViewerPreferences? = null,
 ) {
     /** What the viewer did in this login that Nexus does not know yet. */
     val ownPosts = OwnPosts(reader, login)

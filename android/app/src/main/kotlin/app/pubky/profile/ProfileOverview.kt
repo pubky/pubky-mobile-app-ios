@@ -86,6 +86,9 @@ import app.pubky.nexus.NexusUser
 import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
+import app.pubky.preferences.LocalViewerPreferences
+import app.pubky.preferences.ViewerPreferencesState
+import app.pubky.settings.SettingsTags
 import app.pubky.social.LocalTagging
 import app.pubky.social.TagTarget
 import app.pubky.ui.Avatar
@@ -206,9 +209,9 @@ private fun FailedProfile(error: NexusException, signOut: (() -> Unit)?, retry: 
 }
 
 /**
- * iOS `ProfileHeaderView` without Mute: the avatar, the name, the short pubky and the follower count,
- * whether they follow the viewer, the bio, the pills that copy the pubky, share the profile and follow them, and the
- * status. The viewer's own has Edit profile and Sign out in the place of Follow, and a button for the status where it can be changed.
+ * iOS `ProfileHeaderView`: the avatar, the name, the short pubky and the follower count,
+ * whether they follow the viewer, the bio, the pills that copy the pubky, share the profile, follow and mute them, and the
+ * status. The viewer's own has Edit profile and Sign out in the place of Follow and Mute, and a button for the status where it can be changed.
  */
 @Composable
 private fun ProfileHeader(
@@ -258,7 +261,10 @@ private fun ProfileHeader(
         if (details.bio.isNotEmpty()) Bio(details.bio, mentionNames, openPost, openProfile)
         Pills(details.id, large)
         if (!isOwn) {
-            FollowPill(user)
+            Sharing(large, Spacing.s3) { pill ->
+                FollowPill(user, pill)
+                MutePill(details.id, pill)
+            }
         } else if (edit != null || signOut != null) {
             Sharing(large, Spacing.s3) { pill ->
                 if (edit != null) HeaderPill(R.string.edit_profile_title, R.drawable.ic_pencil, edit, pill.testTag(TestTags.PROFILE_EDIT))
@@ -279,6 +285,20 @@ private fun StatusLine(status: String?) {
         style = NameStyle,
         color = PubkyColors.Foreground,
         modifier = Modifier.padding(vertical = Spacing.s1),
+    )
+}
+
+/** Only where the viewer's mutes are known and can be written. */
+@Composable
+private fun MutePill(pubky: String, modifier: Modifier) {
+    val preferences = LocalViewerPreferences.current ?: return
+    val state by preferences.state.collectAsStateWithLifecycle()
+    val isMuted = pubky in ((state as? ViewerPreferencesState.Known)?.mutedAuthors ?: return)
+    HeaderPill(
+        if (isMuted) R.string.unmute else R.string.mute,
+        R.drawable.ic_megaphone_off,
+        { preferences.setMuted(pubky, !isMuted) },
+        modifier.testTag(SettingsTags.PROFILE_MUTE),
     )
 }
 

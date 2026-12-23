@@ -12,8 +12,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
-  the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only; the others,
-  and these three elsewhere, show one shared "Coming soon" screen. Only the debug build
+  the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only, and [Settings](#settings) in the debug build only; Collections,
+  and these four elsewhere, show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
   restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
@@ -31,7 +31,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - Search, in the debug and benchmark builds only, on the same data (see [Search](#search)): tags, people and posts for a text, and what carries the chosen tags.
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
   reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
-  [Moderation and mutes](#moderation-and-mutes)). For the synthetic feed the setting and the mutes are fixed values.
+  [Moderation and mutes](#moderation-and-mutes)). Both are the viewer's to change.
 - Another user's profile, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
   links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)), and profiles and posts tagged ([Tagging](#tagging)).
@@ -75,8 +75,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   callback links. Only the debug build's real account opens a wallet (see [Wallet hand-off](#wallet-hand-off)).
 - The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state.
   Only the debug build constructs it (see [Account engine](#account-engine)).
-- The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and the code that changes
-  them there, which no screen calls yet (see [Viewer preferences](#viewer-preferences)).
+- The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and changed
+  there from [Settings](#settings) and, for a mute, a profile (see [Viewer preferences](#viewer-preferences)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
   one in, or an article with a cover. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
   [real account](#real-account-debug), which writes to its own homeserver and has not met one yet (see
@@ -911,7 +911,7 @@ and `PostCardSemanticsTest` (emulator).
 
 ### Profile
 
-`app.pubky.profile` is a user's profile, where only [following](#following) and [tagging](#tagging) them write, and the viewer's own, [which they change](#own-profile-and-status) and [edit](#edit-profile): the iPhone app's `UserProfileView` with `UserProfileModel` and
+`app.pubky.profile` is a user's profile, where only [following](#following), muting and [tagging](#tagging) them write, and the viewer's own, [which they change](#own-profile-and-status) and [edit](#edit-profile): the iPhone app's `UserProfileView` with `UserProfileModel` and
 `ProfileScreenModel` (`ProfileViewModel`, `ProfileTab`), `UserListModel` (`UserListViewModel`: followers, following and
 friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
 Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug build can reach it.
@@ -920,6 +920,8 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
   with its links, a pill that copies the pubky, one that shares the pubky.app address, and the status; "Tagged as"; the
   links; and the first posts. The other tabs are titled lists with their counts and iOS's empty texts. Articles and collections
   have the [cards](#articles-and-collections) they have on Home.
+- Mute, or Unmute, stands beside Follow in another person's header where the viewer can write ([Changing](#changing)). Home and the lists of posts
+  follow at once; the muted person's own profile still opens.
 - Links in the Links section: a web address opens in the browser, after ["Leave Pubky?"](#leave-pubky) unless it is on pubky.app, `mailto:` and `tel:` in the mail app and the dialler, and
   a pubky.app address of a profile or post in the app. Any other scheme has no row.
 - A pubky Nexus does not know says "This content isn't available." with Retry; its tabs still open.
@@ -940,7 +942,7 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 
 Where it departs from iOS:
 
-- No Mute yet: it writes. The avatar does not enlarge yet.
+- The avatar does not enlarge yet.
 - The viewer's own profile has no Notifications.
 - Where nothing can be written, tags are labels and "Tagged as" without any says "No tags yet"; else it has [chips and a "+"](#tagging), as iOS. A nameless profile's title is "Unnamed", where
   iOS's is empty.
@@ -1185,8 +1187,8 @@ Covered by `ArticleContentTest`, `ArticleMarkdownTest`, `OpenArticleTest`, `Post
 
 - A post is moderated when the moderation account is a tagger of one of the configured labels, exactly
   (`ModerationRules`; the values, iOS's, are in `NexusConfiguration.moderation`). Never with an empty account id.
-- `ViewerPolicy` is where the viewer's choices come in, read only: the blur setting and the muted authors. The synthetic feed's is
-  `SyntheticViewerPolicy`; a real account's are its own ([Viewer preferences](#viewer-preferences)). Without a policy the blur is on.
+- `ViewerPolicy` is where the viewer's choices come in, read only: the blur setting and the muted authors. The debug app's synthetic feed starts
+  with `SyntheticViewerPolicy`, which is all the benchmark's has, and follows what is changed in Settings; a real account's are its own ([Viewer preferences](#viewer-preferences)). Without a policy the blur is on.
 - A moderated post shows a placeholder (`ModeratedContent`) for its text, attachments, title and cover, in a list, on its own screen, reposted
   and as the parent of a reply; its author, tags and counts stay. A moderated collection's card is the placeholder alone. What is
   blurred is decided while composing, so the content is never drawn first. The placeholder's blurred filler is a fixed text, not
@@ -1285,10 +1287,11 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   friends today. What is asked for all time takes five times as long, so that a choice made after it is answered first.
 - Writing (only in the debug app, `ScriptedWrites`): the "+", articles, the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
-  failOnce` makes the next post, deletion, or change of a follow or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files and an article with a cover, `failUpload`
-  refuses the next file, also a new avatar, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. What was
+  failOnce` makes the next post, deletion, or change of a follow, a mute, the settings or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files and an article with a cover, `failUpload`
+  refuses the next file, also a new avatar, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. `refusePreference` refuses the next change of a setting or a mute for good. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so (`index`, and `indexProfile` for a profile).
-  The map starts with the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`).
+  The map starts with the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`), a settings file and the mute of the synthetic feed's muted author.
+  Settings and mutes begin anew with each process.
 
 Where Android departs from iOS, and why:
 
@@ -1302,7 +1305,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `SettingsJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest`, `ArticleJourneyTest`, `LongArticleComposerTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1828,6 +1831,10 @@ where `force-stop` and `-S` do not.
 | Edit | Profile, Edit profile: change the bio, add a link, Save Profile | "Profile updated" and the profile with both at once; the same after a refresh a minute later and on web, where the name, status and picture are as before | not run |
 | Edit beside another client | Open the form here, set a status on web, change the bio here and save | Both, here a minute later and on web | not run |
 | Edit offline | Change the name, `airplane-mode enable`, save; `disable`, save again | "Could not update profile" and "Try again!" with the name still typed; then the new name, also on the viewer's cards in Home | not run |
+| Settings | Settings, Platform notifications: switch one off; then another on web; come back to the app after a minute | Both are off in both, and on web nothing else has changed | not run |
+| Settings offline | `airplane-mode enable`, switch one; `disable`, leave the app and come back | "Your change is saved on this device…" and the switch stays; then web has it | not run |
+| Mute | Mute someone from their profile; unmute them on web; come back to the app | Their posts leave Home at once; on web they are muted; then they are back, and not among Muted users | not run |
+| Backup | Settings, "Open Pubky Ring", with Ring installed and without | Ring opens; without it the notice, whose button opens Google Play | not run |
 | Avatar | Edit profile, tap the picture, pick a photo taken with the camera's location on, move it, Done, Save Profile | The new picture at once in the header and on your posts in Home; on web a few minutes later, and the file there, downloaded, has no place in it (`exiftool`) | not run |
 | Avatar and another account | After that sign out, and sign in with another account | Nowhere the first account's picture; `noBackupFilesDir/attachments` is empty | not run |
 | Retry after offline | Write a post, `airplane-mode enable`, Post; `disable`, Post again. Offline, delete a post | "Could not create post. Try again.", then one post, not two; the deleted post comes back with "Couldn't reach your homeserver…" | not run |
@@ -2559,6 +2566,33 @@ Tests (`src/test/`): `ViewerPreferencesReaderTest` (paths, the fallback, parsing
 `ViewerPreferencesTest` (failures and reconnect, restart, account switch, late answers, sign-out). `ViewerSettingsTest` has the exact bytes of the
 file, `PreferenceChangesTest` the changes: two clients in turn over one homeserver, refusals, lost answers, offline and back, quick presses, an old listing, a login that ends during a write.
 `ListAllPagesTest` in `rust-adapter` covers the paging, `SocialObjectsContractTest` a mute's paths and bytes from the real crate. [The testnet run](#the-account-against-a-testnet) reads both halves from a homeserver.
+
+## Settings
+
+`SettingsRoute` (`app.pubky.settings`) is iOS's `SettingsView`, opened by the bottom bar's Settings where the viewer can write; elsewhere that
+destination is still "Coming soon". A bar of tabs, then the open tab's card, in iOS's order and words:
+
+| Tab | Holds |
+|-----|-------|
+| Account | Sign out (a signed-in account only, at once, as on the own profile), Edit profile ([the form](#edit-profile)), and "Backup your account", which opens Pubky Ring |
+| Platform notifications | Nine switches. They are only stored: Android has no list of notifications yet |
+| Privacy and Safety | "Show confirmation before redirecting" ([Leave Pubky?](#leave-pubky)) and "Blur censored posts or profile pictures" ([Moderation and mutes](#moderation-and-mutes)); both count at once |
+| Muted users | Everyone muted, by name, each opening their profile, with Unmute, then "Unmute all users" |
+
+- Every change is [`ViewerPreferences`](#changing)' to make. One that fails is told in the banner every failed write has, and the text says whether it was taken back or kept.
+- "Open Pubky Ring" finds Ring as a sign-in does ([Wallet hand-off](#wallet-hand-off)): the new app first, then the old one, with iOS's `pubkyring://`.
+- The open tab survives a rotation, another destination and the end of the process. Profiles and Edit profile open on Settings' own back stack; a saved profile shows the
+  viewer's own profile, as on iOS.
+- Accessibility: each tab says its title and whether it is selected. A switch's whole row is one item, with its label, its role and its state. From one and a half times the text size on, Unmute stands under the person.
+
+Where it departs from iOS:
+
+- No "Delete your account" (parity row S6) and no FAQ or legal tab yet.
+- When Ring is missing or does not open, a notice says so, and for a missing one offers its Google Play page; iOS does nothing.
+- The text for a failed mute says it was undone. iOS says it was kept on the device, although it takes it back.
+- Before the synthetic feed has read its preferences, for a moment after the start, the tabs that need them are empty.
+
+Covered by `SettingsJourneyTest` (emulator).
 
 ## Never committed
 
