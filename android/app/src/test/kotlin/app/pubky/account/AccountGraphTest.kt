@@ -1,5 +1,6 @@
 package app.pubky.account
 
+import app.pubky.attachments.AttachmentScratch
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
@@ -32,12 +33,14 @@ import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.junit.runners.Parameterized
+import java.io.IOException
 
 private const val OTHER = "synthetic-other"
 
@@ -56,6 +59,7 @@ class AccountGraphTest(private val isImmediate: Boolean) {
         val scope = CoroutineScope(SupervisorJob() + if (isImmediate) MainLikeDispatcher(io) else io)
         val client = FakeGrantClient()
         val publicReads = mutableListOf<String>()
+        val attachments = AttachmentScratch(disk.root.resolve("attachments"))
         val drafts = ComposerDraftStore(disk.root.resolve("composer-drafts"), io)
         val graph = AccountGraph(
             scope = scope,
@@ -68,11 +72,13 @@ class AccountGraphTest(private val isImmediate: Boolean) {
             profileMarks = ProfileMarkStore(disk.root.resolve("profile-exists"), io),
             preferencesStore = ViewerPreferencesStore(disk.root.resolve("viewer-preferences"), io),
             drafts = drafts,
+            attachments = attachments,
             getPublic = {
                 publicReads += it
                 if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound()
             },
             clock = FakeClock { test.currentTime },
+            ioDispatcher = io,
         )
         val state get() = graph.engine.state.value
         val preferences: ViewerPreferencesState get() = graph.preferences.state.value
@@ -292,5 +298,19 @@ class AccountGraphTest(private val isImmediate: Boolean) {
         process.drafts.write(PUBKY, draft)
         signIn(process, session(OTHER))
         assertNull("as every other record of it", process.drafts.read(PUBKY))
+    }
+
+    @Test
+    fun aSignOutRemovesTheFilesPickedForADraftAndStopsTheCopiesUnderWay() = onProcess { process ->
+        restore(process, session())
+        val directory = disk.root.resolve("attachments")
+        val generation = process.attachments.generation
+        process.attachments.create(generation).second.close()
+        assertEquals(1, directory.list().orEmpty().size)
+
+        process.graph.engine.signOut()
+        runCurrent()
+        assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+        assertThrows("a copy that began before", IOException::class.java) { process.attachments.create(generation) }
     }
 }

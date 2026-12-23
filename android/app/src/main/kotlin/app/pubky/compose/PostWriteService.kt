@@ -4,6 +4,7 @@ import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.InvalidObjectException
+import app.pubky.rustadapter.PostFile
 import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.NotSignedInException
@@ -29,7 +30,7 @@ data class PreparedPost(
     val parentUrl: String?,
     /** The post this one reposts or quotes. */
     val repostedUrl: String?,
-    /** The files the post has, by their URLs. Only an edited post has any yet. */
+    /** The files the post has, by their URLs. */
     val attachments: List<String>,
     /** The tags to write once the post is accepted, as they are stored. None for an edit. */
     val tagLabels: List<String>,
@@ -65,7 +66,8 @@ class PostWriteService(
     override fun storedLabel(label: String): String? = objects.tagLabel(label)
 
     /**
-     * Makes a post; nothing is sent. [parent] makes it a reply and [original] a repost, which alone may have no text.
+     * Makes a post; nothing is sent. [parent] makes it a reply and [original] a repost. Only a repost and a post with
+     * [attachments] may have no text. The attachments keep their order; [app.pubky.attachments.AttachmentPublisher] uploads them.
      * [WriteException.Rejected] for a text that is empty or too long, a tag that is no valid label, or too many tags.
      */
     override fun prepare(
@@ -73,15 +75,16 @@ class PostWriteService(
         parent: PostRef?,
         original: PostRef?,
         explicitTags: List<String>,
+        attachments: List<PostAttachment>,
     ): PreparedPost {
-        checkLength(content, mayBeEmpty = original != null)
+        checkLength(content, mayBeEmpty = original != null || attachments.isNotEmpty())
         val explicit = explicitTags.map { objects.tagLabel(it) ?: throw WriteException.Rejected() }.distinct()
         if (explicit.size > limits.tags) throw WriteException.Rejected()
         return built {
-            val kind = ComposeRules.inferKind(ComposeRules.trimmed(content))
+            val kind = ComposeRules.inferKind(ComposeRules.trimmed(content), attachments.map { it.mimeType })
             val parentUrl = parent?.let { objects.postUrl(it.author, it.id) }
             val originalUrl = original?.let { objects.postUrl(it.author, it.id) }
-            val version = objects.createPost(login.owner, content, kind.wire, parentUrl, originalUrl)
+            val version = objects.createPost(login.owner, content, kind.wire, parentUrl, originalUrl, attachments.map { PostFile(it.url, it.name) })
             val hashtags = ComposeRules.hashtagLabels(StoredPost.read(version.json).content, objects::tagLabel)
             prepared(version, ComposeRules.mergeTagLabels(explicit, hashtags, limits.tags))
         }

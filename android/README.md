@@ -1044,7 +1044,7 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 - A file that cannot be fetched or played goes back to Play with "Couldn't play this file." under it; Play tries again from where it was, or from the
   start when that play had got no further (within half a second), so that a place that cannot be decoded does not block the file. A network failure is
   retried up to three times in a row first, counted anew after progress; an answer that says no is not, and neither is a file that breaks off
-  when neither its length nor its duration is known, because Media3 would start it over for ever. A failure while paused (the system can take the decoder) only goes back to Play.
+  when neither its length, from any answer since Play, nor its duration is known, because Media3 would start it over for ever. A failure while paused (the system can take the decoder) only goes back to Play.
 - TalkBack: a card stays one item and offers "Play video …", "Play …" or "Pause …" for its first six videos and audio files, and, once a video is
   open, a jump of 10 seconds either way. They come out of the 24 actions its links and files share. On a page of the viewer the button and the position are controls.
 - Media3 brings two permissions, which the manifest removes: `ACCESS_NETWORK_STATE` and `WAKE_LOCK`.
@@ -1515,7 +1515,7 @@ to. The engine must be given a scope on the main thread, one per process.
   session is installed, where iOS installs first: installed, it could be refused or signed out of while this writes, and
   the write would bring a deleted record back. It does so after a sign-in too, iOS only after a restore.
 - **Sign-out.** The holder and the state first, then the migration's records and the profile marks, both other records and
-  the rest of the account's data (`AccountData.removeAll`, which nothing else calls: the viewer preferences' copies, the [drafts](#drafts), and the real feed's cache and pictures),
+  the rest of the account's data (`AccountData.removeAll`, which nothing else calls: the viewer preferences' copies, the [drafts](#drafts), the files [picked](#attachments) for them, and the real feed's cache and pictures),
   then the revocation, which nothing waits for. A new sign-in waits for deletions still running, so none can take its
   record. As on iOS, `signOut` does nothing in `Starting`, `WaitingForWallet` (which has `cancelSignIn`) and `Restoring`, nor in
   `Migrating`, which has `signOutFromMigration`. The migration's records go first, as on iOS, so an app killed later in
@@ -1819,7 +1819,8 @@ is copied into the rules, where iOS asks the system's detector.
 sign-out or a switch of accounts nothing more is written, not even by a later login of the same pubky. A prepared post carries
 the login it was made in, and the service of any other login refuses it and its tags.
 
-1. `prepare` makes the post, a reply or a repost, once per attempt, and sends nothing. The crate mints the id from the time.
+1. `prepare` makes the post, a reply or a repost, once per attempt, and sends nothing. The crate mints the id from the time. A post with
+   [attachments](#attachments) needs no text, and their types decide its kind when the text has no link.
 2. `publish` PUTs that object at its own URL. A failure may be a lost answer, so the caller keeps the object and sends the same
    one again: it overwrites itself, and there is one post.
 3. `writeTags` runs once the post was accepted, one PUT per tag. A tag that fails is reported and does not fail the post. A plain
@@ -2064,7 +2065,7 @@ The composer records what is published and edited, and [`Composers.delete`](#the
 reopens without a request), the text, the tags and the tag being typed. There is none of an edit and no photo in it. One file per account in
 `noBackupFilesDir/composer-drafts`, written as the [viewer preferences](#viewer-preferences) are (`AccountFiles`, which both use).
 A damaged draft, or one that names another account, counts as none. An explicit sign-out removes every draft after the preferences
-and before the cached feed; a login that ended by itself leaves it for the same account. The activation of another account removes it, as
+and before the attachments and the cached feed; a login that ended by itself leaves it for the same account. The activation of another account removes it, as
 it does everything kept for the one before; iOS keeps it. The composer over the synthetic feed keeps its own in `composer-drafts-synthetic`.
 
 Tests: `ComposerDraftStoreTest`, and `AccountGraphTest` for the ends of a login.
@@ -2072,11 +2073,12 @@ Tests: `ComposerDraftStoreTest`, and `AccountGraphTest` for the ends of a login.
 ## Attachments
 
 `app.pubky.attachments` turns a picked photo or file into what a post uploads: iOS's `PubkyApp/Media/` and
-`AttachmentIntake`. No build constructs any of it, and there is no picker or screen yet.
+`AttachmentIntake`. There is no picker or screen yet, and no build uploads anything.
 
 **`AttachmentScratch`** is the drafts' files, in `noBackupFilesDir/attachments` under random names. A file is deleted when its
-attachment is dropped (`remove`). `purge` empties the directory and also stops the copies under way; it is for the start of the
-process and an explicit sign-out. The next slice has to call it in both places, with one instance for the process.
+attachment is dropped (`remove`). `purge` empties the directory and also stops the copies under way. That works within one instance, so
+there is one per process (`AttachmentScratch.of`). The debug build's application purges it when the process starts, and `AccountGraph` at an
+explicit sign-out, after the drafts and before the cached feed. A login that ends by itself leaves the files to whoever holds them.
 
 **`AttachmentIntake`** takes a pick (`UriContent`) and answers with an attachment or a typed refusal.
 
@@ -2129,9 +2131,25 @@ made with those addresses, `upload` stores the files, and the caller sends the p
   same account is back. What `describe` and `upload` answer names that login too, and a service for another refuses to upload it and
   rolls nothing of it back.
 
-When to roll back, that a post sent again never is, and the table of the files a post owns belong to the slice that joins this to the post.
+**`AttachmentPublisher`** joins the parts for one login: iOS's `MediaWriteService.publish` and `resend`. `publish` sanitizes the pictures, makes
+the post, uploads the files, and sends the post and then its tags. What a failure means for the next try depends on how the post was answered:
 
-Tests: `AttachmentUploadServiceTest`, `AttachmentTypesTest` and `AttachmentIntakeTest` (JVM); `RustMediaFilesTest` (`rust-adapter`) and
+| The post | Its files | The next try |
+|----------|-----------|--------------|
+| Was never sent: a picture that cannot be prepared, or a failed upload | What was stored stays | `publish`: a new post, uploaded again |
+| Was definitely refused: a 4xx but 408, or a 507 | Those the check found absent are deleted (`rollback`) | `publish` |
+| May be stored: no answer, a 408 or any other 5xx (`PostOutcomeUnknownException`) | Kept | `resend`: the same post, nothing uploaded, and nothing ever rolled back, whatever the answer |
+
+A cancel sends nothing more and rolls nothing back. A 401 that the session may recover from comes without a status, as on iOS, and counts as
+"may be stored": that can leave a file behind and never deletes one too many.
+
+Two posts of one login can have the same file, and so the same address. A first try therefore has the publisher to itself from the first check of
+its files until its post is answered and, if it was refused, rolled back; the next one waits. By then the file is gone, and the second uploads it,
+or it is there, and the second never deletes it. This needs one publisher per login. iOS does not wait. Neither covers another device, or a
+deletion whose answer was lost and that the homeserver carries out late.
+
+Tests: `AttachmentPublisherTest` (JVM: the order, both kinds of failure, sending again, two posts with one file, a cancel and the login's end),
+`AttachmentUploadServiceTest`, `AttachmentTypesTest` and `AttachmentIntakeTest` (JVM); `RustMediaFilesTest` (`rust-adapter`) and
 `StagedUploadTest`, the descriptor from a path and what staging and hashing 100 MiB allocate; the testnet's `deleteLeavesNothing`, a real
 upload and rollback; `StagingTest` over the platform's resolver and pipes and the system's
 media store, with what staging 100 MiB allocates, and `PicturePreparerTest`, which reads the bytes of what would be uploaded (emulator).

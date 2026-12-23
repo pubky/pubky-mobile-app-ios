@@ -1,6 +1,7 @@
 package app.pubky.rustadapter
 
 import app.pubky.rustadapter.ffi.SpecsException
+import app.pubky.rustadapter.ffi.V1Attachment
 import app.pubky.rustadapter.ffi.V1PostObject
 import app.pubky.rustadapter.ffi.createTag
 import app.pubky.rustadapter.ffi.postUri
@@ -33,6 +34,11 @@ data class PostVersion(
     val json: String,
 ) {
     override fun toString(): String = "PostVersion(<redacted>)"
+}
+
+/** A file a post has: its address, and the name it is shown under. */
+data class PostFile(val url: String, val name: String) {
+    override fun toString(): String = "PostFile(<redacted>)"
 }
 
 /**
@@ -68,9 +74,17 @@ interface SocialObjects {
 
     /**
      * A new post, its text trimmed. Every call makes another id, so a post that has to be sent again is kept, not made again.
-     * [kind] is the v1 name (`note`, `link`, …); [parent] and [embed] are [postUrl]s. Throws [InvalidObjectException].
+     * [kind] is the v1 name (`note`, `link`, …); [parent] and [embed] are [postUrl]s; [files] keep their order. Throws
+     * [InvalidObjectException].
      */
-    fun createPost(author: String, content: String, kind: String, parent: String?, embed: String?): PostVersion
+    fun createPost(
+        author: String,
+        content: String,
+        kind: String,
+        parent: String?,
+        embed: String?,
+        files: List<PostFile> = emptyList(),
+    ): PostVersion
 
     /**
      * The next version of a post: [storedJson], which is its version [headEditId], with another text. Everything else in it is
@@ -122,8 +136,17 @@ object RustSocialObjects : SocialObjects {
     override fun privatePostUrl(author: String, id: String): String =
         postUrl(author, id).replaceFirst("pubky://$author/pub/", "pubky://$author/priv/")
 
-    override fun createPost(author: String, content: String, kind: String, parent: String?, embed: String?): PostVersion =
-        built { v1CreatePost(author, content, kind, parent, embed, attachments = emptyList(), lock = null).toVersion() }
+    override fun createPost(
+        author: String,
+        content: String,
+        kind: String,
+        parent: String?,
+        embed: String?,
+        files: List<PostFile>,
+    ): PostVersion = built {
+        val attachments = files.map { V1Attachment(uri = it.url, alt = null, name = it.name) }
+        v1CreatePost(author, content, kind, parent, embed, attachments, lock = null).toVersion()
+    }
 
     override fun editPost(author: String, id: String, headEditId: String, storedJson: String, content: String): PostVersion =
         built { v1EditPost(author, id, headEditId, storedJson, content).toVersion() }

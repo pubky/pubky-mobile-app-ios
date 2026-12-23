@@ -133,10 +133,18 @@ object ComposeRules {
     private const val WHITE_SPACE = "\t\n\u000B\u000C\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006" +
         "\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
 
-    /** The kind of a post of [content] and no files: its first link decides, a video or any other (web `inferContentKind`). */
-    fun inferKind(content: String): PostKind {
-        val link = firstLink(content) ?: return PostKind.NOTE
-        return if (isVideoUrl(link)) PostKind.VIDEO else PostKind.LINK
+    /**
+     * The kind of a post of [content] and files of [mimeTypes] (web `inferContentKind`): the first link decides, a video or any other,
+     * and without one the files do, a video before a picture before anything else.
+     */
+    fun inferKind(content: String, mimeTypes: List<String> = emptyList()): PostKind {
+        val link = firstLink(content)
+        return when {
+            link != null -> if (isVideoUrl(link)) PostKind.VIDEO else PostKind.LINK
+            mimeTypes.any { it.startsWith("video/") } -> PostKind.VIDEO
+            mimeTypes.any { it.startsWith("image/") } -> PostKind.IMAGE
+            else -> if (mimeTypes.isEmpty()) PostKind.NOTE else PostKind.FILE
+        }
     }
 
     /**

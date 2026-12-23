@@ -6,6 +6,7 @@ import app.pubky.account.FakeClock
 import app.pubky.account.FakeGrantClient
 import app.pubky.account.FakeWallets
 import app.pubky.account.ProfileMarkStore
+import app.pubky.attachments.AttachmentScratch
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
@@ -130,8 +131,10 @@ class RealAccountTest {
             profileMarks = records.marks,
             preferencesStore = records.preferences,
             drafts = ComposerDraftStore(File(disk.root, "composer-drafts"), io()),
+            attachments = AttachmentScratch(File(disk.root, "attachments")),
             getPublic = { if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound() },
             clock = FakeClock { currentTime },
+            ioDispatcher = io(),
         )
     }
 

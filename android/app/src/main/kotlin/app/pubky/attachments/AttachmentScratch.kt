@@ -12,15 +12,13 @@ import java.util.UUID
  * and that the system does not clear by itself, so it has to be emptied ([purge]): when the process starts, as a draft's attachments do
  * not outlive it, and at an explicit sign-out. In between a file goes when its attachment is dropped ([remove]).
  *
- * Files get random names. One instance per process: a [purge] also stops the copies under way, which only the same instance knows of.
+ * Files get random names. One instance per process, [of]: a [purge] also stops the copies under way, which only the same instance knows of.
  */
 class AttachmentScratch internal constructor(
     private val directory: File,
     /** A test's full disk. */
     private val openFile: (File) -> OutputStream = ::FileOutputStream,
 ) {
-    constructor(context: Context) : this(File(context.noBackupFilesDir, DIRECTORY))
-
     /** Counts the purges: what was begun before one must not leave a file after it. */
     @get:Synchronized
     internal var generation = 0
@@ -56,8 +54,15 @@ class AttachmentScratch internal constructor(
         directory.listFiles()?.forEach { it.delete() }
     }
 
-    private companion object {
+    companion object {
         /** Under `noBackupFilesDir`. */
-        const val DIRECTORY = "attachments"
+        private const val DIRECTORY = "attachments"
+
+        private var instance: AttachmentScratch? = null
+
+        /** The process's one. */
+        @Synchronized
+        fun of(context: Context): AttachmentScratch =
+            instance ?: AttachmentScratch(File(context.noBackupFilesDir, DIRECTORY)).also { instance = it }
     }
 }

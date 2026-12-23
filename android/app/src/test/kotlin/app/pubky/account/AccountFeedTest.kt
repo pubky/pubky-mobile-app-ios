@@ -2,6 +2,7 @@ package app.pubky.account
 
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import app.pubky.Feed
+import app.pubky.attachments.AttachmentScratch
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
@@ -134,6 +135,7 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         val pictures = Pictures(picturesOnDisk)
         val cacheDisk = Disk(io)
         val copies = ViewerPreferencesStore(disk.root.resolve("viewer-preferences"), io)
+        val attachments = AttachmentScratch(disk.root.resolve("attachments"))
         val drafts = ComposerDraftStore(disk.root.resolve("composer-drafts"), io)
         val repository = NexusRepository(
             NexusClient(nexus, io),
@@ -152,8 +154,10 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             profileMarks = ProfileMarkStore(disk.root.resolve("profile-exists"), io),
             preferencesStore = copies,
             drafts = drafts,
+            attachments = attachments,
             getPublic = { if (it.endsWith("profile.json")) profile() else throw PublicReadException.NotFound() },
             clock = FakeClock { test.currentTime },
+            ioDispatcher = io,
         )
         val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures, composers = countedComposers())
             .also { graph.feed = it }

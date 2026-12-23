@@ -2,6 +2,11 @@ package app.pubky.compose
 
 import app.pubky.nexus.SocialUri.PostRef
 
+/** A file of a post that is being made: what the post says of it, and its type, which can decide the post's kind. */
+data class PostAttachment(val url: String, val name: String, val mimeType: String) {
+    override fun toString(): String = "PostAttachment(<redacted>)"
+}
+
 /** What a composer asks of the write path. [PostWriteService] is the app's; the debug build and the tests have others. */
 interface PostWrites {
     val limits: ComposeLimits
@@ -15,6 +20,7 @@ interface PostWrites {
         parent: PostRef? = null,
         original: PostRef? = null,
         explicitTags: List<String> = emptyList(),
+        attachments: List<PostAttachment> = emptyList(),
     ): PreparedPost
 
     /** [PostWriteService.prepareEdit]. */

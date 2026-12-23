@@ -48,11 +48,11 @@ data class UploadedAttachment(
  * through [SessionHolder.perform] as that login: once it has ended nothing more is sent, not even after a new sign-in to the same pubky.
  *
  * In this order: [describe], then the post is made, which needs the addresses; [upload]; the post is sent; and if the homeserver
- * definitely refused it, [rollback]. When that is, and that a post sent again is never rolled back, is for the caller to know. A retry
- * starts again with the same [PreparedAttachment]s, and so with the same addresses.
+ * definitely refused it, [rollback]. When that is, and that a post sent again is never rolled back, is [AttachmentPublisher]'s to know.
+ * A retry starts again with the same [PreparedAttachment]s, and so with the same addresses.
  *
  * Failures are [WriteException]s, or a [PreparationException] for a file that cannot be read; a cancelled caller gets its cancellation,
- * after the calls under way have stopped. No build constructs it yet.
+ * after the calls under way have stopped.
  */
 class AttachmentUploadService(
     private val holder: SessionHolder,
