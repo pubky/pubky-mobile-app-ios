@@ -9,6 +9,9 @@ import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.media.MediaMuxer
 import android.net.Uri
+import android.view.TextureView
+import androidx.activity.ComponentActivity
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.media.ExoEngine
@@ -102,6 +105,15 @@ class VideoCleanerOnDeviceTest {
         var hasFailed = false
         var seen = 0f
         lateinit var engine: ExoEngine
+        lateinit var view: TextureView
+        // Without a surface the player leaves the picture out.
+        val scenario = ActivityScenario.launch(ComponentActivity::class.java)
+        scenario.onActivity { activity -> view = TextureView(activity).also(activity::setContentView) }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        while (!view.isAvailable) {
+            check(System.nanoTime() < deadline) { "no surface" }
+            Thread.sleep(50)
+        }
         instrumentation.runOnMainSync {
             engine = ExoEngine(app, Uri.fromFile(file).toString(), OkHttpClient(), 0)
             engine.events = object : PlaybackEngine.Events {
@@ -117,6 +129,7 @@ class VideoCleanerOnDeviceTest {
                     done.countDown()
                 }
             }
+            engine.showOn(view)
             engine.play()
         }
         try {
@@ -125,6 +138,7 @@ class VideoCleanerOnDeviceTest {
             assertEquals("upright", HEIGHT.toFloat() / WIDTH, seen, 0.05f)
         } finally {
             instrumentation.runOnMainSync { engine.release() }
+            scenario.close()
         }
     }
 
