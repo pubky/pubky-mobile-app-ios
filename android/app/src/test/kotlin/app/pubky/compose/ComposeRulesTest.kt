@@ -7,6 +7,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.text.BreakIterator
+import java.util.Locale
+import kotlin.random.Random
 
 /** iOS `ComposeRulesTests`, its cases on text. Those on files come with files. */
 class ComposeRulesTest {
@@ -250,6 +253,60 @@ class ComposeRulesTest {
         assertLands("0123456789abc", 3, before = "0123456789abc", after = "01xyz3456789abc")
         assertLands("0123456789ab", 12, before = "0123456789abc", after = "0123456789ab")
         assertLands("0123456789👩", 12, before = "0123456789👩‍👧", after = "0123456789👩")
+    }
+
+    @Test
+    fun whatAnEditDidNotReplaceStaysAlsoWhenWhatWasPutInWouldJoinIt() {
+        fun landed(before: String, after: String, caret: Int, selected: IntRange?) = ComposeRules.fittingEdit(before, after, caret, 10, selected)
+        for (selected in listOf(7 until 7, null)) {
+            assertEquals(ComposeRules.Edited("0123456X👧", 8), landed("0123456👧", "0123456X👩‍👧", 11, selected))
+        }
+        assertEquals("nor does a part join what is before it", ComposeRules.Edited("0123456👩", 9), landed("0123456👩", "0123456👩‍👧", 12, 9 until 9))
+    }
+
+    @Test
+    fun aSelectionOfEverythingIsNotTakenForWhatAnEditElsewhereReplaced() {
+        fun landed(before: String, after: String, caret: Int, selected: IntRange = before.indices) = ComposeRules.fittingEdit(before, after, caret, 10, selected)
+        assertEquals(ComposeRules.Edited("0123456789", 3), landed("0123456789", "012x3456789", 4))
+        assertEquals("over the limit, at the end", ComposeRules.Edited("0123456789ab", 12), landed("0123456789ab", "0123456789abx", 13))
+        assertEquals("a word further up", ComposeRules.Edited("0abc456789", 4), landed("0123456789", "0abcde456789", 6))
+        assertEquals("nor nearly everything", ComposeRules.Edited("0123456789", 3), landed("0123456789", "012x3456789", 4, 1 until 10))
+        assertEquals("a paste over it lands", ComposeRules.Edited("abcdefghij", 10), landed("0123456789", "abcdefghijkl", 12))
+    }
+
+    @Test
+    fun anyEditOfASelectionKeepsWhatIsAroundItAndLandsAStartOfWhatWasPutIn() {
+        val random = Random(20_261_223)
+        val pieces = listOf("a", "b", "c", "👩", "👧", "👍", "🏽", "\u200D", "👩‍👧", "👩🏽‍💻", "👍🏽", "e\u0301", "\u0301")
+        fun text(count: Int) = buildString { repeat(count) { append(pieces.random(random)) } }
+        fun places(text: String) = (0..text.length).filter { it == 0 || it == text.length || !text[it].isLowSurrogate() }
+        var cut = 0
+        repeat(50_000) {
+            val before = text(random.nextInt(12))
+            val limit = maxOf(1, before.length + random.nextInt(-2, 6))
+            val (start, end) = List(2) { places(before).random(random) }.sorted()
+            val put = text(random.nextInt(1, 6))
+            val leading = before.substring(0, start)
+            val trailing = before.substring(end)
+            // Everything selected and still there: taken for an edit elsewhere.
+            if (end - start == before.length && (0..end).any { put.length >= end && put.startsWith(before.take(it)) && put.endsWith(before.drop(it)) }) return@repeat
+            val after = leading + put + trailing
+            val result = ComposeRules.fittingEdit(before, after, start + put.length, limit, start until end)
+            val said = "“$before” $start-$end “$put” in $limit: “${result.text}”"
+            assertTrue(said, result.text.length <= maxOf(limit, before.length))
+            assertTrue(said, result.text.startsWith(leading) && result.text.endsWith(trailing) && result.text.length >= leading.length + trailing.length)
+            if (result.text == before) return@repeat
+            assertTrue(said, result.text.length <= limit)
+            val landed = result.text.substring(start, result.text.length - trailing.length)
+            assertTrue(said, landed.isNotEmpty() && put.startsWith(landed))
+            assertEquals(said, start + landed.length, result.caret)
+            if (landed.length < put.length) {
+                cut++
+                val characters = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(after) }
+                assertTrue("$said, between characters", characters.isBoundary(start + landed.length))
+            }
+        }
+        assertTrue("many were cut: $cut", cut > 1_000)
     }
 
     @Test

@@ -235,6 +235,41 @@ class ComposerModelTest {
     }
 
     @Test
+    fun aPasteThatWouldJoinTheEmojiAfterItLeavesThatThere() = composing { rig ->
+        val model = rig.composer()
+        model.type(a(1_997) + "👧")
+        model.paste("X👩\u200D", 1_997, 1_997)
+        assertEquals(a(1_997) + "X👧", model.text)
+    }
+
+    @Test
+    fun whatWasSelectedIsRememberedWhileTheSameTextIsComposedOverIt() = composing { rig ->
+        val model = rig.composer()
+        model.type(a(1_999) + "b")
+        model.textField.edit { selection = TextRange(1_999, 2_000) }
+        model.textChanged()
+        model.compose("b")
+        model.compose("cb")
+        model.finishComposing()
+        assertEquals(a(1_999) + "c", model.text)
+    }
+
+    @Test
+    fun aLetterPutInElsewhereDoesNotReplaceEverythingThatWasSelected() = composing { rig ->
+        val model = rig.composer()
+        val full = a(1_999) + "b"
+        model.type(full)
+        model.textField.edit { selection = TextRange(0, 2_000) }
+        model.textChanged()
+        model.asKeyboard { buffer ->
+            buffer.selection = TextRange(5)
+            buffer.replace(5, 5, "x")
+            buffer.selection = TextRange(6)
+        }
+        assertEquals(full, model.text)
+    }
+
+    @Test
     fun postSendsWhatIsBeingComposed() = composing { rig ->
         val model = rig.composer()
         model.type("say ")

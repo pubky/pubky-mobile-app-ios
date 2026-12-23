@@ -67,7 +67,7 @@ class ComposerModel(
     private var known = textField.text.toString()
     private var settled = known
 
-    /** What was selected in [settled] when it was last seen: what an edit of it replaces, unless the keyboard makes that elsewhere. */
+    /** What was selected in [settled] when that was last seen with nothing being composed: what an edit replaces, unless it is made elsewhere. */
     private var settledSelection = textField.selection
 
     val mentions = MentionSearch(reader, scope)
@@ -137,7 +137,8 @@ class ComposerModel(
      * While something is being composed the text is left alone, over the limit or not.
      */
     fun textChanged() {
-        if (textField.text.toString() == settled) settledSelection = textField.selection
+        // What is composed over the selection can be the same text for a moment.
+        if (textField.composition == null && textField.text.toString() == settled) settledSelection = textField.selection
         if (!isEditable) {
             // Typed in the moment before the field became read-only.
             if (textField.text.toString() != known) put(ComposeRules.Edited(known, known.length))
