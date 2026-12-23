@@ -225,6 +225,23 @@ class CreateProfileTest {
         }
     }
 
+    /** The same words from another client, after ours were refused, are that client's; an earlier try of ours may still have landed. */
+    @Test
+    fun aRefusedProfileIsNotTakenForStored() {
+        for ((failures, outcome) in listOf(listOf(403) to Save.EXISTED, listOf(503) to Save.CREATED, listOf(503, 403) to Save.CREATED)) onRig { rig ->
+            val form = rig.onboard()
+            form.typeName("Satoshi")
+            for (status in failures) {
+                rig.session.beforeWrite = { throw if (status == 403) GrantException.Forbidden() else GrantException.Server(status) }
+                form.save()
+            }
+            rig.session.stored[PROFILE_URL] = checkNotNull(rig.session.writes.last().text)
+            form.save()
+            assertEquals("$failures", outcome, told.last())
+            assertEquals("and it is not sent again", failures.size, rig.session.writes.size)
+        }
+    }
+
     @Test
     fun aCreateWaitsForItsTurnAndEndsWithItsLogin() = runTest {
         val holder = SessionHolder()

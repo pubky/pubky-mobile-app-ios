@@ -222,11 +222,14 @@ class EditProfileModel internal constructor(
             return name != seed.name || bio != seed.bio || links.map { it.link } != ProfileFormRules.rowsOf(seed) || isPictureChanged
         }
 
+    /** What the form goes on from after the app was killed, until the profile stored now was looked at: only that says whose it is. */
+    val unresolved: Start.Resume? get() = (start as? Start.Resume)?.takeIf { phase != LoadPhase.Loaded }
+
     /** What is to outlive the process. A picked picture does not: its file is gone with the next start, as an attachment's is. */
     val typed: Typed
         get() {
             // Killed again before it was filled in.
-            if (phase != LoadPhase.Loaded) return if (start is Start.Resume) start.typed else Typed()
+            if (phase != LoadPhase.Loaded) return unresolved?.typed ?: Typed()
             val seed = seed
             val rows = links.map { it.link }
             return Typed(

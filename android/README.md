@@ -1816,6 +1816,8 @@ screen so far: `AccountRoot` still shows such an account that it has no profile,
   the user followed. It counts for the same account, only while its saved session goes on, and an app
   that is opened anew has none: it goes where the profile check sends it, to the profile's step or Home. An account that got its profile in between goes on over that profile, read from the homeserver.
   What was typed is put over it only if it is known to be the onboarding's own; else it may be another client's and is shown as it is.
+  Until that profile was read the onboarding waits at the profile's step, which loads or offers a retry, so Home does not open before. A second process death
+  meanwhile changes nothing: the next snapshot says what the last one did.
 - **Nexus** is asked to index the pubky again when the onboarding goes on after a process death and whenever the viewer's own profile is not found
   (`ProfileViewModel`), since the app may have been killed before the first request.
 

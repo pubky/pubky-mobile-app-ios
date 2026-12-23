@@ -121,11 +121,11 @@ class Onboarding internal constructor(
 
     private var reached by mutableStateOf(saved?.step ?: Step.PROFILE)
 
-    /** Never beyond the profile while there is none. */
+    /** Never beyond the profile while there is none, or while it is not known whether there still is. */
     val step: Step get() = if (hasCreatedProfile) reached else Step.PROFILE
 
-    /** From then on the profile's step is a revisit, with a way back. */
-    val hasCreatedProfile: Boolean get() = !profile.isCreating
+    /** From then on the profile's step is a revisit, with a way back. After a process death it is not known until the profile was read. */
+    val hasCreatedProfile: Boolean get() = !profile.isCreating && profile.unresolved == null
 
     var notice: OnboardingNotice? by mutableStateOf(null)
         private set
@@ -227,7 +227,15 @@ class Onboarding internal constructor(
     }
 
     internal fun snapshot() = OnboardingSnapshot(
-        OnboardingSnapshot.PROCESS, viewer, step, hasCreatedProfile, profile.typed, interests.selected, interests.draft, follows.followed,
+        OnboardingSnapshot.PROCESS,
+        viewer,
+        // Killed again before the profile was read: all of it is as open as it was.
+        if (profile.unresolved == null) step else reached,
+        profile.unresolved?.wasCreated ?: hasCreatedProfile,
+        profile.typed,
+        interests.selected,
+        interests.draft,
+        follows.followed,
     )
 
     /** Done with, or the login has ended. A save under way finds out by itself. */

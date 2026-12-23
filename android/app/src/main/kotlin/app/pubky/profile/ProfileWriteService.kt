@@ -129,8 +129,14 @@ class ProfileWriteService(
             else -> return@withLock ProfileCreation.Existed(built { StoredProfile.read(json) })
         }
         if (next != null) {
-            sent += next.json
-            holder.write(login) { it.putText(next.url, next.json) }
+            val isNew = sent.add(next.json)
+            try {
+                holder.write(login) { it.putText(next.url, next.json) }
+            } catch (error: WriteException) {
+                // It cannot have landed. An earlier try of the same still may have.
+                if (isNew && error.isDefiniteRefusal) sent -= next.json
+                throw error
+            }
         }
         ProfileCreation.Created(built { StoredProfile.read((next ?: first).json) })
     }

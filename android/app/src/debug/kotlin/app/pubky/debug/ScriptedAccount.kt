@@ -253,10 +253,9 @@ class ScriptedAccount(
         fun openedIn(packageName: String?) {
             if (packageName !in AuthSigner.BITKIT.packages) return
             flow?.isInBitkit = true
-            scope.launch(ioDispatcher) {
-                directory.mkdirs()
-                bitkitMark.createNewFile()
-            }
+            // At once: the app may be killed as soon as the wallet is in front.
+            directory.mkdirs()
+            bitkitMark.createNewFile()
         }
 
         override suspend fun restoreSession(secret: String): GrantSession {

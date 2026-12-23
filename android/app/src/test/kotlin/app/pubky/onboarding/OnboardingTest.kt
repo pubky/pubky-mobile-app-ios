@@ -2,6 +2,7 @@ package app.pubky.onboarding
 
 import app.pubky.R
 import app.pubky.compose.VIEWER
+import app.pubky.home.LoadPhase
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedReach
 import app.pubky.nexus.path
@@ -15,6 +16,7 @@ import app.pubky.profile.PUBLISHED
 import app.pubky.rustadapter.GrantException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -278,6 +280,59 @@ class OnboardingTest {
         val after = next.onboarding(before.snapshot(), hasProfile = true)
         assertEquals(Step.PROFILE, after.step)
         assertTrue(after.profile.isCreating)
+        next.scope.cancel()
+    }
+
+    /** Killed before the first save, and again while the profile that is there by now cannot be read. */
+    @Test
+    fun aSecondDeathDoesNotForgetWhoseTheProfileMayBe() {
+        for (failsAtOnce in listOf(true, false)) onRig { _, before ->
+            before.profile.typeName("Mine")
+            val second = OnboardingRig(this, disk.newFolder())
+            second.session.text = { if (failsAtOnce) throw GrantException.Network() else awaitCancellation() }
+            val saved = second.onboarding(before.snapshot(), hasProfile = true).snapshot()
+            second.scope.cancel()
+
+            val third = OnboardingRig(this, disk.newFolder())
+            third.session.stored[PROFILE_URL] = PUBLISHED
+            val after = third.onboarding(saved, hasProfile = true)
+            assertEquals(Text.Words(R.string.onboarding_profile_exists), after.notice?.text)
+            assertEquals(Triple(Step.PROFILE, "Satoshi", false), Triple(after.step, after.profile.name, after.profile.isDirty))
+            assertTrue(third.session.writes.isEmpty())
+            third.scope.cancel()
+        }
+    }
+
+    @Test
+    fun aLaterStepWaitsForTheProfileToBeRead() = onRig { rig, before ->
+        before.openSuggestions()
+        before.follows.toggle(ANA, nexus = false)
+        val next = OnboardingRig(this, disk.newFolder())
+        next.session.stored += rig.session.stored
+        val late = CompletableDeferred<Unit>()
+        next.session.text = { late.await().let { throw GrantException.Network() } }
+        val after = next.onboarding(before.snapshot(), hasProfile = true)
+
+        fun assertHeld() {
+            after.suggestions.load(emptyList())
+            after.continueFromProfile()
+            after.backFromProfile()
+            after.finish()
+            assertEquals(Step.PROFILE, after.step)
+            assertFalse(after.canLeaveProfile || after.isFinishing || next.arrival.showsWelcome)
+            assertEquals("a second death loses nothing", before.snapshot(), after.snapshot())
+        }
+        assertHeld()
+        late.complete(Unit)
+        assertTrue(after.profile.phase is LoadPhase.Failed)
+        assertHeld()
+
+        next.session.text = { next.session.stored[it] }
+        after.profile.retry()
+        assertEquals(Step.SUGGESTIONS, after.step)
+        after.finish()
+        assertEquals(1, next.finished)
+        assertEquals("Satoshi", next.own.posts.profile.shown(mapOf(VIEWER to "Nexus's"))[VIEWER])
         next.scope.cancel()
     }
 
