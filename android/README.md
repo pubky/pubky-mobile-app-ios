@@ -2062,6 +2062,8 @@ Where Android departs from iOS, and why:
 - While the body names `attachment:0`, which stops a publish, iOS's preview leaves the cover out; Android's shows it.
 - TalkBack is offered no link actions in the preview, as its links do nothing. Picking a cover clears the line of the last failure, as attaching does in a post.
 
+With twice the text size the controls over the editor take about 190 dp. On a screen 640 dp high a line or two of the field stay above the keyboard; one much lower would have no room.
+
 Pictures inside the body cannot be added, which is a gap on iOS too, and an edit cannot change the cover.
 
 Tests: `ArticleComposerTest`, `ComposerModelTest`, `ComposerDraftStoreTest`, `OpenArticleTest` and `PostMenuTest` (JVM); `ArticleJourneyTest`, which also reads the bytes uploaded for a cover with
