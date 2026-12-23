@@ -21,7 +21,7 @@ class Feed(
     /** What the viewer did in this login that Nexus does not know yet. */
     val ownPosts = OwnPosts(reader, login)
 
-    /** Its composer, which only the debug build's synthetic feed has yet. */
+    /** Its composer, which only the debug build has yet. */
     val composers: Composers? = composers?.composers(reader, ownPosts, login)
 
     /** No two feeds share it, in this process or another. */

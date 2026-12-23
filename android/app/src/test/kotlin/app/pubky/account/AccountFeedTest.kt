@@ -1,14 +1,19 @@
 package app.pubky.account
 
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import app.pubky.Feed
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
+import app.pubky.compose.ComposeContext
 import app.pubky.compose.ComposerDraft
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.compose.ComposerDrafts
+import app.pubky.compose.ComposerModel
+import app.pubky.compose.FakeSocialObjects
 import app.pubky.compose.PostKind
 import app.pubky.compose.PreparedPost
+import app.pubky.compose.nexusPost
 import app.pubky.home.AUTHOR
 import app.pubky.home.FakeNexus
 import app.pubky.home.ids
@@ -35,6 +40,7 @@ import app.pubky.session.FakeSession
 import app.pubky.session.InMemoryPendingFlowStore
 import app.pubky.session.InMemorySessionStore
 import app.pubky.session.PUBKY
+import app.pubky.session.SentWrite
 import app.pubky.session.StoredSession
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -127,7 +133,6 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             CrateRulesV1MediaNames,
             NexusCache(directory, now = { 1_800_000_000_000L }, ioDispatcher = cacheDisk),
         )
-        val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures)
         val graph = AccountGraph(
             scope = scope,
             client = client,
@@ -141,7 +146,9 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             drafts = drafts,
             getPublic = { if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound() },
             clock = FakeClock { test.currentTime },
-        ).also { it.feed = feeds }
+        )
+        val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures, composers = graph.composers(FakeSocialObjects()))
+            .also { graph.feed = it }
         val feed: Feed? get() = feeds.state.value.feed
         val isContinued get() = feeds.state.value.isContinued
     }
@@ -471,6 +478,139 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         runCurrent()
         assertNull(composer.read())
         assertEquals("the end of a login by itself leaves what was saved", "mine", process.drafts.read(PUBKY)?.text)
+    }
+
+    // Writing, as the debug build wires it. The addresses are [FakeSocialObjects]'.
+
+    private val Process.composers get() = checkNotNull(checkNotNull(feed).composers)
+
+    private fun TestScope.compose(process: Process, text: String): ComposerModel {
+        process.composers.start(ComposeContext.Post)
+        runCurrent()
+        return checkNotNull(process.composers.open).also {
+            it.textField.setTextAndPlaceCursorAtEnd(text)
+            it.textChanged()
+        }
+    }
+
+    @Test
+    fun nothingCanWriteBeforeTheMigrationTheProfileAndThePreferencesHaveLetTheAccountIn() = onProcess { process ->
+        val preferences = CompletableDeferred<Unit>()
+        val session = session().apply {
+            flag = { null }
+            legacyData = { true }
+            listing = { preferences.await().let { emptyList() } }
+        }
+        process.drafts.write(PUBKY, ComposerDraft(ComposerDraft.Target.Post, "from before"))
+        restore(process, session)
+        assertTrue(process.graph.engine.state.value is AccountState.Migrating)
+        assertNull(process.feed)
+        process.graph.engine.startMigration()
+        runCurrent()
+        assertTrue("${process.graph.engine.state.value}", process.graph.engine.state.value is AccountState.SignedIn)
+        assertNull("its preferences are still read", process.feed)
+        assertEquals(emptyList<SentWrite>(), session.writes)
+
+        preferences.complete(Unit)
+        runCurrent()
+        process.composers.restore()
+        runCurrent()
+        val composer = checkNotNull(process.composers.open)
+        assertEquals("from before", composer.textField.text.toString())
+        assertEquals("nothing is sent by itself", emptyList<SentWrite>(), session.writes)
+        composer.publish()
+        runCurrent()
+        assertEquals(1, session.writes.size)
+        assertTrue(session.writes.single().url.startsWith("fake://$PUBKY/post/"))
+        assertNull(process.drafts.read(PUBKY))
+    }
+
+    private val endings: Map<String, suspend TestScope.(Process, FakeSession) -> Unit> = mapOf(
+        "a sign-out" to { process, _ ->
+            process.graph.engine.signOut()
+            runCurrent()
+        },
+        "a refused grant" to { process, session -> refuse(process, session) },
+    )
+
+    /** One of each kind is at its first request when the login ends; the tag and the deletion of the second version were to follow. */
+    @Test
+    fun nothingIsWrittenAfterTheLoginHasEndedNotEvenByTheNextLoginOfTheSameAccount() = endings.forEach { (name, end) ->
+        onProcess { process ->
+            val old = "fake://$PUBKY/post/M"
+            val session = restore(process, session())
+            val answer = CompletableDeferred<Unit>()
+            session.beforeWrite = { answer.await() }
+            session.listing = { if (it == "$old/") listOf("$old/1", "$old/2") else emptyList() }
+            val before = process.composers
+            compose(process, "Hello #tag").publish()
+            assertTrue(before.delete(nexusPost("M", PUBKY)))
+            runCurrent()
+            assertEquals(2, session.writes.size)
+
+            end(process, session)
+            assertNull(name, process.feed)
+            assertNull(name, before.open)
+            val next = signIn(process, session())
+            answer.complete(Unit)
+            before.start(ComposeContext.Post)
+            assertFalse(before.delete(nexusPost("N", PUBKY)))
+            runCurrent()
+            assertNull(name, before.open)
+            assertNull(name, before.notice)
+            assertNull(name, before.deletion)
+            assertEquals(name, 2, session.writes.size)
+            assertEquals(name, emptyList<SentWrite>(), next.writes)
+
+            compose(process, "Hello again").publish()
+            runCurrent()
+            assertEquals(name, 1, next.writes.size)
+        }
+    }
+
+    @Test
+    fun aGrantRefusedDuringAPublishEndsAtTheSignInScreenAndTheDraftWaitsForTheSameAccount() = onProcess { process ->
+        val session = restore(process, session())
+        val composer = compose(process, "Half a thought")
+        process.composers.saveDraft()
+        session.beforeWrite = { throw GrantException.AuthRejected() }
+        composer.publish()
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), process.graph.engine.state.value)
+        assertNull(process.feed)
+
+        signIn(process, session())
+        process.composers.restore()
+        runCurrent()
+        assertEquals("Half a thought", process.composers.open?.textField?.text?.toString())
+    }
+
+    @Test
+    fun aDraftGoesWithASignOutAndWithAnotherAccount() {
+        onProcess { process ->
+            restore(process, session())
+            compose(process, "Half a thought")
+            process.composers.saveDraft()
+            runCurrent()
+            assertNotNull(process.drafts.read(PUBKY))
+            val before = process.composers
+            process.graph.engine.signOut()
+            before.saveDraft()
+            runCurrent()
+            assertNull(process.drafts.read(PUBKY))
+        }
+        onProcess { process ->
+            val session = restore(process, session())
+            compose(process, "Half a thought")
+            process.composers.saveDraft()
+            refuse(process, session)
+            assertNotNull(process.drafts.read(PUBKY))
+            signIn(process, session(OTHER))
+            process.composers.restore()
+            runCurrent()
+            assertNull(process.composers.open)
+            assertNull(process.drafts.read(PUBKY))
+        }
     }
 
     companion object {

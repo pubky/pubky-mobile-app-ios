@@ -2,6 +2,7 @@ package app.pubky.debug
 
 import android.content.Context
 import app.pubky.account.AccountFeed
+import app.pubky.compose.Composers
 import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
@@ -36,8 +37,8 @@ class RealNexus(context: Context, transport: NexusTransport = OkHttpNexusTranspo
         PictureSource(PictureHttp.client(), File(context.cacheDir, PICTURE_DIRECTORY_NAME)),
     )
 
-    /** For one account graph; the one before has ended. */
-    fun accountFeed() = AccountFeed(repository, NexusConfiguration.PRODUCTION.moderation, pictures)
+    /** For one account graph, whose [composers] write for it; the one before has ended. */
+    fun accountFeed(composers: Composers.Factory) = AccountFeed(repository, NexusConfiguration.PRODUCTION.moderation, pictures, composers = composers)
 
     companion object {
         /** A name only this build has: `check<Variant>SyntheticFeed` looks for it. */
