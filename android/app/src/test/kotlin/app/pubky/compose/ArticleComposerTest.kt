@@ -13,6 +13,7 @@ import app.pubky.attachments.FakeMediaFiles
 import app.pubky.attachments.PickOrigin
 import app.pubky.attachments.PickedContent
 import app.pubky.attachments.PreparedAttachment
+import app.pubky.attachments.TestMp4
 import app.pubky.compose.ComposerModel.Phase
 import app.pubky.home.FakeNexus
 import app.pubky.nexus.CrateRulesV1MediaNames
@@ -91,9 +92,9 @@ class ArticleComposerTest {
             scratch.remove(original.file)
             PreparedAttachment(clean, "random.jpg", "image/jpeg", jpeg.size.toLong())
         }
-        private val tools = AttachmentTools(publisher, { content, origin ->
+        private val tools = AttachmentTools(publisher, { content, origin, onVideo ->
             (content as Pick).arrive()
-            intake.accept(content, origin)
+            intake.accept(content, origin, onVideo)
         }, scratch)
         val published = mutableListOf<ComposerModel.Published>()
 
@@ -326,6 +327,16 @@ class ArticleComposerTest {
         assertEquals(1, model.attachments.items.size)
         model.removeAttachment(model.attachments.items.single().id)
         assertTrue(model.canAttach && rig.files.isEmpty())
+    }
+
+    @Test
+    fun aVideoIsNoCoverWhateverItWasPickedWith() = composing { rig ->
+        val model = rig.article("Title", "Body")
+        for (origin in PickOrigin.entries) {
+            attach(model, Pick(TestMp4().build()), origin = origin)
+            assertEquals("$origin", listOf(AttachmentRefusal.UNSUPPORTED_TYPE), model.refused)
+            assertTrue("$origin", model.attachments.items.isEmpty() && rig.files.isEmpty())
+        }
     }
 
     // Publishing

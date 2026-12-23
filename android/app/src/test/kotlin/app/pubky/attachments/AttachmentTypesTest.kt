@@ -89,6 +89,24 @@ class AttachmentTypesTest {
     }
 
     @Test
+    fun aVideoOfThePhotoLibraryIsToldByItsFirstBytes() {
+        val cases = mapOf(
+            ftyp("isom", "mp42") to true,
+            ftyp("qt  ") to true,
+            ftyp("3gp4", "isom") to true,
+            "\u0000\u0000\u0000\u0008wide\u0000\u0000\u0000\u0000mdat".toByteArray() to true,
+            ftyp("heic", "mif1") to false,
+            ftyp("mif1", "avif") to false,
+            ftyp("avif", "mif1") to false,
+            ftyp("hevc", "msf1") to false,
+            JPEG to false,
+            "RIFF\u0000\u0000\u0000\u0000AVI ".toByteArray() to false,
+            ByteArray(0) to false,
+        )
+        for ((header, expected) in cases) assertEquals(String(header), expected, AttachmentTypes.isMovie(header))
+    }
+
+    @Test
     fun theLadderTriesEveryQualityAtAnEdgeAndNeverUpscales() {
         val lossy = PicturePreparer.attempts(4032, lossy = true)
         assertEquals(20, lossy.size)

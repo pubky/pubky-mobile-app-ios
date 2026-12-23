@@ -14,6 +14,12 @@ import app.pubky.attachments.PickOrigin
 import app.pubky.attachments.PickedContent
 import app.pubky.attachments.PreparationException
 import app.pubky.attachments.PreparedAttachment
+import app.pubky.attachments.TestMp4
+import app.pubky.attachments.TestMp4.Companion.MARKER
+import app.pubky.attachments.TestMp4.Companion.box
+import app.pubky.attachments.TestMp4.Companion.contains
+import app.pubky.attachments.TestMp4.Companion.text
+import app.pubky.attachments.VideoCleaner
 import app.pubky.compose.ComposerModel.Phase
 import app.pubky.home.FakeNexus
 import app.pubky.nexus.CrateRulesV1MediaNames
@@ -70,6 +76,10 @@ class ComposerAttachmentsTest {
 
     private val jpeg = byteArrayOf(-1, 0xD8.toByte(), -1, 0xE0.toByte())
     private fun photo(gate: CompletableDeferred<Unit>? = null) = Pick("photo.jpg", jpeg, gate)
+
+    /** Of the photo library, with its place in it. */
+    private val clip = TestMp4().apply { movieBoxes = listOf(box("udta", box("\u00a9xyz", text(MARKER)))) }.build()
+    private fun video(gate: CompletableDeferred<Unit>? = null) = Pick("PXL_20261223_153000.mp4", clip, gate)
     private fun document(name: String = "notes.pdf") = Pick(name, byteArrayOf(1, 2, 3))
 
     private inner class Rig(test: TestScope, context: ComposeContext) {
@@ -84,7 +94,10 @@ class ComposerAttachmentsTest {
         val posts = OwnPosts(reader, login)
         val directory = File(disk.root, "attachments")
         private val scratch = AttachmentScratch(directory)
-        private val intake = AttachmentIntake(scratch, io, io)
+        /** Holds up the cleaning of videos. */
+        var cleaning: CompletableDeferred<Unit>? = null
+        private val cleaner = VideoCleaner(scratch, io)
+        private val intake = AttachmentIntake(scratch, io, io, cleanVideo = { cleaning?.await(); cleaner.clean(it) })
         var preparationFailure: PreparationException.Reason? = null
         private val writes = PostWriteService(holder, login, objects)
         private val publisher = AttachmentPublisher(writes, AttachmentUploadService(holder, login, FakeMediaFiles())) { original ->
@@ -94,11 +107,11 @@ class ComposerAttachmentsTest {
             scratch.remove(original.file)
             PreparedAttachment(clean, "random.jpg", "image/jpeg", jpeg.size.toLong())
         }
-        private val tools = AttachmentTools(publisher, { content, origin ->
+        private val tools = AttachmentTools(publisher, { content, origin, onVideo ->
             // A provider that does not hear of the cancellation: its file comes late.
             withContext(NonCancellable) {
                 (content as Pick).gate?.await()
-                intake.accept(content, origin)
+                intake.accept(content, origin, onVideo)
             }
         }, scratch)
         val published = mutableListOf<ComposerModel.Published>()
@@ -234,6 +247,69 @@ class ComposerAttachmentsTest {
         gate.complete(Unit)
         runCurrent()
         assertTrue(rig.files.isEmpty())
+    }
+
+    // Videos of the photo library
+
+    /** From the picker's answer to the bytes that are uploaded. */
+    @Test
+    fun aVideoOfTheLibraryIsUploadedWithoutItsPlaceAndShownFromTheDevice() = composing { rig ->
+        assertTrue(MARKER in clip)
+        val sent = mutableListOf<ByteArray>()
+        rig.session.beforeWrite = { if (it.isUpload) sent += File(checkNotNull(it.text)).readBytes() }
+        attach(rig, video(), origin = PickOrigin.PHOTO_LIBRARY_WITH_VIDEOS)
+        publish(rig)
+        assertEquals(Phase.Published, rig.model.phase)
+        assertFalse(MARKER in sent.single())
+        val body = checkNotNull(rig.sentPosts.single().text)
+        assertFalse("nor does its name say when", "PXL" in body)
+        assertEquals("video/mp4", rig.top.single().attachments.single().contentType)
+        val local = checkNotNull(rig.posts.localFile(rig.uploads.single().url))
+        assertEquals("the uploaded copy is all there is", setOf(local), rig.files)
+        assertTrue(sent.single().contentEquals(local.readBytes()))
+    }
+
+    @Test
+    fun aPictureIsThereWhileTheVideoPickedWithItIsStillCleaned() = composing { rig ->
+        val cleaning = CompletableDeferred<Unit>()
+        rig.cleaning = cleaning
+        attach(rig, video(), photo(), origin = PickOrigin.PHOTO_LIBRARY_WITH_VIDEOS)
+        val items = { rig.model.attachments.items.map { it.kind to it.isLoading } }
+        assertEquals(listOf(DraftAttachment.Kind.VIDEO to true, DraftAttachment.Kind.IMAGE to false), items())
+        assertFalse("Post waits", rig.model.canPublish)
+        cleaning.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(DraftAttachment.Kind.VIDEO to false, DraftAttachment.Kind.IMAGE to false), items())
+        assertNull("its random name is nothing to say", rig.model.attachments.items.first().name)
+        assertTrue(rig.model.canPublish)
+    }
+
+    @Test
+    fun aVideoThatCannotBeCleanedLeavesTheRowAndIsSaid() = composing { rig ->
+        attach(rig, Pick("clip.mov", TestMp4().apply { brands = listOf("qt  ") }.build()), photo(), origin = PickOrigin.PHOTO_LIBRARY_WITH_VIDEOS)
+        assertEquals(listOf(AttachmentRefusal.FILE_LOAD_FAILED to 1), rig.refused)
+        assertEquals(listOf(DraftAttachment.Kind.IMAGE), rig.model.attachments.items.map { it.kind })
+        assertEquals(1, rig.files.size)
+    }
+
+    @Test
+    fun aVideoGivenUpWhileItIsCleanedLeavesNothing() {
+        val ends = listOf<(Rig) -> Unit>(
+            { it.model.removeAttachment(it.model.attachments.items.single().id) },
+            { it.model.discard() },
+            { it.reader.close(); it.model.end() },
+            { it.model.startArticle() },
+        )
+        for (end in ends) composing { rig ->
+            val cleaning = CompletableDeferred<Unit>()
+            rig.cleaning = cleaning
+            attach(rig, video(), origin = PickOrigin.PHOTO_LIBRARY_WITH_VIDEOS)
+            assertEquals(1, rig.files.size)
+            end(rig)
+            cleaning.complete(Unit)
+            runCurrent()
+            assertTrue(rig.files.isEmpty() && rig.model.attachments.items.isEmpty())
+        }
     }
 
     // Publishing

@@ -9,7 +9,7 @@ import app.pubky.session.SessionLogin
 class AttachmentTools internal constructor(
     val publisher: AttachmentPublisher,
     /** [AttachmentIntake.accept]. */
-    val accept: suspend (PickedContent, PickOrigin) -> IntakeResult,
+    val accept: suspend (PickedContent, PickOrigin, onVideo: () -> Unit) -> IntakeResult,
     val scratch: AttachmentScratch,
 ) {
     companion object {

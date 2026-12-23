@@ -76,17 +76,21 @@ private fun RefusedPicks.line(types: String, inPost: Int, isArticle: Boolean): S
     AttachmentRefusal.ARTICLE -> stringResource(R.string.article_one_cover)
 }
 
-/** What TalkBack says for a tile (iOS `ComposerAttachmentsRow.label`): a picture by its place, anything else by its name too. */
+/** What TalkBack says for a tile (iOS `ComposerAttachmentsRow.label`): by its place, and by its name if it has one to show. */
 @Composable
 internal fun attachmentPhrase(item: DraftAttachment, index: Int, count: Int): String {
     val place = index + 1
     if (item.isLoading) {
-        val loading = if (item.kind == DraftAttachment.Kind.IMAGE) R.string.composer_a11y_loading_picture else R.string.composer_a11y_loading_file
+        val loading = when (item.kind) {
+            DraftAttachment.Kind.IMAGE -> R.string.composer_a11y_loading_picture
+            DraftAttachment.Kind.VIDEO -> R.string.composer_a11y_loading_video
+            else -> R.string.composer_a11y_loading_file
+        }
         return stringResource(loading, place, count)
     }
     val label = when (item.kind) {
         DraftAttachment.Kind.IMAGE -> return stringResource(R.string.composer_a11y_picture, place, count)
-        DraftAttachment.Kind.VIDEO -> R.string.composer_a11y_video
+        DraftAttachment.Kind.VIDEO -> if (item.name == null) return stringResource(R.string.composer_a11y_library_video, place, count) else R.string.composer_a11y_video
         DraftAttachment.Kind.AUDIO -> R.string.composer_a11y_audio
         DraftAttachment.Kind.FILE -> R.string.composer_a11y_file
     }

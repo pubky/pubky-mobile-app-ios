@@ -2487,8 +2487,20 @@ sanitized file exists.
   about 256 MiB: 64 Mi pixels for WebP, HEIC and most interlaced PNGs, 32 Mi for an interlaced PNG with 16-bit colour, and for a progressive JPEG (or
   one with its components in separate scans) 64 Mi at 4:2:0 and 42 Mi at 4:4:4. More is refused, and so is one there is no memory for.
 
-**A video from the photo library is not taken.** iOS exports it as an MP4 without its place and device (`VideoRemuxer`). Android's
-`MediaExtractor` and `MediaMuxer` cannot be relied on for that, by their source (AOSP `MPEG4Writer.cpp` and `MPEG4Extractor.cpp`, read
+**A video from the photo library** is uploaded as an MP4 without its place, device and times, as on iOS (`VideoRemuxer`), or not at all.
+`PickOrigin.PHOTO_LIBRARY_WITH_VIDEOS`, a post's, is the only origin that takes one; `PHOTO_LIBRARY`, for an article's cover and an avatar, takes a
+picture and refuses a video by its bytes, whatever picker it came from.
+
+- The first bytes say which way an item goes, never its provider: a picture by `PictureType`, MP4 and QuickTime to [`VideoCleaner`](#videos-of-the-photo-library).
+  Anything else (WebM, AVI) is an unsupported type.
+- In iOS's order: the size (the copy stops one byte after 100 MiB), the cleaning, and the size of the clean file. What was picked is deleted whatever came of it. Only
+  the clean file can become the attachment, so a video that cannot be cleaned is refused; it never goes the way of a document.
+- Over the limit it is "File exceeds the 100MB limit."; everything the cleaner refuses, a QuickTime video of an iPhone too, is "A file could not be loaded.", iOS's
+  line for a video it cannot export.
+- It gets a random name, as a picture does: a phone's own often holds the time of the recording. The provider is not asked for it.
+- One video is cleaned at a time, off the main thread. Pictures and files do not wait for it.
+
+Android's `MediaExtractor` and `MediaMuxer` cannot be relied on to clean a video, by their source (AOSP `MPEG4Writer.cpp` and `MPEG4Extractor.cpp`, read
 from Android 9 to 16):
 
 - Every MP4 the muxer writes gets a `com.android.version` tag with the phone's Android version, and on devices built so its manufacturer
@@ -2496,8 +2508,7 @@ from Android 9 to 16):
 - The timing depends on the version. Edit lists, which say when each track starts, are not applied to a video's times on Android 9 at
   all, on 10 only in part, and on none beyond their first entries, so picture and sound can drift apart. CI has one emulator, with the newest version.
 
-So `PickOrigin` has no video, and one offered as a photo is refused by its bytes. An MP4 chosen as a document goes byte for byte, as on
-iOS and web.
+An MP4 chosen as a document goes byte for byte, as on iOS and web.
 
 **`AttachmentUploadService`** uploads them for one login: iOS's `MediaWriteService`, up to the post. `describe` asks the crate for every
 address first (`MediaFiles`, over `v1_create_file_from_path`), so a file that cannot be described means no request at all. The post is
@@ -2535,13 +2546,15 @@ deletion whose answer was lost and that the homeserver carries out late.
 "Add image" opens iOS's two items: "Photo Library", the system's photo picker, and "Choose File", its document picker. Neither needs a
 permission. It is not there in an edit, and off while a post is published and once ten are attached.
 
-- **What can be picked.** Photo Library: pictures, HEIC among them, no videos (above). Choose File: every file is offered; JPEG, PNG, GIF and WebP
+- **What can be picked.** Photo Library: pictures, HEIC among them, and videos (above); for an article's cover pictures alone. Choose File: every file is offered; JPEG, PNG, GIF and WebP
   pictures, MP4 and the other types of `AttachmentTypes` are taken, by the extension of the name, and anything else is refused, a `.heic` too.
-- **`DraftAttachments`** is what a composer has. Each pick takes its place at once, as "Loading image" or "Loading file", and Post waits until
+- **`DraftAttachments`** is what a composer has. Each pick takes its place at once, as "Loading image" or "Loading file" ("Loading video" once an item of
+  the photo library is copied and turns out to be one), and Post waits until
   every one is checked. What is refused leaves, and the line over the toolbar says why, one line to a reason with its count, as on iOS, and is announced. What
   was picked beyond ten is counted as such. The next pick or removal clears the line.
 - **The row** has a tile for each, with its picture or its icon and name, and a button to remove it, 48 dp like every other. None can be
-  removed while a post is published. A listener hears "Image 1 of 3" or the file's name, "Loading …" and "Remove attachment".
+  removed while a post is published. A listener hears "Image 1 of 3", the file's name, "Loading …" and "Remove attachment".
+  A video of the photo library is "Video 1 of 3": its random name is not said.
 - **Trying again.** A failure keeps the text and the row. When the post may be stored, the next Post sends the same one and uploads nothing; a
   changed text, tag or row makes it a new one. A pick that was refused, or taken back while it loaded, changes nothing of it.
 - **Its files** are deleted when one is removed, the draft is discarded or the login ends; those a running publish reads, once it has stopped.
@@ -2569,8 +2582,7 @@ are not opened by a test, and nothing was tried with TalkBack speaking.
 
 ### Videos of the photo library
 
-`VideoCleaner` makes an MP4 without place, device and times from a staged video: iOS's `VideoRemuxer`. **No build uses it yet**, so the
-app still refuses library videos (above).
+`VideoCleaner` makes an MP4 without place, device and times from a staged video: iOS's `VideoRemuxer`. `AttachmentIntake` hands it every video of the photo library (above).
 
 It writes a new file instead of editing the copy, because that is easier to prove clean: no box is copied as it is, so the metadata that phones and apps
 write has no way in. The output is made of constants, of numbers read from one field and written to another, of the decoder's configuration
@@ -2606,7 +2618,8 @@ Known limits:
 
 `VideoCleanerTest` (JVM) builds files box by box: every kind of metadata with a marker that must not be in the output's bytes, every refusal, and
 3000 files changed at random with a fixed seed. `VideoCleanerOnDeviceTest` (emulator) cleans a video of the platform's own encoder and muxer and compares what the
-platform reads before and after, then plays it. No video of a real phone was tried, and no HDR one on a screen.
+platform reads before and after, then plays it. `AttachmentIntakeTest`, `ComposerAttachmentsTest` (JVM) and `AttachmentsJourneyTest` (emulator, through the
+MediaStore) follow one from the picker's answer to the bytes that are uploaded. No video of a real phone was tried, and no HDR one on a screen.
 
 ### Tests of the parts
 

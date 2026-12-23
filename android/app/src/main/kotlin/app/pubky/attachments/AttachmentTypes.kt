@@ -46,7 +46,10 @@ object AttachmentTypes {
     /** Specs `maxFileSizeBytes`: of any file but a picture. */
     const val MAX_FILE_BYTES = 100L * 1024 * 1024
 
-    /** How much of a file [PictureType.of] and [isUnsanitizablePicture] look at. */
+    /** What [VideoCleaner] writes. */
+    const val CLEAN_VIDEO = "video/mp4"
+
+    /** How much of a file [PictureType.of], [isUnsanitizablePicture] and [isMovie] look at. */
     const val HEADER_BYTES = 512
 
     /** The category of a file by its name, or null: it cannot be attached. */
@@ -65,6 +68,20 @@ object AttachmentTypes {
         val text = header.decodeToString().dropWhile { it == '\uFEFF' || it == '\u0085' || it.isWhitespace() }.lowercase(Locale.ROOT)
         return text.startsWith("<svg") || (text.startsWith("<?xml") && "<svg" in text)
     }
+
+    /**
+     * Whether a file is a video in the container of MP4 and QuickTime, by its first bytes. Whether it can be uploaded is [VideoCleaner]'s to
+     * say. Pictures come in that container too, and are told by their brand.
+     */
+    fun isMovie(header: ByteArray): Boolean = when (header.ascii(4, 4)) {
+        "ftyp" -> header.ascii(8, 4) !in PICTURE_BRANDS && PictureType.of(header) == null
+        // QuickTime from before it had brands.
+        "moov", "mdat", "wide", "free", "skip", "pnot" -> true
+        else -> false
+    }
+
+    /** HEIF's, AVIF's and Canon's raw pictures'. Those of [PictureType.HEIC] are known there. */
+    private val PICTURE_BRANDS = setOf("mif1", "msf1", "avif", "avis", "hevc", "hevx", "hevm", "hevs", "crx ")
 }
 
 /** The pictures [PicturePreparer] takes, told by their first bytes alone. */
