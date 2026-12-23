@@ -33,7 +33,10 @@ class TestnetScreens(val feed: Feed) {
     /** The viewer's profile, its Replies tab. */
     val ownReplies = Listing(FeedFilter(author = feed.reader.viewer, authorReplies = true))
 
-    /** The screens draw what Nexus gave once before their effect tells [own] of it: then as well as afterwards, each post is there once. */
+    /**
+     * The screens draw what Nexus gave once before their effect tells [own] of it: then as well as afterwards, each post is there once. The
+     * counts may change with it, so the steps compare those of either moment themselves.
+     */
     private fun reconcile(loaded: List<TimelinePost>, drawn: () -> List<TimelinePost>) {
         val first = drawn().map { it.id }
         assertEquals("each once as soon as it is loaded", first.distinct(), first)
@@ -44,12 +47,17 @@ class TestnetScreens(val feed: Feed) {
     inner class Listing(private val filter: FeedFilter) {
         private val holder = HomeTimelineViewModel(feed.reader, SavedStateHandle(), filter)
 
+        /** The posts as the cards drew them first after the last [refresh], before [own] was told what it brought. */
+        var firstShown: List<TimelinePost> = emptyList()
+            private set
+
         /** A pull. */
         suspend fun refresh() {
             holder.refresh().join()
             val loaded = holder.state.value
             assertEquals(LoadPhase.Loaded, loaded.phase)
             assertEquals(null, loaded.lastError)
+            firstShown = shown
             reconcile(loaded.posts) { cards }
         }
 
@@ -67,8 +75,15 @@ class TestnetScreens(val feed: Feed) {
         val shown: List<TimelinePost> get() = cards.map(own::shown)
     }
 
-    /** [replies] as the cards are given them; the rest as it is drawn. */
-    class Thread(val post: TimelinePost?, val parent: EmbeddedPost?, val replies: List<TimelinePost>, val shownReplies: List<TimelinePost>)
+    /** [replies] as the cards are given them; the rest as it is drawn. [firstPost] is [post] as it was drawn before [own] was told of the replies. */
+    class Thread(
+        val postPhase: LoadPhase,
+        val firstPost: TimelinePost?,
+        val post: TimelinePost?,
+        val parent: EmbeddedPost?,
+        val replies: List<TimelinePost>,
+        val shownReplies: List<TimelinePost>,
+    )
 
     /** The screen of the post [id], opened anew and loaded from Nexus. */
     suspend fun open(id: String): Thread {
@@ -78,10 +93,11 @@ class TestnetScreens(val feed: Feed) {
         holder.refresh().join()
         val loaded = holder.state.value
         assertEquals(LoadPhase.Loaded, loaded.repliesPhase)
+        val firstPost = loaded.post?.let(own::shown)
         reconcile(loaded.replies) { own.replies(id, loaded.replies) }
         val replies = own.replies(id, loaded.replies)
         val parent = (loaded.parent as? ParentState.Shown)?.post
             ?: compositeIdOf(loaded.post?.repliedUri)?.let { own.published.post(it) }?.asEmbedded()
-        return Thread(loaded.post?.let(own::shown), parent?.let(own::shown), replies, replies.map(own::shown))
+        return Thread(loaded.postPhase, firstPost, loaded.post?.let(own::shown), parent?.let(own::shown), replies, replies.map(own::shown))
     }
 }

@@ -29,10 +29,12 @@ import app.pubky.compose.PreparedPost
 import app.pubky.compose.TagOutcome
 import app.pubky.compose.WriteException
 import app.pubky.debug.RealNexus
+import app.pubky.home.LoadPhase
 import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusCache
+import app.pubky.nexus.NexusException
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.nexus.TimelinePost
@@ -502,6 +504,12 @@ class TestnetAccountTest {
             val edited = shown.single { it.id == post }
             assertEquals("Synthetic, first, edited", edited.details.content)
             assertEquals("replies and reposts", 1L to 2L, edited.counted)
+            // Before the profile's replies, which would tell the overlay of the reply: the thread has to meet it still outstanding.
+            val thread = onMain { screens.open(post) }
+            assertAsStored(thread.post!!)
+            assertCounted(1L to 2L, thread)
+            assertAsStored(thread.shownReplies.single())
+            assertEquals(reply, thread.shownReplies.single().id)
             for (id in listOf(repost, quote)) {
                 val original = shown.single { it.id == id }.original!!.post
                 assertEquals("the new text under a repost too", "Synthetic, first, edited", original.details.content)
@@ -509,11 +517,6 @@ class TestnetAccountTest {
             }
             onMain { screens.ownReplies.refresh() }
             assertAsStored(onMain { screens.ownReplies.shown }.single { it.id == reply })
-            val thread = onMain { screens.open(post) }
-            assertAsStored(thread.post!!)
-            assertEquals(1L to 2L, thread.post.counted)
-            assertAsStored(thread.shownReplies.single())
-            assertEquals(reply, thread.shownReplies.single().id)
             assertEquals("the reply's own screen", "Synthetic, first, edited", onMain { screens.open(reply) }.parent!!.post.details.content)
             assertEquals("the viewer's own posts and replies", counted.first + 3 to counted.second + 1, ownCounts(screens))
         }
@@ -521,21 +524,30 @@ class TestnetAccountTest {
         assertEachOnce()
         onMain { screens.home.refresh() }
         assertEquals("Nexus has none of them", listOf(post, reply, repost, quote), nexus.lacks(me))
+        assertCounted(1L to 2L, screens.home, post)
         assertEachOnce()
 
         nexus.catchUp(me)
+        assertOutstanding(screens, reply, repost, quote)
         // Home still has the page from before; the thread and the profile bring Nexus's.
         assertEachOnce()
+        assertOutstanding(screens, repost, quote)
         onMain { screens.home.refresh() }
+        assertCounted(1L to 2L, screens.home, post)
         assertEachOnce()
         assertEquals("they are Nexus's now", emptyList<TimelinePost>(), onMain { screens.feed.ownPosts.published.onTop(FeedFilter(), emptyList()) })
 
         // For the next step: Nexus never hears of these while this process lives.
         val second = screens.publish("Synthetic, second", isLeftOnce = true) { composers.start(ComposeContext.Post) }
         val answer = screens.publish("Synthetic answer, second") { actions.reply(home.card(post)) }
+        val secondRepost = screens.publish("") { actions.repost(home.card(post)) }
+        val secondQuote = screens.publish("Synthetic quote, second") { actions.repost(home.card(post)) }
         screens.publish("Synthetic quote, edited") { actions.edit(home.card(quote)) }
-        assertEquals(second, onMain { screens.home.shown.first().id })
-        assertEquals(listOf(reply, answer), onMain { screens.open(post) }.shownReplies.map { it.id })
+        assertEquals(listOf(secondQuote, secondRepost, second), onMain { screens.home.shown.take(3).map { it.id } })
+        val thread = onMain { screens.open(post) }
+        assertEquals(listOf(reply, answer), thread.shownReplies.map { it.id })
+        assertCounted(2L to 4L, thread)
+        assertOutstanding(screens, second, answer, secondRepost, secondQuote)
         assertAsStored(onMain { screens.home.shown.single { it.id == quote } })
     }
 
@@ -543,24 +555,41 @@ class TestnetAccountTest {
     @Test
     fun shownOnceAfterAKill() = step {
         val me = currentAccount().pubky
-        val (quote, second, answer) = nexus.lacks(me)
+        val lacking = nexus.lacks(me)
+        assertEquals("an edit, a post, a reply, a plain repost and a quote", 5, lacking.size)
+        val (quote, second, answer, repost, secondQuote) = lacking
+        val unknown = lacking - quote
         val screens = signedIn(me)
         onMain { screens.home.refresh() }
         val before = onMain { screens.home.shown }
-        assertEquals("not shown, though stored", 0, before.count { it.id == second })
+        assertEquals("not shown, though stored", emptyList<String>(), before.map { it.id }.filter { it in unknown })
         assertEquals("the text Nexus has", "Synthetic quote", before.single { it.id == quote }.details.content)
         val parent = before.single { it.id == quote }.original!!.post.details.compositeId
-        assertEquals(1L to 2L, before.single { it.id == parent }.counted)
+        assertCounted(1L to 2L, screens.home, parent)
+        val threadBefore = onMain { screens.open(parent) }
+        assertCounted(1L to 2L, threadBefore)
+        val reply = threadBefore.shownReplies.single().id
+        assertTrue("the thread has only the reply Nexus has", reply !in unknown)
+        onMain { screens.ownReplies.refresh() }
+        val repliesBefore = onMain { screens.ownReplies.shown.map { it.id } }
+        assertTrue(reply in repliesBefore && answer !in repliesBefore)
+        for (id in unknown) assertNotInNexus(onMain { screens.open(id) })
         assertEquals("an accepted post leaves no draft", "", screens.openedEmpty())
 
         nexus.catchUp(me)
         onMain { screens.home.refresh() }
         val after = onMain { screens.home.shown }
-        assertEquals((before.map { it.id } + second).sorted(), after.map { it.id }.sorted())
-        for (id in listOf(second, quote)) assertAsStored(after.single { it.id == id })
+        assertEquals((before.map { it.id } + listOf(second, repost, secondQuote)).sorted(), after.map { it.id }.sorted())
+        for (id in listOf(second, repost, secondQuote, quote)) assertAsStored(after.single { it.id == id })
+        for (id in listOf(repost, secondQuote)) assertEquals(parent, after.single { it.id == id }.original!!.post.details.compositeId)
         assertEquals("Synthetic quote, edited", after.single { it.id == quote }.details.content)
-        assertEquals(2L to 2L, after.single { it.id == parent }.counted)
-        assertAsStored(onMain { screens.open(parent) }.shownReplies.single { it.id == answer })
+        assertCounted(2L to 4L, screens.home, parent)
+        val thread = onMain { screens.open(parent) }
+        assertCounted(2L to 4L, thread)
+        assertEquals(listOf(reply, answer), thread.shownReplies.map { it.id })
+        assertAsStored(thread.shownReplies.last())
+        onMain { screens.ownReplies.refresh() }
+        assertEquals((repliesBefore + answer).sorted(), onMain { screens.ownReplies.shown.map { it.id } }.sorted())
     }
 
     /** Twice: once Nexus lags until the end, once it has the post before the app knows that it was stored. */
@@ -602,7 +631,7 @@ class TestnetAccountTest {
                     val thread = onMain { screens.open(parent.id) }
                     assertEquals(listOf(id), thread.shownReplies.map { it.id })
                     assertAsStored(thread.shownReplies.single())
-                    assertEquals("counted once", 1L, thread.post!!.counted.first)
+                    assertCounted(1L to 0L, thread)
                 } else {
                     assertAsStored(onMain { screens.home.shown }.single { it.id == id })
                 }
@@ -637,22 +666,26 @@ class TestnetAccountTest {
         }
         assertEquals("the homeserver took neither", before, homeserver.posts(me))
         val unsent = wire.posts.single()
-        assertEquals(parent.counted, onMain { screens.open(parent.id) }.post!!.counted)
+        assertCounted(parent.counted, onMain { screens.open(parent.id) })
 
         assertEquals(Phase.Published, model.send())
         assertEquals(listOf(unsent.url to unsent.text, unsent.url to unsent.text), wire.posts.map { it.url to it.text })
         assertEquals(unsent.text, homeserver.text(unsent.url))
         val thread = onMain { screens.open(parent.id) }
         assertAsStored(thread.shownReplies.single { it.id == compositeId(unsent.url) })
-        assertEquals(parent.counted.first + 1, thread.post!!.counted.first)
+        val answered = parent.counted.first + 1 to parent.counted.second
+        assertCounted(answered, thread)
+        assertOutstanding(screens, compositeId(unsent.url))
         screens.delete { home.card(lone) }
         repeat(2) {
             assertTrue(onMain { screens.home.cards.none { it.id == lone } })
             assertFalse(lone.substringAfter(':') in homeserver.posts(me))
             nexus.catchUp(me)
             onMain { screens.home.refresh() }
+            // Home lists no replies, so the reply is outstanding here though Nexus has counted it.
+            assertCounted(answered, screens.home, parent.id)
         }
-        assertEquals("Nexus has dropped it", null, onMain { screens.open(lone) }.post)
+        assertNotInNexus(onMain { screens.open(lone) })
 
         // For the next step: a quote that was not sent either, left with the app.
         offline {
@@ -703,15 +736,15 @@ class TestnetAccountTest {
             assertTrue(onMain { screens.home.cards.none { it.id == repost } })
             val thread = onMain { screens.open(post) }
             assertEquals(listOf(answered), thread.shownReplies.map { it.id })
-            assertEquals(replyCount to repostCount, thread.post!!.counted)
-            assertEquals(replyCount to repostCount, onMain { screens.home.shown.single { it.id == post } }.counted)
+            assertCounted(replyCount to repostCount, thread)
+            assertCounted(replyCount to repostCount, screens.home, post)
         }
         // As on iOS (docs/architecture.md): a repost Nexus had counted stays in the count until Nexus has followed.
         assertGone(replyCount = 1, repostCount = 1)
         nexus.catchUp(me)
         // Also as there: a reply Nexus had counted is taken off once more, until its entry's fifteen minutes are over. The next process has none.
         assertGone(replyCount = 0, repostCount = 0)
-        for (id in listOf(repost, alone)) assertEquals(null, onMain { screens.open(id) }.post)
+        for (id in listOf(repost, alone)) assertNotInNexus(onMain { screens.open(id) })
     }
 
     /** Posts that others point at are deleted, and one that Nexus never heard of. */
@@ -740,7 +773,7 @@ class TestnetAccountTest {
             assertEquals("", shown.single { it.id == post.id }.details.content)
             val thread = onMain { screens.open(post.id) }
             assertTrue(thread.post!!.isTombstone)
-            assertEquals(1L to 0L, thread.post.counted)
+            assertCounted(1L to 0L, thread)
             assertEquals(listOf(answered.id to true), thread.shownReplies.map { it.id to it.isTombstone })
             val last = onMain { screens.open(answer.id) }
             assertTrue(last.parent!!.isTombstone)
@@ -994,6 +1027,30 @@ class TestnetAccountTest {
 
     /** Its replies and reposts. */
     private val TimelinePost.counted: Pair<Long, Long> get() = post.counts.replies to post.counts.reposts
+
+    /** Replies and reposts, as the screen first drew them after loading and once the overlay knew what that brought. */
+    private fun assertCounted(expected: Pair<Long, Long>, thread: TestnetScreens.Thread) {
+        assertEquals("as soon as it is loaded", expected, thread.firstPost!!.counted)
+        assertEquals("after that", expected, thread.post!!.counted)
+    }
+
+    /** The same for the card of [id], right after a refresh of [listing]. */
+    private suspend fun assertCounted(expected: Pair<Long, Long>, listing: TestnetScreens.Listing, id: String) = onMain {
+        assertEquals("as soon as it is loaded", expected, listing.firstShown.single { it.id == id }.counted)
+        assertEquals("after that", expected, listing.shown.single { it.id == id }.counted)
+    }
+
+    /** No list has brought them yet, so the app still adds its own copies. */
+    private suspend fun assertOutstanding(screens: TestnetScreens, vararg ids: String) = onMain {
+        assertEquals("not outstanding", emptyList<String>(), ids.filter { screens.feed.ownPosts.published.post(it) == null })
+    }
+
+    /** Nexus answered that it does not have the post, and there is no other reason that none is shown. */
+    private fun assertNotInNexus(thread: TestnetScreens.Thread) {
+        assertEquals(null, thread.post)
+        val error = (thread.postPhase as? LoadPhase.Failed)?.error
+        assertTrue("not a 404: ${thread.postPhase}", error is NexusException.NotFound)
+    }
 
     private fun compositeId(url: String): String = SocialUri.compositeId(url, SocialUri.Domain.POSTS)!!
 
