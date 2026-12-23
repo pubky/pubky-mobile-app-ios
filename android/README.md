@@ -1796,6 +1796,55 @@ it does everything kept for the one before; iOS keeps it. Saving and reopening c
 
 Tests: `ComposerDraftStoreTest`, and `AccountGraphTest` for the ends of a login.
 
+## Attachments
+
+`app.pubky.attachments` turns a picked photo or file into what a post uploads: iOS's `PubkyApp/Media/` and
+`AttachmentIntake`. No build constructs any of it, and there is no picker or screen yet.
+
+**`AttachmentScratch`** is the drafts' files, in `noBackupFilesDir/attachments` under random names. A file is deleted when its
+attachment is dropped (`remove`). `purge` empties the directory and also stops the copies under way; it is for the start of the
+process and an explicit sign-out. The next slice has to call it in both places, with one instance for the process.
+
+**`AttachmentIntake`** takes a pick (`UriContent`) and answers with an attachment or a typed refusal.
+
+- Only a `content:` address is accepted, and none that leads back into this app: its own provider, or an open file that lies in its
+  private storage.
+- The item is copied once, in 64 KiB parts, and made read-only. The copy stops one byte after the limit, whatever size the provider
+  declared. A provider that fails, gives nothing or reports an error at the end of its pipe, and a full disk, are a failed load.
+- A provider may never answer. The call runs on a thread the caller does not wait for once it is cancelled; a pipe is polled, so that
+  thread ends too, and one stuck inside the provider ends when that lets it. Neither leaves a file. Four such calls run at once in the
+  process, on threads beside those of `Dispatchers.IO`: providers that hang hold up later picks and nothing else.
+- The checks are iOS's in its order: loaded, type, size. `AttachmentTypes` goes by the exact extension of the name, a photo by its first
+  bytes. A document's name and declared size can refuse it before anything is copied, as on iOS. A picture under any allowed name is
+  sanitized like a photo (20 MiB at most); any other file is kept byte for byte (100 MiB at most). An SVG or an animated WebP is
+  refused, and so is a file that is empty.
+
+**`PicturePreparer`** draws a picture anew with `ImageDecoder` (API 28) into an 8-bit sRGB bitmap and encodes that, so nothing but the
+pixels reaches the output: no EXIF, GPS, XMP, IPTC, source profile or HDR gain map. Formats, edges, qualities and the 5 MiB limit are
+iOS's; a GIF is copied unchanged. `Bitmap.compress` tags its output with a generic sRGB profile. The original is deleted once the
+sanitized file exists.
+
+- A JPEG, WebP or HEIC comes out upright. A PNG with an orientation of its own (`eXIf`, rare) comes out as it is stored, as the platform's
+  decoder ignores that and every app that uses it shows the picture so.
+- The decoder samples a large picture down while it reads it, up to 256 Mi pixels, by the size it declares. One it would hold whole may take
+  about 256 MiB: 64 Mi pixels for WebP, HEIC and most interlaced PNGs, 32 Mi for an interlaced PNG with 16-bit colour, and for a progressive JPEG (or
+  one with its components in separate scans) 64 Mi at 4:2:0 and 42 Mi at 4:4:4. More is refused, and so is one there is no memory for.
+
+**A video from the photo library is not taken.** iOS exports it as an MP4 without its place and device (`VideoRemuxer`). Android's
+`MediaExtractor` and `MediaMuxer` cannot be relied on for that, by their source (AOSP `MPEG4Writer.cpp` and `MPEG4Extractor.cpp`, read
+from Android 9 to 16):
+
+- Every MP4 the muxer writes gets a `com.android.version` tag with the phone's Android version, and on devices built so its manufacturer
+  and model too (`addDeviceMeta`). No API turns it off.
+- The timing depends on the version. Edit lists, which say when each track starts, are not applied to a video's times on Android 9 at
+  all, on 10 only in part, and on none beyond their first entries, so picture and sound can drift apart. CI has one emulator, with the newest version.
+
+So `PickOrigin` has no video, and one offered as a photo is refused by its bytes. An MP4 chosen as a document goes byte for byte, as on
+iOS and web.
+
+Tests: `AttachmentTypesTest` and `AttachmentIntakeTest` (JVM); `StagingTest` over the platform's resolver and pipes and the system's
+media store, with what staging 100 MiB allocates, and `PicturePreparerTest`, which reads the bytes of what would be uploaded (emulator).
+
 ## Migration gate
 
 An account whose data is still in the 0.x layout is migrated to social v1 before the app may use it.
