@@ -150,6 +150,22 @@
     </plurals>
     <string name="post_a11y_reply">Reply to this post</string>
     <string name="post_a11y_repost">Repost this post</string>
+    <!-- The "More" menu of a post (iOS PostMenu), and what TalkBack says after something was copied or deleted. -->
+    <string name="post_menu_more">More</string>
+    <string name="post_menu_copy_link">Copy link to post</string>
+    <string name="post_menu_copy_text">Copy text of post</string>
+    <string name="post_menu_edit">Edit post</string>
+    <string name="post_menu_delete">Delete post</string>
+    <string name="post_a11y_link_copied">Link copied</string>
+    <string name="post_a11y_text_copied">Text copied</string>
+    <string name="post_a11y_deleted">Post deleted</string>
+    <string name="post_delete_title">Delete post?</string>
+    <string name="post_delete_message">This action cannot be undone. The post will be permanently deleted.</string>
+    <string name="post_delete_confirm">Delete</string>
+    <string name="post_delete_cancel">Cancel</string>
+    <!-- After a deletion that failed: the post is back. -->
+    <string name="post_delete_failed">Couldn\'t reach your homeserver. Your change was undone.</string>
+    <string name="post_delete_failed_session">Your session expired. Sign in again to save changes.</string>
     <string name="post_a11y_reply_to">Reply to %1$s</string>
     <string name="post_reply_to">Reply to %1$s…</string>
     <!-- In place of the name of someone who has none. -->

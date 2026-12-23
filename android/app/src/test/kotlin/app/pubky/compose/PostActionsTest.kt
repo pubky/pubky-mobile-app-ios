@@ -2,6 +2,7 @@ package app.pubky.compose
 
 import app.pubky.home.ComposerActions
 import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.PostLink
 import app.pubky.session.FakeSession
 import app.pubky.session.SessionHolder
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -10,7 +11,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -32,7 +35,8 @@ class PostActionsTest {
             ComposerDraftStore(disk.root.resolve("drafts"), io),
             test.backgroundScope,
         )
-        val actions = ComposerActions(composers, own.posts, own.reader)
+        val left = mutableListOf<PostLink.Post>()
+        val actions = ComposerActions(composers, own.posts, own.reader, left::add)
 
         /** What [tap] opens the composer for. */
         fun opened(tap: ComposerActions.() -> Unit): ComposeContext? {
@@ -61,6 +65,33 @@ class PostActionsTest {
             assertNull(rig.opened { reply(post) })
             assertNull(rig.opened { repost(post) })
         }
+    }
+
+    /** What the pills act on is the original; what the menu does is done to the card's own post, so deleting a repost undoes it. */
+    @Test
+    fun theMenuActsOnTheCardsOwnPostAndLeavesTheScreenOfWhatItDeletes() = onRig { rig ->
+        assertEquals("https://pubky.app/post/$VIEWER/R", rig.actions.menu(plainRepost).link)
+        assertEquals(plainRepost.id, (rig.opened { edit(plainRepost) } as ComposeContext.Edit).post.id)
+        rig.actions.delete(original)
+        assertEquals("someone else's", emptyList<PostLink.Post>(), rig.left)
+        rig.actions.delete(plainRepost)
+        assertEquals(listOf(PostLink.Post(VIEWER, "R")), rig.left)
+        assertTrue(rig.own.deleted.isDeleted(plainRepost))
+        assertFalse(rig.actions.menu(plainRepost).let { it.canEdit || it.canDelete })
+    }
+
+    @Test
+    fun theMenuCopiesAndEditsTheTextTheViewerGaveThePostAndOffersNoEditOfADeletedOne() = onRig { rig ->
+        val mine = nexusPost("M", content = "old")
+        rig.own.edited.record(rig.own.prepared("M", content = "new"), mine)
+        assertEquals("new", rig.actions.menu(mine).text)
+        assertEquals("new", (rig.opened { edit(mine) } as ComposeContext.Edit).post.details.content)
+
+        rig.own.deleted.delete(mine) {}
+        rig.own.time += 15 * MINUTE
+        assertFalse(rig.own.deleted.isDeleted(mine))
+        val menu = rig.actions.menu(mine)
+        assertTrue("Nexus never followed: it can be deleted again, and not edited", menu.canDelete && !menu.canEdit)
     }
 
     /** The counts are Nexus's: those of the composer's record go on top of them once, not twice. */

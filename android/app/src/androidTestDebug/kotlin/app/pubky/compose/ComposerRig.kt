@@ -83,4 +83,6 @@ internal class RecordedWrites : PostWrites {
     }
 
     override suspend fun writeTags(post: PreparedPost) = TagOutcome(post.tagLabels, emptyList())
+
+    override suspend fun delete(id: String) = throw AssertionError("a composer deletes nothing")
 }

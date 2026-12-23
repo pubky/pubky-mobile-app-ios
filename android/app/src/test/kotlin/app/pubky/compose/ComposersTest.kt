@@ -13,15 +13,22 @@ import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTransport
 import app.pubky.posttext.PostLink
+import app.pubky.rustadapter.GrantException
 import app.pubky.session.FakeSession
+import app.pubky.session.SentWrite
 import app.pubky.session.SessionHolder
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -53,11 +60,13 @@ class ComposersTest {
         )
         val store = ComposerDraftStore(disk.root.resolve("drafts"), io)
         lateinit var reader: NexusReader
+        lateinit var ownPosts: OwnPosts
 
         /** Those of a process that starts, with what the one before saved. */
         fun process(): Composers {
             reader = NexusReader(VIEWER, repository)
-            return Composers(PostWriteService(holder, login, FakeSocialObjects()), reader, OwnPosts(reader, login), store, test.backgroundScope)
+            ownPosts = OwnPosts(reader, login)
+            return Composers(PostWriteService(holder, login, FakeSocialObjects()), reader, ownPosts, store, test.backgroundScope)
         }
     }
 
@@ -158,6 +167,140 @@ class ComposersTest {
         assertNull(composers.notice)
         assertNull(rig.store.read(VIEWER))
         assertEquals(1, rig.session.writes.size)
+    }
+
+    // Deletions. The addresses are [FakeSocialObjects]'.
+
+    private val mine = nexusPost("M", content = "mine")
+    private val deletionOfMine = SentWrite("fake://$VIEWER/old/M", null)
+
+    private fun Rig.stored() {
+        val url = "fake://$VIEWER/post/M/M"
+        session.stored[url] = """{"content":"mine","kind":"note"}"""
+        session.listing = { asked -> session.stored.keys.filter { it.startsWith(asked) } }
+        session.text = { session.stored[it] }
+    }
+
+    /** The card's coroutines are gone with the card. This one belongs to nobody but the login. */
+    @Test
+    fun aDeletionGoesOnWhenWhatStartedItIsGoneAndIsToldOnce() = composing { rig ->
+        val composers = rig.process()
+        val answer = CompletableDeferred<Unit>()
+        rig.session.beforeWrite = { answer.await() }
+        val screen = CoroutineScope(coroutineContext + Job())
+        screen.launch { assertTrue(composers.delete(mine)) }
+        runCurrent()
+        assertEquals(listOf(deletionOfMine), rig.session.writes)
+        assertTrue(rig.ownPosts.deleted.hides(mine))
+        screen.cancel()
+        runCurrent()
+        assertTrue(rig.ownPosts.deleted.hides(mine))
+        assertNull(composers.deletion)
+
+        answer.complete(Unit)
+        runCurrent()
+        assertTrue("accepted", rig.ownPosts.deleted.hides(mine) && !rig.ownPosts.deleted.isPending(mine.id))
+        val told = checkNotNull(composers.deletion)
+        composers.dismissDeletion("an earlier one")
+        assertEquals(told, composers.deletion)
+        composers.dismissDeletion(told)
+        assertNull(composers.deletion)
+    }
+
+    @Test
+    fun aRefusedDeletionIsBackAndNotToldAsDone() = composing { rig ->
+        val composers = rig.process()
+        val answer = CompletableDeferred<Unit>()
+        rig.session.beforeWrite = { answer.await() }
+        assertTrue(composers.delete(mine))
+        assertTrue("before the answer", rig.ownPosts.deleted.hides(mine))
+        answer.completeExceptionally(GrantException.Network())
+        runCurrent()
+        assertFalse(rig.ownPosts.deleted.isDeleted(mine))
+        assertNotNull(rig.ownPosts.deleted.lastError)
+        assertNull(composers.deletion)
+    }
+
+    @Test
+    fun aPostBeingDeletedOrDeletedOpensNoEditAlsoFromAnOldCopyOrATapBeforeIt() = composing { rig ->
+        rig.stored()
+        val composers = rig.process()
+        val answer = CompletableDeferred<Unit>()
+        rig.session.beforeWrite = { answer.await() }
+        // The tap on "Edit post" came first and waits for the draft.
+        composers.start(ComposeContext.Edit(mine))
+        assertTrue(composers.delete(mine))
+        runCurrent()
+        assertNull(composers.open)
+        composers.start(ComposeContext.Edit(mine))
+        runCurrent()
+        assertNull("while it is on its way", composers.open)
+
+        answer.complete(Unit)
+        runCurrent()
+        // Nexus gave a list the tombstone, so the overlay is over, and another list still shows the copy from before.
+        rig.ownPosts.reconcile(listOf(nexusPost("M", content = "", isDeleted = true)))
+        assertFalse(rig.ownPosts.deleted.isDeleted(mine))
+        composers.start(ComposeContext.Edit(mine))
+        runCurrent()
+        assertNull("once it is deleted", composers.open)
+        assertTrue("nothing was sent but deletions", rig.session.writes.all { it.text == null })
+        assertTrue(rig.session.stored.isEmpty())
+
+        composers.start(ComposeContext.Edit(nexusPost("N")))
+        runCurrent()
+        assertNotNull("another post is", composers.open)
+    }
+
+    @Test
+    fun aRefusedDeletionLeavesThePostToBeEdited() = composing { rig ->
+        val composers = rig.process()
+        rig.session.beforeWrite = { throw GrantException.Network() }
+        composers.delete(mine)
+        runCurrent()
+        composers.start(ComposeContext.Edit(mine))
+        runCurrent()
+        assertNotNull(composers.open)
+    }
+
+    @Test
+    fun aPostIsNotDeletedWhileItsEditIsOnItsWay() = composing { rig ->
+        rig.stored()
+        val composers = rig.process()
+        val answer = CompletableDeferred<Unit>()
+        composers.start(ComposeContext.Edit(mine))
+        runCurrent()
+        checkNotNull(composers.open).type("mine, edited")
+        rig.session.beforeWrite = { answer.await() }
+        checkNotNull(composers.open).publish()
+        runCurrent()
+        assertFalse(composers.delete(mine))
+        assertFalse(rig.ownPosts.deleted.isDeleted(mine))
+        assertTrue("another post is", composers.delete(nexusPost("N")))
+        runCurrent()
+        assertFalse(rig.session.writes.contains(deletionOfMine))
+
+        answer.complete(Unit)
+        runCurrent()
+        assertTrue(composers.delete(mine))
+        runCurrent()
+        assertTrue("with the version the edit made", rig.session.stored.isEmpty())
+    }
+
+    @Test
+    fun nothingIsDeletedAfterTheLogin() = composing { rig ->
+        val composers = rig.process()
+        val answer = CompletableDeferred<Unit>()
+        rig.session.beforeWrite = { answer.await() }
+        composers.delete(mine)
+        runCurrent()
+        rig.reader.close()
+        composers.end()
+        answer.complete(Unit)
+        runCurrent()
+        assertNull(composers.deletion)
+        assertFalse(composers.delete(nexusPost("N")))
+        assertEquals(listOf(deletionOfMine), rig.session.writes)
     }
 
     @Test

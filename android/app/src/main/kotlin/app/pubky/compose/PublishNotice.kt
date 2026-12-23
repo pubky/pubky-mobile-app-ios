@@ -1,5 +1,6 @@
 package app.pubky.compose
 
+import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -102,33 +104,41 @@ internal fun PublishNoticeBanner(notice: PublishNotice, top: PostLink.Post?, vie
         dismiss()
     }
     if (shown == null) return
+    Banner(R.drawable.ic_check, PubkyColors.Brand, stringResource(shown.message), dismiss, modifier.testTag(TestTags.PUBLISH_NOTICE)) {
+        shown.target?.let { post ->
+            TextButton(
+                onClick = {
+                    dismiss()
+                    view(post)
+                },
+                modifier = Modifier.testTag(TestTags.PUBLISH_NOTICE_VIEW),
+            ) { Text(stringResource(R.string.publish_notice_view), style = MaterialTheme.typography.labelLarge, color = PubkyColors.Brand) }
+        }
+    }
+}
+
+/** One line at the top of the screen that is read out when it comes, with [action] and a button that closes it. */
+@Composable
+internal fun Banner(@DrawableRes icon: Int, tint: Color, message: String, dismiss: () -> Unit, modifier: Modifier = Modifier, action: @Composable () -> Unit = {}) {
     Surface(
         shape = CardShape,
         color = PubkyColors.Card,
         contentColor = PubkyColors.Foreground,
         border = BorderStroke(1.dp, PubkyColors.Border),
-        modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.s4).testTag(TestTags.PUBLISH_NOTICE),
+        modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.s4),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Spacing.s1),
             modifier = Modifier.padding(start = Spacing.s4, top = Spacing.s1, end = Spacing.s1, bottom = Spacing.s1),
         ) {
-            Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = PubkyColors.Brand, modifier = Modifier.size(16.dp))
+            Icon(painterResource(icon), contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
             Text(
-                text = stringResource(shown.message),
+                text = message,
                 style = CaptionStyle,
                 modifier = Modifier.weight(1f).padding(horizontal = Spacing.s2, vertical = Spacing.s2).semantics { liveRegion = LiveRegionMode.Polite },
             )
-            shown.target?.let { post ->
-                TextButton(
-                    onClick = {
-                        dismiss()
-                        view(post)
-                    },
-                    modifier = Modifier.testTag(TestTags.PUBLISH_NOTICE_VIEW),
-                ) { Text(stringResource(R.string.publish_notice_view), style = MaterialTheme.typography.labelLarge, color = PubkyColors.Brand) }
-            }
+            action()
             IconButton(onClick = dismiss) {
                 Icon(painterResource(R.drawable.ic_x), stringResource(R.string.publish_notice_dismiss), tint = PubkyColors.MutedForeground, modifier = Modifier.size(16.dp))
             }

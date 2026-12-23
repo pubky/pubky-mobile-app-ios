@@ -2,10 +2,14 @@ package app.pubky.compose
 
 import android.content.Intent
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -13,6 +17,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.MainActivity
 import app.pubky.debug.DebugPubkyApplication
 import app.pubky.debug.ScriptedWrites
+import app.pubky.nexus.FeedFilter
 import app.pubky.ui.TestTags
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -91,6 +96,38 @@ class ComposerRecreationTest {
         assertFalse(exists(TestTags.PUBLISH_NOTICE))
         assertFalse(exists(TestTags.SCREEN_COMPOSER))
         assertEquals(1, application.scriptedWrites.sent.size - sentBefore)
+    }
+
+    @Test
+    fun aDeletionOutlivesTheActivityItWasStartedIn() {
+        val deletedBefore = application.scriptedWrites.deleted.size
+        val opened = open(ScriptedWrites.Script.SUCCESS)
+        compose.onNodeWithTag(TestTags.COMPOSER_TEXT).performTextInput("Not for long")
+        compose.onNodeWithTag(TestTags.COMPOSER_POST).performClick()
+        waitFor { exists(TestTags.PUBLISH_NOTICE) && !exists(TestTags.SCREEN_COMPOSER) }
+        val post = onOwnPosts { published.onTop(FeedFilter(), emptyList()).first() }
+        application.scriptedWrites.script = ScriptedWrites.Script.SLOW
+        compose.onNodeWithTag(TestTags.HOME_LIST).performScrollToKey(post.id)
+        compose.onNode(hasTestTag(TestTags.POST_MENU) and hasAnyAncestor(hasTestTag(TestTags.postCard(post.id))), useUnmergedTree = true)
+            .performScrollTo().performClick()
+        waitFor { exists(TestTags.POST_MENU_DELETE) }
+        compose.onNodeWithTag(TestTags.POST_MENU_DELETE).performClick()
+        waitFor { exists(TestTags.POST_DELETE_CONFIRM) }
+        compose.onNodeWithTag(TestTags.POST_DELETE_CONFIRM).performClick()
+        waitFor { application.scriptedWrites.deleted.size > deletedBefore }
+        opened.recreate()
+        waitFor { exists(TestTags.HOME_LIST) }
+        assertTrue("still on its way", onOwnPosts { deleted.isPending(post.id) && deleted.hides(post) })
+        waitFor { onOwnPosts { !deleted.isPending(post.id) } }
+        assertTrue("and accepted", onOwnPosts { deleted.hides(post) && deleted.lastError == null })
+    }
+
+    private fun <T> onOwnPosts(read: OwnPosts.() -> T): T {
+        var value: Result<T>? = null
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            value = runCatching { checkNotNull(application.container.feed(application)).ownPosts.read() }
+        }
+        return checkNotNull(value).getOrThrow()
     }
 
     /** The debug app with an empty composer, whose post meets [script]. */

@@ -1,5 +1,6 @@
 package app.pubky.compose
 
+import android.content.ClipboardManager
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.then
@@ -230,7 +232,7 @@ class CardActionsJourneyTest {
         waitFor { indexOf(TestTags.POST_DETAIL_LIST, ROW_ARTICLE_END) >= 0 }
         node(TestTags.POST_DETAIL_LIST).performScrollToKey(ROW_ARTICLE_END)
         val labels = node(TestTags.ARTICLE_END).fetchSemanticsNode().config[SemanticsActions.CustomActions].map { it.label }
-        assertEquals(listOf(R.string.post_a11y_reply, R.string.post_a11y_repost).map(context::getString), labels)
+        assertEquals(listOf(R.string.post_a11y_reply, R.string.post_a11y_repost, R.string.post_menu_more).map(context::getString), labels)
         within(TestTags.ARTICLE_END, TestTags.POST_REPOST).performClick()
         waitFor { exists(TestTags.COMPOSER_REPOST_PREVIEW) }
         node(TestTags.COMPOSER_CANCEL).performClick()
@@ -245,6 +247,162 @@ class CardActionsJourneyTest {
         node(list).performScrollToKey(answered)
         within(TestTags.postCard(answered), TestTags.POST_REPLY).performScrollTo().performClick()
         waitFor { exists(TestTags.COMPOSER_PARENT) }
+    }
+
+    // The "More" menu
+
+    @Test
+    fun theMenuOfSomeoneElsesPostCopiesItsLinkAndTextAndNoMore() {
+        show()
+        choose(answered, TestTags.POST_MENU_COPY_LINK) {
+            assertFalse(exists(TestTags.POST_MENU_EDIT) || exists(TestTags.POST_MENU_DELETE))
+        }
+        val (author, id) = answered.split(':')
+        waitFor { copied() == "https://pubky.app/post/$author/$id" }
+        waitFor { said() == context.getString(R.string.post_a11y_link_copied) }
+        // As TalkBack opens it.
+        val more = actionsOf(answered).single { it.label == context.getString(R.string.post_menu_more) }
+        compose.runOnUiThread { more.action() }
+        waitFor { exists(TestTags.POST_MENU_COPY_TEXT) }
+        node(TestTags.POST_MENU_COPY_TEXT).performClick()
+        waitFor { copied()?.startsWith("Welcome to the synthetic feed") == true }
+        waitFor { said() == context.getString(R.string.post_a11y_text_copied) }
+
+        val collection = SyntheticNexus.compositeId(SyntheticNexus.ADA, SyntheticNexus.COLLECTIONS_FROM + 1)
+        open(collection)
+        waitFor { exists(TestTags.postCard(collection)) }
+        assertFalse(isDrawn(collection, TestTags.POST_MENU))
+    }
+
+    @Test
+    fun anEditIsOnEveryCopyOfThePost() {
+        show()
+        node(TestTags.HOME_COMPOSE).performClick()
+        waitFor { exists(TestTags.COMPOSER_TEXT) }
+        publish("The first words.")
+        val post = newest()
+        tap(post.id, TestTags.POST_REPOST)
+        waitFor { exists(TestTags.COMPOSER_REPOST_PREVIEW) }
+        publish("A quote of it.")
+        val quote = newest()
+
+        choose(post.id, TestTags.POST_MENU_EDIT)
+        waitFor { exists(TestTags.COMPOSER_TEXT) }
+        assertEquals("The first words.", node(TestTags.COMPOSER_TEXT).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        node(TestTags.COMPOSER_TEXT).performTextReplacement("Better words.")
+        publish("")
+        for (id in listOf(post.id, quote.id)) {
+            node(TestTags.HOME_LIST).performScrollToKey(id)
+            waitFor { "Better words." in spoken(id) && "The first words." !in spoken(id) }
+        }
+        open(post.id)
+        waitFor { "Better words." in spoken(post.id) }
+        compose.runOnUiThread { navigation.openProfile(PostLink.Profile(SyntheticNexus.VIEWER.id)) }
+        val tab = TestTags.profileTab(ProfileTab.POSTS.rawValue)
+        waitFor { exists(tab) }
+        node(tab).performScrollTo().performClick()
+        val list = TestTags.profileList(ProfileTab.POSTS.rawValue).list
+        waitFor { exists(list) && indexOf(list, post.id) >= 0 }
+        node(list).performScrollToKey(post.id)
+        waitFor { "Better words." in spoken(post.id) }
+        // The post, the quote and the edit, which is a version of the post.
+        assertEquals(3, writes.sent.size)
+        assertTrue(writes.sent.last().first.contains(post.id.substringAfter(':')))
+    }
+
+    @Test
+    fun aPostNothingPointsAtIsGoneOnceItsDeletionIsConfirmed() {
+        show()
+        val own = SyntheticNexus.compositeId(SyntheticNexus.VIEWER, 3)
+        choose(own, TestTags.POST_MENU_DELETE)
+        waitFor { exists(TestTags.POST_DELETE_CANCEL) }
+        node(TestTags.POST_DELETE_CANCEL).performClick()
+        waitFor { !exists(TestTags.POST_DELETE_CANCEL) }
+        assertTrue(indexOf(TestTags.HOME_LIST, own) >= 0 && writes.deleted.isEmpty())
+
+        delete(own)
+        waitFor { indexOf(TestTags.HOME_LIST, own) < 0 }
+        waitFor { said() == context.getString(R.string.post_a11y_deleted) }
+        assertEquals(1, writes.deleted.size)
+        assertFalse(exists(TestTags.WRITE_ERROR))
+        refresh(TestTags.HOME_LIST)
+        compose.waitForIdle()
+        assertTrue("Nexus still lists it", indexOf(TestTags.HOME_LIST, own) < 0)
+    }
+
+    @Test
+    fun aPostWithAReplyStaysAsAPlaceholderAndItsScreenClosesWhenItIsDeletedThere() {
+        show()
+        node(TestTags.HOME_COMPOSE).performClick()
+        waitFor { exists(TestTags.COMPOSER_TEXT) }
+        publish("Soon answered.")
+        val post = newest()
+        open(post.id)
+        waitFor { exists(TestTags.POST_DETAIL_REPLY_BAR) }
+        node(TestTags.POST_DETAIL_REPLY_BAR).performClick()
+        waitFor { exists(TestTags.COMPOSER_PARENT) }
+        publish("The answer.")
+        val reply = compose.runOnUiThread { published.replies(post.id, emptyList()) }.single()
+
+        node(TestTags.POST_DETAIL_LIST).performScrollToKey(ROW_POST)
+        waitFor { isDrawn(post.id, TestTags.POST_MENU) }
+        within(TestTags.postCard(post.id), TestTags.POST_MENU).performScrollTo().performClick()
+        waitFor { exists(TestTags.POST_MENU_DELETE) }
+        node(TestTags.POST_MENU_DELETE).performClick()
+        confirm()
+        waitFor { exists(TestTags.SCREEN_HOME) && !exists(TestTags.SCREEN_POST) }
+        node(TestTags.HOME_LIST).performScrollToKey(post.id)
+        waitFor { context.getString(R.string.post_deleted) in spoken(post.id) }
+        assertFalse(isDrawn(post.id, TestTags.POST_MENU) || isDrawn(post.id, TestTags.POST_REPLY))
+
+        open(post.id)
+        waitFor { indexOf(TestTags.POST_DETAIL_LIST, reply.id) >= 0 }
+        assertFalse(exists(TestTags.POST_DETAIL_REPLY_BAR))
+        // A reply deleted in the thread leaves the thread open.
+        node(TestTags.POST_DETAIL_LIST).performScrollToKey(reply.id)
+        within(TestTags.postCard(reply.id), TestTags.POST_MENU).performScrollTo().performClick()
+        waitFor { exists(TestTags.POST_MENU_DELETE) }
+        node(TestTags.POST_MENU_DELETE).performClick()
+        confirm()
+        waitFor { indexOf(TestTags.POST_DETAIL_LIST, reply.id) < 0 }
+        assertTrue(exists(TestTags.SCREEN_POST))
+    }
+
+    @Test
+    fun aRefusedDeletionBringsThePostBackAndSaysSo() {
+        show()
+        val own = SyntheticNexus.compositeId(SyntheticNexus.VIEWER, 3)
+        val place = indexOf(TestTags.HOME_LIST, own)
+        writes.script = ScriptedWrites.Script.FAIL_ONCE
+        delete(own)
+        waitFor { exists(TestTags.WRITE_ERROR) }
+        assertEquals(place, indexOf(TestTags.HOME_LIST, own))
+        assertTrue(said() != context.getString(R.string.post_a11y_deleted))
+        delete(own)
+        waitFor { indexOf(TestTags.HOME_LIST, own) < 0 && !exists(TestTags.WRITE_ERROR) }
+    }
+
+    /** Its card and its screen are gone long before the answer, and another screen is open. */
+    @Test
+    fun aDeletionGoesOnAfterItsScreenIsGone() {
+        show()
+        val own = SyntheticNexus.compositeId(SyntheticNexus.VIEWER, 3)
+        open(own)
+        waitFor { isDrawn(own, TestTags.POST_MENU) }
+        writes.script = ScriptedWrites.Script.SLOW
+        within(TestTags.postCard(own), TestTags.POST_MENU).performScrollTo().performClick()
+        waitFor { exists(TestTags.POST_MENU_DELETE) }
+        node(TestTags.POST_MENU_DELETE).performClick()
+        confirm()
+        waitFor { exists(TestTags.SCREEN_HOME) && !exists(TestTags.SCREEN_POST) }
+        open(answered)
+        val deletions = checkNotNull(container.feed(context)).ownPosts.deleted
+        assertTrue("on its way", compose.runOnUiThread { deletions.isPending(own) })
+        waitFor { said() == context.getString(R.string.post_a11y_deleted) }
+        assertTrue(compose.runOnUiThread { !deletions.isPending(own) && deletions.takesNoEdit(own) })
+        backHome()
+        assertTrue(indexOf(TestTags.HOME_LIST, own) < 0)
+        assertEquals(1, writes.deleted.size)
     }
 
     /** Compose throws while it describes an item with 32 actions; this card has every kind there is, and more links than fit. */
@@ -266,7 +424,7 @@ class CardActionsJourneyTest {
             waitFor { actionsOf(id).size > 6 }
             val labels = actionsOf(id).map { it.label }
             assertTrue("${labels.size}", labels.size < 32)
-            assertTrue(labels.containsAll(listOf(R.string.post_a11y_reply, R.string.post_a11y_repost).map(context::getString)))
+            assertTrue(labels.containsAll(listOf(R.string.post_a11y_reply, R.string.post_a11y_repost, R.string.post_menu_more).map(context::getString)))
             val node = node(TestTags.postCard(id)).fetchSemanticsNode().id
             val described = compose.runOnUiThread { view.accessibilityNodeProvider.createAccessibilityNodeInfo(node) }
             assertTrue(checkNotNull(described).actionList.mapNotNull { it.label?.toString() }.containsAll(labels))
@@ -283,7 +441,7 @@ class CardActionsJourneyTest {
     fun atTheLargestTextOnTheNarrowestScreenThePillsAreWholeAndNothingLiesOverThem() {
         show(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then DeviceConfigurationOverride.FontScale(2f))
         fun check(card: String, floor: String) {
-            for (pill in listOf(TestTags.POST_REPLY, TestTags.POST_REPOST)) {
+            for (pill in listOf(TestTags.POST_REPLY, TestTags.POST_REPOST, TestTags.POST_MENU)) {
                 val whole = within(card, pill).getUnclippedBoundsInRoot()
                 assertTrue("$whole", whole.right - whole.left >= 48.dp && whole.bottom - whole.top >= 48.dp)
                 assertTrue("$whole", whole.left >= 0.dp && whole.right <= 320.dp)
@@ -321,6 +479,34 @@ class CardActionsJourneyTest {
     private fun tap(id: String, pill: String) {
         node(TestTags.HOME_LIST).performScrollToKey(id)
         within(TestTags.postCard(id), pill).performScrollTo().performClick()
+    }
+
+    /** Opens the menu of the card of [id] in Home and, after [look], chooses [entry]. */
+    private fun choose(id: String, entry: String, look: () -> Unit = {}) {
+        tap(id, TestTags.POST_MENU)
+        waitFor { exists(entry) }
+        look()
+        node(entry).performClick()
+        waitFor { !exists(entry) }
+    }
+
+    private fun delete(id: String) {
+        choose(id, TestTags.POST_MENU_DELETE)
+        confirm()
+    }
+
+    private fun confirm() {
+        waitFor { exists(TestTags.POST_DELETE_CONFIRM) }
+        node(TestTags.POST_DELETE_CONFIRM).performClick()
+        waitFor { !exists(TestTags.POST_DELETE_CONFIRM) }
+    }
+
+    /** What accessibility services were told last, for as long as it is there. */
+    private fun said(): String? =
+        node(TestTags.ANNOUNCEMENT).fetchSemanticsNode().config.getOrNull(SemanticsProperties.ContentDescription)?.singleOrNull()
+
+    private fun copied(): String? = compose.runOnUiThread {
+        context.getSystemService(ClipboardManager::class.java).primaryClip?.getItemAt(0)?.text?.toString()
     }
 
     private fun publish(text: String) {

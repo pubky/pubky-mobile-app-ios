@@ -35,6 +35,7 @@ import app.pubky.compose.viewerDetails
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.PostLink
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
@@ -53,15 +54,29 @@ interface PostActions {
     /** The reply bar of [post]'s own screen: answers that post, also a plain repost of the viewer's, as on iOS. */
     fun replyTo(post: TimelinePost)
 
+    /** What the "More" menu of [post]'s card offers. It and what follows are about the card's own post, also when its pills act on another. */
+    fun menu(post: TimelinePost): PostMenuEntries
+
+    fun edit(post: TimelinePost)
+
+    /** The user has confirmed it. */
+    fun delete(post: TimelinePost)
+
     /** Null when Nexus has no profile of theirs, or cannot be reached. */
     suspend fun viewer(): NexusUserDetails?
 }
 
 /**
- * Those of a login that can write: they open its composer. It shows the text the viewer gave the post since, and takes Nexus's counts, to
+ * Those of a login that can write: they open its composer, or start a deletion there. The composer shows the text the viewer gave the post since, and takes Nexus's counts, to
  * which [OwnPosts] adds what the composer records.
  */
-class ComposerActions(private val composers: Composers, private val ownPosts: OwnPosts, private val reader: NexusReader) : PostActions {
+class ComposerActions(
+    private val composers: Composers,
+    private val ownPosts: OwnPosts,
+    private val reader: NexusReader,
+    /** Closes the screen of a post that is being deleted, when it is the one shown. */
+    private val leave: (PostLink.Post) -> Unit = {},
+) : PostActions {
     override fun reply(post: TimelinePost) {
         targetOf(post)?.let { composers.start(ComposeContext.Reply(it)) }
     }
@@ -71,6 +86,19 @@ class ComposerActions(private val composers: Composers, private val ownPosts: Ow
     }
 
     override fun replyTo(post: TimelinePost) = composers.start(ComposeContext.Reply(ownPosts.edited.shown(post)))
+
+    override fun menu(post: TimelinePost): PostMenuEntries = PostMenuEntries.of(
+        ownPosts.edited.shown(post),
+        viewer = reader.viewer,
+        isDeleted = ownPosts.deleted.isDeleted(post),
+        takesNoEdit = ownPosts.deleted.takesNoEdit(post.id),
+    )
+
+    override fun edit(post: TimelinePost) = composers.start(ComposeContext.Edit(ownPosts.edited.shown(post)))
+
+    override fun delete(post: TimelinePost) {
+        if (composers.delete(ownPosts.edited.shown(post))) leave(post.link)
+    }
 
     override suspend fun viewer(): NexusUserDetails? = reader.viewerDetails()
 
@@ -103,11 +131,11 @@ internal fun pillActions(pills: CardPills?): List<CustomAccessibilityAction> {
 }
 
 /**
- * A count that is a button (iOS `PostActionPill`): 32 dp high to look at, and at least 48 dp each way to touch. Without semantics, as every control
+ * A count, or an icon alone, that is a button (iOS `PostActionPill`): 32 dp high to look at, and at least 48 dp each way to touch. Without semantics, as every control
  * inside a card; the card says the count and offers the action ([pillActions]).
  */
 @Composable
-internal fun PostPill(icon: Int, count: Long, tag: String, act: () -> Unit) {
+internal fun PostPill(icon: Int, count: Long?, tag: String, act: () -> Unit) {
     val interactions = remember { MutableInteractionSource() }
     Box(Modifier.testTag(tag).clearAndSetSemantics {}) {
         Box(
@@ -127,7 +155,7 @@ internal fun PostPill(icon: Int, count: Long, tag: String, act: () -> Unit) {
                     .padding(horizontal = 14.dp, vertical = Spacing.s1),
             ) {
                 Icon(painterResource(icon), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(16.dp))
-                Text(count.toString(), style = CountStyle, color = PubkyColors.MutedForeground, maxLines = 1)
+                if (count != null) Text(count.toString(), style = CountStyle, color = PubkyColors.MutedForeground, maxLines = 1)
             }
         }
     }

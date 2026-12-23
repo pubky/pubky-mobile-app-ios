@@ -18,6 +18,9 @@ enum class PostKind(val wire: String) {
     FILE("file"),
 }
 
+/** Whether the composer writes posts of the kind Nexus calls [kind], and so can edit one. */
+internal fun isComposerKind(kind: String): Boolean = PostKind.entries.any { it.wire == v1Kind(kind) }
+
 /** The specs' limits a composer needs, from the crate's own list ([from]), so that a specs bump is followed. */
 data class ComposeLimits(
     /** Of a post's text: [ComposeRules.length] while it is typed, [ComposeRules.specsLength] when it is written. */

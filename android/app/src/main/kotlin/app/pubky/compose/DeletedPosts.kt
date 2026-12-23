@@ -28,6 +28,9 @@ class DeletedPosts internal constructor(
     /** The posts whose deletion is on its way. */
     private var pending by mutableStateOf(emptySet<String>())
 
+    /** Every post deleted in this login, by composite id: [entries] forgets them when Nexus has followed, or after a while. */
+    private val accepted = HashSet<String>()
+
     /** Why the last deletion failed, until the next one or [dismissError]. */
     var lastError: WriteException? by mutableStateOf(null)
         private set
@@ -46,6 +49,12 @@ class DeletedPosts internal constructor(
     fun isDeleted(post: TimelinePost): Boolean = post.isTombstone || post.id in current()
 
     fun isPending(compositeId: String): Boolean = compositeId in pending
+
+    /**
+     * Whether the post is being deleted or was deleted in this login. An edit sent now could be stored after the deletion and bring the post
+     * back, also one made of an old copy that a list still shows once [isDeleted] has ended.
+     */
+    fun takesNoEdit(compositeId: String): Boolean = compositeId in pending || compositeId in accepted
 
     /** Whether lists leave [post] out: deleted, and nothing keeps it. */
     fun hides(post: TimelinePost): Boolean = current()[post.id]?.isRemoved == true
@@ -96,6 +105,7 @@ class DeletedPosts internal constructor(
         try {
             request(post.details.id)
             isAccepted = true
+            accepted += id
         } catch (error: WriteException) {
             if (reader.isOpen) lastError = error
         } finally {

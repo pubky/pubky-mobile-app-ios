@@ -4,13 +4,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.pubky.nexus.NexusReader
+import app.pubky.nexus.TimelinePost
 import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 /**
- * The one composer of a login that can be open, and the notice after it: iOS's `ComposePresenter` and `PublishNoticeCenter`. Part of the
+ * The one composer of a login that can be open, the notice after it, and the deletions: iOS's `ComposePresenter`, `PublishNoticeCenter` and
+ * what starts `DeletedPostsModel.delete`. Part of the
  * login's [app.pubky.Feed], and over with it ([end]).
  *
  * It lives in [scope], which outlives the activity: a rebuilt activity finds the composer as it was, also one that is publishing, so
@@ -37,6 +41,10 @@ class Composers(
 
     /** What was published last, until it is dismissed. */
     var notice: PublishNotice? by mutableStateOf(null)
+        private set
+
+    /** Names the last deletion the homeserver accepted, until it is told ([dismissDeletion]); every one has another. */
+    var deletion: String? by mutableStateOf(null)
         private set
 
     private var restoring: Job? = null
@@ -70,6 +78,8 @@ class Composers(
 
     private fun open(context: ComposeContext, draft: ComposerDraft?) {
         if (open != null || hasEnded || !reader.isOpen) return
+        // The draft was still being read when the user deleted it, or the card is of a copy older than the deletion.
+        if (context is ComposeContext.Edit && ownPosts.deleted.takesNoEdit(context.post.id)) return
         open = ComposerModel(context, writes, reader, ownPosts, scope, drafts, draft) { published ->
             open = null
             notice = PublishNotice.of(published, context)
@@ -92,10 +102,33 @@ class Composers(
         if (notice == shown) notice = null
     }
 
+    /**
+     * Deletes [post] ([DeletedPosts.delete]), which the user has confirmed. Whether it began; then it is shown as deleted already. It runs in
+     * [scope]: leaving the screen or rotating does not stop it.
+     *
+     * Not while the post's own edit is open: that may be on its way, and stored after the deletion it would bring the post back. The composer
+     * covers every card and stays until its answer is in, so nobody meets this. The other way round, [open] opens no edit of a deleted post.
+     */
+    fun delete(post: TimelinePost): Boolean {
+        val edited = (open?.context as? ComposeContext.Edit)?.post?.id
+        if (hasEnded || edited == post.id || !ownPosts.deleted.canDelete(post)) return false
+        // At once, so that the post is gone before this returns.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (ownPosts.deleted.delete(post, writes::delete) && !hasEnded) deletion = UUID.randomUUID().toString()
+        }
+        return true
+    }
+
+    /** [told] is done with, unless a newer one has taken its place. */
+    fun dismissDeletion(told: String) {
+        if (deletion == told) deletion = null
+    }
+
     /** The login has ended: its composer closes, and nothing opens or is told any more. */
     fun end() {
         hasEnded = true
         close()
         notice = null
+        deletion = null
     }
 }

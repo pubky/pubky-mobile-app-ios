@@ -1,12 +1,19 @@
 package app.pubky.debug
 
+import app.pubky.compose.ComposeRules
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.compose.Composers
+import app.pubky.compose.PostKind
 import app.pubky.compose.PostWriteService
+import app.pubky.compose.PostWrites
+import app.pubky.compose.PreparedPost
+import app.pubky.compose.WriteException
+import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.MigrationProgress
 import app.pubky.rustadapter.MigrationReport
+import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.session.SessionHolder
 import kotlinx.coroutines.CoroutineScope
@@ -27,7 +34,7 @@ class ScriptedWrites(
         SUCCESS("success"),
         SLOW("slow"),
 
-        /** The next post is not taken, and the one after it is. */
+        /** The next post or deletion is not taken, and the one after it is. */
         FAIL_ONCE("failOnce"),
 
         /** The post is taken and none of its tags. */
@@ -43,9 +50,12 @@ class ScriptedWrites(
     /** Each file asked to be stored, in order, whatever came of it: address and text. */
     val sent: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
 
+    /** The address of each file asked to be deleted, in order, whatever came of it. */
+    val deleted: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
     /** For a feed of [login]: what is published in another is not shown. */
     fun composers(drafts: ComposerDraftStore, scope: CoroutineScope) = Composers.Factory { reader, ownPosts, _ ->
-        Composers(PostWriteService(holder, login, RustSocialObjects), reader, ownPosts, drafts, scope)
+        Composers(SyntheticPosts(PostWriteService(holder, login, RustSocialObjects)), reader, ownPosts, drafts, scope)
     }
 
     private suspend fun answer(url: String) {
@@ -58,6 +68,42 @@ class ScriptedWrites(
                 throw GrantException.Network()
             }
             asked == Script.FAIL_TAGS && isTag -> throw GrantException.Network()
+        }
+    }
+
+    /**
+     * The feed's own posts have ids no homeserver would give a post, which the specs refuse to edit or delete. Those of the viewer are written here,
+     * past the specs, with the same answers; everything else is [service]'s.
+     */
+    private inner class SyntheticPosts(private val service: PostWriteService) : PostWrites by service {
+        private fun isSynthetic(id: String) = id.startsWith(SyntheticNexus.ID_PREFIX)
+
+        private fun urlOf(id: String) = "pubky://${login.owner}/pub/pubky.app/posts/$id"
+
+        override suspend fun prepareEdit(post: PostRef, content: String): PreparedPost {
+            if (!isSynthetic(post.id)) return service.prepareEdit(post, content)
+            val url = urlOf(post.id)
+            // The feed has its text alone to go by, so a reply is taken for a post: only which cached pages are dropped depends on that.
+            return PreparedPost(
+                login = login,
+                version = PostVersion(post.id, post.id, url, url, "{}"),
+                content = ComposeRules.trimmed(content),
+                kind = PostKind.NOTE,
+                parentUrl = null,
+                repostedUrl = null,
+                attachments = emptyList(),
+                tagLabels = emptyList(),
+            )
+        }
+
+        override suspend fun delete(id: String) {
+            if (!isSynthetic(id)) return service.delete(id)
+            deleted += urlOf(id)
+            try {
+                answer(urlOf(id))
+            } catch (_: GrantException.Network) {
+                throw WriteException.TryAgain()
+            }
         }
     }
 
@@ -83,6 +129,8 @@ class ScriptedWrites(
         override suspend fun putFile(url: String, filePath: String): Unit = throw GrantException.Closed()
 
         override suspend fun delete(url: String) {
+            deleted += url
+            answer(url)
             if (stored.remove(url) == null) throw GrantException.NotFound()
         }
 
