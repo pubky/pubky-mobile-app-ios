@@ -64,6 +64,12 @@ internal class TestMp4 {
         var tableBoxes = listOf<ByteArray>()
         var dataReference = box("url ", ints(1))
 
+        /** Makes it H.264. */
+        fun avc(entry: ByteArray = avcEntry()) {
+            this.entry = entry
+            samples = List(samples.size) { videoSample(it, message = bytes(6, 1), slice = bytes(0x65)) }
+        }
+
         /** Moves where the table says a chunk is. */
         var shift: (chunk: Int, place: Long) -> Long = { _, place -> place }
     }
@@ -173,11 +179,10 @@ internal class TestMp4 {
         fun long(value: Long): ByteArray = ByteBuffer.allocate(8).putLong(value).array()
         fun bytes(vararg values: Int): ByteArray = ByteArray(values.size) { values[it].toByte() }
 
-        /** Two units with their lengths: what a slice and its message look like from outside. */
-        fun videoSample(index: Int): ByteArray {
-            val slice = ByteArray(40 + 7 * index) { (it * 13 + index).toByte() }.also { bytes(0x26, 1).copyInto(it) }
-            val message = byteArrayOf(0x4E, 1, index.toByte())
-            return ints(message.size) + message + ints(slice.size) + slice
+        /** Two units with their lengths: what a slice and its message look like from outside, by the first bytes of each. HEVC's, unless told otherwise. */
+        fun videoSample(index: Int, message: ByteArray = bytes(0x4E, 1), slice: ByteArray = bytes(0x26, 1)): ByteArray {
+            val picture = ByteArray(40 + 7 * index) { (it * 13 + index).toByte() }.also(slice::copyInto)
+            return ints(message.size + 1) + message + bytes(index) + ints(picture.size) + picture
         }
 
         val AVC_CONFIGURATION = bytes(1, 0x64, 0, 0x28, 0xFF, 0xE1, 0, 6, 0x67, 0x64, 0, 0x28, 0x11, 0x22, 1, 0, 4, 0x68, 0xEE, 0x3C, 0x80, 0xFD, 0xF8, 0xF8, 0)

@@ -34,6 +34,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -120,7 +121,7 @@ class VideoCleanerTest {
                 video.offsetsVersion = 1
             },
             "H.264 without sound" to {
-                video.entry = avcEntry()
+                video.avc()
                 tracks = listOf(video)
             },
             "sound first" to { tracks = listOf(audio, video) },
@@ -141,7 +142,7 @@ class VideoCleanerTest {
         assertArrayEquals("the description, whole", input.video.entry, output.video.entry)
         assertArrayEquals("turn, width and height", ints(*TestMp4.QUARTER_TURN, 1920 shl 16, 1080 shl 16), output.video.header.copyOfRange(40, 84))
         assertTrue("the sound's configuration", text(String(bytes(0x40, 0x15, 0, 3, 0) + ints(256000, 192000) + bytes(5, 2, 0x11, 0x90), Charsets.ISO_8859_1)).let { String(it, Charsets.ISO_8859_1) in output.audio.entry })
-        assertArrayEquals("H.264's", avcEntry(), ReadMp4(clean { video.entry = avcEntry() }).video.entry)
+        assertArrayEquals("H.264's", avcEntry(), ReadMp4(clean { video.avc() }).video.entry)
     }
 
     @Test
@@ -190,8 +191,8 @@ class VideoCleanerTest {
         "a trailer that is a box" to { trailer = box("sefd", text(MARKER)) },
         "a trailer that is none" to { trailer = text("SEFH$MARKER") },
         "names of handlers" to { tracks.forEach { it.handlerName = MARKER } },
-        "the encoder's name" to { video.entry = videoEntry("avc1", box("avcC", AVC_CONFIGURATION), encoder = MARKER) },
-        "the vendor's code" to { video.entry = videoEntry("avc1", box("avcC", AVC_CONFIGURATION), vendor = MARKER.take(4)) },
+        "the encoder's name" to { video.avc(videoEntry("avc1", box("avcC", AVC_CONFIGURATION), encoder = MARKER)) },
+        "the vendor's code" to { video.avc(videoEntry("avc1", box("avcC", AVC_CONFIGURATION), vendor = MARKER.take(4))) },
         "bytes of the media data that nothing refers to" to { gap = text(MARKER) },
         "a track of positions" to { tracks = listOf(video, audio, positions()) },
         "a track of positions before the others" to { tracks = listOf(positions("camm"), video, audio) },
@@ -337,6 +338,16 @@ class VideoCleanerTest {
                 video.syncSamples = null
             },
             "a video of empty samples" to { video.samples = List(12) { ByteArray(0) } },
+            "H.264 of messages alone" to {
+                video.avc()
+                video.samples = List(12) { ints(3) + bytes(6, 1, it) }
+            },
+            "HEVC of messages alone" to { video.samples = List(12) { ints(3) + bytes(0x4E, 1, it) } },
+            "H.264 of marks between pictures alone" to {
+                video.avc()
+                video.samples = List(12) { ints(2) + bytes(9, 0xF0) }
+            },
+            "HEVC of marks between pictures alone" to { video.samples = List(12) { ints(3) + bytes(0x46, 1, 0x50) } },
             "a video of units without a byte" to { video.samples = List(12) { ints(0) } },
             "one unit without a byte" to { video.samples = List(11) { videoSample(it) } + (videoSample(1) + ints(0)) },
             "two tables of sizes" to { video.tableBoxes = listOf(box("stz2", ints(0, 8, 0))) },
@@ -453,7 +464,7 @@ class VideoCleanerTest {
     fun reservedBitsOfTheConfigurationsAreNotCopied() {
         val avc = AVC_CONFIGURATION.copyOf()
         for ((at, value) in listOf(4 to 3, 5 to 1, avc.size - 4 to 1, avc.size - 3 to 0, avc.size - 2 to 0)) avc[at] = value.toByte()
-        assertArrayEquals(avcEntry(), ReadMp4(clean { video.entry = videoEntry("avc1", box("avcC", avc)) }).video.entry)
+        assertArrayEquals(avcEntry(), ReadMp4(clean { video.avc(videoEntry("avc1", box("avcC", avc))) }).video.entry)
         val hevc = hevcConfiguration()
         val expected = hevc.copyOf()
         for ((at, value) in listOf(13 to 0, 15 to 0, 16 to 1, 17 to 2, 18 to 2, 23 to 0xE0)) hevc[at] = value.toByte()
@@ -467,10 +478,10 @@ class VideoCleanerTest {
      */
     @Test
     fun aPlaceThatLeadsToTextWithALengthIsRefused() {
-        for (entry in listOf(hevcEntry(), avcEntry())) {
+        for ((entry, header) in listOf(hevcEntry() to bytes(0x26, 1), avcEntry() to bytes(0x65, 1))) {
             assertRefused("text with a length", DAMAGED) {
                 video.entry = entry
-                video.samples = List(12) { ints(47) + bytes(0x26, 1) + ByteArray(45) }
+                video.samples = List(12) { ints(47) + header + ByteArray(45) }
                 video.chunks = List(12) { 1 }
                 gap = ints(47) + text(MARKER).copyOf(47)
                 video.shift = { chunk, place -> if (chunk == 0) place - 51 else place }
@@ -534,15 +545,15 @@ class VideoCleanerTest {
     }
 
     /**
-     * 3000 files changed or cut in one to three places, half of them where the tables are. Two things no check here can tell, because the file's own tables
-     * say that the bytes are a sample. So a marker is looked for everywhere but there:
+     * 3000 files changed or cut in one to three places, half of them where the tables are. Where bytes were taken out of the file or put into it, its own
+     * tables can call other bytes a sample, and no check here can tell. In those files a marker is looked for everywhere but
      * - in sound, which has no structure to contradict the tables;
-     * - in the last unit of the video's last sample, when bytes were taken out of the file or put into it: what followed the video is then its end.
+     * - in the last unit of the video's last sample: what followed the video is then its end.
      */
     @Test(timeout = 120_000)
     fun aChangedFileIsRefusedOrComesOutCleanAndReadable() {
         val random = Random(20261223)
-        val inputs = listOf(marked().build(), marked().apply { movieFirst = true; version = 1; longSizes = true; video.entry = avcEntry() }.build())
+        val inputs = listOf(marked().build(), marked().apply { movieFirst = true; version = 1; longSizes = true; video.avc() }.build())
         var refused = 0
         repeat(3000) { round ->
             val input = inputs[round % inputs.size]
@@ -555,14 +566,17 @@ class VideoCleanerTest {
             }
             val output = try {
                 clean(changed)
-            } catch (_: VideoCleaningException) {
+            } catch (refusal: VideoCleaningException) {
+                assertNotEquals("round $round: something unexpected was thrown", FAILED, refusal.reason)
                 refused += 1
                 return@repeat
             }
             val read = ReadMp4(output)
             assertTrue("round $round: ${read.types - KNOWN_BOXES}", (KNOWN_BOXES + "avc1").containsAll(read.types))
-            for (sample in read.tracks.filter { it.handler == "soun" }.flatMap { it.samples }) output.fill(0, sample.place, sample.place + sample.bytes.size)
-            if (hasMoved) read.video.samples.last { it.bytes.isNotEmpty() }.let { output.fill(0, it.place + lastUnit(it.bytes), it.place + it.bytes.size) }
+            if (hasMoved) {
+                for (sample in read.tracks.filter { it.handler == "soun" }.flatMap { it.samples }) output.fill(0, sample.place, sample.place + sample.bytes.size)
+                read.video.samples.last { it.bytes.isNotEmpty() }.let { output.fill(0, it.place + lastUnit(it.bytes), it.place + it.bytes.size) }
+            }
             assertFalse("round $round", MARKER in output)
         }
         assertTrue("both happen: $refused refused", refused in 500..2900)
@@ -625,6 +639,16 @@ class VideoCleanerTest {
         assertRefused("a full disk", FAILED, staged, full)
         assertRefused("a disk that is full at the end, too, when a refusal is on its way", DAMAGED, staged(brokenAtItsEnd()), failingAtClose())
         assertRefused("a disk that is full at the end", FAILED, staged(TestMp4().build()), failingAtClose())
+        for (failure in listOf(IllegalStateException(MARKER), SecurityException(MARKER))) {
+            assertRefused("another failure at the end", FAILED, staged(TestMp4().build()), failingAtClose { failure })
+            assertRefused("and with a refusal on its way", DAMAGED, staged(brokenAtItsEnd()), failingAtClose { failure })
+        }
+        try {
+            runBlocking { VideoCleaner(failingAtClose { AssertionError() }).clean(staged(TestMp4().build())) }
+            fail("no error")
+        } catch (_: AssertionError) {
+            assertEquals("not even an error leaves a file", emptyList<File>(), directory.listFiles().orEmpty().toList())
+        }
         lateinit var purged: AttachmentScratch
         purged = AttachmentScratch(directory) { file -> FileOutputStream(file).also { purged.purge() } }
         assertRefused("a sign-out on the way", FAILED, staged, purged)
@@ -634,14 +658,14 @@ class VideoCleanerTest {
     /** Refused only once its last sample is reached. */
     private fun brokenAtItsEnd() = TestMp4().apply { video.samples = List(11) { videoSample(it) } + (ints(4) + bytes(0x80, 1, 2, 3)) }.build()
 
-    private fun failingAtClose(onWrite: () -> Unit = {}) = AttachmentScratch(directory) { file ->
+    private fun failingAtClose(onOpen: () -> Unit = {}, failure: (File) -> Throwable = { IOException(it.path) }) = AttachmentScratch(directory) { file ->
         val output = FileOutputStream(file)
-        onWrite()
+        onOpen()
         object : OutputStream() {
             override fun write(byte: Int) = output.write(byte)
             override fun close() {
                 output.close()
-                throw IOException(file.path)
+                throw failure(file)
             }
         }
     }
@@ -651,7 +675,7 @@ class VideoCleanerTest {
         val staged = staged(TestMp4().build())
         lateinit var cleaning: Deferred<File>
         val isKnown = CountDownLatch(1)
-        val cleaner = VideoCleaner(failingAtClose { isKnown.await(); cleaning.cancel() })
+        val cleaner = VideoCleaner(failingAtClose({ isKnown.await(); cleaning.cancel() }))
         var caught: Throwable? = null
         cleaning = async(Dispatchers.Default) {
             try {

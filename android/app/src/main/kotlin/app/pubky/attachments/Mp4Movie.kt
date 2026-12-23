@@ -24,7 +24,10 @@ internal class KeptTrack(
     val samples: SampleTables,
     /** As in `stts`: pairs of a count and a duration. */
     val durations: IntArray,
-    /** As in `ctts`: pairs of a count and an offset; null without one. */
+    /**
+     * As in `ctts`: pairs of a count and an offset; null without one. Offsets are read as signed in version 0 too, as common players do: writers
+     * put ones below zero there.
+     */
     val offsets: IntArray?,
     val offsetsVersion: Int,
     /** As in `stss`; null when every sample is one. */

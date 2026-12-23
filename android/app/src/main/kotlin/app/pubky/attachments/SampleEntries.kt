@@ -456,6 +456,10 @@ internal class UnitCheck(entry: SampleEntry, private val sizes: IntArray) {
     private var length = 0L
     private var lengthRead = 0
 
+    /** Whether any unit so far is a part of a picture. Messages and marks alone are no video. */
+    var hasPicture = false
+        private set
+
     /** The next [count] bytes of all samples in a row. */
     fun next(bytes: ByteArray, count: Int) {
         var position = 0
@@ -491,10 +495,19 @@ internal class UnitCheck(entry: SampleEntry, private val sizes: IntArray) {
         headerLeft -= 1
         if (!isHevc) {
             if (!isAvcHeader(byte)) damaged()
+            hasPicture = hasPicture || byte.toInt() and 0x1F in AVC_PICTURES
         } else if (headerLeft == 1) {
             first = byte
-        } else if (!isHevcHeader(first, byte)) {
-            damaged()
+        } else {
+            if (!isHevcHeader(first, byte)) damaged()
+            hasPicture = hasPicture || first.toInt() shr 1 in HEVC_PICTURES
         }
+    }
+
+    private companion object {
+        val AVC_PICTURES = 1..5
+
+        /** The types below 32 that are in use. */
+        val HEVC_PICTURES = (0..9) + (16..21)
     }
 }

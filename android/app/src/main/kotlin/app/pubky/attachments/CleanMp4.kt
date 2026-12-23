@@ -83,6 +83,7 @@ internal class CleanMp4(private val movie: Mp4Movie) {
                 left -= count
             }
         }
+        if (checks.any { it != null && !it.hasPicture }) damaged()
     }
 
     private fun movieHeader(): NewBox {

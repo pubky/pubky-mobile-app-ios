@@ -1,5 +1,6 @@
 package app.pubky.attachments
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -84,8 +85,12 @@ class VideoCleaner(private val scratch: AttachmentScratch, private val dispatche
             // Nothing of the input is needed any more, so its end cannot fail a clean file either.
             quietly(input::close)
         }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (_: IOException) {
-        // Its text can hold the path.
+        // Its text can hold the path, and so can that of whatever else a stream throws.
+        refuse(VideoCleaningException.Reason.FAILED)
+    } catch (_: RuntimeException) {
         refuse(VideoCleaningException.Reason.FAILED)
     }
 
@@ -111,11 +116,14 @@ class VideoCleaner(private val scratch: AttachmentScratch, private val dispatche
 
     private fun discard(file: File) = quietly { scratch.remove(file) }
 
-    /** Not `use`, which would add what closing says, with the path, to a refusal or a cancellation on its way. */
+    /**
+     * Whatever [end] throws, what comes after it is done. Not `use`, which would add what closing says, with the path, to a refusal or a cancellation
+     * on its way.
+     */
     private inline fun quietly(end: () -> Unit) {
         try {
             end()
-        } catch (_: IOException) {
+        } catch (_: Throwable) {
         }
     }
 
