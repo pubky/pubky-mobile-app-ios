@@ -258,6 +258,25 @@ class AttachmentPublisherTest {
     }
 
     @Test
+    fun theRollbackOfAPostLeavesAnAvatarWithTheSameFile() = runTest {
+        val answer = CompletableDeferred<Unit>()
+        session.beforeWrite = {
+            if (it.isPost()) {
+                answer.await()
+                throw GrantException.Forbidden()
+            }
+        }
+        val refused = async { runCatching { publish(file("same-1")) } }
+        runCurrent()
+        val avatar = async { publisher.uploadAlone(file("same-2")) }
+        runCurrent()
+        answer.complete(Unit)
+        assertTrue(refused.await().exceptionOrNull() is WriteException.TryAgain)
+        assertEquals(url("same"), avatar.await())
+        assertEquals("the post's was taken back, and the avatar's stored after it", setOf(url("same")), session.stored.keys)
+    }
+
+    @Test
     fun aFileOfAPostThatMayBeStoredIsNotTakenBackByTheNext() = runTest {
         answerPostsWith(GrantException.Network(), isStored = true)
         assertFails<PostOutcomeUnknownException> { publish(file("same-1")) }

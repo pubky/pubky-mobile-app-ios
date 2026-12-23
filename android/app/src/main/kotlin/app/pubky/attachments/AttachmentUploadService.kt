@@ -11,11 +11,9 @@ import app.pubky.session.SessionLogin
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.time.Duration.Companion.milliseconds
 
 /** An attachment and the address it will have, which its bytes and type alone decide. Nothing has been sent. */
 data class DescribedAttachment(
@@ -122,8 +120,8 @@ class AttachmentUploadService(
     }
 
     /**
-     * Deletes the files of a post that was definitely refused, but only those the homeserver did not have before. Best effort: up to
-     * [DELETE_ATTEMPTS] requests for each, [DELETE_PAUSE] times the attempt apart. Answers the addresses that are gone.
+     * Deletes the files of a post that was definitely refused, but only those the homeserver did not have before. Best effort
+     * ([deleteRepeatedly]). Answers the addresses that are gone.
      *
      * If any of them was uploaded in another login, also one of the same pubky, nothing is sent and the answer is empty, as after a
      * sign-out: the files stay.
@@ -131,23 +129,7 @@ class AttachmentUploadService(
     suspend fun rollback(attachments: List<UploadedAttachment>): Set<String> {
         if (attachments.any { it.login != login }) return emptySet()
         return attachments.groupBy { it.url }.filterValues { same -> same.all { it.wasAbsent } }.keys
-            .filterTo(mutableSetOf()) { deleteOne(it) }
-    }
-
-    private suspend fun deleteOne(url: String): Boolean {
-        for (attempt in 1..DELETE_ATTEMPTS) {
-            try {
-                holder.perform(login) { it.delete(url) }
-                return true
-            } catch (_: GrantException.NotFound) {
-                return true
-            } catch (_: NotSignedInException) {
-                return false
-            } catch (_: GrantException) {
-                if (attempt < DELETE_ATTEMPTS) delay(DELETE_PAUSE * attempt)
-            }
-        }
-        return false
+            .filterTo(mutableSetOf()) { holder.deleteRepeatedly(login, it) }
     }
 
     private suspend fun send(call: suspend (GrantSession) -> Unit) = try {
@@ -160,9 +142,5 @@ class AttachmentUploadService(
 
     private companion object {
         const val WIDTH = 2
-
-        /** Web `DELETE_IDEMPOTENT_MAX_ATTEMPTS` and `DELETE_IDEMPOTENT_RETRY_DELAY_MS`. */
-        const val DELETE_ATTEMPTS = 3
-        val DELETE_PAUSE = 500.milliseconds
     }
 }

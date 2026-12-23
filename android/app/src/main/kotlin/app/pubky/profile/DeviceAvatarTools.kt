@@ -9,7 +9,6 @@ import app.pubky.attachments.AttachmentIntake
 import app.pubky.attachments.AttachmentRefusal
 import app.pubky.attachments.AttachmentScratch
 import app.pubky.attachments.AttachmentTypes
-import app.pubky.attachments.AttachmentUploadService
 import app.pubky.attachments.IntakeResult
 import app.pubky.attachments.OriginalPicture
 import app.pubky.attachments.PickOrigin
@@ -18,9 +17,6 @@ import app.pubky.attachments.PicturePreparer
 import app.pubky.attachments.PictureType
 import app.pubky.attachments.PreparationException
 import app.pubky.attachments.PreparedAttachment
-import app.pubky.rustadapter.MediaFiles
-import app.pubky.session.SessionHolder
-import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -36,7 +32,8 @@ import kotlin.math.roundToInt
  */
 class DeviceAvatarTools(
     private val scratch: AttachmentScratch,
-    private val uploads: AttachmentUploadService,
+    /** [app.pubky.attachments.AttachmentPublisher.uploadAlone] of the login. */
+    private val uploadAlone: suspend (PreparedAttachment) -> String,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : AvatarTools {
     private val intake = AttachmentIntake(scratch)
@@ -126,15 +123,11 @@ class DeviceAvatarTools(
         }
     }
 
-    override suspend fun upload(picture: PreparedAttachment): String = uploads.upload(uploads.describe(listOf(picture))).single().url
+    override suspend fun upload(picture: PreparedAttachment): String = uploadAlone(picture)
 
     override fun remove(picture: PreparedAttachment) = scratch.remove(picture.file)
 
     companion object {
-        /** Those of [login]. */
-        fun of(holder: SessionHolder, login: SessionLogin, files: MediaFiles, scratch: AttachmentScratch) =
-            DeviceAvatarTools(scratch, AttachmentUploadService(holder, login, files))
-
         /** iOS `AvatarCrop.maxPixelSize`. */
         private const val MAX_EDGE = 2048
 

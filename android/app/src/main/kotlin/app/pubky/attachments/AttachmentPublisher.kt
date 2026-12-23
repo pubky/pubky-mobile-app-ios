@@ -28,7 +28,7 @@ class PostOutcomeUnknownException(
  * **Two posts of one login can have the same file**, which then has one address. A rollback of the one must not delete what the other
  * names, so from the first check of its files until its post is answered, and rolled back if it was refused, a first try has the
  * publisher to itself; the next waits. Then the check of the second finds the file either gone, and uploads it, or there, and never
- * deletes it. There has to be one publisher per login for this. It knows neither of another device, nor of a deletion whose answer was lost
+ * deletes it. An avatar takes its turn too ([uploadAlone]). There has to be one publisher per login for this. It knows neither of another device, nor of a deletion whose answer was lost
  * and which the homeserver carries out late.
  *
  * On a cancellation nothing further is sent, and nothing is rolled back: what was stored stays.
@@ -72,6 +72,15 @@ class AttachmentPublisher(
         }
         onAccepted()
         return PublishedAttachments(post, uploaded, posts.writeTags(post))
+    }
+
+    /**
+     * Uploads a file that no post names, an avatar, and answers its address. It waits for the first try under way: that post can have the same
+     * file, and if it were refused after this had stored it, its rollback would take it away.
+     */
+    suspend fun uploadAlone(file: PreparedAttachment): String {
+        val described = uploads.describe(listOf(file))
+        return firstTries.withLock { uploads.upload(described) }.single().url
     }
 
     /**

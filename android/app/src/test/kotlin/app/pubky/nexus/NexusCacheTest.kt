@@ -1,5 +1,7 @@
 package app.pubky.nexus
 
+import app.pubky.attachments.blobUri
+import app.pubky.attachments.legacyFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -327,6 +329,46 @@ class NexusCacheTest {
         cache.activate(VIEWER)
         assertTrue(cache.put("k", listOf("c")))
         assertEquals(listOf("c"), cache.get("k"))
+    }
+
+    // Whose blob a file has (iOS `FileTableTests`)
+
+    @Test
+    fun onlyFilesOfTheOwnersBlobsAreRecordedUntilTheyAreForgotten() = test {
+        val (cache, _) = activeCache()
+        val epoch = cache.epoch()
+        val mine = legacyFile("F1", blobUri("B1"))
+        val sameBlob = legacyFile("F2", mine.src)
+        val notMine = listOf(legacyFile("F3", blobUri("B3", OTHER_VIEWER), OTHER_VIEWER), legacyFile("F4", "https://example.com/pub/pubky.app/blobs/B4"))
+        cache.recordFiles(notMine + mine + sameBlob, VIEWER, epoch)
+        cache.recordFiles(listOf(legacyFile("F5", blobUri("B5"))), owner = null, epoch)
+        assertEquals(listOf(mine.src, null, null), (listOf(mine) + notMine).map { cache.blobOf(it.uri, epoch) })
+        assertNull("without a viewer", cache.blobOf(legacyFile("F5", "").uri, epoch))
+
+        assertTrue(cache.isBlobUsed(mine.src, setOf(mine.uri), epoch))
+        assertFalse("both are going", cache.isBlobUsed(mine.src, setOf(mine.uri, sameBlob.uri), epoch))
+        cache.forgetFile(sameBlob.uri, epoch)
+        assertFalse(cache.isBlobUsed(mine.src, setOf(mine.uri), epoch))
+    }
+
+    @Test
+    fun whatIsKnownOfTheFilesOutlivesAMemoryWarningAndNoWipe() = test {
+        val (cache, _) = activeCache()
+        val file = legacyFile("F1", blobUri("B1"))
+        val epoch = cache.epoch()
+        cache.recordFiles(listOf(file), VIEWER, epoch)
+        cache.trimMemory()
+        assertEquals(file.src, cache.blobOf(file.uri, epoch))
+
+        for (end in listOf<suspend () -> Unit>({ cache.removeAll() }, { cache.activate(OTHER_VIEWER) })) {
+            cache.activate(VIEWER)
+            val before = cache.epoch()
+            cache.recordFiles(listOf(file), VIEWER, before)
+            end()
+            cache.recordFiles(listOf(file), VIEWER, before)
+            assertNull(cache.blobOf(file.uri, cache.epoch()))
+            assertTrue("nobody can say any more, so it stays", cache.isBlobUsed(blobUri("B2"), emptySet(), before))
+        }
     }
 
     // Late answers

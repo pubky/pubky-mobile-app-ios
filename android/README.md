@@ -1385,9 +1385,8 @@ The bootstrap and bookmarks come in later slices.
 
 ### Nexus cache
 
-`NexusCache` is the iPhone app's `NexusCache` (`../PubkyApp/Nexus/NexusCache.swift`) without its file table, which
-comes with deletions. `NexusRepository`'s `cached…` reads answer from it alone; its `fetch…` reads ask Nexus and store
-what iOS stores.
+`NexusCache` is the iPhone app's `NexusCache` (`../PubkyApp/Nexus/NexusCache.swift`). `NexusRepository`'s
+`cached…` reads answer from it alone; its `fetch…` reads ask Nexus and store what iOS stores.
 
 - Entries are JSON files in `nexus-cache/` under `Context.cacheDir` (`NexusCache.DIRECTORY_NAME`), which the system may
   purge and which is never backed up. There must be one live instance per directory: the lock, the owner and the
@@ -1414,6 +1413,9 @@ what iOS stores.
   `activate` reads it in its own locked step, and wipes the cache when it is missing, since the pages would show those people's pictures.
   When it cannot be saved, its old file is deleted; if that fails too, the pages stay in memory only, never on disk beside an older
   record. Every later fetch tries to save it again.
+- The file table is iOS's: which blob each of the viewer's own 0.x file records names, from every post read from Nexus or the cache, a repost's
+  original included. It is in memory only, `trimMemory()` leaves it, a wipe empties it, and [the clean-up after a deletion](#files-of-a-deleted-post)
+  asks it. iOS records its uploads there too; Android's are all v1 files, which that never deletes.
 - What survives a restart: every entry on disk, while the same account is activated in the same format and the system
   has not purged the cache directory. The memory layer does not.
 - What that lets a reader see offline: the first page of each Home filter and profile list read before, each post opened (with its
@@ -2076,8 +2078,7 @@ the login it was made in, and the service of any other login refuses it and its 
    `publish` writes it as a new version file beside the older ones.
 5. `prepareArticle` and `prepareArticleEdit` do the same for an [article](#writing-articles).
 6. `delete` lists the post's versions and deletes them in the crate's order. What is already gone counts as deleted, so the same
-   call goes on after a failure. The files the post showed stay on the homeserver: no request to delete one is made yet (M5).
-   iOS and web delete them once the deletion of a post nothing pointed at was accepted.
+   call goes on after a failure. The post's old files go after it ([Files of a deleted post](#files-of-a-deleted-post)); its v1 files stay.
 
 Failures are `WriteException`s, by what the user can do: sign in again, try again, free some space, or change the post.
 
@@ -2211,8 +2212,8 @@ Where Android departs from iOS, and why:
 **On a low screen**, less than 200 dp over the keyboard and twice that with twice the text size, the title line and the tabs scroll with the part and the failure line takes a quarter of the
 height at most; Cancel and Publish Article stay. When one layout takes the other's place the field keeps its focus and its caret's line is
 brought into sight; another height of the ordinary layout moves nothing. `ComposerScreenTest` checks that line at 320 x 480 dp with twice the text size, also after a
-failed publish, with a keyboard of 260 dp that the test makes up as window insets. CI's emulator reports a hardware keyboard and may never show its own: the run's output says so
-(`device-keyboard`), and no real keyboard has been checked by hand.
+failed publish, with a keyboard of 260 dp that the test makes up as window insets. CI's emulator says that it has a hardware keyboard and shows its own all the same, and there the same line is
+checked over that one: the test fails where none is shown, and the run's output says where it began (`device-keyboard`). No keyboard has been checked by hand.
 
 Pictures inside the body cannot be added, which is a gap on iOS too, and an edit cannot change the cover.
 
@@ -2281,6 +2282,31 @@ undoes it; it is there also when that original is gone. A deleted post and a col
 
 Tests: `PostMenuTest`, `PostActionsTest` and `ComposersTest` (JVM); `CardActionsJourneyTest` and `ComposerRecreationTest` (CI's emulator).
 
+### Files of a deleted post
+
+`LegacyFileDeletion` (`app.pubky.attachments`) is iOS's `FileDeletionService`. Once the homeserver has accepted the deletion of a post that nothing
+points at, it deletes the 0.x files that post had. A post that stays as a placeholder keeps its files.
+
+- **A social v1 file is never deleted.** Its address comes from its content, so another post, a cover or the avatar can have the same one. iOS skips
+  them for that reason too. Web deletes one after it has looked through the profile and the posts for it, and leaves 0.x files.
+- A 0.x file is a record that names a blob. The blob goes first and then the record, one file after the other. A blob that another known record names
+  stays, and a record whose blob could not be deleted stays with it. Only the viewer's own records and blobs are asked for, spelled as the crate
+  builds them (`LegacyFileAddresses`).
+- Which blob a record names comes from the post as it was loaded, then from the [cache](#nexus-cache), then from the record on the homeserver. One
+  that is gone or cannot be read is left alone.
+- It is best effort: up to three requests for each file, 500 ms and then 1 s apart, a 404 counting as done. Nothing is shown, a failure never brings the
+  post back, and the success of the deletion is told before it starts.
+- All of it is sent as the login that deleted the post, and nothing once that has ended or the cache was cleared. iOS keeps the session it read at the
+  start, and there the record of a blob already deleted still goes. A list that brings the post as a tombstone while its deletion is on the way also
+  keeps the files, as something points at it after all.
+
+Known limits, as on iOS: a record seen only by an earlier process protects its blob only once a cached page with it was read again, and a post whose last
+reply, repost or tag the viewer has just taken away can stay a placeholder and keep its files. The synthetic feed's viewer has no post with a file, so
+the clean-up is wired for a real account only.
+
+Tests: `LegacyFileDeletionTest`, `NexusCacheTest`, `NexusRepositoryCacheTest` and `AccountFeedTest` (JVM); `LegacyFileAddressesContractTest` for the
+crate's addresses (CI's emulator).
+
 ### Following
 
 A pill in a profile's header, under the ones that copy and share, and a circle at the end of a person's card in Followers, Following and Friends:
@@ -2345,7 +2371,7 @@ its Links: the name, the bio, the links with "Add link", and the avatar. Where n
 - **A new avatar** is one picture from the system's photo picker, taken in as an [attachment](#attachments) is: copied, decoded once at up to 2048 pixels and upright, and the copy
   deleted. A pick that is still loading is cancelled, and what there is of its copy deleted, by the next pick, "Remove", leaving the form and the login's end. `AvatarCropScreen`
   cuts a square out of it behind a circle: dragged, spread up to three times, or with Done alone the largest square in the middle. The square goes through `PicturePreparer`, so
-  what is uploaded has no metadata, and up it goes through `AttachmentUploadService` before the profile that names it. A refused save keeps the crop for the next try.
+  what is uploaded has no metadata, and up it goes through `AttachmentPublisher.uploadAlone` before the profile that names it. A refused save keeps the crop for the next try.
 - **Its file** (in `AttachmentScratch`) is what the form, the header and the viewer's cards draw until the login ends, as Nexus's address of an avatar is the same until it has the new one. It is
   deleted when another replaces it, it is removed, the form is left without saving, or the login ends, and by the purges at the process's start and a sign-out. In memory it is kept under its
   random name, so it is never drawn for another picture or another account.
@@ -2538,7 +2564,8 @@ A cancel sends nothing more and rolls nothing back. A 401 that the session may r
 
 Two posts of one login can have the same file, and so the same address. A first try therefore has the publisher to itself from the first check of
 its files until its post is answered and, if it was refused, rolled back; the next one waits. By then the file is gone, and the second uploads it,
-or it is there, and the second never deletes it. This needs one publisher per login. iOS does not wait. Neither covers another device, or a
+or it is there, and the second never deletes it. An avatar waits for the same turn (`uploadAlone`), so that a refused post cannot take the avatar's
+file away; a save can so wait for a large upload to end. This needs one publisher per login. iOS does not wait. Neither covers another device, or a
 deletion whose answer was lost and that the homeserver carries out late.
 
 ### Picking and the composer's row

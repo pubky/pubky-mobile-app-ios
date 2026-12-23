@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import app.pubky.attachments.AttachmentTools
+import app.pubky.attachments.LegacyFileDeletion
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
 import app.pubky.profile.AvatarTools
@@ -41,6 +42,8 @@ class Composers(
     private val tools: AttachmentTools? = null,
     /** Null leaves the viewer's picture as it is. */
     avatars: AvatarTools? = null,
+    /** Null leaves the files of a deleted post. */
+    private val files: LegacyFileDeletion? = null,
 ) {
     /** Makes those of a feed, of which there is one for each login. */
     fun interface Factory {
@@ -129,7 +132,7 @@ class Composers(
 
     /**
      * Deletes [post] ([DeletedPosts.delete]), which the user has confirmed. Whether it began; then it is shown as deleted already. It runs in
-     * [scope]: leaving the screen or rotating does not stop it.
+     * [scope]: leaving the screen or rotating does not stop it. The old [files] go last, when all there is to see of it is done.
      *
      * Not while the post's own edit is open: that may be on its way, and stored after the deletion it would bring the post back. The composer
      * covers every card and stays until its answer is in, so nobody meets this. The other way round, [open] opens no edit of a deleted post.
@@ -140,7 +143,10 @@ class Composers(
         if (hasEnded || edited == post.id || !ownPosts.deleted.canDelete(post)) return false
         // At once, so that the post is gone before this returns.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            if (ownPosts.deleted.delete(post, writes::delete) && !hasEnded) deletion = UUID.randomUUID().toString()
+            if (!ownPosts.deleted.delete(post, writes::delete)) return@launch
+            if (!hasEnded) deletion = UUID.randomUUID().toString()
+            // One that stays as a placeholder keeps them.
+            if (ownPosts.deleted.hides(post)) files?.deleteFiles(post)
         }
         return true
     }

@@ -3,6 +3,7 @@ package app.pubky.account
 import android.content.Context
 import app.pubky.attachments.AttachmentScratch
 import app.pubky.attachments.AttachmentTools
+import app.pubky.attachments.LegacyFileDeletion
 import app.pubky.auth.AndroidWalletPlatform
 import app.pubky.auth.AttemptClock
 import app.pubky.auth.AuthCallbackInbox
@@ -25,9 +26,11 @@ import app.pubky.preferences.ViewerPreferencesWriter
 import app.pubky.profile.DeviceAvatarTools
 import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantClient
+import app.pubky.rustadapter.LegacyFileAddresses
 import app.pubky.rustadapter.MediaFiles
 import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
+import app.pubky.rustadapter.RustLegacyFileAddresses
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.rustadapter.SocialObjects
@@ -166,13 +169,17 @@ class AccountGraph(
      * account was let in (migration, profile and preferences), and every write goes through [holder] as that login, so none is sent after it.
      * The drafts are the ones a sign-out and another account remove.
      */
-    fun composers(objects: SocialObjects, files: MediaFiles = RustMediaFiles) = Composers.Factory { reader, ownPosts, login ->
+    fun composers(
+        objects: SocialObjects,
+        files: MediaFiles = RustMediaFiles,
+        legacyFiles: LegacyFileAddresses = RustLegacyFileAddresses,
+    ) = Composers.Factory { reader, ownPosts, login ->
         val posts = PostWriteService(holder, login, objects)
         val tools = AttachmentTools.of(holder, login, posts, files, attachments)
         Composers(
             posts, reader, ownPosts, drafts, scope,
             SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
-            DeviceAvatarTools.of(holder, login, files, attachments),
+            DeviceAvatarTools(attachments, tools.publisher::uploadAlone), LegacyFileDeletion(holder, login, reader, legacyFiles, getPublic),
         )
     }
 

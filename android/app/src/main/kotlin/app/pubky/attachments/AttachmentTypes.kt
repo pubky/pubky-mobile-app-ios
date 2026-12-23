@@ -71,10 +71,11 @@ object AttachmentTypes {
 
     /**
      * Whether a file is a video in the container of MP4 and QuickTime, by its first bytes. Whether it can be uploaded is [VideoCleaner]'s to
-     * say. Pictures come in that container too, and are told by their brand.
+     * say. Pictures come in that container too, and are told by their brand; and a JPEG can have the letters of an old QuickTime file at the
+     * same place.
      */
-    fun isMovie(header: ByteArray): Boolean = when (header.ascii(4, 4)) {
-        "ftyp" -> header.ascii(8, 4) !in PICTURE_BRANDS && PictureType.of(header) == null
+    fun isMovie(header: ByteArray): Boolean = PictureType.of(header) == null && when (header.ascii(4, 4)) {
+        "ftyp" -> header.ascii(8, 4) !in PICTURE_BRANDS
         // QuickTime from before it had brands.
         "moov", "mdat", "wide", "free", "skip", "pnot" -> true
         else -> false
