@@ -230,6 +230,12 @@ class SyntheticNexusTest {
         )
     }
 
+    /** The crate builds a post only for an author whose pubky could be a key's: z-base-32, with the last four bits empty. */
+    @Test
+    fun theViewerHasAPubkyPostsCanBeWrittenFor() {
+        assertTrue(Regex("[ybndrfg8ejkmcpqxot1uwisza345h769]{51}[yo]").matches(SyntheticNexus.VIEWER.id))
+    }
+
     @Test
     fun everyoneItNamesHasAPubkyAProfileCanBeOpenedFor() {
         val named = SyntheticNexus.PEOPLE.map { it.id } + source().compositeIds.map { it.substringBefore(':') }

@@ -3,6 +3,7 @@ package app.pubky
 import android.content.ComponentCallbacks2
 import android.content.Context
 import app.pubky.auth.AuthCallbackInbox
+import app.pubky.compose.Composers
 import app.pubky.home.HomeUiState
 import app.pubky.moderation.Protections
 import app.pubky.moderation.ViewerPolicy
@@ -18,6 +19,7 @@ import app.pubky.pictures.PictureSource
 import app.pubky.pictures.PictureUrls
 import app.pubky.pictures.Pictures
 import app.pubky.rustadapter.PublicReads
+import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -41,6 +43,10 @@ class HomeFeedSource(
     val pictures: PictureSource,
     /** The viewer's blur setting and mutes. */
     val policy: ViewerPolicy,
+    /** The login of [viewer] that [composers] write in. */
+    val login: SessionLogin = SessionLogin(viewer, epoch = 0),
+    /** Null for a feed that is only read. */
+    val composers: Composers.Factory? = null,
 )
 
 /**
@@ -101,8 +107,8 @@ class AppContainer(private val homeFeedSource: HomeFeedSource? = null) {
 
     /** What the shell shows; null in a build without a feed. */
     @Synchronized
-    fun feed(context: Context): Feed? = builtFeed ?: homeReader?.let { reader ->
-        Feed(reader, checkNotNull(protections), pictures(context)).also { builtFeed = it }
+    fun feed(context: Context): Feed? = builtFeed ?: homeFeedSource?.let { source ->
+        Feed(checkNotNull(homeReader), checkNotNull(protections), pictures(context), source.login, source.composers).also { builtFeed = it }
     }
 
     fun homeUiState(): HomeUiState = HomeUiState(titleRes = R.string.app_name)

@@ -34,6 +34,7 @@ object TestTags {
 
     // Home's filters: the button, the drawer, what dims the list beside it, a section's title and an option in it.
     const val HOME_FILTERS_BUTTON = "home.filters"
+    const val HOME_COMPOSE = "home.compose"
     const val FILTER_DRAWER = "filter.drawer"
     const val FILTER_SCRIM = "filter.scrim"
 
@@ -154,6 +155,8 @@ object TestTags {
     fun moreTaggers(label: String): String = "profile.moreTaggers.$label"
 
     // The composer, by iOS's identifiers.
+    const val PUBLISH_NOTICE = "publish.notice"
+    const val PUBLISH_NOTICE_VIEW = "publish.notice.view"
     const val SCREEN_COMPOSER = "screen.composer"
     const val COMPOSER_TEXT = "composer.text"
     const val COMPOSER_POST = "composer.post"

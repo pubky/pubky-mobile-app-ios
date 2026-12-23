@@ -303,4 +303,13 @@
     <string name="composer_a11y_collection">Collection: %1$s</string>
     <string name="composer_parent_repost">Reposted a post</string>
     <string name="composer_a11y_attached">Attached: %1$s</string>
+    <!-- After a publish. -->
+    <string name="home_compose">New post</string>
+    <string name="publish_notice_post">Post published</string>
+    <string name="publish_notice_reply">Reply published</string>
+    <string name="publish_notice_repost">Reposted</string>
+    <string name="publish_notice_edit">Post updated</string>
+    <string name="publish_notice_tags_failed">Posted, but some tags couldn\'t be added.</string>
+    <string name="publish_notice_view">View</string>
+    <string name="publish_notice_dismiss">Dismiss</string>
 </resources>

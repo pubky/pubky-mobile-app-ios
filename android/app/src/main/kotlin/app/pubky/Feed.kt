@@ -1,5 +1,6 @@
 package app.pubky
 
+import app.pubky.compose.Composers
 import app.pubky.compose.OwnPosts
 import app.pubky.moderation.Protections
 import app.pubky.nexus.NexusReader
@@ -14,9 +15,14 @@ class Feed(
     val pictures: Pictures?,
     /** The login it belongs to. The default is of a made-up viewer, who has none: a real one's epoch is never 0. */
     login: SessionLogin = SessionLogin(reader.viewer, epoch = 0),
+    /** Null where nothing can be written. */
+    composers: Composers.Factory? = null,
 ) {
     /** What the viewer did in this login that Nexus does not know yet. */
     val ownPosts = OwnPosts(reader, login)
+
+    /** Its composer, which only the debug build's synthetic feed has yet. */
+    val composers: Composers? = composers?.composers(reader, ownPosts, login)
 
     /** No two feeds share it, in this process or another. */
     val id: String = UUID.randomUUID().toString()

@@ -50,8 +50,8 @@ import java.io.File
 import java.util.UUID
 
 /**
- * What the viewer published, edited and deleted, on the screens before the synthetic Nexus knows it. Nothing in the app records yet:
- * the tests do, straight into the feed's [OwnPosts], and nothing is sent.
+ * What the viewer published, edited and deleted, on the screens before the synthetic Nexus knows it. The tests record in the
+ * place of the composer and of a card's actions, straight into the feed's [OwnPosts], and nothing is sent.
  */
 @RunWith(AndroidJUnit4::class)
 class OwnPostsJourneyTest {

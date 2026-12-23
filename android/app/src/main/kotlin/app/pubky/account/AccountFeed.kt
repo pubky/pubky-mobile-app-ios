@@ -1,6 +1,7 @@
 package app.pubky.account
 
 import app.pubky.Feed
+import app.pubky.compose.Composers
 import app.pubky.moderation.ModerationRules
 import app.pubky.moderation.Protections
 import app.pubky.moderation.ViewerPolicy
@@ -33,6 +34,8 @@ class AccountFeed(
     private val pictures: Pictures?,
     /** What is kept of [pictures]; a test, which cannot build them, brings its own. */
     private val stored: PictureStore? = pictures,
+    /** What writes for it: nothing yet, so no app passes one. */
+    private val composers: Composers.Factory? = null,
 ) : AccountData {
     /**
      * [feed] is null while no account may be shown. [isContinued] as long as every login so far was one this process found saved: its
@@ -58,14 +61,17 @@ class AccountFeed(
         if (signedIn == null || login != null) return
         if (preferences !is ViewerPreferencesState.Known || preferences.pubky != signedIn.owner) return
         login = signedIn
-        val feed = Feed(NexusReader(signedIn.owner, repository), Protections(rules, policy, repository.moderatedUsers), pictures, signedIn)
+        val feed = Feed(NexusReader(signedIn.owner, repository), Protections(rules, policy, repository.moderatedUsers), pictures, signedIn, composers)
         _state.value = _state.value.copy(feed = feed)
     }
 
     /** The feed's login has ended, or nobody follows it any more. */
     internal fun end() {
         login = null
-        _state.value.feed?.reader?.close()
+        _state.value.feed?.let {
+            it.reader.close()
+            it.composers?.end()
+        }
         repository.cache.endReads()
         _state.value = State(isContinued = false)
     }

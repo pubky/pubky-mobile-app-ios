@@ -6,17 +6,21 @@ import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalContext
 import app.pubky.AppContainer
 import app.pubky.MainActivity
 import app.pubky.PubkyApplication
 import app.pubky.account.AccountGraph
 import app.pubky.account.AccountShell
+import app.pubky.compose.ComposerDraftStore
 import app.pubky.navigation.PubkyApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
  * The debug build's application (named by `src/debug/AndroidManifest.xml` in place of [PubkyApplication]): the same
@@ -27,6 +31,7 @@ import kotlinx.coroutines.launch
  * on an empty cache and the failed refresh on a cached one; `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do
  * the same for the requests for a single post and for a post's first replies, and `pubky.synthetic.failProfiles` for a
  * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail. See android/README.md, "Synthetic feed".
+ * `--es pubky.synthetic.write <script>` says what becomes of a post that is published ([ScriptedWrites]).
  *
  * `--es pubky.account <script>` shows the account's screens over a [ScriptedAccount] instead, with the feed once signed in.
  * `--es pubky.account real` opens the real account, which later launches remember ([AccountLaunches]).
@@ -34,7 +39,14 @@ import kotlinx.coroutines.launch
 class DebugPubkyApplication : PubkyApplication() {
     val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir), withProtected = true, withLongArticles = true) }
 
-    override fun createContainer(): AppContainer = AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus))
+    /** Where the composer over the synthetic feed publishes to: a map in this process. */
+    val scriptedWrites: ScriptedWrites by lazy { ScriptedWrites() }
+
+    override fun createContainer(): AppContainer {
+        val drafts = ComposerDraftStore(File(noBackupFilesDir, ScriptedWrites.DRAFTS_DIRECTORY_NAME))
+        // Never cancelled: its composer lives as long as the process.
+        return AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus, login = scriptedWrites.login, composers = scriptedWrites.composers(drafts, MainScope())))
+    }
 
     /** The account a launch asked for with [AccountScript.EXTRA], until a launch without it. Main thread only. */
     var scriptedAccount: ScriptedAccount? = null
@@ -46,7 +58,7 @@ class DebugPubkyApplication : PubkyApplication() {
         val scripted = scriptedAccount.takeIf { intent.hasExtra(AccountScript.EXTRA) }
         when {
             real != null -> AccountShell(real, checkNotNull(real.feed))
-            scripted != null -> scripted.Route { PubkyApp(container) }
+            scripted != null -> scripted.Route { PubkyApp(container.feed(LocalContext.current), composers = null) }
             else -> PubkyApp(container)
         }
     }
@@ -117,6 +129,13 @@ class DebugPubkyApplication : PubkyApplication() {
             if (extras.containsKey(EXTRA_FAIL_POSTS)) script.postsToFail.set(extras.getInt(EXTRA_FAIL_POSTS))
             if (extras.containsKey(EXTRA_FAIL_PROFILES)) script.profilesToFail.set(extras.getInt(EXTRA_FAIL_PROFILES))
             if (extras.containsKey(EXTRA_FAIL_REPLIES)) script.repliesToFail.set(extras.getInt(EXTRA_FAIL_REPLIES))
+            extras.getString(ScriptedWrites.EXTRA)?.let(::choose)
+        }
+
+        private fun choose(write: String) {
+            val scripts = ScriptedWrites.Script.entries
+            val chosen = scripts.firstOrNull { it.value == write }
+            if (chosen != null) scriptedWrites.script = chosen else Log.w("DebugWrites", "Unknown ${ScriptedWrites.EXTRA}. It is one of: ${scripts.joinToString { it.value }}")
         }
 
         /** A rebuilt activity finds the account it had, unless the process was killed in between: then its records are left. */

@@ -14,9 +14,12 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.R
+import app.pubky.compose.ComposerDraftStore
+import app.pubky.debug.ScriptedWrites
 import app.pubky.debug.SyntheticNexus
 import app.pubky.debug.SyntheticViewerPolicy
 import app.pubky.debug.syntheticHomeFeed
@@ -31,6 +34,8 @@ import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.session.SessionLogin
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -65,6 +70,8 @@ class AccountFeedJourneyTest {
 
     /** Not snapshot state: another one stands for another process, which the old screens never see. */
     private lateinit var feeds: AccountFeed
+    private val writes = ScriptedWrites(latencyMillis = 0, ScriptedWrites.Script.SLOW)
+    private val scope = MainScope()
     private val restoration = StateRestorationTester(compose)
 
     @Before
@@ -76,10 +83,16 @@ class AccountFeedJourneyTest {
 
     @After
     fun cleanUp() {
+        scope.cancel()
         cacheRoot.deleteRecursively()
     }
 
-    private fun newProcess() = AccountFeed(repository, SyntheticNexus.CONFIGURATION.moderation, pictures)
+    private fun newProcess() = AccountFeed(
+        repository,
+        SyntheticNexus.CONFIGURATION.moderation,
+        pictures,
+        composers = writes.composers(ComposerDraftStore(File(cacheRoot, "drafts")), scope),
+    )
 
     private fun AccountFeed.signedIn(epoch: Long) = follow(
         AccountState.SignedIn(SessionLogin(viewer, epoch)),
@@ -100,6 +113,14 @@ class AccountFeedJourneyTest {
                 scrollTo(picture)
                 val file = nexus.filesOf(picture).first()
                 compose.onNode(hasTestTag(TestTags.media(file.uri)) and hasAnyAncestor(hasTestTag(TestTags.postCard(picture))), useUnmergedTree = true).performClick()
+            },
+            // With a post on its way, whose answer comes too late.
+            TestTags.SCREEN_COMPOSER to {
+                compose.onNodeWithTag(TestTags.HOME_COMPOSE).performClick()
+                waitFor { exists(TestTags.COMPOSER_TEXT) }
+                compose.onNodeWithTag(TestTags.COMPOSER_TEXT).performTextInput("Hello")
+                compose.onNodeWithTag(TestTags.COMPOSER_POST).performClick()
+                waitFor { writes.sent.isNotEmpty() }
             },
             TestTags.LEAVE to {
                 scrollTo(link)

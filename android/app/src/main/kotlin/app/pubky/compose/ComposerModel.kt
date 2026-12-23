@@ -56,7 +56,7 @@ class ComposerModel(
     }
 
     /** What was published, and whether all of its tags were written. */
-    data class Published(val post: PostLink.Post, val someTagsFailed: Boolean) {
+    data class Published(val post: PostLink.Post, val someTagsFailed: Boolean, val isPlainRepost: Boolean = false) {
         override fun toString(): String = "Published(<redacted>)"
     }
 
@@ -333,7 +333,7 @@ class ComposerModel(
         if (!isCurrent) return
         prepared = null
         phase = Phase.Published
-        onPublished(Published(PostLink.Post(post.login.owner, post.version.id), someTagsFailed = tags.failed.isNotEmpty()))
+        onPublished(Published(PostLink.Post(post.login.owner, post.version.id), someTagsFailed = tags.failed.isNotEmpty(), post.isPlainRepost))
     }
 
     private suspend fun prepare(text: String, explicitTags: List<String>): PreparedPost = when (context) {
