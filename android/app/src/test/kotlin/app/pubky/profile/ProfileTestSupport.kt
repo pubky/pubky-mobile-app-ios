@@ -1,5 +1,6 @@
 package app.pubky.profile
 
+import androidx.compose.ui.graphics.ImageBitmap
 import app.pubky.attachments.DeclaredFile
 import app.pubky.attachments.PickedContent
 import app.pubky.attachments.PreparedAttachment
@@ -96,6 +97,7 @@ internal class FakeAvatarTools : AvatarTools {
     class Source : AvatarSource {
         override val width = 400
         override val height = 300
+        override val image: ImageBitmap get() = error("nothing draws it")
         var isReleased = false
 
         override fun release() {

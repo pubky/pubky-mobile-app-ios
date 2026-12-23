@@ -191,6 +191,7 @@ object TestTags {
     const val EDIT_PROFILE_NEW_URL = "editProfile.newLinkURL"
     const val EDIT_PROFILE_COPY_URL = "editProfile.copyLinkURL"
     const val EDIT_PROFILE_SAVE_LINK = "editProfile.saveLink"
+    const val EDIT_PROFILE_CHOOSE_AVATAR = "editProfile.chooseAvatar"
     const val EDIT_PROFILE_AVATAR_ACTION = "editProfile.avatarAction"
     const val EDIT_PROFILE_CANCEL = "editProfile.cancel"
     const val EDIT_PROFILE_SAVE = "editProfile.save"
@@ -199,6 +200,12 @@ object TestTags {
     fun editProfileLink(index: Int): String = "editProfile.link.$index"
 
     fun editProfileRemoveLink(index: Int): String = "editProfile.removeLink.$index"
+
+    // The crop of a picked avatar.
+    const val SCREEN_AVATAR_CROP = "screen.avatarCrop"
+    const val AVATAR_CROP_PICTURE = "avatarCrop.picture"
+    const val AVATAR_CROP_CANCEL = "avatarCrop.cancel"
+    const val AVATAR_CROP_DONE = "avatarCrop.done"
 
     /** The heading of a tab other than the overview: its title and count. */
     const val PROFILE_TAB_TITLE = "profile.tabTitle"

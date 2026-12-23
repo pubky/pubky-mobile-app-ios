@@ -2021,7 +2021,7 @@ Tests: `ProfileWriteServiceTest`, `ProfileStatusModelTest`, `ProfileStatusTest` 
 
 iOS's Edit profile in its `.edit` mode (`EditProfileModel`, `ProfileFormRules`, `LocalProfileModel`), opened by "Edit profile" in the viewer's own header and by "Add Link" in
 its Links: the name, the bio, the links with "Add link", and the avatar. Where nothing can be written there is neither. A new picture cannot be picked yet; the one there is can be
-removed. `AvatarTools` is what a pick, its crop and its upload will go through; no build constructs one.
+removed.
 
 - **The form** (`EditProfileModel`) is filled in once, from the cached profile while that is fresh and else from Nexus, with what this login last saved over it. The
   rules and words are iOS's, the limits the crate's (`ProfileLimits`). A field is checked as it is typed and all of them again by Save, which puts an error under each row that has one.
@@ -2033,11 +2033,17 @@ removed. `AvatarTools` is what a pick, its crop and its upload will go through; 
 - **Leaving** is iOS's: Cancel and back drop what was typed without a question, and Cancel is off while a save is under way. A rotation keeps the form and the "Add link" sheet with what is in them; after
   process death the form starts anew.
 
+- **A new avatar** is built and tested, but no build constructs its `DeviceAvatarTools` yet, so the form offers no picker. It will be one picture from the system's photo picker, taken in as an
+  [attachment](#attachments) is: copied, decoded once at up to 2048 pixels and upright, and the copy deleted. `AvatarCropScreen` cuts a square out of it behind a circle: dragged, spread up to three
+  times, or with Done alone the largest square in the middle. The square goes through `PicturePreparer`, so what is uploaded has no metadata. iOS takes a picture of any size and any format it
+  can decode; this takes attachments' pictures, up to 20 MB.
+
 Known limit, on iOS too: the form takes `mailto:` and `tel:` links, as the web's rules do, and the specs refuse them, so such a save says "Could not update profile".
 
 Where it departs from iOS: errors are said by TalkBack as they appear, and Cancel and Save, and the two buttons of the header, stand under each other at the large font sizes.
 
-Tests: `ProfileFormRulesTest`, `EditProfileModelTest` and `SavedProfileTest` (JVM), and `EditProfileJourneyTest` (CI's emulator).
+Tests: `ProfileFormRulesTest`, `EditProfileModelTest`, `SavedProfileTest` and `CropFrameTest` (JVM), and `EditProfileJourneyTest`, `AvatarCropScreenTest` and
+`DeviceAvatarToolsTest` (CI's emulator).
 
 ### Tagging
 

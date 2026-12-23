@@ -320,6 +320,8 @@
     <string name="edit_profile_new_url_hint" translatable="false">https://twitter.com/satoshi</string>
     <string name="edit_profile_copy_url">Copy URL</string>
     <string name="edit_profile_save_link">Save link</string>
+    <string name="edit_profile_choose_avatar">Choose avatar image</string>
+    <string name="edit_profile_choose_file">Choose file</string>
     <string name="edit_profile_remove_avatar">Delete</string>
     <string name="edit_profile_cancel">Cancel</string>
     <string name="edit_profile_save">Save Profile</string>
@@ -342,6 +344,11 @@
     <string name="edit_profile_failed">Could not update profile</string>
     <string name="edit_profile_failed_forbidden">Could not save profile</string>
     <string name="edit_profile_failed_session">Session expired. Please sign in.</string>
+    <!-- The screen a picked picture is cropped on. -->
+    <string name="avatar_crop_title">Crop avatar</string>
+    <string name="avatar_crop_picture">Picture. The part inside the circle becomes your avatar.</string>
+    <string name="avatar_crop_cancel">Cancel</string>
+    <string name="avatar_crop_done">Done</string>
     <!-- Someone in a list of people: two figures (iOS UserCardView). -->
     <string name="user_card_tags">Tags</string>
     <string name="user_card_posts">Posts</string>

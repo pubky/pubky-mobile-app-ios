@@ -1,8 +1,13 @@
 package app.pubky.profile
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +19,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -36,6 +42,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -46,11 +54,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
@@ -72,6 +82,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.pubky.R
+import app.pubky.attachments.UriContent
 import app.pubky.home.LoadPhase
 import app.pubky.home.REFLOW_FONT_SCALE
 import app.pubky.home.SpinnerRow
@@ -91,6 +102,12 @@ import java.util.Locale
 
 /** Keeps the form while its screen is on a back stack, and tells it when that is over. */
 private class EditProfileHolder(val model: EditProfileModel) : ViewModel() {
+    /**
+     * The picker was opened for this form. It is another app's screen, and this activity can be rebuilt while it is open; what is picked then
+     * arrives in the new one. After the process was killed the form is another, and drops it.
+     */
+    var awaitsPick = false
+
     override fun onCleared() = model.leave()
 }
 
@@ -100,7 +117,9 @@ private class EditProfileHolder(val model: EditProfileModel) : ViewModel() {
  */
 @Composable
 fun EditProfileRoute(own: OwnProfile, viewer: String, back: () -> Unit, modifier: Modifier = Modifier) {
-    val model = viewModel(key = "editProfile:$viewer") { EditProfileHolder(own.edit()) }.model
+    val holder = viewModel(key = "editProfile:$viewer") { EditProfileHolder(own.edit()) }
+    val model = holder.model
+    val choose = rememberAvatarPicker(holder)
     LaunchedEffect(model) { model.load() }
     val leave by rememberUpdatedState(back)
     // Also one that comes back with another destination's stack after it was saved.
@@ -117,9 +136,32 @@ fun EditProfileRoute(own: OwnProfile, viewer: String, back: () -> Unit, modifier
         ) {
             FormHeader(viewer)
             when (val phase = model.phase) {
-                LoadPhase.Loaded -> Form(model, back)
+                LoadPhase.Loaded -> Form(model, choose.takeIf { model.canChangeAvatar }, back)
                 is LoadPhase.Failed -> NotLoaded(stringResource(messageFor(phase.error)), model::retry)
                 else -> SpinnerRow()
+            }
+        }
+    }
+    model.pendingCrop?.let { source ->
+        key(source) { AvatarCropScreen(source, done = model::crop, cancel = model::cancelCrop) }
+    }
+}
+
+/** Opens the system's photo picker, which needs no permission, for one picture. */
+@Composable
+private fun rememberAvatarPicker(holder: EditProfileHolder): () -> Unit {
+    val context = LocalContext.current.applicationContext
+    val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+        if (uri != null && holder.awaitsPick) holder.model.pick(UriContent(context, uri))
+        holder.awaitsPick = false
+    }
+    return remember(holder, picker) {
+        {
+            holder.awaitsPick = true
+            try {
+                picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
+            } catch (_: ActivityNotFoundException) {
+                holder.awaitsPick = false
             }
         }
     }
@@ -174,7 +216,7 @@ private fun NotLoaded(message: String, retry: () -> Unit) {
 }
 
 @Composable
-private fun Form(model: EditProfileModel, cancel: () -> Unit) {
+private fun Form(model: EditProfileModel, chooseAvatar: (() -> Unit)?, cancel: () -> Unit) {
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.s6),
         modifier = Modifier.fillMaxWidth().background(PubkyColors.Card, RoundedCornerShape(8.dp)).padding(Spacing.s6),
@@ -203,7 +245,7 @@ private fun Form(model: EditProfileModel, cancel: () -> Unit) {
             )
         }
         LinksSection(model)
-        AvatarSection(model)
+        AvatarSection(model, chooseAvatar)
     }
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     Sharing(large, Spacing.s4) { share ->
@@ -349,15 +391,31 @@ internal fun NewLinkFields(link: NewLink, cancel: () -> Unit, save: () -> Unit) 
 }
 
 @Composable
-private fun AvatarSection(model: EditProfileModel) = Section(R.string.edit_profile_section_avatar) {
+private fun AvatarSection(model: EditProfileModel, choose: (() -> Unit)?) = Section(R.string.edit_profile_section_avatar) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.s6),
         modifier = Modifier.fillMaxWidth(),
     ) {
         val name = model.name.trim().ifEmpty { null }
-        Avatar(name = name, size = AVATAR, user = model.seed.takeIf { model.hasPicture })
-        if (model.hasPicture) {
+        Avatar(
+            name = name,
+            size = AVATAR,
+            user = model.seed.takeIf { model.hasPicture },
+            modifier = if (choose == null) Modifier else Modifier.chooses(choose, enabled = !model.isSaving),
+        )
+        if (!model.hasPicture && choose != null) {
+            PubkyButton(
+                text = stringResource(R.string.edit_profile_choose_file),
+                onClick = choose,
+                variant = PubkyButtonVariant.Secondary,
+                size = PubkyButtonSize.Small,
+                fullWidth = false,
+                enabled = !model.isSaving,
+                icon = R.drawable.ic_file,
+                modifier = Modifier.testTag(TestTags.EDIT_PROFILE_AVATAR_ACTION),
+            )
+        } else if (model.hasPicture) {
             PubkyButton(
                 text = stringResource(R.string.edit_profile_remove_avatar),
                 onClick = model::removeAvatar,
@@ -371,6 +429,11 @@ private fun AvatarSection(model: EditProfileModel) = Section(R.string.edit_profi
         }
         model.avatarError?.let { FormError(stringResource(it)) }
     }
+}
+
+private fun Modifier.chooses(choose: () -> Unit, enabled: Boolean) = composed {
+    val label = stringResource(R.string.edit_profile_choose_avatar)
+    testTag(TestTags.EDIT_PROFILE_CHOOSE_AVATAR).clip(CircleShape).clickable(enabled, role = Role.Button, onClick = choose).semantics { contentDescription = label }
 }
 
 /**
