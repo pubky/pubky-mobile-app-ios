@@ -12,7 +12,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
-  the app's name in the minified and release builds; [Hot](#hot) and [Profile](#own-profile-and-status) have their screens in the debug build only; the others,
+  the app's name in the minified and release builds; [Hot](#hot) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only; the others,
   and these two elsewhere, show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
@@ -27,7 +27,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   feed of a [real account](#real-account-debug), under its own mutes and blur setting. Saved feeds and
   link previews are missing. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
-- Hot, in the debug build only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
+- Hot, in the debug and benchmark builds only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
   reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
   [Moderation and mutes](#moderation-and-mutes)). For the synthetic feed the setting and the mutes are fixed values.
@@ -960,7 +960,7 @@ and by `ProfileJourneyTest`, `ProfileListsTest`, `PostTextJourneyTest` and `Post
 ### Hot
 
 `app.pubky.hot` is the iPhone app's `HotView` with `HotModel` (`HotViewModel`) and `HotFilterDrawerView`: three tabs under one
-filter. Only the debug build can reach it, and it only reads.
+filter. Only the debug and benchmark builds can reach it, and it only reads.
 
 - Tags: the first three hot tags as cards, with their place, up to three of the people who applied them and how many posts carry
   them, then the rest, up to 40 in all, as chips with their counts. Users: ten people, on the cards of a profile's lists. Posts: the most
@@ -975,7 +975,8 @@ filter. Only the debug build can reach it, and it only reads.
 - A login's end drops everything still out: `NexusReader` neither shows nor stores it, and it is not told as a failure.
 - Navigation: a post or a person opens on Hot's own back stack, by [Home's rules](#post-detail) (`OPENERS`). Coming back, another destination and
   rotation keep the tab, the filter, an open drawer and each tab's place, and ask for nothing. After process death they come back too, over the
-  lists read again. A normal launch starts from the default.
+  lists read again; as on Home, later pages are not cached, so a place past the first page of posts comes back as the top. A normal launch
+  starts from the default.
 - Accessibility: a card says its place, its tag and its count; each person on it is a button of their own ("Open profile of …");
   tabs say whether they are selected. Everything that can be touched is at least 48 dp. From 1.5 times the font size a tab's name goes under its icon.
 
