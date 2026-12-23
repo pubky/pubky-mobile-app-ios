@@ -1026,7 +1026,8 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 - No player exists and nothing is requested before Play. One thing plays at a time in the whole app: starting one pauses the one before, and so does
   opening the viewer or the composer. At its end a file is back at the start, showing Play. What a player that was let go still reports changes nothing.
 - The player is let go when its tile, row or page leaves the composition, and also when it is scrolled out of sight in an item that stays, as in a long
-  post on its own screen. So nothing sounds without a control in sight.
+  post on its own screen: once the whole tile or row is out of sight, as on iOS, not when only its controls are. One started from a card's action
+  while out of sight is scrolled to, and let go when that scroll does not bring it into sight.
 - The sound: audio focus is asked for with the first Play and given back when nothing plays (`SystemAudioSession`), so another app's music goes on, as
   on iOS. ExoPlayer's own handling keeps the focus while paused, so it is off. A call, another app taking the sound, or headphones unplugged
   pauses, and only the user resumes. While a call holds the sound, Play does nothing. The media volume applies.
@@ -1037,8 +1038,10 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 - Where from: the file's `main` address, and only one `PictureUrls.allows` accepts; without one there is no Play button. `MediaHttp`'s client is
   the pictures' client but for asking in parts: no cookie, credential, `Referer`, cache or redirect. The player reads that one file and no playlist, and
   its bytes are kept in memory only. Media3's log is off, as its messages can hold the address.
-- A file that cannot be fetched or played goes back to Play with "Couldn't play this file." under it; Play tries again from where it was. A network
-  failure is retried up to three times first, an answer that says no not at all. A failure while paused (the system can take the decoder) only goes back to Play.
+- A file that cannot be fetched or played goes back to Play with "Couldn't play this file." under it; Play tries again from where it was, or from the
+  start when that play had got no further (within half a second), so that a place that cannot be decoded does not block the file. A network failure is
+  retried up to three times in a row first, counted anew after progress; an answer that says no is not, and neither is a file that breaks off
+  when neither its length nor its duration is known, because Media3 would start it over for ever. A failure while paused (the system can take the decoder) only goes back to Play.
 - TalkBack: a card stays one item and offers "Play video …", "Play …" or "Pause …" for its first six videos and audio files, and, once a video is
   open, a jump of 10 seconds either way. They come out of the 24 actions its links and files share. On a page of the viewer the button and the position are controls.
 - Media3 brings two permissions, which the manifest removes: `ACCESS_NETWORK_STATE` and `WAKE_LOCK`.

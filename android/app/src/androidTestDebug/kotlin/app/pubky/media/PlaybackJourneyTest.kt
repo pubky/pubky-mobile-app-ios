@@ -5,13 +5,20 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.testTag
@@ -46,6 +53,7 @@ import app.pubky.compose.Composers
 import app.pubky.debug.ScriptedWrites
 import app.pubky.debug.SyntheticFile
 import app.pubky.debug.SyntheticNexus
+import app.pubky.debug.SyntheticPictures
 import app.pubky.debug.syntheticHomeFeed
 import app.pubky.home.PostCard
 import app.pubky.navigation.PubkyApp
@@ -61,7 +69,17 @@ import app.pubky.posttext.PostLink
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody
+import okio.Buffer
+import okio.BufferedSource
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -72,7 +90,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.IOException
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Videos and audio played by the real player from the synthetic Nexus's clip and tone, four seconds each (`SyntheticMedia`; no
@@ -253,19 +273,102 @@ class PlaybackJourneyTest {
 
     @Test
     fun anotherAppTakingTheSoundPauses() {
-        showCard(song)
-        node(TestTags.mediaPlay(song.uri)).performClick()
-        waitFor { exists(TestTags.mediaPause(song.uri)) }
+        showCard(film)
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { progress(film) > 0.1f }
         val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         val taken = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setOnAudioFocusChangeListener {}.build()
         assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, manager.requestAudioFocus(taken))
         try {
-            waitFor { exists(TestTags.mediaPlay(song.uri)) && !isPlaying() }
+            waitFor { exists(TestTags.mediaPlay(film.uri)) && !isPlaying() }
         } finally {
             manager.abandonAudioFocusRequest(taken)
         }
+        // Its end would have put it back at the start.
+        val paused = progress(film)
+        assertTrue("$paused", paused > 0.1f && paused < 1f)
         Thread.sleep(500)
         assertFalse("and does not go on by itself", isPlaying())
+        assertEquals(paused, progress(film), 0.01f)
+    }
+
+    /** A chunked answer that breaks off each time. Media3 takes such a file for a live stream, and would start it over for ever. */
+    @Test
+    fun aFileOfUnknownLengthThatKeepsBreakingOffFails() {
+        val answers = AtomicInteger()
+        val playback = playing { _ ->
+            answers.incrementAndGet()
+            val half = bareTone.copyOf(bareTone.size / 2)
+            answer(200).addHeader("Transfer-Encoding", "chunked").body(CutOff(half, length = -1))
+        }
+        waitFor { onMain { playback.hasFailed } }
+        onMain { assertTrue(playback.engine == null && !playback.isPlaying) }
+        assertEquals("it was not started over", 1, answers.get())
+    }
+
+    /** More breaks than there are retries in a row: each part that arrives starts the count again. */
+    @Test
+    fun aFileOfKnownLengthGoesOnFromWhereItBrokeOffToItsEnd() {
+        val answers = AtomicInteger()
+        val playback = playing { request ->
+            answers.incrementAndGet()
+            val from = request.header("Range")?.substringAfter("bytes=")?.substringBefore("-")?.toInt() ?: 0
+            val rest = bareTone.size - from
+            answer(if (from == 0) 200 else 206)
+                .addHeader("Content-Length", "$rest")
+                .addHeader("Content-Range", "bytes $from-${bareTone.size - 1}/${bareTone.size}")
+                .body(CutOff(bareTone.copyOfRange(from, from + minOf(rest, bareTone.size / 6 + 1)), length = rest.toLong()))
+        }
+        waitFor { onMain { !playback.isPlaying } }
+        onMain { assertFalse(playback.hasFailed) }
+        assertEquals(6, answers.get())
+        onMain { playback.release() }
+    }
+
+    @Test
+    fun theSliderWorksWhenAFilePausedBeforeItWasReadyArrives() {
+        showCard(film)
+        whileNoFileArrives {
+            node(TestTags.mediaPlay(film.uri)).performClick()
+            node(TestTags.mediaPause(film.uri)).performClick()
+            compose.waitForIdle()
+            assertTrue("its length is not known", isDisabled(TestTags.mediaSeek(film.uri)))
+        }
+        waitFor { !isDisabled(TestTags.mediaSeek(film.uri)) }
+        assertFalse(isPlaying())
+    }
+
+    /** A card taller than its list, whose last file is started by the card's action. */
+    @Test
+    fun whatIsStartedOutOfSightIsScrolledToOrLetGo() {
+        val list = LazyListState()
+        var isHeld by mutableStateOf(true)
+        show {
+            // A scroll that gives way to no other: the one to the file is interrupted at once.
+            if (isHeld) LaunchedEffect(Unit) { list.scroll(MutatePriority.PreventUserInput) { awaitCancellation() } }
+            LazyColumn(Modifier.height(200.dp), list) { item { Card(film, song) } }
+        }
+        fun isInSight() = !node(TestTags.media(song.uri)).fetchSemanticsNode().boundsInWindow.isEmpty
+        fun play() {
+            val action = actions().single { it.label == context.getString(R.string.media_play, song.name) }
+            onMain {
+                action.action()
+                assertTrue(checkNotNull(container.pictures(context)).players.coordinator.isPlaying)
+            }
+        }
+        whileNoFileArrives {
+            assertFalse(isInSight())
+            play()
+            waitFor { !isPlaying() }
+            assertFalse(isInSight())
+
+            onMain { isHeld = false }
+            compose.waitForIdle()
+            play()
+            waitFor { isInSight() }
+            compose.waitForIdle()
+            assertTrue(isPlaying())
+        }
     }
 
     /** In a long post on its own screen the item stays while the video in it is out of sight. */
@@ -289,19 +392,23 @@ class PlaybackJourneyTest {
         val post = SyntheticNexus.compositeId(author(42), 42)
         scrollTo(post)
         assertEquals("they scrolled past", emptyList<String>(), requests())
-        node(TestTags.mediaPlay(film.uri)).performClick()
-        waitFor { progress(film) > 0f }
-        compose.onNodeWithTag(TestTags.HOME_LIST).performScrollToKey(nexus.compositeIds.first())
-        waitFor { !isPlaying() && !exists(TestTags.postCard(post)) }
+        whileNoFileArrives {
+            node(TestTags.mediaPlay(film.uri)).performClick()
+            waitFor { isPlaying() }
+            compose.onNodeWithTag(TestTags.HOME_LIST).performScrollToKey(nexus.compositeIds.first())
+            waitFor { !isPlaying() && !exists(TestTags.postCard(post)) }
+        }
         scrollTo(post)
         assertTrue(exists(TestTags.mediaPlay(film.uri)))
         assertFalse("no player", exists(TestTags.mediaSeek(film.uri)))
 
         // Leaving the screen, too.
-        node(TestTags.mediaPlay(film.uri)).performClick()
-        waitFor { isPlaying() }
-        compose.onNodeWithTag(TestTags.TAB_SEARCH).performClick()
-        waitFor { !isPlaying() }
+        whileNoFileArrives {
+            node(TestTags.mediaPlay(film.uri)).performClick()
+            waitFor { isPlaying() }
+            compose.onNodeWithTag(TestTags.TAB_SEARCH).performClick()
+            waitFor { !isPlaying() }
+        }
     }
 
     @Test
@@ -326,16 +433,24 @@ class PlaybackJourneyTest {
         waitFor { fraction(onPage(TestTags.mediaSeek(otherFilm.uri))) > 0.1f }
         waitFor { !isPlaying() && fraction(onPage(TestTags.mediaSeek(otherFilm.uri))) == 0f }
 
-        onPage(TestTags.mediaPlay(otherFilm.uri)).performClick()
-        waitFor { isPlaying() }
         node(TestTags.MEDIA_VIEWER).performTouchInput { swipeLeft() }
-        waitFor { !isPlaying() && exists(TestTags.viewerPage(picture.uri)) && !exists(page) }
+        waitFor { exists(TestTags.viewerPage(picture.uri)) && !exists(page) }
         node(TestTags.MEDIA_VIEWER).performTouchInput { swipeRight() }
         waitFor { exists(page) && !exists(TestTags.viewerPage(picture.uri)) }
-        onPage(TestTags.mediaPlay(otherFilm.uri)).performClick()
-        waitFor { isPlaying() }
-        compose.onNodeWithTag(TestTags.MEDIA_VIEWER_CLOSE).performClick()
-        waitFor { !exists(TestTags.MEDIA_VIEWER) && !isPlaying() }
+        whileNoFileArrives {
+            onPage(TestTags.mediaPlay(otherFilm.uri)).performClick()
+            waitFor { isPlaying() }
+            node(TestTags.MEDIA_VIEWER).performTouchInput { swipeLeft() }
+            waitFor { !isPlaying() && exists(TestTags.viewerPage(picture.uri)) && !exists(page) }
+        }
+        node(TestTags.MEDIA_VIEWER).performTouchInput { swipeRight() }
+        waitFor { exists(page) && !exists(TestTags.viewerPage(picture.uri)) }
+        whileNoFileArrives {
+            onPage(TestTags.mediaPlay(otherFilm.uri)).performClick()
+            waitFor { isPlaying() }
+            compose.onNodeWithTag(TestTags.MEDIA_VIEWER_CLOSE).performClick()
+            waitFor { !exists(TestTags.MEDIA_VIEWER) && !isPlaying() }
+        }
     }
 
     @Test
@@ -412,6 +527,41 @@ class PlaybackJourneyTest {
     private fun files(number: Int): List<SyntheticFile> = nexus.filesOf(SyntheticNexus.compositeId(author(number), number))
 
     private fun mainPath(file: SyntheticFile): String = (if (file.isLegacy) "" else "/v1") + "/static/files/${file.path}/main"
+
+    /** Runs [block] while every file asked for is kept waiting, by the lock its request is noted under: what plays then cannot reach its end. */
+    private fun whileNoFileArrives(block: () -> Unit) = synchronized(nexus.media.requests, block)
+
+    /** The tone without its first frame, which says how long it is. */
+    private val bareTone: ByteArray by lazy {
+        val url = "https://${SyntheticPictures.HOST}${mainPath(song)}"
+        val tone = nexus.media.client.newCall(Request.Builder().url(url).build()).execute().use { it.body.bytes() }
+        val second = (1 until tone.size - 1).first { tone[it] == 0xFF.toByte() && tone[it + 1] == 0xF3.toByte() }
+        tone.copyOfRange(second, tone.size)
+    }
+
+    /** A file that plays, each request for it answered by [answer]. */
+    private fun playing(answer: (Request) -> Response.Builder): MediaPlayback {
+        val client = MediaHttp.client().newBuilder().addInterceptor { answer(it.request()).request(it.request()).build() }.build()
+        return onMain {
+            MediaPlayback(checkNotNull(container.pictures(context)).players.coordinator) { startAt ->
+                ExoEngine(context, "https://${SyntheticPictures.HOST}/tone", client, startAt)
+            }.also { it.play() }
+        }
+    }
+
+    private fun answer(code: Int) = Response.Builder().protocol(Protocol.HTTP_1_1).code(code).message("test")
+
+    /** [bytes], and then the connection breaks, unless they are all of [length]. */
+    private class CutOff(private val bytes: ByteArray, private val length: Long) : ResponseBody() {
+        override fun contentType() = "audio/mpeg".toMediaType()
+        override fun contentLength() = length
+        override fun source(): BufferedSource = object : ForwardingSource(Buffer().write(bytes)) {
+            override fun read(sink: Buffer, byteCount: Long): Long =
+                super.read(sink, byteCount).also { if (it == -1L && bytes.size.toLong() != length) throw IOException("cut off") }
+        }.buffer()
+    }
+
+    private fun isDisabled(tag: String) = SemanticsProperties.Disabled in node(tag).fetchSemanticsNode().config
 
     /** Under the list's own lock: requests are added from other threads. */
     private fun requests(): List<String> = synchronized(nexus.media.requests) { nexus.media.requests.toList() }

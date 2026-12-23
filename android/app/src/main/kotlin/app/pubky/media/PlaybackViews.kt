@@ -36,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,7 +68,9 @@ import app.pubky.nexus.NexusFileDetails
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 /**
@@ -147,7 +150,8 @@ private fun VideoControls(file: NexusFileDetails, playback: MediaPlayback, engin
             position = engine.position
             duration = engine.duration
             delay(POSITION_MILLIS)
-        } while (playback.isPlaying)
+            // Paused before the file was ready, its length is still to come.
+        } while (playback.isPlaying || duration == null)
     }
     val length = duration
     // Where the thumb is held; the video jumps there when it is let go.
@@ -230,8 +234,8 @@ internal fun AudioAttachment(file: NexusFileDetails, playback: MediaPlayback, mo
 
 /**
  * Ties [playback] to the place that shows it. It is let go when that leaves the composition, and when it is scrolled out of sight in an
- * item that stays (a long post on its own screen): nothing sounds whose control cannot be seen. One started from an action
- * of its card while out of sight is scrolled to.
+ * item that stays (a long post on its own screen): once the whole tile or row is, not its controls alone, as on iOS. One started from an
+ * action of its card while out of sight is scrolled to, and let go when that does not bring it into sight.
  *
  * It pauses when the activity stops and does not go on by itself. When the activity is then built anew, by a rotation or after process
  * death, the player is gone with the old one, and the next Play starts where it was: the position alone is in the saved state, and only
@@ -254,17 +258,27 @@ private fun Modifier.follows(playback: MediaPlayback, uri: String): Modifier {
             playback.release()
         }
     }
-    if (playback.engine == null) return this
+    val engine = playback.engine ?: return this
     val requester = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
-    val sight = remember(playback) { Sight() }
+    val sight = remember(engine) { Sight() }
     return bringIntoViewRequester(requester).onGloballyPositioned { place ->
         when {
             !place.boundsInWindow().isEmpty -> sight.wasSeen = true
             sight.wasSeen -> playback.release()
             !sight.isSought -> {
                 sight.isSought = true
-                scope.launch { requester.bringIntoView() }
+                scope.launch {
+                    try {
+                        requester.bringIntoView()
+                    } catch (_: CancellationException) {
+                        // Another scroll took over, unless it is this that is over.
+                        ensureActive()
+                    }
+                    // Where it is now is told with the next frame.
+                    repeat(2) { withFrameNanos {} }
+                    if (!sight.wasSeen && playback.engine === engine) playback.release()
+                }
             }
         }
     }

@@ -12,6 +12,7 @@ import androidx.media3.common.VideoSize
 import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.HttpUtil
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -19,6 +20,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.google.common.net.HttpHeaders
 import okhttp3.Call
 
 /**
@@ -95,9 +97,27 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
     /** The builder refuses `NO_OP` itself. */
     private object NoMeter : BandwidthMeter by BandwidthMeter.NO_OP
 
-    /** Media3's few retries for a network that fails, and none for an answer that says no. */
+    /**
+     * Media3's few retries in a row for a network that fails, and none for an answer that says no. None either for a file that breaks
+     * off when neither its length nor its duration is known: Media3 takes it for a live stream, whose retry starts over from the first
+     * byte with a new count, so one that breaks every time would repeat its beginning for ever. What has arrived is still played.
+     */
     private object Retries : DefaultLoadErrorHandlingPolicy() {
-        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
-            if (loadErrorInfo.exception is HttpDataSource.InvalidResponseCodeException) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+            val isRefused = loadErrorInfo.exception is HttpDataSource.InvalidResponseCodeException
+            return if (isRefused || loadErrorInfo.wouldStartOver) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+        }
+
+        private val LoadErrorHandlingPolicy.LoadErrorInfo.wouldStartOver: Boolean
+            get() {
+                // Without headers there was no answer, which says nothing about the file.
+                val headers = loadEventInfo.responseHeaders.ifEmpty { return false }
+                // As the data source reads it.
+                val length = HttpUtil.getContentLength(
+                    headers[HttpHeaders.CONTENT_LENGTH]?.lastOrNull(),
+                    headers[HttpHeaders.CONTENT_RANGE]?.lastOrNull(),
+                )
+                return loadEventInfo.bytesLoaded > 0 && length == C.LENGTH_UNSET.toLong() && mediaLoadData.mediaEndTimeMs == C.TIME_UNSET
+            }
     }
 }

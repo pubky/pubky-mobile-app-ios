@@ -98,7 +98,7 @@ class MediaPlayback(
     var shape: Float? by mutableStateOf(null)
         private set
 
-    /** The last play ended in a failure. The next one tries again, from where that was. */
+    /** The last play ended in a failure. The next one tries again, from where that was, or from the start when it had got no further. */
     var hasFailed: Boolean by mutableStateOf(false)
         private set
 
@@ -106,7 +106,7 @@ class MediaPlayback(
     var jumps: Int by mutableIntStateOf(0)
         private set
 
-    /** Where the next player starts. */
+    /** Where the last play started, and where the next player does. */
     private var startAt = 0L
 
     val position: Long get() = engine?.position ?: startAt
@@ -114,6 +114,7 @@ class MediaPlayback(
     fun play() {
         if (!coordinator.begin(this)) return
         hasFailed = false
+        startAt = position
         val engine = engine ?: makePlayer()
         isPlaying = true
         engine.play()
@@ -129,7 +130,9 @@ class MediaPlayback(
     fun seekTo(position: Long) {
         val engine = engine ?: return
         val end = engine.duration ?: return
-        engine.seekTo(position.coerceIn(0, end))
+        val target = position.coerceIn(0, end)
+        startAt = minOf(startAt, target)
+        engine.seekTo(target)
         jumps++
     }
 
@@ -201,9 +204,15 @@ class MediaPlayback(
         override fun failed() = ifCurrent {
             // Said only of what the user is waiting for: one that breaks while paused is back at Play, and tried again by it.
             hasFailed = isPlaying
-            startAt = source.position
+            // A file that cannot be decoded at one place would fail there on every play, with no slider left to get past it.
+            startAt = if (isPlaying && source.position <= startAt + NO_FURTHER_MILLIS) 0 else source.position
             letGo()
             stopped()
         }
+    }
+
+    private companion object {
+        /** A play that breaks can still have run on by what was decoded before that. */
+        const val NO_FURTHER_MILLIS = 500L
     }
 }

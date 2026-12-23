@@ -222,6 +222,31 @@ class MediaPlaybackTest {
         assertEquals(listOf(1_500L, 1_500L), made.map { it.position })
     }
 
+    @Test
+    fun aPlayThatFailsWhereItStartedIsFollowedByOneFromTheStart() {
+        val media = playback()
+        media.play()
+        made.last().position = 2_000
+        made.last().events?.failed()
+        media.play()
+        // The same place again, but for what was decoded before it.
+        made.last().position = 2_100
+        made.last().events?.failed()
+        assertTrue(media.hasFailed)
+        media.play()
+        assertEquals(0L, made.last().position)
+
+        // One that got further is tried from there, also after a pause and a jump back.
+        made.last().position = 3_000
+        media.pause()
+        media.play()
+        media.seekTo(1_000)
+        made.last().position = 1_900
+        made.last().events?.failed()
+        media.play()
+        assertEquals(1_900L, made.last().position)
+    }
+
     /** The system can take a paused video's decoder: nobody waits for it, so nothing is said. */
     @Test
     fun aFailureWhilePausedOnlyGoesBackToPlay() {
