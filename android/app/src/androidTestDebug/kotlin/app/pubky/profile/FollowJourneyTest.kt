@@ -180,7 +180,9 @@ class FollowJourneyTest {
             val bounds = button.getUnclippedBoundsInRoot()
             assertTrue("$bounds", bounds.width >= 48.dp && bounds.height >= 48.dp)
             val described = compose.runOnUiThread { view.accessibilityNodeProvider.createAccessibilityNodeInfo(button.fetchSemanticsNode().id) }
-            assertTrue(checkNotNull(described).isClickable && described.isSelected == (person == bo))
+            // Compose tells what is selected and no tab as checked.
+            assertTrue(checkNotNull(described).isClickable)
+            assertEquals(person == bo, described.isChecked)
         }
         openProfile(cy.id, cy.name)
         val pill = button(cy.id)
