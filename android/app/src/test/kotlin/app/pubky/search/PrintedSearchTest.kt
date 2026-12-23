@@ -5,6 +5,7 @@ import app.pubky.home.ScrollAnchor
 import app.pubky.nexus.CacheEntry
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.LocalFirstRead
+import app.pubky.nexus.NexusFilesByIdsBody
 import app.pubky.nexus.NexusPostsByIdsBody
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.NexusUsersByIdsBody
@@ -30,6 +31,7 @@ class PrintedSearchTest {
             "NexusTag" to NexusTag(TAG, listOf(PUBKY), 1),
             "NexusPostsByIdsBody" to NexusPostsByIdsBody(listOf("$PUBKY:1"), PUBKY, false),
             "NexusUsersByIdsBody" to NexusUsersByIdsBody(listOf(PUBKY), PUBKY, 0),
+            "NexusFilesByIdsBody" to NexusFilesByIdsBody(listOf("pubky://$PUBKY/pub/pubky.app/files/1")),
             "TimelinePage" to page,
             "Tag" to PostLink.Tag(TAG),
             "Profile" to PostLink.Profile(PUBKY),

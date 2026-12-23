@@ -19,11 +19,13 @@ internal class MainLikeDispatcher(private val looper: TestDispatcher) : Coroutin
     override fun isDispatchNeeded(context: CoroutineContext): Boolean = mainThread !== Thread.currentThread()
 
     override fun dispatch(context: CoroutineContext, block: Runnable) = looper.dispatch(context) {
+        // Another block of the looper may be running this one, and goes on after it.
+        val outer = mainThread
         mainThread = Thread.currentThread()
         try {
             block.run()
         } finally {
-            mainThread = null
+            mainThread = outer
         }
     }
 }

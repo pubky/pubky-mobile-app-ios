@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
 import kotlin.concurrent.thread
+import kotlin.coroutines.EmptyCoroutineContext
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainLikeDispatcherTest {
@@ -38,5 +39,27 @@ class MainLikeDispatcherTest {
         runCurrent()
         assertEquals(listOf("in place", "the block's end", "from elsewhere"), events)
         assertSame(Thread.currentThread(), resumedOn)
+    }
+
+    /** A block that runs the looper itself is still on the main thread afterwards. */
+    @Test
+    fun aBlockThatRanAnotherInsideItStillResumesInPlace() = runTest {
+        val main = MainLikeDispatcher(StandardTestDispatcher(testScheduler))
+        val events = mutableListOf<String>()
+        val here = CompletableDeferred<Unit>()
+        backgroundScope.launch(main) {
+            here.await()
+            events += "in place"
+        }
+        runCurrent()
+        val outer = Runnable {
+            main.dispatch(EmptyCoroutineContext) { events += "inside" }
+            runCurrent()
+            here.complete(Unit)
+            events += "the block's end"
+        }
+        main.dispatch(EmptyCoroutineContext, outer)
+        runCurrent()
+        assertEquals(listOf("inside", "in place", "the block's end"), events)
     }
 }
