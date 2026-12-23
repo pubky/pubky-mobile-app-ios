@@ -65,7 +65,7 @@ internal fun AddImageButton(model: ComposerModel, pickers: ComposerPickers) {
         IconButton(
             onClick = { isOpen = true },
             enabled = model.canAttach,
-            modifier = Modifier.testTag(TestTags.COMPOSER_ADD_IMAGE),
+            modifier = Modifier.size(48.dp).testTag(TestTags.COMPOSER_ADD_IMAGE),
         ) {
             Icon(
                 painterResource(R.drawable.ic_picture),
