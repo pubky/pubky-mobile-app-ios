@@ -192,6 +192,9 @@ data class NexusFileDetails(
 ) {
     val isImage: Boolean get() = contentType.startsWith("image/")
 
+    /** The name can be the picked file's own, which nobody else is told. */
+    override fun toString(): String = "NexusFileDetails(<redacted>)"
+
     companion object {
         /**
          * What a v1 public media URI alone says about the file (iOS `NexusFileDetails.v1Media(uri:)`, web

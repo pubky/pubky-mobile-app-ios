@@ -2157,8 +2157,8 @@ deletion whose answer was lost and that the homeserver carries out late.
 "Add image" opens iOS's two items: "Photo Library", the system's photo picker, and "Choose File", its document picker. Neither needs a
 permission. It is not there in an edit, and off while a post is published and once ten are attached.
 
-- **What can be picked.** Photo Library: pictures, no videos (above). Choose File: every file is offered; JPEG, PNG, GIF, WebP and HEIC pictures, MP4
-  and the other types of `AttachmentTypes` are taken, by the extension of the name, and anything else is refused.
+- **What can be picked.** Photo Library: pictures, HEIC among them, no videos (above). Choose File: every file is offered; JPEG, PNG, GIF and WebP
+  pictures, MP4 and the other types of `AttachmentTypes` are taken, by the extension of the name, and anything else is refused, a `.heic` too.
 - **`DraftAttachments`** is what a composer has. Each pick takes its place at once, as "Loading image" or "Loading file", and Post waits until
   every one is checked. What is refused leaves, and the line over the toolbar says why, one line to a reason with its count, as on iOS, and is announced. What
   was picked beyond ten is counted as such. The next pick or removal clears the line.
@@ -2175,7 +2175,7 @@ permission. It is not there in an edit, and off while a post is published and on
 
 **A new post shows its files from the device** (`LocalFiles`, iOS's `LocalPostsModel`): in Home, on its own screen, in the viewer and in the
 players, for 15 minutes after it was published, also once Nexus has the post but not yet its files. The copies are deleted when a list
-is loaded or a post published after that, and at the end of the login.
+is loaded or a post published after that, and at the end of the login. A video that is playing when the time is up starts again from the CDN, as on iOS.
 Content cannot lead to a file: the path goes beside the address, never in it, and `Pictures` and the player still refuse a `file:` address.
 A file that is no picture, video or audio opens its CDN address in the browser, as on iOS, which fails until the CDN has it.
 
@@ -2184,7 +2184,7 @@ moment, where iOS refuses it by name at once; the document picker does not grey 
 without the photo picker gets the system's document picker for it, which can return more than there is room for; a
 phone without either says that the items could not be loaded. An empty file has a line of its own.
 
-Tests: `ComposerAttachmentsTest` and `LocalFilesTest` (JVM); `AttachmentsJourneyTest` (emulator, synthetic feed) from the picker's answer to the
+Tests: `ComposerAttachmentsTest`, `LocalFilesTest` and, for a sign-out during an upload, `AccountFeedTest` (JVM); `AttachmentsJourneyTest` (emulator, synthetic feed) from the picker's answer to the
 published post, with files of the system's MediaStore; `ComposerScreenTest` for 320 dp with twice the text size. The system's pickers themselves
 are not opened by a test, and nothing was tried with TalkBack speaking.
 

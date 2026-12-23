@@ -50,6 +50,12 @@ class LocalFilesTest {
     }
 
     @Test
+    fun whatAFileIsDescribedWithIsNotPrinted() = onRig { rig ->
+        rig.publish("A", rig.upload("HASH", "my cat.png"))
+        assertEquals("[NexusFileDetails(<redacted>)]", rig.published.post("$VIEWER:A")!!.attachments.toString())
+    }
+
+    @Test
     fun theyAreShownInPlaceOfNexussWhereverThePostIsUntilTheirTimeIsUp() = onRig { rig ->
         val uploads = arrayOf(rig.upload("ONE"), rig.upload("TWO"))
         rig.publish("A", *uploads)
