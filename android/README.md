@@ -1947,7 +1947,8 @@ The rules and the writes only: nothing in the app opens an editor for an article
 - **What is read is what the reader shows**: `ArticleMarkdown` finds the images (`images`) and the plain text (`plainTexts`), whose hashtags become tags,
   not those in headings, code, emphasis, links, image texts or the title. Its reading differs from Foundation's, which iOS asks, as listed under
   [Articles and collections](#articles-and-collections): an image inside a block of HTML, which the reader shows as typed text around it, counts here, and so does an
-  address that iOS cannot make a URL of.
+  address that iOS cannot make a URL of. The other way round, an address the reader does not find is not checked either: one written with a named
+  entity that `InlineMarkdown` does not know (it has `&colon;` and `&sol;`, not HTML's whole list), or an image by a reference whose definition has its address on the next line.
 - **`PostWriteService.prepareArticle`** has the crate build the envelope. The cover goes the way of any [attachment](#attachments), through
   `AttachmentPublisher`, with the same rollback, resend and cancel; the article names it in `cover_image`, and its `attachments` stay empty.
 - **`prepareArticleEdit`** puts another title and body into the newest stored version, read anew. The crate keeps what it does not know, in the post and in

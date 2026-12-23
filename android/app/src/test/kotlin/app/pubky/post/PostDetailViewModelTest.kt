@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -401,6 +402,35 @@ class PostDetailViewModelTest {
         assertEquals("Nexus still has the old one", "after", holder.now.article?.content?.title)
         text = null
         assertEquals("before", title())
+    }
+
+    @Test
+    fun anEditAcceptedWhileARefreshReadsTheOldArticleIsShownInTheEnd() = test {
+        var text: String? = null
+        val reading = HeldThread(StandardTestDispatcher(testScheduler))
+        val holder = holder(FakeThread(post = article("before")), reading = reading, edited = { post ->
+            text?.let { post.copy(post = post.post.copy(details = post.details.copy(content = it))) } ?: post
+        })
+        holder.onAppear()
+        advanceUntilIdle()
+        reading.release()
+        advanceUntilIdle()
+        val first = holder.now.post
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals("the refresh reads the old text", 1, reading.heldCount)
+
+        text = """{"title":"after","body":"Two."}"""
+        // As the screen asks for it, once for the new text.
+        launch { holder.followEdit() }
+        advanceUntilIdle()
+        assertEquals(2, reading.heldCount)
+        repeat(3) {
+            reading.release()
+            advanceUntilIdle()
+        }
+        assertEquals("Nexus's answer is the same post again, so nothing on the screen changes that would ask once more", first, holder.now.post)
+        assertEquals("after", holder.now.article?.content?.title)
     }
 
     @Test

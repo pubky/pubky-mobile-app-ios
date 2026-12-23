@@ -133,13 +133,20 @@ class PostDetailViewModel(
         return ScrollAnchor(row, savedState.get<Int>(KEY_OFFSET) ?: 0)
     }
 
-    /** Reads the article again when it now has another text than the one that was read: the viewer has edited it, or Nexus's text counts again. */
+    /**
+     * Reads the article again when it now has another text than the one that was read: the viewer has edited it, or Nexus's text counts again.
+     * The screen asks when the text changes, and every load once it shows what it read, which can be the text from before an edit.
+     */
     suspend fun followEdit() {
-        val post = state.value.post ?: return
-        if (!isArticle(post.details) || state.value.article?.source == edited(post).details.content) return
-        val article = read(post)
-        // A load that ended meanwhile has read what it shows itself.
-        mutableState.update { if (it.post === post) it.copy(article = article) else it }
+        while (true) {
+            val post = state.value.post ?: return
+            val text = edited(post).details.content
+            if (!isArticle(post.details) || state.value.article?.source == text) return
+            val article = read(post)
+            // Only what is still shown, and as it still reads: else once more.
+            if (state.value.post !== post || edited(post).details.content != text) continue
+            return mutableState.update { it.copy(article = article) }
+        }
     }
 
     // Loading
@@ -156,6 +163,7 @@ class PostDetailViewModel(
             try {
                 val article = reader.read { _, _ -> read(seed) }
                 mutableState.update { it.showing(seed, article) }
+                followEdit()
             } catch (error: NexusException) {
                 currentCoroutineContext().ensureActive()
                 if (error is NexusException.Cancelled) {
@@ -198,6 +206,7 @@ class PostDetailViewModel(
                 else -> it
             }
         }
+        if (post != null) followEdit()
         return cached is LocalFirstRead.Fresh
     }
 
@@ -210,6 +219,7 @@ class PostDetailViewModel(
             currentCoroutineContext().ensureActive()
             seedIsLocal = false
             mutableState.update { it.showing(post, article) }
+            followEdit()
         } catch (error: NexusException) {
             currentCoroutineContext().ensureActive()
             if (error is NexusException.Cancelled) {

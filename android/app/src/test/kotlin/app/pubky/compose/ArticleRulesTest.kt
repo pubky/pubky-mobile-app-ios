@@ -100,6 +100,18 @@ class ArticleRulesTest {
     }
 
     @Test
+    fun anAddressWrittenWithEntitiesIsTheSameAddress() {
+        val path = ownFile.substringAfter("](pubky://").removeSuffix(")")
+        for ((address, expected) in listOf(
+            "attachment&colon;0" to Blocker.ATTACHMENT_REFERENCE,
+            "attachment&#58;0" to Blocker.ATTACHMENT_REFERENCE,
+            "blob&colon;abc" to Blocker.BLOB_URL,
+            "pubky&colon;//$path" to Blocker.FOREIGN_FILE,
+            "pubky:&sol;&sol;${path.replace("/", "&sol;")}" to Blocker.FOREIGN_FILE,
+        )) assertEquals(address, expected, blocker("![x]($address)"))
+    }
+
+    @Test
     fun anImageInCodeIsNone() {
         for (body in listOf(
             "```\n![x](attachment:0)\n```",

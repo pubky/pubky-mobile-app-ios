@@ -54,6 +54,8 @@ internal object InlineMarkdown {
         "copy" to "©", "reg" to "®", "trade" to "™", "hellip" to "…", "ndash" to "–", "mdash" to "—",
         "lsquo" to "‘", "rsquo" to "’", "ldquo" to "“", "rdquo" to "”", "laquo" to "«", "raquo" to "»",
         "bull" to "•", "middot" to "·", "deg" to "°", "times" to "×", "euro" to "€", "pound" to "£",
+        // Those of an address, which a parser with the whole of HTML's list reads as one.
+        "colon" to ":", "sol" to "/",
     )
 
     private class Piece(
