@@ -163,7 +163,11 @@ class Onboarding internal constructor(
             EditProfileModel.Save.CREATED -> askToBeIndexed()
             EditProfileModel.Save.UPDATED -> show(R.string.publish_notice_profile, isError = false)
             // They look at it before they go on.
-            EditProfileModel.Save.EXISTED -> return show(R.string.onboarding_profile_exists, isError = true)
+            EditProfileModel.Save.EXISTED -> {
+                // Also when a later step was reached before the app was killed.
+                reached = Step.PROFILE
+                return show(R.string.onboarding_profile_exists, isError = true)
+            }
         }
         reached = Step.INTERESTS
     }

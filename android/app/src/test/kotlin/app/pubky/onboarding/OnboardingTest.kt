@@ -336,6 +336,22 @@ class OnboardingTest {
         next.scope.cancel()
     }
 
+    /** Killed at the suggestions, then another client deletes the profile and creates its own while the form is open here. */
+    @Test
+    fun aProfileFromElsewhereIsShownAlsoWhenALaterStepWasReached() = onRig { _, before ->
+        before.openSuggestions()
+        val next = OnboardingRig(this, disk.newFolder())
+        val after = next.onboarding(before.snapshot(), hasProfile = true)
+        assertTrue(after.step == Step.PROFILE && after.profile.isCreating)
+        next.session.stored[PROFILE_URL] = PUBLISHED.replace("Satoshi", "Hal")
+        after.continueFromProfile()
+        assertEquals(Text.Words(R.string.onboarding_profile_exists), after.notice?.text)
+        assertEquals(Step.PROFILE to "Hal", after.step to after.profile.name)
+        after.continueFromProfile()
+        assertEquals(Step.INTERESTS to 0, after.step to next.profileWrites)
+        next.scope.cancel()
+    }
+
     @Test
     fun aSnapshotThatCannotBeReadIsNoneAndNonePrintsWhatItHolds() = onRig { _, onboarding ->
         assertNull(OnboardingSnapshot.decoded("{}"))
