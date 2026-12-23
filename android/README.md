@@ -2140,8 +2140,8 @@ the post, uploads the files, and sends the post and then its tags. What a failur
 | Was definitely refused: a 4xx but 408, or a 507 | Those the check found absent are deleted (`rollback`) | `publish` |
 | May be stored: no answer, a 408 or any other 5xx (`PostOutcomeUnknownException`) | Kept | `resend`: the same post, nothing uploaded, and nothing ever rolled back, whatever the answer |
 
-A cancel sends nothing more and rolls nothing back. A 401 that the session may recover from comes without a status here and counts as "may be stored",
-where iOS counts it as refused: that can leave a file behind and never deletes one too many.
+A cancel sends nothing more and rolls nothing back. A 401 that the session may recover from comes without a status, as on iOS, and counts as
+"may be stored": that can leave a file behind and never deletes one too many.
 
 Two posts of one login can have the same file, and so the same address. A first try therefore has the publisher to itself from the first check of
 its files until its post is answered and, if it was refused, rolled back; the next one waits. By then the file is gone, and the second uploads it,
