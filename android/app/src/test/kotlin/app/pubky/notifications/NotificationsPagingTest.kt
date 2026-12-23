@@ -41,7 +41,7 @@ class NotificationsPagingTest {
         { nexus, index -> if (isFollow(index)) follow(nexus.timestamp(index)) else mention(nexus.timestamp(index)) }
 
     @Test
-    fun onlyTheLastRowPagesAndTheNextPageStartsBelowIt() = onRig(3 * PER_PAGE) { rig ->
+    fun onlyTheLastRowPagesAndTheNextPageStartsAtItsTime() = onRig(3 * PER_PAGE) { rig ->
         rig.load()
         assertEquals(PER_PAGE, rig.state.items.size)
         for (item in rig.state.items.dropLast(1)) rig.model.loadMoreIfNeeded(item)
@@ -49,9 +49,9 @@ class NotificationsPagingTest {
 
         val last = rig.state.items.last()
         rig.model.loadMoreIfNeeded(last)
-        assertEquals("${last.timestamp - 1}", rig.nexus.pages.last().queryValue("start"))
+        assertEquals("${last.timestamp}", rig.nexus.pages.last().queryValue("start"))
         assertNull("which is the oldest to answer with", rig.nexus.pages.last().queryValue("end"))
-        assertEquals((0 until 2 * PER_PAGE).map(rig.nexus::timestamp), rig.state.items.map { it.timestamp })
+        assertEquals((0 until TWO_PAGES).map(rig.nexus::timestamp), rig.state.items.map { it.timestamp })
         assertFalse(rig.state.reachedEnd)
     }
 
@@ -66,7 +66,7 @@ class NotificationsPagingTest {
         assertEquals("neither a hidden row nor one above the last asks", 1, rig.nexus.pages.size)
         rig.model.loadMoreIfNeeded(rig.state.visible.last())
         assertEquals(2, rig.nexus.pages.size)
-        assertEquals(2 * PER_PAGE, rig.state.items.size)
+        assertEquals(TWO_PAGES, rig.state.items.size)
     }
 
     @Test
@@ -97,7 +97,7 @@ class NotificationsPagingTest {
         rig.model.fillVisibleRows()
         assertTrue(rig.state.reachedEnd)
         assertEquals(3 * PER_PAGE, rig.state.items.size)
-        assertEquals("three pages and the empty one that ends them", 4, rig.nexus.pages.size)
+        assertEquals("each page starts with the last row of the one before, so the fourth is short", 4, rig.nexus.pages.size)
         rig.model.fillVisibleRows()
         assertEquals(4, rig.nexus.pages.size)
     }
@@ -109,7 +109,7 @@ class NotificationsPagingTest {
         rig.load()
         rig.model.filter("repost")
         rig.model.fillVisibleRows()
-        assertEquals(2, rig.nexus.pages.size)
+        assertEquals("from the last row's time, and once from before it", 3, rig.nexus.pages.size)
         assertEquals(PER_PAGE, rig.state.items.size)
         assertTrue(rig.state.isStalled)
         assertFalse("which is not the end", rig.state.reachedEnd)
@@ -127,7 +127,7 @@ class NotificationsPagingTest {
         gate.complete(Unit)
         runCurrent()
         assertEquals(2, rig.nexus.pages.size)
-        assertEquals(2 * PER_PAGE, rig.state.items.size)
+        assertEquals(TWO_PAGES, rig.state.items.size)
     }
 
     @Test
@@ -159,6 +159,30 @@ class NotificationsPagingTest {
     }
 
     @Test
+    fun oneOfTheSameTimeAsTheLastOfAPageIsNotLost() = onRig(PER_PAGE + 2) { rig ->
+        // The last of the first page and the first of the next.
+        rig.nexus.timestamps = { index -> NEWEST - (if (index == PER_PAGE) PER_PAGE - 1 else index) * 1_000L }
+        rig.nexus.entry = { mention(rig.nexus.timestamp(it), by = if (it == PER_PAGE) Fixtures.AUTHOR_B else ACTOR) }
+        rig.load()
+        assertEquals(PER_PAGE, rig.state.items.size)
+        rig.model.loadMore()
+        assertEquals(PER_PAGE + 2, rig.state.items.size)
+        assertTrue(rig.state.reachedEnd)
+    }
+
+    @Test
+    fun aPageFullOfOneTimeDoesNotStopTheList() = onRig(PER_PAGE + 5) { rig ->
+        rig.nexus.timestamps = { index -> NEWEST - maxOf(0, index - PER_PAGE + 1) * 1_000L }
+        rig.nexus.entry = { """{"timestamp":${rig.nexus.timestamp(it)},"body":{"type":"tag_post","tagged_by":"$ACTOR","tag_label":"tag-$it"}}""" }
+        rig.load()
+        assertEquals(1, rig.state.items.distinctBy { it.timestamp }.size)
+        rig.model.loadMore()
+        assertEquals(listOf("$NEWEST", "${NEWEST - 1}"), rig.nexus.pages.drop(1).map { it.queryValue("start") })
+        assertEquals(PER_PAGE + 5, rig.state.items.size)
+        assertTrue(rig.state.reachedEnd)
+    }
+
+    @Test
     fun aFailedPageIsNoEndAndCanBeTriedAgain() = onRig(2 * PER_PAGE + 1) { rig ->
         rig.load()
         rig.nexus.isOffline = true
@@ -168,7 +192,7 @@ class NotificationsPagingTest {
         rig.nexus.isOffline = false
         rig.model.loadMore()
         assertNull(rig.state.pagingError)
-        assertEquals(2 * PER_PAGE, rig.state.items.size)
+        assertEquals(TWO_PAGES, rig.state.items.size)
     }
 
     @Test
@@ -182,7 +206,7 @@ class NotificationsPagingTest {
         row.cancel()
         gate.complete(Unit)
         runCurrent()
-        assertEquals(2 * PER_PAGE, rig.state.items.size)
+        assertEquals(TWO_PAGES, rig.state.items.size)
         assertFalse(rig.state.reachedEnd || rig.state.isLoadingMore)
     }
 
@@ -202,7 +226,7 @@ class NotificationsPagingTest {
         assertEquals((0 until PER_PAGE).map(rig.nexus::timestamp), rig.state.items.map { it.timestamp })
         rig.nexus.gate = null
         rig.model.loadMore()
-        assertEquals(2 * PER_PAGE, rig.state.items.size)
+        assertEquals(TWO_PAGES, rig.state.items.size)
     }
 
     @Test
@@ -211,7 +235,7 @@ class NotificationsPagingTest {
         rig.load()
         rig.model.loadMore()
         rig.model.loadMore()
-        assertEquals(3 * PER_PAGE, rig.state.items.size)
+        assertEquals(TWO_PAGES + PER_PAGE - 1, rig.state.items.size)
         assertEquals(listOf(listOf(ACTOR)), rig.nexus.people)
         assertTrue(rig.state.actors.isEmpty())
     }
@@ -290,7 +314,7 @@ class NotificationsPagingTest {
         assertEquals("a type nobody knows yet is kept", 1, rig.state.items.count { it.body.type == "sent_a_gift" })
         assertFalse(rig.state.reachedEnd)
         rig.model.loadMore()
-        assertEquals(2 * PER_PAGE - 3, rig.state.items.size)
+        assertEquals(TWO_PAGES - 3, rig.state.items.size)
     }
 
     @Test
@@ -303,7 +327,7 @@ class NotificationsPagingTest {
     }
 
     @Test
-    fun anAnswerThatComesAfterTheLoginIsNeitherShownNorStored() = onRig(3) { rig ->
+    fun anAnswerThatComesAfterTheLoginIsNotShown() = onRig(3) { rig ->
         val gate = CompletableDeferred<Unit>()
         rig.nexus.gate = gate
         rig.load()
@@ -320,5 +344,10 @@ class NotificationsPagingTest {
         assertEquals("NotificationsState(<redacted>)", rig.state.toString())
         assertEquals("NexusNotification(<redacted>)", rig.state.items.single().toString())
         assertEquals("NexusNotification.Body(<redacted>)", rig.state.items.single().body.toString())
+    }
+
+    private companion object {
+        /** What two pages list: the second starts with the last of the first. */
+        const val TWO_PAGES = 2 * PER_PAGE - 1
     }
 }

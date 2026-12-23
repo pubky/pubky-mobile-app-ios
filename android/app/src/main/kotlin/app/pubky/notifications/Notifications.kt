@@ -94,6 +94,12 @@ class Notifications(
     private var loading: Job? = null
     private var writing: Job? = null
 
+    /**
+     * The latest mark the homeserver answered with. Not [NotificationsState.lastSeen], which is ahead of it while a mark of this device waits to be
+     * written: a write must not be left out for one that may still fail.
+     */
+    private var latestShared = 0L
+
     /** Whom Nexus was asked for, so that somebody it does not know costs one request. */
     private val requestedActors = mutableSetOf<String>()
 
@@ -128,15 +134,17 @@ class Notifications(
         readShared()
     }
 
-    /** Whether the homeserver's mark could be read; [advance] has it then. */
-    private suspend fun readShared(): SharedMark? = try {
-        SharedMark(service.read()).also { shared -> shared.timestamp?.let(::advance) }
+    /** Whether the homeserver's mark could be read; [advance] and [latestShared] have it then. */
+    private suspend fun readShared(): Boolean = try {
+        service.read()?.let { mark ->
+            latestShared = maxOf(latestShared, mark)
+            advance(mark)
+        }
+        true
     } catch (_: Exception) {
         currentCoroutineContext().ensureActive()
-        null
+        false
     }
-
-    private class SharedMark(val timestamp: Long?)
 
     /** The only place the mark moves. */
     private fun advance(mark: Long) {
@@ -157,9 +165,8 @@ class Notifications(
         val previous = writing
         writing = own.launch {
             previous?.join()
-            // Another device may have read further.
-            val shared = readShared() ?: return@launch
-            if (shared.timestamp != null && shared.timestamp >= newest || isOver) return@launch
+            // Another device may have read further, as this answer says or one that overtook it.
+            if (!readShared() || latestShared >= newest || isOver) return@launch
             try {
                 service.write(newest)
             } catch (_: Exception) {
@@ -225,8 +232,8 @@ class Notifications(
 
     /**
      * The next page and, under a filter, the ones after it until one brings a row it shows: no row on screen would ask again. It also
-     * stops at the end, at a page that fails or brings nothing new, when the filter changes, and with its caller, whose row or screen has gone; the page under way
-     * lands all the same.
+     * stops at the end, at a page that fails or brings nothing new, when the filter changes, and with its caller, whose row or screen has gone; the page under way,
+     * which may take a second request ([loadPage]), lands all the same.
      */
     suspend fun loadMore() {
         val start = state.value
@@ -242,13 +249,27 @@ class Notifications(
         } while (goesOn)
     }
 
+    private suspend fun fetchFrom(start: Long): OffsetPage<NexusNotification> =
+        reader.read { repository, epoch -> repository.fetchNotifications(reader.viewer, start = start, epoch = epoch) }
+
+    private fun unlisted(page: OffsetPage<NexusNotification>): List<NexusNotification> {
+        val listed = state.value.items.mapTo(HashSet()) { it.id }
+        return page.items.filter { it.id !in listed }
+    }
+
     /** Whether the list grew. */
     private suspend fun loadPage(generation: Int, oldest: Long): Boolean {
         val grew = try {
-            val page = reader.read { repository, epoch -> repository.fetchNotifications(reader.viewer, before = oldest, epoch = epoch) }
+            // From the oldest one's own time: others of that millisecond may not have fitted on the page before.
+            var page = fetchFrom(oldest)
             if (generation != state.value.generation) return false
-            val known = state.value.items.mapTo(HashSet()) { it.id }
-            val new = page.items.filter { it.id !in known }
+            var new = unlisted(page)
+            if (new.isEmpty() && !page.isLast) {
+                // As many of one time as a page holds, which would come again and again.
+                page = fetchFrom(oldest - 1)
+                if (generation != state.value.generation) return false
+                new = unlisted(page)
+            }
             // Over at once, before the people are known: the new last row may ask already.
             change { it.copy(items = it.items + new, isLoadingMore = false, reachedEnd = page.isLast, isStalled = new.isEmpty()) }
             new.isNotEmpty()

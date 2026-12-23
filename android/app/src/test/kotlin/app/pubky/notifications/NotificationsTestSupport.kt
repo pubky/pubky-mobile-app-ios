@@ -70,7 +70,10 @@ internal class NotificationNexus(var total: Int = 3) : NexusTransport {
     /** Whom each request for people asked for. */
     val people get() = requests.filter { it.path == "/v1/stream/users/by_ids" }.map { it.bodyStrings("user_ids") }
 
-    fun timestamp(index: Int) = newest - index * 1_000L
+    /** When each was, for a test in which some were at the same time. */
+    var timestamps: (Int) -> Long = { newest - it * 1_000L }
+
+    fun timestamp(index: Int) = timestamps(index)
 
     private val NexusHttpRequest.isPage get() = path == "/v1/user/$VIEWER/notifications"
 

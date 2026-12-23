@@ -135,6 +135,68 @@ class NotificationsLastReadTest {
     }
 
     @Test
+    fun aMarkIsNotWrittenOverALaterOneThatOvertookTheReadBeforeIt() = onRig { rig ->
+        rig.load()
+        val held = holdNextRead(rig)
+        rig.markSeen()
+        // Meanwhile another device reads on, and this one hears of it.
+        rig.home.mark = NEWEST + 2_000
+        rig.model.syncLastRead()
+        runCurrent()
+        assertEquals(NEWEST + 2_000, rig.state.lastSeen)
+        held.complete(json(NEWEST - 2_000))
+        runCurrent()
+        assertEquals(emptyList<String>(), rig.session.marksWritten)
+        assertEquals(NEWEST + 2_000, rig.home.mark)
+    }
+
+    @Test
+    fun aMarkThatWaitsIsWrittenAfterTheOneBeforeItWasLeftOut() = onRig { rig ->
+        rig.load()
+        val held = holdNextRead(rig)
+        rig.markSeen()
+        rig.home.mark = NEWEST + 2_000
+        rig.nexus.newest = NEWEST + 5_000
+        rig.model.refresh()
+        runCurrent()
+        rig.markSeen()
+        assertEquals(NEWEST + 5_000, rig.state.lastSeen)
+        held.complete(json(NEWEST - 2_000))
+        runCurrent()
+        assertEquals(listOf(json(NEWEST + 5_000)), rig.session.marksWritten)
+        assertEquals(NEWEST + 5_000, rig.home.mark)
+    }
+
+    /** A mark this device has yet to write says nothing of what the homeserver has. */
+    @Test
+    fun aMarkIsWrittenAlsoWhileALaterOneOfThisDeviceWaits() = onRig { rig ->
+        rig.load()
+        val held = holdNextRead(rig)
+        rig.markSeen()
+        rig.nexus.newest = NEWEST + 5_000
+        rig.model.refresh()
+        runCurrent()
+        rig.markSeen()
+        var writes = 0
+        rig.session.beforeWrite = { if (++writes == 2) throw GrantException.Network() }
+        held.complete(json(NEWEST - 2_000))
+        runCurrent()
+        assertEquals("the later one failed", NEWEST, rig.home.mark)
+        assertEquals(2, writes)
+    }
+
+    /** The next read of the mark is answered with what the result is completed with; those after it at once, by the homeserver. */
+    private fun holdNextRead(rig: NotificationsRig): CompletableDeferred<String> {
+        val held = CompletableDeferred<String>()
+        val online = rig.session.text
+        rig.session.text = {
+            rig.session.text = online
+            held.await()
+        }
+        return held
+    }
+
+    @Test
     fun aLaterMarkWaitsForTheOneBeforeIt() = onRig { rig ->
         rig.load()
         val gate = CompletableDeferred<Unit>()

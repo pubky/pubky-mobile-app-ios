@@ -1450,7 +1450,8 @@ made with the login's `Feed` and over with it; an answer that comes later is nei
 - **Reading.** `v1/user/{pubky}/notifications`, 20 a page, the first one cached as iOS caches it. A malformed entry is left out and the
   rest of its page kept; a type the app does not know is kept too. After each page one request asks who the people of the rows shown are,
   each of them once.
-- **Paging.** Only a short page is the end. A page that failed can be asked for again. Under a type filter it pages on until a
+- **Paging.** An older page is asked for from the time of the oldest entry on, itself included, so that others of that millisecond are not lost; what is
+  listed already is left out. When as many share one time as a page holds, the next page starts a millisecond earlier. Only a short page is the end. A page that failed can be asked for again. Under a type filter it pages on until a
   row lands, and stops at the end, at a failure and at a page that brings nothing new.
 - **The read mark** is `/priv/app.pubky/v1/last_read.json`, `{"timestamp":<Unix ms>}`, which web and iOS share; where there is none, the
   0.x `/pub/pubky.app/last_read` is read instead. The later of this device's and the homeserver's counts, and it only ever moves forward,
@@ -1465,7 +1466,8 @@ It differs from iOS in these points:
 
 | Android | iOS | Why |
 |---------|-----|-----|
-| An older page is asked for with `start` = the oldest time - 1, as web does. | `end` with the same value. | Nexus answers `end` with the first page again (checked by hand on 23 December 2026), so iOS shows no notification older than its first page. |
+| An older page is asked for with `start` = the oldest time. | `end` = the oldest time - 1. | Nexus answers `end` with the first page again (checked by hand on 23 December 2026), so iOS shows no notification older than its first page. Web asks with `start` = the oldest time - 1, which loses what shares that millisecond across a page's end. |
+| Right before a write the latest mark the homeserver ever answered with in this login counts. | The answer of the read before that write. | An older answer that comes late would let a later mark be written over. |
 | A 0.x mark that cannot be read is a failure, and nothing is written. | It counts as none. | An older mark could be written over it. |
 | Whether a page was full counts what Nexus returned. | It counts the entries kept. | One malformed entry would end the list. |
 | A page asked for before a refresh is dropped. | It is added to the new list. | As in Android's other lists. |

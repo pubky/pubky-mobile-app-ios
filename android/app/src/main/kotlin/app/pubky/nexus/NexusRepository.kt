@@ -434,15 +434,15 @@ class NexusRepository(
         cache.localFirst(Key.notifications(viewer), notificationsPage, NexusPolicy.HOT_TTL)
 
     /**
-     * [viewer]'s newest notifications, stored under [epoch] as [fetchTimeline] stores, or, not stored, the page [before] that `timestamp`. As in the other
-     * lists the page has what Nexus returned, so that one malformed entry does not make a full page look like the last, as it does on iOS.
+     * [viewer]'s newest notifications, stored under [epoch] as [fetchTimeline] stores, or, not stored, the page from [start] back: the newest
+     * `timestamp` to answer with, itself included. As in the other lists the page has what Nexus returned, so that one malformed entry does not make a full page look like the last, as it does on iOS.
      */
-    suspend fun fetchNotifications(viewer: String, before: Long? = null, epoch: Long? = null): OffsetPage<NexusNotification> {
+    suspend fun fetchNotifications(viewer: String, start: Long? = null, epoch: Long? = null): OffsetPage<NexusNotification> {
         val pending = epoch?.let { Pending(it) } ?: Pending()
-        val url = endpoints.notifications(viewer, NexusPolicy.NOTIFICATIONS_PER_PAGE, start = before?.minus(1))
+        val url = endpoints.notifications(viewer, NexusPolicy.NOTIFICATIONS_PER_PAGE, start)
         val entries = client.getLossyEntries(NexusNotification.serializer(), url)
         val page = OffsetPage(entries.filterNotNull().distinctBy { it.id }, returned = entries.size)
-        if (before == null) pending.store(Key.notifications(viewer), notificationsPage, page)
+        if (start == null) pending.store(Key.notifications(viewer), notificationsPage, page)
         pending.commit()
         return page
     }
