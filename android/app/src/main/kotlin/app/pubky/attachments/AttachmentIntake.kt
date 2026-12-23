@@ -201,16 +201,21 @@ class AttachmentIntake(
                     var isCutOff = false
                     create().use { output ->
                         var isAtEnd = false
+                        val limit: Long
                         // All of the header first, as a pipe gives what it has: the limit goes by it.
-                        while (!isAtEnd && total < AttachmentTypes.HEADER_BYTES) {
-                            val count = input.read(buffer, total.toInt(), AttachmentTypes.HEADER_BYTES - total.toInt())
-                            isAtEnd = count < 0
-                            if (isAtEnd) break
-                            output.write(buffer, total.toInt(), count)
-                            total += count
+                        try {
+                            while (!isAtEnd && total < AttachmentTypes.HEADER_BYTES) {
+                                val count = input.read(buffer, total.toInt(), AttachmentTypes.HEADER_BYTES - total.toInt())
+                                isAtEnd = count < 0
+                                if (isAtEnd) break
+                                output.write(buffer, total.toInt(), count)
+                                total += count
+                            }
+                        } finally {
+                            // Also of a copy that fails here: what it was of decides what is said.
+                            header = buffer.copyOf(total.toInt())
+                            limit = limitOf(header)
                         }
-                        header = buffer.copyOf(total.toInt())
-                        val limit = limitOf(header)
                         while (!isAtEnd) {
                             // One byte over the limit is enough to know.
                             val count = input.read(buffer, 0, minOf(buffer.size.toLong(), limit - total + 1).toInt())

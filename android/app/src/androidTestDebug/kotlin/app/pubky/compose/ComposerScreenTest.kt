@@ -60,6 +60,7 @@ import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -343,11 +344,11 @@ class ComposerScreenTest {
     }
 
     /**
-     * What [KEYBOARD] stands in for elsewhere. A device with a hardware keyboard, as CI's emulator says it is one, may show none: the run's
-     * output says which it was (`device-keyboard`), and without one this checks nothing but the focus.
+     * What [KEYBOARD] stands in for elsewhere. CI's emulator shows its own, though it says that it has a hardware keyboard. A device that is set
+     * to show none fails this. The run's output says where the keyboard began (`device-keyboard`).
      */
     @Test
-    fun theDevicesOwnKeyboardIfItShowsOneLeavesTheCaretsLine() {
+    fun theDevicesOwnKeyboardLeavesTheCaretsLine() {
         // In the activity's own window, whose insets can be asked for.
         show(ComposerRig(), DeviceConfigurationOverride.FontScale(1f))
         compose.runOnUiThread { rig.model.startArticle() }
@@ -362,10 +363,9 @@ class ComposerScreenTest {
         compose.waitForIdle()
         val keyboard = top()
         InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply { putString("device-keyboard", keyboard?.let { "from $it px" } ?: "not shown") })
-        if (keyboard != null) {
-            val (line, room) = caretLine(TestTags.COMPOSER_ARTICLE_BODY)
-            assertTrue("$line $room $keyboard", line.top >= room.top - 1 && line.bottom <= room.bottom + 1 && line.bottom <= keyboard + 1)
-        }
+        assertNotNull("the device shows its keyboard", keyboard)
+        val (line, room) = caretLine(TestTags.COMPOSER_ARTICLE_BODY)
+        assertTrue("$line $room $keyboard", line.top >= room.top - 1 && line.bottom <= room.bottom + 1 && line.bottom <= checkNotNull(keyboard) + 1)
         node(TestTags.COMPOSER_ARTICLE_BODY).assertIsFocused()
     }
 

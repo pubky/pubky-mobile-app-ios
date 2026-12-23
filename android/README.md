@@ -2212,8 +2212,8 @@ Where Android departs from iOS, and why:
 **On a low screen**, less than 200 dp over the keyboard and twice that with twice the text size, the title line and the tabs scroll with the part and the failure line takes a quarter of the
 height at most; Cancel and Publish Article stay. When one layout takes the other's place the field keeps its focus and its caret's line is
 brought into sight; another height of the ordinary layout moves nothing. `ComposerScreenTest` checks that line at 320 x 480 dp with twice the text size, also after a
-failed publish, with a keyboard of 260 dp that the test makes up as window insets. CI's emulator reports a hardware keyboard and may never show its own: the run's output says so
-(`device-keyboard`), and no real keyboard has been checked by hand.
+failed publish, with a keyboard of 260 dp that the test makes up as window insets. CI's emulator says that it has a hardware keyboard and shows its own all the same, and there the same line is
+checked over that one: the test fails where none is shown, and the run's output says where it began (`device-keyboard`). No keyboard has been checked by hand.
 
 Pictures inside the body cannot be added, which is a gap on iOS too, and an edit cannot change the cover.
 
@@ -2371,7 +2371,7 @@ its Links: the name, the bio, the links with "Add link", and the avatar. Where n
 - **A new avatar** is one picture from the system's photo picker, taken in as an [attachment](#attachments) is: copied, decoded once at up to 2048 pixels and upright, and the copy
   deleted. A pick that is still loading is cancelled, and what there is of its copy deleted, by the next pick, "Remove", leaving the form and the login's end. `AvatarCropScreen`
   cuts a square out of it behind a circle: dragged, spread up to three times, or with Done alone the largest square in the middle. The square goes through `PicturePreparer`, so
-  what is uploaded has no metadata, and up it goes through `AttachmentUploadService` before the profile that names it. A refused save keeps the crop for the next try.
+  what is uploaded has no metadata, and up it goes through `AttachmentPublisher.uploadAlone` before the profile that names it. A refused save keeps the crop for the next try.
 - **Its file** (in `AttachmentScratch`) is what the form, the header and the viewer's cards draw until the login ends, as Nexus's address of an avatar is the same until it has the new one. It is
   deleted when another replaces it, it is removed, the form is left without saving, or the login ends, and by the purges at the process's start and a sign-out. In memory it is kept under its
   random name, so it is never drawn for another picture or another account.
@@ -2564,7 +2564,8 @@ A cancel sends nothing more and rolls nothing back. A 401 that the session may r
 
 Two posts of one login can have the same file, and so the same address. A first try therefore has the publisher to itself from the first check of
 its files until its post is answered and, if it was refused, rolled back; the next one waits. By then the file is gone, and the second uploads it,
-or it is there, and the second never deletes it. This needs one publisher per login. iOS does not wait. Neither covers another device, or a
+or it is there, and the second never deletes it. An avatar waits for the same turn (`uploadAlone`), so that a refused post cannot take the avatar's
+file away; a save can so wait for a large upload to end. This needs one publisher per login. iOS does not wait. Neither covers another device, or a
 deletion whose answer was lost and that the homeserver carries out late.
 
 ### Picking and the composer's row

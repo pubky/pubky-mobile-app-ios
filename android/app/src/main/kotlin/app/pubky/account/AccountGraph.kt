@@ -179,7 +179,7 @@ class AccountGraph(
         Composers(
             posts, reader, ownPosts, drafts, scope,
             SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
-            DeviceAvatarTools.of(holder, login, files, attachments), LegacyFileDeletion(holder, login, reader, legacyFiles, getPublic),
+            DeviceAvatarTools(attachments, tools.publisher::uploadAlone), LegacyFileDeletion(holder, login, reader, legacyFiles, getPublic),
         )
     }
 

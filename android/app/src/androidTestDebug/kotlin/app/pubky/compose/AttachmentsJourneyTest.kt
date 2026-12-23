@@ -170,7 +170,9 @@ class AttachmentsJourneyTest {
         show()
         openPicker(TestTags.COMPOSER_PICK_FILES)
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, pickers.asked.single().second.action)
-        val (clip, tone) = listOf("mp4", "mp3").map(::synthetic)
+        // Ten seconds, for the reason the next test gives.
+        val clip = recorded(seconds = 10)
+        val tone = synthetic("mp3")
         val pdf = "synthetic".toByteArray()
         pickers.answer(file("clip.mp4", "video/mp4", clip), file("tone.mp3", "audio/mpeg", tone), file("notes.pdf", "application/pdf", pdf))
         waitFor { hasAttached(3) }
@@ -416,7 +418,7 @@ class AttachmentsJourneyTest {
         return address
     }
 
-    /** The synthetic CDN's clip or tone. */
+    /** A file of the synthetic CDN's. */
     private fun synthetic(extension: String): ByteArray {
         val file = nexus.compositeIds.asSequence().flatMap { nexus.filesOf(it) }.first { it.extension == extension }
         val url = "https://${SyntheticPictures.HOST}${if (file.isLegacy) "" else "/v1"}/static/files/${file.path}/main"

@@ -94,7 +94,7 @@ class ScriptedWrites(
         Composers(
             posts, reader, ownPosts, drafts, scope,
             SocialWriteService(holder, login, RustSocialObjects), ProfileWriteService(holder, login, RustSocialObjects), tools,
-            scratch?.let { DeviceAvatarTools.of(holder, login, RustMediaFiles, it) },
+            tools?.let { DeviceAvatarTools(it.scratch, it.publisher::uploadAlone) },
         )
     }
 

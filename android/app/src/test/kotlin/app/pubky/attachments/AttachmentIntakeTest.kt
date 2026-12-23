@@ -15,8 +15,6 @@ import app.pubky.attachments.TestMp4.Companion.contains
 import app.pubky.attachments.TestMp4.Companion.text
 import app.pubky.profile.AvatarPick
 import app.pubky.profile.DeviceAvatarTools
-import app.pubky.session.SessionHolder
-import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -255,6 +253,14 @@ class AttachmentIntakeTest {
             }
         }
         assertRefused(FILE_LOAD_FAILED, halfWay, PHOTO_LIBRARY_WITH_VIDEOS)
+        // Also within its first bytes.
+        val atOnce = Picked {
+            object : ByteArrayInputStream(marked) {
+                override fun read(buffer: ByteArray, offset: Int, count: Int): Int =
+                    if (pos > 0) throw IOException() else super.read(buffer, offset, 100)
+            }
+        }
+        assertRefused(FILE_LOAD_FAILED, atOnce, PHOTO_LIBRARY_WITH_VIDEOS)
     }
 
     @Test
@@ -347,7 +353,7 @@ class AttachmentIntakeTest {
 
         var written = 0
         val counting = AttachmentScratch(directory) { file -> file.outputStream().also { written += 1 } }
-        val avatars = DeviceAvatarTools(counting, AttachmentUploadService(SessionHolder(), SessionLogin("nobody", epoch = 1), FakeMediaFiles()))
+        val avatars = DeviceAvatarTools(counting, uploadAlone = { throw AssertionError() })
         assertEquals(AvatarPick.NotAPicture, runBlocking { avatars.open(video()) })
         assertEquals("only the copy, which is gone: it was not even cleaned", 1, written)
         assertEquals(emptyList<File>(), files())

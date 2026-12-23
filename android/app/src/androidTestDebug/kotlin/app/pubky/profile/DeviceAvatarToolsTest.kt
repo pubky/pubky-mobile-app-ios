@@ -8,7 +8,6 @@ import android.media.ExifInterface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.attachments.AttachmentScratch
-import app.pubky.attachments.AttachmentUploadService
 import app.pubky.attachments.DeclaredFile
 import app.pubky.attachments.PickedContent
 import app.pubky.attachments.PicturePreparer
@@ -20,9 +19,6 @@ import app.pubky.attachments.TestPictures.png
 import app.pubky.attachments.TestPictures.taggedJpeg
 import app.pubky.attachments.TestPictures.taggedPng
 import app.pubky.attachments.TestPictures.webP
-import app.pubky.rustadapter.RustMediaFiles
-import app.pubky.session.SessionHolder
-import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
@@ -72,7 +68,7 @@ class DeviceAvatarToolsTest {
 
     /** Nobody is signed in: nothing is sent here. */
     private val tools by lazy {
-        DeviceAvatarTools(scratch, AttachmentUploadService(SessionHolder(), SessionLogin("nobody", epoch = 1), RustMediaFiles), dispatcher)
+        DeviceAvatarTools(scratch, uploadAlone = { throw AssertionError() }, dispatcher)
     }
 
     private class Bytes(private val bytes: ByteArray?) : PickedContent {

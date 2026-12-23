@@ -100,6 +100,8 @@ class AttachmentTypesTest {
             ftyp("avif", "mif1") to false,
             ftyp("hevc", "msf1") to false,
             JPEG to false,
+            // Its first segment is as long as "fr" says, and starts with "ee".
+            JPEG + "free".toByteArray() to false,
             "RIFF\u0000\u0000\u0000\u0000AVI ".toByteArray() to false,
             ByteArray(0) to false,
         )
