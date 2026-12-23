@@ -32,20 +32,32 @@ enum class PickOrigin { PHOTO_LIBRARY, DOCUMENTS }
  *   name is treated as a photo, so that it is sanitized; an SVG or an animated WebP, which cannot be, is refused.
  *
  * A caller that is cancelled gets its cancellation at once, even while the provider hangs, and no file is left. Of a refused pick none is
- * left either.
+ * left either. After a [AttachmentScratch.purge] a pick that was under way, at whatever point, is a failed load.
+ *
+ * Calls to providers run on [providerDispatcher], [PROVIDER_CALLS] at a time in the whole process, and one that never returns keeps its place.
+ * They hold up later picks, which can be cancelled as they wait, but no other work of the app.
  */
-class AttachmentIntake(private val scratch: AttachmentScratch, private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO) {
-    suspend fun accept(content: PickedContent, origin: PickOrigin): IntakeResult = when (origin) {
-        PickOrigin.PHOTO_LIBRARY -> photo(content)
-        PickOrigin.DOCUMENTS -> document(content)
+class AttachmentIntake(
+    private val scratch: AttachmentScratch,
+    /** For this app's own files. Never the providers' one: a deletion must not wait for them. */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val providerDispatcher: CoroutineDispatcher = PROVIDERS,
+) {
+    suspend fun accept(content: PickedContent, origin: PickOrigin): IntakeResult {
+        // Before the provider is asked anything: a purge while it thinks is one of this pick too.
+        val generation = scratch.generation
+        return when (origin) {
+            PickOrigin.PHOTO_LIBRARY -> photo(content, generation)
+            PickOrigin.DOCUMENTS -> document(content, generation)
+        }
     }
 
-    private suspend fun photo(content: PickedContent): IntakeResult {
-        val copy = stage(content, PicturePreparer.MAX_RAW_BYTES) ?: return IntakeResult.Refused(PHOTO_LOAD_FAILED)
+    private suspend fun photo(content: PickedContent, generation: Int): IntakeResult {
+        val copy = stage(content, PicturePreparer.MAX_RAW_BYTES, generation) ?: return IntakeResult.Refused(PHOTO_LOAD_FAILED)
         return if (PictureType.of(copy.header) == null) refuse(copy, UNSUPPORTED_TYPE) else picture(copy)
     }
 
-    private suspend fun document(content: PickedContent): IntakeResult {
+    private suspend fun document(content: PickedContent, generation: Int): IntakeResult {
         val declared = abandonable(content) { content.declared() } ?: return IntakeResult.Refused(FILE_LOAD_FAILED)
         // Only ever a label, but a label that is no path either.
         val name = declared.name.orEmpty().substringAfterLast('/')
@@ -56,7 +68,7 @@ class AttachmentIntake(private val scratch: AttachmentScratch, private val ioDis
         }
         if (declared.size != null && declared.size > limit) return IntakeResult.Refused(tooLarge)
 
-        val copy = stage(content, limit) ?: return IntakeResult.Refused(FILE_LOAD_FAILED)
+        val copy = stage(content, limit, generation) ?: return IntakeResult.Refused(FILE_LOAD_FAILED)
         return when {
             PictureType.of(copy.header) != null -> picture(copy)
             AttachmentTypes.isUnsanitizablePicture(copy.header) -> refuse(copy, UNSUPPORTED_TYPE)
@@ -81,17 +93,17 @@ class AttachmentIntake(private val scratch: AttachmentScratch, private val ioDis
     }
 
     /** Null when it could not be loaded, for whatever reason. */
-    private suspend fun stage(content: PickedContent, limit: Long): StagedCopy? {
-        val copying = Copying(limit)
+    private suspend fun stage(content: PickedContent, limit: Long, generation: Int): StagedCopy? {
+        val copying = Copying(limit, generation)
         return abandonable(content, copying::abandon) { copying.run(content) }
     }
 
     /**
-     * [call], which may never return, on a thread of its own: when the caller is cancelled that thread is left behind, to end whenever the
+     * [call], which may never return, on a thread of [providerDispatcher]: when the caller is cancelled that thread is left behind, to end whenever the
      * provider lets it, and [onAbandon] sees to it that it leaves nothing. A failure of [call] is null.
      */
     private suspend fun <T> abandonable(content: PickedContent, onAbandon: () -> Unit = {}, call: () -> T?): T? {
-        val work = CoroutineScope(ioDispatcher).async {
+        val work = CoroutineScope(providerDispatcher).async {
             try {
                 call()
             } catch (_: Exception) {
@@ -110,8 +122,7 @@ class AttachmentIntake(private val scratch: AttachmentScratch, private val ioDis
     }
 
     /** One copy, and the end of it from either side. */
-    private inner class Copying(private val limit: Long) {
-        private val generation = scratch.generation
+    private inner class Copying(private val limit: Long, private val generation: Int) {
         private var file: File? = null
         private var isAbandoned = false
 
@@ -173,5 +184,9 @@ class AttachmentIntake(private val scratch: AttachmentScratch, private val ioDis
 
     private companion object {
         const val BUFFER_BYTES = 64 * 1024
+        const val PROVIDER_CALLS = 4
+
+        /** Threads beside the 64 of [Dispatchers.IO], not some of them: that is how a limited view of it works. One view for every intake. */
+        val PROVIDERS = Dispatchers.IO.limitedParallelism(PROVIDER_CALLS)
     }
 }

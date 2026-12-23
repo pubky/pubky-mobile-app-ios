@@ -233,6 +233,16 @@ class PicturePreparerTest {
         assertEquals(2048 to 2048, large.width to large.height)
     }
 
+    @Test
+    fun aDeepInterlacedPngIsRefusedByWhatItWouldTake() {
+        prepare(TestPictures.deepInterlacedPng(100)).decoded().let { assertEquals(100 to 100, it.width to it.height) }
+        scratch.purge()
+        // Whole and valid, and just over 32 Mi pixels: 256 MiB if it had an alpha too.
+        val bomb = TestPictures.deepInterlacedPng(5_800)
+        assertTrue("${bomb.size}", bomb.size < 1_000_000)
+        assertRefused(Reason.UNREADABLE, bomb)
+    }
+
     // Failures
 
     @Test

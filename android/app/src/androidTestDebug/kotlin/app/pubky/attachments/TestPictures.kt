@@ -10,6 +10,7 @@ import java.nio.ByteOrder
 import java.util.Base64
 import java.util.zip.CRC32
 import java.util.zip.Deflater
+import java.util.zip.DeflaterOutputStream
 import java.util.zip.Inflater
 import kotlin.random.Random
 
@@ -223,6 +224,29 @@ internal object TestPictures {
         val header = ByteBuffer.allocate(13).putInt(edge).putInt(edge).put(1).put(0).put(0).put(0).put(0).array()
         val pixels = deflate(ByteArray(rows * (1 + (edge + 7) / 8)))
         return png(marked(1, 1)).copyOf(8) + chunk("IHDR", header) + chunk("IDAT", pixels) + chunk("IEND", ByteArray(0))
+    }
+
+    /** A black RGB PNG of [edge] by [edge] pixels, whole, with 16 bits a sample and interlaced (Adam7). */
+    fun deepInterlacedPng(edge: Int): ByteArray {
+        val header = ByteBuffer.allocate(13).putInt(edge).putInt(edge).put(16).put(2).put(0).put(0).put(1).array()
+        // The first column, the first row and the steps of each pass.
+        val passes = listOf(
+            listOf(0, 0, 8, 8), listOf(4, 0, 8, 8), listOf(0, 4, 4, 8), listOf(2, 0, 4, 4),
+            listOf(0, 2, 2, 4), listOf(1, 0, 2, 2), listOf(0, 1, 1, 2),
+        )
+        val size = passes.sumOf { (left, top, across, down) ->
+            val width = (edge - left + across - 1) / across
+            val height = (edge - top + down - 1) / down
+            if (width == 0) 0L else height * (1L + width * 6L)
+        }
+        // Up to hundreds of megabytes, so never in one piece.
+        val output = ByteArrayOutputStream()
+        DeflaterOutputStream(output).use { deflated ->
+            val part = ByteArray(65_536)
+            var left = size
+            while (left > 0) minOf(left, part.size.toLong()).toInt().let { deflated.write(part, 0, it); left -= it }
+        }
+        return png(marked(1, 1)).copyOf(8) + chunk("IHDR", header) + chunk("IDAT", output.toByteArray()) + chunk("IEND", ByteArray(0))
     }
 
     private fun deflate(data: ByteArray): ByteArray {
