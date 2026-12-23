@@ -29,12 +29,14 @@ import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
 import java.util.Locale
 
-/** The bar of a screen opened on top of another: Back, and the screen's [title] as its heading. */
+/** The bar of a screen opened on top of another: Back, and the screen's [title] as its heading. A destination's first screen has no [back]. */
 @Composable
-internal fun ScreenTopBar(title: String, back: () -> Unit, backTag: String) {
+internal fun ScreenTopBar(title: String, back: (() -> Unit)?, backTag: String) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(horizontal = Spacing.s1)) {
-        IconButton(onClick = back, modifier = Modifier.testTag(backTag)) {
-            Icon(painterResource(R.drawable.ic_arrow_left), stringResource(R.string.post_detail_back), tint = PubkyColors.Foreground)
+        if (back != null) {
+            IconButton(onClick = back, modifier = Modifier.testTag(backTag)) {
+                Icon(painterResource(R.drawable.ic_arrow_left), stringResource(R.string.post_detail_back), tint = PubkyColors.Foreground)
+            }
         }
         Text(
             text = title,
@@ -42,8 +44,8 @@ internal fun ScreenTopBar(title: String, back: () -> Unit, backTag: String) {
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            // The back button's width on the other side too, so the title is centred on the screen.
-            modifier = Modifier.weight(1f).padding(end = 48.dp).semantics { heading() },
+            // The back button's width on the other side too, so the title is centred on the screen, and its height without one.
+            modifier = Modifier.weight(1f).padding(start = if (back == null) 48.dp else 0.dp, end = 48.dp, top = if (back == null) 12.dp else 0.dp, bottom = if (back == null) 12.dp else 0.dp).semantics { heading() },
         )
     }
 }

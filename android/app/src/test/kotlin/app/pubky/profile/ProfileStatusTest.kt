@@ -6,7 +6,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
-/** iOS `ProfileStatus.line`. */
+/** iOS `ProfileStatusTests`: what a status says, and what the picker offers and takes. */
 class ProfileStatusTest {
     @Test
     fun noStatusShowsNothing() {
@@ -28,5 +28,39 @@ class ProfileStatusTest {
         val coder = "\uD83D\uDC69\uD83C\uDFFD\u200D\uD83D\uDCBB"
         assertEquals(Line(coder, text = "at it"), ProfileStatus.line("$coder at it"))
         assertEquals(Line("\u2764\uFE0F", label = R.string.profile_status_none), ProfileStatus.line("\u2764\uFE0F"))
+    }
+
+    @Test
+    fun theViewerIsToldThatThereIsNoStatus() {
+        for (status in listOf("", "noStatus")) assertEquals(Line("", label = R.string.profile_status_none), ProfileStatus.ownLine(status))
+        assertEquals(ProfileStatus.line("away"), ProfileStatus.ownLine("away"))
+    }
+
+    @Test
+    fun thePickerOffersTheWebsStatusesInOrder() {
+        val values = listOf("available", "away", "vacationing", "working", "traveling", "celebrating", "sick", "noStatus")
+        assertEquals("loading is read, but not offered", values, ProfileStatus.OPTIONS.map { it.value })
+        assertEquals(values.map(ProfileStatus::ownLine), ProfileStatus.OPTIONS.map { it.line })
+    }
+
+    @Test
+    fun onlyAPredefinedStatusIsSelected() {
+        fun selected(current: String) = ProfileStatus.OPTIONS.filter { ProfileStatus.isSelected(it, current) }.map { it.value }
+        assertEquals(listOf("away"), selected("away"))
+        assertEquals(listOf("noStatus"), selected("noStatus"))
+        for (status in listOf("", "\uD83D\uDD53 Away", "loading")) assertEquals(emptyList<String>(), selected(status))
+    }
+
+    @Test
+    fun theFieldStartsWithTheViewersOwnWordsOnly() {
+        for (status in listOf("", "noStatus", "away", "loading")) assertEquals("", ProfileStatus.customText(status))
+        assertEquals("the emoji too", "\uD83C\uDF34 Vacationing", ProfileStatus.customText("\uD83C\uDF34 Vacationing"))
+        assertEquals("Launch day", ProfileStatus.customText("  Launch day \n"))
+    }
+
+    @Test
+    fun blankWordsAreNoStatus() {
+        for (typed in listOf("", "  \n\t ")) assertNull(ProfileStatus.submission(typed))
+        assertEquals("Launch day", ProfileStatus.submission("  Launch day  "))
     }
 }

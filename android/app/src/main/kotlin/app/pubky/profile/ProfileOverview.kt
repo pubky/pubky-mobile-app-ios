@@ -5,6 +5,8 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -111,7 +113,10 @@ internal fun ProfileOverview(
     viewer: String,
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
+    /** Null where nobody is signed in to sign out. */
+    signOut: (() -> Unit)?,
 ) {
+    val isOwn = holder.pubky == viewer
     val loaded by posts.state.collectAsStateWithLifecycle()
     LaunchedEffect(posts) { posts.onAppear() }
     val own = LocalOwnPosts.current
@@ -147,23 +152,23 @@ internal fun ProfileOverview(
             val phase = state.phase
             when {
                 user != null -> {
-                    item(key = "header") { ProfileHeader(user, posts.mentionNames, openPost, openProfile) }
+                    item(key = "header") { ProfileHeader(user, isOwn, posts.mentionNames, openPost, openProfile, signOut) }
                     item(key = "tagged") { TaggedAs(user) { holder.select(ProfileTab.TAGGED) } }
                     item(key = "links") { Links(user, openPost, openProfile) }
-                    latestPosts(user, timeline, now, seeAll = { holder.select(ProfileTab.POSTS) }) { post ->
+                    latestPosts(user, isOwn, timeline, now, seeAll = { holder.select(ProfileTab.POSTS) }) { post ->
                         PostCard(post, viewer, now, mentionNames = posts.mentionNames, openPost = openPost, openProfile = openProfile)
                     }
                 }
-                phase is LoadPhase.Failed -> item(key = "error") { FailedProfile(phase.error) { holder.refresh() } }
+                phase is LoadPhase.Failed -> item(key = "error") { FailedProfile(phase.error, signOut.takeIf { isOwn }) { holder.refresh() } }
                 else -> item(key = "loading") { SpinnerRow() }
             }
         }
     }
 }
 
-/** iOS: the message and Retry, at the top; an unknown pubky says "This content isn't available.". */
+/** iOS: the message and Retry, at the top, and for the viewer Sign out; an unknown pubky says "This content isn't available.". */
 @Composable
-private fun FailedProfile(error: NexusException, retry: () -> Unit) {
+private fun FailedProfile(error: NexusException, signOut: (() -> Unit)?, retry: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.s3),
@@ -184,19 +189,32 @@ private fun FailedProfile(error: NexusException, retry: () -> Unit) {
             fullWidth = false,
             modifier = Modifier.testTag(TestTags.PROFILE_RETRY),
         )
+        if (signOut != null) {
+            PubkyButton(
+                text = stringResource(R.string.profile_sign_out),
+                onClick = signOut,
+                variant = PubkyButtonVariant.Outline,
+                size = PubkyButtonSize.Small,
+                fullWidth = false,
+                modifier = Modifier.testTag(TestTags.PROFILE_SIGN_OUT),
+            )
+        }
     }
 }
 
 /**
- * iOS `ProfileHeaderView` without Mute and what acts on the account: the avatar, the name, the short pubky and the follower count,
- * whether they follow the viewer, the bio, the pills that copy the pubky, share the profile and follow them, and the status.
+ * iOS `ProfileHeaderView` without Mute and the coming edits: the avatar, the name, the short pubky and the follower count,
+ * whether they follow the viewer, the bio, the pills that copy the pubky, share the profile and follow them, and the
+ * status. The viewer's own has Sign out in the place of Follow, and a button for the status where it can be changed.
  */
 @Composable
 private fun ProfileHeader(
     user: NexusUser,
+    isOwn: Boolean,
     mentionNames: MentionNames,
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
+    signOut: (() -> Unit)?,
 ) {
     val details = user.details
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
@@ -230,23 +248,43 @@ private fun ProfileHeader(
                         SectionLabel(pluralStringResource(R.plurals.profile_followers, user.counts.followers.toInt(), user.counts.followers))
                     }
                 }
-                if (user.relationship.followedBy) SectionLabel(stringResource(R.string.profile_follows_you))
+                if (!isOwn && user.relationship.followedBy) SectionLabel(stringResource(R.string.profile_follows_you))
             }
         }
         if (details.bio.isNotEmpty()) Bio(details.bio, mentionNames, openPost, openProfile)
         Pills(details.id, large)
-        FollowPill(user)
-        ProfileStatus.line(details.status)?.let { status ->
-            val words = status.text ?: status.label?.let { stringResource(it) }.orEmpty()
-            Text(
-                text = if (status.emoji.isEmpty()) words else "${status.emoji} $words",
-                style = NameStyle,
-                color = PubkyColors.Foreground,
-                modifier = Modifier.padding(vertical = Spacing.s1),
-            )
+        if (!isOwn) {
+            FollowPill(user)
+        } else if (signOut != null) {
+            HeaderPill(R.string.profile_sign_out, R.drawable.ic_log_out, signOut, Modifier.testTag(TestTags.PROFILE_SIGN_OUT))
         }
+        val own = LocalOwnProfile.current
+        if (isOwn && own != null) StatusPicker(own.status, details) else StatusLine(details.status)
     }
 }
+
+@Composable
+private fun StatusLine(status: String?) {
+    val line = ProfileStatus.line(status) ?: return
+    val words = line.words()
+    Text(
+        text = if (line.emoji.isEmpty()) words else "${line.emoji} $words",
+        style = NameStyle,
+        color = PubkyColors.Foreground,
+        modifier = Modifier.padding(vertical = Spacing.s1),
+    )
+}
+
+@Composable
+private fun HeaderPill(@StringRes text: Int, @DrawableRes icon: Int, onClick: () -> Unit, modifier: Modifier) = PubkyButton(
+    text = stringResource(text),
+    onClick = onClick,
+    variant = PubkyButtonVariant.Secondary,
+    size = PubkyButtonSize.Small,
+    icon = icon,
+    labelStyle = PillLabel,
+    modifier = modifier,
+)
 
 /** Its links are its own actions, as a card's are the card's. */
 @Composable
@@ -411,6 +449,7 @@ private fun LinkRow(title: String, modifier: Modifier, open: () -> Unit) {
 /** "Posts by {name} (n)", the posts loaded so far, and "See all posts" while there are more. */
 private fun LazyListScope.latestPosts(
     user: NexusUser,
+    isOwn: Boolean,
     timeline: HomeTimelineState,
     now: Long,
     seeAll: () -> Unit,
@@ -433,7 +472,7 @@ private fun LazyListScope.latestPosts(
         LoadPhase.Loaded -> if (timeline.posts.isEmpty()) {
             item(key = "postsStatus") {
                 Text(
-                    text = stringResource(R.string.profile_posts_empty),
+                    text = stringResource(ProfileTab.POSTS.emptyDetailRes(isOwn)),
                     style = MaterialTheme.typography.bodyLarge,
                     color = PubkyColors.MutedForeground,
                     modifier = Modifier.padding(top = Spacing.s3).testTag(TestTags.PROFILE_POSTS_EMPTY),
@@ -476,4 +515,4 @@ private const val COPIED_MILLIS = 1_500L
 internal val PillLabel = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp)
 
 /** `text-base/medium`. */
-private val MediumBody = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 24.sp)
+internal val MediumBody = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 24.sp)

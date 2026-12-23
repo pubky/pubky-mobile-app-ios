@@ -11,6 +11,7 @@ import app.pubky.compose.PostWrites
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.WriteException
 import app.pubky.nexus.SocialUri.PostRef
+import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.MigrationProgress
@@ -40,8 +41,11 @@ class ScriptedWrites(
         SUCCESS("success"),
         SLOW("slow"),
 
-        /** The next post, deletion or change of a follow is not taken, and the one after it is. */
+        /** The next post, deletion, or change of a follow or the profile is not taken, and the one after it is. */
         FAIL_ONCE("failOnce"),
+
+        /** The next one is taken, but its answer is lost, and the one after it is answered. */
+        LOSE_ONCE("loseOnce"),
 
         /** The post is taken and none of its tags. */
         FAIL_TAGS("failTags"),
@@ -75,13 +79,24 @@ class ScriptedWrites(
     fun composers(drafts: ComposerDraftStore, scope: CoroutineScope, scratch: AttachmentScratch? = null) = Composers.Factory { reader, ownPosts, _ ->
         val posts = SyntheticPosts(PostWriteService(holder, login, RustSocialObjects))
         val tools = scratch?.let { AttachmentTools.of(holder, login, posts, RustMediaFiles, it) }
-        Composers(posts, reader, ownPosts, drafts, scope, SocialWriteService(holder, login, RustSocialObjects), tools)
+        Composers(
+            posts, reader, ownPosts, drafts, scope,
+            SocialWriteService(holder, login, RustSocialObjects), ProfileWriteService(holder, login, RustSocialObjects), tools,
+        )
     }
+
+    /** The viewer's `profile.json`. For tests: another client changes it, or deletes it with null, without a word to this one. */
+    var profileJson: String?
+        get() = session.stored[session.profileUrl]
+        set(json) {
+            if (json == null) session.stored -= session.profileUrl else session.stored[session.profileUrl] = json
+        }
 
     /** For tests: while it is there and not completed, nothing is answered. */
     @Volatile var held: Job? = null
 
-    private suspend fun answer(url: String) {
+    /** Waits as long as an answer takes, then stores with [apply], unless [script] refuses. */
+    private suspend fun answer(url: String, apply: () -> Unit = {}) {
         val isTag = "/tags/" in url
         val isFile = "/files/" in url
         val isPost = "/posts/" in url
@@ -93,12 +108,18 @@ class ScriptedWrites(
                 script = Script.SUCCESS
                 throw GrantException.Network()
             }
+            asked == Script.LOSE_ONCE && !isTag -> {
+                script = Script.SUCCESS
+                apply()
+                throw GrantException.Network()
+            }
             asked == Script.FAIL_TAGS && isTag -> throw GrantException.Network()
             asked == Script.FAIL_UPLOAD && isFile || asked == Script.REFUSE_POST && isPost -> {
                 script = Script.SUCCESS
                 throw GrantException.Server(400)
             }
         }
+        apply()
     }
 
     /**
@@ -138,9 +159,12 @@ class ScriptedWrites(
     }
 
     private inner class Session : GrantSession {
-        private val stored = Collections.synchronizedMap(mutableMapOf<String, String>())
-
         override val pubky = SyntheticNexus.VIEWER.id
+        val profileUrl = "pubky://$pubky/pub/social/v1/profile.json"
+
+        /** The viewer has a profile, as Nexus has it. */
+        val stored: MutableMap<String, String> = Collections.synchronizedMap(mutableMapOf(profileUrl to PROFILE_JSON))
+
         override val capabilities = emptyList<String>()
 
         override suspend fun getText(url: String): String? = stored[url]
@@ -152,8 +176,7 @@ class ScriptedWrites(
         override suspend fun putText(url: String, text: String) {
             sent += url to text
             val losesAnswer = script == Script.LOSE_ANSWER && "/posts/" in url
-            answer(url)
-            stored[url] = text
+            answer(url) { stored[url] = text }
             if (losesAnswer) {
                 script = Script.SUCCESS
                 throw GrantException.Network()
@@ -164,14 +187,14 @@ class ScriptedWrites(
         override suspend fun putFile(url: String, filePath: String) {
             sent += url to ""
             onUpload(url, File(filePath))
-            answer(url)
-            stored[url] = ""
+            answer(url) { stored[url] = "" }
         }
 
         override suspend fun delete(url: String) {
             deleted += url
-            answer(url)
-            if (stored.remove(url) == null) throw GrantException.NotFound()
+            var wasThere = false
+            answer(url) { wasThere = stored.remove(url) != null }
+            if (!wasThere) throw GrantException.NotFound()
         }
 
         override suspend fun exportSecret(): String = throw GrantException.Closed()
@@ -194,6 +217,9 @@ class ScriptedWrites(
 
         /** Apart from the real accounts' drafts. */
         const val DRAFTS_DIRECTORY_NAME = "composer-drafts-synthetic"
+
+        /** [SyntheticNexus.VIEWER]'s, who has a name and nothing else. */
+        val PROFILE_JSON = """{"name":"${SyntheticNexus.VIEWER.name}","bio":null,"image":null,"links":null,"status":null}"""
 
         /** Long enough to look at a publish that runs. */
         const val SLOW_MILLIS = 5_000L

@@ -84,7 +84,7 @@ object TestTags {
     const val POST_DELETE_CONFIRM = "post.delete.confirm"
     const val POST_DELETE_CANCEL = "post.delete.cancel"
 
-    /** What a deletion or a follow the homeserver refused says. */
+    /** What a deletion, a follow, a tag or a change of the profile the homeserver refused says. */
     const val WRITE_ERROR = "write.error"
 
     /** Says what happened to accessibility services, and shows nothing. */
@@ -150,7 +150,7 @@ object TestTags {
     const val POST_DETAIL_PAGING_ERROR = "postDetail.pagingError"
     const val POST_DETAIL_PAGING_RETRY = "postDetail.pagingRetry"
 
-    // Another user's profile (`screen.profile` is the bottom bar's destination).
+    // Another user's profile (the viewer's own is [SCREEN_PROFILE]).
     const val SCREEN_USER_PROFILE = "screen.userProfile"
     const val PROFILE_BACK = "profile.back"
     const val PROFILE_OVERVIEW = "profile.overview"
@@ -166,6 +166,15 @@ object TestTags {
     const val PROFILE_POSTS_EMPTY = "profile.postsEmpty"
     const val PROFILE_SEE_ALL_TAGS = "profile.seeAllTags"
     const val PROFILE_SEE_ALL_POSTS = "profile.seeAllPosts"
+
+    // The viewer's own profile: Sign out, the status button, and the picker it opens with its field for one's own words (iOS's identifiers).
+    const val PROFILE_SIGN_OUT = "profile.signOut"
+    const val PROFILE_STATUS = "profile.status"
+    const val STATUS_PICKER = "screen.statusPicker"
+    const val STATUS_CUSTOM = "status.custom"
+
+    /** A status the picker offers, by what `profile.json` holds. */
+    fun statusOption(value: String): String = "status.option.$value"
 
     /** The heading of a tab other than the overview: its title and count. */
     const val PROFILE_TAB_TITLE = "profile.tabTitle"

@@ -13,6 +13,7 @@ import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTransport
 import app.pubky.posttext.PostLink
+import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantException
 import app.pubky.session.FakeSession
 import app.pubky.session.SentWrite
@@ -70,6 +71,7 @@ class ComposersTest {
             val objects = FakeSocialObjects()
             return Composers(
                 PostWriteService(holder, login, objects), reader, ownPosts, store, test.backgroundScope, SocialWriteService(holder, login, objects),
+                ProfileWriteService(holder, login, objects),
             )
         }
     }

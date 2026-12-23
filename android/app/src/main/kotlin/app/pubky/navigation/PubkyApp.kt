@@ -35,6 +35,7 @@ import app.pubky.compose.Composer
 import app.pubky.compose.Composers
 import app.pubky.compose.DeletionConfirmation
 import app.pubky.compose.LocalOwnPosts
+import app.pubky.compose.ProfileErrorBanner
 import app.pubky.compose.PublishNoticeBanner
 import app.pubky.compose.TagErrorBanner
 import app.pubky.compose.WriteErrorBanner
@@ -52,6 +53,7 @@ import app.pubky.moderation.LocalProtections
 import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
+import app.pubky.profile.LocalOwnProfile
 import app.pubky.profile.UserProfileRoute
 import app.pubky.social.LocalFollows
 import app.pubky.social.LocalTagging
@@ -90,15 +92,18 @@ fun PubkyApp(
     withoutFeed: HomeUiState = HomeUiState(R.string.app_name),
     /** Null shows no way to write. */
     composers: Composers? = feed?.composers,
+    /** Null where nobody is signed in to sign out. */
+    signOut: (() -> Unit)? = null,
 ) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val selected = TopLevelDestination.containing(
         backStackEntry?.destination?.hierarchy?.map { it.route } ?: emptySequence(),
     )
+    val reader = feed?.reader
+    val viewer = reader?.viewer
     // One function each for the life of the controller, so the cards they are handed to are not redrawn for them.
     val openPost: (PostLink.Post) -> Unit = remember(navController) { { navController.openPost(it) } }
-    val openProfile: (PostLink.Profile) -> Unit = remember(navController) { { navController.openProfile(it) } }
-    val reader = feed?.reader
+    val openProfile: (PostLink.Profile) -> Unit = remember(navController, viewer) { { navController.openProfile(it, viewer) } }
     // One account's pictures never stay open over another's feed.
     val mediaViewer = viewModel(key = "mediaViewer:${reader?.viewer}") { MediaViewerHolder() }
     val postActions = remember(feed, composers) { if (feed == null || composers == null) null else ComposerActions(composers, feed.ownPosts, feed.reader, leave = navController::closePost) }
@@ -111,6 +116,7 @@ fun PubkyApp(
         LocalPostActions provides postActions,
         LocalFollows provides composers?.follows,
         LocalTagging provides composers?.tagging,
+        LocalOwnProfile provides composers?.profile,
         LocalAnnouncer provides announcer,
     ) {
         composers?.let {
@@ -139,23 +145,21 @@ fun PubkyApp(
                     TopLevelDestination.entries.forEach { destination ->
                         navigation(startDestination = destination.startRoute, route = destination.graphRoute) {
                             composable(destination.startRoute) {
-                                when (destination) {
-                                    TopLevelDestination.Home -> {
-                                        // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
-                                        if (reader != null) {
-                                            HomeTimelineRoute(reader, openPost, openProfile, compose = composers?.let { { it.start(ComposeContext.Post) } })
-                                        } else {
-                                            HomeScreen(state = withoutFeed)
-                                        }
-                                    }
+                                when {
+                                    // A feed only where the build has one (debug's synthetic Nexus); else the app's name.
+                                    destination == TopLevelDestination.Home && reader == null -> HomeScreen(state = withoutFeed)
+                                    destination == TopLevelDestination.Home && reader != null ->
+                                        HomeTimelineRoute(reader, openPost, openProfile, compose = composers?.let { { it.start(ComposeContext.Post) } })
+                                    destination == TopLevelDestination.Profile && reader != null ->
+                                        UserProfileRoute(reader, reader.viewer, openPost, openProfile, back = null, signOut = signOut)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                                 }
                             }
-                            if (destination == TopLevelDestination.Home && reader != null) {
-                                composable(PostRoute.pattern) { entry ->
+                            if (destination in OPENERS && reader != null) {
+                                composable(PostRoute.patternIn(destination)) { entry ->
                                     val post = PostRoute.post(entry.arguments) ?: return@composable
-                                    // Home is always under its posts; as on iOS, a post it has loaded shows at once.
-                                    val home = remember(entry) { navController.getBackStackEntry(destination.startRoute) }
+                                    // Home is always under every other screen; as on iOS, a post it has loaded shows at once.
+                                    val home = remember(entry) { navController.getBackStackEntry(TopLevelDestination.Home.startRoute) }
                                     val feed = homeTimelineHolder(reader, home)
                                     PostDetailRoute(
                                         reader = reader,
@@ -166,7 +170,7 @@ fun PubkyApp(
                                         back = { navController.back(entry) },
                                     )
                                 }
-                                composable(ProfileRoute.pattern) { entry ->
+                                composable(ProfileRoute.patternIn(destination)) { entry ->
                                     val profile = ProfileRoute.profile(entry.arguments) ?: return@composable
                                     UserProfileRoute(
                                         reader = reader,
@@ -174,6 +178,7 @@ fun PubkyApp(
                                         openPost = openPost,
                                         openProfile = openProfile,
                                         back = { navController.back(entry) },
+                                        signOut = signOut,
                                     )
                                 }
                             }
@@ -187,6 +192,8 @@ fun PubkyApp(
                 val unfollowed = follows?.lastError
                 val untagged = tags?.lastError
                 val undeleted = deleted?.lastError
+                val profile = composers?.profile
+                val unchanged = profile?.lastError
                 // One at a time, in iOS's order: the next has its time after it, and the notice last.
                 if (unfollowed != null) {
                     WriteErrorBanner(unfollowed, follows::dismissError, Modifier.padding(padding))
@@ -194,10 +201,11 @@ fun PubkyApp(
                     TagErrorBanner(untagged, tags::dismissError, Modifier.padding(padding))
                 } else if (undeleted != null) {
                     WriteErrorBanner(undeleted, deleted::dismissError, Modifier.padding(padding))
+                } else if (unchanged != null) {
+                    ProfileErrorBanner(unchanged, profile::dismissError, Modifier.padding(padding))
                 } else {
                     composers?.notice?.let { notice ->
-                        val top = backStackEntry?.takeIf { it.destination.route == PostRoute.pattern }?.let { PostRoute.post(it.arguments) }
-                        PublishNoticeBanner(notice, top, view = openPost, dismiss = { composers.dismiss(notice) }, Modifier.padding(padding))
+                        PublishNoticeBanner(notice, backStackEntry?.openPost, view = openPost, dismiss = { composers.dismiss(notice) }, Modifier.padding(padding))
                     }
                 }
             }

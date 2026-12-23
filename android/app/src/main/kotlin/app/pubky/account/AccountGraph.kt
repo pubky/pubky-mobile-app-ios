@@ -18,6 +18,7 @@ import app.pubky.preferences.PreferencesPolicy
 import app.pubky.preferences.ViewerPreferences
 import app.pubky.preferences.ViewerPreferencesReader
 import app.pubky.preferences.ViewerPreferencesStore
+import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantClient
 import app.pubky.rustadapter.MediaFiles
 import app.pubky.rustadapter.PublicReads
@@ -128,7 +129,10 @@ class AccountGraph(
     fun composers(objects: SocialObjects, files: MediaFiles = RustMediaFiles) = Composers.Factory { reader, ownPosts, login ->
         val posts = PostWriteService(holder, login, objects)
         val tools = AttachmentTools.of(holder, login, posts, files, attachments)
-        Composers(posts, reader, ownPosts, drafts, scope, SocialWriteService(holder, login, objects), tools)
+        Composers(
+            posts, reader, ownPosts, drafts, scope,
+            SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
+        )
     }
 
     /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */

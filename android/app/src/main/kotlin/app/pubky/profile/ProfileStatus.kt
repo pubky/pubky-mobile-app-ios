@@ -2,6 +2,7 @@ package app.pubky.profile
 
 import androidx.annotation.StringRes
 import app.pubky.R
+import app.pubky.compose.ComposeRules
 
 /**
  * A profile's status as iOS's `ProfileStatus` and the web's `parseStatus` read it: one of the predefined keys (`away`), or
@@ -11,7 +12,11 @@ object ProfileStatus {
     private const val DEFAULT_KEY = "noStatus"
 
     /** What to draw: the emoji, empty for none, then [text], the words typed, or [label] when they are the app's. */
-    data class Line(val emoji: String, val text: String? = null, @param:StringRes val label: Int? = null)
+    data class Line(val emoji: String, val text: String? = null, @param:StringRes val label: Int? = null) {
+        override fun toString(): String = "Line(<redacted>)"
+    }
+
+    private val NONE = Line("", label = R.string.profile_status_none)
 
     /** Web `STATUS_EMOJIS` and `STATUS_LABELS`. */
     private val PREDEFINED = mapOf(
@@ -24,6 +29,13 @@ object ProfileStatus {
         "sick" to Line("\uD83E\uDD12", label = R.string.profile_status_sick),
         "loading" to Line("\u23F3", label = R.string.profile_status_loading),
     )
+
+    /** One of the statuses the picker offers: what `profile.json` holds, and what to draw. */
+    data class Option(val value: String, val line: Line)
+
+    /** What the picker offers, in the web's and iOS's order. `loading` is only read. */
+    val OPTIONS: List<Option> = listOf("available", "away", "vacationing", "working", "traveling", "celebrating", "sick", DEFAULT_KEY)
+        .map { Option(it, PREDEFINED[it] ?: NONE) }
 
     /** Unicode's Extended_Pictographic, written out: the JVM's regex engine and Android's do not both know its name. */
     private const val PICTOGRAPHIC =
@@ -66,4 +78,17 @@ object ProfileStatus {
         val text = EMOJI.replace(status, "").trim()
         return if (text.isEmpty()) Line(emoji, label = R.string.profile_status_none) else Line(emoji, text = text)
     }
+
+    /** The viewer's own status, which says "No Status" when there is none. */
+    fun ownLine(status: String): Line = line(status) ?: NONE
+
+    /** Whether [option] is the one [current] is. No status at all is none of them, not even "No Status". */
+    fun isSelected(option: Option, current: String): Boolean = option.value == current
+
+    /** What the picker's field for one's own words starts with: [current], when it is such a status. */
+    fun customText(current: String): String =
+        if (line(current) == null || current in PREDEFINED) "" else ComposeRules.trimmed(current)
+
+    /** What is stored of the words [typed]; null when there are none. */
+    fun submission(typed: String): String? = ComposeRules.trimmed(typed).ifEmpty { null }
 }

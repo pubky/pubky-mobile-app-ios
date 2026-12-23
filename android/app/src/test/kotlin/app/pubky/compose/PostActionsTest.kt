@@ -3,6 +3,7 @@ package app.pubky.compose
 import app.pubky.home.ComposerActions
 import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostLink
+import app.pubky.profile.ProfileWriteService
 import app.pubky.session.FakeSession
 import app.pubky.session.SessionHolder
 import app.pubky.social.SocialWriteService
@@ -36,6 +37,7 @@ class PostActionsTest {
             ComposerDraftStore(disk.root.resolve("drafts"), io),
             test.backgroundScope,
             SocialWriteService(holder, own.login, FakeSocialObjects()),
+            ProfileWriteService(holder, own.login, FakeSocialObjects()),
         )
         val left = mutableListOf<PostLink.Post>()
         val actions = ComposerActions(composers, own.posts, own.reader, left::add)

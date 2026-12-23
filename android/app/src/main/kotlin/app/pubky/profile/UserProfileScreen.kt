@@ -1,5 +1,6 @@
 package app.pubky.profile
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
@@ -60,8 +61,8 @@ import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
 
 /**
- * A profile's own screen: the iPhone app's `UserProfileView`, read only: a bar of tabs under the title, then the open tab.
- * The viewer's own profile is shown as anyone's.
+ * A profile's own screen: the iPhone app's `UserProfileView`: a bar of tabs under the title, then the open tab.
+ * The viewer's own is titled "You", says other things where it is empty, and is where they change it ([LocalOwnProfile]) and sign out.
  *
  * What survives what: opening something from the profile and coming back, a destination switch and rotation keep the open
  * tab, every tab's list and its scroll position, and ask for nothing (the holders and the positions live in the
@@ -74,8 +75,11 @@ fun UserProfileRoute(
     pubky: String,
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
-    back: () -> Unit,
+    /** Null for the first screen of a destination. */
+    back: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /** Null where nobody is signed in to sign out. */
+    signOut: (() -> Unit)? = null,
 ) {
     key(reader.viewer) {
         val holder: ProfileViewModel =
@@ -87,13 +91,19 @@ fun UserProfileRoute(
         val user = loaded.user?.let { own?.shown(it) ?: it }
         val state = if (user === loaded.user) loaded else loaded.copy(user = user)
         val tabs = rememberSaveableStateHolder()
-        Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_USER_PROFILE)) {
-            ScreenTopBar(if (user == null) stringResource(R.string.profile_title) else shownName(user.details), back, TestTags.PROFILE_BACK)
+        val isOwn = pubky == reader.viewer
+        val title = when {
+            isOwn -> stringResource(R.string.profile_own_title)
+            user == null -> stringResource(R.string.profile_title)
+            else -> shownName(user.details)
+        }
+        Column(modifier.fillMaxSize().testTag(if (isOwn) TestTags.SCREEN_PROFILE else TestTags.SCREEN_USER_PROFILE)) {
+            ScreenTopBar(title, back, TestTags.PROFILE_BACK)
             ProfileTabBar(state.tab, user?.counts, holder::select)
             // Each tab keeps its scroll position while another is open.
             tabs.SaveableStateProvider(state.tab.rawValue) {
                 if (state.tab == ProfileTab.OVERVIEW) {
-                    ProfileOverview(state, holder, timelineHolder(reader, pubky, ProfileTab.POSTS), reader.viewer, openPost, openProfile)
+                    ProfileOverview(state, holder, timelineHolder(reader, pubky, ProfileTab.POSTS), reader.viewer, openPost, openProfile, signOut)
                 } else {
                     TitledTab(state.tab, user) { TabList(state.tab, user, reader, pubky, openPost, openProfile) }
                 }
@@ -139,11 +149,12 @@ private fun TabList(
 ) {
     val tags = remember(tab) { TestTags.profileList(tab.rawValue) }
     val source = tab.userSource
+    val emptyDetail = stringResource(tab.emptyDetailRes(isOwn = pubky == reader.viewer))
     when {
         source != null -> {
             val people: UserListViewModel =
                 viewModel(key = "profile:${reader.viewer}:${tab.rawValue}", factory = UserListViewModel.factory(reader, source, pubky))
-            UserList(people, tags, stringResource(tab.emptyTitleRes), stringResource(tab.emptyDetailRes), openProfile)
+            UserList(people, tags, stringResource(tab.emptyTitleRes), emptyDetail, openProfile)
         }
         tab == ProfileTab.TAGGED -> {
             val tagged: ProfileTagsViewModel =
@@ -155,7 +166,7 @@ private fun TabList(
             viewer = reader.viewer,
             tags = tags,
             emptyTitle = stringResource(tab.emptyTitleRes),
-            emptyDetail = stringResource(tab.emptyDetailRes),
+            emptyDetail = emptyDetail,
             openPost = openPost,
             openProfile = openProfile,
         )
@@ -261,13 +272,14 @@ private val ProfileTab.emptyTitleRes: Int
         ProfileTab.COLLECTIONS -> R.string.profile_collections_empty_title
     }
 
-private val ProfileTab.emptyDetailRes: Int
-    get() = when (this) {
-        ProfileTab.OVERVIEW, ProfileTab.POSTS -> R.string.profile_posts_empty
-        ProfileTab.REPLIES -> R.string.profile_replies_empty
-        ProfileTab.FOLLOWERS -> R.string.profile_followers_empty
-        ProfileTab.FOLLOWING -> R.string.profile_following_empty
-        ProfileTab.FRIENDS -> R.string.profile_friends_empty
-        ProfileTab.TAGGED -> R.string.profile_tagged_empty
-        ProfileTab.COLLECTIONS -> R.string.profile_collections_empty
-    }
+/** [isOwn]: to the viewer, of their own profile. Friends and Tagged say the same to everyone, as on iOS. */
+@StringRes
+internal fun ProfileTab.emptyDetailRes(isOwn: Boolean): Int = when (this) {
+    ProfileTab.OVERVIEW, ProfileTab.POSTS -> if (isOwn) R.string.profile_own_posts_empty else R.string.profile_posts_empty
+    ProfileTab.REPLIES -> if (isOwn) R.string.profile_own_replies_empty else R.string.profile_replies_empty
+    ProfileTab.FOLLOWERS -> if (isOwn) R.string.profile_own_followers_empty else R.string.profile_followers_empty
+    ProfileTab.FOLLOWING -> if (isOwn) R.string.profile_own_following_empty else R.string.profile_following_empty
+    ProfileTab.FRIENDS -> R.string.profile_friends_empty
+    ProfileTab.TAGGED -> R.string.profile_tagged_empty
+    ProfileTab.COLLECTIONS -> if (isOwn) R.string.profile_own_collections_empty else R.string.profile_collections_empty
+}
