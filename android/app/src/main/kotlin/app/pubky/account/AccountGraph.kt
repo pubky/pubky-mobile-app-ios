@@ -8,6 +8,8 @@ import app.pubky.auth.SignInPolicy
 import app.pubky.auth.SystemAttemptClock
 import app.pubky.auth.WalletOpener
 import app.pubky.compose.ComposerDraftStore
+import app.pubky.compose.Composers
+import app.pubky.compose.PostWriteService
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.preferences.PreferencesPolicy
@@ -17,6 +19,7 @@ import app.pubky.preferences.ViewerPreferencesStore
 import app.pubky.rustadapter.GrantClient
 import app.pubky.rustadapter.PublicReads
 import app.pubky.rustadapter.RustGrantClient
+import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.PendingFlowStore
@@ -34,7 +37,7 @@ import kotlinx.coroutines.launch
  * minified and release builds must not contain the engine yet (`check<Variant>SyntheticFeed` in app/build.gradle.kts).
  */
 class AccountGraph(
-    scope: CoroutineScope,
+    private val scope: CoroutineScope,
     client: GrantClient,
     sessions: SessionStore,
     pendingFlows: PendingFlowStore,
@@ -95,6 +98,15 @@ class AccountGraph(
     init {
         scope.launch(start = CoroutineStart.UNDISPATCHED) { engine.state.collect(::followAccount) }
         scope.launch(start = CoroutineStart.UNDISPATCHED) { preferences.state.collect { followWithFeed() } }
+    }
+
+    /**
+     * What writes as the signed-in account, for the feeds of [feed]. Each belongs to the login of its feed, which is there only once that
+     * account was let in (migration, profile and preferences), and every write goes through [holder] as that login, so none is sent after it.
+     * The drafts are the ones a sign-out and another account remove.
+     */
+    fun composers(objects: SocialObjects) = Composers.Factory { reader, ownPosts, login ->
+        Composers(PostWriteService(holder, login, objects), reader, ownPosts, drafts, scope)
     }
 
     /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */

@@ -10,7 +10,7 @@ import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.MainActivity
-import app.pubky.PubkyApplication
+import app.pubky.debug.DebugPubkyApplication
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -32,7 +32,7 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class AuthCallbackDeliveryTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
-    private val application = instrumentation.targetContext.applicationContext as PubkyApplication
+    private val application = instrumentation.targetContext.applicationContext as DebugPubkyApplication
     private val inbox get() = application.container.authCallbacks
     private val attempt = UUID.randomUUID()
 
@@ -67,6 +67,8 @@ class AuthCallbackDeliveryTest {
 
     @Before
     fun watchActivities() {
+        // These launches have no extra, as Ring's have none: a real account remembered from other use of the device would be opened.
+        onMain { application.dropRealAccount() }
         application.registerActivityLifecycleCallbacks(activities)
         // As the sign-in engine does, which runs only for an account: until it is told, the inbox delivers nothing.
         inbox.setPending(attempt)

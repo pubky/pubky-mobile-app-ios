@@ -18,6 +18,7 @@ import app.pubky.auth.AuthCallbackLinks
 import app.pubky.debug.AccountLaunches
 import app.pubky.debug.AccountScript
 import app.pubky.debug.DebugPubkyApplication
+import app.pubky.debug.ScriptedWrites
 import app.pubky.session.EncryptedPendingFlowStore
 import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.SessionRead
@@ -84,6 +85,20 @@ class RealAccountTest {
         waitFor(TestTags.SCREEN_HOME)
     }
 
+    /** The scripted writes are the synthetic feed's. Shown by the remembered real account, a post meant for them would be published. */
+    @Test
+    fun aLaunchWithScriptedWritesShowsTheSyntheticFeedAlsoWhenTheRealAccountIsRemembered() {
+        launch("real")
+        waitFor(TestTags.SCREEN_SIGN_IN)
+        instrumentation.runOnMainSync { application.dropRealAccount(forgets = false) }
+        launch(null, write = ScriptedWrites.Script.SUCCESS)
+        waitFor(TestTags.HOME_COMPOSE)
+        assertNull(application.realAccount)
+
+        launch("real", write = ScriptedWrites.Script.SUCCESS)
+        waitFor(TestTags.SCREEN_SIGN_IN)
+    }
+
     /** As after a process death: the real account was in use, its engine is gone, and Ring's intent has no extra. */
     @Test
     fun aCallbackWithoutTheExtraReachesTheRealEngine() {
@@ -136,10 +151,15 @@ class RealAccountTest {
         assertNotNull(application.realAccount)
     }
 
-    private fun launch(account: String?, activity: ComponentName = ComponentName(application, MainActivity::class.java)) {
+    private fun launch(
+        account: String?,
+        activity: ComponentName = ComponentName(application, MainActivity::class.java),
+        write: ScriptedWrites.Script? = null,
+    ) {
         scenario?.close()
         val intent = Intent().setComponent(activity)
         if (account != null) intent.putExtra(AccountScript.EXTRA, account)
+        if (write != null) intent.putExtra(ScriptedWrites.EXTRA, write.value)
         scenario = ActivityScenario.launch(intent)
     }
 

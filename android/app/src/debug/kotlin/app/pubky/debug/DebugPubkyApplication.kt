@@ -14,6 +14,7 @@ import app.pubky.account.AccountGraph
 import app.pubky.account.AccountShell
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.navigation.PubkyApp
+import app.pubky.rustadapter.RustSocialObjects
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -32,9 +33,11 @@ import java.io.File
  * the same for the requests for a single post and for a post's first replies, and `pubky.synthetic.failProfiles` for a
  * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail. See android/README.md, "Synthetic feed".
  * `--es pubky.synthetic.write <script>` says what becomes of a post that is published ([ScriptedWrites]).
+ * A launch with any of these and without `pubky.account` shows the synthetic feed, also when the real account is remembered.
  *
  * `--es pubky.account <script>` shows the account's screens over a [ScriptedAccount] instead, with the feed once signed in.
- * `--es pubky.account real` opens the real account, which later launches remember ([AccountLaunches]).
+ * `--es pubky.account real` opens the real account, which later launches remember ([AccountLaunches]). What is posted, edited or deleted there
+ * is so on its homeserver.
  */
 class DebugPubkyApplication : PubkyApplication() {
     val syntheticNexus: SyntheticNexus by lazy { SyntheticNexus(origin = syntheticOrigin(cacheDir), withProtected = true, withLongArticles = true) }
@@ -81,7 +84,8 @@ class DebugPubkyApplication : PubkyApplication() {
         val scope = realScope ?: CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).also { realScope = it }
         val account = realAccount ?: AccountGraph.on(this, scope, container.authCallbacks, container.publicReads).also {
             realAccount = it
-            it.feed = realNexus.value.accountFeed()
+            // The one place where a build writes to a real homeserver.
+            it.feed = realNexus.value.accountFeed(it.composers(RustSocialObjects))
             it.engine.start()
         }
         if (signsOut) scope.launch { account.engine.signOutOnceSettled() }
@@ -144,7 +148,7 @@ class DebugPubkyApplication : PubkyApplication() {
             if (fresh) dropScriptedAccount()
             showsRealAccount = false
             val fromAdb = intent?.component?.className == AccountLaunches.ADB_ACTIVITY
-            when (val launch = launches.choose(intent?.getStringExtra(AccountScript.EXTRA), fromAdb)) {
+            when (val launch = launches.choose(intent?.getStringExtra(AccountScript.EXTRA), fromAdb, intent?.extras?.keySet().orEmpty())) {
                 is AccountLaunch.Real -> {
                     // Opened from Recents it still has the intent of its first launch, whose sign-out is done.
                     val isRepeat = !fresh || (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0

@@ -49,7 +49,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads), `V1MediaRules` (which
   v1 URIs name media, and their type), `GrantClient` (sign-in, session restore and sign-out; see
   [Grant client and session holder](#grant-client-and-session-holder)), which only the debug build's real account uses, and
-  `SocialObjects` (the crate's builders of posts and tags; see [Writing posts](#writing-posts)), which no build uses yet.
+  `SocialObjects` (the crate's builders of posts and tags; see [Writing posts](#writing-posts)), which only the debug build uses.
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
@@ -75,7 +75,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
   [Viewer preferences](#viewer-preferences)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
-  one in. Only the debug build's synthetic feed has it, over a homeserver in the app's own process; no build can write to a real one (see
+  one in. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
+  [real account](#real-account-debug), which writes to its own homeserver and has not met one yet (see
   [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows it, and one draft per account.
 - The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
   met a real wallet, the public relay or a public homeserver yet.
@@ -1593,7 +1594,8 @@ adb shell am start -S -n app.pubky.mobile.debug/app.pubky.debug.AdbActivity --es
 
 **The real account is remembered** on disk (`noBackupFilesDir/debug-real-account`), because Ring's callback can start the app
 after its process was killed and brings no extra. While it is, every launch without the extra opens the real account: a
-callback, the launcher icon, a plain `am start`. A launch that asks for anything else (`feed`, a script, an unknown name)
+callback, the launcher icon, a plain `am start`. An extra for the [synthetic feed](#synthetic-feed-debug) (any `pubky.synthetic.*`) without `pubky.account` asks
+for that feed, as `feed` does, so what is meant for scripted writes is never published; with both, `pubky.account` decides. A launch that asks for anything else (`feed`, a script, an unknown name)
 forgets it and leaves its records alone, so `real` finds the session again. The extra is read when the activity starts fresh,
 so stop the app first (`-S`).
 
@@ -1601,7 +1603,13 @@ so stop the app first (`-S`).
   has agreed on its screen, or when the account has nothing to migrate and is marked so), the profile check and the
   preferences. **Use a test pubky.** Then Home and everything opened from it read the real Nexus and its CDN as that pubky, under its own
   mutes and settings. These reads are public and carry no session. Nothing is asked of Nexus before the preferences are known, and
-  nothing here is shared with the synthetic feed: not its viewer, its policy or its directories.
+  nothing here is shared with the synthetic feed: not its viewer, its policy, its directories, its drafts or its scripted writes.
+- **What it writes.** The "+", the pills, the reply bar and the "More" menu are Home's and the threads' as over the synthetic feed, and **what is posted, edited
+  or deleted is so on the account's homeserver, for everyone to see**. `AccountGraph.composers` makes them, one for each login and for its feed, which is there only
+  once the migration gate, the profile check and the preferences have let the account in. Every write goes through the login's
+  `SessionHolder` as that login, so nothing is sent after it ended, nor by the next login of the same pubky for the one before. A grant that is
+  refused during a publish ends the login as any refusal does: the sign-in screen, as on iOS. The [draft](#drafts) last saved stays for the
+  same account; what was typed since is lost with the composer, as on iOS.
 - **One feed per login** (`AccountFeed`, `app.pubky.account`). The cache, its repository and the pictures are one each per process
   (`RealNexus`, `src/debug/`), whatever becomes of the account, the engine or the activity. Each login gets a `NexusReader` and
   `Protections` of its own, the same pubky signing in again too. When a login ends, however it does, its reader is closed and the cache's epoch
@@ -1629,7 +1637,8 @@ so stop the app first (`-S`).
 
 Tests: `AccountGraphTest` (`src/test/`: withholding, retry, the reads on a return, account switch, sign-out, a grant refused during
 the read), `AccountFeedTest` (`src/test/`, a scripted Nexus: no request before the preferences are known, the saved copy, sign-out, the
-same pubky again, a refused grant, another account, late answers), `AccountFeedJourneyTest` (`src/androidTestDebug/`, the synthetic Nexus:
+same pubky again, a refused grant, another account, late answers; and writing: nothing before the account is let in, nothing after its login, the
+draft at each kind of ending), `AccountFeedJourneyTest` (`src/androidTestDebug/`, the synthetic Nexus:
 what is open closes with the login, and what survives a recreation), `PreferencesPolicyTest`, `RealAccountTest` in `src/testDebug/` (what is remembered, `realSignOut`, and records kept
 apart) and `RealAccountTest` in `src/androidTestDebug/` (the real graph up to the sign-in screen, and a callback without the
 extra). They make no request. The instrumented ones delete the real account's records on the device they run on.
@@ -1662,6 +1671,14 @@ where `force-stop` and `-S` do not.
 | Leave Pubky? | Tap a web link in a post and Cancel, then Open. Turn "Show confirmation before redirecting" off on web, return, tap again | The whole address is shown; Cancel stays, Open opens the browser. With the setting off the browser opens at once | not run |
 | Saved copy | Signed in, mute someone on web, launch with `-S` on a slow network | Home at once from the saved copy; the muted author's posts leave when the homeserver has answered | not run |
 | Another account | Sign out, sign in with another test pubky | Home of the second one, nothing open, nothing of the first | not run |
+| Post | "+", write, add a tag, Post | "Post published"; on top of Home at once and once after a refresh a minute later; on web with its tag | not run |
+| Reply | The reply pill of a post, then the reply bar on its screen | Each once in the thread and counted once, also after a refresh a minute later; on web under the same post | not run |
+| Repost and quote | The repost pill, Repost without words; again with words | "Reposted", then a post of its own over the original; the original counts both; the same on web | not run |
+| Edit | "More", "Edit post" on one of these, change the text, Edit | "Post updated"; the new text in Home, on its screen and in the profile, and on web | not run |
+| Delete | "More", "Delete post": a post nobody answered, then one with a reply, from its own screen | The first is gone; the second's screen closes and it stays as a placeholder; the same on web a minute later | not run |
+| Retry after offline | Write a post, `airplane-mode enable`, Post; `disable`, Post again. Offline, delete a post | "Could not create post. Try again.", then one post, not two; the deleted post comes back with "Couldn't reach your homeserver…" | not run |
+| Kill with a draft | Write half a reply, go to the background, kill the app, open it | The composer with the text and the post it answers; after Discard and another kill, none | not run |
+| Sign-out with the composer open | Write half a post, go to the background, `realSignOut`; sign in again | The sign-in screen without the composer; after the sign-in Home without a draft | not run |
 | Sign-out | The `realSignOut` command above | The sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
 
 ### The account against a testnet
@@ -1714,9 +1731,10 @@ device, the minified build, arm64-v8a, a real wallet, or a real network and its 
 
 ## Writing posts
 
-`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts made of text. Only the debug build constructs `PostWriteService`, for the
-[synthetic feed](#synthetic-feed-debug) and over a session that is a map in its own process, so no build can write to a real homeserver. The real
-account in the debug build has no "+", and the release, minified and benchmark builds have none of it.
+`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts made of text. Only the debug build constructs `PostWriteService`: for the
+[synthetic feed](#synthetic-feed-debug), over a session that is a map in its own process, and for the [real account](#real-account-debug), over that
+login's session. So only the debug build, launched for the real account, can write to a real homeserver; the release, minified and
+benchmark builds have none of it.
 
 **`ComposeRules`** are iOS's: a composer counts UTF-16 units of the text as typed and takes the part of an insertion that fits,
 cut between characters, while the write path checks what the specs count, code points of the trimmed text. The first link of a
@@ -1807,7 +1825,7 @@ question, a failure and its line, the tags, 320 dp with twice the text size, and
 
 `Composers` is iOS's `ComposePresenter` and `PublishNoticeCenter`: the one composer a login can have open, the notice of what it published, and the
 [deletions](#the-more-menu-editing-and-deleting). A
-`Feed` has it when it was given a `Composers.Factory`, which only the debug build's synthetic feed is. It ends with the login: the composer
+`Feed` has it when it was given a `Composers.Factory`, which only the debug build's two feeds are. It ends with the login: the composer
 closes, a publish sends nothing more, and an answer that comes late records nothing and shows no notice.
 
 - **The "+"** floats over Home as on iOS. What Home scrolls ends above it, so that it covers nothing of the last card for good.

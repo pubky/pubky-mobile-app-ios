@@ -34,7 +34,7 @@ class AccountFeed(
     private val pictures: Pictures?,
     /** What is kept of [pictures]; a test, which cannot build them, brings its own. */
     private val stored: PictureStore? = pictures,
-    /** What writes for it: nothing yet, so no app passes one. */
+    /** What writes for it ([AccountGraph.composers]), which only the debug build passes; null shows no way to write. */
     private val composers: Composers.Factory? = null,
 ) : AccountData {
     /**

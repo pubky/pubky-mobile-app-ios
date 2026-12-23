@@ -23,22 +23,23 @@ internal sealed interface AccountLaunch {
  *
  * Ring's callback can start the app after its process was killed, and that intent has no extra. So once a launch asked for
  * the real account, every launch without the extra opens it too, the launcher icon's included, until one asks for
- * anything else.
+ * anything else. An extra for the synthetic feed ([SYNTHETIC_PREFIX]) asks for that feed: who scripts its writes must not write for real.
  */
 internal class AccountLaunches(private val marker: File) {
     constructor(context: Context) : this(File(context.noBackupFilesDir, "debug-real-account"))
 
     /**
      * [asked] is the extra's value, or null without one. Any app can send any, so the one that deletes the account's records
-     * is a name like any unknown one unless the launch is [fromAdb] ([ADB_ACTIVITY]).
+     * is a name like any unknown one unless the launch is [fromAdb] ([ADB_ACTIVITY]). [extras] are the names of all the launch has; what is
+     * [asked] goes before them.
      */
-    fun choose(asked: String?, fromAdb: Boolean = false): AccountLaunch {
-        val launch = when (asked) {
+    fun choose(asked: String?, fromAdb: Boolean = false, extras: Set<String> = emptySet()): AccountLaunch {
+        val launch = when (asked ?: FEED.takeIf { extras.any { it.startsWith(SYNTHETIC_PREFIX) } }) {
             null -> return if (marker.exists()) AccountLaunch.Real() else AccountLaunch.Feed()
             REAL -> AccountLaunch.Real()
             FEED -> AccountLaunch.Feed()
             REAL_SIGN_OUT if fromAdb -> AccountLaunch.Real(signsOut = true)
-            else -> AccountScript.named(asked)?.let(AccountLaunch::Script) ?: AccountLaunch.Feed(unknown = asked)
+            else -> asked?.let(AccountScript::named)?.let(AccountLaunch::Script) ?: AccountLaunch.Feed(unknown = asked)
         }
         if (launch is AccountLaunch.Real) remember() else forget()
         return launch
@@ -61,6 +62,9 @@ internal class AccountLaunches(private val marker: File) {
         const val REAL = "real"
         const val REAL_SIGN_OUT = "realSignOut"
         const val FEED = "feed"
+
+        /** How every extra that sets what the synthetic feed does begins. */
+        const val SYNTHETIC_PREFIX = "pubky.synthetic."
 
         /** The activity's other name (`src/debug/AndroidManifest.xml`), which only the adb shell may start. */
         const val ADB_ACTIVITY = "app.pubky.debug.AdbActivity"
