@@ -15,6 +15,8 @@ import app.pubky.account.AccountShell
 import app.pubky.attachments.AttachmentScratch
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.navigation.PubkyApp
+import app.pubky.preferences.PreferencesPolicy
+import app.pubky.preferences.ViewerPreferences
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.search.RecentSearchStore
 import kotlinx.coroutines.CoroutineScope
@@ -49,12 +51,26 @@ class DebugPubkyApplication : PubkyApplication() {
     /** Where the composer over the synthetic feed publishes to: a map in this process. */
     val scriptedWrites: ScriptedWrites by lazy { ScriptedWrites() }
 
+    /** The made-up viewer's, of the container above. */
+    private var syntheticPreferences: ViewerPreferences? = null
+
     override fun createContainer(): AppContainer {
         val drafts = ComposerDraftStore(File(noBackupFilesDir, ScriptedWrites.DRAFTS_DIRECTORY_NAME))
         // Never cancelled: its composer lives as long as the process.
-        val composers = scriptedWrites.composers(drafts, MainScope(), AttachmentScratch.of(this))
+        val scope = MainScope()
+        val preferences = scriptedWrites.preferences(File(noBackupFilesDir, ScriptedWrites.PREFERENCES_DIRECTORY_NAME), scope).also { syntheticPreferences = it }
         val recentSearches = RecentSearchStore(File(noBackupFilesDir, "recent-searches-synthetic"))
-        return AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus, login = scriptedWrites.login, composers = composers, recentSearches = recentSearches))
+        return AppContainer(
+            syntheticHomeFeed(
+                cacheDir,
+                syntheticNexus,
+                policy = PreferencesPolicy(preferences.state, scope, before = SyntheticViewerPolicy),
+                login = scriptedWrites.login,
+                composers = scriptedWrites.composers(drafts, scope, AttachmentScratch.of(this)),
+                recentSearches = recentSearches,
+                preferences = preferences,
+            ),
+        )
     }
 
     /** The account a launch asked for with [AccountScript.EXTRA], until a launch without it. Main thread only. */
@@ -175,7 +191,13 @@ class DebugPubkyApplication : PubkyApplication() {
             }
         }
 
-        override fun onActivityStarted(activity: Activity) = Unit
+        /** Read at the start and at every return, as a real account's are. */
+        override fun onActivityStarted(activity: Activity) {
+            if (activity !is MainActivity || showsRealAccount) return
+            // Builds them, the first time.
+            container
+            syntheticPreferences?.load(scriptedWrites.login)
+        }
 
         override fun onActivityResumed(activity: Activity) = Unit
 

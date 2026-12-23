@@ -11,6 +11,10 @@ import app.pubky.compose.PostWrites
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.WriteException
 import app.pubky.nexus.SocialUri.PostRef
+import app.pubky.preferences.ViewerPreferences
+import app.pubky.preferences.ViewerPreferencesReader
+import app.pubky.preferences.ViewerPreferencesStore
+import app.pubky.preferences.ViewerPreferencesWriter
 import app.pubky.profile.DeviceAvatarTools
 import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantException
@@ -18,6 +22,7 @@ import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.MigrationProgress
 import app.pubky.rustadapter.MigrationReport
 import app.pubky.rustadapter.PostVersion
+import app.pubky.rustadapter.PublicReadException
 import app.pubky.rustadapter.RustMediaFiles
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.session.SessionHolder
@@ -42,7 +47,7 @@ class ScriptedWrites(
         SUCCESS("success"),
         SLOW("slow"),
 
-        /** The next post, deletion, or change of a follow or the profile is not taken, and the one after it is. */
+        /** The next post, deletion, or change of a follow, a mute, the settings or the profile is not taken, and the one after it is. */
         FAIL_ONCE("failOnce"),
 
         /** The next one is taken, but its answer is lost, and the one after it is answered. */
@@ -59,6 +64,9 @@ class ScriptedWrites(
 
         /** The next post is stored, and its answer lost. */
         LOSE_ANSWER("loseAnswer"),
+
+        /** The next change of the settings or a mute is refused for certain. */
+        REFUSE_PREFERENCE("refusePreference"),
     }
 
     private val session = Session()
@@ -87,6 +95,19 @@ class ScriptedWrites(
         )
     }
 
+    /**
+     * The viewer's settings and mutes, on this homeserver as everything they write. It begins anew with each process, so what an earlier one saved in
+     * [directory] is deleted first. Whoever shows them calls [ViewerPreferences.load] with [login]. On the main thread, which [scope] is of.
+     */
+    fun preferences(directory: File, scope: CoroutineScope): ViewerPreferences {
+        directory.deleteRecursively()
+        val reader = ViewerPreferencesReader(holder, getPublic = { throw PublicReadException.NotFound() })
+        return ViewerPreferences(scope, holder, reader, ViewerPreferencesWriter(holder, RustSocialObjects), ViewerPreferencesStore(directory))
+    }
+
+    /** For tests: the viewer's settings file as the homeserver has it. */
+    val settingsJson: String? get() = session.stored[session.settingsUrl]
+
     /** The viewer's `profile.json`. For tests: another client changes it, or deletes it with null, without a word to this one. */
     var profileJson: String?
         get() = session.stored[session.profileUrl]
@@ -102,6 +123,7 @@ class ScriptedWrites(
         val isTag = "/tags/" in url
         val isFile = "/files/" in url
         val isPost = "/posts/" in url
+        val isPreference = "/priv/" in url
         val asked = script
         held?.join()
         delay(if (asked == Script.SLOW && !isTag) SLOW_MILLIS else latencyMillis)
@@ -116,7 +138,8 @@ class ScriptedWrites(
                 throw GrantException.Network()
             }
             asked == Script.FAIL_TAGS && isTag -> throw GrantException.Network()
-            asked == Script.FAIL_UPLOAD && isFile || asked == Script.REFUSE_POST && isPost -> {
+            asked == Script.FAIL_UPLOAD && isFile || asked == Script.REFUSE_POST && isPost ||
+                asked == Script.REFUSE_PREFERENCE && isPreference -> {
                 script = Script.SUCCESS
                 throw GrantException.Server(400)
             }
@@ -164,8 +187,15 @@ class ScriptedWrites(
         override val pubky = SyntheticNexus.VIEWER.id
         val profileUrl = "pubky://$pubky/pub/social/v1/profile.json"
 
-        /** The viewer has a profile, as Nexus has it. */
-        val stored: MutableMap<String, String> = Collections.synchronizedMap(mutableMapOf(profileUrl to PROFILE_JSON))
+        val settingsUrl = "pubky://$pubky/priv/app.pubky/v1/settings.json"
+
+        /** The viewer has a profile, as Nexus has it, a settings file that says nothing, and the mutes of [SyntheticViewerPolicy]. */
+        val stored: MutableMap<String, String> = Collections.synchronizedMap(
+            (
+                listOf(profileUrl to PROFILE_JSON, settingsUrl to """{"updatedAt":1,"version":1}""") +
+                    SyntheticViewerPolicy.mutedAuthors.map { "pubky://$pubky/priv/social/v1/mutes/$it.json" to "{}" }
+            ).toMap(mutableMapOf()),
+        )
 
         override val capabilities = emptyList<String>()
 
@@ -216,6 +246,9 @@ class ScriptedWrites(
     companion object {
         /** `--es pubky.synthetic.write <script>`. */
         const val EXTRA = "pubky.synthetic.write"
+
+        /** Apart from the real accounts' copies. */
+        const val PREFERENCES_DIRECTORY_NAME = "viewer-preferences-synthetic"
 
         /** Apart from the real accounts' drafts. */
         const val DRAFTS_DIRECTORY_NAME = "composer-drafts-synthetic"

@@ -1,24 +1,9 @@
 package app.pubky.profile
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -26,21 +11,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -54,6 +34,8 @@ import app.pubky.nexus.NexusUser
 import app.pubky.nexus.NexusUserCounts
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.posttext.PostLink
+import app.pubky.ui.IconTab
+import app.pubky.ui.IconTabBar
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.InterTight
@@ -175,43 +157,15 @@ private fun TabList(
     }
 }
 
-/**
- * iOS `IconTabsBar`: an icon for each tab and a line under it, bright for the open one. Each says its title, its count once
- * known, and whether it is selected. A tab is at least 48 dp wide, so on a narrow phone the row scrolls, where iOS's
- * tabs shrink.
- */
+/** Each tab says its title, and its count once known. */
 @Composable
 private fun ProfileTabBar(selected: ProfileTab, counts: NexusUserCounts?, select: (ProfileTab) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val width = maxOf(MIN_TAB, maxWidth / ProfileTab.entries.size)
-        Row(Modifier.horizontalScroll(rememberScrollState()).selectableGroup()) {
-            for (tab in ProfileTab.entries) {
-                val isSelected = tab == selected
-                val title = stringResource(tab.titleRes)
-                val count = counts?.let(tab::count)
-                val spoken = if (count == null) title else stringResource(R.string.profile_tab_with_count, title, count)
-                val view = remember { BringIntoViewRequester() }
-                if (isSelected) LaunchedEffect(view) { view.bringIntoView() }
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .width(width)
-                        .bringIntoViewRequester(view)
-                        .testTag(TestTags.profileTab(tab.rawValue))
-                        .selectable(selected = isSelected, role = Role.Tab) { select(tab) }
-                        .semantics { contentDescription = spoken },
-                ) {
-                    Icon(
-                        painter = painterResource(tab.iconRes),
-                        contentDescription = null,
-                        tint = if (isSelected) PubkyColors.Foreground else PubkyColors.MutedForeground,
-                        modifier = Modifier.padding(vertical = 14.dp).size(20.dp),
-                    )
-                    Box(Modifier.fillMaxWidth().height(1.dp).background(if (isSelected) PubkyColors.Foreground else PubkyColors.Border))
-                }
-            }
-        }
+    val tabs = ProfileTab.entries.map { tab ->
+        val title = stringResource(tab.titleRes)
+        val count = counts?.let(tab::count)
+        IconTab(tab.iconRes, if (count == null) title else stringResource(R.string.profile_tab_with_count, title, count), TestTags.profileTab(tab.rawValue))
     }
+    IconTabBar(tabs, selected.ordinal) { select(ProfileTab.entries[it]) }
 }
 
 /** iOS `SectionTitle`: `text-2xl/light`, muted. One line, more at the large font sizes. */
@@ -235,8 +189,6 @@ internal fun withCount(title: String, count: Long?): String =
 /** The name as iOS shows it, "Unnamed" when there is none. */
 @Composable
 internal fun shownName(user: NexusUserDetails): String = user.name.trim().ifEmpty { stringResource(R.string.post_unnamed) }
-
-private val MIN_TAB = 48.dp
 
 private val ProfileTab.iconRes: Int
     get() = when (this) {

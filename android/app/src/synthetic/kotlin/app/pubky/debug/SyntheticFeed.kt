@@ -6,6 +6,7 @@ import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.V1MediaNames
 import app.pubky.pictures.PictureSource
+import app.pubky.preferences.ViewerPreferences
 import app.pubky.search.RecentSearchStore
 import app.pubky.session.SessionLogin
 import java.io.File
@@ -24,6 +25,7 @@ fun syntheticHomeFeed(
     login: SessionLogin = SessionLogin(SyntheticNexus.VIEWER.id, epoch = 0),
     composers: Composers.Factory? = null,
     recentSearches: RecentSearchStore? = null,
+    preferences: ViewerPreferences? = null,
 ): HomeFeedSource = HomeFeedSource(
     viewer = SyntheticNexus.VIEWER.id,
     transport = nexus,
@@ -35,6 +37,7 @@ fun syntheticHomeFeed(
     login = login,
     composers = composers,
     recentSearches = recentSearches,
+    preferences = preferences,
 )
 
 /**

@@ -53,7 +53,7 @@ private fun hint(isFollowing: Boolean) = stringResource(if (isFollowing) R.strin
 
 /** iOS `FollowButton`, the pill of a profile's header. */
 @Composable
-internal fun FollowPill(user: NexusUser) {
+internal fun FollowPill(user: NexusUser, modifier: Modifier = Modifier) {
     val state = followState(user) ?: return
     val hint = hint(state.isFollowing)
     PubkyButton(
@@ -64,7 +64,7 @@ internal fun FollowPill(user: NexusUser) {
         enabled = state.isEnabled,
         icon = if (state.isFollowing) R.drawable.ic_user_round_check else R.drawable.ic_user_round_plus,
         labelStyle = PillLabel,
-        modifier = Modifier.testTag(TestTags.followButton(user.details.id)).semantics {
+        modifier = modifier.testTag(TestTags.followButton(user.details.id)).semantics {
             selected = state.isFollowing
             // The button's own action, under this name.
             onClick(label = hint, action = null)

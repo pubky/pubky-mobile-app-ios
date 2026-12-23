@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Settings screen, worded as iOS's SettingsView, and Mute on a profile. -->
+<resources>
+    <string name="settings_account">Account</string>
+    <string name="settings_account_detail">Your keys live in Pubky Ring or Bitkit; this app only holds a session.</string>
+    <string name="settings_sign_out_title">Sign out from Pubky</string>
+    <string name="settings_sign_out_detail">Sign out to protect your account from unauthorized access.</string>
+    <string name="settings_edit_title">Edit your profile</string>
+    <string name="settings_edit_detail">Update your bio or user picture, so friends can find you easier.</string>
+    <string name="settings_backup_title">Backup your account</string>
+    <string name="settings_backup_detail">Your recovery phrase and keys are managed by Pubky Ring or Bitkit. Back them up from there.</string>
+    <string name="settings_open_ring">Open Pubky Ring</string>
+    <!-- Android's own: iOS says nothing when Ring is missing. -->
+    <string name="settings_ring_missing">Pubky Ring isn\'t installed on this device.</string>
+
+    <string name="settings_notifications">Platform notifications</string>
+    <string name="settings_notifications_detail">Please select which notifications you want to receive on Pubky.</string>
+    <string name="settings_new_follower">New follower</string>
+    <string name="settings_new_friend">New friend</string>
+    <string name="settings_post_tagged">Someone tagged your post</string>
+    <string name="settings_profile_tagged">Someone tagged your profile</string>
+    <string name="settings_mention">Someone mentioned your profile</string>
+    <string name="settings_reply">New reply to your post</string>
+    <string name="settings_repost">New repost of your post</string>
+    <string name="settings_post_deleted">Someone deleted the post you interacted with</string>
+    <string name="settings_post_edited">Someone edited the post you interacted with</string>
+
+    <string name="settings_privacy">Privacy and Safety</string>
+    <string name="settings_privacy_detail">Privacy is not a crime. Manage your visibility and safety on Pubky.</string>
+    <string name="settings_confirms_links">Show confirmation before redirecting</string>
+    <string name="settings_blurs_moderated">Blur censored posts or profile pictures</string>
+
+    <string name="settings_muted">Muted users</string>
+    <string name="settings_muted_detail">Here is an overview of all users you muted. You can choose to unmute users if you want.</string>
+    <string name="settings_muted_empty">You haven\'t muted anyone.</string>
+    <string name="settings_unmute_all">Unmute all users</string>
+
+    <string name="mute">Mute</string>
+    <string name="unmute">Unmute</string>
+
+    <!-- A change that is kept here and sent later. -->
+    <string name="settings_change_kept">Couldn\'t reach your homeserver. Your change is saved on this device and will sync next time.</string>
+</resources>

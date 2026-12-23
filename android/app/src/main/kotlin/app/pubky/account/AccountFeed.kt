@@ -9,6 +9,7 @@ import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.pictures.PictureStore
 import app.pubky.pictures.Pictures
+import app.pubky.preferences.ViewerPreferences
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.search.RecentSearchStore
 import app.pubky.session.SessionLogin
@@ -52,8 +53,8 @@ class AccountFeed(
     /** Whose [State.feed] is. */
     private var login: SessionLogin? = null
 
-    /** The account's state, or what is known of its preferences, is another. [policy] answers for the account signed in. */
-    internal fun follow(account: AccountState, preferences: ViewerPreferencesState, policy: ViewerPolicy) {
+    /** The account's state, or what is known of its preferences, is another. [policy] answers for the account signed in, which changes [editable]. */
+    internal fun follow(account: AccountState, preferences: ViewerPreferencesState, policy: ViewerPolicy, editable: ViewerPreferences? = null) {
         val signedIn = (account as? AccountState.SignedIn)?.login
         if (login != null && login != signedIn) end()
         when (account) {
@@ -64,7 +65,8 @@ class AccountFeed(
         if (signedIn == null || login != null) return
         if (preferences !is ViewerPreferencesState.Known || preferences.pubky != signedIn.owner) return
         login = signedIn
-        val feed = Feed(NexusReader(signedIn.owner, repository), Protections(rules, policy, repository.moderatedUsers), pictures, signedIn, composers, recentSearches)
+        val protections = Protections(rules, policy, repository.moderatedUsers)
+        val feed = Feed(NexusReader(signedIn.owner, repository), protections, pictures, signedIn, composers, recentSearches, editable)
         _state.value = _state.value.copy(feed = feed)
     }
 
