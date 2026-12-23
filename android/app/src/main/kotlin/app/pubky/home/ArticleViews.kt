@@ -170,22 +170,27 @@ internal fun ArticlePartRow(part: ArticlePart, isFirst: Boolean, mentionNames: M
             .padding(start = Spacing.s6, top = if (isFirst) PART_GAP else 0.dp, end = Spacing.s6),
     ) { Block(part, mentionNames, links, Modifier.testTag(TestTags.articleBlock(part.index))) }
 
-/** What follows an open article's body in its card: the full date and time, the tags and the counts, as one accessibility item. */
+/**
+ * What follows an open article's body in its card: the full date and time, the tags and the counts, as one accessibility item that offers the
+ * [pills] as actions.
+ */
 @Composable
-internal fun ArticleEnd(post: TimelinePost) =
+internal fun ArticleEnd(post: TimelinePost, pills: CardPills?) {
+    val actions = pillActions(pills)
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.s4),
         modifier = Modifier
             .fillMaxWidth()
             .testTag(TestTags.ARTICLE_END)
-            .semantics(mergeDescendants = true) {}
+            .semantics(mergeDescendants = true) { if (actions.isNotEmpty()) customActions = actions }
             .cardPart(isLast = true)
             .padding(start = Spacing.s6, top = PART_GAP, end = Spacing.s6, bottom = Spacing.s6),
     ) {
         Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
         if (post.post.tags.isNotEmpty()) Tags(post.post.tags)
-        Counts(post.post.counts)
+        Counts(post.post.counts, pills)
     }
+}
 
 /**
  * The surface of a card drawn over several rows of a list whose rows stand [Spacing.s3] apart, as an article's blocks do in one card:

@@ -362,7 +362,7 @@ private fun PostList(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun RefreshableList(refresh: suspend () -> Unit, list: @Composable (refreshAction: CustomAccessibilityAction) -> Unit) {
+internal fun RefreshableList(refresh: suspend () -> Unit, modifier: Modifier = Modifier, list: @Composable (refreshAction: CustomAccessibilityAction) -> Unit) {
     val scope = rememberCoroutineScope()
     var pulling by remember { mutableStateOf(false) }
     val pull: () -> Unit = {
@@ -382,7 +382,7 @@ internal fun RefreshableList(refresh: suspend () -> Unit, list: @Composable (ref
     PullToRefreshBox(
         isRefreshing = pulling,
         onRefresh = pull,
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier.fillMaxSize(),
         state = pullState,
         // Material's own, in the colour of the app's other spinners.
         indicator = {

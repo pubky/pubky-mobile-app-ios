@@ -18,7 +18,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
 - Home's feed, in the debug build only, on a synthetic Nexus with a made-up viewer (see [Home feed](#home-feed)): the
   iPhone app's default stream (`HomeTimelineModel`, `HomeTimelineView`), with its loading, empty, error, refresh-error,
-  page-error and paging states, pull to refresh, paging and its race rules, and a read-only post card whose text has
+  page-error and paging states, pull to refresh, paging and its race rules, and a post card whose text has
   inline markdown, hashtags, mentions by name and web links that open in the browser (see [Post text](#post-text)), and
   its pictures, which open in a full-screen viewer, and other attachments (see
   [Pictures and attachments](#pictures-and-attachments)). Articles and collections have cards of their own, and an article
@@ -33,7 +33,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
   links and lists of people.
 - A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
-  post it answers and its replies with paging, read only, opened from a card, a reply, a reposted post or a link in text.
+  post it answers and its replies with paging, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
   (`res/font/`, OFL licence in `app/src/main/assets/licenses/`) in Material 3's colour scheme and type scale; the
   spacing scale; the iPhone app's button styles (`PubkyButton`). Icons are the iPhone app's Lucide outlines as vector
@@ -727,7 +727,7 @@ and release builds show the app's name on Home, as before, until they get sign-i
   A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), a tap on the
   author opens their [profile](#profile), one on a picture or a file opens that ([Pictures and attachments](#pictures-and-attachments)),
   and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
-  labels and counts are figures.
+  labels and counts are figures. Where the viewer can write, the counts of replies and reposts are pills ([Replies, reposts and quotes](#replies-reposts-and-quotes)).
 - Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
   post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
@@ -858,7 +858,7 @@ Covered by `ExternalLinksTest` (JVM), and by `ExternalLinkGateTest`, `PostTextJo
 
 ### Post detail
 
-`app.pubky.post` is the iPhone app's `PostDetailView` and `PostDetailModel`, read only: `PostDetailViewModel` loads the
+`app.pubky.post` is the iPhone app's `PostDetailView` and `PostDetailModel`: `PostDetailViewModel` loads the
 thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as only its Home has cards.
 
 - What it shows: under "Replying to", the post a reply answers, drawn as a reposted post is; the post with all its text and
@@ -890,7 +890,7 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
 
 Where it departs from iOS:
 
-- No reply bar, tags to add, bookmark, repost or menu: they write, and come with the write side.
+- No tags to add, bookmark or menu: they write, and come with later slices. The pills and the reply bar are [there](#replies-reposts-and-quotes).
 - iOS's detail does not show what a reply answers, and stops at 50 replies. The parent and the later pages are additions,
   asked for by R3's acceptance scenario and this slice. The web shows the ancestors as a breadcrumb and the replies as a
   tree; here each level is its own screen.
@@ -1150,7 +1150,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
   filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
-- Writing (only in the debug app, `ScriptedWrites`): the "+" publishes to a map in the process, through the app's own write path. `--es pubky.synthetic.write
+- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills and the reply bar publish to a map in the process, through the app's own write path. `--es pubky.synthetic.write
   failOnce` makes the next post fail, `slow` lets each take 5 seconds, `failTags` refuses the tags and `success` is as without it. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so.
 
@@ -1158,7 +1158,7 @@ Where Android departs from iOS, and why:
 
 - No navigation bar logo or discovery button: the app's name, as a heading, stands in for the logo. The filters are
   [above](#filters).
-- The card has no collect pill or menu (writing from a card is later work). It is one accessibility item that opens the post and
+- The card has no collect pill or menu, and its count of tags is no button (later work). It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
 - The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
@@ -1166,7 +1166,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `OwnPostsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1756,9 +1756,9 @@ the activity.
   (`ComposeRules.fittingEdit`). The cut lies between characters as they are in the new text, so none of a joined emoji lands by half; what does
   land can still join the emoji beside it. The counter, the derived tags and the mention search follow the text while it is composed. iOS leaves
   them alone until then and takes back a whole candidate that does not fit.
-- **What an edit replaced** is what the field says (`ComposerModel.inputTransformation`, which only reads), so text the user did not replace is
-  never lost. When there were edits in several places before the text settled, as within one composition, all from the first place to the last
-  counts as replaced. After undo and redo, which the field does not report, the old and the new text are compared, which can leave more than one answer.
+- **What an edit replaced** is what the field says (`ComposerModel.inputTransformation`, which only reads), so after one edit no text the user did
+  not replace is lost. When there were edits in several places before the text settled, as within one composition, all from the first place to the
+  last counts as replaced: where the result runs over the limit, untouched text between them can be cut too. After undo and redo, which the field does not report, the old and the new text are compared, which can leave more than one answer.
   **Known limit:** when text sent by the keyboard starts or ends like the selection it replaces, that shared part counts as untouched, because
   Compose reports only what differs. It shows only when the result would run over 2,000: put over a selected `.`, a text that ends in a `.` too
   is cut before that one. A paste from the menu has no such limit.
@@ -1817,6 +1817,21 @@ closes, a publish sends nothing more, and an answer that comes late records noth
 Tests: `ComposersTest` (JVM); `ComposerJourneyTest`, `ComposerRecreationTest` in the debug app itself, also while a post is on its way, and
 `AccountFeedJourneyTest` for a login that ends meanwhile (CI's emulator).
 
+### Replies, reposts and quotes
+
+A card and a post's own screen open the same composer, as on iOS. `PostActions` (`app.pubky.home`) is iOS's `compose` environment. A shell without
+composers provides none, and there the counts are plain figures and there is no reply bar: so in the release, minified and benchmark builds.
+
+- **The pills** are the counts of replies and reposts, in every list, on a post's own screen and at the end of an open article. They act on what
+  the card's tags and counts belong to (`actionTarget`): for the viewer's own plain repost, the original. With that one deleted, missing or a
+  collection there are none, as on a deleted post and on a collection's card. A quote is a repost with words.
+- Each pill is 32 dp high as on iOS and takes taps in 48 dp. They wrap when the text is large.
+- **The reply bar** lies under the thread and over none of it, and answers the screen's post itself. A deleted post and a collection have none.
+- **For TalkBack** they are the card's actions "Reply to this post" and "Repost this post", iOS's hints, and not controls inside its one item.
+- **What the composer is given** is the post with the text the viewer gave it since, and Nexus's own counts: `PublishedPosts` adds to those.
+
+Tests: `PostActionsTest` (JVM) and `CardActionsJourneyTest` (CI's emulator).
+
 ### What Nexus does not know yet
 
 Nexus indexes a homeserver seconds to minutes late. `OwnPosts` is what the viewer did meanwhile, in memory and part of a login's
@@ -1831,6 +1846,8 @@ when it is read.
   the post already, each outstanding post can be counted twice in those two, until a list brings it or its 15 minutes are up, as on iOS.
   When the earlier of two reposts of one post is deleted before Nexus has either, it leaves the count of reposts, where on iOS its share
   stays; once its own entry has expired or a list brought it, the count is one too high here too, until the later entry goes.
+  A known limit, as on iOS: when the viewer answers or reposts one post twice and Nexus has only the first of the two, the count is one
+  too low until it has both.
 - **`EditedPosts`** puts the new text on every copy indexed up to the moment the homeserver accepted the edit, a reposted one included.
   A later copy is Nexus's answer, and a tombstone always stays one.
 - **`DeletedPosts`** acts before the request starts and takes it back when that fails or is cancelled. A post with replies, reposts or tags,
@@ -1860,7 +1877,7 @@ The screens ask it, and with nothing recorded they show the very objects Nexus g
 - Each list tells `OwnPosts` what Nexus gave it (`reconcile`) in an effect. As on iOS, a post one list has brought then leaves another that
   was loaded before, until that one refreshes.
 
-Only the composer records yet; the actions of a card are later work. Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, `OwnPostsTest`, `VisibleFeedTest`,
+Only the composer records yet; editing and deleting from a card are later work. Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, `OwnPostsTest`, `VisibleFeedTest`,
 `PostDetailViewModelTest`, and `AccountFeedTest` for the end of a login (JVM); `OwnPostsJourneyTest` records into the synthetic feed
 (emulator).
 

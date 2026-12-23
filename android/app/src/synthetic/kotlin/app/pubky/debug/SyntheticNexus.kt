@@ -12,6 +12,7 @@ import app.pubky.nexus.NexusPost
 import app.pubky.nexus.NexusPostCounts
 import app.pubky.nexus.NexusPostDetails
 import app.pubky.nexus.NexusPostRelationships
+import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.NexusUser
@@ -152,6 +153,10 @@ class SyntheticNexus(
     /** Posts that arrived after the first first-page request, newest first. */
     private var arrived: List<NexusPost> = emptyList()
     private var firstPageRequests = 0
+
+    /** How many replies and reposts of a post were [index]ed, by its composite id. */
+    private val newReplies = HashMap<String, Long>()
+    private val newReposts = HashMap<String, Long>()
     private val postsById: Map<String, NexusPost> = withReplies(feed + deletedOriginal() + collections() + outside + flaggedCollections()).associateBy { it.details.compositeId }
 
     /** Replies by the URI of the post they answer, oldest first. */
@@ -256,8 +261,8 @@ class SyntheticNexus(
     }
 
     /** The replies to the post at [uri], oldest first: those of the feed, then those that were [index]ed. */
-    private fun repliesTo(uri: String?): List<NexusPost> = repliesByParent[uri].orEmpty() +
-        indexed().filter { uri != null && it.relationships.replied == uri }.sortedBy { it.details.indexedAt }
+    private fun repliesTo(uri: String?): List<NexusPost> = repliesByParent[uri].orEmpty().map(::counted) +
+        indexed().filter { uri != null && compositeIdAt(it.relationships.replied) == compositeIdAt(uri) }.sortedBy { it.details.indexedAt }
 
     private fun profile(path: String, query: Map<String, String>): NexusHttpResponse {
         val person = people[path.substringBefore('/')]
@@ -331,7 +336,7 @@ class SyntheticNexus(
     }
 
     private fun find(compositeId: String): NexusPost? =
-        postsById[compositeId] ?: currentFeed().firstOrNull { it.details.compositeId == compositeId }
+        postsById[compositeId]?.let(::counted) ?: currentFeed().firstOrNull { it.details.compositeId == compositeId }
 
     private fun AtomicInteger.failsNext(): Boolean = getAndUpdate { maxOf(0, it - 1) } > 0
 
@@ -362,16 +367,33 @@ class SyntheticNexus(
     }
 
     @Synchronized
-    private fun currentFeed(): List<NexusPost> = arrived + feed
+    private fun currentFeed(): List<NexusPost> = (arrived + feed).map(::counted)
 
     @Synchronized
-    private fun indexed(): List<NexusPost> = arrived
+    private fun indexed(): List<NexusPost> = arrived.map(::counted)
 
-    /** Nexus has indexed [post], which is in the feed from now on: for tests, as nothing in the app sends it any. */
+    /** [post] with the replies and reposts that were [index]ed after it. */
+    @Synchronized
+    private fun counted(post: NexusPost): NexusPost {
+        val id = post.details.compositeId
+        if (id !in newReplies && id !in newReposts) return post
+        val counts = post.counts
+        return post.copy(counts = counts.copy(replies = counts.replies + (newReplies[id] ?: 0), reposts = counts.reposts + (newReposts[id] ?: 0)))
+    }
+
+    /**
+     * Nexus has indexed [post], which is in the feed from now on, or in the thread of the post it answers, and counted on that one and on the
+     * post it reposts: for tests, as nothing in the app sends it any.
+     */
     @Synchronized
     fun index(post: NexusPost) {
+        compositeIdAt(post.relationships.replied)?.takeIf { find(it) != null }?.let { newReplies.merge(it, 1L, Long::plus) }
+        compositeIdAt(post.relationships.reposted)?.takeIf { find(it) != null }?.let { newReposts.merge(it, 1L, Long::plus) }
         arrived = listOf(post) + arrived
     }
+
+    /** The post at an address of either layout: the app writes the v1 one. */
+    private fun compositeIdAt(uri: String?): String? = uri?.let { NexusRepository.compositeIds(listOf(it)).firstOrNull() }
 
     @Synchronized
     private fun arrive() {
@@ -962,10 +984,10 @@ class SyntheticNexus(
 
         /** Muted by the viewer ([SyntheticViewerPolicy]). */
         val MO = Author(pubky("momo"), "Muted Mo", avatar = SyntheticPicture.PLAIN)
-        val NAMELESS = Author(pubky("nona"), "")
+        val NAMELESS = Author(pubky("nony"), "")
 
         /** Has posts but no profile: users/by_ids leaves it out. */
-        val UNINDEXED = Author(pubky("gone"), "")
+        val UNINDEXED = Author(pubky("gony"), "")
 
         private val AUTHORS = listOf(VIEWER, ADA, BO, CY, NAMELESS, DEE)
         /** They follow and tag Ada, and nothing else. */

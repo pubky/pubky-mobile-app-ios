@@ -47,6 +47,7 @@ import app.pubky.home.ArticlePartRow
 import app.pubky.home.ArticleTop
 import app.pubky.home.LoadMoreAtEnd
 import app.pubky.home.LoadPhase
+import app.pubky.home.LocalPostActions
 import app.pubky.home.MentionNames
 import app.pubky.home.OpenArticle
 import app.pubky.home.PagingRetryRow
@@ -56,14 +57,17 @@ import app.pubky.home.PostLinkHandler
 import app.pubky.home.RefreshableList
 import app.pubky.home.SpinnerRow
 import app.pubky.home.anchorOf
+import app.pubky.home.collectionOf
 import app.pubky.home.messageFor
 import app.pubky.home.previewSurface
+import app.pubky.home.rememberCardPills
 import app.pubky.home.rememberPostLinkHandler
 import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.LocalPictures
 import app.pubky.posttext.PostLink
+import app.pubky.posttext.PostTextCache
 import app.pubky.ui.ScreenTopBar
 import app.pubky.ui.SectionLabel
 import app.pubky.ui.TestTags
@@ -74,7 +78,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 
 /**
- * A post's own screen: the iPhone app's `PostDetailView`, read only (no reply bar), with the post it answers above it.
+ * A post's own screen: the iPhone app's `PostDetailView`, with the post it answers above it and, where the viewer can write, the reply bar under it.
  *
  * What survives what, as on Home: opening another post and coming back, a destination switch and rotation keep the thread
  * and the scroll position and ask for nothing (the holder and the position live in the navigation entry). After process
@@ -146,7 +150,7 @@ internal fun PostDetailHost(
 
     Column(modifier.fillMaxSize().testTag(TestTags.SCREEN_POST)) {
         ScreenTopBar(stringResource(R.string.post_detail_title), back, TestTags.POST_DETAIL_BACK)
-        RefreshableList(refresh = { holder.refresh().join() }) { refreshAction ->
+        RefreshableList(refresh = { holder.refresh().join() }, Modifier.weight(1f)) { refreshAction ->
             LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = Spacing.s4, vertical = Spacing.s3),
@@ -159,6 +163,10 @@ internal fun PostDetailHost(
                 thread(state, article, links, viewer, holder.mentionNames, openPost, openProfile, loadMore = { holder.loadMore() })
             }
         }
+        val actions = LocalPostActions.current
+        // A deleted post takes no reply, and a collection has none: its thread stays, the bar goes.
+        val answered = state.post?.takeUnless { (own?.deleted?.isDeleted(it) ?: it.isTombstone) || collectionOf(it.details, PostTextCache.shared) != null }
+        if (actions != null && answered != null) ReplyBar(answered, actions)
     }
     // The end of what Nexus gave, not of what is shown under it.
     val lastLoaded = if (loaded.replies.isEmpty()) null else loaded.replies.lastOrNull { own?.deleted?.hides(it) != true }?.id ?: ROW_REPLIES
@@ -213,7 +221,7 @@ internal fun LazyListScope.thread(
         items(parts.size, key = { articleRow(parts[it]) }, contentType = { parts[it].block.javaClass }) {
             ArticlePartRow(parts[it], isFirst = it == 0, mentionNames, links)
         }
-        item(key = ROW_ARTICLE_END, contentType = ROW_ARTICLE_END) { ArticleEnd(LocalOwnPosts.current?.shown(post) ?: post) }
+        item(key = ROW_ARTICLE_END, contentType = ROW_ARTICLE_END) { ArticleEnd(LocalOwnPosts.current?.shown(post) ?: post, rememberCardPills(post)) }
     }
     item(key = ROW_REPLIES, contentType = ROW_REPLIES) {
         val title = if (state.replies.isEmpty()) {

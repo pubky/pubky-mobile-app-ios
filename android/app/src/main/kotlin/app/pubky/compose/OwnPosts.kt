@@ -22,8 +22,6 @@ import app.pubky.session.SessionLogin
  * Screens ask while composing and call [reconcile] when what they loaded changed, never while composing. What is recorded applies
  * for [LIFETIME_MILLIS], checked whenever it is read. All on the main thread. Once the login has ended ([NexusReader.isOpen]) nothing
  * is shown and nothing is recorded any more, whatever answers late.
- *
- * Only the composer records yet; the actions of a card come later.
  */
 class OwnPosts(
     private val reader: NexusReader,

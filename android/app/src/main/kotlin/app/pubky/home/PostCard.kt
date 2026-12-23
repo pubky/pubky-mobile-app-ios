@@ -70,7 +70,7 @@ import java.util.Locale
 
 /**
  * [post], as Nexus gave it, with what the viewer has done to it since ([app.pubky.compose.OwnPosts.shown]). It is asked here, so a list hands the
- * post over as it was loaded. The rest is [ShownPostCard]'s.
+ * post over as it was loaded, which is also what the pills need ([PostActions]). The rest is [ShownPostCard]'s.
  */
 @Composable
 fun PostCard(
@@ -85,7 +85,7 @@ fun PostCard(
     isExpanded: Boolean = false,
 ) {
     val shown = LocalOwnPosts.current?.shown(post) ?: post
-    ShownPostCard(shown, viewer, now, modifier, mentionNames, textCache, openPost, openProfile, isExpanded)
+    ShownPostCard(shown, rememberCardPills(post), viewer, now, modifier, mentionNames, textCache, openPost, openProfile, isExpanded)
 }
 
 /**
@@ -93,8 +93,8 @@ fun PostCard(
  * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachments
  * ([PostMedia]), then the tags and counts. With [openPost] the card is a button that opens its post ([openedPost]); the reposted post
  * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), a picture and a file ([MediaOpener]),
- * and with [openProfile] the author opens their profile. Nothing else looks like a control: the counts are plain figures (iOS's pills are buttons), and the
- * collect pill and post menu, which only act, are left out.
+ * and with [openProfile] the author opens their profile. Where the viewer can write ([LocalPostActions]) the counts of replies and reposts are pills
+ * that open the composer; the count of tags is a plain figure, and all three are elsewhere. The collect pill and the post menu are left out.
  *
  * An article shows [ArticleCard] in place of its text, attachments and reposted post (its own screen draws it with [ArticleTop] instead); a
  * collection is a card of its own, [CollectionCard]. One whose content is malformed is shown as any post is, its content as text.
@@ -111,12 +111,13 @@ fun PostCard(
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
  * label says it. Activating the item opens the post. The author, the reposted post, the pictures of both posts, and each link and
- * file of both, up to [MAX_LINK_ACTIONS] at a time ([rememberLinkActions]), are actions of the item and not controls inside it, so TalkBack
+ * file of both, up to [MAX_LINK_ACTIONS] at a time ([rememberLinkActions]), and the pills are actions of the item and not controls inside it, so TalkBack
  * offers each once.
  */
 @Composable
 private fun ShownPostCard(
     post: TimelinePost,
+    pills: CardPills?,
     viewer: String?,
     now: Long,
     modifier: Modifier,
@@ -175,6 +176,9 @@ private fun ShownPostCard(
         setOf(author.pubky) + linkActions(texts, links, author = author, limit = MAX_LINK_ACTIONS - files.size).mapNotNull { (it.link as? PostLink.Profile)?.pubky }
     }
     val resources = LocalResources.current
+    // Of a repost of the viewer's own whose original is gone, only the card is left.
+    val target = if (deleted) null else actionTarget(post, viewer, textCache)
+    val pillActions = pillActions(pills.takeIf { target != null })
     val actions = buildList {
         if (openAuthor != null) add(CustomAccessibilityAction(openAuthorLabel) { openAuthor(); true })
         if (openOriginal != null && original != opened) add(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true })
@@ -184,6 +188,7 @@ private fun ShownPostCard(
         }
         addAll(linkActions)
         addAll(mediaActions)
+        addAll(pillActions)
         if (originalBody is ShownBody.Collection && embedded != null) ownerAction(embedded, openOriginalOwner, offered, resources, this)
     }
     Column(
@@ -238,12 +243,9 @@ private fun ShownPostCard(
             }
         }
         if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
-        if (!deleted) {
-            val target = actionTarget(post, viewer, textCache)
-            if (target != null) {
-                if (target.post.tags.isNotEmpty()) Tags(target.post.tags)
-                Counts(target.post.counts)
-            }
+        if (target != null) {
+            if (target.post.tags.isNotEmpty()) Tags(target.post.tags)
+            Counts(target.post.counts, pills)
         }
     }
 }
@@ -625,10 +627,19 @@ internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier) {
 @Composable
 internal fun tagPhrase(tag: NexusTag): String = stringResource(R.string.post_a11y_tag, tag.label, tag.taggersCount.toInt())
 
-/** Tags, replies and reposts as plain figures with their Lucide icons; said as one phrase. */
+/** Tags, replies and reposts with their Lucide icons, as plain figures or, with [pills], the last two as buttons; said as one phrase. */
 @Composable
-internal fun Counts(counts: NexusPostCounts) {
+internal fun Counts(counts: NexusPostCounts, pills: CardPills?) {
     val spoken = countsPhrase(counts)
+    if (pills != null) {
+        // Each pill brings the space above and below it. They wrap when the text is large, as iOS's.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s2), itemVerticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.spokenText(spoken).padding(end = Spacing.s1)) { Count(R.drawable.ic_tag, counts.uniqueTags) }
+            PostPill(R.drawable.ic_message_circle, counts.replies, TestTags.POST_REPLY, pills.reply)
+            PostPill(R.drawable.ic_repeat, counts.reposts, TestTags.POST_REPOST, pills.repost)
+        }
+        return
+    }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(Spacing.s4),
         verticalArrangement = Arrangement.spacedBy(Spacing.s2),
@@ -714,4 +725,4 @@ internal val LabelStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWe
 internal val TagStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 14.sp, lineHeight = 20.sp)
 
 /** Counts: `text-xs/bold`. */
-private val CountStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp)
+internal val CountStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp)

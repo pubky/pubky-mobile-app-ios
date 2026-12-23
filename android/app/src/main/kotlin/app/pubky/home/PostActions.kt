@@ -1,0 +1,136 @@
+package app.pubky.home
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import app.pubky.R
+import app.pubky.compose.ComposeContext
+import app.pubky.compose.Composers
+import app.pubky.compose.OwnPosts
+import app.pubky.compose.viewerDetails
+import app.pubky.nexus.NexusReader
+import app.pubky.nexus.NexusUserDetails
+import app.pubky.nexus.TimelinePost
+import app.pubky.ui.TestTags
+import app.pubky.ui.theme.PubkyColors
+import app.pubky.ui.theme.Spacing
+
+/**
+ * What the viewer can do to a post from its card and its screen: iOS's `compose` environment. Each takes the post as Nexus gave it, without
+ * what [OwnPosts] adds.
+ */
+interface PostActions {
+    /** The reply pill of [post]'s card: answers what the card's counts belong to ([actionTarget]). */
+    fun reply(post: TimelinePost)
+
+    /** The repost pill, of the same post. */
+    fun repost(post: TimelinePost)
+
+    /** The reply bar of [post]'s own screen: answers that post, also a plain repost of the viewer's, as on iOS. */
+    fun replyTo(post: TimelinePost)
+
+    /** Null when Nexus has no profile of theirs, or cannot be reached. */
+    suspend fun viewer(): NexusUserDetails?
+}
+
+/**
+ * Those of a login that can write: they open its composer. It shows the text the viewer gave the post since, and takes Nexus's counts, to
+ * which [OwnPosts] adds what the composer records.
+ */
+class ComposerActions(private val composers: Composers, private val ownPosts: OwnPosts, private val reader: NexusReader) : PostActions {
+    override fun reply(post: TimelinePost) {
+        targetOf(post)?.let { composers.start(ComposeContext.Reply(it)) }
+    }
+
+    override fun repost(post: TimelinePost) {
+        targetOf(post)?.let { composers.start(ComposeContext.Repost(it)) }
+    }
+
+    override fun replyTo(post: TimelinePost) = composers.start(ComposeContext.Reply(ownPosts.edited.shown(post)))
+
+    override suspend fun viewer(): NexusUserDetails? = reader.viewerDetails()
+
+    private fun targetOf(post: TimelinePost): TimelinePost? = actionTarget(ownPosts.edited.shown(post), reader.viewer)
+}
+
+/** Null where nothing can be written: cards then show their counts as plain figures, and a post's screen has no reply bar. */
+val LocalPostActions = staticCompositionLocalOf<PostActions?> { null }
+
+/** What the pills of one card do. */
+internal class CardPills(val reply: () -> Unit, val repost: () -> Unit)
+
+/** For the card of [loaded], which has a post to answer; null where nothing can be written. */
+@Composable
+internal fun rememberCardPills(loaded: TimelinePost): CardPills? {
+    val actions = LocalPostActions.current ?: return null
+    return remember(actions, loaded) { CardPills(reply = { actions.reply(loaded) }, repost = { actions.repost(loaded) }) }
+}
+
+/** The pills as actions of the card's one accessibility item, in iOS's words. */
+@Composable
+internal fun pillActions(pills: CardPills?): List<CustomAccessibilityAction> {
+    val reply = stringResource(R.string.post_a11y_reply)
+    val repost = stringResource(R.string.post_a11y_repost)
+    if (pills == null) return emptyList()
+    return listOf(
+        CustomAccessibilityAction(reply) { pills.reply(); true },
+        CustomAccessibilityAction(repost) { pills.repost(); true },
+    )
+}
+
+/**
+ * A count that is a button (iOS `PostActionPill`): 32 dp high to look at, and at least 48 dp each way to touch. Without semantics, as every control
+ * inside a card; the card says the count and offers the action ([pillActions]).
+ */
+@Composable
+internal fun PostPill(icon: Int, count: Long, tag: String, act: () -> Unit) {
+    val interactions = remember { MutableInteractionSource() }
+    Box(Modifier.testTag(tag).clearAndSetSemantics {}) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .defaultMinSize(minWidth = PILL_TARGET, minHeight = PILL_TARGET)
+                .clickable(interactions, indication = null, onClick = act),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(PubkyColors.Secondary)
+                    .indication(interactions, ripple())
+                    .heightIn(min = 32.dp)
+                    .padding(horizontal = 14.dp, vertical = Spacing.s1),
+            ) {
+                Icon(painterResource(icon), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(16.dp))
+                Text(count.toString(), style = CountStyle, color = PubkyColors.MutedForeground, maxLines = 1)
+            }
+        }
+    }
+}
+
+private val PILL_TARGET = 48.dp

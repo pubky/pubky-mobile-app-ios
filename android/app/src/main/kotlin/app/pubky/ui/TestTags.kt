@@ -62,6 +62,10 @@ object TestTags {
     /** The "+N" of a card that leaves pictures or videos out. */
     const val POST_MEDIA_MORE = "post.mediaMore"
 
+    // The pills of a card, by iOS's identifiers.
+    const val POST_REPLY = "post.reply"
+    const val POST_REPOST = "post.repost"
+
     // The full-screen viewer (iOS's identifiers), and the picture or video on its page, by its file's URI.
     const val MEDIA_VIEWER = "media.viewer"
     const val MEDIA_VIEWER_CLOSE = "media.viewer.close"
@@ -109,6 +113,7 @@ object TestTags {
     const val POST_DETAIL_REPLIES = "postDetail.replies"
     const val POST_DETAIL_REPLIES_EMPTY = "postDetail.repliesEmpty"
     const val POST_DETAIL_REPLIES_ERROR = "postDetail.repliesError"
+    const val POST_DETAIL_REPLY_BAR = "postDetail.replyBar"
     const val POST_DETAIL_PAGING_ERROR = "postDetail.pagingError"
     const val POST_DETAIL_PAGING_RETRY = "postDetail.pagingRetry"
 
