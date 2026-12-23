@@ -43,6 +43,9 @@ internal sealed interface CollectionsRow {
 
     data class Card(val section: CollectionsSection, val post: TimelinePost) : CollectionsRow {
         override val key get() = "${section.tag}:${post.id}"
+
+        /** Which collections the viewer follows is private. */
+        override fun toString(): String = "Card(<redacted>)"
     }
 
     /** What a section has in place of collections: a spinner without an [error], or why it could not be loaded. */

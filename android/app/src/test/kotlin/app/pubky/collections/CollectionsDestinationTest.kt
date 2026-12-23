@@ -13,6 +13,7 @@ import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.compose.nexusPost
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -65,6 +66,16 @@ class CollectionsDestinationTest {
             listOf(titles[0], titles[1], "collections.mine.status", titles[2], "collections.followed.status", titles[3], "collections.discover:${post.id}"),
             keys(state(LoadPhase.Loading, 0), state(LoadPhase.Failed(NexusException.Network()), 0), state()),
         )
+    }
+
+    @Test
+    fun nothingOfAFollowedCollectionIsInAText() {
+        val states = mapOf(CollectionsSection.FOLLOWED to state(reachedEnd = false))
+        val rows = collectionsRows(states) { it.posts }
+        assertTrue(rows.any { it is CollectionsRow.Card })
+        for (text in listOf(rows, states, ScrollAnchor(rows.last().key, 0)).map { it.toString() }) {
+            assertFalse(text, AUTHOR in text || "C1" in text)
+        }
     }
 
     /** After process death: the place is the viewer's who left it, and what is drawn before the return is not recorded over it. */
