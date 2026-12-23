@@ -133,6 +133,19 @@ interface GrantSession : AutoCloseable {
     suspend fun putText(url: String, text: String)
 
     /**
+     * Whether the user has a file at this `pubky://` URL. False only when the homeserver says that there is none (404 or 410); every
+     * other answer, and none, is a [GrantException].
+     */
+    suspend fun exists(url: String): Boolean
+
+    /**
+     * Stores the file at [filePath] as the user's, by its `pubky://` URL, over whatever is there. The crate streams it from disk: no
+     * copy of it is ever in the JVM. A failure leaves as much open as one of [putText]. [GrantException.NotFound] can also mean that
+     * there is no whole file at [filePath].
+     */
+    suspend fun putFile(url: String, filePath: String)
+
+    /**
      * Deletes a file of the user's, by its `pubky://` URL. [GrantException.NotFound] when there is none, which is also what
      * a second try gets when the first one's answer was lost.
      */

@@ -108,6 +108,14 @@ private class RustGrantSession(session: AppSession) : GrantSession {
         owner.borrow { session -> withCancelToken { token -> session.putText(url, text, token) } }
     }
 
+    override suspend fun exists(url: String): Boolean = grantCall {
+        owner.borrow { session -> withCancelToken { token -> session.stats(url, token) } } != null
+    }
+
+    override suspend fun putFile(url: String, filePath: String) = grantCall {
+        owner.borrow { session -> withCancelToken { token -> session.putFile(url, filePath, token) } }
+    }
+
     override suspend fun delete(url: String) = grantCall {
         owner.borrow { session -> withCancelToken { token -> session.delete(url, token) } }
     }

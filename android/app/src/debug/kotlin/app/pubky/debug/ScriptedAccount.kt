@@ -262,8 +262,11 @@ class ScriptedAccount(
         override suspend fun getText(url: String): String? = null
         override suspend fun listAll(url: String): List<String> = emptyList()
 
+        override suspend fun exists(url: String): Boolean = false
+
         // Nothing writes to it either.
         override suspend fun putText(url: String, text: String): Unit = throw GrantException.Forbidden()
+        override suspend fun putFile(url: String, filePath: String): Unit = throw GrantException.Forbidden()
         override suspend fun delete(url: String): Unit = throw GrantException.Forbidden()
 
         override suspend fun readMigrationFlag(): Long? {
