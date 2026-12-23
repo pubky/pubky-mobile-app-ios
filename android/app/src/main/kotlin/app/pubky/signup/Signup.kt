@@ -298,7 +298,7 @@ class Signup(
             // Offered all the same, but no wallet opens until it is saved.
             record
         }
-        update { copy(step = SignupStep.JOIN, isVerifying = false) }
+        update { copy(step = SignupStep.JOIN, code = "", isVerifying = false) }
     }
 
     /** "Resend Code": back to the number. It sends nothing, that takes another "Send Code". */

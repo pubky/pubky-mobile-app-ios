@@ -56,6 +56,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import javax.crypto.SecretKey
@@ -79,7 +80,7 @@ class ScriptedAccount(
     pendingFlowStore: PendingFlowStore,
     private val inviteStore: PendingInviteStore,
     clock: AttemptClock = SystemAttemptClock,
-    ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     var pace: Duration = 600.milliseconds,
 ) {
     private val policy = SignInPolicy()
@@ -90,6 +91,9 @@ class ScriptedAccount(
     private val grants = Grants()
     private val wallets = WalletOpener(Wallets())
     private val migrationRecords = MigrationRecordStore(File(directory, "migration"), ioDispatcher)
+
+    /** There while Bitkit has the request, which the saved sign-in does not say. */
+    private val bitkitMark = File(directory, "in-bitkit")
     private val profileMarks = ProfileMarkStore(File(directory, "profile-exists"), ioDispatcher)
 
     /** Always known, for whichever account is let in: the synthetic feed brings a policy of its own. */
@@ -234,13 +238,25 @@ class ScriptedAccount(
         override suspend fun startSignIn(request: SignInRequest): GrantFlow {
             answer("start", script.start)
             this.request = request
+            withContext(ioDispatcher) { bitkitMark.delete() }
             return Flow(isSignUp = request.signUp != null).also { flow = it }
         }
 
-        override suspend fun restoreFlow(state: String): GrantFlow = Flow(isSignUp = state == SIGN_UP_FLOW).also { flow = it }
+        override suspend fun restoreFlow(state: String): GrantFlow {
+            val wasInBitkit = withContext(ioDispatcher) { bitkitMark.exists() }
+            return Flow(isSignUp = state == SIGN_UP_FLOW).also {
+                it.isInBitkit = wasInBitkit
+                flow = it
+            }
+        }
 
         fun openedIn(packageName: String?) {
-            flow?.isInBitkit = packageName in AuthSigner.BITKIT.packages
+            if (packageName !in AuthSigner.BITKIT.packages) return
+            flow?.isInBitkit = true
+            scope.launch(ioDispatcher) {
+                directory.mkdirs()
+                bitkitMark.createNewFile()
+            }
         }
 
         override suspend fun restoreSession(secret: String): GrantSession {
@@ -254,7 +270,6 @@ class ScriptedAccount(
     }
 
     private inner class Flow(private val isSignUp: Boolean) : GrantFlow {
-        /** Not known once the process was killed: then the wallet counts as Ring. */
         var isInBitkit = false
 
         /** False when the flow was cancelled. */

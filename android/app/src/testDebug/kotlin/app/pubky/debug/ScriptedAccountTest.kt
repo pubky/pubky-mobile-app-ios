@@ -228,6 +228,26 @@ class ScriptedAccountTest {
         }
     }
 
+    /** Which wallet has the request outlives the process, as it would on a phone: Bitkit answers with the pubky it has, Ring with a new one. */
+    @Test
+    fun bitkitStillHasItsPubkyAfterAProcessDeath() {
+        for ((signer, pubky) in listOf(AuthSigner.BITKIT to ScriptedAccount.EXISTING_PUBKY, AuthSigner.RING to ScriptedAccount.NEW_PUBKY)) {
+            runTest {
+                val first = account(AccountScript.SIGN_IN)
+                first.start(fresh = true)
+                signUp(first)
+                first.signup.continueWith(signer)
+                advanceTimeBy(1.seconds)
+                assertTrue("$signer", first.engine.state.value is AccountState.WaitingForWallet)
+                first.close()
+                val again = account(AccountScript.SIGN_IN)
+                again.start(fresh = false)
+                assertEquals("$signer", pubky, (settle(again) as AccountState.SignedIn).login.owner)
+                again.close()
+            }
+        }
+    }
+
     @Test
     fun everyScriptThatRefusesASignUpSaysWhy() {
         val availability = mapOf(

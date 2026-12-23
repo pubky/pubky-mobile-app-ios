@@ -296,6 +296,7 @@ class SignupTest(private val isImmediate: Boolean) {
         assertEquals(SignupStep.JOIN, rig.state.step)
         assertEquals("for the configured homeserver, not the one Homegate names", invite(now), rig.invites.saved)
         assertFalse(rig.state.isVerifying)
+        assertEquals("the digits are of no more use", "", rig.state.code)
     }
 
     @Test

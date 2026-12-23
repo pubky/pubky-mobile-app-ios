@@ -1746,7 +1746,8 @@ code texted to it, and the invite code Homegate hands out for it, which a wallet
 
 - **`Signup`** is `FairAccessModel` with the part of `RootView` that keeps it. One per process beside the engine, so a rotation finds
   a request in flight, and every action changes the state before it suspends, so a second tap finds the first one's. Its state holds
-  the number and the SMS code, prints as redacted and is never put in saved state; the invite code is not in it. It closes once the engine says
+  the number and the SMS code, prints as redacted and is never put in saved state; the invite code is not in it. The SMS code is forgotten
+  once it was accepted. It closes once the engine says
   `SignedIn` or `ProfileMissing`. When a sign-up is picked up after a process death it opens itself at the last step, so that an
   attempt which then fails finds the code offered again.
 - **`HomegateService`** makes one request per call. A send may text the phone again and a check uses up one of five tries, so
@@ -1850,7 +1851,7 @@ use; an unknown name shows the feed too, with a warning in the log that lists th
 | `signUpNumberRefused`, `signUpTooMany`, `signUpSendFails`, `signUpOffline` | The first "Send Code" fails in that way; the next works |
 
 "New here?" works in every script that starts signed out. It takes any valid number, texts nobody, and `123456` is the right code. Ring makes a new
-pubky (`NEW_PUBKY`), and so does Bitkit in `signUp`; in the other scripts Bitkit approves with the one it has (`EXISTING_PUBKY`). Every script but `signUp`
+pubky (`NEW_PUBKY`), and so does Bitkit in `signUp`; in the other scripts Bitkit approves with the one it has (`EXISTING_PUBKY`), also after a process death. Every script but `signUp`
 has a profile for either.
 
 `ScriptedAccountTest` (`src/testDebug/`) plays every script on virtual time.

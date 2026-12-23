@@ -5,7 +5,9 @@ import app.pubky.R
 import app.pubky.compose.ComposeRules
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.rustadapter.ProfileLinkValue
+import java.io.ByteArrayOutputStream
 import java.net.IDN
+import java.nio.charset.CharacterCodingException
 import java.util.Locale
 
 /** What is wrong with a field, in the words under it, with the limit those name. */
@@ -132,7 +134,25 @@ class ProfileFormRules(private val limits: ProfileLimits) {
                     return false
                 }
             }
-            return ascii.isNotEmpty() && ascii.replace(ESCAPE, "").all(::isHostCharacter)
+            return ascii.isNotEmpty() && ascii.replace(ESCAPE, "").all(::isHostCharacter) && isUnescapable(ascii)
+        }
+
+        /** Whether the escapes in [host], of which each is well-formed, make text. */
+        private fun isUnescapable(host: String): Boolean {
+            if ('%' !in host) return true
+            val bytes = ByteArrayOutputStream()
+            var index = 0
+            while (index < host.length) {
+                val isEscape = host[index] == '%'
+                bytes.write(if (isEscape) host.substring(index + 1, index + 3).toInt(16) else host[index].code)
+                index += if (isEscape) 3 else 1
+            }
+            return try {
+                bytes.toByteArray().decodeToString(throwOnInvalidSequence = true)
+                true
+            } catch (_: CharacterCodingException) {
+                false
+            }
         }
 
         private fun isHostCharacter(char: Char) = char in 'a'..'z' || char in 'A'..'Z' || char in '0'..'9' || char in HOST_MARKS
