@@ -78,16 +78,27 @@ data class ViewerSettings(
         }
     }
 
-    /** False when a whole group of switches is something else in the file: it can be shown, with that group's defaults, and not written over. */
-    val isWritable: Boolean get() = GROUPS.all { rest[it].let { group -> group == null || group is JsonObject } }
+    /** The groups of switches that are something else in the file. */
+    private val unreadGroups: List<String> get() = GROUPS.filter { group -> rest[group].let { it != null && it !is JsonObject } }
 
-    /** What of a file that is not [isWritable] can be shown. */
-    fun usable(): ViewerSettings = copy(rest = JsonObject(rest.filter { (key, value) -> key !in GROUPS || value is JsonObject }))
+    /** False when a whole group of switches is something else in the file, which is then not written over. A group that is `null` counts as missing. */
+    val isWritable: Boolean get() = unreadGroups.isEmpty()
+
+    /** What can be shown of a file that is not [isWritable]: its own but for the groups that cannot be read, which are [known]'s. */
+    fun readableOver(known: ViewerSettings): ViewerSettings {
+        val unread = unreadGroups
+        val switches = ViewerSetting.entries.filter { it.group in unread }.associateWith { known[it] }
+        return with(switches).copy(rest = JsonObject(rest - unread + known.rest.filterKeys { it in unread }))
+    }
 
     fun with(changes: Map<ViewerSetting, Boolean>): ViewerSettings = changes.entries.fold(this) { settings, (setting, isOn) -> settings.with(setting, isOn) }
 
-    /** These, with the members only [other] has: a whole file that replaces [other] erases none of them (web's `withRemoteModerationBot`). */
-    fun carrying(other: ViewerSettings): ViewerSettings = copy(rest = other.rest.overlaid(rest))
+    /**
+     * These, with the members only [other] has: a whole file that replaces [other] erases none of them (web's `withRemoteModerationBot`).
+     * Every switch has its value here, so none comes from [other], not even one that is not understood there.
+     */
+    fun carrying(other: ViewerSettings): ViewerSettings =
+        copy(rest = ViewerSetting.entries.fold(other.rest) { others, setting -> others.without(setting) }.overlaid(rest))
 
     /** Web's conflict rule: a higher version, or the same version with a newer stamp. */
     fun isNewerThan(other: ViewerSettings): Boolean =
@@ -112,7 +123,10 @@ data class ViewerSettings(
     override fun toString(): String = "ViewerSettings(<redacted>)"
 
     companion object {
-        /** Null unless [text] is a JSON object. In one, whatever is missing or of another type has its default. */
+        /**
+         * Null unless [text] is a JSON object. In one, whatever is missing or of another type has its default. For the stamp and the version, 0 and 1,
+         * that is all: unlike a switch's, such a value is not kept but written over, as on iOS, or the viewer could change nothing any more.
+         */
         fun parse(text: String): ViewerSettings? {
             val json = decodeRecord(text.encodeToByteArray()) ?: return null
             val default = ViewerSettings(

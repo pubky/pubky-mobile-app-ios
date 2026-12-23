@@ -29,7 +29,7 @@ data class SavedPreferences(
     val unsent: Map<ViewerSetting, Boolean> = emptyMap(),
     /**
      * Whether [settings] are all of a file the homeserver had. Otherwise some of them are defaults nobody chose: there was no file yet, or an
-     * earlier build saved the copy, which read less of it. They can be shown, and never count against a file that is there.
+     * earlier build saved the copy, which read less of it; or the file could be read only in part, and some are from before it. They can be shown, and never count against a file that is there.
      */
     val isWhole: Boolean = true,
 ) {

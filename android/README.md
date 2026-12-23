@@ -2509,7 +2509,7 @@ once it is `Known` for the signed-in account ([Account screens](#account-screens
   when they are strictly newer (iOS's and web's rule) or the homeserver has none. At the same stamp the homeserver's win, where iOS keeps and
   pushes its own. Two devices can reach the same stamp by themselves; a change made here
   and not sent goes on top of the homeserver's file then as well. Settings that are partly defaults nobody chose (`isWhole` is false: the account had no file yet, or an
-  earlier build saved the copy and read less of the file) are shown, and never win against a file that is there.
+  earlier build saved the copy and read less of the file), or of which only a part could be read from the file, are shown, and never win against a file that is there.
 - The copy (`ViewerPreferencesStore`) is a JSON file per account in `noBackupFilesDir/viewer-preferences/`, replaced
   atomically. It names its pubky, and one that is damaged or another account's counts as none; one saved before the link setting was read means on. It holds no credential, so it
   is not encrypted. Changes not sent yet are in it too. Activating another account removes the others' copies, an explicit sign-out all of them; a refused grant
@@ -2533,7 +2533,8 @@ state is `Known`. What went wrong is in `failure`, with whether the change was t
 | An unmute | `DELETE` of the crate's paths for it, the 0.x one first |
 
 - **Settings are written only straight after they were read, on top of what was read.** A read that fails is followed by no write, and neither is a
-  file that cannot be understood, or one whose `privacy` or `notifications` is no object, which is shown with that group's defaults. A single switch with a value the app does not understand
+  file that cannot be understood, or one whose `privacy` or `notifications` is no object, of which the other group is shown when the usual rules take the file, with this
+  device's values for the one that cannot be read (its defaults, if none are known) and the unsent changes on top. A single switch with a value the app does not understand
   has its default here and keeps its value there until the viewer changes that switch. So nothing on the homeserver is replaced unseen: only the switches the viewer changed here are laid over its file, and `moderationBot` and members the app
   does not know go back as they came. One write at a time; what is changed meanwhile goes with the next one, except a switch set again to the very
   value the homeserver then refuses, which goes back with it.

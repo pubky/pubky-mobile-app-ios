@@ -276,15 +276,21 @@ class ViewerPreferences(
      * can reach one stamp by themselves, and what was changed here and not sent goes on top of the homeserver's file then too. Settings that are not
      * [SavedPreferences.isWhole] never win, as some of them are nobody's choice. And a change goes on top of what the homeserver has, where iOS replaces all of it with
      * this device's: a switch changed elsewhere in the meantime stays.
+     *
+     * A file that is not [ViewerSettings.isWritable] is never replaced. By the same rules, what can be read of it is shown, with this device's for the
+     * rest and the changes on top, which stay unsent. That mixture is nobody's file, so it is not whole.
      */
     private fun take(of: Account, remote: ViewerSettings?, isChange: Boolean): SettingsFile? {
-        if (remote?.isWritable == false) {
-            if (of.known.settings == null) of.known = of.known.copy(settings = remote.usable(), isWhole = false)
-            return null
-        }
         val isWhole = of.known.settings != null && of.known.isWhole
         val ours = of.known.settings ?: ViewerSettings()
         val changes = of.known.unsent
+        if (remote?.isWritable == false) {
+            if (changes.isEmpty() && isWhole && ours.isNewerThan(remote)) return null
+            val shown = remote.readableOver(ours).with(changes)
+            val stamped = shown.copy(updatedAt = maxOf(ours.updatedAt, remote.updatedAt), version = maxOf(ours.version, remote.version))
+            of.known = of.known.copy(settings = if (changes.isEmpty()) shown else stamped, isWhole = false)
+            return null
+        }
         val file = when {
             remote == null -> if (ours.updatedAt == 0L) ours.copy(updatedAt = now()) else ours
             changes.isEmpty() -> if (isWhole && ours.isNewerThan(remote)) ours.carrying(remote) else null
@@ -305,13 +311,15 @@ class ViewerPreferences(
         if (of.known.unsent.isEmpty()) return
         val remote = withTimeoutOrNull(READ_TIMEOUT) { of.work.async { attempt { reader.settings(of.login) } }.await() }
         if (!isCurrent(of)) return
-        if (remote == null || remote.value?.isWritable == false) {
+        if (remote == null) {
             _failure.value = PreferencesFailure(WriteException.TryAgain(), isUndone = false)
             return
         }
         val file = take(of, remote.value, isChange = true)
         publish(of)
-        if (file != null && isCurrent(of)) save(of, file)
+        if (!isCurrent(of)) return
+        if (remote.value?.isWritable == false) _failure.value = PreferencesFailure(WriteException.TryAgain(), isUndone = false)
+        if (file != null) save(of, file)
     }
 
     private suspend fun save(of: Account, sent: SettingsFile) {

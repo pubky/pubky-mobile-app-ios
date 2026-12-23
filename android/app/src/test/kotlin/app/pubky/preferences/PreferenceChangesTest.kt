@@ -477,6 +477,98 @@ class PreferenceChangesTest {
         assertFalse(storedSettings().blursModerated)
     }
 
+    /** `notifications` cannot be read; what the other client chose for privacy can. */
+    private fun halfReadable(updatedAt: Long) =
+        """{"notifications":[],"privacy":{"blurCensored":true,"showConfirm":true},"updatedAt":$updatedAt,"version":1}"""
+
+    private fun saved(updatedAt: Long) =
+        ViewerSettings(blursModerated = false, updatedAt = updatedAt, confirmsLinks = false, notificationsOff = setOf(ViewerSetting.MENTION))
+
+    @Test
+    fun whatCanBeReadOfANewerFileCountsAndTheRestStaysAsItWas() = onClient { client ->
+        client.store.write(PUBKY, SavedPreferences(saved(updatedAt = 5), emptySet()))
+        homeserver[SETTINGS] = halfReadable(updatedAt = 10)
+        sync(client)
+        assertTrue(client.known.blursModerated)
+        assertTrue(client.known.confirmsLinks)
+        assertEquals(setOf(ViewerSetting.MENTION), client.known.notificationsOff)
+        assertEquals(halfReadable(updatedAt = 10), homeserver[SETTINGS])
+
+        // The mixture is nobody's file: it does not win against one that can be read, whatever its stamp.
+        val mended = document(updatedAt = 8, notifications = """"reply":false""")
+        homeserver[SETTINGS] = mended
+        sync(client)
+        assertEquals(setOf(ViewerSetting.REPLY), client.known.notificationsOff)
+        assertEquals(mended, homeserver[SETTINGS])
+        assertEquals(emptyList<SentWrite>(), client.session.writes)
+    }
+
+    @Test
+    fun anOlderFileThatIsOnlyHalfReadableChangesNothing() = onClient { client ->
+        client.store.write(PUBKY, SavedPreferences(saved(updatedAt = 5), emptySet()))
+        homeserver[SETTINGS] = halfReadable(updatedAt = 2)
+        sync(client)
+        assertFalse(client.known.blursModerated)
+        assertFalse(client.known.confirmsLinks)
+        assertEquals(SavedPreferences(saved(updatedAt = 5), emptySet()), client.store.read(PUBKY))
+        assertEquals(halfReadable(updatedAt = 2), homeserver[SETTINGS])
+    }
+
+    @Test
+    fun changesThatWereNotSentStayOnTopOfWhatCanBeRead() = onClient { client ->
+        val unsent = mapOf(ViewerSetting.REPLY to false, ViewerSetting.CONFIRMS_LINKS to false)
+        client.store.write(PUBKY, SavedPreferences(saved(updatedAt = 5).with(unsent), emptySet(), unsent))
+        homeserver[SETTINGS] = halfReadable(updatedAt = 10)
+        sync(client)
+        assertTrue("the other client's", client.known.blursModerated)
+        assertFalse("the viewer's", client.known.confirmsLinks)
+        assertEquals(setOf(ViewerSetting.MENTION, ViewerSetting.REPLY), client.known.notificationsOff)
+        assertEquals(unsent, client.store.read(PUBKY)?.unsent)
+        assertEquals(emptyList<SentWrite>(), client.session.writes)
+
+        homeserver[SETTINGS] = document(updatedAt = 10)
+        sync(client)
+        assertEquals("only what the viewer changed", setOf(ViewerSetting.REPLY), storedSettings().notificationsOff)
+        assertFalse(storedSettings().confirmsLinks)
+        assertTrue(storedSettings().blursModerated)
+    }
+
+    /** Also when the change itself is what reads the file. */
+    @Test
+    fun aChangeOverAHalfReadableFileShowsWhatCanBeRead() = onClient { client ->
+        homeserver[SETTINGS] = document(updatedAt = 1, privacy = """"blurCensored":false""")
+        sync(client)
+        assertFalse(client.known.blursModerated)
+        homeserver[SETTINGS] = halfReadable(updatedAt = 10)
+        set(client, ViewerSetting.REPLY, false)
+        assertTrue(client.known.blursModerated)
+        assertEquals(setOf(ViewerSetting.REPLY), client.known.notificationsOff)
+        assertFalse(checkNotNull(client.failure).isUndone)
+        assertEquals(halfReadable(updatedAt = 10), homeserver[SETTINGS])
+    }
+
+    @Test
+    fun anOlderFileDoesNotBringBackASwitchWithAValueThatIsNotUnderstood() = onClient { client ->
+        val ours = ViewerSettings(updatedAt = 5, notificationsOff = setOf(ViewerSetting.REPLY))
+        client.store.write(PUBKY, SavedPreferences(ours, emptySet()))
+        homeserver[SETTINGS] = document(updatedAt = 2, notifications = """"reply":{"mode":"ask"},"later":1""")
+        sync(client)
+        val stored = homeserver.getValue(SETTINGS)
+        assertTrue(stored, """"reply":false""" in stored)
+        assertTrue("a member this device does not have", """"later":1""" in stored)
+        assertEquals(setOf(ViewerSetting.REPLY), client.known.notificationsOff)
+    }
+
+    @Test
+    fun aGroupThatIsNullCountsAsMissing() = onClient { client ->
+        homeserver[SETTINGS] = """{"notifications":null,"privacy":null,"updatedAt":1,"version":1}"""
+        sync(client)
+        set(client, ViewerSetting.REPLY, false)
+        assertNull(client.failure)
+        assertEquals(setOf(ViewerSetting.REPLY), storedSettings().notificationsOff)
+        assertTrue(storedSettings().blursModerated)
+    }
+
     // Mutes
 
     @Test
