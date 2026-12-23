@@ -160,13 +160,13 @@ internal fun TagChip(tagging: Tagging, target: TagTarget, tag: NexusTag, nexus: 
     }
 }
 
-/** The "+" after the chips: 32 dp to look at and 48 dp to touch. */
+/** The "+" after the chips: 32 dp to look at, where a chip in its place would begin, and 48 dp to touch. */
 @Composable
 private fun AddTagButton(isPartOfCard: Boolean, open: () -> Unit) {
     val label = stringResource(R.string.composer_a11y_add_tag)
     Box(if (isPartOfCard) Modifier.testTag(TestTags.TAG_ADD).clearAndSetSemantics {} else Modifier) {
         Box(
-            contentAlignment = Alignment.Center,
+            contentAlignment = Alignment.CenterStart,
             modifier = Modifier
                 .then(if (isPartOfCard) Modifier else Modifier.testTag(TestTags.TAG_ADD))
                 .size(TARGET)
@@ -236,7 +236,8 @@ private fun TagField(isAsked: Boolean, close: () -> Unit, add: (String) -> Unit)
                     .testTag(TestTags.TAG_FIELD)
                     .semantics { contentDescription = label },
                 decorator = { field ->
-                    Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.heightIn(min = TARGET).padding(start = Spacing.s3)) {
+                    // As the chips have it: 6 dp between the letters and the frame, which begins 8 dp in.
+                    Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.heightIn(min = TARGET).padding(start = Spacing.s3, top = 14.dp, bottom = 14.dp)) {
                         if (typed.text.isEmpty()) {
                             Text(stringResource(R.string.composer_tag_hint), style = TagStyle, color = PubkyColors.MutedForeground, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
                         }
