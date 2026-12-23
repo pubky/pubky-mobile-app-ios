@@ -59,7 +59,13 @@ internal class RecordedWrites : PostWrites {
 
     override fun storedLabel(label: String): String? = ComposeRules.trimmed(label).lowercase().takeIf { it.isNotEmpty() && ' ' !in it }
 
-    override fun prepare(content: String, parent: PostRef?, original: PostRef?, explicitTags: List<String>): PreparedPost {
+    override fun prepare(
+        content: String,
+        parent: PostRef?,
+        original: PostRef?,
+        explicitTags: List<String>,
+        attachments: List<PostAttachment>,
+    ): PreparedPost {
         val id = "MADE${++made}"
         val url = "pubky://${SyntheticNexus.VIEWER.id}/pub/pubky.app/posts/$id"
         return PreparedPost(
@@ -69,7 +75,7 @@ internal class RecordedWrites : PostWrites {
             kind = PostKind.NOTE,
             parentUrl = null,
             repostedUrl = null,
-            attachments = emptyList(),
+            attachments = attachments.map { it.url },
             tagLabels = explicitTags,
         )
     }

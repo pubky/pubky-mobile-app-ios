@@ -12,6 +12,7 @@ import app.pubky.MainActivity
 import app.pubky.PubkyApplication
 import app.pubky.account.AccountGraph
 import app.pubky.account.AccountShell
+import app.pubky.attachments.AttachmentScratch
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.navigation.PubkyApp
 import app.pubky.rustadapter.RustSocialObjects
@@ -118,6 +119,8 @@ class DebugPubkyApplication : PubkyApplication() {
 
     override fun onCreate() {
         super.onCreate()
+        // Before anything can be picked: a draft's attachments do not outlive the process. Few files, so on this thread.
+        AttachmentScratch.of(this).purge()
         registerActivityLifecycleCallbacks(LaunchExtras())
     }
 

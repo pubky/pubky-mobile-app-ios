@@ -2,6 +2,7 @@ package app.pubky.compose
 
 import app.pubky.rustadapter.FollowObject
 import app.pubky.rustadapter.InvalidObjectException
+import app.pubky.rustadapter.PostFile
 import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.SocialObjects
 import app.pubky.rustadapter.TagObject
@@ -9,6 +10,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -28,13 +30,20 @@ internal class FakeSocialObjects : SocialObjects {
 
     override fun privatePostUrl(author: String, id: String): String = "fake://$author/hidden/$id"
 
-    override fun createPost(author: String, content: String, kind: String, parent: String?, embed: String?): PostVersion {
+    override fun createPost(
+        author: String,
+        content: String,
+        kind: String,
+        parent: String?,
+        embed: String?,
+        files: List<PostFile>,
+    ): PostVersion {
         val json = buildJsonObject {
             put("content", ComposeRules.trimmed(content))
             put("kind", kind)
             put("parent", parent)
             put("embed", embed)
-            put("attachments", buildJsonArray {})
+            put("attachments", buildJsonArray { files.forEach { file -> addJsonObject { put("uri", file.url); put("name", file.name) } } })
         }
         return version(author, id = "${++built}", json)
     }

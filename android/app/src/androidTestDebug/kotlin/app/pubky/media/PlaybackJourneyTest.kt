@@ -358,6 +358,26 @@ class PlaybackJourneyTest {
         onMain { playback.release() }
     }
 
+    /** The length an earlier answer told still holds, and Media3 goes on from where the file broke off instead of starting it over. */
+    @Test
+    fun aFileWhoseLengthOnlyTheFirstAnswerTellsIsAskedForAgain() {
+        val starts = Collections.synchronizedList(mutableListOf<Int>())
+        val playback = playing { request ->
+            val from = firstByte(request)
+            starts += from
+            when (starts.size) {
+                1 -> toneFrom(from, atMost = LESS_THAN_A_FRAME)
+                2 -> answer(206).addHeader("Transfer-Encoding", "chunked")
+                    .body(CutOff(bareTone.copyOfRange(from, from + LESS_THAN_A_FRAME), length = -1))
+                else -> toneFrom(from)
+            }
+        }
+        waitFor { onMain { !playback.isPlaying } }
+        onMain { assertFalse(playback.hasFailed) }
+        assertEquals(List(3) { it * LESS_THAN_A_FRAME }, synchronized(starts) { starts.toList() })
+        onMain { playback.release() }
+    }
+
     /** More breaks than there are retries in a row: each part that arrives starts the count again. */
     @Test
     fun aFileOfKnownLengthGoesOnFromWhereItBrokeOffToItsEnd() {

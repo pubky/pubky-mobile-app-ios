@@ -1,6 +1,7 @@
 package app.pubky.account
 
 import android.content.Context
+import app.pubky.attachments.AttachmentScratch
 import app.pubky.auth.AndroidWalletPlatform
 import app.pubky.auth.AttemptClock
 import app.pubky.auth.AuthCallbackInbox
@@ -26,12 +27,16 @@ import app.pubky.session.PendingFlowStore
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionStore
 import app.pubky.social.SocialWriteService
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * The account's parts joined: [engine], and as its data [preferences], read whenever an account is signed in, and the drafts.
+ * The account's parts joined: [engine], and as its data [preferences], read whenever an account is signed in, the drafts, and the
+ * files picked for them.
  * One per process, on the main thread, and it lives as long as [scope]: its stores order their work within one instance.
  *
  * Only the debug build constructs one, when asked to. It is not in [app.pubky.AppContainer], which every build has: the
@@ -48,10 +53,14 @@ class AccountGraph(
     profileMarks: ProfileMarkStore,
     preferencesStore: ViewerPreferencesStore,
     private val drafts: ComposerDraftStore,
+    /** The process's one, which others of its parts may hold too. */
+    private val attachments: AttachmentScratch,
     /** [PublicReads.get], or a test's stand-in for it. */
     getPublic: suspend (url: String) -> String,
     clock: AttemptClock = SystemAttemptClock,
     policy: SignInPolicy = SignInPolicy(),
+    /** Where the [attachments] are deleted. */
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val holder = SessionHolder()
 
@@ -80,7 +89,10 @@ class AccountGraph(
         clock = clock,
     )
 
-    /** What the engine keeps and removes beside the feed's: a login that ended by itself leaves both for the same account. */
+    /**
+     * What the engine keeps and removes beside the feed's: a login that ended by itself leaves the preferences and the drafts for
+     * the same account. The attachments are no draft's by then: each composer deletes its own when its login ends.
+     */
     private inner class PreferencesAndDrafts : AccountData {
         override suspend fun activate(pubky: String) {
             preferences.activate(pubky)
@@ -91,7 +103,11 @@ class AccountGraph(
             try {
                 preferences.removeAll()
             } finally {
-                drafts.removeAll()
+                try {
+                    drafts.removeAll()
+                } finally {
+                    withContext(ioDispatcher) { attachments.purge() }
+                }
             }
         }
     }
@@ -156,6 +172,7 @@ class AccountGraph(
             profileMarks = ProfileMarkStore(context),
             preferencesStore = ViewerPreferencesStore(context),
             drafts = ComposerDraftStore(context),
+            attachments = AttachmentScratch.of(context),
             getPublic = publicReads::get,
             policy = policy,
         )

@@ -11,8 +11,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.Log
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.HttpUtil
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
@@ -20,7 +21,6 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.BandwidthMeter
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
-import com.google.common.net.HttpHeaders
 import okhttp3.Call
 
 /**
@@ -35,7 +35,8 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
 
     init {
         Log.setLogLevel(Log.LOG_LEVEL_OFF)
-        val files = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(source)).setLoadErrorHandlingPolicy(Retries)
+        val lengths = Lengths(OkHttpDataSource.Factory(source))
+        val files = ProgressiveMediaSource.Factory(lengths).setLoadErrorHandlingPolicy(Retries(lengths))
         player = ExoPlayer.Builder(context, DefaultRenderersFactory(context), files)
             // There is one quality. The default meter also watches the kind of network, which takes a permission.
             .setBandwidthMeter(NoMeter)
@@ -101,11 +102,34 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
     private object NoMeter : BandwidthMeter by BandwidthMeter.NO_OP
 
     /**
+     * Whether any answer has told the length of the file, which Media3 remembers for as long as it reads with one data source, whatever
+     * later answers say. It makes a new one whenever the player is prepared, and then knows nothing again.
+     */
+    private class Lengths(private val source: DataSource.Factory) : DataSource.Factory {
+        @Volatile private var newest: Noting? = null
+
+        val isKnown: Boolean get() = newest?.isLengthKnown == true
+
+        override fun createDataSource(): DataSource = Noting(source.createDataSource()).also { newest = it }
+
+        private class Noting(private val source: DataSource) : DataSource by source {
+            @Volatile var isLengthKnown = false
+                private set
+
+            override fun open(dataSpec: DataSpec): Long =
+                source.open(dataSpec).also { if (it != C.LENGTH_UNSET.toLong()) isLengthKnown = true }
+
+            // Has a default of its own in Java, which Kotlin does not delegate.
+            override fun getResponseHeaders(): Map<String, List<String>> = source.responseHeaders
+        }
+    }
+
+    /**
      * Media3's few retries in a row for a network that fails, and none for an answer that says no. None either for a file that breaks
-     * off when neither its length nor its duration is known: Media3 takes it for a live stream, whose retry starts over from the first
+     * off when neither its length ([Lengths]) nor its duration is known: Media3 takes it for a live stream, whose retry starts over from the first
      * byte with a new count, so one that breaks every time would repeat its beginning for ever. Once it plays, what has arrived is still played.
      */
-    private object Retries : DefaultLoadErrorHandlingPolicy() {
+    private class Retries(private val lengths: Lengths) : DefaultLoadErrorHandlingPolicy() {
         override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
             val isRefused = loadErrorInfo.exception is HttpDataSource.InvalidResponseCodeException
             return if (isRefused || loadErrorInfo.wouldStartOver) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
@@ -116,15 +140,9 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
                 // No answer came, which says nothing about the file; the bytes counted are then those of the tries before. That there are
                 // no headers does not mean this: an answer can come without any.
                 if ((exception as? HttpDataSource.HttpDataSourceException)?.type == HttpDataSource.HttpDataSourceException.TYPE_OPEN) return false
-                val headers = loadEventInfo.responseHeaders
-                // As the data source reads it.
-                val length = HttpUtil.getContentLength(
-                    headers[HttpHeaders.CONTENT_LENGTH]?.lastOrNull(),
-                    headers[HttpHeaders.CONTENT_RANGE]?.lastOrNull(),
-                )
                 // The end is 0 until the start of the file has been read, and then `TIME_UNSET`, which is below 0.
                 val isDurationKnown = mediaLoadData.mediaEndTimeMs > 0
-                return loadEventInfo.bytesLoaded > 0 && length == C.LENGTH_UNSET.toLong() && !isDurationKnown
+                return loadEventInfo.bytesLoaded > 0 && !lengths.isKnown && !isDurationKnown
             }
     }
 }

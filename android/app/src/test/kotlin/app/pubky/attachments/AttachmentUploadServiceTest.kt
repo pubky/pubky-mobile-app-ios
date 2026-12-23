@@ -2,8 +2,6 @@ package app.pubky.attachments
 
 import app.pubky.compose.WriteException
 import app.pubky.rustadapter.GrantException
-import app.pubky.rustadapter.MediaFileDescriptor
-import app.pubky.rustadapter.MediaFiles
 import app.pubky.session.FakeSession
 import app.pubky.session.PUBKY
 import app.pubky.session.SentWrite
@@ -25,19 +23,6 @@ import java.io.File
 /** iOS `MediaWriteServiceTests` and `SocialWriteServiceMediaTests`, up to the post. The clock is the test's. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class AttachmentUploadServiceTest {
-    /** Stands in for the crate: a file's address is made of its "content", the part of the path before a dash. */
-    private class FakeMediaFiles : MediaFiles {
-        val described = mutableListOf<String>()
-        var failure: (path: String) -> Exception? = { null }
-
-        override suspend fun describe(author: String, filePath: String, mimeType: String): MediaFileDescriptor {
-            described += filePath
-            failure(filePath)?.let { throw it }
-            val id = filePath.substringBefore('-')
-            return MediaFileDescriptor(id, "/$id", "fake://$author/file/$id", 1, "hash")
-        }
-    }
-
     private val files = FakeMediaFiles()
     private val session = FakeSession()
     private val holder = SessionHolder()

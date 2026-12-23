@@ -2,12 +2,14 @@ package app.pubky.rustadapter.contract
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.pubky.rustadapter.InvalidObjectException
+import app.pubky.rustadapter.PostFile
 import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.rustadapter.contract.ContractFixtures.AUTHOR
 import app.pubky.rustadapter.contract.ContractFixtures.EMBED
 import app.pubky.rustadapter.contract.ContractFixtures.MEDIA
 import app.pubky.rustadapter.contract.ContractFixtures.OTHER
+import app.pubky.rustadapter.contract.ContractFixtures.OTHER_MEDIA
 import app.pubky.rustadapter.contract.ContractFixtures.PARENT
 import app.pubky.rustadapter.contract.ContractFixtures.mintedAbove
 import app.pubky.rustadapter.contract.ContractFixtures.mintedNow
@@ -53,6 +55,16 @@ class SocialObjectsContractTest {
     fun aPlainRepostNeedsNoTextAndAnyOtherPostDoes() {
         assertEquals("""{"content":"","kind":"note","parent":null,"embed":"$EMBED","attachments":[]}""", post(" ", embed = EMBED).json)
         assertInvalid("an empty post") { objects.createPost(AUTHOR, " ", "note", null, null) }
+    }
+
+    @Test
+    fun aPostNamesItsFilesInOrderAndThenNeedsNoText() {
+        val files = listOf(PostFile(OTHER_MEDIA, "b.bin"), PostFile(MEDIA, "a.png"))
+        val stored = mintedNow({ listOf(it.id, it.editId) }) { objects.createPost(AUTHOR, "", "image", null, null, files) }.json
+        val attachments = files.joinToString(",") { """{"uri":"${it.url}","alt":null,"name":"${it.name}"}""" }
+        assertEquals("""{"content":"","kind":"image","parent":null,"embed":null,"attachments":[$attachments]}""", stored)
+        assertInvalid("a post of eleven files") { objects.createPost(AUTHOR, "", "file", null, null, List(11) { files[0] }) }
+        assertFalse("no file is printed", "a.png" in files.toString())
     }
 
     @Test

@@ -152,6 +152,16 @@ class ComposeRulesTest {
     }
 
     @Test
+    fun withoutALinkTheFilesMakeTheKind() {
+        val (video, picture, pdf) = listOf("video/mp4", "image/png", "application/pdf")
+        fun kind(vararg mimeTypes: String, content: String = "look") = ComposeRules.inferKind(content, mimeTypes.toList())
+        assertEquals(PostKind.VIDEO, kind(pdf, picture, video))
+        assertEquals(PostKind.IMAGE, kind(pdf, picture))
+        assertEquals(PostKind.FILE, kind(pdf, "audio/mpeg"))
+        assertEquals("a link comes first", PostKind.LINK, kind(video, content = "https://example.com"))
+    }
+
+    @Test
     fun theFirstLinkIsReturnedAsTyped() {
         assertEquals("example.com/x", ComposeRules.firstLink("go to example.com/x now"))
         assertEquals("https://b.example", ComposeRules.firstLink("[a](https://a.example) https://b.example"))
