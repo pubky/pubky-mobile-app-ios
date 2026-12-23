@@ -1,6 +1,7 @@
 package app.pubky.testnet
 
 import app.pubky.rustadapter.GrantClient
+import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantFlow
 import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.RustGrantClient
@@ -34,6 +35,11 @@ class TestnetWire(private val client: GrantClient = RustGrantClient()) : GrantCl
     @Volatile
     var refusesPosts = false
 
+    /** What the last refused post was answered with, which the app got unchanged. Null if there was none, or the homeserver took it. */
+    @Volatile
+    var refusal: GrantException? = null
+        private set
+
     /** Of the last login. */
     @Volatile
     private var session: GrantSession? = null
@@ -62,7 +68,13 @@ class TestnetWire(private val client: GrantClient = RustGrantClient()) : GrantCl
 
         override suspend fun putText(url: String, text: String) = noted(Write(url, text)) {
             if (refusesPosts && "/posts/" in url) {
-                session.putText("pubky://$pubky/pub/testnet.refused/post.json", text)
+                refusal = null
+                try {
+                    session.putText("pubky://$pubky/pub/testnet.refused/post.json", text)
+                } catch (e: GrantException) {
+                    refusal = e
+                    throw e
+                }
                 error("the homeserver took what it was to refuse")
             }
             session.putText(url, text)

@@ -92,7 +92,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.KeyStore
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -1077,6 +1077,8 @@ class TestnetAccountTest {
         assertTaggers(others + me, nexusHas = others + me)
 
         // The same tag as 0.x stored it, under the target's address of either layout. The migration leaves such files where they are.
+        // The addresses are from the helper untagging uses, as the crate's own 0.x builder is internal to rust-adapter: that they are
+        // the right ones is SocialObjectsContractTest's to say, and here only that the files at them are deleted.
         val old = RustSocialObjects.tagDeletion(me, target.pubky, target.postId, label) - url
         assertEquals(2, old.count { it.startsWith("pubky://$me/pub/pubky.app/tags/") })
         for ((file, address) in old.zip(listOf(oldUri, uri))) wire.putPastTheApp(file, """{"uri":"$address","label":"$label","created_at":1}""")
@@ -1152,11 +1154,14 @@ class TestnetAccountTest {
         val text = "Synthetic, files, answers lost"
         val model = screens.compose(text) { composers.start(ComposeContext.Post) }
         model.attach(photo(Color.GREEN), "Synthetic, another document".encodeToByteArray())
-        loseAnswer { it.isFile }
+        val lost = loseAnswer { it.isFile }
         assertEquals(Phase.Failed(ComposeFailure.POST), model.send())
         assertEquals("no post without all of its files", emptyList<String>(), wire.posts.map { it.url })
         val first = wire.files.toList()
-        assertTrue("though the homeserver has the file", first.isNotEmpty() && (homeserver.files(me) - filesBefore).isNotEmpty())
+        // Its sibling may be there too, so the very file whose answer was lost is asked for.
+        val stored = checkNotNull(lost.get()) { "no upload's answer was lost" }
+        assertFalse("a new file", stored.url in filesBefore)
+        assertBytes("though the homeserver has the file", stored.bytes!!, homeserver.bytes(stored.url))
 
         loseAnswer { "/posts/" in it.url }
         assertEquals(Phase.Failed(ComposeFailure.POST), model.send())
@@ -1202,6 +1207,7 @@ class TestnetAccountTest {
         wire.onAnswer = { if (it.isFile && homeserver.files(me).size == filesBefore.size + 1) wereUp = true }
         assertEquals(Phase.Failed(ComposeFailure.POST), model.send())
         wire.onAnswer = {}
+        assertTrue("the homeserver's own 403, not ${wire.refusal}", wire.refusal is GrantException.Forbidden)
         val refused = wire.posts.single()
         val picture = wire.files.single { it.url != shared }
         assertTrue("the files were up", wereUp && shared in wire.files.map { it.url })
@@ -1226,10 +1232,11 @@ class TestnetAccountTest {
         assertFilesShown(screens, compositeId(post.url), picture.url, shared)
     }
 
-    /** The next write that [matches] is carried out, and its answer lost. */
-    private fun loseAnswer(matches: (TestnetWire.Write) -> Boolean) {
-        val isLost = AtomicBoolean()
-        wire.onAnswer = { if (matches(it) && isLost.compareAndSet(false, true)) throw GrantException.Network() }
+    /** The next write that [matches] is carried out, and its answer lost. The result holds that write from then on. */
+    private fun loseAnswer(matches: (TestnetWire.Write) -> Boolean): AtomicReference<TestnetWire.Write?> {
+        val lost = AtomicReference<TestnetWire.Write?>()
+        wire.onAnswer = { if (matches(it) && lost.compareAndSet(null, it)) throw GrantException.Network() }
+        return lost
     }
 
     /** Picks [photo] from the photo library and [document] from the files, and waits until both are in the draft. */
