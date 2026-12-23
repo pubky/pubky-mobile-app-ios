@@ -62,6 +62,7 @@
     <string name="join_continue_ring">Continue with Pubky Ring</string>
     <!-- Android's own, as iOS has no Bitkit sign-up: the button, what Bitkit's user has to do, and a Bitkit that cannot do it. -->
     <string name="join_continue_bitkit">Continue with Bitkit</string>
+    <!-- On the last step beside the button, and again while waiting. -->
     <string name="waiting_body_sign_up_bitkit">Approve the request in %1$s, then come back to this app yourself. Bitkit doesn’t return here on its own.</string>
     <string name="notice_bitkit_cannot_sign_up_detail">Bitkit on this device can’t create a pubky right now. Try Pubky Ring instead.</string>
 </resources>

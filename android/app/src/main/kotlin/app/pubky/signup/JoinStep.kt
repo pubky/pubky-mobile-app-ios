@@ -19,6 +19,8 @@ import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
 import app.pubky.ui.PubkyButtonVariant
 import app.pubky.ui.TestTags
+import app.pubky.ui.theme.CaptionStyle
+import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
 
 /**
@@ -83,6 +85,13 @@ private fun JoinStep(
     )
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
         ContinueButton(R.string.join_continue_ring, isStarting, TestTags.JOIN_RING) { actions.continueWith(AuthSigner.RING) }
+        // Before Bitkit covers the app, and before its button is read out: nothing over there brings the user back.
+        Text(
+            stringResource(R.string.waiting_body_sign_up_bitkit, stringResource(R.string.wallet_bitkit)),
+            style = CaptionStyle,
+            color = PubkyColors.MutedForeground,
+            modifier = Modifier.testTag(TestTags.JOIN_BITKIT_RETURN),
+        )
         ContinueButton(R.string.join_continue_bitkit, isStarting, TestTags.JOIN_BITKIT) { actions.continueWith(AuthSigner.BITKIT) }
         PubkyButton(
             text = stringResource(R.string.sign_up_back),

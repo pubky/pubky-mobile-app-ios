@@ -373,6 +373,7 @@ object TestTags {
     const val JOIN_KEYCHAINS = "join.keychains"
     const val JOIN_RING = "join.ring"
     const val JOIN_BITKIT = "join.bitkit"
+    const val JOIN_BITKIT_RETURN = "join.bitkit.return"
     const val JOIN_BACK = "join.back"
 
     // The screens between signing in and signed in: one layout, so its parts are tagged once.

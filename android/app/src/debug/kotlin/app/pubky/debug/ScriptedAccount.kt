@@ -92,10 +92,11 @@ class ScriptedAccount(
     private val migrationRecords = MigrationRecordStore(File(directory, "migration"), ioDispatcher)
     private val profileMarks = ProfileMarkStore(File(directory, "profile-exists"), ioDispatcher)
 
-    /** Always known: the synthetic feed brings a policy of its own. */
-    private val preferences = MutableStateFlow(
-        ViewerPreferencesState.Known(PUBKY, blursModerated = true, mutedAuthors = emptySet(), isFresh = true),
-    )
+    /** Always known, for whichever account is let in: the synthetic feed brings a policy of its own. */
+    private val preferences = MutableStateFlow(preferencesOf(EXISTING_PUBKY))
+
+    private fun preferencesOf(pubky: String) =
+        ViewerPreferencesState.Known(pubky, blursModerated = true, mutedAuthors = emptySet(), isFresh = true)
 
     /** What was opened in place of a wallet or a store page: a package, or the page's address. Never a sign-in's link. */
     val opened = mutableListOf<String>()
@@ -126,7 +127,10 @@ class ScriptedAccount(
         profiles = ProfileReader { readProfile() },
         profileMarks = profileMarks,
         accountData = object : AccountData {
-            override suspend fun activate(pubky: String) = Unit
+            override suspend fun activate(pubky: String) {
+                preferences.value = preferencesOf(pubky)
+            }
+
             override suspend fun removeAll() = Unit
         },
         policy = policy,
@@ -160,9 +164,9 @@ class ScriptedAccount(
                 when (script.record) {
                     ScriptedRecord.NONE, ScriptedRecord.UNREADABLE_SIGN_IN_ONCE -> Unit
                     ScriptedRecord.SESSION, ScriptedRecord.KEY_LOST, ScriptedRecord.UNREADABLE_ONCE ->
-                        savedSessions.write(StoredSession(PUBKY, SESSION_SECRET))
+                        savedSessions.write(StoredSession(EXISTING_PUBKY, SESSION_SECRET))
                     ScriptedRecord.OTHER_VERSION ->
-                        savedSessions.write(StoredSession(StoredSession.CURRENT_SCHEMA + 1, "later", PUBKY, SESSION_SECRET))
+                        savedSessions.write(StoredSession(StoredSession.CURRENT_SCHEMA + 1, "later", EXISTING_PUBKY, SESSION_SECRET))
                 }
             }
             engine.start()
@@ -230,14 +234,18 @@ class ScriptedAccount(
         override suspend fun startSignIn(request: SignInRequest): GrantFlow {
             answer("start", script.start)
             this.request = request
-            return Flow().also { flow = it }
+            return Flow(isSignUp = request.signUp != null).also { flow = it }
         }
 
-        override suspend fun restoreFlow(state: String): GrantFlow = Flow().also { flow = it }
+        override suspend fun restoreFlow(state: String): GrantFlow = Flow(isSignUp = state == SIGN_UP_FLOW).also { flow = it }
+
+        fun openedIn(packageName: String?) {
+            flow?.isInBitkit = packageName in AuthSigner.BITKIT.packages
+        }
 
         override suspend fun restoreSession(secret: String): GrantSession {
             answer("restore", script.restore)
-            return Session(policy.capabilities.split(','))
+            return Session(policy.capabilities.split(','), isNew = secret == NEW_SESSION_SECRET)
         }
 
         override fun covers(granted: List<String>, required: String): Boolean = granted.containsAll(required.split(','))
@@ -245,7 +253,10 @@ class ScriptedAccount(
         override fun migrationRevision(): Long = REVISION
     }
 
-    private inner class Flow : GrantFlow {
+    private inner class Flow(private val isSignUp: Boolean) : GrantFlow {
+        /** Not known once the process was killed: then the wallet counts as Ring. */
+        var isInBitkit = false
+
         /** False when the flow was cancelled. */
         private val approved = CompletableDeferred<Boolean>()
 
@@ -254,7 +265,7 @@ class ScriptedAccount(
         }
 
         override suspend fun authorizationLink(): String = "pubkyauth://synthetic"
-        override suspend fun save(): String = "synthetic-flow"
+        override suspend fun save(): String = if (isSignUp) SIGN_UP_FLOW else "synthetic-flow"
 
         override suspend fun approve(): GrantSession {
             val isApproved = when (script.wallet) {
@@ -263,7 +274,8 @@ class ScriptedAccount(
             }
             if (!isApproved) throw GrantException.Cancelled()
             val asked = policy.capabilities.split(',')
-            return Session(if (script.approvesEverything) asked else asked.take(1))
+            val isNew = isSignUp && !(isInBitkit && script.bitkitHasPubky)
+            return Session(if (script.approvesEverything) asked else asked.take(1), isNew)
         }
 
         override suspend fun cancel() {
@@ -273,9 +285,9 @@ class ScriptedAccount(
         override fun close() = Unit
     }
 
-    private inner class Session(override val capabilities: List<String>) : GrantSession {
-        override val pubky: String = PUBKY
-        override suspend fun exportSecret(): String = SESSION_SECRET
+    private inner class Session(override val capabilities: List<String>, private val isNew: Boolean) : GrantSession {
+        override val pubky: String = if (isNew) NEW_PUBKY else EXISTING_PUBKY
+        override suspend fun exportSecret(): String = if (isNew) NEW_SESSION_SECRET else SESSION_SECRET
         override suspend fun signOut() = delay(pace)
 
         // An account with nothing stored: no screen reads any of it yet.
@@ -319,6 +331,7 @@ class ScriptedAccount(
         override fun open(link: String, packageName: String?): Boolean {
             val isWallet = AuthSigner.entries.any { packageName in it.packages }
             if (isWallet && script.wallet == ScriptedWallet.BROKEN) return false
+            if (isWallet) grants.openedIn(packageName)
             opened += if (isWallet) packageName.orEmpty() else link
             // Only Ring calls back.
             if (packageName in AuthSigner.RING.packages) {
@@ -336,11 +349,16 @@ class ScriptedAccount(
         /** Under `noBackupFilesDir`. Named in app/build.gradle.kts's check that no other build has it. */
         const val DIRECTORY = "account-synthetic"
         private const val SESSION_SECRET = "synthetic-account-secret"
+        private const val NEW_SESSION_SECRET = "synthetic-account-secret-new"
+        private const val SIGN_UP_FLOW = "synthetic-sign-up-flow"
         private const val REVISION = 1L
         private const val ITEMS = 5L
 
-        /** The synthetic feed's viewer, whose Home the shell shows. */
-        private val PUBKY = SyntheticNexus.VIEWER.id
+        /** What the wallets have before any sign-up: the synthetic feed's viewer, whose Home the shell shows, whoever is signed in. */
+        val EXISTING_PUBKY = SyntheticNexus.VIEWER.id
+
+        /** What a sign-up makes. */
+        val NEW_PUBKY = EXISTING_PUBKY.dropLast(4) + "newy"
         private val failure = StoreFailure(StoreFailure.Source.KEYSTORE, "Synthetic")
 
         /** On the device, over real encrypted files and Keystore keys of its own. */

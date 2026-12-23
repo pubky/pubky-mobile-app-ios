@@ -1686,8 +1686,8 @@ Code and the last step, one `Signup` state for all. `AccountRoot` shows them in 
 - **The SMS code** is one field drawn as six boxes, so it can be typed or pasted, and it says it is a one-time code (`ContentType.SmsOtpCode`):
   the keyboard or the autofill service offers the one just received, where it can. No permission and no SMS API.
 - What is typed is kept in the process and never saved with the activity: a rotation keeps it, a process death does not.
-- **The last step** offers both wallets, and its notices are the sign-in screen's. Bitkit has two texts of its own: while waiting, that it does not
-  come back by itself, and, where it cannot take the request, that Ring can. A cancel says nothing, as on iOS: "No changes were made" could
+- **The last step** offers both wallets, and its notices are the sign-in screen's. Bitkit has two texts of its own: that it does not
+  come back by itself, beside its button and again while waiting, and, where it cannot take the request, that Ring can. A cancel says nothing, as on iOS: "No changes were made" could
   be wrong by then. A new account has no profile, so it ends at `ProfileMissing` until onboarding exists.
 
 Tests, all against scripted answers or a server in the test's own process. The screens: `SignupScreenTest` (`src/androidTest/`: every step and
@@ -1765,8 +1765,9 @@ use; an unknown name shows the feed too, with a warning in the log that lists th
 | `signUpGeoblocked`, `signUpUnavailable` | "New here?" where no code can be sent |
 | `signUpNumberRefused`, `signUpTooMany`, `signUpSendFails`, `signUpOffline` | The first "Send Code" fails in that way; the next works |
 
-"New here?" works in every script that starts signed out. It takes any valid number, texts nobody, and `123456` is the right code. With `signIn` the account
-has a profile already, as with a Bitkit that approves a sign-up with the pubky it has.
+"New here?" works in every script that starts signed out. It takes any valid number, texts nobody, and `123456` is the right code. Ring makes a new
+pubky (`NEW_PUBKY`), and so does Bitkit in `signUp`; in the other scripts Bitkit approves with the one it has (`EXISTING_PUBKY`). Every script but `signUp`
+has a profile for either.
 
 `ScriptedAccountTest` (`src/testDebug/`) plays every script on virtual time.
 

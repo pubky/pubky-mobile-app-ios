@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.MainActivity
 import app.pubky.R
+import app.pubky.account.AccountState
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.WalletOpener
 import app.pubky.debug.AccountScript
@@ -59,8 +60,9 @@ class SignupJourneyTest {
         assertText(TestTags.SIGN_UP_MESSAGE, text(R.string.sign_up_invalid_code))
         enterTheRightCode()
         press(TestTags.JOIN_RING)
-        // The account has no profile yet, and 6a stops there.
+        // The account has no profile yet, and onboarding is not built.
         waitFor(TestTags.SCREEN_PROFILE_MISSING)
+        compose.runOnIdle { assertEquals(AccountState.ProfileMissing(ScriptedAccount.NEW_PUBKY), account.engine.state.value) }
         assertCalls("info", "send_code", "validate_code", "validate_code")
         compose.runOnIdle { assertEquals(listOf(AuthSigner.RING.packages.first()), account.opened) }
     }
@@ -77,13 +79,19 @@ class SignupJourneyTest {
         compose.runOnIdle { assertEquals(listOf(AuthSigner.BITKIT.packages.first()), account.opened) }
     }
 
-    /** It approves with the pubky it has, and makes none. */
+    /** It approves with the pubky it has, and makes none. The code counts as spent all the same. */
     @Test
     fun aBitkitThatAlreadyHasAPubkySignsInWithIt() {
         launch(AccountScript.SIGN_IN)
         reachTheLastStep()
         press(TestTags.JOIN_BITKIT)
         waitFor(TestTags.SCREEN_HOME)
+        assertSignedInAs(ScriptedAccount.EXISTING_PUBKY)
+        compose.runOnIdle { account.engine.signOut() }
+        waitFor(TestTags.SCREEN_SIGN_IN)
+        press(TestTags.SIGN_IN_NEW_HERE)
+        waitFor(TestTags.SCREEN_SIGN_UP)
+        assertAbsent(TestTags.SCREEN_JOIN)
     }
 
     @Test
@@ -147,6 +155,7 @@ class SignupJourneyTest {
         assertText(TestTags.SIGN_IN_NOTICE_DETAIL, text(R.string.notice_bitkit_cannot_sign_up_detail))
         press(TestTags.JOIN_RING)
         waitFor(TestTags.SCREEN_HOME)
+        assertSignedInAs(ScriptedAccount.NEW_PUBKY)
         assertCalls("info", "send_code", "validate_code")
     }
 
@@ -262,6 +271,11 @@ class SignupJourneyTest {
         InstrumentationRegistry.getInstrumentation().runOnMainSync { application.dropScriptedAccount() }
         scenario!!.recreate()
     }
+
+    private fun assertSignedInAs(pubky: String) =
+        compose.runOnIdle { assertEquals(pubky, (account.engine.state.value as AccountState.SignedIn).login.owner) }
+
+    private fun assertAbsent(tag: String) = compose.onNodeWithTag(tag).assertDoesNotExist()
 
     private fun assertCalls(vararg routes: String) = compose.runOnIdle { assertEquals(routes.toList(), account.homegate.calls) }
 

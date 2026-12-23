@@ -178,6 +178,9 @@ class SignupScreenTest {
         show()
         go(SignupState(SignupStep.JOIN))
         assertAbsent(TestTags.SIGN_IN_NOTICE)
+        // Said before Bitkit covers the app.
+        compose.onNodeWithTag(TestTags.JOIN_BITKIT_RETURN).performScrollTo().assertIsDisplayed()
+            .assertTextEquals(text(R.string.waiting_body_sign_up_bitkit, text(R.string.wallet_bitkit)))
         listOf(TestTags.JOIN_GET_RING, TestTags.JOIN_RING, TestTags.JOIN_BITKIT, TestTags.JOIN_BACK).forEach(::press)
         assertEquals(listOf("get RING", "continue RING", "continue BITKIT", "start over"), done)
 
@@ -220,7 +223,7 @@ class SignupScreenTest {
                 listOf(TestTags.SIGN_UP_PHONE, TestTags.SIGN_UP_MESSAGE, TestTags.SIGN_UP_SEND_CODE, TestTags.SIGN_UP_BACK),
             SignupState(SignupStep.CODE, phoneNumber = NUMBER, code = "123456", message = SignupMessage.INVALID_CODE, resendSeconds = 42) to
                 listOf(TestTags.SIGN_UP_CODE, TestTags.SIGN_UP_MESSAGE, TestTags.SIGN_UP_VERIFY, TestTags.SIGN_UP_RESEND),
-            SignupState(SignupStep.JOIN) to listOf(TestTags.JOIN_GET_RING, TestTags.JOIN_RING, TestTags.JOIN_BITKIT, TestTags.JOIN_BACK),
+            SignupState(SignupStep.JOIN) to listOf(TestTags.JOIN_GET_RING, TestTags.JOIN_RING, TestTags.JOIN_BITKIT_RETURN, TestTags.JOIN_BITKIT, TestTags.JOIN_BACK),
         )
         for ((at, controls) in steps) {
             go(at)
@@ -228,6 +231,7 @@ class SignupScreenTest {
                 compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
                 assertNotCutOff(tag)
             }
+            if (at.step == SignupStep.JOIN) assertNotCutOff(TestTags.JOIN_BITKIT_RETURN)
             for (tag in controls) {
                 val bounds = compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed().getUnclippedBoundsInRoot()
                 val text = compose.onNodeWithTag(TestTags.SIGN_UP_TITLE).getUnclippedBoundsInRoot()

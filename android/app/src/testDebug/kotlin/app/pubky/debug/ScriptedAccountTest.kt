@@ -193,9 +193,38 @@ class ScriptedAccountTest {
             settle(it)
             assertEquals(SignupStep.JOIN, it.signup.state.value?.step)
             it.signup.continueWith(AuthSigner.BITKIT)
-            assertTrue(settle(it) is AccountState.ProfileMissing)
+            assertEquals(AccountState.ProfileMissing(ScriptedAccount.NEW_PUBKY), settle(it))
             assertEquals(listOf("info", "send_code", "validate_code", "validate_code"), it.homegate.calls)
             assertNull("spent", invites.saved)
+        }
+    }
+
+    @Test
+    fun ringMakesANewPubkyAndABitkitThatHasOneApprovesWithIt() {
+        val signedIn = mapOf(AuthSigner.RING to ScriptedAccount.NEW_PUBKY, AuthSigner.BITKIT to ScriptedAccount.EXISTING_PUBKY)
+        for ((signer, pubky) in signedIn) {
+            play(AccountScript.SIGN_IN) {
+                assertEquals(SignupStep.JOIN, signUp(it)?.step)
+                it.signup.continueWith(signer)
+                assertEquals("$signer", pubky, (settle(it) as AccountState.SignedIn).login.owner)
+                assertNull("$signer: spent", invites.saved)
+            }
+        }
+    }
+
+    /** The scripted session says whose it is, also once it is restored. */
+    @Test
+    fun aNewPubkyIsStillTheOneSignedInAfterAProcessDeath() {
+        play(AccountScript.SIGN_IN) {
+            signUp(it)
+            it.signup.continueWith(AuthSigner.RING)
+            settle(it)
+        }
+        runTest {
+            val again = account(AccountScript.SIGN_IN)
+            again.start(fresh = false)
+            assertEquals(ScriptedAccount.NEW_PUBKY, (settle(again) as AccountState.SignedIn).login.owner)
+            again.close()
         }
     }
 
