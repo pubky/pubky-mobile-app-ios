@@ -260,6 +260,8 @@ abstract class SyntheticFeedCheck : DefaultTask() {
             "synthetic-account-secret",
             // Not the debug code's own: the sign-in engine's relay (SignInPolicy), as only the debug build has an engine yet.
             "httprelay.pubky.app/inbox",
+            // Nor this: where the sign-up asks for its code (HomegateService), as only the debug build can sign up yet.
+            "homegate.pubky.app",
             "DebugPubkyApplication",
             // The real feed's pictures (RealNexus): only the debug build has a real feed yet.
             "real-account-pictures",

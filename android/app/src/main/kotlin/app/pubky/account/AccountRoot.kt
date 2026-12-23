@@ -23,6 +23,10 @@ import app.pubky.navigation.openInBrowser
 import app.pubky.migration.MigrationRoute
 import app.pubky.posttext.WebUrl
 import app.pubky.preferences.ViewerPreferencesState
+import app.pubky.signup.Signup
+import app.pubky.signup.SignupActions
+import app.pubky.signup.SignupScreen
+import app.pubky.signup.SignupState
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -32,6 +36,7 @@ import kotlinx.coroutines.flow.StateFlow
 @Composable
 fun AccountRoute(graph: AccountGraph, shell: @Composable () -> Unit) = AccountRoute(
     engine = graph.engine,
+    signup = graph.signup,
     preferences = graph.preferences.state,
     openPlayPage = graph.wallets::openPlayPage,
     onReturn = graph::onReturn,
@@ -43,6 +48,7 @@ fun AccountRoute(graph: AccountGraph, shell: @Composable () -> Unit) = AccountRo
 @Composable
 fun AccountRoute(
     engine: AccountEngine,
+    signup: Signup,
     preferences: StateFlow<ViewerPreferencesState>,
     openPlayPage: (AuthSigner) -> Boolean,
     onReturn: () -> Unit,
@@ -50,12 +56,15 @@ fun AccountRoute(
     shell: @Composable () -> Unit,
 ) {
     val state by engine.state.collectAsStateWithLifecycle()
+    val signingUp by signup.state.collectAsStateWithLifecycle()
     val known by preferences.collectAsStateWithLifecycle()
     val context = LocalContext.current
     ReturnEffect(onReturn)
     AccountRoot(
         state = state,
         preferences = known,
+        signingUp = signingUp,
+        signup = signup,
         signIn = engine::signIn,
         getWallet = { signer ->
             if (!openPlayPage(signer)) {
@@ -75,12 +84,17 @@ fun AccountRoute(
     )
 }
 
-/** One screen for every [state]. Signed in, [shell] waits for the account's [preferences]. */
+/**
+ * One screen for every [state]. Signed in, [shell] waits for the account's [preferences]. Signed out, the sign-up is shown in place of
+ * the sign-in screen while [signingUp] is not null.
+ */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun AccountRoot(
     state: AccountState,
     preferences: ViewerPreferencesState,
+    signingUp: SignupState?,
+    signup: SignupActions,
     signIn: (AuthSigner) -> Unit,
     getWallet: (AuthSigner) -> Unit,
     openLink: (String) -> Unit,
@@ -94,13 +108,15 @@ fun AccountRoot(
     Box(Modifier.semantics { testTagsAsResourceId = true }) {
         if (status != null) StatusScreen(status, act)
         when (state) {
-            is AccountState.SignedOut, AccountState.Starting -> SignInScreen(
-                notice = (state as? AccountState.SignedOut)?.notice,
-                isStarting = state == AccountState.Starting,
-                signIn = signIn,
-                getWallet = getWallet,
-                openLink = openLink,
-            )
+            is AccountState.SignedOut, AccountState.Starting -> {
+                val notice = (state as? AccountState.SignedOut)?.notice
+                val isStarting = state == AccountState.Starting
+                if (signingUp != null) {
+                    SignupScreen(signingUp, signup, notice, isStarting, getWallet, openLink)
+                } else {
+                    SignInScreen(notice, isStarting, signIn, signup::open, getWallet, openLink)
+                }
+            }
             is AccountState.Migrating -> migration()
             // Another account never finds what this one's shell had open.
             is AccountState.SignedIn -> if (status == null) key(state.login.owner) { shell() }

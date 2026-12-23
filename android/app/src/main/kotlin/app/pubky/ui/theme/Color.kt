@@ -36,6 +36,9 @@ object PubkyColors {
     /** `base/border`: the Outline button's stroke and Material's outlines. */
     val Border = Color(0xFF303034)
 
+    /** `base/input`: the line around a field. */
+    val Input = Color(0xFF525252)
+
     /** `base/card`: raised surfaces (Material's surface containers: menus, sheets, dialogs). */
     val Card = Color(0xFF1D1D20)
 

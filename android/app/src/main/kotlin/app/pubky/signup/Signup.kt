@@ -51,7 +51,25 @@ data class SignupState(
 
     companion object {
         const val CODE_LENGTH = 6
+
+        /** The first [CODE_LENGTH] digits of whatever was typed or pasted. */
+        fun digitsOf(text: String): String = text.filter { it in '0'..'9' }.take(CODE_LENGTH)
     }
+}
+
+/** What the sign-up's screens can ask for. Each does nothing in a step it does not apply to. */
+interface SignupActions {
+    fun open()
+    fun leave()
+    fun receiveCode()
+    fun typePhone(text: String)
+    fun backToSelection()
+    fun sendCode()
+    fun typeCode(text: String)
+    fun verifyCode()
+    fun resend()
+    fun continueWith(signer: AuthSigner)
+    fun startOver()
 }
 
 /**
@@ -76,7 +94,7 @@ class Signup(
     private val dismissNotice: () -> Unit,
     /** The record is the code's while it may not be saved: it has to be before the wallet opens. */
     private val signUp: (AuthSigner, SignupInvite, unsaved: PendingInvite?) -> Unit,
-) {
+) : SignupActions {
     private val _state = MutableStateFlow<SignupState?>(null)
     val state: StateFlow<SignupState?> = _state.asStateFlow()
 
@@ -106,7 +124,7 @@ class Signup(
     }
 
     /** Opens at the last step when a code from before is still there, else at the first. */
-    fun open() {
+    override fun open() {
         if (_state.value != null || account.value !is AccountState.SignedOut) return
         dismissNotice()
         open(onlyWithInvite = false)
@@ -143,7 +161,7 @@ class Signup(
     }
 
     /** Back from the first step. */
-    fun leave() {
+    override fun leave() {
         if (_state.value?.step == SignupStep.SELECTION) close()
     }
 
@@ -180,7 +198,7 @@ class Signup(
     }
 
     /** "Receive Code". */
-    fun receiveCode() {
+    override fun receiveCode() {
         val now = _state.value ?: return
         if (now.step != SignupStep.SELECTION || now.availability != SmsAvailability.AVAILABLE) return
         showPhoneStep()
@@ -198,7 +216,7 @@ class Signup(
 
     // Phone
 
-    fun typePhone(text: String) = update {
+    override fun typePhone(text: String) = update {
         if (step != SignupStep.PHONE || text == phoneInput) {
             this
         } else {
@@ -206,7 +224,7 @@ class Signup(
         }
     }
 
-    fun backToSelection() {
+    override fun backToSelection() {
         val now = _state.value ?: return
         if (now.step != SignupStep.PHONE || !now.canGoBack) return
         update { copy(step = SignupStep.SELECTION, message = null) }
@@ -214,7 +232,7 @@ class Signup(
     }
 
     /** "Send Code". One request, whatever comes of it. */
-    fun sendCode() {
+    override fun sendCode() {
         val now = _state.value ?: return
         if (now.step != SignupStep.PHONE || now.isSending) return
         val number = PhoneNumberRules.e164(now.phoneInput)
@@ -245,14 +263,13 @@ class Signup(
 
     // Code
 
-    /** Keeps the first six digits of whatever was typed or pasted. */
-    fun typeCode(text: String) = update {
-        val digits = text.filter { it in '0'..'9' }.take(SignupState.CODE_LENGTH)
+    override fun typeCode(text: String) = update {
+        val digits = SignupState.digitsOf(text)
         if (step != SignupStep.CODE || digits == code) this else copy(code = digits, message = null)
     }
 
     /** "Verify Code". One request, whatever comes of it. */
-    fun verifyCode() {
+    override fun verifyCode() {
         val now = _state.value ?: return
         if (now.step != SignupStep.CODE || !now.isCodeComplete || now.isVerifying) return
         update { copy(isVerifying = true, message = null) }
@@ -285,7 +302,7 @@ class Signup(
     }
 
     /** "Resend Code": back to the number. It sends nothing, that takes another "Send Code". */
-    fun resend() {
+    override fun resend() {
         val now = _state.value ?: return
         if (now.step != SignupStep.CODE || now.isVerifying || secondsUntilResend() > 0) return
         countdown?.cancel()
@@ -309,13 +326,13 @@ class Signup(
     // Join
 
     /** Has [signer] make a pubky with the code. Whatever comes of it, the code stays until a session starts. */
-    fun continueWith(signer: AuthSigner) {
+    override fun continueWith(signer: AuthSigner) {
         if (_state.value?.step != SignupStep.JOIN) return
         invite?.let { signUp(signer, it, unsaved) }
     }
 
     /** Back from the last step, the user's own way to another code: this one is forgotten. */
-    fun startOver() {
+    override fun startOver() {
         val now = _state.value ?: return
         if (now.step != SignupStep.JOIN || account.value !is AccountState.SignedOut) return
         dismissNotice()

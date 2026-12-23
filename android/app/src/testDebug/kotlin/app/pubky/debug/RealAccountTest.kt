@@ -27,6 +27,7 @@ import app.pubky.session.SessionRead
 import app.pubky.session.StoredSession
 import app.pubky.session.testPendingFlow
 import app.pubky.signup.EncryptedPendingInviteStore
+import app.pubky.signup.HomegateService
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -128,6 +129,7 @@ class RealAccountTest {
             sessions = records.sessions,
             pendingFlows = records.flows,
             invites = records.invites,
+            homegate = HomegateService({ error("no test here signs up") }),
             wallets = WalletOpener(FakeWallets()),
             inbox = AuthCallbackInbox(),
             migrationRecords = records.migrations,

@@ -56,6 +56,7 @@ import app.pubky.session.SentWrite
 import app.pubky.session.StoredSession
 import app.pubky.social.TagTarget
 import app.pubky.social.followKeys
+import app.pubky.signup.HomegateService
 import app.pubky.signup.InMemoryPendingInviteStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -162,6 +163,7 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             sessions = sessions,
             pendingFlows = InMemoryPendingFlowStore(),
             invites = InMemoryPendingInviteStore(),
+            homegate = HomegateService({ error("no test here signs up") }),
             wallets = WalletOpener(FakeWallets()),
             inbox = AuthCallbackInbox(),
             migrationRecords = MigrationRecordStore(disk.root.resolve("migration"), io),

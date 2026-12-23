@@ -67,6 +67,22 @@ class AccountCopyTest {
         }
     }
 
+    /** Only where a sign-in's would be wrong does a sign-up have a text of its own. */
+    @Test
+    fun aSignUpDiffersOnlyForBitkit() {
+        val cannot = SignInNotice.WalletNotOpened(AuthSigner.BITKIT, WalletOpenOutcome.CANNOT_SIGN_IN)
+        assertEquals(R.string.notice_bitkit_cannot_sign_up_detail, copyOf(cannot, isSignUp = true).detail)
+        val missing = SignInNotice.WalletNotOpened(AuthSigner.BITKIT, WalletOpenOutcome.NOT_INSTALLED)
+        for (notice in listOf(missing, SignInNotice.Expired, SignInNotice.Failed)) assertEquals(copyOf(notice), copyOf(notice, isSignUp = true))
+
+        fun waiting(signer: AuthSigner, isSignUp: Boolean) =
+            copyOf(AccountState.WaitingForWallet(UUID.randomUUID(), signer, finishing = false, isSignUp)).body
+        assertEquals(R.string.waiting_body_sign_up_bitkit, waiting(AuthSigner.BITKIT, isSignUp = true))
+        for ((signer, isSignUp) in listOf(AuthSigner.BITKIT to false, AuthSigner.RING to true, AuthSigner.RING to false)) {
+            assertEquals(R.string.waiting_body, waiting(signer, isSignUp))
+        }
+    }
+
     @Test
     fun everyFailedRestoreSaysWhyAndOffersARetryAndAWayOut() {
         val bodies = mapOf(

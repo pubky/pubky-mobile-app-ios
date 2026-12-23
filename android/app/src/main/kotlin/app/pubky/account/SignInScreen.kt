@@ -58,8 +58,8 @@ import app.pubky.ui.theme.PubkyTheme
 import app.pubky.ui.theme.Spacing
 
 /**
- * The sign-in screen: iOS `SignInView`, without "New here?", as Android cannot sign up yet. The footer sits at the bottom
- * where everything fits, and the whole scrolls where it does not. System back is not taken: it leaves the app.
+ * The sign-in screen: iOS `SignInView`. The footer sits at the bottom where everything fits, and the whole scrolls where it
+ * does not. System back is not taken: it leaves the app.
  *
  * One call for signed out and [isStarting], so that its buttons stay the same ones, and keep TalkBack's focus, while a
  * notice comes or goes and while a sign-in starts.
@@ -69,6 +69,7 @@ fun SignInScreen(
     notice: SignInNotice?,
     isStarting: Boolean,
     signIn: (AuthSigner) -> Unit,
+    newHere: () -> Unit,
     getWallet: (AuthSigner) -> Unit,
     openLink: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -111,6 +112,15 @@ fun SignInScreen(
                     SignerButton(R.string.sign_in_bitkit, R.drawable.ic_bitkit, isStarting, TestTags.SIGN_IN_BITKIT) {
                         signIn(AuthSigner.BITKIT)
                     }
+                    PubkyButton(
+                        text = stringResource(R.string.sign_up_new_here),
+                        onClick = newHere,
+                        variant = PubkyButtonVariant.Secondary,
+                        size = PubkyButtonSize.Large,
+                        enabled = !isStarting,
+                        icon = R.drawable.ic_user_round_plus,
+                        modifier = Modifier.testTag(TestTags.SIGN_IN_NEW_HERE),
+                    )
                 }
                 // Two spacers: where the column scrolls a weight is given no height, whatever its minimum.
                 Spacer(Modifier.height(Spacing.s8))
@@ -153,7 +163,7 @@ private fun SignerButton(label: Int, icon: Int, isStarting: Boolean, tag: String
 
 /** Both texts are live regions, so TalkBack says a notice that appears or changes without moving its focus. */
 @Composable
-private fun NoticeCard(copy: SignInNoticeCopy, getWallet: (AuthSigner) -> Unit, modifier: Modifier) {
+internal fun NoticeCard(copy: SignInNoticeCopy, getWallet: (AuthSigner) -> Unit, modifier: Modifier = Modifier) {
     Panel(Spacing.s2, modifier.testTag(TestTags.SIGN_IN_NOTICE)) {
         Text(
             text = stringResource(copy.title),
@@ -221,7 +231,7 @@ private val TitleStyle =
 @Preview(widthDp = 320, heightDp = 480, fontScale = 2f)
 @Composable
 private fun SignedOutPreview() {
-    PubkyTheme { SignInScreen(notice = null, isStarting = false, signIn = {}, getWallet = {}, openLink = {}) }
+    PubkyTheme { SignInScreen(notice = null, isStarting = false, signIn = {}, newHere = {}, getWallet = {}, openLink = {}) }
 }
 
 @Preview(widthDp = 375, heightDp = 812)
@@ -232,6 +242,7 @@ private fun MissingWalletPreview() {
             notice = SignInNotice.WalletNotOpened(AuthSigner.RING, WalletOpenOutcome.NOT_INSTALLED),
             isStarting = false,
             signIn = {},
+            newHere = {},
             getWallet = {},
             openLink = {},
         )

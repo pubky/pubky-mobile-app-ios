@@ -336,6 +336,7 @@ object TestTags {
     const val SIGN_IN_TITLE = "signIn.title"
     const val SIGN_IN_RING = "signIn.ring"
     const val SIGN_IN_BITKIT = "signIn.bitkit"
+    const val SIGN_IN_NEW_HERE = "signIn.join"
     const val SIGN_IN_NOTICE = "signIn.notice"
     const val SIGN_IN_NOTICE_TITLE = "signIn.notice.title"
     const val SIGN_IN_NOTICE_DETAIL = "signIn.notice.detail"
@@ -347,6 +348,33 @@ object TestTags {
 
     /** A company or social link in the footer, by its `FooterLink`. */
     fun signInFooterLink(name: String): String = "signIn.footer.$name"
+
+    // Signing up. A step has a screen's tag of its own; what several of them have is tagged once.
+    const val SCREEN_SIGN_UP = "screen.signUp"
+    const val SCREEN_SIGN_UP_PHONE = "screen.signUp.phone"
+    const val SCREEN_SIGN_UP_CODE = "screen.signUp.code"
+    const val SCREEN_JOIN = "screen.join"
+    const val SIGN_UP_TITLE = "signUp.title"
+    const val SIGN_UP_SUBTITLE = "signUp.subtitle"
+    const val SIGN_UP_MESSAGE = "signUp.message"
+    const val SIGN_UP_BACK = "signUp.back"
+    const val SIGN_UP_CHECKING = "signUp.checking"
+    const val SIGN_UP_UNAVAILABLE = "signUp.unavailable"
+    const val SIGN_UP_RECEIVE_CODE = "signUp.receiveCode"
+    const val SIGN_UP_LEGAL_TERMS = "signUp.legal.terms"
+    const val SIGN_UP_LEGAL_POWERED_BY = "signUp.legal.poweredBy"
+    const val SIGN_UP_PHONE = "signUp.phone"
+    const val SIGN_UP_PHONE_VALID = "signUp.phone.valid"
+    const val SIGN_UP_SEND_CODE = "signUp.sendCode"
+    const val SIGN_UP_CODE = "signUp.code"
+    const val SIGN_UP_RESEND = "signUp.resend"
+    const val SIGN_UP_VERIFY = "signUp.verify"
+    const val JOIN_GET_RING = "join.getRing"
+    const val JOIN_KEYCHAINS = "join.keychains"
+    const val JOIN_RING = "join.ring"
+    const val JOIN_BITKIT = "join.bitkit"
+    const val JOIN_BITKIT_RETURN = "join.bitkit.return"
+    const val JOIN_BACK = "join.back"
 
     // The screens between signing in and signed in: one layout, so its parts are tagged once.
     const val SCREEN_RESTORING = "screen.restoring"
