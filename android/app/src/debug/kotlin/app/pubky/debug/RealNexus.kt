@@ -15,6 +15,7 @@ import app.pubky.pictures.PictureHttp
 import app.pubky.pictures.PictureSource
 import app.pubky.pictures.PictureUrls
 import app.pubky.pictures.Pictures
+import app.pubky.search.RecentSearchStore
 import java.io.File
 
 /**
@@ -38,7 +39,8 @@ class RealNexus(context: Context, transport: NexusTransport = OkHttpNexusTranspo
     )
 
     /** For one account graph, whose [composers] write for it; the one before has ended. */
-    fun accountFeed(composers: Composers.Factory) = AccountFeed(repository, NexusConfiguration.PRODUCTION.moderation, pictures, composers = composers)
+    fun accountFeed(composers: Composers.Factory, recentSearches: RecentSearchStore? = null) =
+        AccountFeed(repository, NexusConfiguration.PRODUCTION.moderation, pictures, composers = composers, recentSearches = recentSearches)
 
     companion object {
         /** A name only this build has: `check<Variant>SyntheticFeed` looks for it. */

@@ -43,6 +43,7 @@ import app.pubky.home.TagShape
 import app.pubky.home.TagStyle
 import app.pubky.home.shortPubky
 import app.pubky.home.tagColour
+import app.pubky.home.tagPhrase
 import app.pubky.nexus.HotTimeframe
 import app.pubky.nexus.NexusHotTag
 import app.pubky.nexus.NexusPolicy
@@ -154,18 +155,23 @@ private fun Taggers(tag: NexusHotTag, details: Map<String, NexusUserDetails>, op
     }
 }
 
-/** A tag of the cloud and how many posts carry it (iOS `TagChipView`): 32 dp high to look at and 48 dp to touch. */
+/** A tag of the cloud and how many posts carry it. */
 @Composable
-internal fun HotTagChip(tag: NexusHotTag, open: ((String) -> Unit)?) {
+internal fun HotTagChip(tag: NexusHotTag, open: ((String) -> Unit)?) =
+    TagButton(NexusTag(tag.label, emptyList(), tag.taggedCount), TestTags.tagChip(tag.label), open)
+
+/** A tag that leads somewhere (iOS `TagChipView`): 32 dp high to look at and 48 dp to touch. With a count of 0 it shows and says none. */
+@Composable
+internal fun TagButton(tag: NexusTag, testTag: String, open: ((String) -> Unit)?) {
     val interactions = remember { MutableInteractionSource() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
-            .testTag(TestTags.tagChip(tag.label))
+            .testTag(testTag)
             .defaultMinSize(TARGET, TARGET)
             .then(if (open == null) Modifier.semantics(mergeDescendants = true) {} else Modifier.clickable(interactions, indication = null, role = Role.Button) { open(tag.label) }),
     ) {
-        TagLabel(NexusTag(tag.label, emptyList(), tag.taggedCount), Modifier.clip(TagShape).indication(interactions, ripple()))
+        TagLabel(tag, Modifier.clip(TagShape).indication(interactions, ripple()), spoken = if (tag.taggersCount > 0) tagPhrase(tag) else tag.label)
     }
 }
 

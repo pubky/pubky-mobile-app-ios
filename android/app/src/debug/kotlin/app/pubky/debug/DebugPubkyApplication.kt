@@ -16,6 +16,7 @@ import app.pubky.attachments.AttachmentScratch
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.navigation.PubkyApp
 import app.pubky.rustadapter.RustSocialObjects
+import app.pubky.search.RecentSearchStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
@@ -33,7 +34,8 @@ import java.io.File
  * on an empty cache and the failed refresh on a cached one; `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do
  * the same for the requests for a single post and for a post's first replies, and `pubky.synthetic.failProfiles` for a
  * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail, and
- * `pubky.synthetic.failHot` the next N requests for hot tags or active people. See android/README.md, "Synthetic feed".
+ * `pubky.synthetic.failHot` the next N requests for hot tags or active people. `pubky.synthetic.failSearch` makes the next N
+ * requests of a search fail: a text makes three. See android/README.md, "Synthetic feed".
  * `--es pubky.synthetic.write <script>` says what becomes of a post that is published ([ScriptedWrites]).
  * A launch with any of these and without `pubky.account` shows the synthetic feed, also when the real account is remembered.
  *
@@ -50,7 +52,9 @@ class DebugPubkyApplication : PubkyApplication() {
     override fun createContainer(): AppContainer {
         val drafts = ComposerDraftStore(File(noBackupFilesDir, ScriptedWrites.DRAFTS_DIRECTORY_NAME))
         // Never cancelled: its composer lives as long as the process.
-        return AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus, login = scriptedWrites.login, composers = scriptedWrites.composers(drafts, MainScope(), AttachmentScratch.of(this))))
+        val composers = scriptedWrites.composers(drafts, MainScope(), AttachmentScratch.of(this))
+        val recentSearches = RecentSearchStore(File(noBackupFilesDir, "recent-searches-synthetic"))
+        return AppContainer(syntheticHomeFeed(cacheDir, syntheticNexus, login = scriptedWrites.login, composers = composers, recentSearches = recentSearches))
     }
 
     /** The account a launch asked for with [AccountScript.EXTRA], until a launch without it. Main thread only. */
@@ -87,7 +91,7 @@ class DebugPubkyApplication : PubkyApplication() {
         val account = realAccount ?: AccountGraph.on(this, scope, container.authCallbacks, container.publicReads).also {
             realAccount = it
             // The one place where a build writes to a real homeserver.
-            it.feed = realNexus.value.accountFeed(it.composers(RustSocialObjects))
+            it.feed = realNexus.value.accountFeed(it.composers(RustSocialObjects), it.recentSearches)
             it.engine.start()
         }
         if (signsOut) scope.launch { account.engine.signOutOnceSettled() }
@@ -138,6 +142,7 @@ class DebugPubkyApplication : PubkyApplication() {
             if (extras.containsKey(EXTRA_FAIL_PROFILES)) script.profilesToFail.set(extras.getInt(EXTRA_FAIL_PROFILES))
             if (extras.containsKey(EXTRA_FAIL_REPLIES)) script.repliesToFail.set(extras.getInt(EXTRA_FAIL_REPLIES))
             if (extras.containsKey(EXTRA_FAIL_HOT)) script.hotToFail.set(extras.getInt(EXTRA_FAIL_HOT))
+            if (extras.containsKey(EXTRA_FAIL_SEARCH)) script.searchesToFail.set(extras.getInt(EXTRA_FAIL_SEARCH))
             extras.getString(ScriptedWrites.EXTRA)?.let(::choose)
         }
 
@@ -190,5 +195,6 @@ class DebugPubkyApplication : PubkyApplication() {
         const val EXTRA_FAIL_POSTS = "pubky.synthetic.failPosts"
         const val EXTRA_FAIL_PROFILES = "pubky.synthetic.failProfiles"
         const val EXTRA_FAIL_REPLIES = "pubky.synthetic.failReplies"
+        const val EXTRA_FAIL_SEARCH = "pubky.synthetic.failSearch"
     }
 }

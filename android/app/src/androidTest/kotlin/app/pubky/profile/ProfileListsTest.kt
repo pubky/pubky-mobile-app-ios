@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.pubky.home.LocalOpenTag
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
@@ -34,8 +35,16 @@ import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.NexusUser
 import app.pubky.nexus.UserStreamSource
 import app.pubky.nexus.V1MediaNames
+import app.pubky.social.LocalTagging
+import app.pubky.social.OwnTags
+import app.pubky.social.SocialWrites
+import app.pubky.social.TagTarget
+import app.pubky.social.Tagging
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -166,6 +175,43 @@ class ProfileListsTest {
         }
     }
 
+    /** At 320 dp and twice the text size, for a tag that is a label and for one the viewer can add or remove. */
+    @Test
+    fun theSearchButtonBesideALongTagKeepsItsTarget() {
+        val label = "wide-mowing-machines"
+        val tag = """{"label":"$label","taggers":["tagger1"],"taggers_count":1,"relationship":false}"""
+        val reader = reader { url -> if ("/tags" in url) listOf(tag) else emptyList() }
+        val holder = ProfileTagsViewModel(reader, PUBKY)
+        val scope = CoroutineScope(Job())
+        val toggled = Tagging(OwnTags(reader), reader, NoWrites, scope) { it }
+        var tagging by mutableStateOf<Tagging?>(null)
+        val opened = mutableListOf<String>()
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalDensity provides Density(LocalDensity.current.density, 2f),
+                LocalTagging provides tagging,
+                LocalOpenTag provides { opened += it },
+            ) {
+                PubkyTheme { Box(Modifier.requiredWidth(320.dp)) { TaggedList(holder, known(), tags) {} } }
+            }
+        }
+        waitFor(TestTags.profileSearchTag(label))
+        for (writer in listOf(null, toggled)) {
+            compose.runOnIdle { tagging = writer }
+            val kind = if (writer == null) "a label" else "a chip"
+            val row = bounds(TestTags.profileTag(label))
+            val chip = bounds(TestTags.profileTagLabel(label))
+            val button = bounds(TestTags.profileSearchTag(label))
+            assertTrue("$kind: $button", button.width.value >= 47.5f && button.height.value >= 47.5f)
+            assertTrue("$kind: $button in $row", button.right.value <= row.right.value + 0.5f)
+            assertTrue("$kind: $chip beside $button", chip.right.value <= button.left.value + 0.5f)
+            assertTrue("$kind takes the rest: $chip", chip.width.value >= 150f)
+        }
+        compose.onNodeWithTag(TestTags.profileSearchTag(label)).performClick()
+        compose.runOnIdle { assertEquals(listOf(label), opened) }
+        scope.cancel()
+    }
+
     @Test
     fun aFailedFirstPageOfTagsSaysSoAndItsRetryLoadsThem() {
         var failing = true
@@ -224,6 +270,16 @@ class ProfileListsTest {
         }
         val endpoints = NexusEndpoints(NexusConfiguration("https://nexus.invalid", "https://nexus.invalid/static"))
         return NexusReader("viewer", NexusRepository(NexusClient(transport), endpoints, noMedia, NexusCache(directory)))
+    }
+
+    private object NoWrites : SocialWrites {
+        override suspend fun follow(pubky: String) = Unit
+
+        override suspend fun unfollow(pubky: String) = Unit
+
+        override suspend fun tag(target: TagTarget, label: String) = Unit
+
+        override suspend fun untag(target: TagTarget, label: String) = Unit
     }
 
     private companion object {

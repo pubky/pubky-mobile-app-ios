@@ -14,6 +14,7 @@ import app.pubky.preferences.ViewerPreferencesState.Unavailable
 import app.pubky.preferences.ViewerPreferencesStore
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.PublicReadException
+import app.pubky.search.RecentSearchStore
 import app.pubky.session.FakeSession
 import app.pubky.session.InMemoryPendingFlowStore
 import app.pubky.session.InMemorySessionStore
@@ -61,6 +62,7 @@ class AccountGraphTest(private val isImmediate: Boolean) {
         val publicReads = mutableListOf<String>()
         val attachments = AttachmentScratch(disk.root.resolve("attachments"))
         val drafts = ComposerDraftStore(disk.root.resolve("composer-drafts"), io)
+        val searches = RecentSearchStore(disk.root.resolve("recent-searches"), io)
         val graph = AccountGraph(
             scope = scope,
             client = client,
@@ -73,6 +75,7 @@ class AccountGraphTest(private val isImmediate: Boolean) {
             preferencesStore = ViewerPreferencesStore(disk.root.resolve("viewer-preferences"), io),
             drafts = drafts,
             attachments = attachments,
+            recentSearches = searches,
             getPublic = {
                 publicReads += it
                 if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound()
@@ -298,6 +301,25 @@ class AccountGraphTest(private val isImmediate: Boolean) {
         process.drafts.write(PUBKY, draft)
         signIn(process, session(OTHER))
         assertNull("as every other record of it", process.drafts.read(PUBKY))
+    }
+
+    /** iOS's `AccountScope`: only its sign-out clears the recent searches, and then those of every account. */
+    @Test
+    fun recentSearchesStayWhenALoginEndsByItselfAndForAnotherAccountAndGoWithASignOut() = onProcess { process ->
+        suspend fun saved(pubky: String) = process.searches.of(pubky).also { it.load() }.terms.value
+        val refused = restore(process, session())
+        process.searches.of(PUBKY).remember("first")
+        refused.text = { throw GrantException.AuthRejected() }
+        process.graph.onReturn()
+        runCurrent()
+        assertEquals(AccountState.SignedOut(), process.state)
+        signIn(process, session(OTHER))
+        process.searches.of(OTHER).remember("second")
+        assertEquals(listOf("first") to listOf("second"), saved(PUBKY) to saved(OTHER))
+
+        process.graph.engine.signOut()
+        runCurrent()
+        assertEquals(emptyList<String>() to emptyList<String>(), saved(PUBKY) to saved(OTHER))
     }
 
     @Test

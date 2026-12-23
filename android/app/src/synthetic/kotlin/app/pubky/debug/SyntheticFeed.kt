@@ -6,6 +6,7 @@ import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.V1MediaNames
 import app.pubky.pictures.PictureSource
+import app.pubky.search.RecentSearchStore
 import app.pubky.session.SessionLogin
 import java.io.File
 
@@ -22,6 +23,7 @@ fun syntheticHomeFeed(
     /** The debug build's, which can write; the benchmark's feed is only read. */
     login: SessionLogin = SessionLogin(SyntheticNexus.VIEWER.id, epoch = 0),
     composers: Composers.Factory? = null,
+    recentSearches: RecentSearchStore? = null,
 ): HomeFeedSource = HomeFeedSource(
     viewer = SyntheticNexus.VIEWER.id,
     transport = nexus,
@@ -32,6 +34,7 @@ fun syntheticHomeFeed(
     policy = policy,
     login = login,
     composers = composers,
+    recentSearches = recentSearches,
 )
 
 /**

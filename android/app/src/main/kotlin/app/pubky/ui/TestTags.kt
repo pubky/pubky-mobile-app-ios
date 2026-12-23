@@ -55,6 +55,24 @@ object TestTags {
 
     fun hotTagger(label: String, pubky: String): String = "hot.tagger.$label.$pubky"
 
+    // Search: its field with the chosen tags, what it offers, and what it found (its list, the spinner of a part of it, the error, nothing found).
+    const val SEARCH_FIELD = "search.field"
+    const val SEARCH_SPINNER = "search.spinner"
+    const val SEARCH_CLEAR = "search.clear"
+    const val SEARCH_BACK = "search.back"
+    const val SEARCH_CLEAR_RECENT = "search.clearRecent"
+    val SEARCH = ListTags("search")
+
+    fun searchTag(label: String): String = "search.tag.$label"
+
+    fun searchRemoveTag(label: String): String = "search.removeTag.$label"
+
+    fun searchRecent(term: String): String = "search.recent.$term"
+
+    fun searchFoundTag(label: String): String = "search.foundTag.$label"
+
+    fun searchPerson(pubky: String): String = "search.person.$pubky"
+
     // A post card, by the post's composite id (`author:id`), and its parts.
     fun postCard(compositeId: String): String = "post.card.$compositeId"
 
@@ -242,6 +260,8 @@ object TestTags {
 
     /** The tag itself in its row. */
     fun profileTagLabel(label: String): String = "profile.tagLabel.$label"
+
+    fun profileSearchTag(label: String): String = "profile.searchTag.$label"
 
     fun tagger(label: String, pubky: String): String = "profile.tagger.$label.$pubky"
 

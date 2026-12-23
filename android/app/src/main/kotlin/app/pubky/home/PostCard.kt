@@ -505,7 +505,7 @@ internal fun RepostedPost(original: TimelinePost, mentionNames: MentionNames?, t
 }
 
 /** Draws links as links that lead nowhere. */
-internal val INERT_LINKS = PostLinkHandler(openPost = {}, openProfile = {}, openWeb = {})
+internal val INERT_LINKS = PostLinkHandler(openPost = {}, openProfile = {}, openTag = {}, openWeb = {})
 
 /** What a preview shows under its author's row: the text and attachments of [post], or its article or collection. */
 @Composable
@@ -614,8 +614,7 @@ internal fun Tags(tags: List<NexusTag>) {
 
 /** One tag and its count, as [Tags] draws it; with a border when it [isOwn], the viewer's too. */
 @Composable
-internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier, isOwn: Boolean = false) {
-    val spoken = tagPhrase(tag)
+internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier, isOwn: Boolean = false, spoken: String = tagPhrase(tag)) {
     val colour = remember(tag.label) { tagColour(tag.label) }
     Row(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -628,7 +627,15 @@ internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier, isOwn: Boole
             .padding(horizontal = Spacing.s3, vertical = 6.dp)
             .spokenText(spoken),
     ) {
-        Text(tag.label, style = TagStyle, color = PubkyColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Measured after the count, which a long label would push out.
+        Text(
+            tag.label,
+            style = TagStyle,
+            color = PubkyColors.Foreground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
         if (tag.taggersCount > 0) {
             Text(tag.taggersCount.toString(), style = TagStyle.copy(fontWeight = FontWeight.Medium), color = PubkyColors.Foreground.copy(alpha = 0.5f))
         }

@@ -171,7 +171,9 @@ class HomeFeedJourneyTest {
         list().performScrollToKey(ids[3])
         compose.waitForIdle()
         val top = card(ids[3]).getBoundsInRoot().top
-        val requests = nexus.requests.size
+        // Search asks for the tags it offers.
+        fun asked() = nexus.requests.count { "/v1/tags/hot" !in it.url }
+        val requests = asked()
 
         compose.onNodeWithTag(TestTags.TAB_SEARCH).performClick()
         compose.onNodeWithTag(TestTags.SCREEN_SEARCH).assertIsDisplayed()
@@ -179,7 +181,7 @@ class HomeFeedJourneyTest {
         waitFor { exists(TestTags.postCard(ids[3])) }
 
         assertEquals(top, card(ids[3]).getBoundsInRoot().top)
-        assertEquals(requests, nexus.requests.size)
+        assertEquals(requests, asked())
     }
 
     /** As iOS's list does when its end comes back into view: the failed page is asked for again, once. */

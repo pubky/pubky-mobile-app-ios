@@ -14,7 +14,7 @@ import org.junit.Test
 
 class PostLinkHandlerTest {
     @Test
-    fun everyLinkButATagsCanBeUsed() {
+    fun everyLinkCanBeUsedWhereSomethingOpensIt() {
         val opened = mutableListOf<WebUrl>()
         val posts = mutableListOf<PostLink.Post>()
         val profiles = mutableListOf<PostLink.Profile>()
@@ -26,7 +26,10 @@ class PostLinkHandlerTest {
         checkNotNull(handler.actionFor(profile)).invoke()
         assertEquals(listOf(profile), profiles)
         assertNull("where no profile can be opened", PostLinkHandler { opened += it }.actionFor(profile))
-        assertNull(handler.actionFor(PostLink.Tag("pubky")))
+        assertNull("where no tag can be searched for", handler.actionFor(PostLink.Tag("pubky")))
+        val tags = mutableListOf<String>()
+        checkNotNull(PostLinkHandler(openTag = { tags += it }) { opened += it }.actionFor(PostLink.Tag("pubky"))).invoke()
+        assertEquals(listOf("pubky"), tags)
         val post = PostLink.Post(Fixtures.AUTHOR_A, "P1")
         checkNotNull(handler.actionFor(post)).invoke()
         assertEquals(listOf(post), posts)

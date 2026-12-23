@@ -347,6 +347,31 @@ class SyntheticNexusTest {
 
     /** The feed mixes both file formats, in posts and in the posts they repost. */
     @Test
+    fun searchFindsTagsPeopleAndPostsAndFailsWhenTheScriptSaysSo() = runTest(timeout = 10.seconds) {
+        val nexus = source(SyntheticNexus.Script(failOlderPages = emptySet(), newPostsPerRefresh = 0, failSearch = 1))
+        val repository = repository(nexus)
+        val viewer = SyntheticNexus.VIEWER.id
+        suspend fun <T> read(ask: suspend (epoch: Long) -> T): T = NexusReader(viewer, repository).read { _, epoch -> ask(epoch) }
+        assertTrue(runCatching { repository.searchTags("synth") }.exceptionOrNull() is NexusException.Network)
+        assertEquals(listOf("synthetic"), repository.searchTags("synth"))
+        assertEquals(listOf(SyntheticNexus.ADA.id), read { repository.searchUsersByName("fixture", viewer, it) }.map { it.id })
+        val posts = read { repository.searchPosts("SYNTHETIC POST 2", viewer, it) }
+        assertEquals(nexus.foundIds("synthetic post 2").take(10), posts.map { it.details.compositeId })
+        assertTrue(posts.isNotEmpty())
+        assertEquals(emptyList<TimelinePost>(), read { repository.searchPosts("a+b, of nothing", viewer, it) })
+        assertEquals(3, read { repository.fetchSearchHotTags(viewer, it) }.size)
+
+        // One label, two, and one that every post carries, so that its list has a second page.
+        for (tags in listOf(listOf("synthetic"), listOf("synthetic", "pubky"), listOf("topic-08"))) {
+            val filter = FeedFilter(reach = FeedReach.ALL, tags = tags)
+            val listed = nexus.listedIds(filter)
+            assertEquals("$tags", listed.take(SyntheticNexus.PAGE), read { repository.fetchTimeline(filter, viewer, it) }.posts.map { it.details.compositeId })
+            if (tags.first().startsWith("topic")) assertTrue(listed.size > SyntheticNexus.PAGE)
+        }
+        assertEquals(3, read { repository.searchUsersByTags(listOf("synthetic"), viewer, it) }.size)
+    }
+
+    @Test
     fun everyAttachmentIsResolvedAndOnlyLegacyOnesAreLookedUp() = runTest(timeout = 10.seconds) {
         val nexus = source()
         val posts = repository(nexus).fetchPosts(nexus.compositeIds, SyntheticNexus.VIEWER.id).posts
