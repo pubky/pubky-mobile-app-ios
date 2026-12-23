@@ -265,9 +265,9 @@ class VideoCleanerTest {
             "a movie that announces fragments" to { movieBoxes = listOf(box("mvex", box("trex", ints(0, 1, 1, 0, 0, 0)))) },
             "an unknown box in the video's description" to { video.entry = hevcEntry(box("vndr", text(MARKER))) },
             "an unknown box in the sound's description" to { audio.entry = aacEntry(box("vndr", text(MARKER))) },
-            "a colour profile" to { video.entry = avcEntry(box("colr", text("prof"), text(MARKER))) },
+            "a colour profile" to { video.avc(avcEntry(box("colr", text("prof"), text(MARKER)))) },
             "another video codec" to { video.entry = videoEntry("av01", box("av1C", ByteArray(4))) },
-            "encrypted video" to { video.entry = videoEntry("encv", box("avcC", AVC_CONFIGURATION)) },
+            "encrypted video" to { video.avc(videoEntry("encv", box("avcC", AVC_CONFIGURATION))) },
             "another audio codec" to { audio.entry = aacEntry(type = "samr") },
             "MP3 as MPEG-4 audio" to {
                 audio.entry = box("mp4a", ByteArray(6), shorts(1, 0, 0, 0, 0, 2, 16, 0, 0), ints(48000 shl 16), box("esds", descriptors(bytes(0x11, 0x90), objectType = 0x6B)))
@@ -275,13 +275,13 @@ class VideoCleanerTest {
             "QuickTime's audio fields" to { audio.entry = aacEntry(version = 1) },
             "a layout of channels with room for text" to { audio.entry = aacEntry(configuration = bytes(0x11, 0x80)) },
             "text after the sound's configuration" to { audio.entry = aacEntry(configuration = bytes(0x11, 0x90) + text(MARKER)) },
-            "text after H.264's configuration" to { video.entry = videoEntry("avc1", box("avcC", AVC_CONFIGURATION, text(MARKER))) },
+            "text after H.264's configuration" to { video.avc(videoEntry("avc1", box("avcC", AVC_CONFIGURATION, text(MARKER)))) },
             "text after HEVC's configuration" to { video.entry = videoEntry("hvc1", box("hvcC", hevcConfiguration(), text(MARKER))) },
             "text after the sound's fields" to { audio.entry = aacEntry(configuration = bytes(0x11, 0x90) + text("Pixel9")) },
             "text after the sound's extension" to { audio.entry = aacEntry(configuration = bytes(0x11, 0x90, 0x56, 0xE5, 0) + text("Px9")) },
             "a sound that needs another coder" to { audio.entry = aacEntry(configuration = bytes(0x11, 0x92)) },
             "H.264's extension in the baseline profile" to {
-                video.entry = videoEntry("avc1", box("avcC", AVC_CONFIGURATION.copyOf().also { bytes(66).copyInto(it, 1); bytes(66).copyInto(it, 9) }))
+                video.avc(videoEntry("avc1", box("avcC", AVC_CONFIGURATION.copyOf().also { bytes(66).copyInto(it, 1); bytes(66).copyInto(it, 9) })))
             },
             "a movie at twice the speed" to { rate = 0x20000 },
             "a message with text in HEVC's configuration" to {
@@ -289,7 +289,7 @@ class VideoCleanerTest {
             },
             "text after a message about light" to { video.entry = videoEntry("hvc1", box("hvcC", hevcConfiguration(TestMp4.LIGHT_MESSAGE + text(MARKER)))) },
             "a unit that is no parameter set" to {
-                video.entry = videoEntry("avc1", box("avcC", AVC_CONFIGURATION.copyOf().also { it[8] = 6 }))
+                video.avc(videoEntry("avc1", box("avcC", AVC_CONFIGURATION.copyOf().also { it[8] = 6 })))
             },
             "samples in another file" to { video.dataReference = box("url ", ints(0), text("file:///$MARKER")) },
             "two videos" to { tracks = listOf(video, TestMp4().video, audio) },
@@ -372,7 +372,7 @@ class VideoCleanerTest {
                 video.entry = videoEntry("hvc1", box("hvcC", hevcConfiguration(profile = TestMp4.PROFILE.copyOf().also { it[7] = 1 })))
             },
             "H.264's profile as its parameter set does not have it" to {
-                video.entry = videoEntry("avc1", box("avcC", AVC_CONFIGURATION.copyOf().also { it[2] = 'G'.code.toByte() }))
+                video.avc(videoEntry("avc1", box("avcC", AVC_CONFIGURATION.copyOf().also { it[2] = 'G'.code.toByte() })))
             },
             "a display that is text" to { video.entry = hevcOf(box("mdcv", text(MARKER + MARKER).copyOf(24))) },
             "a display darker at its brightest" to { video.entry = hevcOf(box("mdcv", ByteArray(16), ints(1, 2))) },
@@ -385,7 +385,7 @@ class VideoCleanerTest {
             "brightness that is text" to { video.entry = hevcOf(box("clli", text("GPS+"))) },
             "surroundings that are text" to { video.entry = hevcOf(box("amve", text("GPS+47.3"))) },
             "two movies" to { trailer = box("moov") },
-            "two configurations" to { video.entry = avcEntry(box("avcC", AVC_CONFIGURATION)) },
+            "two configurations" to { video.avc(avcEntry(box("avcC", AVC_CONFIGURATION))) },
         )
         for ((what, change) in refusals) assertRefused(what, DAMAGED, change)
     }
@@ -639,7 +639,12 @@ class VideoCleanerTest {
         assertRefused("a full disk", FAILED, staged, full)
         assertRefused("a disk that is full at the end, too, when a refusal is on its way", DAMAGED, staged(brokenAtItsEnd()), failingAtClose())
         assertRefused("a disk that is full at the end", FAILED, staged(TestMp4().build()), failingAtClose())
-        for (failure in listOf(IllegalStateException(MARKER), SecurityException(MARKER))) {
+        val cancellation = CancellationException(MARKER).apply {
+            initCause(IOException(MARKER))
+            addSuppressed(IOException(MARKER))
+        }
+        // The last one is no cancellation of the caller's, who still waits.
+        for (failure in listOf(IllegalStateException(MARKER), SecurityException(MARKER), cancellation)) {
             assertRefused("another failure at the end", FAILED, staged(TestMp4().build()), failingAtClose { failure })
             assertRefused("and with a refusal on its way", DAMAGED, staged(brokenAtItsEnd()), failingAtClose { failure })
         }

@@ -85,8 +85,10 @@ class VideoCleaner(private val scratch: AttachmentScratch, private val dispatche
             // Nothing of the input is needed any more, so its end cannot fail a clean file either.
             quietly(input::close)
         }
-    } catch (cancelled: CancellationException) {
-        throw cancelled
+    } catch (_: CancellationException) {
+        // The caller's own, unchanged. One that a stream throws by itself is a failure like any other.
+        context.ensureActive()
+        refuse(VideoCleaningException.Reason.FAILED)
     } catch (_: IOException) {
         // Its text can hold the path, and so can that of whatever else a stream throws.
         refuse(VideoCleaningException.Reason.FAILED)
