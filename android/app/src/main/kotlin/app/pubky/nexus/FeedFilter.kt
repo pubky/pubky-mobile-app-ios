@@ -43,6 +43,8 @@ data class FeedFilter(
     /** With [author]: their replies (`source=author_replies`) instead of their posts. */
     val authorReplies: Boolean = false,
 ) {
+    override fun toString(): String = "FeedFilter(<redacted>)"
+
     /** Popularity streams page by offset; timeline streams by `indexed_at` cursor. */
     val pagesByOffset: Boolean get() = sort == FeedSort.POPULARITY
 

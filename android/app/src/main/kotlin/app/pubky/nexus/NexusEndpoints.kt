@@ -53,6 +53,8 @@ data class PostStreamQuery(
     val start: Long? = null,
     val end: Long? = null,
 ) {
+    override fun toString(): String = "PostStreamQuery(<redacted>)"
+
     val queryItems: List<Pair<String, String>>
         get() {
             val items = mutableListOf("source" to source.wire)

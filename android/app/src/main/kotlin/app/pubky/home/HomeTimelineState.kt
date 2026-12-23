@@ -47,13 +47,17 @@ data class HomeTimelineState(
     /** A page failed; the list can still page, and the retry row (or the next ask) tries again. */
     val pagingError: NexusException? = null,
     val generation: Int = 0,
-)
+) {
+    override fun toString(): String = "HomeTimelineState(<redacted>)"
+}
 
 /**
  * The post at the top of the visible part of the list and how far it is scrolled past, in pixels. Saved with the
  * screen's state so that a screen rebuilt after process death can return to the same post when it is shown again.
  */
-data class ScrollAnchor(val postId: String, val offset: Int)
+data class ScrollAnchor(val postId: String, val offset: Int) {
+    override fun toString(): String = "ScrollAnchor(<redacted>)"
+}
 
 /** What a load that something else cancelled leaves behind when it started from this: not loading, which only a running one is. */
 internal fun LoadPhase.unlessLoading(): LoadPhase = if (this == LoadPhase.Loading) LoadPhase.Idle else this

@@ -128,7 +128,10 @@ internal fun TaggedRow(
         tag = {
             val name = TestTags.profileTagLabel(tag.label)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                if (tagging == null) TagLabel(tag, Modifier.testTag(name)) else TagChip(tagging, target, tag, nexus, name)
+                // Measured after the button, so that a long label is shortened and the button keeps its size.
+                Box(Modifier.weight(1f, fill = false)) {
+                    if (tagging == null) TagLabel(tag, Modifier.testTag(name)) else TagChip(tagging, target, tag, nexus, name)
+                }
                 LocalOpenTag.current?.let { SearchTagButton(tag.label, it) }
             }
         },

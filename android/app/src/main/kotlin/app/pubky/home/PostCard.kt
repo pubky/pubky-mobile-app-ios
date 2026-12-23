@@ -627,7 +627,15 @@ internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier, isOwn: Boole
             .padding(horizontal = Spacing.s3, vertical = 6.dp)
             .spokenText(spoken),
     ) {
-        Text(tag.label, style = TagStyle, color = PubkyColors.Foreground, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        // Measured after the count, which a long label would push out.
+        Text(
+            tag.label,
+            style = TagStyle,
+            color = PubkyColors.Foreground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
         if (tag.taggersCount > 0) {
             Text(tag.taggersCount.toString(), style = TagStyle.copy(fontWeight = FontWeight.Medium), color = PubkyColors.Foreground.copy(alpha = 0.5f))
         }

@@ -72,7 +72,7 @@ class TimelinePage(
 
     override fun hashCode(): Int = posts.hashCode()
 
-    override fun toString(): String = "TimelinePage(posts=$posts, returned=$returned)"
+    override fun toString(): String = "TimelinePage(<redacted>)"
 }
 
 @Serializable
