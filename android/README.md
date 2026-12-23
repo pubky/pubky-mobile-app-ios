@@ -2257,6 +2257,42 @@ Tests: `ComposerAttachmentsTest`, `LocalFilesTest` and, for a sign-out during an
 published post, with files of the system's MediaStore; `ComposerScreenTest` for 320 dp with twice the text size. The system's pickers themselves
 are not opened by a test, and nothing was tried with TalkBack speaking.
 
+### Videos of the photo library
+
+`VideoCleaner` makes an MP4 without place, device and times from a staged video: iOS's `VideoRemuxer`. **No build uses it yet**, so the
+app still refuses library videos (above).
+
+It writes a new file instead of editing the copy, because that is easier to prove clean: no box is copied as it is, so what is not known has no
+way in. The output is made of constants, of numbers read from one field and written to another, of the decoder's configuration once
+its structure is checked, and of the samples of the kept tracks. `Mp4File` reads boxes, `Mp4Movie` the movie and its tables, `SampleEntries`
+the codecs, and `CleanMp4` writes: the movie first, then the samples in the order they had.
+
+- **Kept:** one video track (H.264 or HEVC) and at most one of sound (AAC): every sample byte for byte, times, edit lists, sync samples, rotation, size, pixel shape,
+  colour by number, HDR10 and Dolby Vision boxes, and the light around an iPhone's camera.
+- **Not carried over:** everything else in the movie, its tracks and around them: `udta`, `meta`, `uuid`, XMP, padding, a trailer, other
+  tracks, bytes of the media data that no kept track refers to, times of creation, names of handlers and encoders, the language, sample groups and
+  dependency hints. A 360° video loses the `uuid` box that says so, and shows flat.
+- **Refused as not known:** any other codec (AV1, H.263, AMR, Dolby Vision's own `dvh1`), an unknown box where the codec is described, an ICC profile, text in a codec's
+  configuration (x265 puts its settings there), a second video or sound, fragments, encryption, samples in another file, a changed speed, a
+  matrix that is no quarter turn, and more than 524,288 samples, 32 tracks or 1024 boxes in one place. QuickTime (`.mov`) is refused as no MP4.
+- **Refused as damaged:** a size, count or place that does not fit its box, the media data or the other tables, chunks that overlap (also with a dropped track's), a
+  box there may be one of twice, and video samples that are not whole units of their codec.
+- `moov` before or after `mdat`, several `mdat`, 64-bit sizes and `co64` are handled. Memory is bounded by the number of samples; the samples go through one 64 KiB buffer.
+- It takes a staged file and never deletes it, as on iOS. The clean one is a read-only file of the scratch; after a refusal, a cancel or a purge there is none.
+
+Known limits:
+
+- **What is inside the encoded video and sound stays, as on iOS.** Encoders put messages (SEI) between the pictures: HDR10+ and Dolby Vision
+  brightness, messages of Apple's encoder under an identifier of its own, and, in videos an app has encoded again with x264 or x265, that
+  encoder's name and settings. The format allows any text there, and some drones and dashcams are reported to put positions in it.
+- A video trimmed without encoding it again still holds the pictures its edit list hides. They are samples, and are kept.
+- When a damaged file's own tables say that other bytes are sound, nothing contradicts them, as AAC has no structure to check. For a video that takes
+  bytes missing from the media data, and then only the end of its last unit is open to it.
+
+`VideoCleanerTest` (JVM) builds files box by box: every kind of metadata with a marker that must not be in the output's bytes, every refusal, and
+3000 files changed at random with a fixed seed. `VideoCleanerOnDeviceTest` (emulator) cleans a video of the platform's own encoder and muxer and compares what the
+platform reads before and after, then plays it. No video of a real phone was tried, and no HDR one on a screen.
+
 ### Tests of the parts
 
 `AttachmentPublisherTest` (JVM: the order, both kinds of failure, sending again, two posts with one file, a cancel and the login's end),
