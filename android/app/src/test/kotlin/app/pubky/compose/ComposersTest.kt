@@ -17,6 +17,7 @@ import app.pubky.rustadapter.GrantException
 import app.pubky.session.FakeSession
 import app.pubky.session.SentWrite
 import app.pubky.session.SessionHolder
+import app.pubky.social.SocialWriteService
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -66,7 +67,10 @@ class ComposersTest {
         fun process(): Composers {
             reader = NexusReader(VIEWER, repository)
             ownPosts = OwnPosts(reader, login)
-            return Composers(PostWriteService(holder, login, FakeSocialObjects()), reader, ownPosts, store, test.backgroundScope)
+            val objects = FakeSocialObjects()
+            return Composers(
+                PostWriteService(holder, login, objects), reader, ownPosts, store, test.backgroundScope, SocialWriteService(holder, login, objects),
+            )
         }
     }
 

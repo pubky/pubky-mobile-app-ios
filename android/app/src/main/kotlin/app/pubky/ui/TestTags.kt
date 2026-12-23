@@ -75,7 +75,7 @@ object TestTags {
     const val POST_DELETE_CONFIRM = "post.delete.confirm"
     const val POST_DELETE_CANCEL = "post.delete.cancel"
 
-    /** What a deletion the homeserver refused says. */
+    /** What a deletion or a follow the homeserver refused says. */
     const val WRITE_ERROR = "write.error"
 
     /** Says what happened to accessibility services, and shows nothing. */
@@ -171,6 +171,9 @@ object TestTags {
 
     /** Someone in a list of people. */
     fun userCard(pubky: String): String = "user.card.$pubky"
+
+    /** Follows them, or stops: on their profile and in lists of people (iOS's identifier). */
+    fun followButton(pubky: String): String = "follow.$pubky"
 
     /** A tag in the Tagged tab, and one of the people who applied it. */
     fun profileTag(label: String): String = "profile.tag.$label"

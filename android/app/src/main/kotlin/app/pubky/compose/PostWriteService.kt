@@ -148,13 +148,7 @@ class PostWriteService(
         val public = send { it.listAll(publicVersions(id)) }
         val private = send { it.listAll(built { objects.privatePostUrl(login.owner, id) } + "/") }
         for (url in built { objects.postDeletion(login.owner, id, public, private) }) {
-            send { session ->
-                try {
-                    session.delete(url)
-                } catch (_: GrantException.NotFound) {
-                    // Gone, or never there.
-                }
-            }
+            send { it.deleteIfThere(url) }
         }
     }
 
@@ -184,21 +178,34 @@ class PostWriteService(
     }
 
     /** The only way to the homeserver: as [login], or not at all. */
-    private suspend fun <T> send(call: suspend (GrantSession) -> T): T = try {
-        holder.perform(login, call)
-    } catch (_: NotSignedInException) {
-        throw WriteException.NotSignedIn()
-    } catch (error: GrantException) {
-        throw writeException(error)
-    }
+    private suspend fun <T> send(call: suspend (GrantSession) -> T): T = holder.write(login, call)
+}
 
-    private inline fun <T> built(build: () -> T): T = try {
-        build()
-    } catch (_: InvalidObjectException) {
-        throw WriteException.Rejected()
-    } catch (_: SerializationException) {
-        throw WriteException.Rejected()
+/** [SessionHolder.perform] as [login], or not at all, whose failures are [WriteException]s. */
+internal suspend fun <T> SessionHolder.write(login: SessionLogin, call: suspend (GrantSession) -> T): T = try {
+    perform(login, call)
+} catch (_: NotSignedInException) {
+    throw WriteException.NotSignedIn()
+} catch (error: GrantException) {
+    throw writeException(error)
+}
+
+/** What is already gone counts as deleted. */
+internal suspend fun GrantSession.deleteIfThere(url: String) {
+    try {
+        delete(url)
+    } catch (_: GrantException.NotFound) {
+        // Gone, or never there.
     }
+}
+
+/** An object the crate refuses is a [WriteException.Rejected]. */
+internal inline fun <T> built(build: () -> T): T = try {
+    build()
+} catch (_: InvalidObjectException) {
+    throw WriteException.Rejected()
+} catch (_: SerializationException) {
+    throw WriteException.Rejected()
 }
 
 /** What the app reads of a post's stored JSON. It never writes this back: the crate edits the JSON itself. */

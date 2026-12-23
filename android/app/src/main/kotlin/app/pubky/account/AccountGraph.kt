@@ -25,6 +25,7 @@ import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.PendingFlowStore
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionStore
+import app.pubky.social.SocialWriteService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -106,7 +107,7 @@ class AccountGraph(
      * The drafts are the ones a sign-out and another account remove.
      */
     fun composers(objects: SocialObjects) = Composers.Factory { reader, ownPosts, login ->
-        Composers(PostWriteService(holder, login, objects), reader, ownPosts, drafts, scope)
+        Composers(PostWriteService(holder, login, objects), reader, ownPosts, drafts, scope, SocialWriteService(holder, login, objects))
     }
 
     /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */

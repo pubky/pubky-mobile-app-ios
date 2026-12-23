@@ -6,6 +6,8 @@ import androidx.compose.runtime.setValue
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
 import app.pubky.session.SessionLogin
+import app.pubky.social.Follows
+import app.pubky.social.SocialWrites
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -13,8 +15,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 /**
- * The one composer of a login that can be open, the notice after it, and the deletions: iOS's `ComposePresenter`, `PublishNoticeCenter` and
- * what starts `DeletedPostsModel.delete`. Part of the
+ * What a login writes with: the one composer that can be open, the notice after it, the deletions and the [follows]. iOS's `ComposePresenter`,
+ * `PublishNoticeCenter`, `FollowModel` and what starts `DeletedPostsModel.delete`. Part of the
  * login's [app.pubky.Feed], and over with it ([end]).
  *
  * It lives in [scope], which outlives the activity: a rebuilt activity finds the composer as it was, also one that is publishing, so
@@ -27,11 +29,15 @@ class Composers(
     private val ownPosts: OwnPosts,
     store: ComposerDraftStore,
     private val scope: CoroutineScope,
+    social: SocialWrites,
 ) {
     /** Makes those of a feed, of which there is one for each login. */
     fun interface Factory {
         fun composers(reader: NexusReader, ownPosts: OwnPosts, login: SessionLogin): Composers
     }
+
+    /** Whom the viewer follows and stops following. */
+    val follows = Follows(social, reader, scope)
 
     private val drafts = ComposerDrafts(store, reader, scope)
 

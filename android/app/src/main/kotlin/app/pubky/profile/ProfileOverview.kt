@@ -185,8 +185,8 @@ private fun FailedProfile(error: NexusException, retry: () -> Unit) {
 }
 
 /**
- * iOS `ProfileHeaderView` without what acts on the account: the avatar, the name, the short pubky and the follower count,
- * whether they follow the viewer, the bio, the pills that copy the pubky and share the profile, and the status.
+ * iOS `ProfileHeaderView` without Mute and what acts on the account: the avatar, the name, the short pubky and the follower count,
+ * whether they follow the viewer, the bio, the pills that copy the pubky, share the profile and follow them, and the status.
  */
 @Composable
 private fun ProfileHeader(
@@ -232,6 +232,7 @@ private fun ProfileHeader(
         }
         if (details.bio.isNotEmpty()) Bio(details.bio, mentionNames, openPost, openProfile)
         Pills(details.id, large)
+        FollowPill(user)
         ProfileStatus.line(details.status)?.let { status ->
             val words = status.text ?: status.label?.let { stringResource(it) }.orEmpty()
             Text(
@@ -464,7 +465,7 @@ private const val TAGS_SHOWN = 6
 private const val COPIED_MILLIS = 1_500L
 
 /** `text-xs/bold`: iOS's `HeaderPill`, smaller than the label of its other buttons. */
-private val PillLabel = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp)
+internal val PillLabel = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp)
 
 /** `text-base/medium`. */
 private val MediumBody = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 24.sp)

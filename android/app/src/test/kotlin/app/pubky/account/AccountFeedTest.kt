@@ -43,6 +43,7 @@ import app.pubky.session.InMemorySessionStore
 import app.pubky.session.PUBKY
 import app.pubky.session.SentWrite
 import app.pubky.session.StoredSession
+import app.pubky.social.followKeys
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +59,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.yield
+import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -610,6 +612,44 @@ class AccountFeedTest(private val isImmediate: Boolean) {
 
             compose(process, "Hello again").publish()
             runCurrent()
+            assertEquals(name, 1, next.writes.size)
+        }
+    }
+
+    /** The first of an unfollow's two requests is out when the login ends, and a follow of someone else's. */
+    @Test
+    fun aFollowThatIsOnItsWayWhenTheLoginEndsShowsWritesAndDropsNothingAfterIt() = endings.forEach { (name, end) ->
+        onProcess { process ->
+            val session = restore(process, session())
+            val answer = CompletableDeferred<Unit>()
+            session.beforeWrite = { answer.await() }
+            val before = process.composers.follows
+            before.toggle("a", nexus = true)
+            before.toggle("b", nexus = false)
+            runCurrent()
+            assertEquals(listOf("fake://$PUBKY/old/follow/a", "fake://$PUBKY/follow/b"), session.writes.map { it.url })
+
+            end(process, session)
+            val next = signIn(process, session())
+            val reader = checkNotNull(process.feed).reader
+            val keys = (followKeys("a", PUBKY) + followKeys("b", PUBKY)).distinct()
+            reader.read { repository, epoch -> for (key in keys) repository.cache.write(key, String.serializer(), key, epoch) }
+            answer.complete(Unit)
+            runCurrent()
+            before.toggle("c", nexus = false)
+            runCurrent()
+
+            assertTrue(name, before.isFollowing("a", nexus = true) && !before.isFollowing("b", nexus = false) && !before.isFollowing("c", nexus = false))
+            assertNull(name, before.lastError)
+            assertEquals(name, 2, session.writes.size)
+            assertEquals(name, emptyList<SentWrite>(), next.writes)
+            for (key in keys) assertNotNull("$name: $key", reader.read { repository, _ -> repository.cache.read(key, String.serializer()) })
+
+            val follows = process.composers.follows
+            assertFalse(name, follows.isFollowing("b", nexus = false))
+            follows.toggle("b", nexus = false)
+            runCurrent()
+            assertTrue(name, follows.isFollowing("b", nexus = false))
             assertEquals(name, 1, next.writes.size)
         }
     }

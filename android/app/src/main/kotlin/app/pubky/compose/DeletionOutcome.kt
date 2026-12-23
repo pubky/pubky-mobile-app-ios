@@ -28,7 +28,7 @@ internal fun DeletionConfirmation(composers: Composers) {
     }
 }
 
-/** Why a deletion failed and that the post is back, for five seconds or as long as an accessibility service asks for: iOS's `WriteErrorBanner`. */
+/** Why a deletion or a follow failed and that it was taken back, for five seconds or as long as an accessibility service asks for: iOS's `WriteErrorBanner`. */
 @Composable
 internal fun WriteErrorBanner(error: WriteException, dismiss: () -> Unit, modifier: Modifier = Modifier) {
     val accessibility = LocalAccessibilityManager.current
@@ -36,7 +36,7 @@ internal fun WriteErrorBanner(error: WriteException, dismiss: () -> Unit, modifi
         delay(accessibility?.calculateRecommendedTimeoutMillis(LIFETIME_MILLIS, containsText = true, containsControls = true) ?: LIFETIME_MILLIS)
         dismiss()
     }
-    val message = if (error is WriteException.NotSignedIn) R.string.post_delete_failed_session else R.string.post_delete_failed
+    val message = if (error is WriteException.NotSignedIn) R.string.write_failed_session else R.string.write_failed
     Banner(R.drawable.ic_triangle_alert, PubkyColors.Destructive, stringResource(message), dismiss, modifier.testTag(TestTags.WRITE_ERROR))
 }
 

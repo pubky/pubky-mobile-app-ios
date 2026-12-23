@@ -2,8 +2,10 @@ package app.pubky.rustadapter
 
 import app.pubky.rustadapter.ffi.SpecsException
 import app.pubky.rustadapter.ffi.V1PostObject
+import app.pubky.rustadapter.ffi.v1CreateFollow
 import app.pubky.rustadapter.ffi.v1CreatePost
 import app.pubky.rustadapter.ffi.v1CreateTag
+import app.pubky.rustadapter.ffi.v1DeletionPaths
 import app.pubky.rustadapter.ffi.v1EditPost
 import app.pubky.rustadapter.ffi.v1ParseUri
 import app.pubky.rustadapter.ffi.v1PlanPostDelete
@@ -35,6 +37,11 @@ data class PostVersion(
  */
 data class TagObject(val url: String, val json: String) {
     override fun toString(): String = "TagObject(<redacted>)"
+}
+
+/** A follow, ready to store: [json], which holds the time it was made, goes to [url], which only the followed pubky decides. */
+data class FollowObject(val url: String, val json: String) {
+    override fun toString(): String = "FollowObject(<redacted>)"
 }
 
 /**
@@ -70,6 +77,15 @@ interface SocialObjects {
     /** [label] as it is stored, trimmed and in ASCII lowercase; null when it is no valid label. */
     fun tagLabel(label: String): String?
 
+    /** [author] follows [followee]. Throws [InvalidObjectException] when either is no pubky. */
+    fun createFollow(author: String, followee: String): FollowObject
+
+    /**
+     * What to delete, one after the other, for [author] to follow [followee] no longer: the 0.x file, whether or not there is
+     * one, then the v1 one. Throws [InvalidObjectException] when [followee] is no pubky.
+     */
+    fun followDeletion(author: String, followee: String): List<String>
+
     /** Which version of the post [id] the file at [url] is; null when it is none. */
     fun editId(url: String, id: String): String?
 
@@ -100,6 +116,12 @@ object RustSocialObjects : SocialObjects {
         built { v1CreateTag(author, target, label).let { TagObject(it.url, it.json) } }
 
     override fun tagLabel(label: String): String? = orNull { v1ValidateTagLabel(label) }
+
+    override fun createFollow(author: String, followee: String): FollowObject =
+        built { v1CreateFollow(author, followee).let { FollowObject(it.url, it.json) } }
+
+    override fun followDeletion(author: String, followee: String): List<String> =
+        built { v1DeletionPaths("follow", followee, listings = emptyList()) }.map { "pubky://$author$it" }
 
     override fun editId(url: String, id: String): String? = orNull { v1ParseUri(url) }
         ?.takeIf { it.resource == "posts" && it.resourceId == id }

@@ -163,9 +163,9 @@
     <string name="post_delete_message">This action cannot be undone. The post will be permanently deleted.</string>
     <string name="post_delete_confirm">Delete</string>
     <string name="post_delete_cancel">Cancel</string>
-    <!-- After a deletion that failed: the post is back. -->
-    <string name="post_delete_failed">Couldn\'t reach your homeserver. Your change was undone.</string>
-    <string name="post_delete_failed_session">Your session expired. Sign in again to save changes.</string>
+    <!-- After a deletion, a follow or an unfollow that failed: what was shown is taken back. -->
+    <string name="write_failed">Couldn\'t reach your homeserver. Your change was undone.</string>
+    <string name="write_failed_session">Your session expired. Sign in again to save changes.</string>
     <string name="post_a11y_reply_to">Reply to %1$s</string>
     <string name="post_reply_to">Reply to %1$s…</string>
     <!-- In place of the name of someone who has none. -->
@@ -232,6 +232,11 @@
     <string name="profile_link">Profile link</string>
     <string name="profile_share_link">Share profile link</string>
     <string name="profile_a11y_pubky">Pubky %1$s</string>
+    <!-- The Follow button, and what TalkBack says a double tap does. -->
+    <string name="follow">Follow</string>
+    <string name="following">Following</string>
+    <string name="follow_a11y_follow">follow</string>
+    <string name="follow_a11y_unfollow">unfollow</string>
     <string name="profile_tagged_as">Tagged as</string>
     <string name="profile_see_all">See all</string>
     <string name="profile_links">Links</string>
