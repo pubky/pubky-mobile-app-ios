@@ -727,7 +727,8 @@ and release builds show the app's name on Home, as before, until they get sign-i
   A tap on the card opens its post, a tap on the reposted post opens that one ([Post detail](#post-detail)), a tap on the
   author opens their [profile](#profile), one on a picture or a file opens that ([Pictures and attachments](#pictures-and-attachments)),
   and links and mentions in the text are controls ([Post text](#post-text)). Nothing else looks like one: tags are
-  labels and counts are figures. Where the viewer can write, the counts of replies and reposts are pills ([Replies, reposts and quotes](#replies-reposts-and-quotes)).
+  labels and counts are figures. Where the viewer can write, the counts of replies and reposts are pills ([Replies, reposts and quotes](#replies-reposts-and-quotes)) and a
+  ["More" menu](#the-more-menu-editing-and-deleting) stands beside them.
 - Accessibility: Home's title and the empty state's are headings. Each card is one accessibility item whose text is a
   single list in the order the card is drawn: the repost line, the author, the date and time, the text, the reposted
   post, the attachments, each tag ("Tag …, 2") and the counts in words, with no content description beside it
@@ -736,8 +737,8 @@ and release builds show the app's name on Home, as before, until they get sign-i
   link: example.com", or the whole address when two links share a host; "post by @…", with the post's id when two share an
   author; "Open profile of …" for a mention or a profile link, by name once it is known), and not also a link inside the
   text. A mention of the card's own author is not offered twice. "Open 2 pictures" and "Open file …" are actions too. A card
-  offers its first 24 links and files, at most 12 of them files, so 28 actions at most with its author, the reposted post and the
-  pictures of the two: Compose fails on an item with 32 or more. In a list, later links and files can only be tapped. On the post's own
+  offers its first 24 links and files, at most 12 of them files, so 31 actions at most with its author, the reposted post, the
+  pictures of the two, the two pills and the menu: Compose fails on an item with 32 or more. In a list, later links and files can only be tapped. On the post's own
   screen, and in each block of an article there, "More links" is offered after 23 links and puts the next ones in their place, starting over
   after the last; files after the twelfth can only be tapped there too. Errors are polite live regions. Buttons keep their design height (Try again's capsule
   is 40 dp) inside Material's 48 dp touch target. At 1.5 times the font size and above, the card's header and the
@@ -890,7 +891,8 @@ thread and `PostDetailScreen.kt` draws it. Only the debug build can reach it, as
 
 Where it departs from iOS:
 
-- No tags to add, bookmark or menu: they write, and come with later slices. The pills and the reply bar are [there](#replies-reposts-and-quotes).
+- No tags to add and no bookmark: they write, and come with later slices. The [pills and the reply bar](#replies-reposts-and-quotes) and the
+  ["More" menu](#the-more-menu-editing-and-deleting) are there.
 - iOS's detail does not show what a reply answers, and stops at 50 replies. The parent and the later pages are additions,
   asked for by R3's acceptance scenario and this slice. The web shows the ancestors as a breadcrumb and the replies as a
   tree; here each level is its own screen.
@@ -1150,15 +1152,16 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
   filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
-- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills and the reply bar publish to a map in the process, through the app's own write path. `--es pubky.synthetic.write
-  failOnce` makes the next post fail, `slow` lets each take 5 seconds, `failTags` refuses the tags and `success` is as without it. What was
+- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar and the "More" menu write to a map in the process, through the app's own write path; only an
+  edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
+  failOnce` makes the next post or deletion fail, `slow` lets each request take 5 seconds, `failTags` refuses the tags and `success` is as without it. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so.
 
 Where Android departs from iOS, and why:
 
 - No navigation bar logo or discovery button: the app's name, as a heading, stands in for the logo. The filters are
   [above](#filters).
-- The card has no collect pill or menu, and its count of tags is no button (later work). It is one accessibility item that opens the post and
+- The card has no collect pill, and its count of tags is no button (later work). It is one accessibility item that opens the post and
   whose text follows the drawing order; iOS's card is a button labelled "Post by …, time", then its parts. What TalkBack says for it has not been heard on a device.
 - The first-load error shows Lucide's triangle alert; iOS uses the SF Symbol `wifi.exclamationmark`.
 - Additions iOS does not have: only the current load ends the refreshing state, and a holder stops once the cache has
@@ -1733,7 +1736,8 @@ the login it was made in, and the service of any other login refuses it and its 
 4. `prepareEdit` reads the newest stored version and has the crate put another text into it; everything else in it stays.
    `publish` writes it as a new version file beside the older ones.
 5. `delete` lists the post's versions and deletes them in the crate's order. What is already gone counts as deleted, so the same
-   call goes on after a failure.
+   call goes on after a failure. The files the post showed stay on the homeserver: no request to delete one is made yet (M5).
+   iOS and web delete them once the deletion of a post nothing pointed at was accepted.
 
 Failures are `WriteException`s, by what the user can do: sign in again, try again, free some space, or change the post.
 
@@ -1801,7 +1805,8 @@ question, a failure and its line, the tags, 320 dp with twice the text size, and
 
 ### The way in, and what comes after
 
-`Composers` is iOS's `ComposePresenter` and `PublishNoticeCenter`: the one composer a login can have open, and the notice of what it published. A
+`Composers` is iOS's `ComposePresenter` and `PublishNoticeCenter`: the one composer a login can have open, the notice of what it published, and the
+[deletions](#the-more-menu-editing-and-deleting). A
 `Feed` has it when it was given a `Composers.Factory`, which only the debug build's synthetic feed is. It ends with the login: the composer
 closes, a publish sends nothing more, and an answer that comes late records nothing and shows no notice.
 
@@ -1831,6 +1836,32 @@ composers provides none, and there the counts are plain figures and there is no 
 - **What the composer is given** is the post with the text the viewer gave it since, and Nexus's own counts: `PublishedPosts` adds to those.
 
 Tests: `PostActionsTest` (JVM) and `CardActionsJourneyTest` (CI's emulator).
+
+### The "More" menu: editing and deleting
+
+`PostMenu` (`app.pubky.home`) is iOS's: a pill beside the two others, in every list, on a post's own screen and at the end of an open article,
+and for TalkBack the card's action "More". It acts on the card's own post, where the pills may act on a repost's original, so deleting a repost
+undoes it; it is there also when that original is gone. A deleted post and a collection's card have none.
+
+- **What it offers** is `PostMenuEntries`, iOS's `PostMenuActions`: the link on pubky.app; the text, unless the post has none or its content is an
+  article's or a collection's envelope; and on the viewer's own posts "Edit post" and "Delete post". A collection can be neither edited nor
+  deleted. A locked post cannot be edited, as the edit would drop its lock, nor a repost whose original is not loaded. The cache has kept `lock` since
+  its first format, so no copy in it lacks one. Not there: "Report post", which has no form yet, and the edit of an article, which has no editor.
+- **After a copy** the pill shows a check for a moment, and accessibility services are told (`Announcer`). The text of a covered post is marked as
+  sensitive, so that the system does not show it in its own preview.
+- **An edit** opens the composer with the text as it is now. It keeps the post's files and has no tags and no draft. As on iOS it shows the text of
+  the viewer's own post also while the card covers it: "Edit post" is a deliberate step, and it needs the text.
+- **A deletion** is asked about first. The post is gone, or its placeholder there, before the request starts, and back when it fails, with iOS's line
+  at the top of the screen for five seconds. The post's own screen closes when it is deleted there. Success is felt and said, not shown.
+- **It belongs to the login**, not to the screen: `Composers.delete` runs in the scope the composers live in, so going elsewhere or rotating
+  does not stop it. A login that ends sends no further request of it.
+- **An edit and a deletion of one post** are never both sent by the app within a login, as far as it knows their answers. `Composers` opens no edit of a post that is being deleted or was deleted since
+  the login began, also from an old copy in a list, and deletes no post whose edit is open. The composer covers every card and cannot be left
+  while it saves, so the second is never met on screen. A deletion that failed may have deleted some of the versions; an edit after it is made of what is left,
+  or refused when that is nothing. After a lost answer the app cannot know what the homeserver did with the request, so an edit carried out very
+  late could still land after a deletion, as on iOS. iOS keeps the two apart by its screens alone; web queues them.
+
+Tests: `PostMenuTest`, `PostActionsTest` and `ComposersTest` (JVM); `CardActionsJourneyTest` and `ComposerRecreationTest` (CI's emulator).
 
 ### What Nexus does not know yet
 
@@ -1872,12 +1903,12 @@ The screens ask it, and with nothing recorded they show the very objects Nexus g
   opens a post Nexus does not know yet from the viewer's own copy, with "No replies yet." where the replies cannot be loaded, as on
   iOS. The post and its replies are asked for at once, so replies that fail first wait for the answer about the post: once Nexus has it,
   that is an error like any other. With every loaded reply deleted, the next page is asked for, with its spinner or its Try again.
-  What a reply answers, which iOS does not show, falls back to that copy too. A post deleted there becomes the placeholder.
+  What a reply answers, which iOS does not show, falls back to that copy too. A post deleted elsewhere becomes the placeholder there.
 - **The viewer's own profile** counts their new and deleted posts and replies.
 - Each list tells `OwnPosts` what Nexus gave it (`reconcile`) in an effect. As on iOS, a post one list has brought then leaves another that
   was loaded before, until that one refreshes.
 
-Only the composer records yet; editing and deleting from a card are later work. Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, `OwnPostsTest`, `VisibleFeedTest`,
+The composer records what is published and edited, and [`Composers.delete`](#the-more-menu-editing-and-deleting) what is deleted. Tests: `PublishedPostsTest`, `EditedPostsTest`, `DeletedPostsTest`, `OwnPostsTest`, `VisibleFeedTest`,
 `PostDetailViewModelTest`, and `AccountFeedTest` for the end of a login (JVM); `OwnPostsJourneyTest` records into the synthetic feed
 (emulator).
 

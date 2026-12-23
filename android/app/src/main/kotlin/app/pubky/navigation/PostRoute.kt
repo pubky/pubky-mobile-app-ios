@@ -29,10 +29,17 @@ internal object PostRoute {
  * tap already finds the post on top.
  */
 internal fun NavHostController.openPost(post: PostLink.Post) {
-    val top = currentBackStackEntry
-    if (top?.destination?.route == PostRoute.pattern && PostRoute.post(top.arguments) == post) return
-    navigate(PostRoute.of(post))
+    if (topPost != post) navigate(PostRoute.of(post))
 }
+
+/** Goes back when the screen shown is [post]'s own, which has just been deleted (iOS's `Router`); a list or another thread it is in stays. */
+internal fun NavHostController.closePost(post: PostLink.Post) {
+    if (topPost == post) popBackStack()
+}
+
+/** The post whose screen is shown. */
+private val NavHostController.topPost: PostLink.Post?
+    get() = currentBackStackEntry?.takeIf { it.destination.route == PostRoute.pattern }?.let { PostRoute.post(it.arguments) }
 
 /** Back from [entry], once: a second quick tap on a back button that is leaving the screen does not go back twice. */
 internal fun NavHostController.back(entry: NavBackStackEntry) {

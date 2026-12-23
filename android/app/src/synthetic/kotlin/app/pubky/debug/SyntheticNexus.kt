@@ -1003,7 +1003,10 @@ class SyntheticNexus(
 
         private val AUTHORS_WITH_NAMES = listOf(ADA, BO, CY)
 
-        fun postId(index: Int): String = String.format(Locale.ROOT, "SYNTHETIC%04d", index)
+        /** Every post's id starts with it; no homeserver would give a post such an id. */
+        const val ID_PREFIX = "SYNTHETIC"
+
+        fun postId(index: Int): String = String.format(Locale.ROOT, "$ID_PREFIX%04d", index)
 
         fun postUri(author: Author, index: Int): String = "pubky://${author.id}/pub/pubky.app/posts/${postId(index)}"
 

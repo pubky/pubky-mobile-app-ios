@@ -85,7 +85,7 @@ fun PostCard(
     isExpanded: Boolean = false,
 ) {
     val shown = LocalOwnPosts.current?.shown(post) ?: post
-    ShownPostCard(shown, rememberCardPills(post), viewer, now, modifier, mentionNames, textCache, openPost, openProfile, isExpanded)
+    ShownPostCard(shown, rememberCardPills(post), rememberPostMenu(post), viewer, now, modifier, mentionNames, textCache, openPost, openProfile, isExpanded)
 }
 
 /**
@@ -94,7 +94,8 @@ fun PostCard(
  * ([PostMedia]), then the tags and counts. With [openPost] the card is a button that opens its post ([openedPost]); the reposted post
  * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), a picture and a file ([MediaOpener]),
  * and with [openProfile] the author opens their profile. Where the viewer can write ([LocalPostActions]) the counts of replies and reposts are pills
- * that open the composer; the count of tags is a plain figure, and all three are elsewhere. The collect pill and the post menu are left out.
+ * that open the composer, and the card has the "More" menu ([PostMenu]); the count of tags is a plain figure, and all three are elsewhere. The collect
+ * pill is left out.
  *
  * An article shows [ArticleCard] in place of its text, attachments and reposted post (its own screen draws it with [ArticleTop] instead); a
  * collection is a card of its own, [CollectionCard]. One whose content is malformed is shown as any post is, its content as text.
@@ -111,13 +112,14 @@ fun PostCard(
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
  * label says it. Activating the item opens the post. The author, the reposted post, the pictures of both posts, and each link and
- * file of both, up to [MAX_LINK_ACTIONS] at a time ([rememberLinkActions]), and the pills are actions of the item and not controls inside it, so TalkBack
+ * file of both, up to [MAX_LINK_ACTIONS] at a time ([rememberLinkActions]), the pills and the menu are actions of the item and not controls inside it, so TalkBack
  * offers each once.
  */
 @Composable
 private fun ShownPostCard(
     post: TimelinePost,
     pills: CardPills?,
+    menu: PostMenu?,
     viewer: String?,
     now: Long,
     modifier: Modifier,
@@ -176,9 +178,9 @@ private fun ShownPostCard(
         setOf(author.pubky) + linkActions(texts, links, author = author, limit = MAX_LINK_ACTIONS - files.size).mapNotNull { (it.link as? PostLink.Profile)?.pubky }
     }
     val resources = LocalResources.current
-    // Of a repost of the viewer's own whose original is gone, only the card is left.
+    // Of a repost of the viewer's own whose original is gone, only the card and its menu are left.
     val target = if (deleted) null else actionTarget(post, viewer, textCache)
-    val pillActions = pillActions(pills.takeIf { target != null })
+    val pillActions = pillActions(pills.takeIf { target != null }) + menuAction(menu.takeUnless { deleted })
     val actions = buildList {
         if (openAuthor != null) add(CustomAccessibilityAction(openAuthorLabel) { openAuthor(); true })
         if (openOriginal != null && original != opened) add(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true })
@@ -245,7 +247,9 @@ private fun ShownPostCard(
         if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
         if (target != null) {
             if (target.post.tags.isNotEmpty()) Tags(target.post.tags)
-            Counts(target.post.counts, pills)
+            Counts(target.post.counts, pills, menu, isCovered = blurred)
+        } else if (menu != null && !deleted) {
+            MorePill(menu, isCovered = blurred)
         }
     }
 }
@@ -627,9 +631,9 @@ internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier) {
 @Composable
 internal fun tagPhrase(tag: NexusTag): String = stringResource(R.string.post_a11y_tag, tag.label, tag.taggersCount.toInt())
 
-/** Tags, replies and reposts with their Lucide icons, as plain figures or, with [pills], the last two as buttons; said as one phrase. */
+/** Tags, replies and reposts with their Lucide icons, as plain figures or, with [pills], the last two as buttons and [menu] after them; said as one phrase. */
 @Composable
-internal fun Counts(counts: NexusPostCounts, pills: CardPills?) {
+internal fun Counts(counts: NexusPostCounts, pills: CardPills?, menu: PostMenu?, isCovered: Boolean = false) {
     val spoken = countsPhrase(counts)
     if (pills != null) {
         // Each pill brings the space above and below it. They wrap when the text is large, as iOS's.
@@ -637,6 +641,7 @@ internal fun Counts(counts: NexusPostCounts, pills: CardPills?) {
             Box(Modifier.spokenText(spoken).padding(end = Spacing.s1)) { Count(R.drawable.ic_tag, counts.uniqueTags) }
             PostPill(R.drawable.ic_message_circle, counts.replies, TestTags.POST_REPLY, pills.reply)
             PostPill(R.drawable.ic_repeat, counts.reposts, TestTags.POST_REPOST, pills.repost)
+            if (menu != null) MorePill(menu, isCovered)
         }
         return
     }

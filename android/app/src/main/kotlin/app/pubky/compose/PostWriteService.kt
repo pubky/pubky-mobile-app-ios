@@ -144,7 +144,7 @@ class PostWriteService(
      * Deletes the user's post [id]: its 0.x file and every version, public and private, in the order the specs plan. What is
      * already gone counts as deleted, so after a failure the same call goes on from there.
      */
-    suspend fun delete(id: String) {
+    override suspend fun delete(id: String) {
         val public = send { it.listAll(publicVersions(id)) }
         val private = send { it.listAll(built { objects.privatePostUrl(login.owner, id) } + "/") }
         for (url in built { objects.postDeletion(login.owner, id, public, private) }) {

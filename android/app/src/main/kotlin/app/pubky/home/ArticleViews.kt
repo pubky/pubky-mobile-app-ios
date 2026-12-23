@@ -172,11 +172,11 @@ internal fun ArticlePartRow(part: ArticlePart, isFirst: Boolean, mentionNames: M
 
 /**
  * What follows an open article's body in its card: the full date and time, the tags and the counts, as one accessibility item that offers the
- * [pills] as actions.
+ * [pills] and the [menu] as actions.
  */
 @Composable
-internal fun ArticleEnd(post: TimelinePost, pills: CardPills?) {
-    val actions = pillActions(pills)
+internal fun ArticleEnd(post: TimelinePost, pills: CardPills?, menu: PostMenu?) {
+    val actions = pillActions(pills) + menuAction(menu)
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.s4),
         modifier = Modifier
@@ -188,7 +188,7 @@ internal fun ArticleEnd(post: TimelinePost, pills: CardPills?) {
     ) {
         Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
         if (post.post.tags.isNotEmpty()) Tags(post.post.tags)
-        Counts(post.post.counts, pills)
+        Counts(post.post.counts, pills, menu)
     }
 }
 

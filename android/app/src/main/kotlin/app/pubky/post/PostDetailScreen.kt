@@ -62,6 +62,7 @@ import app.pubky.home.messageFor
 import app.pubky.home.previewSurface
 import app.pubky.home.rememberCardPills
 import app.pubky.home.rememberPostLinkHandler
+import app.pubky.home.rememberPostMenu
 import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
@@ -221,7 +222,9 @@ internal fun LazyListScope.thread(
         items(parts.size, key = { articleRow(parts[it]) }, contentType = { parts[it].block.javaClass }) {
             ArticlePartRow(parts[it], isFirst = it == 0, mentionNames, links)
         }
-        item(key = ROW_ARTICLE_END, contentType = ROW_ARTICLE_END) { ArticleEnd(LocalOwnPosts.current?.shown(post) ?: post, rememberCardPills(post)) }
+        item(key = ROW_ARTICLE_END, contentType = ROW_ARTICLE_END) {
+            ArticleEnd(LocalOwnPosts.current?.shown(post) ?: post, rememberCardPills(post), rememberPostMenu(post))
+        }
     }
     item(key = ROW_REPLIES, contentType = ROW_REPLIES) {
         val title = if (state.replies.isEmpty()) {

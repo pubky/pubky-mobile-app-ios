@@ -66,6 +66,21 @@ object TestTags {
     const val POST_REPLY = "post.reply"
     const val POST_REPOST = "post.repost"
 
+    // The "More" menu of a card, its pill by iOS's identifier, and the question before a deletion.
+    const val POST_MENU = "post.menu"
+    const val POST_MENU_COPY_LINK = "post.menu.copyLink"
+    const val POST_MENU_COPY_TEXT = "post.menu.copyText"
+    const val POST_MENU_EDIT = "post.menu.edit"
+    const val POST_MENU_DELETE = "post.menu.delete"
+    const val POST_DELETE_CONFIRM = "post.delete.confirm"
+    const val POST_DELETE_CANCEL = "post.delete.cancel"
+
+    /** What a deletion the homeserver refused says. */
+    const val WRITE_ERROR = "write.error"
+
+    /** Says what happened to accessibility services, and shows nothing. */
+    const val ANNOUNCEMENT = "announcement"
+
     // The full-screen viewer (iOS's identifiers), and the picture or video on its page, by its file's URI.
     const val MEDIA_VIEWER = "media.viewer"
     const val MEDIA_VIEWER_CLOSE = "media.viewer.close"

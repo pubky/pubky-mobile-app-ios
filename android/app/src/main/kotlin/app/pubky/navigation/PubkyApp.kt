@@ -1,5 +1,6 @@
 package app.pubky.navigation
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -31,8 +32,10 @@ import app.pubky.R
 import app.pubky.compose.ComposeContext
 import app.pubky.compose.Composer
 import app.pubky.compose.Composers
+import app.pubky.compose.DeletionConfirmation
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.compose.PublishNoticeBanner
+import app.pubky.compose.WriteErrorBanner
 import app.pubky.home.ComposerActions
 import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
@@ -48,6 +51,9 @@ import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
 import app.pubky.profile.UserProfileRoute
+import app.pubky.ui.Announcements
+import app.pubky.ui.Announcer
+import app.pubky.ui.LocalAnnouncer
 import app.pubky.ui.PlaceholderScreen
 import app.pubky.ui.PubkyBottomBar
 import app.pubky.ui.theme.PubkyColors
@@ -91,15 +97,20 @@ fun PubkyApp(
     val reader = feed?.reader
     // One account's pictures never stay open over another's feed.
     val mediaViewer = viewModel(key = "mediaViewer:${reader?.viewer}") { MediaViewerHolder() }
-    val postActions = remember(feed, composers) { if (feed == null || composers == null) null else ComposerActions(composers, feed.ownPosts, feed.reader) }
+    val postActions = remember(feed, composers) { if (feed == null || composers == null) null else ComposerActions(composers, feed.ownPosts, feed.reader, leave = navController::closePost) }
+    val announcer = remember { Announcer() }
     CompositionLocalProvider(
         LocalPictures provides feed?.pictures,
         LocalProtections provides (feed?.protections ?: LocalProtections.current),
         LocalMediaViewer provides mediaViewer,
         LocalOwnPosts provides feed?.ownPosts,
         LocalPostActions provides postActions,
+        LocalAnnouncer provides announcer,
     ) {
-        composers?.let { ComposerHost(it) }
+        composers?.let {
+            ComposerHost(it)
+            DeletionConfirmation(it)
+        }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }
         ExternalLinkGate {
             Scaffold(
@@ -162,7 +173,12 @@ fun PubkyApp(
                         }
                     }
                 }
-                composers?.notice?.let { notice ->
+                Box(Modifier.padding(padding)) { Announcements(announcer) }
+                val deleted = feed?.ownPosts?.deleted
+                val failure = deleted?.lastError
+                // The failure first, as on iOS: the notice has its time after it.
+                if (failure != null) WriteErrorBanner(failure, deleted::dismissError, Modifier.padding(padding))
+                composers?.notice?.takeIf { failure == null }?.let { notice ->
                     val top = backStackEntry?.takeIf { it.destination.route == PostRoute.pattern }?.let { PostRoute.post(it.arguments) }
                     PublishNoticeBanner(notice, top, view = openPost, dismiss = { composers.dismiss(notice) }, Modifier.padding(padding))
                 }

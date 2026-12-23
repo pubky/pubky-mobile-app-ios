@@ -25,4 +25,7 @@ interface PostWrites {
 
     /** [PostWriteService.writeTags]. */
     suspend fun writeTags(post: PreparedPost): TagOutcome
+
+    /** [PostWriteService.delete]. */
+    suspend fun delete(id: String)
 }

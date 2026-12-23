@@ -115,7 +115,7 @@ internal suspend fun NexusReader.forget(keys: List<String>) {
 }
 
 /** The v1 name of a post's kind, which 0.x called `short` and `long`. */
-private fun v1Kind(kind: String): String = when (kind) {
+internal fun v1Kind(kind: String): String = when (kind) {
     "short" -> "note"
     "long" -> "article"
     else -> kind
