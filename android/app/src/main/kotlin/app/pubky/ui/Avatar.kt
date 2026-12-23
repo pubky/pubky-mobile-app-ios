@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.pictures.LocalPictures
@@ -48,8 +49,11 @@ import java.util.Locale
 @Composable
 fun Avatar(name: String?, size: Dp, user: NexusUserDetails?, modifier: Modifier = Modifier, canBlur: Boolean = CAN_BLUR) {
     val protections = LocalProtections.current
-    val initial = name?.let(::initialOf)
-    val picture = rememberPicture(LocalPictures.current?.urls?.avatar(user), size)
+    // The viewer's own, everywhere: their name and picture as they last saved them.
+    val saved = if (user == null) null else LocalOwnPosts.current?.profile
+    val shown = if (user == null) null else saved?.shown(user) ?: user
+    val initial = (if (shown === user) name else shown?.name)?.let(::initialOf)
+    val picture = rememberPicture(LocalPictures.current?.urls?.avatar(shown), size)
     Box(
         modifier = modifier
             .size(size)

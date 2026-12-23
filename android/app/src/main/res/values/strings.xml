@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <string name="app_name" translatable="false">Pubky</string>
 
     <!-- The bottom bar's destinations, named as on iOS. -->
@@ -294,6 +294,54 @@
     <string name="profile_status_failed">Could not update status. Try again.</string>
     <string name="profile_status_failed_gone">Cannot update the status of a deleted profile</string>
     <string name="profile_status_failed_session">Could not load profile. Try again.</string>
+    <!-- The Edit profile form (iOS EditProfileView), and what opens it. -->
+    <string name="edit_profile_title">Edit profile</string>
+    <string name="profile_add_link">Add Link</string>
+    <!-- %1$s is edit_profile_heading_end, in the brand's colour. -->
+    <string name="edit_profile_heading">Edit your %1$s</string>
+    <string name="edit_profile_heading_end">profile.</string>
+    <string name="edit_profile_subtitle">Update your name, bio, links, and avatar.</string>
+    <string name="edit_profile_section">Profile</string>
+    <string name="edit_profile_section_links">Links</string>
+    <string name="edit_profile_section_avatar">Avatar</string>
+    <string name="edit_profile_name">Name</string>
+    <!-- Over the field, in capitals: the name is required. -->
+    <string name="edit_profile_name_required">%1$s*</string>
+    <string name="edit_profile_name_hint">Enter your name</string>
+    <string name="edit_profile_bio">Bio</string>
+    <string name="edit_profile_bio_hint">Tell a bit about yourself.</string>
+    <string name="edit_profile_link_hint" translatable="false">https://</string>
+    <string name="edit_profile_link_hint_x" translatable="false">\@user</string>
+    <string name="edit_profile_remove_link">Remove %1$s link</string>
+    <string name="edit_profile_add_link">Add link</string>
+    <string name="edit_profile_new_label">Label</string>
+    <string name="edit_profile_new_label_hint" translatable="false">Twitter</string>
+    <string name="edit_profile_new_url">URL</string>
+    <string name="edit_profile_new_url_hint" translatable="false">https://twitter.com/satoshi</string>
+    <string name="edit_profile_copy_url">Copy URL</string>
+    <string name="edit_profile_save_link">Save link</string>
+    <string name="edit_profile_remove_avatar">Delete</string>
+    <string name="edit_profile_cancel">Cancel</string>
+    <string name="edit_profile_save">Save Profile</string>
+    <string name="edit_profile_saving">Saving…</string>
+    <string name="edit_profile_uploading_avatar">Uploading avatar…</string>
+    <string name="edit_profile_saving_profile">Saving profile…</string>
+    <string name="edit_profile_try_again">Try again!</string>
+    <!-- What is wrong with a field, under it. The limits are the specs', never one. -->
+    <string name="edit_profile_name_short" tools:ignore="PluralsCandidate">Name must be at least %1$d characters</string>
+    <string name="edit_profile_name_long" tools:ignore="PluralsCandidate">Name must be no more than %1$d characters</string>
+    <string name="edit_profile_name_reserved">This name is reserved</string>
+    <string name="edit_profile_bio_long" tools:ignore="PluralsCandidate">Bio must be no more than %1$d characters</string>
+    <string name="edit_profile_link_invalid">Invalid URL</string>
+    <string name="edit_profile_label_missing">Label is required</string>
+    <string name="edit_profile_label_invalid">Alphanumeric only</string>
+    <string name="edit_profile_too_long" tools:ignore="PluralsCandidate">Max %1$d characters</string>
+    <string name="edit_profile_avatar_invalid">Avatar must be an image file</string>
+    <string name="edit_profile_avatar_too_large">Image is too large. Maximum size is 20MB.</string>
+    <!-- Why a save failed. -->
+    <string name="edit_profile_failed">Could not update profile</string>
+    <string name="edit_profile_failed_forbidden">Could not save profile</string>
+    <string name="edit_profile_failed_session">Session expired. Please sign in.</string>
     <!-- Someone in a list of people: two figures (iOS UserCardView). -->
     <string name="user_card_tags">Tags</string>
     <string name="user_card_posts">Posts</string>
@@ -425,6 +473,7 @@
     <string name="publish_notice_reply">Reply published</string>
     <string name="publish_notice_repost">Reposted</string>
     <string name="publish_notice_edit">Post updated</string>
+    <string name="publish_notice_profile">Profile updated</string>
     <string name="publish_notice_tags_failed">Posted, but some tags couldn\'t be added.</string>
     <string name="publish_notice_view">View</string>
     <string name="publish_notice_dismiss">Dismiss</string>

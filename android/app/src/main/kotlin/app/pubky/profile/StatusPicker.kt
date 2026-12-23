@@ -84,7 +84,7 @@ internal fun StatusPicker(model: ProfileStatusModel, details: NexusUserDetails) 
         if (!isOpen) openings++
         isOpen = true
     }
-    StatusSheet(isOpen, close = { isOpen = false }) {
+    ProfileSheet(isOpen, close = { isOpen = false }) {
         StatusChoices(status, typed, model.maxLength) { choice ->
             isOpen = false
             model.set(choice, details.indexedAt)
@@ -116,7 +116,7 @@ private fun StatusButton(line: ProfileStatus.Line, isOpen: Boolean, open: () -> 
 /** Material's sheet, as tall as what is in it: back, a tap beside it and a drag close it, and so does TalkBack's own dismiss. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
 @Composable
-private fun StatusSheet(isOpen: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
+internal fun ProfileSheet(isOpen: Boolean, close: () -> Unit, content: @Composable () -> Unit) {
     val sheet = rememberBottomSheetState(SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded))
     var isShown by remember { mutableStateOf(isOpen) }
     LaunchedEffect(isOpen) {
@@ -222,7 +222,7 @@ private fun CustomStatus(typed: TextFieldState, label: String, maxLength: Int, c
 }
 
 /** Keeps a field at [limit] UTF-16 units, cut between characters; what was there stays, and what was put in gives way. */
-private fun cutTo(limit: Int) = InputTransformation {
+internal fun cutTo(limit: Int) = InputTransformation {
     val fitting = ComposeRules.fittingEdit(originalText.toString(), asCharSequence().toString(), selection.end, limit)
     if (fitting.text.length != length) {
         replace(0, length, fitting.text)

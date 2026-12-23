@@ -908,7 +908,7 @@ and `PostCardSemanticsTest` (emulator).
 
 ### Profile
 
-`app.pubky.profile` is a user's profile, where only [following](#following) and [tagging](#tagging) them write, and the viewer's own, [which they change](#own-profile-and-status): the iPhone app's `UserProfileView` with `UserProfileModel` and
+`app.pubky.profile` is a user's profile, where only [following](#following) and [tagging](#tagging) them write, and the viewer's own, [which they change](#own-profile-and-status) and [edit](#edit-profile): the iPhone app's `UserProfileView` with `UserProfileModel` and
 `ProfileScreenModel` (`ProfileViewModel`, `ProfileTab`), `UserListModel` (`UserListViewModel`: followers, following and
 friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
 Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug build can reach it.
@@ -937,7 +937,7 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 
 Where it departs from iOS:
 
-- No Mute or Edit profile yet: they write. Tags have no search
+- No Mute yet: it writes. Tags have no search
   button. The avatar does not enlarge yet.
 - The viewer's own profile has no Notifications.
 - Where nothing can be written, tags are labels and "Tagged as" without any says "No tags yet"; else it has [chips and a "+"](#tagging), as iOS. A nameless profile's title is "Unnamed", where
@@ -1201,7 +1201,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
   filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
-- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status write to a map in the process, through the app's own write path; only an
+- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
   failOnce` makes the next post, deletion, or change of a follow or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files, `failUpload`
   refuses the next file, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. What was
@@ -1739,6 +1739,9 @@ where `force-stop` and `-S` do not.
 | Status | Profile, choose "Away"; then one in your own words with an emoji, Done on the keyboard | Each at once under the pills; the same after a refresh a minute later and on web, where the name, bio, links and picture are as before | not run |
 | Status set elsewhere | Choose a status here, then another on web; refresh here a minute later | The one from web | not run |
 | Status offline | `airplane-mode enable`, choose a status; `disable`, choose it again | The status from before with "Could not update status. Try again."; then the chosen one | not run |
+| Edit | Profile, Edit profile: change the bio, add a link, Save Profile | "Profile updated" and the profile with both at once; the same after a refresh a minute later and on web, where the name, status and picture are as before | not run |
+| Edit beside another client | Open the form here, set a status on web, change the bio here and save | Both, here a minute later and on web | not run |
+| Edit offline | Change the name, `airplane-mode enable`, save; `disable`, save again | "Could not update profile" and "Try again!" with the name still typed; then the new name, also on the viewer's cards in Home | not run |
 | Retry after offline | Write a post, `airplane-mode enable`, Post; `disable`, Post again. Offline, delete a post | "Could not create post. Try again.", then one post, not two; the deleted post comes back with "Couldn't reach your homeserver…" | not run |
 | Kill with a draft | Write half a reply, go to the background, kill the app, open it | The composer with the text and the post it answers; after Discard and another kill, none | not run |
 | Sign-out with the composer open | Write half a post, go to the background, `realSignOut`; sign in again | The sign-in screen without the composer; after the sign-in Home without a draft | not run |
@@ -2013,6 +2016,28 @@ Where it departs from iOS: a profile without links or bio keeps `null` in the fi
 
 Tests: `ProfileWriteServiceTest`, `ProfileStatusModelTest`, `ProfileStatusTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and
 `OwnProfileJourneyTest` (CI's emulator).
+
+### Edit profile
+
+iOS's Edit profile in its `.edit` mode (`EditProfileModel`, `ProfileFormRules`, `LocalProfileModel`), opened by "Edit profile" in the viewer's own header and by "Add Link" in
+its Links: the name, the bio, the links with "Add link", and the avatar. Where nothing can be written there is neither. A new picture cannot be picked yet; the one there is can be
+removed. `AvatarTools` is what a pick, its crop and its upload will go through; no build constructs one.
+
+- **The form** (`EditProfileModel`) is filled in once, from the cached profile while that is fresh and else from Nexus, with what this login last saved over it. The
+  rules and words are iOS's, the limits the crate's (`ProfileLimits`). A field is checked as it is typed and all of them again by Save, which puts an error under each row that has one.
+- **A save sends what differs** from what the form was filled in with, through [`ProfileWriteService.update`](#own-profile-and-status), so a status or name set by another client since then
+  stays. It works in the login's scope and goes on when the screen is left or rebuilt; "Profile updated" and the profile then show, wherever the user is, as on iOS. A failure is told in the
+  banner, and the form keeps what was typed. Nothing is written, shown or told once the login has ended.
+- **What was saved shows at once** (`SavedProfile`, in the login's `OwnPosts`): name, bio, links and picture in the header, on the viewer's cards and where they are mentioned, for the rest of
+  the login, while Nexus keeps its say on the status. The viewer's two cached pages go in one step and only in this login's epoch.
+- **Leaving** is iOS's: Cancel and back drop what was typed without a question, and Cancel is off while a save is under way. A rotation keeps the form and the "Add link" sheet with what is in them; after
+  process death the form starts anew.
+
+Known limit, on iOS too: the form takes `mailto:` and `tel:` links, as the web's rules do, and the specs refuse them, so such a save says "Could not update profile".
+
+Where it departs from iOS: errors are said by TalkBack as they appear, and Cancel and Save, and the two buttons of the header, stand under each other at the large font sizes.
+
+Tests: `ProfileFormRulesTest`, `EditProfileModelTest` and `SavedProfileTest` (JVM), and `EditProfileJourneyTest` (CI's emulator).
 
 ### Tagging
 

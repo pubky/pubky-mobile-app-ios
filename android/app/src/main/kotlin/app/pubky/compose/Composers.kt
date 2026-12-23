@@ -51,7 +51,9 @@ class Composers(
     val tagging = Tagging(ownPosts.tags, reader, social, scope, writes::storedLabel)
 
     /** What the viewer changes in their own profile. */
-    val profile = OwnProfile(profileWrites, reader, scope)
+    val profile = OwnProfile(profileWrites, reader, ownPosts.profile, scope) {
+        if (!hasEnded) notice = PublishNotice(PublishNotice.Kind.PROFILE, someTagsFailed = false, target = null)
+    }
 
     private val drafts = ComposerDrafts(store, reader, scope)
 
@@ -152,5 +154,6 @@ class Composers(
         notice = null
         deletion = null
         ownPosts.deleteFiles()
+        ownPosts.profile.end()
     }
 }

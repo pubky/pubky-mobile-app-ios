@@ -170,11 +170,35 @@ object TestTags {
     // The viewer's own profile: Sign out, the status button, and the picker it opens with its field for one's own words (iOS's identifiers).
     const val PROFILE_SIGN_OUT = "profile.signOut"
     const val PROFILE_STATUS = "profile.status"
+    const val PROFILE_EDIT = "profile.editProfile"
+    const val PROFILE_ADD_LINK = "profile.addLink"
     const val STATUS_PICKER = "screen.statusPicker"
     const val STATUS_CUSTOM = "status.custom"
 
     /** A status the picker offers, by what `profile.json` holds. */
     fun statusOption(value: String): String = "status.option.$value"
+
+    // The Edit profile form.
+    const val SCREEN_EDIT_PROFILE = "screen.editProfile"
+    const val EDIT_PROFILE_BACK = "editProfile.back"
+    const val EDIT_PROFILE_FORM = "editProfile.form"
+    const val EDIT_PROFILE_RETRY = "editProfile.retry"
+    const val EDIT_PROFILE_NAME = "editProfile.name"
+    const val EDIT_PROFILE_BIO = "editProfile.bio"
+    const val EDIT_PROFILE_ERROR = "editProfile.error"
+    const val EDIT_PROFILE_ADD_LINK = "editProfile.addLink"
+    const val EDIT_PROFILE_NEW_LABEL = "editProfile.newLinkLabel"
+    const val EDIT_PROFILE_NEW_URL = "editProfile.newLinkURL"
+    const val EDIT_PROFILE_COPY_URL = "editProfile.copyLinkURL"
+    const val EDIT_PROFILE_SAVE_LINK = "editProfile.saveLink"
+    const val EDIT_PROFILE_AVATAR_ACTION = "editProfile.avatarAction"
+    const val EDIT_PROFILE_CANCEL = "editProfile.cancel"
+    const val EDIT_PROFILE_SAVE = "editProfile.save"
+
+    /** By its place among the rows, from 0. */
+    fun editProfileLink(index: Int): String = "editProfile.link.$index"
+
+    fun editProfileRemoveLink(index: Int): String = "editProfile.removeLink.$index"
 
     /** The heading of a tab other than the overview: its title and count. */
     const val PROFILE_TAB_TITLE = "profile.tabTitle"
