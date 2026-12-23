@@ -1748,10 +1748,15 @@ the activity. No screen shows one yet.
   what an input method is still composing (Japanese, a dead key, a word that may yet be corrected) is never replaced by an older text.
 - **The limit waits for the keyboard.** Android's keyboards compose nearly every word, so cutting while they do would break it off. What is
   being composed can run over 2,000; the counter says so and Post is disabled. Once it is committed, as much of it lands as fits
-  (`ComposeRules.fittingEdit`), and nothing is lost that the edit did not replace. What it replaced is what was selected; when the texts or the caret
-  show that it was made elsewhere, the two texts are compared, which can leave more than one answer. The cut lies between characters as
-  they are in the new text, so none of a joined emoji lands by half; what does land can still join the emoji beside it. The counter, the derived
-  tags and the mention search follow the text while it is composed. iOS leaves them alone until then and takes back a whole candidate that does not fit.
+  (`ComposeRules.fittingEdit`). The cut lies between characters as they are in the new text, so none of a joined emoji lands by half; what does
+  land can still join the emoji beside it. The counter, the derived tags and the mention search follow the text while it is composed. iOS leaves
+  them alone until then and takes back a whole candidate that does not fit.
+- **What an edit replaced** is what the field says (`ComposerModel.inputTransformation`, which only reads), so text the user did not replace is
+  never lost. When there were edits in several places before the text settled, as within one composition, all from the first place to the last
+  counts as replaced. After undo and redo, which the field does not report, the old and the new text are compared, which can leave more than one answer.
+  **Known limit:** when text sent by the keyboard starts or ends like the selection it replaces, that shared part counts as untouched, because
+  Compose reports only what differs. It shows only when the result would run over 2,000: put over a selected `.`, a text that ends in a `.` too
+  is cut before that one. A paste from the menu has no such limit.
 - **Post commits what is being composed first**, and so does the choice of a mention. What is sent is the text and the tags of the tap: a letter
   that still reaches the field before it is read-only is neither sent nor kept.
 - **One post per attempt.** The first Post prepares it, and trying again sends the same object. Any change of the text or the tags drops it.

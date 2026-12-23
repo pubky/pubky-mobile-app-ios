@@ -1,5 +1,6 @@
 package app.pubky.compose
 
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,8 +68,26 @@ class ComposerModel(
     private var known = textField.text.toString()
     private var settled = known
 
-    /** What was selected in [settled] when that was last seen with nothing being composed: what an edit replaces, unless it is made elsewhere. */
-    private var settledSelection = textField.selection
+    /** How much of [settled] the user's edits since have left alone, from its start and from its end. What is between was replaced. */
+    private var untouchedStart = Int.MAX_VALUE
+    private var untouchedEnd = Int.MAX_VALUE
+
+    /**
+     * For the field of [textField]: it only reads what each edit of the user replaces, and changes nothing, which leaves a composition as it is.
+     *
+     * Pasting from the menu and a hardware keyboard replace what they say. Of the keyboard's edits Compose reports only what differs: where its
+     * text starts or ends like the selection it replaces, the part they share counts as untouched. That shows only when the result would run
+     * over the limit: the shared end stays, and what was put in is cut before it. What the user did not replace is never lost; of edits in several
+     * places before the text has settled, all from the first place to the last counts as replaced. Undo, redo and [TextFieldState.edit] are not
+     * seen here; [ComposeRules.fittingEdit] then compares the texts.
+     */
+    val inputTransformation = InputTransformation {
+        for (index in 0 until changes.changeCount) {
+            val replaced = changes.getOriginalRange(index)
+            untouchedStart = minOf(untouchedStart, replaced.min)
+            untouchedEnd = minOf(untouchedEnd, originalText.length - replaced.max)
+        }
+    }
 
     val mentions = MentionSearch(reader, scope)
 
@@ -137,21 +156,20 @@ class ComposerModel(
      * While something is being composed the text is left alone, over the limit or not.
      */
     fun textChanged() {
-        // What is composed over the selection can be the same text for a moment.
-        if (textField.composition == null && textField.text.toString() == settled) settledSelection = textField.selection
         if (!isEditable) {
             // Typed in the moment before the field became read-only.
             if (textField.text.toString() != known) put(ComposeRules.Edited(known, known.length))
+            settle(known)
             return
         }
         if (textField.composition == null) {
             val text = textField.text.toString()
             if (text != settled) {
-                val fitting = ComposeRules.fittingEdit(settled, text, textField.selection.end, limits.postLength, settledSelection.min until settledSelection.max)
+                val replaced = if (untouchedStart == Int.MAX_VALUE) null else untouchedStart until settled.length - untouchedEnd
+                val fitting = ComposeRules.fittingEdit(settled, text, textField.selection.end, limits.postLength, replaced)
                 if (fitting.text != text) put(fitting)
-                settled = fitting.text
-                settledSelection = textField.selection
             }
+            settle(textField.text.toString())
         }
         val text = textField.text.toString()
         if (text != known) {
@@ -160,6 +178,12 @@ class ComposerModel(
             deriveTags()
         }
         mentions.update(text, textField.selection.end)
+    }
+
+    private fun settle(text: String) {
+        settled = text
+        untouchedStart = Int.MAX_VALUE
+        untouchedEnd = Int.MAX_VALUE
     }
 
     /** Ends what the input method is composing and keeps it, as the keyboard itself does. */

@@ -166,15 +166,16 @@ class ComposerModelTest {
         assertTrue(model.canPublish)
     }
 
-    /** Pasted over what is selected from [start] to [end]. */
+    /** Selected from [start] to [end], as a finger does. */
+    private fun ComposerModel.select(start: Int, end: Int) = asUser { it.selection = TextRange(start, end) }
+
+    /** Pasted from the menu over what is selected from [start] to [end]. */
     private fun ComposerModel.paste(text: String, start: Int, end: Int) {
-        textField.edit { selection = TextRange(start, end) }
-        textChanged()
-        textField.edit {
-            replace(start, end, text)
-            selection = TextRange(start + text.length)
+        select(start, end)
+        asUser { buffer ->
+            buffer.replace(start, end, text)
+            buffer.selection = TextRange(start + text.length)
         }
-        textChanged()
     }
 
     @Test
@@ -191,19 +192,54 @@ class ComposerModelTest {
         }
     }
 
-    // Composition: TextFieldState has no public way to start one, so these do what its input connection does.
+    @Test
+    fun whatIsPastedOverEverythingIsCutAtItsEndAlsoWhenItHasTheOldTextInIt() = composing { rig ->
+        val model = rig.composer()
+        model.type(".")
+        model.paste("x".repeat(2_000) + ".", 0, 1)
+        assertEquals("x".repeat(2_000), model.text)
+        val draft = "First.\n\nLast."
+        val longer = "First.\n\n" + "x".repeat(2_000) + "\n\nLast."
+        model.type(draft)
+        model.paste(longer, 0, draft.length)
+        assertEquals(longer.take(2_000), model.text)
+    }
+
+    @Test
+    fun anUndoneCutIsMadeAgain() = composing { rig ->
+        val model = rig.composer()
+        model.type(a(1_999))
+        model.paste("bc", 1_999, 1_999)
+        assertEquals(a(1_999) + "b", model.text)
+        // The field does not say what this replaces.
+        model.textField.undoState.undo()
+        assertEquals(a(1_999) + "bc", model.text)
+        model.textChanged()
+        assertEquals(a(1_999) + "b", model.text)
+    }
+
+    // Edits of the user and composition: TextFieldState has no public way to make them, so these do what the field and its input connection do.
 
     private fun ComposerModel.compose(text: String, from: Int = textField.composition?.min ?: textField.selection.min) = asKeyboard { buffer ->
-        buffer.replace(from, textField.composition?.max ?: textField.selection.max, text)
+        buffer.imeReplace(from, textField.composition?.max ?: textField.selection.max, text)
         COMPOSE.invoke(buffer, from, from + text.length, null)
         buffer.selection = TextRange(from + text.length)
     }
 
     private fun ComposerModel.finishComposing() = asKeyboard { END.invoke(it) }
 
-    private fun ComposerModel.asKeyboard(change: (TextFieldBuffer) -> Unit) {
-        change(MAIN_BUFFER.invoke(textField) as TextFieldBuffer)
-        COMMIT.invoke(null, textField, null, true, COMMIT.parameterTypes[3].enumConstants!!.first { "$it" == "MergeIfPossible" })
+    /** Compose's own replacement for the keyboard, which reports only what differs. */
+    private fun TextFieldBuffer.imeReplace(start: Int, end: Int, text: String) {
+        IME_REPLACE.invoke(null, this, start, end, text)
+    }
+
+    private fun ComposerModel.asKeyboard(change: (TextFieldBuffer) -> Unit) = asUser(restartsKeyboard = false, change)
+
+    private fun ComposerModel.asUser(restartsKeyboard: Boolean = true, change: (TextFieldBuffer) -> Unit) {
+        val buffer = MAIN_BUFFER.invoke(textField) as TextFieldBuffer
+        CLEAR_CHANGES.invoke(CHANGES.invoke(buffer))
+        change(buffer)
+        COMMIT.invoke(null, textField, inputTransformation, restartsKeyboard, COMMIT.parameterTypes[3].enumConstants!!.first { "$it" == "MergeIfPossible" })
         textChanged()
     }
 
@@ -228,7 +264,7 @@ class ComposerModelTest {
         val model = rig.composer()
         model.type("helo " + a(1_994))
         model.asKeyboard { buffer ->
-            buffer.replace(0, 4, "hello!")
+            buffer.imeReplace(0, 4, "hello!")
             buffer.selection = TextRange(buffer.length)
         }
         assertEquals("hello " + a(1_994), model.text)
@@ -243,27 +279,63 @@ class ComposerModelTest {
     }
 
     @Test
-    fun whatWasSelectedIsRememberedWhileTheSameTextIsComposedOverIt() = composing { rig ->
+    fun aCorrectionThatDoesNotFitLosesNothingOfWhatWasSelectedBefore() = composing { rig ->
         val model = rig.composer()
-        model.type(a(1_999) + "b")
-        model.textField.edit { selection = TextRange(1_999, 2_000) }
-        model.textChanged()
-        model.compose("b")
-        model.compose("cb")
-        model.finishComposing()
-        assertEquals(a(1_999) + "c", model.text)
+        val full = a(1_990) + "helo world"
+        model.type(full)
+        model.select(1_990, 2_000)
+        model.asKeyboard { buffer ->
+            buffer.selection = TextRange(2_000)
+            buffer.imeReplace(1_990, 1_994, "hello")
+            buffer.selection = TextRange(buffer.length)
+        }
+        assertEquals(full, model.text)
+    }
+
+    /** The known limit of [ComposerModel.inputTransformation]: the end they share counts as untouched, so what comes before it is cut. */
+    @Test
+    fun whatTheKeyboardPutsOverASelectionKeepsTheEndTheyShare() = composing { rig ->
+        val composed = rig.composer()
+        composed.type(a(1_999) + "b")
+        composed.select(1_999, 2_000)
+        composed.compose("b")
+        composed.compose("cb")
+        composed.finishComposing()
+        assertEquals(a(1_999) + "b", composed.text)
+
+        val committed = rig.composer()
+        committed.type(".")
+        committed.select(0, 1)
+        committed.asKeyboard { it.imeReplace(0, 1, "x".repeat(2_000) + ".") }
+        assertEquals("x".repeat(1_999) + ".", committed.text)
+    }
+
+    @Test
+    fun theEditsOfOneCompositionAreTakenTogether() = composing { rig ->
+        val further = rig.composer()
+        further.type(a(1_999) + "b")
+        further.select(1_999, 2_000)
+        for (typed in listOf("c", "cb")) further.compose(typed)
+        further.finishComposing()
+        assertEquals("the last one only added a letter further on", a(1_999) + "c", further.text)
+
+        val before = rig.composer()
+        before.type(".")
+        before.select(0, 1)
+        for (typed in listOf("x", "x.", "y".repeat(2_000) + "x.")) before.compose(typed)
+        before.finishComposing()
+        assertEquals("the last one only put something in before", "y".repeat(2_000), before.text)
     }
 
     @Test
     fun aLetterPutInElsewhereDoesNotReplaceEverythingThatWasSelected() = composing { rig ->
         val model = rig.composer()
         val full = a(1_999) + "b"
-        model.type(full)
-        model.textField.edit { selection = TextRange(0, 2_000) }
-        model.textChanged()
+        model.asKeyboard { it.imeReplace(0, 0, full) }
+        model.select(0, 2_000)
         model.asKeyboard { buffer ->
             buffer.selection = TextRange(5)
-            buffer.replace(5, 5, "x")
+            buffer.imeReplace(5, 5, "x")
             buffer.selection = TextRange(6)
         }
         assertEquals(full, model.text)
@@ -629,10 +701,14 @@ class ComposerModelTest {
     private companion object {
         const val INTERNAL = "\$androidx_compose_foundation_foundation"
         val MAIN_BUFFER = method<TextFieldState>("getMainBuffer$INTERNAL")
+        val CHANGES = method<TextFieldBuffer>("getChangeTracker$INTERNAL")
+        val CLEAR_CHANGES = method(CHANGES.returnType, "clearChanges")
         val COMMIT = method<TextFieldState>("access\$commitEditAsUser")
+        val IME_REPLACE = method(Class.forName("androidx.compose.foundation.text.input.internal.ImeEditCommand_androidKt"), "imeReplace")
         val COMPOSE = method<TextFieldBuffer>("setComposition$INTERNAL")
         val END = method<TextFieldBuffer>("commitComposition$INTERNAL")
 
-        private inline fun <reified T> method(name: String) = T::class.java.methods.single { it.name == name }
+        private inline fun <reified T> method(name: String) = method(T::class.java, name)
+        private fun method(type: Class<*>, name: String) = type.methods.single { it.name == name }
     }
 }

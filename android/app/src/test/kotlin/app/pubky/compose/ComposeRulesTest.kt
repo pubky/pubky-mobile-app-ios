@@ -7,8 +7,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.text.BreakIterator
-import java.util.Locale
 import kotlin.random.Random
 
 /** iOS `ComposeRulesTests`, its cases on text. Those on files come with files. */
@@ -257,63 +255,78 @@ class ComposeRulesTest {
 
     @Test
     fun whatAnEditDidNotReplaceStaysAlsoWhenWhatWasPutInWouldJoinIt() {
-        fun landed(before: String, after: String, caret: Int, selected: IntRange?) = ComposeRules.fittingEdit(before, after, caret, 10, selected)
-        for (selected in listOf(7 until 7, null)) {
-            assertEquals(ComposeRules.Edited("0123456X👧", 8), landed("0123456👧", "0123456X👩‍👧", 11, selected))
+        fun landed(before: String, after: String, caret: Int, replaced: IntRange?) = ComposeRules.fittingEdit(before, after, caret, 10, replaced)
+        for (replaced in listOf(7 until 7, null)) {
+            assertEquals(ComposeRules.Edited("0123456X👧", 8), landed("0123456👧", "0123456X👩‍👧", 11, replaced))
         }
         assertEquals("nor does a part join what is before it", ComposeRules.Edited("0123456👩", 9), landed("0123456👩", "0123456👩‍👧", 12, 9 until 9))
     }
 
     @Test
-    fun aSelectionOfEverythingIsNotTakenForWhatAnEditElsewhereReplaced() {
-        fun landed(before: String, after: String, caret: Int, selected: IntRange = before.indices) = ComposeRules.fittingEdit(before, after, caret, 10, selected)
-        assertEquals(ComposeRules.Edited("0123456789", 3), landed("0123456789", "012x3456789", 4))
-        assertEquals("over the limit, at the end", ComposeRules.Edited("0123456789ab", 12), landed("0123456789ab", "0123456789abx", 13))
-        assertEquals("a word further up", ComposeRules.Edited("0abc456789", 4), landed("0123456789", "0abcde456789", 6))
-        assertEquals("nor nearly everything", ComposeRules.Edited("0123456789", 3), landed("0123456789", "012x3456789", 4, 1 until 10))
-        assertEquals("a paste over it lands", ComposeRules.Edited("abcdefghij", 10), landed("0123456789", "abcdefghijkl", 12))
+    fun whatTheFieldSaysWasReplacedIsWhereAnEditIsCut() {
+        fun landed(before: String, after: String, caret: Int, replaced: IntRange) = ComposeRules.fittingEdit(before, after, caret, 10, replaced)
+        assertEquals("a paste over the end", ComposeRules.Edited("012345678c", 10), landed("012345678b", "012345678cb", 11, 9 until 10))
+        assertEquals("a paste over everything", ComposeRules.Edited("abcdefghij", 10), landed("0123456789", "abcdefghijkl", 12, 0 until 10))
+        assertEquals("which has it at its end", ComposeRules.Edited("xxxxxxxxxx", 10), landed(".", "xxxxxxxxxx.", 11, 0 until 1))
+        assertEquals("and around the rest", ComposeRules.Edited("a xxxxxxxx", 10), landed("a b", "a xxxxxxxxx b", 13, 0 until 3))
+        assertEquals("a letter in the middle", ComposeRules.Edited("0123456789", 3), landed("0123456789", "012x3456789", 4, 3 until 3))
+        assertEquals("over the limit, at the end", ComposeRules.Edited("0123456789ab", 12), landed("0123456789ab", "0123456789abx", 13, 12 until 12))
+        assertEquals("a word further up", ComposeRules.Edited("0abc456789", 4), landed("0123456789", "0abcde456789", 6, 1 until 4))
+        // Not what the texts show: they are compared.
+        for (wrong in listOf(10 until 10, 0 until 2, 4 until 20, 6 until 3)) {
+            assertEquals("$wrong", ComposeRules.Edited("abc3456789", 3), landed("0123456789", "abcd3456789", 4, wrong))
+        }
     }
 
+    /** Against the longest start that fits, looked for here one by one. */
     @Test
-    fun anyEditOfASelectionKeepsWhatIsAroundItAndLandsAStartOfWhatWasPutIn() {
+    fun anyEditKeepsWhatItDidNotReplaceAndLandsTheLongestStartThatFits() {
         val random = Random(20_261_223)
-        val pieces = listOf("a", "b", "c", "👩", "👧", "👍", "🏽", "\u200D", "👩‍👧", "👩🏽‍💻", "👍🏽", "e\u0301", "\u0301")
+        val pieces = listOf("a", "b", "c", "👩", "👧", "👍", "👎", "🏽", "\u200D", "👩‍👧", "👩🏽‍💻", "👍🏽", "e\u0301", "\u0301")
         fun text(count: Int) = buildString { repeat(count) { append(pieces.random(random)) } }
         fun places(text: String) = (0..text.length).filter { it == 0 || it == text.length || !text[it].isLowSurrogate() }
         var cut = 0
+        var refused = 0
         repeat(50_000) {
             val before = text(random.nextInt(12))
             val limit = maxOf(1, before.length + random.nextInt(-2, 6))
             val (start, end) = List(2) { places(before).random(random) }.sorted()
-            val put = text(random.nextInt(1, 6))
+            val put = text(random.nextInt(6))
             val leading = before.substring(0, start)
             val trailing = before.substring(end)
-            // Everything selected and still there: taken for an edit elsewhere.
-            if (end - start == before.length && (0..end).any { put.length >= end && put.startsWith(before.take(it)) && put.endsWith(before.drop(it)) }) return@repeat
             val after = leading + put + trailing
-            val result = ComposeRules.fittingEdit(before, after, start + put.length, limit, start until end)
-            val said = "“$before” $start-$end “$put” in $limit: “${result.text}”"
-            assertTrue(said, result.text.length <= maxOf(limit, before.length))
-            assertTrue(said, result.text.startsWith(leading) && result.text.endsWith(trailing) && result.text.length >= leading.length + trailing.length)
-            if (result.text == before) return@repeat
-            assertTrue(said, result.text.length <= limit)
-            val landed = result.text.substring(start, result.text.length - trailing.length)
-            assertTrue(said, landed.isNotEmpty() && put.startsWith(landed))
-            assertEquals(said, start + landed.length, result.caret)
-            if (landed.length < put.length) {
-                cut++
-                val characters = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(after) }
-                assertTrue("$said, between characters", characters.isBoundary(start + landed.length))
+            val ends = Regex("\\X").findAll(after).map { it.range.last + 1 - start }.toSet()
+            val landed = when {
+                put.isEmpty() || after.length <= limit -> put.length
+                else -> (put.length downTo 1).firstOrNull { it in ends && leading.length + it + trailing.length <= limit }
             }
+            val expected = if (landed == null) before else leading + put.take(landed) + trailing
+            val said = "“$before” $start-$end “$put” in $limit"
+            val result = ComposeRules.fittingEdit(before, after, start + put.length, limit, start until end)
+            assertEquals(said, expected, result.text)
+            if (landed != null) assertEquals(said, start + landed, result.caret) else assertTrue(said, result.caret in end..before.length)
+            if (landed == null) refused++ else if (landed < put.length) cut++
+
+            // As the keyboard's edits are reported: what is around the selection stays, and no character is halved.
+            val (first, last) = trimmed(before, start, end, put)
+            val typed = ComposeRules.fittingEdit(before, after, start + put.length, limit, first until last).text
+            assertTrue("$said, typed: “$typed”", typed.startsWith(leading) && typed.endsWith(trailing) && typed.length >= leading.length + trailing.length)
+            assertTrue("$said, typed: “$typed”", typed.length <= limit || typed == before || put.isEmpty() || typed.length < before.length)
+            assertEquals("$said, typed", typed, String(typed.toByteArray()))
         }
-        assertTrue("many were cut: $cut", cut > 1_000)
+        assertTrue("$cut cut, $refused refused", cut > 1_000 && refused > 1_000)
     }
 
-    @Test
-    fun whatWasSelectedTellsWhatAnEditReplaced() {
-        fun landed(before: String, after: String, selected: IntRange) = ComposeRules.fittingEdit(before, after, after.length, 10, selected)
-        assertEquals(ComposeRules.Edited("012345678c", 10), landed("012345678b", "012345678cb", 9 until 10))
-        assertEquals("nothing was selected", ComposeRules.Edited("0123456789", 10), landed("0123456789", "0123456789a", 10 until 10))
-        assertEquals("the edit was made elsewhere", ComposeRules.Edited("abc3456789", 3), ComposeRules.fittingEdit("0123456789", "abcd3456789", 4, 10, 10 until 10))
+    /** What Compose reports as replaced when the keyboard puts [put] over [start] to [end] (`imeReplace`): not what they share at both ends. */
+    private fun trimmed(before: String, start: Int, end: Int, put: String): Pair<Int, Int> {
+        var first = start
+        while (first < end && first - start < put.length && before[first] == put[first - start]) first++
+        var last = end
+        var left = put.length
+        while (last > first && left > first - start && before[last - 1] == put[left - 1]) {
+            last--
+            left--
+        }
+        return first to last
     }
 }

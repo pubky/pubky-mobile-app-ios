@@ -74,12 +74,15 @@ object ComposeRules {
      * what it put in as much as [fittingReplacement] lets land. What it did not replace always stays, and a text over the limit only gets
      * shorter.
      *
-     * [selected] is what was last seen selected in [before]. The two texts alone do not always tell what was replaced: `cb` over a selected
-     * `b` looks like a `c` put in before it. When the edit was made elsewhere, as when the keyboard corrects a word further up, they have to.
+     * [replaced] is what of [before] the field says was replaced. When it says nothing, or something the two texts rule out, they are
+     * compared, and they do not always tell: `cb` over a selected `b` looks like a `c` put in before it.
      */
-    fun fittingEdit(before: String, after: String, caret: Int, limit: Int, selected: IntRange? = null): Edited {
+    fun fittingEdit(before: String, after: String, caret: Int, limit: Int, replaced: IntRange? = null): Edited {
         if (length(after) <= limit) return Edited(after, caret)
-        val (start, end) = unchangedAround(before, after, caret, selected)
+        var (start, end) = replaced?.let { unchangedAround(before, after, it) } ?: unchangedAroundChange(before, after, caret)
+        // The keyboard's edits are reported without what both texts share there, which can be half of an emoji.
+        if (before.hasPairAround(start)) start--
+        if (before.hasPairAround(before.length - end)) end--
         val leading = before.substring(0, start)
         val trailing = before.substring(before.length - end)
         val replacement = after.substring(start, after.length - end)
@@ -95,18 +98,15 @@ object ComposeRules {
 
     private fun characters(text: String): BreakIterator = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
 
-    /** How much before and after an edit is the same in both texts: what is around [selected] when that is what it replaced. */
-    private fun unchangedAround(before: String, after: String, caret: Int, selected: IntRange?): Pair<Int, Int> {
-        val told = unchangedAroundChange(before, after, caret)
-        if (selected == null) return told
-        val start = selected.first
-        val end = before.length - (selected.last + 1)
-        // What replaces a selection ends at the caret.
-        val isReplaced = start <= caret && caret == after.length - end &&
+    private fun String.hasPairAround(index: Int) = index in 1 until length && this[index - 1].isHighSurrogate() && this[index].isLowSurrogate()
+
+    /** How much is before and after [replaced]; null when that is not the same in both texts. */
+    private fun unchangedAround(before: String, after: String, replaced: IntRange): Pair<Int, Int>? {
+        val start = replaced.first
+        val end = before.length - (replaced.last + 1)
+        val isSame = start >= 0 && end >= 0 && start + end <= minOf(before.length, after.length) &&
             after.startsWith(before.substring(0, start)) && after.endsWith(before.substring(before.length - end))
-        // Around everything there is nothing to compare, so any edit would do; one that only put something in left all of it there.
-        val isInsertion = start + end == 0 && told.first + told.second == before.length
-        return if (isReplaced && !isInsertion) start to end else told
+        return if (isSame) start to end else null
     }
 
     /** How much before and after the change is the same in both texts, as far as they and the [caret] tell. */
