@@ -31,6 +31,8 @@ android {
         create("benchmark") {
             isDebuggable = true
             signingConfig = signingConfigs.getByName("debug")
+            // The app's libraries have no `benchmark` build; installing the app resolves them from here too.
+            matchingFallbacks += "release"
         }
     }
 
