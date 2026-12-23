@@ -8,8 +8,8 @@ are the crate tests of stage N0 of the native networking plan. No behaviour of t
 pubky-testnet 0.20.0's DHT, PKARR relay, HTTP relay and homeserver, all on loopback. The "domain" is `localhost`, served
 over HTTPS under a test CA. None of the crate tests ran on a phone, on Wi-Fi or mobile data, or against the public DHT,
 public relays or a real homeserver, and timings from loopback say nothing about real networks and are not recorded as
-results. The only results from the real network are the simulator runs of the debug screen, recorded under "Network
-diagnostics screen" below.
+results. The only results from the real network are the runs of the debug screen, on a simulator and on an iPhone, and a
+CPU measurement on that iPhone, all recorded under "Network diagnostics screen" below.
 
 The tests are in `rust/pubky-app-specs-ffi/src/auth/testnet/networking.rs` and, for the route report and the discovery
 probes, `networking/route_report.rs`, in the `auth::testnet::` set that the `rust-linux` CI job runs on one thread with
@@ -146,7 +146,8 @@ Its limits:
   expires, and requests the SDK builds itself (the grant exchange, refresh, sign-out, `/info`) are never seen by the
   crate (claim 6). The report shares the app's caches: a report that ran the TCP probe leaves that choice cached for the
   app's next request, as any request would.
-- It never says whether the DHT or a relay answered: the app's client asks both and pkarr does not say which.
+- It never says whether the DHT or a relay answered: with the automatic policy the client asks both and pkarr does not say
+  which. The iPhone app's client asks relays only for now ("Discovery policy").
 - It sends no `Authorization` or `Cookie` header (the SDK's client keeps no cookies) and no body; to a domain the SDK adds
   `pubky-host: <key>`, as for any request it sends there. `/` is not a `/storage/…` path, so no `/info` probe is sent.
 - The request's `send()` (the connection, any redirects and the last response's headers) may take at most 30 s; the
@@ -157,7 +158,8 @@ Its limits:
 **The probes** each ask one source, which is how their answer says where it came from. The caller creates one per
 source and keeps it for the life of the process; a probe is built only when asked for, never by the crate on its own.
 A DHT probe that still finds a record after the app has been in the background shows its DHT socket recovered, which a
-lookup on the app's own client cannot show, because a relay answer would hide it. The outcome is pkarr's: `found`,
+lookup on the app's own client cannot show: a relay answer would hide it, and the iPhone app's client asks no DHT for
+now. The outcome is pkarr's: `found`,
 `notFound`, `noDhtNodesQueried`, `noResponses`, `noUsableResponses`, or `invalidResponses`. The endpoints are those at
 the record's apex, as a homeserver publishes them; a user's record has none (its `_pubky` record names its homeserver),
 and a target that is another key is left out. `NetworkOnly` waits for the whole query, so on the local testnet a found
@@ -193,7 +195,8 @@ One run, one call after another so the timings do not overlap:
 1. (a) `routeReport(homeserver:)` on the app's own client, for the signed-in session's homeserver
    (`AppSession.homeserver()`), or the app's default homeserver (`AppConfiguration.homeserver`) when there is no session.
 2. (b) `resolve(publicKey:)` of the same key on a DHT-only probe: the background-recovery check, since the app's own
-   client also asks relays and a relay answer would hide a dead DHT socket.
+   client asks relays only. This probe starts a DHT node of its own, so after a background period a Debug build in which it
+   ran can still use a full core until it is force-quit; the screen's notes say so.
 3. (c) The same on a relay-only probe, for timing.
 
 `NetworkOnly` skips every cache, so the probes' lookup is never served from one even though (a) just resolved the key.
@@ -232,13 +235,53 @@ Every run found both endpoints, from each source: `direct 34.65.156.171 port 628
 the client's PKARR cache. An earlier cold run in another process (00:57) also found the record from both sources (relays
 3074 ms); its other values were not captured.
 
+**On an iPhone, 22 and 23 December 2026 (UTC).** iPhone 15 Pro, Debug builds from before the app turned the DHT off
+("Discovery policy" below), so the app's own client asked the DHT and the relays. iOS 27.2.1 on 22 December, 27.3.1 on
+23 December.
+
+The screen's runs. "Route" is (a), on the app's own client; the other two are the separate probes:
+
+| Network, state | Route, status, request | DHT only | Relays only |
+|---|---|---|---|
+| Public Wi-Fi, 22 Dec 16:24 | domain, 200, 223 ms | no responses, 2131 ms | found, 2445 ms |
+| Mobile data, fresh start, 22 Dec 16:26 | direct, 200, 315 ms | found, 4007 ms | found, 3092 ms |
+| Mobile data, same process after about 12 min in the background, 22 Dec 16:39 | direct, 200, 290 ms | no responses, 2001 ms | found, 3204 ms |
+| The same process again, 22 Dec 16:42 | direct, 200, 309 ms | no responses, 2001 ms | found, 2628 ms |
+| Mobile data, after a force-quit, 22 Dec 16:42 | direct, 200, 327 ms | found, 3853 ms | not recorded |
+| Home Wi-Fi, fresh start, 23 Dec 15:48 | direct, 200, 255 ms | found, 3757 ms | found, 2937 ms |
+| Home Wi-Fi, same process after about 15 min in the background, 23 Dec 16:11 | direct, 200, 1236 ms | no responses, 2001 ms | found, 3214 ms |
+
+CPU of the 23 December process, app untouched (Debug build of `main`, Time Profiler over USB):
+
+| State | Process CPU, % of one core | Its two "Mainline Dht actor thread" threads |
+|---|---|---|
+| Fresh start | 0.21 | 0.11 and 0.09 |
+| Just back from about 15 min in the background, phone locked | 197.3 | 98.7 and 98.6 |
+| About 2.5 min later | 197.9 | 99.0 and 98.9 |
+| After the diagnostics ran again, about 5 min after coming back | 197.8 | 98.9 and 98.9 |
+
+After a background period the DHT probe got no answer while the relay probe still found the record, and the DHT threads
+used a full core each. In that process this had not ended about 5 minutes after coming back; force-quitting the app ends
+it. About 30 % of each thread's time was in `recvfrom`, which fits a UDP socket that iOS closed and the DHT library
+(mainline 8.0.1) never replaces.
+
+What this does not show:
+
+- The socket's error was not seen, so that cause is likely, not proven.
+- Which thread belongs to which client. One is probably the app's own client and the other the DHT probe, so normal use,
+  without the screen, probably cost one core. That was not measured.
+- Release builds, background periods shorter than about 12 minutes, and whether the DHT node recovers later than about
+  5 minutes.
+- Why the DHT did not answer on the public Wi-Fi: it is one run, and its state (fresh or not) was not recorded.
+- The app with relays only on a phone after a background period.
+
 ## What would need code in this repository
 
 The errors for a missing record and an unreachable homeserver (claims 5 and 7) are in the crate: see "Typed errors" below.
 
 1. Discovery modes (DHT only, relays only, custom relays) need only crate code: the SDK's builder options
    (`no_relays`, `no_dht`, `relays`) already give working clients (claims 1 and 2). This is N1's `NetworkPolicy`, now
-   in the crate (see "Discovery policy" below); no app calls it yet.
+   in the crate (see "Discovery policy" below); the iPhone app sets it to relays only for now.
 2. A route report can tell direct from domain from a request's URL, but only for requests whose URL the crate sees.
    The crate now has one for its own request (see "Route report and discovery probes" below). A
    public read's response URL has the domain as its host after a fallback and `_pubky.<owner>` over PubkyTLS (claim 4
@@ -296,9 +339,16 @@ A bump of the SDK has to check those two places again.
 
 Stage N1, first part: how the app's client looks records up, chosen by the app. The code is
 `rust/pubky-app-specs-ffi/src/network.rs`, which holds everything about the policy so that it can move if the app adopts
-pubky-core-ffi. No app code calls it yet, so the iPhone and Android apps behave as they did before it. The settings that
-will use it are later stages (N2 on iOS, N4 on Android). It chooses discovery only, never the transport: there is no
+pubky-core-ffi. The settings that will use it are later stages (N2 on iOS, N4 on Android). It
+chooses discovery only, never the transport: there is no
 "direct only" (see "What would need a change in the SDK or pkarr", item 1).
+
+**What the apps use.** The iPhone app sets relays only, with an empty list (pkarr's default relays), in every build
+configuration, as a temporary measure decided on 23 December 2026: after a background period the DHT node used a full core
+until the app was force-quit ("On an iPhone" above). The policy and what brings the DHT back (a DHT library that recovers
+its socket, retested on a phone after a background period) are in `PubkyApp/SDK/DiscoveryPolicy.swift`;
+`AppDependencies.start()` sets it before the session model starts, so before any client is built. If setting it failed, the
+app would log that and start on the crate's default. The Android app sets nothing and keeps the default, automatic.
 
 | Export (Swift name; Kotlin) | What it is |
 |---|---|
@@ -315,8 +365,8 @@ will use it are later stages (N2 on iOS, N4 on Android). It chooses discovery on
 Only the sources change. Bootstrap nodes, timeouts, caches and everything else stay pkarr's and the SDK's defaults.
 
 **Defaults.** With no policy ever set, the client is exactly the SDK's default, `PubkyHttpClient::new()`: automatic,
-pkarr's default bootstrap nodes and default relays, built on first use, one per process. That is what both apps get
-today, except that on Android relay requests, in every mode and in the relay probe, check the relay's certificate
+pkarr's default bootstrap nodes and default relays, built on first use, one per process. That is what the Android app
+gets today, except that on Android relay requests, in every mode and in the relay probe, check the relay's certificate
 against roots bundled in the library ([architecture.md](architecture.md), `src/relay_tls.rs`). `NetworkPolicy(discovery: .automatic, relays: [])` is the same policy, and setting it changes nothing.
 
 **Checks.** Every relay in the list must be an `https://` URL with a host and no user name, password, query or
@@ -366,7 +416,10 @@ keeps the client the build made.
 - It chooses where records are looked up, not how the homeserver is reached. With a record that has a domain endpoint,
   the SDK still falls back to the domain when the direct endpoint does not answer (claims 4 and 6), whatever the mode.
 - DHT only needs UDP to reach the DHT. On a network that blocks it, every lookup that needs the DHT fails (a fresh
-  record already in the client's cache can still answer), and nothing falls back to a relay. A DHT node in an app that was in the background may need to recover its socket first; the DHT probe shows that.
+  record already in the client's cache can still answer), and nothing falls back to a relay.
+- On an iPhone, a DHT node (DHT only, or automatic) stopped answering after the app was in the background. It had not
+  recovered about 5 minutes after coming back; only a new process did ("On an iPhone" above). In automatic mode the
+  relays still answer, but the node's CPU use stays.
 - Relays only depends on the relays answering. A relay sees which keys the app looks up and from which address. It cannot
   forge a record (records are signed and pkarr checks them), but it can withhold one or serve an older one.
 - Automatic does not say which source answered (claim 2's limit, and the route report's).
@@ -374,8 +427,9 @@ keeps the client the build made.
   does not say which source failed.
 - A replacement takes effect for calls that start afterwards, not for anything that holds the old client (above). The
   old client, with its DHT socket, lives until the last holder lets go of it.
-- The results below come from the local testnet only, as everything in this document. Nothing here ran on a phone or
-  against the public DHT, the default relays or a real homeserver.
+- The results below come from the local testnet only: none of these tests ran on a phone or against the public DHT, the
+  default relays or a real homeserver. The runs on a phone are under "On an iPhone" above, and none of them had this policy
+  set to relays only.
 
 What the tests show. Unit tests in `network.rs` (the ordinary set), with no client built and no network: the checks, how
 each mode changes the SDK's builder, and the slot's rules, on a slot of stand-in clients. Two more, for Android's relay

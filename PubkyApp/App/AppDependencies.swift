@@ -1,4 +1,5 @@
 import Foundation
+@preconcurrency import PubkyAppSpecsKit
 
 /// Everything the root views need, wired once at launch.
 @MainActor
@@ -26,10 +27,20 @@ struct AppDependencies {
     var drafts: any ComposerDraftStore = UserDefaultsComposerDraftStore()
     /// The invite code waiting for Ring.
     var pendingInvites: any PendingInviteStore = UserDefaultsPendingInviteStore()
+    /// The crate's setter for its discovery policy, in fixture runs too. Tests pass their own.
+    var setNetworkPolicy: @MainActor (NetworkPolicy) async throws -> Void = { try await PubkyAppSpecsKit.setNetworkPolicy(policy: $0) }
     #if DEBUG
     /// The Debug network diagnostics screen (Settings ▸ Help). Kept for the process's life, and its probes with it.
     var networkDiagnostics: NetworkDiagnosticsContext?
     #endif
+
+    /// The app's one way to start: the discovery policy, then the session. Nothing can build the crate's client before the
+    /// policy is stored, because until `model.start()` the session model is `.launching`: it keeps a callback URL for
+    /// later, ignores a scene activation, and the screens that sign in, read or write are not shown.
+    func start() async {
+        await DiscoveryPolicy.apply(with: setNetworkPolicy)
+        await model.start()
+    }
 
     static func live() -> AppDependencies {
         let clock = SystemDeadlineClock()
