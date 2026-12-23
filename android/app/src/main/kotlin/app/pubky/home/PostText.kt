@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalResources
@@ -42,21 +43,22 @@ import app.pubky.ui.theme.PubkyColors
 
 /**
  * Where tapping a link in post text leads. [actionFor] is the one place that decides which kinds of link can be used: a
- * kind without an action is drawn as the text around it, takes no taps and is not offered to TalkBack. Tags have no
- * screen yet; the slice that brings it gives them an action here.
+ * kind without an action is drawn as the text around it, takes no taps and is not offered to TalkBack.
  */
 class PostLinkHandler(
     /** Null where no post can be opened. */
     private val openPost: ((PostLink.Post) -> Unit)? = null,
     /** Null where no profile can be opened. */
     private val openProfile: ((PostLink.Profile) -> Unit)? = null,
+    /** Null where no tag can be searched for. */
+    private val openTag: ((String) -> Unit)? = null,
     private val openWeb: (WebUrl) -> Unit,
 ) {
     fun actionFor(link: PostLink): (() -> Unit)? = when (link) {
         is PostLink.External -> ({ openWeb(link.url) })
         is PostLink.Post -> openPost?.let { open -> { open(link) } }
         is PostLink.Profile -> openProfile?.let { open -> { open(link) } }
-        is PostLink.Tag -> null
+        is PostLink.Tag -> openTag?.let { open -> { open(link.label) } }
     }
 }
 
@@ -103,14 +105,18 @@ internal fun linkActions(
     }
 }
 
-/** The handler for the screen: web links go through [LocalExternalLinks], posts to [openPost], mentions and profile links to [openProfile]. */
+/** Opens Search with a tag, by its label (iOS `PostLinkHandler`'s `.tag`); null where there is no Search. */
+val LocalOpenTag = staticCompositionLocalOf<((String) -> Unit)?> { null }
+
+/** The handler for the screen: web links go through [LocalExternalLinks], tags to [LocalOpenTag], posts to [openPost], mentions and profile links to [openProfile]. */
 @Composable
 internal fun rememberPostLinkHandler(
     openPost: ((PostLink.Post) -> Unit)?,
     openProfile: ((PostLink.Profile) -> Unit)?,
 ): PostLinkHandler {
     val external = LocalExternalLinks.current
-    return remember(external, openPost, openProfile) { PostLinkHandler(openPost, openProfile, external::open) }
+    val openTag = LocalOpenTag.current
+    return remember(external, openPost, openProfile, openTag) { PostLinkHandler(openPost, openProfile, openTag, external::open) }
 }
 
 /**

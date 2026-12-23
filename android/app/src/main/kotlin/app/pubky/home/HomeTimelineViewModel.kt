@@ -56,7 +56,8 @@ private val TimelinePage.count: Int get() = returned ?: posts.size
  */
 class HomeTimelineViewModel(
     private val reader: NexusReader,
-    private val savedState: SavedStateHandle,
+    /** Null where what shows the list saves its own place, as Search. */
+    private val savedState: SavedStateHandle?,
     initialFilter: FeedFilter = FeedFilter(),
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(HomeTimelineState(filter = restoredFilter(initialFilter)))
@@ -154,6 +155,7 @@ class HomeTimelineViewModel(
 
     /** Everything at once, so that what is saved is always one viewer's, for one filter. */
     private fun save(anchor: ScrollAnchor?) {
+        if (savedState == null) return
         savedState[KEY_VIEWER] = reader.viewer
         savedState[KEY_REACH] = filter.reach.rawValue
         savedState[KEY_SORT] = filter.sort.rawValue
@@ -164,7 +166,7 @@ class HomeTimelineViewModel(
 
     /** [initial] with the drawer's choices saved for this viewer, if there are any. */
     private fun restoredFilter(initial: FeedFilter): FeedFilter {
-        if (savedState.get<String>(KEY_VIEWER) != reader.viewer) return initial
+        if (savedState?.get<String>(KEY_VIEWER) != reader.viewer) return initial
         fun saved(key: String): String? = savedState.get<String>(key)
         return initial.copy(
             reach = FeedReach.entries.firstOrNull { it.rawValue == saved(KEY_REACH) } ?: initial.reach,
@@ -177,7 +179,7 @@ class HomeTimelineViewModel(
 
     private fun readAnchor(): ScrollAnchor? {
         // Saved for another account: none of it applies here.
-        if (savedState.get<String>(KEY_VIEWER) != reader.viewer) return null
+        if (savedState?.get<String>(KEY_VIEWER) != reader.viewer) return null
         val post = savedState.get<String>(KEY_POST) ?: return null
         return ScrollAnchor(post, savedState.get<Int>(KEY_OFFSET) ?: 0)
     }

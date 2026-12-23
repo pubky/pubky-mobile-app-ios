@@ -139,6 +139,9 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
         return nexus("v1/tags/hot", query + filter.reach.hotReach?.let { listOf("reach" to it, "user_id" to viewerId) }.orEmpty())
     }
 
+    /** The most used tags of all, for Search while nothing is typed. */
+    fun hotTags(limit: Int): String = nexus("v1/tags/hot", listOf("limit" to limit.toString()))
+
     /** A page of the profile's tags, most tagged first; the user view carries only the first five. */
     fun userTags(pubky: String, viewerId: String?, skip: Int, limit: Int): String =
         nexus("v1/user/$pubky/tags", listOf("skip_tags" to skip.toString(), "limit_tags" to limit.toString()) + viewerQuery(viewerId))
@@ -156,6 +159,18 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
     /** The ids that start with [prefix]. */
     fun searchUsersById(prefix: String, limit: Int): String =
         nexus("v1/search/users/by_id", listOf("limit" to limit.toString()), segment = prefix)
+
+    /** The labels that start with [prefix]. */
+    fun searchTags(prefix: String, limit: Int): String =
+        nexus("v1/search/tags/by_prefix", listOf("limit" to limit.toString()), segment = prefix)
+
+    /** The people tagged with all of [tags]. */
+    fun searchUsersByTags(tags: List<String>, limit: Int): String =
+        nexus("v1/search/users/by_tags", listOf("tags" to tags.joinToString(","), "limit" to limit.toString()))
+
+    /** The posts whose text has [query]. */
+    fun searchPosts(query: String, limit: Int): String =
+        nexus("v1/search/posts/by_content", listOf("q" to query, "limit" to limit.toString()))
 
     // CDN
 
@@ -247,6 +262,15 @@ object NexusPolicy {
 
     /** Web `DEFAULT_USERS_LIMIT`. */
     const val HOT_USERS = 10
+
+    /** Hot tags offered in Search (iOS `hotTagsCount`). */
+    const val SEARCH_HOT_TAGS = 3
+
+    /** Tags, people and posts found for a text, and people found for tags. */
+    const val SEARCH_RESULTS_PER_SECTION = 10
+
+    /** Searches remembered for each account. */
+    const val RECENT_SEARCHES = 8
 
     /** Ids per `by_ids` request when resolving repost originals. */
     const val BY_IDS_CHUNK = 20

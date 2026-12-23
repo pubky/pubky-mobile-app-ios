@@ -11,11 +11,14 @@ import java.util.Locale
  * of another, so a list says which one it is of.
  */
 object SyntheticHot {
-    private val LABELS = listOf("synthetic", "fixtures", "long-read", "pubky", "links", "quote", "bitcoin") +
-        (8..45).map { String.format(Locale.ROOT, "topic-%02d", it) }
+    val LABELS = listOf("synthetic", "fixtures", "long-read", "pubky", "links", "quote", "bitcoin") +
+        (8..45).map { String.format(Locale.ROOT, "$TOPIC%02d", it) }
+
+    /** The start of the labels no post of the feed carries: searched for, every post does. */
+    const val TOPIC = "topic-"
 
     /** Those who apply them, the most of them first on every tag. */
-    private val TAGGERS = listOf(SyntheticNexus.ADA, SyntheticNexus.BO, SyntheticNexus.CY)
+    val TAGGERS = listOf(SyntheticNexus.ADA, SyntheticNexus.BO, SyntheticNexus.CY)
 
     /** Most used first. */
     fun tags(reach: String?, timeframe: HotTimeframe): List<NexusHotTag> {

@@ -43,6 +43,7 @@ import app.pubky.home.ComposerActions
 import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
 import app.pubky.home.HomeUiState
+import app.pubky.home.LocalOpenTag
 import app.pubky.home.LocalPostActions
 import app.pubky.home.homeTimelineHolder
 import app.pubky.home.link
@@ -57,6 +58,7 @@ import app.pubky.posttext.PostLink
 import app.pubky.profile.EditProfileRoute as EditProfileScreen
 import app.pubky.profile.LocalOwnProfile
 import app.pubky.profile.UserProfileRoute
+import app.pubky.search.SearchRoute
 import app.pubky.social.LocalFollows
 import app.pubky.social.LocalTagging
 import app.pubky.ui.Announcements
@@ -80,7 +82,7 @@ fun PubkyApp(container: AppContainer, navController: NavHostController = remembe
  * - System back pops the current destination's stack, then returns to Home, then leaves the app.
  * - The navigation controller saves its state in the activity's saved state: rotation and process death restore the
  *   selected destination and every saved back stack. Routes carry no account or content data, only the public address
- *   of an open post ([PostRoute]) or profile ([ProfileRoute]); Navigation and Compose also save their own UI state there, such as a screen's scroll
+ *   of an open post ([PostRoute]) or profile ([ProfileRoute]), or the tag a search was opened with ([TagRoute]); Navigation and Compose also save their own UI state there, such as a screen's scroll
  *   position.
  * - Edge to edge: the scaffold pads the content for the status bar and cutouts, and the bottom bar pads itself for
  *   the system navigation bar.
@@ -106,6 +108,7 @@ fun PubkyApp(
     // One function each for the life of the controller, so the cards they are handed to are not redrawn for them.
     val openPost: (PostLink.Post) -> Unit = remember(navController) { { navController.openPost(it) } }
     val openProfile: (PostLink.Profile) -> Unit = remember(navController, viewer) { { navController.openProfile(it, viewer) } }
+    val openTag: (String) -> Unit = remember(navController) { { navController.openTag(it) } }
     // One account's pictures never stay open over another's feed.
     val mediaViewer = viewModel(key = "mediaViewer:${reader?.viewer}") { MediaViewerHolder() }
     val postActions = remember(feed, composers) { if (feed == null || composers == null) null else ComposerActions(composers, feed.ownPosts, feed.reader, leave = navController::closePost) }
@@ -122,6 +125,7 @@ fun PubkyApp(
         LocalTagging provides composers?.tagging,
         LocalOwnProfile provides composers?.profile,
         LocalAnnouncer provides announcer,
+        LocalOpenTag provides openTag.takeIf { feed != null },
     ) {
         composers?.let {
             ComposerHost(it)
@@ -155,22 +159,28 @@ fun PubkyApp(
                                     destination == TopLevelDestination.Home && reader != null ->
                                         HomeTimelineRoute(reader, openPost, openProfile, compose = composers?.let { { it.start(ComposeContext.Post) } })
                                     destination == TopLevelDestination.Hot && reader != null ->
-                                        HotRoute(reader, openPost, openProfile, openTag = null)
+                                        HotRoute(reader, openPost, openProfile, openTag)
+                                    destination == TopLevelDestination.Search && feed != null ->
+                                        SearchRoute(feed.reader, feed.recentSearches, openPost, openProfile)
                                     destination == TopLevelDestination.Profile && reader != null ->
                                         UserProfileRoute(reader, reader.viewer, openPost, openProfile, back = null, signOut = signOut, edit = editProfile)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                                 }
                             }
-                            if (destination in OPENERS && reader != null) {
+                            if (destination in OPENERS && feed != null && reader != null) {
+                                composable(TagRoute.patternIn(destination)) { entry ->
+                                    val label = TagRoute.label(entry.arguments) ?: return@composable
+                                    SearchRoute(feed.reader, feed.recentSearches, openPost, openProfile, initialTag = label, back = { navController.back(entry) })
+                                }
                                 composable(PostRoute.patternIn(destination)) { entry ->
                                     val post = PostRoute.post(entry.arguments) ?: return@composable
                                     // Home is always under every other screen; as on iOS, a post it has loaded shows at once.
                                     val home = remember(entry) { navController.getBackStackEntry(TopLevelDestination.Home.startRoute) }
-                                    val feed = homeTimelineHolder(reader, home)
+                                    val timeline = homeTimelineHolder(reader, home)
                                     PostDetailRoute(
                                         reader = reader,
                                         post = post,
-                                        seed = { feed.state.value.posts.firstOrNull { it.link == post } },
+                                        seed = { timeline.state.value.posts.firstOrNull { it.link == post } },
                                         openPost = openPost,
                                         openProfile = openProfile,
                                         back = { navController.back(entry) },

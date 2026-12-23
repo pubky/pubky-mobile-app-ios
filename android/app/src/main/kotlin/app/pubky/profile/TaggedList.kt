@@ -1,9 +1,11 @@
 package app.pubky.profile
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -24,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -38,6 +42,7 @@ import app.pubky.home.EmptyList
 import app.pubky.home.FailedFirstLoad
 import app.pubky.home.LabelStyle
 import app.pubky.home.LoadMoreAtEnd
+import app.pubky.home.LocalOpenTag
 import app.pubky.home.TagChip
 import app.pubky.home.TagLabel
 import app.pubky.home.pagingRow
@@ -122,7 +127,10 @@ internal fun TaggedRow(
     TagAndPeople(
         tag = {
             val name = TestTags.profileTagLabel(tag.label)
-            if (tagging == null) TagLabel(tag, Modifier.testTag(name)) else TagChip(tagging, target, tag, nexus, name)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (tagging == null) TagLabel(tag, Modifier.testTag(name)) else TagChip(tagging, target, tag, nexus, name)
+                LocalOpenTag.current?.let { SearchTagButton(tag.label, it) }
+            }
         },
         pictures = people.size,
         modifier = Modifier.fillMaxWidth().testTag(TestTags.profileTag(tag.label)),
@@ -156,6 +164,25 @@ internal fun TaggedRow(
                     .testTag(TestTags.moreTaggers(tag.label))
                     .semantics(mergeDescendants = true) { contentDescription = spoken },
             )
+        }
+    }
+}
+
+/** iOS's button beside a tag on a profile: opens Search with it. 32 dp to look at and 48 dp to touch. */
+@Composable
+private fun SearchTagButton(label: String, open: (String) -> Unit) {
+    val spoken = stringResource(R.string.profile_a11y_search_tag, label)
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .testTag(TestTags.profileSearchTag(label))
+            .size(TAGGER_TARGET)
+            .clip(CircleShape)
+            .clickable(role = Role.Button) { open(label) }
+            .semantics { contentDescription = spoken },
+    ) {
+        Box(Modifier.size(32.dp).background(PubkyColors.Secondary, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = PubkyColors.SecondaryForeground, modifier = Modifier.size(16.dp))
         }
     }
 }

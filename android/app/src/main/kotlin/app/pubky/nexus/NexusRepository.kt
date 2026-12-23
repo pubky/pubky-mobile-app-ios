@@ -3,6 +3,7 @@ package app.pubky.nexus
 import app.pubky.moderation.ModeratedUsers
 import app.pubky.moderation.ModerationRules
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.SetSerializer
@@ -158,6 +159,9 @@ class NexusRepository(
         fun users(source: UserStreamSource, pubky: String, viewer: String): String = "users:${source.wire}:$pubky:$viewer"
 
         fun hotTags(filter: HotFilter, viewer: String): String = "hot:tags:${filter.cacheKeyComponent}:$viewer"
+
+        /** Search's own: iOS reads them from its discovery page, with the suggestions of people. */
+        fun searchHotTags(viewer: String): String = "search:hotTags:$viewer"
 
         fun hotUsers(filter: HotFilter, viewer: String): String = "hot:users:${filter.cacheKeyComponent}:$viewer"
     }
@@ -343,9 +347,9 @@ class NexusRepository(
      * [NexusPolicy.BY_IDS_CHUNK] (iOS `fetchCollectionItems`, without the collection, so the page itself is not stored).
      * Ids Nexus does not know are dropped.
      */
-    suspend fun fetchPosts(compositeIds: List<String>, viewer: String?): TimelinePage {
+    suspend fun fetchPosts(compositeIds: List<String>, viewer: String?, epoch: Long? = null): TimelinePage {
         val ids = compositeIds.distinct()
-        val pending = Pending()
+        val pending = epoch?.let { Pending(it) } ?: Pending()
         // The first of a repeated post wins, as on iOS; associateBy alone would keep the last.
         val found = postsByIds(ids, viewer).distinctBy { it.details.compositeId }.associateBy { it.details.compositeId }
         val page = TimelinePage(hydrate(ids.mapNotNull { found[it] }, viewer, pending))
@@ -450,10 +454,10 @@ class NexusRepository(
     }
 
     /** Details in the order of [ids]; ids Nexus has no profile for are dropped. */
-    suspend fun userDetails(ids: List<String>, viewer: String?): List<NexusUserDetails> {
+    suspend fun userDetails(ids: List<String>, viewer: String?, epoch: Long? = null): List<NexusUserDetails> {
         val unique = ids.distinct()
         if (unique.isEmpty()) return emptyList()
-        val found = fetchUserDetails(unique, viewer)
+        val found = fetchUserDetails(unique, viewer, epoch)
         return unique.mapNotNull { found[it] }
     }
 
@@ -462,6 +466,46 @@ class NexusRepository(
 
     /** The same for a pubky that starts with [prefix]. */
     suspend fun searchUserIdsById(prefix: String, limit: Int): List<String> = client.get(userIds, endpoints.searchUsersById(prefix, limit))
+
+    // Search. What is found is not cached, as on iOS; the people it brings are.
+
+    suspend fun cachedSearchHotTags(viewer: String): LocalFirstRead<List<NexusHotTag>> =
+        cache.localFirst(Key.searchHotTags(viewer), hotTags, NexusPolicy.USER_TTL)
+
+    /** The hot tags Search offers, stored under [epoch] as [fetchTimeline] stores. */
+    suspend fun fetchSearchHotTags(viewer: String, epoch: Long): List<NexusHotTag> {
+        val pending = Pending(epoch)
+        val tags = client.getLossyEntries(NexusHotTag.serializer(), endpoints.hotTags(NexusPolicy.SEARCH_HOT_TAGS)).filterNotNull().distinctBy { it.label }
+        pending.store(Key.searchHotTags(viewer), hotTags, tags)
+        pending.commit()
+        return tags
+    }
+
+    suspend fun searchTags(prefix: String): List<String> =
+        client.get(strings, endpoints.searchTags(prefix, NexusPolicy.SEARCH_RESULTS_PER_SECTION)).distinct()
+
+    /** The people whose name starts with [prefix]. */
+    suspend fun searchUsersByName(prefix: String, viewer: String, epoch: Long): List<NexusUserDetails> =
+        userDetails(searchUserIdsByName(prefix, NexusPolicy.SEARCH_RESULTS_PER_SECTION), viewer, epoch)
+
+    /** The people tagged with all of [tags], the best match first. */
+    suspend fun searchUsersByTags(tags: List<String>, viewer: String, epoch: Long): List<NexusUserDetails> {
+        val hits = client.getLossyEntries(UserHit.serializer(), endpoints.searchUsersByTags(tags, NexusPolicy.SEARCH_RESULTS_PER_SECTION))
+        return userDetails(hits.mapNotNull { it?.userId }, viewer, epoch)
+    }
+
+    /** The posts whose text has [query], the best match first. */
+    suspend fun searchPosts(query: String, viewer: String, epoch: Long): List<TimelinePost> {
+        val hits = client.getLossyEntries(PostHit.serializer(), endpoints.searchPosts(query, NexusPolicy.SEARCH_RESULTS_PER_SECTION))
+        val ids = hits.mapNotNull { it?.postKey }
+        return if (ids.isEmpty()) emptyList() else fetchPosts(ids, viewer, epoch).posts
+    }
+
+    @Serializable
+    private class UserHit(@SerialName("user_id") val userId: String)
+
+    @Serializable
+    private class PostHit(@SerialName("post_key") val postKey: String)
 
     // Hydration
 
@@ -596,7 +640,8 @@ class NexusRepository(
     }
 
     companion object {
-        private val userIds = ListSerializer(String.serializer())
+        private val strings = ListSerializer(String.serializer())
+        private val userIds = strings
         private val flaggedSet = SetSerializer(String.serializer())
         private val hotTags = ListSerializer(NexusHotTag.serializer())
         private val userList = ListSerializer(NexusSerializers.user)

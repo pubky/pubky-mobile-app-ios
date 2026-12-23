@@ -5,6 +5,8 @@ import app.pubky.compose.OwnPosts
 import app.pubky.moderation.Protections
 import app.pubky.nexus.NexusReader
 import app.pubky.pictures.Pictures
+import app.pubky.search.RecentSearchStore
+import app.pubky.search.RecentSearches
 import app.pubky.session.SessionLogin
 import java.util.UUID
 
@@ -17,12 +19,17 @@ class Feed(
     login: SessionLogin = SessionLogin(reader.viewer, epoch = 0),
     /** Null where nothing can be written. */
     composers: Composers.Factory? = null,
+    /** Where searches are remembered; null remembers them in this feed only. */
+    recentSearches: RecentSearchStore? = null,
 ) {
     /** What the viewer did in this login that Nexus does not know yet. */
     val ownPosts = OwnPosts(reader, login)
 
     /** Its composer, which only the debug build has yet. */
     val composers: Composers? = composers?.composers(reader, ownPosts, login)
+
+    /** What its viewer searched for. */
+    val recentSearches: RecentSearches = recentSearches?.of(reader.viewer) ?: RecentSearches()
 
     /** No two feeds share it, in this process or another. */
     val id: String = UUID.randomUUID().toString()

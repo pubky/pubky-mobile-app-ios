@@ -12,8 +12,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
-  the app's name in the minified and release builds; [Hot](#hot) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only; the others,
-  and these two elsewhere, show one shared "Coming soon" screen. Only the debug build
+  the app's name in the minified and release builds; [Hot](#hot), [Search](#search) and [Profile](#own-profile-and-status) have their screens in the debug and benchmark builds only; the others,
+  and these three elsewhere, show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
   restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
@@ -28,6 +28,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   link previews are missing. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
 - Hot, in the debug and benchmark builds only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
+- Search, in the debug and benchmark builds only, on the same data (see [Search](#search)): tags, people and posts for a text, and what carries the chosen tags.
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
   reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
   [Moderation and mutes](#moderation-and-mutes)). For the synthetic feed the setting and the mutes are fixed values.
@@ -818,8 +819,8 @@ differently.
 - Content over 2,000 code points, the crate's limit for these kinds, is shown as it is, so the parser's work is bounded.
 - What can be tapped is decided in one place, `PostLinkHandler.actionFor`: a web link opens in the browser, in a task of
   its own (`FLAG_ACTIVITY_NEW_TASK`), and a post on its own screen, and a mention or a link to a profile
-  opens that profile; a tag has no screen yet, so its text looks like the text around it, takes no taps of its own (a tap
-  there opens the card's post, as anywhere on the card) and is not offered to TalkBack.
+  opens that profile; a hashtag opens [Search](#search) with it. A link nothing can open looks like the text around it, takes no taps of
+  its own (a tap there opens the card's post, as anywhere on the card) and is not offered to TalkBack.
 - A link takes the taps on its own words only. By default Compose widens it to 48 dp, over the words of the lines above and
   below; `PostText` turns that off, as Compose's own flag for it, off in foundation 1.13.1, would.
 - `PostTextCache` keeps each parse, by content, within iOS's budget (400,000 characters, least recently used out first).
@@ -939,8 +940,7 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
 
 Where it departs from iOS:
 
-- No Mute yet: it writes. Tags have no search
-  button. The avatar does not enlarge yet.
+- No Mute yet: it writes. The avatar does not enlarge yet.
 - The viewer's own profile has no Notifications.
 - Where nothing can be written, tags are labels and "Tagged as" without any says "No tags yet"; else it has [chips and a "+"](#tagging), as iOS. A nameless profile's title is "Unnamed", where
   iOS's is empty.
@@ -982,7 +982,7 @@ filter. Only the debug and benchmark builds can reach it, and it only reads.
 
 Where it departs from iOS:
 
-- A tag leads nowhere until Search exists, so it is a label, not a button.
+- A tag opens [Search](#search) with it, as on web; iOS opens the tag's own feed.
 - The people on a card stand beside each other, each in a 48 dp target, not overlapped, and go under the name where they do not
   fit beside it. The whole card of a user opens them, as in a profile's lists.
 - Each tab keeps its place when another is chosen; iOS starts it from the top.
@@ -991,6 +991,46 @@ Where it departs from iOS:
 - The web leaves muted people out of the active users and the cards. iOS does not, and neither does this.
 
 Covered by `HotViewModelTest` and `SyntheticNexusTest` (JVM) and by `HotJourneyTest` (emulator).
+
+### Search
+
+`app.pubky.search` is the iPhone app's `SearchView` with `SearchModel` (`SearchViewModel`). Only the debug and benchmark builds can reach it, and of the
+network it only reads.
+
+- With nothing typed it offers the last eight searches, with Clear, and three hot tags. A text is searched for 300 ms after the last letter, or at
+  once with the keyboard's search key: up to ten tags that start with it, ten people whose name does, and ten posts that contain it. What
+  one of the three could not answer is left out; only when all three fail does it say so, with Try again.
+- A `#word` and the search key, or a tag that is tapped, becomes a chip in the field. With chips Search shows the people, the collections and the posts that
+  carry all of them; the posts page as Home's do, and typing suggests more tags. The "x" at the end of the field clears the text and the chips.
+- Only the newest search is shown. `SearchViewModel` ends the search before it with every change of the text (`stop`) or the chips (`endTags`), so an
+  older answer or failure, however late, changes nothing. A space at the end of the text is no change.
+- A login's end drops everything still out, as in Hot.
+- Recent searches (`RecentSearchStore`): remembered with the search key, when a person that was found is opened, and when a tag is
+  chosen, the same text in another case once. As on iOS they stay on the device, for each account by itself: a login that ended by itself and
+  another account signing in leave them, and an explicit sign-out removes everybody's. One file per account in `noBackupFilesDir/recent-searches`, so not in a backup;
+  the synthetic feed has its own in `recent-searches-synthetic`.
+- Muted people and their posts are found, and flagged posts are blurred, as on iOS. A post the viewer has deleted is left out; one Nexus does not
+  know yet is not added.
+- A tag opens Search from post text, from Hot, from a person's card and from the button beside a tag on a profile (`LocalOpenTag`). It opens on top of the
+  screen it was tapped on, on that destination's back stack (`TagRoute`), so Back returns there; the bottom bar's own Search stays as it was.
+- What is found opens on the same back stack, by [Home's rules](#post-detail). A collection opens as one in Home does: its post, titled "Post", with
+  its card and its replies; the collection's own screen comes later.
+- Coming back, another destination and rotation keep the text, the chips and the place, and ask for nothing. After process death they come
+  back too, over results that are asked for again; as on Home, later pages are not cached, so a place past the first page of posts comes back as the top.
+- Accessibility: each chip's "x" says "Remove #…"; what was found, nothing found and a failure are under headings or announced. Everything that can be touched is
+  at least 48 dp. From 1.5 times the font size people stand one to a row.
+
+Where it departs from iOS:
+
+- A tag opens Search with a chip, as on web, not a feed of its own; such a tag is not remembered as a search.
+- The field stays above the list; on iOS it scrolls with it. Its "x" stays at its end however many chips there are.
+- The hot tags are asked for alone, and kept for as long as a person's details; iOS reads them from its discovery page, with whom to follow.
+- People and collections with the chosen tags are shown as soon as both are there; iOS waits for the posts too.
+- A "#" alone looks up no tags or people, and posts with "#"; iOS asks for tags and people that start with nothing.
+- After process death the text and the chips are restored, and the place when the first page holds it, else the top. iOS starts empty.
+
+Covered by `SearchViewModelTest`, `RecentSearchStoreTest`, `AccountGraphTest`, `NexusEndpointsTest`, `PostLinkHandlerTest` and `SyntheticNexusTest` (JVM) and by `SearchJourneyTest`,
+`PostTextJourneyTest` and `ComposeRulesDeviceTest` (emulator).
 
 ### Pictures and attachments
 
@@ -1229,7 +1269,9 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is
   flagged too, another post of theirs that is not, a repost of their flagged collection, which the Collections filter lists, and a flagged article. After post 12:
   14 posts in a row by "Muted Mo", more than a page, which Home leaves out, then Bo's repost of one of them, which it shows.
-- Searching for people by name or id finds all of the above, muted and flagged ones too.
+- Searching for people by name or id finds all of the above, muted and flagged ones too. Posts are found by their text, and tags by their start. The
+  posts with a tag are those that say so; the hot `topic-…` ones are on every post, so that their list pages, and the hot tags are on Ada, Bo and Cy too. A search for "fixture"
+  takes five times as long as any other.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
@@ -1237,7 +1279,8 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   one the failed refresh. `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do the same for the requests for
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
-  filter than the default, except Me. `pubky.synthetic.failHot` does it for Hot's tags and people, one request each. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
+  filter than the default, except Me. `pubky.synthetic.failHot` does it for Hot's tags and people, one request each, and `pubky.synthetic.failSearch` for a search, three requests
+  for a text. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
 - Hot (`SyntheticHot`): tags and people for each reach and timeframe, 45 tags among everybody, fewer the nearer the reach, and none among
   friends today. What is asked for all time takes five times as long, so that a choice made after it is answered first.
 - Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
@@ -1259,7 +1302,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `SearchJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1270,7 +1313,7 @@ app's activity).
 ([Nexus cache](#nexus-cache)). Only the debug build builds it: `AppContainer` over the synthetic
 transport ([Home feed](#home-feed)), and `RealNexus` over the real one for the [real account](#real-account-debug), the only thing that
 makes a Nexus request.
-The bootstrap, bookmarks, search and notifications come in later slices.
+The bootstrap, bookmarks and notifications come in later slices.
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
@@ -1786,7 +1829,7 @@ where `force-stop` and `-S` do not.
 | Retry after offline | Write a post, `airplane-mode enable`, Post; `disable`, Post again. Offline, delete a post | "Could not create post. Try again.", then one post, not two; the deleted post comes back with "Couldn't reach your homeserver…" | not run |
 | Kill with a draft | Write half a reply, go to the background, kill the app, open it | The composer with the text and the post it answers; after Discard and another kill, none | not run |
 | Sign-out with the composer open | Write half a post, go to the background, `realSignOut`; sign in again | The sign-in screen without the composer; after the sign-in Home without a draft | not run |
-| Sign-out | Profile, Sign out; again with the `realSignOut` command above | Both times the sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile or preferences file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
+| Sign-out | Profile, Sign out; again with the `realSignOut` command above | Both times the sign-in screen; a launch without the extra shows it too, and `noBackupFilesDir` (`adb shell run-as app.pubky.mobile.debug ls -R no_backup`) holds no session, migration, profile, preferences or recent searches file. `cache/nexus-cache` is empty and `cache/real-account-pictures` holds no picture | not run |
 
 ### The account against a testnet
 

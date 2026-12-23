@@ -62,10 +62,24 @@ class NexusEndpointsTest {
             "50%" to "50%25",
             "O'Brien_(x)-1.0!" to "O'Brien_(x)-1.0!",
             ".." to "%2E%2E",
+            "👩🏽‍💻 Alice" to "%F0%9F%91%A9%F0%9F%8F%BD%E2%80%8D%F0%9F%92%BB%20Alice",
+            "x+y=z&w" to "x%2By%3Dz%26w",
+            "50% off?#now" to "50%25%20off%3F%23now",
+            "it's (a) ~ *!" to "it's%20(a)%20~%20*!",
+            "O’Brien" to "O%E2%80%99Brien",
         )) {
             assertEquals("https://nexus.pubky.app/v1/search/users/by_name/$sent?limit=10", endpoints.searchUsersByName(typed, 10))
         }
         assertEquals("https://nexus.pubky.app/v1/search/users/by_id/o1gg?limit=5", endpoints.searchUsersById("o1gg", 5))
+        assertEquals("https://nexus.pubky.app/v1/search/users/by_id/o1gg%2F96?limit=5", endpoints.searchUsersById("o1gg/96", 5))
+        assertEquals("https://nexus.pubky.app/v1/search/tags/by_prefix/web%203%2Fdev?limit=5", endpoints.searchTags("web 3/dev", 5))
+    }
+
+    @Test
+    fun searchUrls() {
+        assertEquals("https://nexus.pubky.app/v1/search/posts/by_content?q=a%20b%26c%3D%23d&limit=10", endpoints.searchPosts("a b&c=#d", 10))
+        assertEquals("https://nexus.pubky.app/v1/search/users/by_tags?tags=web%203,dev&limit=10", endpoints.searchUsersByTags(listOf("web 3", "dev"), 10))
+        assertEquals("https://nexus.pubky.app/v1/tags/hot?limit=3", endpoints.hotTags(3))
     }
 
     @Test
