@@ -56,6 +56,7 @@ class ViewerPreferencesStoreTest {
             """{"pubky":"$PUBKY","settings":{"blursModerated":true,"updatedAt":1,"version":1,"confirmsLinks":"no"}}""",
             """{"pubky":"$PUBKY","unsent":{"unknown":true}}""",
             """{"pubky":"$PUBKY","unsent":{"reply":"no"}}""",
+            """{"pubky":"$PUBKY","isWhole":"no"}""",
         )
         for (text in damaged) {
             file.writeText(text)
@@ -70,7 +71,7 @@ class ViewerPreferencesStoreTest {
     fun aCopyWithoutTheLinkSettingAsksBeforeLinks() = runTest {
         directory.mkdirs()
         directory.resolve("$PUBKY.json").writeText("""{"pubky":"$PUBKY","settings":{"blursModerated":false,"updatedAt":7,"version":2},"mutes":["someone"]}""")
-        assertEquals(SavedPreferences(ViewerSettings(false, 7, 2, confirmsLinks = true), setOf("someone")), store().read(PUBKY))
+        assertEquals(SavedPreferences(ViewerSettings(false, 7, 2, confirmsLinks = true), setOf("someone"), isWhole = false), store().read(PUBKY))
     }
 
     @Test

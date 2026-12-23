@@ -27,6 +27,11 @@ data class SavedPreferences(
     val mutes: Set<String>? = null,
     /** What the viewer changed in [settings] and no homeserver is known to have yet. */
     val unsent: Map<ViewerSetting, Boolean> = emptyMap(),
+    /**
+     * Whether [settings] are all of a file the homeserver had. Otherwise some of them are defaults nobody chose: there was no file yet, or an
+     * earlier build saved the copy, which read less of it. They can be shown, and never count against a file that is there.
+     */
+    val isWhole: Boolean = true,
 ) {
     override fun toString(): String = "SavedPreferences(<redacted>)"
 }
@@ -70,6 +75,7 @@ internal object ViewerPreferencesCoding {
                 put("rest", it.rest)
             }
         }
+        put("isWhole", preferences.isWhole)
         if (preferences.unsent.isNotEmpty()) {
             putJsonObject("unsent") { preferences.unsent.forEach { (setting, isOn) -> put(setting.key, isOn) } }
         }
@@ -91,7 +97,8 @@ internal object ViewerPreferencesCoding {
             val changes = element as? JsonObject ?: return null
             changes.keys.associate { key -> (settingOf(key) ?: return null) to (changes.boolean(key) ?: return null) }
         }
-        return SavedPreferences(settings, mutes, unsent.orEmpty())
+        val isWhole = if ("isWhole" in json) json.boolean("isWhole") ?: return null else false
+        return SavedPreferences(settings, mutes, unsent.orEmpty(), isWhole)
     }
 
     private fun strings(element: JsonElement): Set<String>? = (element as? JsonArray ?: return null).mapTo(mutableSetOf()) {

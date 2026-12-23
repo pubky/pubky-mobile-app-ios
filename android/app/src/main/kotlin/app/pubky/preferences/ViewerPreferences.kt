@@ -265,23 +265,29 @@ class ViewerPreferences(
 
     // Writing the settings
 
-    /** A [file] to store, the [changes] of the viewer's in it, and what is true when the homeserver refuses it. */
-    private class SettingsFile(val file: ViewerSettings, val changes: Map<ViewerSetting, Boolean>, val otherwise: ViewerSettings)
+    /** A [file] to store, the [changes] of the viewer's in it, and what the homeserver has when it refuses it: null for no file. */
+    private class SettingsFile(val file: ViewerSettings, val changes: Map<ViewerSetting, Boolean>, val otherwise: ViewerSettings?)
 
     /**
      * Puts what the homeserver has, [remote] or no file at all, into what is known, and returns what it should have instead, if
      * anything. [isChange]: for the viewer's change of just now, which counts whatever the stamps say.
      *
-     * The newer file wins, as on iOS and web, with two differences. At the same stamp the homeserver's does, where iOS sends its own: a change
-     * always raises the stamp here, so there is none to lose. And a change goes on top of what the homeserver has, where iOS replaces all of it with
+     * The newer file wins, as on iOS and web, with these differences. At the same stamp the homeserver's does, where iOS sends its own: two devices
+     * can reach one stamp by themselves, and what was changed here and not sent goes on top of the homeserver's file then too. Settings that are not
+     * [SavedPreferences.isWhole] never win, as some of them are nobody's choice. And a change goes on top of what the homeserver has, where iOS replaces all of it with
      * this device's: a switch changed elsewhere in the meantime stays.
      */
     private fun take(of: Account, remote: ViewerSettings?, isChange: Boolean): SettingsFile? {
+        if (remote?.isWritable == false) {
+            if (of.known.settings == null) of.known = of.known.copy(settings = remote.usable(), isWhole = false)
+            return null
+        }
+        val isWhole = of.known.settings != null && of.known.isWhole
         val ours = of.known.settings ?: ViewerSettings()
         val changes = of.known.unsent
         val file = when {
             remote == null -> if (ours.updatedAt == 0L) ours.copy(updatedAt = now()) else ours
-            changes.isEmpty() -> if (ours.isNewerThan(remote)) ours.carrying(remote) else null
+            changes.isEmpty() -> if (isWhole && ours.isNewerThan(remote)) ours.carrying(remote) else null
             !isChange && remote.isNewerThan(ours) -> null
             // Already there: only the answer was lost.
             remote.with(changes) == remote && !ours.isNewerThan(remote) -> null
@@ -290,16 +296,16 @@ class ViewerPreferences(
                 version = maxOf(ours.version, remote.version),
             )
         }
-        of.known = of.known.copy(settings = file ?: remote, unsent = if (file == null) emptyMap() else changes)
-        return file?.let { SettingsFile(it, changes, otherwise = remote ?: ViewerSettings()) }
+        of.known = of.known.copy(settings = file ?: remote, unsent = if (file == null) emptyMap() else changes, isWhole = isWhole || remote != null)
+        return file?.let { SettingsFile(it, changes, otherwise = remote) }
     }
 
-    /** Reads the file and stores it with the viewer's changes, or, when it cannot be read, leaves both as they are. */
+    /** Reads the file and stores it with the viewer's changes, or, when it cannot be read or understood, leaves both as they are. */
     private suspend fun saveChanges(of: Account) {
         if (of.known.unsent.isEmpty()) return
         val remote = withTimeoutOrNull(READ_TIMEOUT) { of.work.async { attempt { reader.settings(of.login) } }.await() }
         if (!isCurrent(of)) return
-        if (remote == null) {
+        if (remote == null || remote.value?.isWritable == false) {
             _failure.value = PreferencesFailure(WriteException.TryAgain(), isUndone = false)
             return
         }
@@ -319,9 +325,9 @@ class ViewerPreferences(
         if (error == null || error.isDefiniteRefusal && sent.changes.isNotEmpty()) {
             // What the viewer changed since goes with the next write.
             val later = of.known.unsent.filter { (setting, isOn) -> sent.changes[setting] != isOn }
-            val settings = of.known.settings.takeIf { error == null } ?: sent.otherwise.with(later)
+            val settings = of.known.settings.takeIf { error == null } ?: (sent.otherwise ?: ViewerSettings()).with(later)
             val stamp = if (later.isEmpty()) settings.updatedAt else maxOf(settings.updatedAt, of.known.settings?.updatedAt ?: 0)
-            of.known = of.known.copy(settings = settings.copy(updatedAt = stamp), unsent = later)
+            of.known = of.known.copy(settings = settings.copy(updatedAt = stamp), unsent = later, isWhole = error == null || sent.otherwise != null)
         }
         // Not for a file nobody changed: the next read sends it again.
         if (error != null && sent.changes.isNotEmpty()) _failure.value = PreferencesFailure(error, isUndone = error.isDefiniteRefusal)

@@ -2,6 +2,7 @@ package app.pubky.preferences
 
 import app.pubky.session.boolean
 import app.pubky.session.decodeRecord
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -37,6 +38,7 @@ enum class ViewerSetting(internal val group: String, internal val key: String) {
 
 private const val NOTIFICATIONS = "notifications"
 private const val PRIVACY = "privacy"
+private val GROUPS = listOf(NOTIFICATIONS, PRIVACY)
 private const val UPDATED_AT = "updatedAt"
 private const val VERSION = "version"
 
@@ -54,7 +56,10 @@ data class ViewerSettings(
     val confirmsLinks: Boolean = true,
     /** The notifications that are switched off. */
     val notificationsOff: Set<ViewerSetting> = emptySet(),
-    /** Every other member of the file, at its place there: web's `moderationBot`, and what this app does not know. It is written back. */
+    /**
+     * Every other member of the file, at its place there: web's `moderationBot`, what this app does not know, and a switch whose value it
+     * does not understand, which has its default here. It is written back.
+     */
     val rest: JsonObject = JsonObject(emptyMap()),
 ) {
     operator fun get(setting: ViewerSetting): Boolean = when (setting) {
@@ -63,11 +68,21 @@ data class ViewerSettings(
         else -> setting !in notificationsOff
     }
 
-    fun with(setting: ViewerSetting, isOn: Boolean): ViewerSettings = when (setting) {
-        ViewerSetting.BLURS_MODERATED -> copy(blursModerated = isOn)
-        ViewerSetting.CONFIRMS_LINKS -> copy(confirmsLinks = isOn)
-        else -> copy(notificationsOff = if (isOn) notificationsOff - setting else notificationsOff + setting)
+    /** Also in the place of a value that was not understood. */
+    fun with(setting: ViewerSetting, isOn: Boolean): ViewerSettings {
+        val rest = rest.without(setting)
+        return when (setting) {
+            ViewerSetting.BLURS_MODERATED -> copy(blursModerated = isOn, rest = rest)
+            ViewerSetting.CONFIRMS_LINKS -> copy(confirmsLinks = isOn, rest = rest)
+            else -> copy(notificationsOff = if (isOn) notificationsOff - setting else notificationsOff + setting, rest = rest)
+        }
     }
+
+    /** False when a whole group of switches is something else in the file: it can be shown, with that group's defaults, and not written over. */
+    val isWritable: Boolean get() = GROUPS.all { rest[it].let { group -> group == null || group is JsonObject } }
+
+    /** What of a file that is not [isWritable] can be shown. */
+    fun usable(): ViewerSettings = copy(rest = JsonObject(rest.filter { (key, value) -> key !in GROUPS || value is JsonObject }))
 
     fun with(changes: Map<ViewerSetting, Boolean>): ViewerSettings = changes.entries.fold(this) { settings, (setting, isOn) -> settings.with(setting, isOn) }
 
@@ -113,11 +128,22 @@ data class ViewerSettings(
 
         private fun restOf(json: JsonObject): JsonObject {
             val rest = (json - UPDATED_AT - VERSION).toMutableMap()
-            for ((group, settings) in ViewerSetting.entries.groupBy { it.group }) {
-                val others = (json[group] as? JsonObject).orEmpty() - settings.map { it.key }.toSet()
+            for (group in GROUPS) {
+                val members = json[group]
+                if (members != null && members !is JsonObject && members != JsonNull) continue
+                val others = (members as? JsonObject).orEmpty().filterNot { (key, _) ->
+                    ViewerSetting.entries.any { it.group == group && it.key == key } && (members as JsonObject).boolean(key) != null
+                }
                 if (others.isEmpty()) rest -= group else rest[group] = JsonObject(others)
             }
             return JsonObject(rest)
+        }
+
+        private fun JsonObject.without(setting: ViewerSetting): JsonObject {
+            val group = this[setting.group] as? JsonObject ?: return this
+            if (setting.key !in group) return this
+            val others = group - setting.key
+            return JsonObject(if (others.isEmpty()) this - setting.group else this + (setting.group to JsonObject(others)))
         }
 
         /** This with [over]'s members in it, object by object. */

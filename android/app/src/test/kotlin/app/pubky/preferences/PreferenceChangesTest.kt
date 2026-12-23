@@ -383,6 +383,100 @@ class PreferenceChangesTest {
         assertEquals(emptyList<SentWrite>(), client.session.writes)
     }
 
+    @Test
+    fun atTheSameStampAChangeThatWasNotSentGoesOnTop() = onClient { client ->
+        homeserver[SETTINGS] = document(updatedAt = 1)
+        sync(client)
+        offline(client)
+        set(client, ViewerSetting.REPLY, false)
+        // Another device changed something at the same moment.
+        homeserver[SETTINGS] = document(updatedAt = clock, notifications = """"mention":false""")
+        assertEquals(clock, client.store.read(PUBKY)?.settings?.updatedAt)
+        online(client)
+        sync(client)
+        assertEquals(setOf(ViewerSetting.MENTION, ViewerSetting.REPLY), storedSettings().notificationsOff)
+        assertEquals(setOf(ViewerSetting.MENTION, ViewerSetting.REPLY), client.known.notificationsOff)
+        assertEquals(clock + 1, storedSettings().updatedAt)
+    }
+
+    /** Its stamp is newer than the homeserver's, and it says nothing of the notifications. */
+    @Test
+    fun aCopyOfAnEarlierBuildIsShownAndNeverReplacesTheHomeserversFile() = onClient { client ->
+        disk.root.resolve("phone").mkdirs()
+        disk.root.resolve("phone/$PUBKY.json")
+            .writeText("""{"pubky":"$PUBKY","settings":{"blursModerated":false,"updatedAt":9000,"version":1},"mutes":[]}""")
+        val theirs = document(updatedAt = 5, notifications = """"mention":false""")
+        homeserver[SETTINGS] = theirs
+        offline(client)
+        sync(client)
+        assertFalse(client.known.blursModerated)
+        online(client)
+        sync(client)
+        assertEquals(setOf(ViewerSetting.MENTION), client.known.notificationsOff)
+        assertTrue(client.known.blursModerated)
+        assertEquals(theirs, homeserver[SETTINGS])
+        assertEquals(emptyList<SentWrite>(), client.session.writes)
+    }
+
+    @Test
+    fun withoutACopyTheHomeserversFileIsTakenWhateverItsVersion() = onClient { client ->
+        val theirs = document(updatedAt = 5, notifications = """"mention":false""", version = 0)
+        homeserver[SETTINGS] = theirs
+        sync(client)
+        assertEquals(setOf(ViewerSetting.MENTION), client.known.notificationsOff)
+        assertEquals(theirs, homeserver[SETTINGS])
+        assertEquals(emptyList<SentWrite>(), client.session.writes)
+    }
+
+    /** The defaults stamped for an account without a file are nobody's choice either, until the homeserver has them. */
+    @Test
+    fun defaultsThatDidNotReachTheHomeserverDoNotReplaceAFileMadeSince() = onClient { client ->
+        client.session.beforeWrite = { throw GrantException.Network() }
+        sync(client)
+        val theirs = document(updatedAt = 5, notifications = """"mention":false""")
+        homeserver[SETTINGS] = theirs
+        client.session.beforeWrite = {}
+        sync(client)
+        assertEquals(setOf(ViewerSetting.MENTION), client.known.notificationsOff)
+        assertEquals(theirs, homeserver[SETTINGS])
+    }
+
+    @Test
+    fun aValueThatIsNotUnderstoodStaysUntilTheViewerChangesThatSwitch() = onClient { client ->
+        val value = """"showConfirm":{"mode":"ask"}"""
+        homeserver[SETTINGS] = document(updatedAt = 1, privacy = value)
+        sync(client)
+        assertTrue("shown as its default", client.known.confirmsLinks)
+        set(client, ViewerSetting.REPLY, false)
+        assertTrue(homeserver.getValue(SETTINGS), value in homeserver.getValue(SETTINGS))
+        assertEquals(setOf(ViewerSetting.REPLY), storedSettings().notificationsOff)
+        set(client, ViewerSetting.CONFIRMS_LINKS, false)
+        assertTrue(homeserver.getValue(SETTINGS), """"showConfirm":false""" in homeserver.getValue(SETTINGS))
+        assertFalse(value in homeserver.getValue(SETTINGS))
+    }
+
+    @Test
+    fun aGroupThatIsNotUnderstoodIsShownWithDefaultsAndNotWrittenOver() = onClient { client ->
+        val theirs = """{"notifications":{"mention":false},"privacy":["later"],"updatedAt":1,"version":1}"""
+        homeserver[SETTINGS] = theirs
+        sync(client)
+        assertEquals(setOf(ViewerSetting.MENTION), client.known.notificationsOff)
+        assertTrue(client.known.blursModerated)
+        for (setting in listOf(ViewerSetting.REPLY, ViewerSetting.BLURS_MODERATED)) {
+            set(client, setting, false)
+            assertFalse(checkNotNull(client.failure).isUndone)
+        }
+        sync(client)
+        assertEquals(theirs, homeserver[SETTINGS])
+        assertEquals(emptyList<SentWrite>(), client.session.writes)
+
+        // Once another client has mended it, the changes go on top.
+        homeserver[SETTINGS] = document(updatedAt = 2, notifications = """"mention":false""")
+        sync(client)
+        assertEquals(setOf(ViewerSetting.MENTION, ViewerSetting.REPLY), storedSettings().notificationsOff)
+        assertFalse(storedSettings().blursModerated)
+    }
+
     // Mutes
 
     @Test
