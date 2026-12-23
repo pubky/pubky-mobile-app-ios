@@ -91,6 +91,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.IOException
+import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -312,19 +313,21 @@ class PlaybackJourneyTest {
     /** More breaks than there are retries in a row: each part that arrives starts the count again. */
     @Test
     fun aFileOfKnownLengthGoesOnFromWhereItBrokeOffToItsEnd() {
-        val answers = AtomicInteger()
+        val part = bareTone.size / 6 + 1
+        val starts = Collections.synchronizedList(mutableListOf<Int>())
         val playback = playing { request ->
-            answers.incrementAndGet()
             val from = request.header("Range")?.substringAfter("bytes=")?.substringBefore("-")?.toInt() ?: 0
+            starts += from
             val rest = bareTone.size - from
             answer(if (from == 0) 200 else 206)
                 .addHeader("Content-Length", "$rest")
                 .addHeader("Content-Range", "bytes $from-${bareTone.size - 1}/${bareTone.size}")
-                .body(CutOff(bareTone.copyOfRange(from, from + minOf(rest, bareTone.size / 6 + 1)), length = rest.toLong()))
+                .body(CutOff(bareTone.copyOfRange(from, from + minOf(rest, part)), length = rest.toLong()))
         }
         waitFor { onMain { !playback.isPlaying } }
         onMain { assertFalse(playback.hasFailed) }
-        assertEquals(6, answers.get())
+        // Back at the start after its end, the player may ask for the beginning again.
+        assertEquals(List(6) { it * part }, synchronized(starts) { starts.take(6) })
         onMain { playback.release() }
     }
 
