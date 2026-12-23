@@ -71,6 +71,8 @@ class PostDetailViewModel(
     private val reading: CoroutineDispatcher = Dispatchers.Default,
     /** Whether [seed] is the app's own copy of what the viewer has just published. */
     private var seedIsLocal: Boolean = false,
+    /** A post as Nexus gave it, with the text the viewer's own edit gave it since: what an article is read from. */
+    private val edited: (TimelinePost) -> TimelinePost = { it },
 ) : ViewModel() {
     internal val compositeId = "${link.author}:${link.id}"
 
@@ -129,6 +131,15 @@ class PostDetailViewModel(
         if (savedState.get<String>(KEY_VIEWER) != reader.viewer) return null
         val row = savedState.get<String>(KEY_ROW) ?: return null
         return ScrollAnchor(row, savedState.get<Int>(KEY_OFFSET) ?: 0)
+    }
+
+    /** Reads the article again when it now has another text than the one that was read: the viewer has edited it, or Nexus's text counts again. */
+    suspend fun followEdit() {
+        val post = state.value.post ?: return
+        if (!isArticle(post.details) || state.value.article?.source == edited(post).details.content) return
+        val article = read(post)
+        // A load that ended meanwhile has read what it shows itself.
+        mutableState.update { if (it.post === post) it.copy(article = article) else it }
     }
 
     // Loading
@@ -213,8 +224,11 @@ class PostDetailViewModel(
     private val repliedUri: String? get() = state.value.post?.repliedUri
 
     /** The article [post] holds, if any; any other post is not worth a change of thread. */
-    private suspend fun read(post: TimelinePost): OpenArticle? =
-        if (isArticle(post.details)) withContext(reading) { openArticle(post, pictureUrls, PostTextCache.shared) } else null
+    private suspend fun read(post: TimelinePost): OpenArticle? {
+        if (!isArticle(post.details)) return null
+        val shown = edited(post)
+        return withContext(reading) { openArticle(shown, pictureUrls, PostTextCache.shared) }
+    }
 
     /** With [post] in place; a parent that is not the one it names goes with the post that named it. */
     private fun PostDetailState.showing(post: TimelinePost, article: OpenArticle?): PostDetailState = copy(
@@ -347,12 +361,13 @@ class PostDetailViewModel(
             link: PostLink.Post,
             pictureUrls: PictureUrls?,
             seed: () -> TimelinePost?,
+            edited: (TimelinePost) -> TimelinePost,
             local: () -> TimelinePost?,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val loaded = seed()
                 val own = if (loaded == null) local() else null
-                PostDetailViewModel(reader, link, createSavedStateHandle(), loaded ?: own, pictureUrls, seedIsLocal = own != null)
+                PostDetailViewModel(reader, link, createSavedStateHandle(), loaded ?: own, pictureUrls, seedIsLocal = own != null, edited = edited)
             }
         }
     }

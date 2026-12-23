@@ -1924,7 +1924,8 @@ the login it was made in, and the service of any other login refuses it and its 
    repost's tags go on the post it reposts.
 4. `prepareEdit` reads the newest stored version and has the crate put another text into it; everything else in it stays.
    `publish` writes it as a new version file beside the older ones.
-5. `delete` lists the post's versions and deletes them in the crate's order. What is already gone counts as deleted, so the same
+5. `prepareArticle` and `prepareArticleEdit` do the same for an [article](#writing-articles).
+6. `delete` lists the post's versions and deletes them in the crate's order. What is already gone counts as deleted, so the same
    call goes on after a failure. The files the post showed stay on the homeserver: no request to delete one is made yet (M5).
    iOS and web delete them once the deletion of a post nothing pointed at was accepted.
 
@@ -1935,6 +1936,31 @@ Ids, addresses and JSON are the crate's, through `SocialObjects` (`rust-adapter`
 Tests: `ComposeRulesTest` and `PostWriteServiceTest` (JVM, the second over a scripted session and a stand-in for the crate),
 `ComposeRulesDeviceTest` for what Android's ICU decides, `SocialObjectsContractTest`, and
 [the testnet run](#the-account-against-a-testnet).
+
+### Writing articles
+
+The rules and the writes only: nothing in the app opens an editor for an article yet, so "Edit post" is not offered for one.
+
+- **`ArticleRules`** are iOS's. A title of 100 and a body of 50,000 UTF-16 units at most, from the crate's limits, neither of them blank as
+  JavaScript trims; under 100 units before the body's limit, and at it, a line says so. A body that shows a picture the article does not have is stopped with iOS's
+  words: `attachment:n` typed by hand, a `blob:` or blobs address, or a file of the author's own. An edit may keep the slots its post has.
+- **What is read is what the reader shows**: `ArticleMarkdown` finds the images (`images`) and the plain text (`plainTexts`), whose hashtags become tags,
+  not those in headings, code, emphasis, links, image texts or the title. Its reading differs from Foundation's, which iOS asks, as listed under
+  [Articles and collections](#articles-and-collections): an image inside a block of HTML, which the reader shows as typed text around it, counts here, and so does an
+  address that iOS cannot make a URL of.
+- **`PostWriteService.prepareArticle`** has the crate build the envelope. The cover goes the way of any [attachment](#attachments), through
+  `AttachmentPublisher`, with the same rollback, resend and cancel; the article names it in `cover_image`, and its `attachments` stay empty.
+- **`prepareArticleEdit`** puts another title and body into the newest stored version, read anew. The crate keeps what it does not know, in the post and in
+  the envelope, but writes the cover it is given, so the stored one is read and passed on. As on iOS a stored `"cover_image": null` is left out of the new version; the
+  app and the specs never write one.
+- **A malformed article** goes through `prepareEdit` as text, as on iOS, without the limit of a post. The specs take only a whole envelope for it, so any
+  other text is refused.
+- **Until Nexus follows** the card and the article's own screen show the title, the body and the cover, this from the device's copy, which `LocalFiles` has by the address
+  the envelope names. An edit shows at once too: an open article is read again from the new text (`PostDetailViewModel.followEdit`).
+- The body is read on a background thread, both here and in the reader.
+
+Tests: `ArticleRulesTest`, `PostWriteServiceTest`, `AttachmentPublisherTest` (a cover rolled back, sent again, and the login's end during its upload), `LocalFilesTest`,
+`PublishedPostsTest` and `PostDetailViewModelTest` (JVM); `SocialObjectsContractTest` (emulator).
 
 ### The composer's state
 

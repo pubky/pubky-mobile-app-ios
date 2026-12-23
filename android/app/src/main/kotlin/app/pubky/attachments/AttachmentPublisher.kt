@@ -57,7 +57,7 @@ class AttachmentPublisher(
         onPrepared: (index: Int, picture: PreparedAttachment) -> Unit = { _, _ -> },
         /** The post is stored; its tags are still to come. */
         onAccepted: () -> Unit = {},
-        makePost: (List<PostAttachment>) -> PreparedPost,
+        makePost: suspend (List<PostAttachment>) -> PreparedPost,
     ): PublishedAttachments {
         val prepared = attachments.mapIndexed { index, attachment ->
             when (attachment) {

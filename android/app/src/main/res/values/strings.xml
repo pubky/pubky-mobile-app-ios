@@ -505,6 +505,12 @@
     <string name="composer_a11y_collection">Collection: %1$s</string>
     <string name="composer_parent_repost">Reposted a post</string>
     <string name="composer_a11y_attached">Attached: %1$s</string>
+    <!-- An article that is written (iOS ArticleRules): near its limit, and why it is not published. -->
+    <string name="article_limit_near">You\'re approaching the maximum character limit.</string>
+    <string name="article_limit_reached">You\'ve reached the maximum character limit.</string>
+    <string name="article_blocked_attachment">Articles cannot link files as attachment references directly. Remove them or insert the file again.</string>
+    <string name="article_blocked_blob">Articles cannot reference blob URLs. Insert the file through the editor instead.</string>
+    <string name="article_blocked_file">Some attachments reference files from outside this article. Remove them, or insert the files again so they upload fresh.</string>
     <!-- After a publish. -->
     <string name="home_compose">New post</string>
     <string name="publish_notice_post">Post published</string>

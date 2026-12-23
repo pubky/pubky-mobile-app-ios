@@ -100,8 +100,10 @@ fun PostDetailRoute(
     val pictureUrls = LocalPictures.current?.urls
     val own = LocalOwnPosts.current
     key(reader.viewer) {
-        val holder: PostDetailViewModel =
-            viewModel(key = "post:${reader.viewer}", factory = PostDetailViewModel.factory(reader, post, pictureUrls, seed) { own?.published?.post("${post.author}:${post.id}") })
+        val factory = PostDetailViewModel.factory(reader, post, pictureUrls, seed, edited = { own?.edited?.shown(it) ?: it }) {
+            own?.published?.post("${post.author}:${post.id}")
+        }
+        val holder: PostDetailViewModel = viewModel(key = "post:${reader.viewer}", factory = factory)
         PostDetailHost(holder, reader.viewer, openPost, openProfile, back, modifier)
     }
 }
@@ -124,6 +126,8 @@ internal fun PostDetailHost(
     val state = if (replies === loaded.replies) loaded else loaded.copy(replies = replies)
     val listState = rememberLazyListState()
     LaunchedEffect(holder) { holder.onAppear() }
+    val text = loaded.post?.let { (own?.edited?.shown(it) ?: it).details.content }
+    LaunchedEffect(holder, text) { holder.followEdit() }
     val protections = LocalProtections.current
     // A moderated article is a card with a placeholder until its reader asks to see it, and one the viewer has just deleted is a tombstone.
     val article = state.post?.let { post ->

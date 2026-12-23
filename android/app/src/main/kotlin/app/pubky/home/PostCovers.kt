@@ -18,12 +18,7 @@ internal class PostCovers(private val urls: PictureUrls) {
      * screen, which shows it as it was uploaded.
      */
     fun article(article: ArticleContent, details: NexusPostDetails, files: List<NexusFileDetails>, isFull: Boolean): String? {
-        val uri = when {
-            article.hasCoverImageField -> article.coverImage
-            article.referencesSlotZero -> null
-            else -> details.attachments?.firstOrNull()
-        } ?: return null
-        return picture(uri, files, isFull)
+        return picture(coverAddress(article, details) ?: return null, files, isFull)
     }
 
     /**
@@ -49,5 +44,14 @@ internal class PostCovers(private val urls: PictureUrls) {
     private fun picture(uri: String, files: List<NexusFileDetails>, isFull: Boolean): String? {
         val file = (urls.v1File(uri) ?: files.firstOrNull { it.uri == uri })?.takeIf { it.isImage } ?: return null
         return (if (isFull) urls.full(file) else urls.attachment(file)).takeIf(urls::allows)
+    }
+
+    companion object {
+        /** The address of the file that is the cover of [article], whether or not it can be shown; the device may have a copy of it. */
+        fun coverAddress(article: ArticleContent, details: NexusPostDetails): String? = when {
+            article.hasCoverImageField -> article.coverImage
+            article.referencesSlotZero -> null
+            else -> details.attachments?.firstOrNull()
+        }
     }
 }

@@ -2,8 +2,10 @@ package app.pubky.compose
 
 import app.pubky.attachments.PreparedAttachment
 import app.pubky.attachments.UploadedAttachment
+import app.pubky.home.PostCovers
 import app.pubky.nexus.NexusPost
 import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.ArticleContent
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
@@ -72,6 +74,24 @@ class LocalFilesTest {
         assertNull(rig.posts.localFile(uploads[0].url))
         rig.posts.reconcile(emptyList())
         assertFalse(uploads.any { it.attachment.file.exists() })
+    }
+
+    @Test
+    fun aCoverIsKeptByItsAddressAndIsNoFileOfTheArticle() = onRig { rig ->
+        val cover = rig.upload("COVER")
+        val content = """{"title":"T","body":"B","cover_image":"${cover.url}"}"""
+        rig.published.record(rig.prepared("A", content, kind = PostKind.ARTICLE), emptyList(), null, uploads = listOf(cover))
+        val post = rig.published.post("$VIEWER:A")!!
+        assertEquals("article" to content, post.details.kind to post.details.content)
+        assertEquals("as Nexus will list it", emptyList<Any>(), post.attachments)
+        val article = checkNotNull(ArticleContent.parse(content))
+        assertEquals(cover.attachment.file, rig.posts.localFile(checkNotNull(PostCovers.coverAddress(article, post.details))))
+
+        val edit = content.replace("\"T\"", "\"New\"")
+        rig.edited.record(rig.prepared("A", edit, kind = PostKind.ARTICLE), post)
+        assertEquals(edit, rig.posts.shown(post).details.content)
+        rig.time += 15 * MINUTE
+        assertNull(rig.posts.localFile(cover.url))
     }
 
     @Test

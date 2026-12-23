@@ -152,7 +152,9 @@ class PostDetailViewModelTest {
         reading: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         reader: NexusReader = reader(nexus, cache, viewer),
         seedIsLocal: Boolean = false,
-    ): PostDetailViewModel = PostDetailViewModel(reader, PostLink.Post(AUTHOR, POST), saved, seed, reading = reading, seedIsLocal = seedIsLocal)
+        edited: (TimelinePost) -> TimelinePost = { it },
+    ): PostDetailViewModel =
+        PostDetailViewModel(reader, PostLink.Post(AUTHOR, POST), saved, seed, reading = reading, seedIsLocal = seedIsLocal, edited = edited)
 
     private fun TestScope.reader(nexus: FakeThread, cache: NexusCache, viewer: String): NexusReader {
         val client = NexusClient(nexus, StandardTestDispatcher(testScheduler))
@@ -376,6 +378,29 @@ class PostDetailViewModelTest {
         advanceUntilIdle()
         assertEquals("the new title", title())
         assertEquals(0, reading.heldCount)
+    }
+
+    @Test
+    fun anArticleIsReadAsTheViewerEditedItAlsoWhileItIsOpen() = test {
+        var text: String? = null
+        val holder = holder(FakeThread(post = article("before")), edited = { post ->
+            text?.let { post.copy(post = post.post.copy(details = post.details.copy(content = it))) } ?: post
+        })
+        suspend fun title(): String? {
+            holder.followEdit()
+            return holder.now.article?.content?.title
+        }
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals("before", title())
+        text = """{"title":"after","body":"Two."}"""
+        assertEquals("after", title())
+        assertTrue("the post stays as Nexus gave it", "before" in checkNotNull(holder.content))
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals("Nexus still has the old one", "after", holder.now.article?.content?.title)
+        text = null
+        assertEquals("before", title())
     }
 
     @Test

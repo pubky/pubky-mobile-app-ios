@@ -11,9 +11,13 @@ import app.pubky.posttext.PostTextCache
  * the longest takes a while: [openArticle] belongs on a background thread.
  */
 class OpenArticle(
+    /** The post's content, which this was read from. */
+    val source: String,
     val content: ArticleContent,
     /** Null when it has none that can be shown. */
     val cover: String?,
+    /** The address of the cover's file. */
+    val coverAddress: String?,
     /** The blocks of the body that are shown, each a row of the screen's list. */
     val parts: List<ArticlePart>,
 )
@@ -43,5 +47,11 @@ internal fun openArticle(post: TimelinePost, urls: PictureUrls?, cache: PostText
         // One that cannot be shown leaves no gap.
         url?.let { ArticlePart(index, block, it) }
     }
-    return OpenArticle(content, covers?.article(content, post.details, post.attachments, isFull = true), parts)
+    return OpenArticle(
+        source = post.details.content,
+        content = content,
+        cover = covers?.article(content, post.details, post.attachments, isFull = true),
+        coverAddress = PostCovers.coverAddress(content, post.details),
+        parts = parts,
+    )
 }

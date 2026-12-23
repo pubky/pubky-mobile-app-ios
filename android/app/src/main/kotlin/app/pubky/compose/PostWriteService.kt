@@ -1,6 +1,9 @@
 package app.pubky.compose
 
+import app.pubky.nexus.CrateV1MediaNames
 import app.pubky.nexus.SocialUri.PostRef
+import app.pubky.nexus.V1MediaNames
+import app.pubky.posttext.ArticleContent
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.InvalidObjectException
@@ -10,6 +13,9 @@ import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.NotSignedInException
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -23,14 +29,14 @@ data class PreparedPost(
     /** The login it was made in, and the only one it is sent as. */
     val login: SessionLogin,
     val version: PostVersion,
-    /** The text as it is stored: trimmed. */
+    /** The text as it is stored: trimmed. Of an article its envelope, with the title, the body and the cover. */
     val content: String,
     val kind: PostKind,
     /** The post this one answers. */
     val parentUrl: String?,
     /** The post this one reposts or quotes. */
     val repostedUrl: String?,
-    /** The files the post has, by their URLs. */
+    /** The files the post has, by their URLs. An article's cover is none of them. */
     val attachments: List<String>,
     /** The tags to write once the post is accepted, as they are stored. None for an edit. */
     val tagLabels: List<String>,
@@ -49,7 +55,7 @@ data class TagOutcome(val written: List<String>, val failed: List<String>) {
 }
 
 /**
- * Writes posts, replies, reposts, edits and deletions to the signed-in user's homeserver: iOS's `PostWriteService` over the
+ * Writes posts, articles, replies, reposts, edits and deletions to the signed-in user's homeserver: iOS's `PostWriteService` over the
  * part of `SocialWriteService` it needs. One is made for one [login], and everything it sends goes through [SessionHolder.perform]
  * as that login: once it has ended nothing more is written, not even after a new sign-in to the same pubky.
  *
@@ -60,6 +66,9 @@ class PostWriteService(
     private val holder: SessionHolder,
     private val login: SessionLogin,
     private val objects: SocialObjects,
+    private val mediaNames: V1MediaNames = CrateV1MediaNames,
+    /** Where the body of an article is read, which can be long. */
+    private val reading: CoroutineDispatcher = Dispatchers.Default,
 ) : PostWrites {
     override val limits = ComposeLimits.from(objects.validationLimitsJson())
 
@@ -78,8 +87,7 @@ class PostWriteService(
         attachments: List<PostAttachment>,
     ): PreparedPost {
         checkLength(content, mayBeEmpty = original != null || attachments.isNotEmpty())
-        val explicit = explicitTags.map { objects.tagLabel(it) ?: throw WriteException.Rejected() }.distinct()
-        if (explicit.size > limits.tags) throw WriteException.Rejected()
+        val explicit = storedLabels(explicitTags)
         return built {
             val kind = ComposeRules.inferKind(ComposeRules.trimmed(content), attachments.map { it.mimeType })
             val parentUrl = parent?.let { objects.postUrl(it.author, it.id) }
@@ -93,21 +101,74 @@ class PostWriteService(
     /**
      * Makes the next version of [post] with another text; it is read, nothing is written. All else in it stays as the newest
      * stored version has it, its kind included, and no tags are written. Only a post that has files may be left without text.
-     * [WriteException.Rejected] for another user's post, and for an article or a collection, which have edits of their own.
+     * [WriteException.Rejected] for another user's post, and for a collection. An article is [prepareArticleEdit]'s; one that
+     * is malformed is edited here as text, as on iOS, and the specs take only a whole envelope for it.
      */
     override suspend fun prepareEdit(post: PostRef, content: String): PreparedPost {
         if (post.author != login.owner) throw WriteException.Rejected()
-        checkLength(content, mayBeEmpty = true)
-        val versions = send { it.listAll(publicVersions(post.id)) }.mapNotNull { url -> objects.editId(url, post.id)?.let { it to url } }
-        // The ids are times, and sort as such.
-        val (editId, url) = versions.maxByOrNull { it.first } ?: throw WriteException.TryAgain(404)
-        val stored = send { it.getText(url) } ?: throw WriteException.TryAgain(404)
+        val (editId, stored) = newestVersion(post.id)
         return built {
             val head = StoredPost.read(stored)
-            if (head.kindOrNull == null) throw WriteException.Rejected()
-            checkLength(content, mayBeEmpty = head.attachments.isNotEmpty())
+            val kind = head.kindOrNull ?: throw WriteException.Rejected()
+            checkLength(content, mayBeEmpty = head.attachments.isNotEmpty(), max = if (kind == PostKind.ARTICLE) Int.MAX_VALUE else limits.postLength)
             prepared(objects.editPost(login.owner, post.id, editId, stored, content), tagLabels = emptyList())
         }
+    }
+
+    /** [ArticleRules.blocker] of a [body] this user publishes. */
+    override suspend fun articleBlocker(body: String, keptSlots: Int): ArticleRules.Blocker? =
+        withContext(reading) { ArticleRules.blocker(body, login.owner, keptSlots, mediaNames) }
+
+    /**
+     * Makes an article; nothing is sent. The title is trimmed, the body stays as it is. The [cover] is named in the article's envelope and not
+     * among its files; [app.pubky.attachments.AttachmentPublisher] uploads it like them. The tags are the explicit ones, then the hashtags of the body
+     * ([ArticleRules.hashtagLabels]). [WriteException.Rejected] unless [ArticleRules.canPublish], and for tags as [prepare].
+     */
+    override suspend fun prepareArticle(title: String, body: String, cover: PostAttachment?, explicitTags: List<String>): PreparedPost = withContext(reading) {
+        checkArticle(title, body)
+        val explicit = storedLabels(explicitTags)
+        built {
+            val version = objects.createArticle(login.owner, title, body, cover?.url)
+            val stored = ArticleContent.parse(StoredPost.read(version.json).content) ?: throw InvalidObjectException()
+            prepared(version, ComposeRules.mergeTagLabels(explicit, ArticleRules.hashtagLabels(stored.body, objects::tagLabel), limits.tags))
+        }
+    }
+
+    /**
+     * Makes the next version of the article [post] with another title and body, as [prepareEdit] does for a post: its cover, its files and
+     * whatever else the newest stored version has, in the post and in the envelope, stay. [WriteException.Rejected] unless
+     * [ArticleRules.canPublish], for another user's, and for what is no article or a malformed one.
+     */
+    override suspend fun prepareArticleEdit(post: PostRef, title: String, body: String): PreparedPost {
+        if (post.author != login.owner) throw WriteException.Rejected()
+        checkArticle(title, body)
+        val (editId, stored) = newestVersion(post.id)
+        return withContext(reading) {
+            built {
+                val head = StoredPost.read(stored)
+                if (head.kindOrNull != PostKind.ARTICLE) throw WriteException.Rejected()
+                // The crate writes the cover it is given, none included.
+                val cover = ArticleContent.parse(head.content)?.coverImage
+                prepared(objects.editArticle(login.owner, post.id, editId, stored, title, body, cover), tagLabels = emptyList())
+            }
+        }
+    }
+
+    /** The newest stored version of the user's post [id]: which it is, and its JSON. */
+    private suspend fun newestVersion(id: String): Pair<String, String> {
+        val versions = send { it.listAll(publicVersions(id)) }.mapNotNull { url -> objects.editId(url, id)?.let { it to url } }
+        // The ids are times, and sort as such.
+        val (editId, url) = versions.maxByOrNull { it.first } ?: throw WriteException.TryAgain(404)
+        return editId to (send { it.getText(url) } ?: throw WriteException.TryAgain(404))
+    }
+
+    private fun storedLabels(explicitTags: List<String>): List<String> {
+        val labels = explicitTags.map { objects.tagLabel(it) ?: throw WriteException.Rejected() }.distinct()
+        return if (labels.size > limits.tags) throw WriteException.Rejected() else labels
+    }
+
+    private fun checkArticle(title: String, body: String) {
+        if (!ArticleRules.canPublish(title, body, limits)) throw WriteException.Rejected()
     }
 
     /**
@@ -161,9 +222,9 @@ class PostWriteService(
         if (post.login != login) throw WriteException.NotSignedIn()
     }
 
-    private fun checkLength(content: String, mayBeEmpty: Boolean) {
+    private fun checkLength(content: String, mayBeEmpty: Boolean, max: Int = limits.postLength) {
         val length = ComposeRules.specsLength(content)
-        if (length > limits.postLength || (length == 0 && !mayBeEmpty)) throw WriteException.Rejected()
+        if (length > max || (length == 0 && !mayBeEmpty)) throw WriteException.Rejected()
     }
 
     private fun prepared(version: PostVersion, tagLabels: List<String>): PreparedPost {

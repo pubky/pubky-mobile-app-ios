@@ -102,6 +102,15 @@ class PublishedPostsTest {
     }
 
     @Test
+    fun anArticleIsAmongTheArticles() = onRig { rig ->
+        rig.publish("1")
+        rig.published.record(rig.prepared("2", """{"title":"T","body":"B"}""", kind = PostKind.ARTICLE), emptyList(), null)
+        assertEquals(listOf("2", "1"), rig.onTop(FeedFilter(kind = FeedKind.ALL)))
+        assertEquals(listOf("2"), rig.onTop(FeedFilter(kind = FeedKind.ARTICLES)))
+        assertEquals(listOf("1"), rig.onTop(FeedFilter(kind = FeedKind.POSTS)))
+    }
+
+    @Test
     fun repliesComeOldestFirstWithoutWhatIsLoaded() = onRig { rig ->
         for (id in listOf("1", "2", "3")) rig.reply(id, 0)
         assertEquals(listOf("1", "3"), rig.published.replies(parent, listOf(nexusPost("2"))).ids())

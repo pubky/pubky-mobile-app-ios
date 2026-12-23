@@ -93,6 +93,42 @@ class SocialObjectsContractTest {
     }
 
     @Test
+    fun anArticleHasItsTitleItsBodyAsTypedAndItsCoverInOneEnvelope() {
+        fun article(cover: String?) = mintedNow({ listOf(it.id, it.editId) }) { objects.createArticle(AUTHOR, " Olá ", " Body\n", cover) }
+        fun stored(cover: String) =
+            """{"content":"{\"title\":\"Olá\",\"body\":\" Body\\n\"$cover}","kind":"article","parent":null,"embed":null,"attachments":[]}"""
+        val article = article(MEDIA)
+        assertEquals(stored(""",\"cover_image\":\"$MEDIA\""""), article.json)
+        assertEquals("${article.url}/${article.id}.json", article.versionUrl)
+        assertEquals(stored(""), article(null).json)
+        assertInvalid("an article without a title") { objects.createArticle(AUTHOR, " ", "Body", null) }
+        assertInvalid("a long title") { objects.createArticle(AUTHOR, "a".repeat(101), "Body", null) }
+        assertInvalid("a long body") { objects.createArticle(AUTHOR, "Title", "👍".repeat(50_001), null) }
+        assertInvalid("a cover that is no address") { objects.createArticle(AUTHOR, "Title", "Body", "cover") }
+    }
+
+    @Test
+    fun anArticlesEditKeepsWhatTheCrateDoesNotKnowAndTakesTheCoverItIsGiven() {
+        val created = objects.createArticle(AUTHOR, "Title", "Body", MEDIA)
+        fun stored(title: String, body: String, cover: String) = """{"content":"{\"title\":\"$title\",\"body\":\"$body\"$cover,\"later\":[1]}",""" +
+            """"kind":"article","parent":null,"embed":null,"attachments":[{"uri":"$MEDIA","alt":"é"}],"client_ext":[1]}"""
+        val cover = """,\"cover_image\":\"$OTHER_MEDIA\""""
+        val before = stored("Title", "Body", cover)
+        fun edited(address: String?) = mintedAbove(created.editId, { it.editId }) {
+            objects.editArticle(AUTHOR, created.id, created.editId, before, " New ", " Text ", address)
+        }
+        val edit = edited(OTHER_MEDIA)
+        assertEquals(stored("New", " Text ", cover), edit.json)
+        assertEquals(created.id to created.url, edit.id to edit.url)
+        assertEquals("without one the cover is gone", stored("New", " Text ", ""), edited(null).json)
+        fun assertRefused(what: String, json: String) =
+            assertInvalid(what) { objects.editArticle(AUTHOR, created.id, created.editId, json, "New", "Text", null) }
+        assertRefused("an article of a note", post("Title").json)
+        assertRefused("an article without an envelope", """{"content":"words","kind":"article","parent":null,"embed":null,"attachments":[]}""")
+        assertInvalid("an article edited as text") { objects.editPost(AUTHOR, created.id, created.editId, before, "words") }
+    }
+
+    @Test
     fun aTagIsOneFilePerTargetAndLabel() {
         val tag = objects.createTag(AUTHOR, PARENT, " Pubky ")
         val written = Regex("""\{"uri":"$PARENT","label":"pubky","created_at":[0-9]+\}""")

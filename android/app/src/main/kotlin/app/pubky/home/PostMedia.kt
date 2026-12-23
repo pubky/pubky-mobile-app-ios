@@ -134,7 +134,11 @@ private fun SinglePicture(file: NexusFileDetails, open: (() -> Unit)?) {
 
 /** The device's copy of [file], which the viewer published a moment ago; null when the CDN's is to be shown. */
 @Composable
-internal fun localFile(file: NexusFileDetails): File? = LocalOwnPosts.current?.localFile(file.uri)
+internal fun localFile(file: NexusFileDetails): File? = localFile(file.uri)
+
+/** The same for the file at [address]. */
+@Composable
+internal fun localFile(address: String?): File? = address?.let { LocalOwnPosts.current?.localFile(it) }
 
 @Composable
 private fun Tile(file: NexusFileDetails, hidden: Int, open: (() -> Unit)?, playback: MediaPlayback?, modifier: Modifier) {
