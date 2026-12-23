@@ -21,6 +21,7 @@ import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.bodyStrings
 import app.pubky.nexus.ok
 import app.pubky.nexus.path
+import app.pubky.posttext.PostLink
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.FakeSession
@@ -165,6 +166,31 @@ class ComposerModelTest {
         assertTrue(model.canPublish)
     }
 
+    /** Pasted over what is selected from [start] to [end]. */
+    private fun ComposerModel.paste(text: String, start: Int, end: Int) {
+        textField.edit { selection = TextRange(start, end) }
+        textChanged()
+        textField.edit {
+            replace(start, end, text)
+            selection = TextRange(start + text.length)
+        }
+        textChanged()
+    }
+
+    @Test
+    fun whatIsPastedOverASelectionLandsInItsPlaceAsFarAsItFits() = composing { rig ->
+        val model = rig.composer()
+        model.type(a(1_999) + "b")
+        model.paste("cb", 1_999, 2_000)
+        assertEquals("the b it shares with what it replaces is not what was there", a(1_999) + "c", model.text)
+        assertEquals(TextRange(2_000), model.textField.selection)
+        for ((selected, pasted) in listOf("👩" to "👩‍👧", "👍" to "👍🏽", "👩" to "👩🏽‍💻")) {
+            model.type(a(1_997) + selected)
+            model.paste(pasted, 1_997, 1_999)
+            assertEquals("whole or not at all: $pasted", a(1_997) + selected, model.text)
+        }
+    }
+
     // Composition: TextFieldState has no public way to start one, so these do what its input connection does.
 
     private fun ComposerModel.compose(text: String, from: Int = textField.composition?.min ?: textField.selection.min) = asKeyboard { buffer ->
@@ -195,6 +221,17 @@ class ComposerModelTest {
         model.finishComposing()
         assertEquals("as much as fits", a(1_998) + "日本", model.text)
         assertTrue(model.canPublish)
+    }
+
+    @Test
+    fun aWordTheKeyboardCorrectsFurtherUpIsCutThere() = composing { rig ->
+        val model = rig.composer()
+        model.type("helo " + a(1_994))
+        model.asKeyboard { buffer ->
+            buffer.replace(0, 4, "hello!")
+            buffer.selection = TextRange(buffer.length)
+        }
+        assertEquals("hello " + a(1_994), model.text)
     }
 
     @Test
@@ -390,6 +427,23 @@ class ComposerModelTest {
         assertTrue("Hello!" in rig.sentPosts[1].text!!)
         assertNotEquals(rig.sentPosts[0].url, rig.sentPosts[1].url)
     }
+
+    @Test
+    fun postSendsTheTextOfTheTapAndTheFieldKeepsIt() = composing { rig ->
+        val model = rig.composer()
+        model.type("Hello")
+        model.publish()
+        // Before the field is read-only, and past the limit too.
+        model.textField.edit { append(a(2_000)) }
+        runCurrent()
+        assertEquals("Hello", rig.top.single().details.content)
+        model.textChanged()
+        assertEquals("Hello", model.text)
+    }
+
+    @Test
+    fun whatWasPublishedIsNotPrinted() =
+        assertEquals("Published(<redacted>)", ComposerModel.Published(PostLink.Post(VIEWER, "P"), someTagsFailed = false).toString())
 
     @Test
     fun aTagThatFailsDoesNotUndoThePost() = composing { rig ->

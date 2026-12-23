@@ -55,7 +55,7 @@ object ComposeRules {
     fun fittingReplacement(replacement: String, replaced: Int, text: String, limit: Int): String? {
         val room = limit - (length(text) - replaced)
         if (replacement.isEmpty() || length(replacement) <= room) return replacement
-        val characters = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(replacement) }
+        val characters = characters(replacement)
         var end = 0
         while (true) {
             val next = characters.next()
@@ -73,23 +73,44 @@ object ComposeRules {
     /**
      * What stays of an edit that made [after], with its [caret], out of [before] in a field that holds [limit]: all of it, or of
      * what it put in as much as [fittingReplacement] lets land. So a text over the limit only gets shorter.
+     *
+     * [selected] is what was selected in [before]. The two texts alone do not always tell what was replaced: `cb` over a selected `b` looks
+     * like a `c` put in before it. When the edit was made elsewhere, as when the keyboard corrects a word further up, they have to.
      */
-    fun fittingEdit(before: String, after: String, caret: Int, limit: Int): Edited {
+    fun fittingEdit(before: String, after: String, caret: Int, limit: Int, selected: IntRange? = null): Edited {
         if (length(after) <= limit) return Edited(after, caret)
-        // What was put in ends at the caret, as after typing and pasting; unless that would make more of the change than it is, as
-        // when the keyboard corrects a word further up.
-        fun startFor(end: Int) = before.substring(0, before.length - end).commonPrefixWith(after.substring(0, after.length - end)).length
-        val shared = before.commonSuffixWith(after).length
-        var end = (after.length - caret).takeIf { it <= shared && it + startFor(it) >= shared + startFor(shared) } ?: shared
-        var start = startFor(end)
-        // Two characters can share a half.
-        if (start > 0 && before[start - 1].isHighSurrogate()) start--
-        if (end > 0 && before[before.length - end].isLowSurrogate()) end--
+        var (start, end) = selected?.let { unchangedAround(it, before, after) } ?: unchangedAroundChange(before, after, caret)
+        if (start + end == after.length) return Edited(after, caret)
+        // Whole characters of both texts: the old and the new one can share a part, as an emoji does with a longer joined one.
+        val old = characters(before)
+        val new = characters(after)
+        while (!old.isBoundary(start) || !new.isBoundary(start)) start--
+        while (!old.isBoundary(before.length - end) || !new.isBoundary(after.length - end)) end--
         val replaced = before.length - end - start
         val landed = fittingReplacement(after.substring(start, after.length - end), replaced, before, limit)
             ?: return Edited(before, start + replaced)
         return Edited(before.replaceRange(start, start + replaced, landed), start + landed.length)
     }
+
+    /** How much before and after [selected] is the same in both texts, when that is all of it; else null. */
+    private fun unchangedAround(selected: IntRange, before: String, after: String): Pair<Int, Int>? {
+        val start = selected.first
+        val end = before.length - (selected.last + 1)
+        val isAround = start + end <= after.length && after.startsWith(before.substring(0, start)) && after.endsWith(before.substring(before.length - end))
+        return if (isAround) start to end else null
+    }
+
+    /** How much before and after the change is the same in both texts, as far as they and the [caret] tell. */
+    private fun unchangedAroundChange(before: String, after: String, caret: Int): Pair<Int, Int> {
+        // What was put in ends at the caret, as after typing and pasting; unless that would make more of the change than it is, as
+        // when the keyboard corrects a word further up.
+        fun startFor(end: Int) = before.substring(0, before.length - end).commonPrefixWith(after.substring(0, after.length - end)).length
+        val shared = before.commonSuffixWith(after).length
+        val end = (after.length - caret).takeIf { it <= shared && it + startFor(it) >= shared + startFor(shared) } ?: shared
+        return startFor(end) to end
+    }
+
+    private fun characters(text: String): BreakIterator = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
 
     /** What the specs count and the write path checks: code points of the trimmed text. Never more than [length]. */
     fun specsLength(text: String): Int = trimmed(text).let { it.codePointCount(0, it.length) }

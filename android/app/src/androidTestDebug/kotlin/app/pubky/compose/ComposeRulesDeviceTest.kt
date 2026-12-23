@@ -35,6 +35,8 @@ class ComposeRulesDeviceTest {
         assertNull(fitting("👍🏽", 3))
         assertNull(fitting("e\u0301", 1))
         assertEquals("👨‍👩‍👧", fitting("👨‍👩‍👧👨‍👩‍👧", 15))
+        // Nor is one that an emoji already there becomes a part of.
+        assertEquals(ComposeRules.Edited("0123456👩", 9), ComposeRules.fittingEdit("0123456👩", "0123456👩‍👧", caret = 12, limit = 10))
     }
 
     @Test

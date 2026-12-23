@@ -239,12 +239,24 @@ class ComposeRulesTest {
         assertLands("aaaabaaaaa", 6, before = "aaaaaaaa", after = "aaaababaaaa", afterCaret = 7)
         assertLands("0123456", 7, before = "0123456", after = "0123456👩🏽‍💻")
         assertLands("👍👍👍👍", 8, before = "👍👍👍👍", after = "👍👍👍👍👎🏽")
-        // Half of a character is shared with what replaced it.
+        // Half of a character is shared with what replaced it, or the first of those joined in it.
         assertLands("01234567😁", 10, before = "01234567😀", after = "01234567😁x")
+        assertLands("0123456👩", 9, before = "0123456👩", after = "0123456👩‍👧")
+        assertLands("012345👩", 8, before = "012345👩", after = "012345👩🏽‍💻")
+        assertLands("012345👧", 8, before = "012345👧", after = "012345👩‍👧")
         // Over the limit already: it only gets shorter, and keeps its end.
         assertLands("0123456789abc", 13, before = "0123456789abc", after = "0123456789abcd")
         assertLands("0123456789abc", 1, before = "0123456789abc", after = "x123456789abc", afterCaret = 1)
         assertLands("0123456789abc", 3, before = "0123456789abc", after = "01xyz3456789abc")
         assertLands("0123456789ab", 12, before = "0123456789abc", after = "0123456789ab")
+        assertLands("0123456789👩", 12, before = "0123456789👩‍👧", after = "0123456789👩")
+    }
+
+    @Test
+    fun whatWasSelectedTellsWhatAnEditReplaced() {
+        fun landed(before: String, after: String, selected: IntRange) = ComposeRules.fittingEdit(before, after, after.length, 10, selected)
+        assertEquals(ComposeRules.Edited("012345678c", 10), landed("012345678b", "012345678cb", 9 until 10))
+        assertEquals("nothing was selected", ComposeRules.Edited("0123456789", 10), landed("0123456789", "0123456789a", 10 until 10))
+        assertEquals("the edit was made elsewhere", ComposeRules.Edited("abc3456789", 3), ComposeRules.fittingEdit("0123456789", "abcd3456789", 4, 10, 10 until 10))
     }
 }

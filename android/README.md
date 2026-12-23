@@ -1748,9 +1748,10 @@ the activity. No screen shows one yet.
   what an input method is still composing (Japanese, a dead key, a word that may yet be corrected) is never replaced by an older text.
 - **The limit waits for the keyboard.** Android's keyboards compose nearly every word, so cutting while they do would break it off. What is
   being composed can run over 2,000; the counter says so and Post is disabled. Once it is committed, as much of it lands as fits
-  (`ComposeRules.fittingEdit`). The counter, the derived tags and the mention search follow the text while it is composed. iOS leaves
-  them alone until then and takes back a whole candidate that does not fit.
-- **Post commits what is being composed first**, and so does the choice of a mention.
+  (`ComposeRules.fittingEdit`), in place of what was selected and never a part of a joined emoji. The counter, the derived
+  tags and the mention search follow the text while it is composed. iOS leaves them alone until then and takes back a whole candidate that does not fit.
+- **Post commits what is being composed first**, and so does the choice of a mention. What is sent is the text and the tags of the tap: a letter
+  that still reaches the field before it is read-only is neither sent nor kept.
 - **One post per attempt.** The first Post prepares it, and trying again sends the same object. Any change of the text or the tags drops it.
   Post does nothing while a publish runs. Once it is accepted: the draft is forgotten, the tags are written, `OwnPosts` records it, and
   the composer is done.

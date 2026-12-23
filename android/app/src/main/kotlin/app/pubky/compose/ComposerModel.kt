@@ -54,7 +54,9 @@ class ComposerModel(
     }
 
     /** What was published, and whether all of its tags were written. */
-    data class Published(val post: PostLink.Post, val someTagsFailed: Boolean)
+    data class Published(val post: PostLink.Post, val someTagsFailed: Boolean) {
+        override fun toString(): String = "Published(<redacted>)"
+    }
 
     /** Why the last tag was not added. */
     enum class TagProblem { INVALID, TOO_MANY }
@@ -64,6 +66,9 @@ class ComposerModel(
     /** The text at the last [textChanged], and at the last one while nothing was being composed: the limit measures against that. */
     private var known = textField.text.toString()
     private var settled = known
+
+    /** What was selected in [settled] when it was last seen: what an edit of it replaces, unless the keyboard makes that elsewhere. */
+    private var settledSelection = textField.selection
 
     val mentions = MentionSearch(reader, scope)
 
@@ -132,6 +137,7 @@ class ComposerModel(
      * While something is being composed the text is left alone, over the limit or not.
      */
     fun textChanged() {
+        if (textField.text.toString() == settled) settledSelection = textField.selection
         if (!isEditable) {
             // Typed in the moment before the field became read-only.
             if (textField.text.toString() != known) put(ComposeRules.Edited(known, known.length))
@@ -140,9 +146,10 @@ class ComposerModel(
         if (textField.composition == null) {
             val text = textField.text.toString()
             if (text != settled) {
-                val fitting = ComposeRules.fittingEdit(settled, text, textField.selection.end, limits.postLength)
+                val fitting = ComposeRules.fittingEdit(settled, text, textField.selection.end, limits.postLength, settledSelection.min until settledSelection.max)
                 if (fitting.text != text) put(fitting)
                 settled = fitting.text
+                settledSelection = textField.selection
             }
         }
         val text = textField.text.toString()
@@ -268,9 +275,12 @@ class ComposerModel(
         if (!canPublish) return
         phase = Phase.Publishing
         mentions.dismiss()
+        // As they were checked: the field can still change before it becomes read-only.
+        val text = known
+        val tags = explicitTags
         publishing = scope.launch {
             try {
-                send()
+                send(text, tags)
             } catch (error: WriteException) {
                 if (isCurrent) phase = Phase.Failed(ComposeFailure.of(error, context))
             }
@@ -279,8 +289,8 @@ class ComposerModel(
 
     private val isCurrent: Boolean get() = !hasEnded && reader.isOpen
 
-    private suspend fun send() {
-        val post = prepared ?: prepare().also { prepared = it }
+    private suspend fun send(text: String, explicitTags: List<String>) {
+        val post = prepared ?: prepare(text, explicitTags).also { prepared = it }
         if (!isCurrent) return
         writes.publish(post)
         if (!isCurrent) return
@@ -296,14 +306,11 @@ class ComposerModel(
         onPublished(Published(PostLink.Post(post.login.owner, post.version.id), someTagsFailed = tags.failed.isNotEmpty()))
     }
 
-    private suspend fun prepare(): PreparedPost {
-        val text = textField.text.toString()
-        return when (context) {
-            ComposeContext.Post -> writes.prepare(text, explicitTags = explicitTags)
-            is ComposeContext.Reply -> writes.prepare(text, parent = context.parent.ref, explicitTags = explicitTags)
-            is ComposeContext.Repost -> writes.prepare(text, original = context.original.ref, explicitTags = explicitTags)
-            is ComposeContext.Edit -> writes.prepareEdit(context.post.ref, text)
-        }
+    private suspend fun prepare(text: String, explicitTags: List<String>): PreparedPost = when (context) {
+        ComposeContext.Post -> writes.prepare(text, explicitTags = explicitTags)
+        is ComposeContext.Reply -> writes.prepare(text, parent = context.parent.ref, explicitTags = explicitTags)
+        is ComposeContext.Repost -> writes.prepare(text, original = context.original.ref, explicitTags = explicitTags)
+        is ComposeContext.Edit -> writes.prepareEdit(context.post.ref, text)
     }
 
     private suspend fun record(post: PreparedPost, tags: TagOutcome) {
