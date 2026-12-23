@@ -19,8 +19,8 @@ enum class PostKind(val wire: String) {
     ARTICLE("article"),
 }
 
-/** Whether the composer writes posts of the kind Nexus calls [kind], and so can edit one. An article has no editor yet. */
-internal fun isComposerKind(kind: String): Boolean = PostKind.entries.any { it != PostKind.ARTICLE && it.wire == v1Kind(kind) }
+/** Whether the composer writes posts of the kind Nexus calls [kind], and so can edit one. */
+internal fun isComposerKind(kind: String): Boolean = PostKind.entries.any { it.wire == v1Kind(kind) }
 
 /** The specs' limits a composer needs, from the crate's own list ([from]), so that a specs bump is followed. */
 data class ComposeLimits(

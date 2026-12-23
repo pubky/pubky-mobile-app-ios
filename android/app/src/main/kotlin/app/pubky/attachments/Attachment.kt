@@ -46,6 +46,9 @@ enum class AttachmentRefusal {
 
     /** The draft was full before. */
     NO_ROOM,
+
+    /** It was attached, and its post has become an article, which has a cover alone. */
+    ARTICLE,
 }
 
 sealed interface IntakeResult {

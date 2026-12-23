@@ -40,6 +40,9 @@ object AttachmentTypes {
     /** What the refusal of another type lists, in web's format. */
     val supportedList: String = mimeTypes.joinToString(", ") { it.substringAfter('/') }
 
+    /** The same for an article's cover, which is a picture. */
+    val supportedPictures: String = mimeTypes.filter { it.startsWith("image/") }.joinToString(", ") { it.substringAfter('/') }
+
     /** Specs `maxFileSizeBytes`: of any file but a picture. */
     const val MAX_FILE_BYTES = 100L * 1024 * 1024
 

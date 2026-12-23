@@ -62,7 +62,7 @@ data class PostMenuEntries(
     val text: String?,
     /**
      * The viewer's own post of a kind the composer writes, neither deleted nor locked (the edit would drop the lock), and of a repost only
-     * with its original at hand. Not an article, which iOS edits and Android has no editor for yet.
+     * with its original at hand.
      */
     val canEdit: Boolean,
     /** The viewer's own post, but no collection. */

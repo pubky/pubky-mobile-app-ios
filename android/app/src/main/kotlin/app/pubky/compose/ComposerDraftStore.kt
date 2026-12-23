@@ -12,8 +12,8 @@ import kotlinx.serialization.json.Json
 import java.io.File
 
 /**
- * What a composer had when it was left: iOS `ComposerDraft`, for posts made of text. There is none of an edit, which is made again
- * from the post, and it holds no photo.
+ * What a composer had when it was left: iOS `ComposerDraft`, for posts and articles. There is none of an edit, which is made again
+ * from the post, and it holds no photo and no cover.
  */
 data class ComposerDraft(
     val target: Target,
@@ -21,6 +21,8 @@ data class ComposerDraft(
     val tags: List<String> = emptyList(),
     /** What was typed as the next tag. */
     val tagDraft: String = "",
+    /** An article's title, and [text] is its body; null for a post, which every [Target] but [Target.Post] is. */
+    val articleTitle: String? = null,
 ) {
     /** What it was for, with the whole post it answers or reposts, so that it opens again without a request. */
     sealed interface Target {
@@ -36,7 +38,7 @@ data class ComposerDraft(
     }
 
     /** Whether anything of it is worth keeping. */
-    val hasContent: Boolean get() = (tags + text + tagDraft).any { ComposeRules.trimmed(it).isNotEmpty() }
+    val hasContent: Boolean get() = (tags + text + tagDraft + articleTitle.orEmpty()).any { ComposeRules.trimmed(it).isNotEmpty() }
 
     override fun toString(): String = "ComposerDraft(<redacted>)"
 }
@@ -72,6 +74,8 @@ class ComposerDraftStore(directory: File, ioDispatcher: CoroutineDispatcher = Di
         val tagDraft: String,
         val parent: TimelinePost? = null,
         val original: TimelinePost? = null,
+        /** Missing for a post, and in what a version without an article editor saved. */
+        val articleTitle: String? = null,
     )
 
     private companion object {
@@ -80,7 +84,7 @@ class ComposerDraftStore(directory: File, ioDispatcher: CoroutineDispatcher = Di
         fun encode(draft: ComposerDraft, pubky: String): ByteArray {
             val parent = (draft.target as? ComposerDraft.Target.Reply)?.parent
             val original = (draft.target as? ComposerDraft.Target.Repost)?.original
-            val saved = Saved(pubky, draft.text, draft.tags, draft.tagDraft, parent, original)
+            val saved = Saved(pubky, draft.text, draft.tags, draft.tagDraft, parent, original, draft.articleTitle)
             return JSON.encodeToString(Saved.serializer(), saved).encodeToByteArray()
         }
 
@@ -98,7 +102,7 @@ class ComposerDraftStore(directory: File, ioDispatcher: CoroutineDispatcher = Di
                 saved.original != null -> ComposerDraft.Target.Repost(saved.original)
                 else -> ComposerDraft.Target.Post
             }
-            return ComposerDraft(target, saved.text, saved.tags, saved.tagDraft)
+            return ComposerDraft(target, saved.text, saved.tags, saved.tagDraft, saved.articleTitle)
         }
     }
 }

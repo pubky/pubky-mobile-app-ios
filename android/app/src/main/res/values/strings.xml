@@ -505,6 +505,25 @@
     <string name="composer_a11y_collection">Collection: %1$s</string>
     <string name="composer_parent_repost">Reposted a post</string>
     <string name="composer_a11y_attached">Attached: %1$s</string>
+    <!-- The composer of an article (iOS ArticleComposerSections). -->
+    <string name="composer_add_article">Add article</string>
+    <string name="composer_title_article">New Article</string>
+    <string name="composer_title_edit_article">Edit Article</string>
+    <string name="composer_placeholder_article">Start writing your masterpiece</string>
+    <string name="composer_publish_article">Publish Article</string>
+    <string name="composer_publishing_article">Publishing</string>
+    <string name="composer_discard_article">Discard article?</string>
+    <string name="article_sections">Article sections</string>
+    <string name="article_section_content">Content</string>
+    <string name="article_section_title">Title</string>
+    <string name="article_section_header">Header</string>
+    <string name="article_section_preview">Preview</string>
+    <string name="article_cover_remove">Remove image</string>
+    <string name="article_cover_loading">Loading cover image</string>
+    <string name="article_one_cover">Articles support one cover image</string>
+    <string name="article_cover_taken">Articles support one cover image. Remove it first.</string>
+    <string name="article_untitled">Untitled article</string>
+    <string name="article_preview_empty">Nothing to preview yet.</string>
     <!-- An article that is written (iOS ArticleRules): near its limit, and why it is not published. -->
     <string name="article_limit_near">You\'re approaching the maximum character limit.</string>
     <string name="article_limit_reached">You\'ve reached the maximum character limit.</string>

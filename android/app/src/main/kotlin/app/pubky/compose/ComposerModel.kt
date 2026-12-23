@@ -1,11 +1,9 @@
 package app.pubky.compose
 
-import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.text.TextRange
 import app.pubky.attachments.AttachmentPublisher
 import app.pubky.attachments.AttachmentRefusal
 import app.pubky.attachments.AttachmentTools
@@ -15,26 +13,33 @@ import app.pubky.attachments.PostOutcomeUnknownException
 import app.pubky.attachments.PreparationException
 import app.pubky.attachments.UploadedAttachment
 import app.pubky.home.MentionNames
+import app.pubky.home.articleOf
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.nexus.TimelinePost
+import app.pubky.posttext.ArticleContent
 import app.pubky.posttext.PostLink
+import app.pubky.posttext.PostTextCache
 import app.pubky.social.TagTarget
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 import java.util.UUID
 
 /**
- * One composer, from the first letter until the homeserver has the post: iOS's `ComposerModel`, without articles.
+ * One composer, from the first letter until the homeserver has the post: iOS's `ComposerModel`. A new post can become an article
+ * ([startArticle]), and then has an [article] beside its text, which is the body.
  *
- * The text is [textField]'s alone. The keyboard and this change it there, and nothing copies it back, so what an input method is still
- * composing is never replaced by an older text. The limit waits for it: it applies to what was put in once that is no longer being
- * composed ([textChanged]). Until then the text can be over the limit, which the counter shows and Post does not take.
+ * The text is [textField]'s, and the limit waits for what is still being composed ([LimitedText]). Until then the text can be over the
+ * limit, which the counter shows and Post does not take.
  *
  * A publish makes one [PreparedPost] and keeps it until it is accepted, so trying again sends the same post and never a second one.
  * A change of the text, the tags or the attachments drops it. With attachments ([DraftAttachments]) it is kept only while it may have been
@@ -54,6 +59,8 @@ class ComposerModel(
     draft: ComposerDraft? = null,
     /** Null attaches nothing. */
     tools: AttachmentTools? = null,
+    /** Where the body of an article is read, which can be long. */
+    private val reading: CoroutineDispatcher = Dispatchers.Default,
     /** The post was accepted, and is shown as [OwnPosts] has it: this composer is done. */
     private val onPublished: (Published) -> Unit = {},
 ) {
@@ -76,33 +83,21 @@ class ComposerModel(
     /** Why the last tag was not added. */
     enum class TagProblem { INVALID, TOO_MANY }
 
-    val textField = TextFieldState(initialTextOf(context, draft))
+    /** The article an edit opens; null for any other post, and for a malformed one, which is edited as text. */
+    private val editedArticle: ArticleContent? = (context as? ComposeContext.Edit)?.let { articleOf(it.post.details, PostTextCache.shared) }
 
-    /** The text at the last [textChanged], and at the last one while nothing was being composed: the limit measures against that. */
-    private var known = textField.text.toString()
-    private var settled = known
+    /** Null for anything but an article. */
+    var article: ArticleDraft? by mutableStateOf(
+        (editedArticle?.title ?: draft?.articleTitle.takeIf { context == ComposeContext.Post })?.let(::newArticle),
+    )
+        private set
 
-    /** How much of [settled] the user's edits since have left alone, from its start and from its end. What is between was replaced. */
-    private var untouchedStart = Int.MAX_VALUE
-    private var untouchedEnd = Int.MAX_VALUE
+    private val text = LimitedText(initialText(draft)) { textLimit }
 
-    /**
-     * For the field of [textField]: it only reads what each edit of the user replaces, and changes nothing, which leaves a composition as it is.
-     *
-     * Pasting from the menu and a hardware keyboard replace what they say. Of the keyboard's edits Compose reports only what differs: where its
-     * text starts or ends like the selection it replaces, the part they share counts as untouched. That shows only when the result would run
-     * over the limit: the shared end stays, and what was put in is cut before it. After one edit nothing the user did not replace is lost. Of edits
-     * in several places before the text has settled, all from the first place to the last counts as replaced: when the result runs over the
-     * limit, untouched text between them can be cut too. Undo, redo and [TextFieldState.edit] are not
-     * seen here; [ComposeRules.fittingEdit] then compares the texts.
-     */
-    val inputTransformation = InputTransformation {
-        for (index in 0 until changes.changeCount) {
-            val replaced = changes.getOriginalRange(index)
-            untouchedStart = minOf(untouchedStart, replaced.min)
-            untouchedEnd = minOf(untouchedEnd, originalText.length - replaced.max)
-        }
-    }
+    val textField: TextFieldState get() = text.field
+
+    /** For the field of [textField]. */
+    val inputTransformation get() = text.inputTransformation
 
     val mentions = MentionSearch(reader, scope)
 
@@ -142,26 +137,39 @@ class ComposerModel(
     private var unanswered: PostOutcomeUnknownException? = null
 
     /** An edit has none: it leaves the post's files as they are. */
-    val attachments = DraftAttachments(tools.takeUnless { context is ComposeContext.Edit }, writes.limits.attachments, scope, ::contentChanged)
+    val attachments =
+        DraftAttachments(tools.takeUnless { context is ComposeContext.Edit }, limit = { if (isArticle) 1 else limits.attachments }, scope, ::contentChanged)
+
+    /** The hashtags in the text, as they are stored. */
+    private var hashtags: List<String> = emptyList()
+    private var readingHashtags: Job? = null
+
+    /** Why the last publish of the article did nothing, until the next edit. */
+    var articleBlocker: ArticleRules.Blocker? by mutableStateOf(null)
+        private set
 
     /** The homeserver has the post, so its draft is not to come back. */
     private var isAccepted = false
     private var hasEnded = false
 
     init {
-        deriveTags()
+        readHashtags()
         scope.launch { loadedAuthor = reader.viewerDetails() }
     }
 
     val isEdit: Boolean get() = context is ComposeContext.Edit
     private val isRepost: Boolean get() = context is ComposeContext.Repost
+    val isArticle: Boolean get() = article != null
 
     val limits: ComposeLimits get() = writes.limits
+
+    /** Of a post, or of an article's body. */
+    private val textLimit: Int get() = if (isArticle) limits.articleBody else limits.postLength
 
     val length: Int get() = ComposeRules.length(textField.text.toString())
 
     /** Negative over the limit. */
-    val remaining: Int get() = limits.postLength - length
+    val remaining: Int get() = textLimit - length
 
     val isOverLimit: Boolean get() = remaining < 0
 
@@ -176,69 +184,31 @@ class ComposerModel(
 
     private val hasAttachments: Boolean get() = attachments.items.isNotEmpty()
 
-    val canPublish: Boolean get() =
-        isEditable && !attachments.isLoading && !isOverLimit && (hasText || hasAttachments || isRepost || keepsFiles)
+    private val title: String? get() = article?.title?.field?.text?.toString()
+
+    val canPublish: Boolean get() {
+        if (!isEditable || attachments.isLoading) return false
+        title?.let { return ArticleRules.canPublish(it, textField.text.toString(), limits) }
+        return !isOverLimit && (hasText || hasAttachments || isRepost || keepsFiles)
+    }
 
     /** Whether closing would lose something. */
-    val hasContent: Boolean get() = hasText || explicitTags.isNotEmpty() || tagDraft.isNotEmpty() || hasAttachments || keepsFiles
+    val hasContent: Boolean get() = hasText || title?.let { ComposeRules.trimmed(it).isNotEmpty() } == true || explicitTags.isNotEmpty() || tagDraft.isNotEmpty() || hasAttachments || keepsFiles
 
     // The text
 
     /**
      * [textField] changed: its text, its caret, or what is being composed. The screen calls it for every change, and this after its own.
-     * While something is being composed the text is left alone, over the limit or not.
      */
     fun textChanged() {
-        if (!isEditable) {
-            // Typed in the moment before the field became read-only.
-            if (textField.text.toString() != known) put(ComposeRules.Edited(known, known.length))
-            settle(known)
-            return
-        }
-        if (textField.composition == null) {
-            val text = textField.text.toString()
-            if (text != settled) {
-                val replaced = if (untouchedStart == Int.MAX_VALUE) null else untouchedStart until settled.length - untouchedEnd
-                val fitting = ComposeRules.fittingEdit(settled, text, textField.selection.end, limits.postLength, replaced)
-                if (fitting.text != text) put(fitting)
-            }
-            settle(textField.text.toString())
-        }
-        val text = textField.text.toString()
-        if (text != known) {
-            known = text
+        // Typed in the moment before the field became read-only.
+        if (!isEditable) return text.revert()
+        if (text.changed()) {
             contentChanged()
-            deriveTags()
+            readHashtags()
         }
-        mentions.update(text, textField.selection.end)
-    }
-
-    private fun settle(text: String) {
-        settled = text
-        untouchedStart = Int.MAX_VALUE
-        untouchedEnd = Int.MAX_VALUE
-    }
-
-    /** Ends what the input method is composing and keeps it, as the keyboard itself does. */
-    private fun commitComposition() {
-        val composing = textField.composition ?: return
-        val caret = textField.selection
-        textField.edit {
-            // Put in again as it is: that is what ends a composition from here.
-            replace(composing.start, composing.end, asCharSequence().substring(composing.start, composing.end))
-            selection = caret
-        }
-    }
-
-    /** Changes only what differs, so the rest keeps its place for the keyboard. */
-    private fun put(edited: ComposeRules.Edited) {
-        val old = textField.text.toString()
-        val start = old.commonPrefixWith(edited.text).length
-        val end = old.substring(start).commonSuffixWith(edited.text.substring(start)).length
-        textField.edit {
-            replace(start, old.length - end, edited.text.substring(start, edited.text.length - end))
-            selection = TextRange(edited.caret)
-        }
+        // An article has no mentions, as on iOS.
+        if (!isArticle) mentions.update(text.text, textField.selection.end)
     }
 
     // Mentions
@@ -262,8 +232,8 @@ class ComposerModel(
 
     /** All of it or nothing. */
     private fun insert(edited: ComposeRules.Edited): Boolean {
-        if (ComposeRules.length(edited.text) > limits.postLength) return false
-        put(edited)
+        if (ComposeRules.length(edited.text) > textLimit) return false
+        text.put(edited)
         textChanged()
         return true
     }
@@ -308,13 +278,26 @@ class ComposerModel(
         deriveTags()
     }
 
-    private fun deriveTags() {
-        derivedTags = if (isEdit) {
-            emptyList()
-        } else {
-            val hashtags = ComposeRules.hashtagLabels(known, writes::storedLabel)
-            ComposeRules.mergeTagLabels(explicitTags, hashtags, limits.tags).drop(explicitTags.size)
+    /** An article's body can be long: it is read in the background, once it has not changed for a moment. A publish reads it itself. */
+    private fun readHashtags() {
+        readingHashtags?.cancel()
+        // An edit writes no tags.
+        if (isEdit) return
+        if (!isArticle || '#' !in text.text) {
+            hashtags = if (isArticle) emptyList() else ComposeRules.hashtagLabels(text.text, writes::storedLabel)
+            deriveTags()
+            return
         }
+        readingHashtags = scope.launch {
+            delay(HASHTAGS_MILLIS)
+            val body = text.text
+            hashtags = withContext(reading) { ArticleRules.hashtagLabels(body, writes::storedLabel) }
+            deriveTags()
+        }
+    }
+
+    private fun deriveTags() {
+        derivedTags = ComposeRules.mergeTagLabels(explicitTags, hashtags, limits.tags).drop(explicitTags.size)
     }
 
     // Attachments
@@ -329,7 +312,9 @@ class ComposerModel(
         if (!attachesFiles || !isEditable || hasEnded || picks.isEmpty()) return
         // What was not attached takes the place of the failure. A post that waits to be sent again still does.
         if (phase is Phase.Failed) phase = Phase.Editing
-        attachments.add(picks, origin)
+        articleBlocker = null
+        // A cover is a picture, whatever it was picked with.
+        attachments.add(picks, if (isArticle) PickOrigin.PHOTO_LIBRARY else origin)
     }
 
     /** This device has no such picker. */
@@ -344,31 +329,79 @@ class ComposerModel(
         attachments.remove(id)
     }
 
+    // The article
+
+    /** "Add article" is for a new post, and there is no way back to one. */
+    val offersArticle: Boolean get() = context == ComposeContext.Post && !isArticle
+
+    /** The post becomes an article, and what was typed its body. Its attachments go, which is said: an article has one cover image. */
+    fun startArticle() {
+        if (!offersArticle || !isEditable || hasEnded) return
+        text.commitComposition()
+        attachments.dropForArticle()
+        article = newArticle("")
+        mentions.dismiss()
+        // Its limit and its tags are an article's now.
+        text.changed()
+        contentChanged()
+        readHashtags()
+    }
+
+    private fun newArticle(title: String) = ArticleDraft(title, limits, ArticleSection.entries.filter { it != ArticleSection.HEADER || !isEdit })
+
+    fun show(section: ArticleSection) {
+        val article = article ?: return
+        // The field goes, and with it the keyboard's place in it.
+        commit()
+        article.section = section
+    }
+
+    /** As [textChanged], for the field of the [article]'s title. */
+    fun titleChanged() {
+        val title = article?.title ?: return
+        if (!isEditable) title.revert() else if (title.changed()) contentChanged()
+    }
+
+    /** Takes what is being composed, and what the screen has not said yet. */
+    private fun commit() {
+        text.commitComposition()
+        textChanged()
+        article?.title?.commitComposition()
+        titleChanged()
+    }
+
     // Publishing
 
     /** Nothing is prepared for what it is now, and the last failure was another's. */
     private fun contentChanged() {
         prepared = null
         unanswered = null
+        articleBlocker = null
         if (phase is Phase.Failed) phase = Phase.Editing
     }
+
+    /** What a publish sends, as it was checked: the fields can still change before they become read-only. */
+    private class Written(
+        /** An article's. */
+        val title: String?,
+        val text: String,
+        val tags: List<String>,
+    )
 
     /** Post. Does nothing while a publish runs, so a second tap sends nothing. */
     fun publish() {
         if (!isEditable || hasEnded) return
-        commitComposition()
-        // Also what was typed in the moment before the tap, which the screen has not said yet.
-        textChanged()
+        commit()
         if (!canPublish) return
         phase = Phase.Publishing
         mentions.dismiss()
         attachments.clearRefused()
-        // As they were checked: the field can still change before it becomes read-only.
-        val text = known
-        val tags = explicitTags
+        articleBlocker = null
+        val written = Written(article?.title?.text, text.text, explicitTags)
         publishing = scope.launch {
             try {
-                send(text, tags)
+                val blocker = if (written.title == null) null else writes.articleBlocker(written.text, keptSlots)
+                if (blocker == null) send(written) else stop(blocker)
             } catch (error: WriteException) {
                 fail(ComposeFailure.of(error, context))
             } catch (error: PreparationException) {
@@ -386,8 +419,19 @@ class ComposerModel(
         if (isCurrent) phase = Phase.Failed(failure)
     }
 
-    private suspend fun send(text: String, explicitTags: List<String>) {
-        val sent = (if (publisher != null && hasAttachments) sendWithFiles(publisher, text, explicitTags) else sendText(text, explicitTags)) ?: return
+    /** Nothing was sent. */
+    private fun stop(blocker: ArticleRules.Blocker) {
+        if (!isCurrent) return
+        phase = Phase.Editing
+        articleBlocker = blocker
+    }
+
+    /** The attachments of an edited post, which its body may go on showing. */
+    private val keptSlots: Int get() = (context as? ComposeContext.Edit)?.post?.details?.attachments.orEmpty().size
+
+    private suspend fun send(written: Written) {
+        if (!isCurrent) return
+        val sent = (if (publisher != null && hasAttachments) sendWithFiles(publisher, written) else sendText(written)) ?: return
         if (!isCurrent) return
         val (post, tags) = sent
         record(post, tags, sent.uploads)
@@ -403,8 +447,8 @@ class ComposerModel(
     }
 
     /** Null when the composer was over before the tags. */
-    private suspend fun sendText(text: String, explicitTags: List<String>): Sent? {
-        val post = prepared ?: prepare(text, explicitTags).also { prepared = it }
+    private suspend fun sendText(written: Written): Sent? {
+        val post = prepared ?: prepare(written).also { prepared = it }
         if (!isCurrent) return null
         writes.publish(post)
         if (!isCurrent) return null
@@ -412,13 +456,13 @@ class ComposerModel(
         return Sent(post, if (isEdit) TagOutcome(emptyList(), emptyList()) else writes.writeTags(post))
     }
 
-    private suspend fun sendWithFiles(publisher: AttachmentPublisher, text: String, explicitTags: List<String>): Sent {
+    private suspend fun sendWithFiles(publisher: AttachmentPublisher, written: Written): Sent {
         val items = attachments.items
         val published = unanswered?.let { publisher.resend(it, ::accepted) } ?: publisher.publish(
             attachments = items.mapNotNull { it.attachment },
             onPrepared = { index, picture -> attachments.prepared(items[index].id, picture) },
             onAccepted = ::accepted,
-        ) { newPost(text, explicitTags, it) }
+        ) { newPost(written, it) }
         return Sent(published.post, published.tags, published.uploads)
     }
 
@@ -429,16 +473,25 @@ class ComposerModel(
         if (!isEdit) drafts?.remove()
     }
 
-    private suspend fun prepare(text: String, explicitTags: List<String>): PreparedPost =
-        if (context is ComposeContext.Edit) writes.prepareEdit(context.post.ref, text) else newPost(text, explicitTags)
+    private suspend fun prepare(written: Written): PreparedPost = when {
+        context !is ComposeContext.Edit -> newPost(written)
+        written.title != null -> writes.prepareArticleEdit(context.post.ref, written.title, written.text)
+        else -> writes.prepareEdit(context.post.ref, written.text)
+    }
 
-    private fun newPost(text: String, explicitTags: List<String>, files: List<PostAttachment> = emptyList()): PreparedPost = writes.prepare(
-        content = text,
-        parent = (context as? ComposeContext.Reply)?.parent?.ref,
-        original = (context as? ComposeContext.Repost)?.original?.ref,
-        explicitTags = explicitTags,
-        attachments = files,
-    )
+    /** The one file of an article is its cover. */
+    private suspend fun newPost(written: Written, files: List<PostAttachment> = emptyList()): PreparedPost =
+        if (written.title != null) {
+            writes.prepareArticle(written.title, written.text, files.singleOrNull(), written.tags)
+        } else {
+            writes.prepare(
+                content = written.text,
+                parent = (context as? ComposeContext.Reply)?.parent?.ref,
+                original = (context as? ComposeContext.Repost)?.original?.ref,
+                explicitTags = written.tags,
+                attachments = files,
+            )
+        }
 
     private suspend fun record(post: PreparedPost, tags: TagOutcome, uploads: List<UploadedAttachment>) {
         // A post of its own is recorded with its tags.
@@ -464,7 +517,7 @@ class ComposerModel(
     fun saveDraft() {
         if (isAccepted || hasEnded) return
         val target = context.draftTarget ?: return
-        drafts?.save(ComposerDraft(target, textField.text.toString(), explicitTags, tagDraft))
+        drafts?.save(ComposerDraft(target, textField.text.toString(), explicitTags, tagDraft, title))
     }
 
     /** The user closes it, and what is in it goes. An edit leaves the draft of another post alone. */
@@ -480,6 +533,7 @@ class ComposerModel(
     fun end() {
         hasEnded = true
         mentions.dismiss()
+        readingHashtags?.cancel()
         attachments.stopLoading()
         val running = publishing
         running?.cancel()
@@ -496,10 +550,12 @@ class ComposerModel(
         return if (length <= limits.tagLength) tidied else tidied.substring(0, tidied.offsetByCodePoints(0, limits.tagLength))
     }
 
+    /** A draft's or an edited post's text is kept whole, over the limit or not. The caret starts at its end. */
+    private fun initialText(draft: ComposerDraft?): String =
+        if (context is ComposeContext.Edit) editedArticle?.body ?: context.post.details.content else draft?.text.orEmpty()
+
     private companion object {
-        /** A draft's or an edited post's text is kept whole, over the limit or not. The caret starts at its end. */
-        fun initialTextOf(context: ComposeContext, draft: ComposerDraft?): String =
-            if (context is ComposeContext.Edit) context.post.details.content else draft?.text.orEmpty()
+        const val HASHTAGS_MILLIS = 300L
     }
 }
 

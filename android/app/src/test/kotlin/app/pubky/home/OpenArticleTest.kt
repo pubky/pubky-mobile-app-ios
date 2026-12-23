@@ -12,6 +12,7 @@ import app.pubky.nexus.NexusPostRelationships
 import app.pubky.nexus.TimelinePost
 import app.pubky.pictures.PictureUrls
 import app.pubky.posttext.ArticleBlock
+import app.pubky.posttext.ArticleContent
 import app.pubky.posttext.PostTextCache
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -56,6 +57,16 @@ class OpenArticleTest {
         assertEquals(10_000, open("- a\n".repeat(10_000)).parts.count { it.block is ArticleBlock.ListItem })
         assertEquals(2_000, open("![](attachment:0)\n\n".repeat(2_000)).parts.count { it.picture != null })
         assertEquals(500, open(("word ".repeat(19) + "end\n\n").repeat(500)).parts.size)
+    }
+
+    @Test
+    fun aPreviewNeedsNoPostAndThatOfAnEditHasThePostsPictures() {
+        val body = "Words.\n\n![](attachment:0)"
+        val fresh = openArticle(ArticleContent("T", body), body, details = null, files = emptyList(), urls = urls, cache = PostTextCache())
+        assertEquals(listOf(0) to null, fresh.parts.map { it.index } to fresh.cover)
+        val edited = post("""{"title":"T","body":"Old"}""")
+        val again = openArticle(ArticleContent("T", body), body, edited.details, edited.attachments, urls, PostTextCache())
+        assertEquals(listOf(0, 1), again.parts.map { it.index })
     }
 
     @Test
