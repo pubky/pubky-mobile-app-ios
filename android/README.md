@@ -1731,8 +1731,8 @@ where `force-stop` and `-S` do not.
 ### The account against a testnet
 
 `TestnetAccountTest` (`src/androidTestDebug/`, `app.pubky.testnet`) runs `AccountGraph.on` as the debug build does, the engine,
-stores, Keystore, holder, preferences and `RustGrantClient` included, against a pubky homeserver that exists only for the run.
-It leaves out the account's feed, which the debug build adds and which needs Nexus.
+stores, Keystore, holder, preferences, `RustGrantClient` and the account's feed with its composers, overlays and drafts included,
+against a pubky homeserver that exists only for the run. The wallet and Nexus are stand-ins.
 `../scripts/ci-android-emulator.sh testnet` starts that homeserver and runs the test's methods one by one, on the script's own
 emulator and no other device. CI's `android-emulator` job runs it last.
 
@@ -1752,6 +1752,13 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
 - **The library.** `TestnetRunner`, a second instrumentation, binds the app's own Rust bindings to the crate's test library
   before the application is created (UniFFI's `libraryOverride` property) and names the relay. Only that library can be pointed
   at an `http://` relay, and only one on 127.0.0.1.
+- **Nexus is simulated** (`TestnetNexus`, in the test APK alone). It answers the app's own transport in Nexus's JSON, so the app's requests,
+  models and cache are the real ones, and no request leaves the process. It knows only what the test told it to fetch from the
+  homeserver (`catchUp`), read through the crate without the app's session, and keeps that in a file from one method to the next. So a step
+  decides when Nexus has a post, an edit or a deletion. What it does with them is what this file and `../docs/architecture.md` say Nexus
+  does: an edited post takes a new place in time, a deleted one that something points at stays as a tombstone, any other is gone.
+- **The answers.** `TestnetWire` wraps `RustGrantClient`, notes each write, and can lose or hold back an answer after the homeserver has carried
+  the write out. `AccountGraph.on` takes the client as a parameter for this; the app passes none. The steps wait for events, not for time.
 - **One process per method.** Android kills the app's process when an instrumentation ends, without telling the app, and the script
   force-stops it as well: the next method finds only what is on disk and in the Keystore. It is not a kill in the middle of a write;
   the JVM tests have those.
@@ -1770,11 +1777,24 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
 | … `lostAnswerThenRetry` | A PUT is stored and its answer thrown away above the crate; the retry leaves one post with the same bytes |
 | … `editKeepsTheRest` | An edit adds a version with the new text, and keeps a file and a member the app does not know |
 | … `deleteLeavesNothing` | A post and its edit are gone, the other posts are not, and deleting it again is no failure |
+| … `shownBeforeNexusHasIt` | A post, a reply, a plain repost, a quote and an edit are each shown once in Home, the thread and the profile, with the stored id and text and the right counts: before Nexus has them, once it has them while Home still shows the old page, and after a refresh |
+| … `shownOnceAfterAKill` | What Nexus did not have is not shown by the new process, as [below](#what-nexus-does-not-know-yet); once Nexus has it, each is shown once and counted once |
+| … `composerRetriesALostAnswer` | The answer to a post and to a reply is lost: the composer keeps the text, and Post sends the same id and bytes again. One post of one version, shown and counted once, also when Nexus had it before the retry |
+| … `offlineIsTakenBack` | With the homeserver out of reach a reply fails and keeps its text, and a deleted post is back with every count as before. Afterwards both go through, the reply as the object of the first attempt |
+| … `deletedPostsLeaveTheCounts` | The draft left by the process before is opened and published. A deleted reply and repost nothing points at are gone, and their original's counts follow, within the limits [below](#what-nexus-does-not-know-yet) |
+| … `deletedPostsLeaveTombstones` | A deleted post with a reply, and that reply, which has one too, become tombstones in Home and the threads before Nexus follows and stay so after; a post Nexus never had is just gone |
+| … `signOutWhileWriting` | Sign-out while a post with a tag and the deletion of a post of two versions wait for their first answer: neither the tag nor the second deletion is sent, not after another account signed in and published either. That account sees no post, draft or cached page of the first |
+| … `revokedWhileWriting` | The same when the grant is revoked. The same account signs in again, finds its draft and nothing else of the earlier login; another account that signs in removes the draft |
 | `signIn`, `signOut` | The grant is ended at the homeserver, which refuses the old session; every record and Keystore key is gone |
 
-It proves the app's Kotlin and the crate's source together, against homeserver 0.20.0. It does not prove the shipped library file
-(the test library is built beside it from the same source and profile), the DHT, `https://` relays or the domain fallback on a
-device, the minified build, arm64-v8a, a real wallet, or a real network and its loss.
+It proves the app's Kotlin and the crate's source together, against homeserver 0.20.0. Everything about Nexus in it is simulated, the
+homeserver is a testnet, and no real wallet and no real network took part. It does not prove:
+
+- what the real Nexus does: when it has a post, the order and times it gives, or its counts and tombstones;
+- the screens: the steps call the models behind Home, the thread, the profile and the composers, and press nothing. The Compose tests
+  do that, over synthetic data;
+- the shipped library file (the test library is built beside it from the same source and profile), the DHT, `https://` relays or the
+  domain fallback on a device, the minified build, arm64-v8a, or a real network and its loss.
 
 ## Writing posts
 
@@ -1920,7 +1940,8 @@ undoes it; it is there also when that original is gone. A deleted post and a col
   at the top of the screen for five seconds. The post's own screen closes when it is deleted there. Success is felt and said, not shown.
 - **It belongs to the login**, not to the screen: `Composers.delete` runs in the scope the composers live in, so going elsewhere or rotating
   does not stop it. A login that ends sends no further request of it.
-- **An edit and a deletion of one post** are never both sent by the app within a login, as far as it knows their answers. `Composers` opens no edit of a post that is being deleted or was deleted since
+- **An edit and a deletion of one post.** The app never starts a deletion while that post's edit is open, nor an edit while its deletion is
+  pending or after its deletion was accepted. `Composers` opens no edit of a post that is being deleted or was deleted since
   the login began, also from an old copy in a list, and deletes no post whose edit is open. The composer covers every card and cannot be left
   while it saves, so the second is never met on screen. A deletion that failed may have deleted some of the versions; an edit after it is made of what is left,
   or refused when that is nothing. After a lost answer the app cannot know what the homeserver did with the request, so an edit carried out very
@@ -1949,6 +1970,8 @@ when it is read.
 - **`DeletedPosts`** acts before the request starts and takes it back when that fails or is cancelled. A post with replies, reposts or tags,
   the viewer's own that Nexus lacks included, stays as a tombstone; any other leaves the lists and its parent's and the viewer's
   counts. A second deletion of the same post sends nothing while the first is on its way.
+  Two known limits, as on iOS: a deleted repost that Nexus had counted stays in the count until Nexus has followed, and a deleted
+  reply that it had counted is taken off once more between then and the end of its entry, so the count reads one too low.
 
 Recording drops the cached pages that show the old state (`NexusCache.remove`), in one step and only while the cache still has the
 epoch of that login; iOS removes them one by one, whoever's the cache is by then. The old state can come back into the cache: a request

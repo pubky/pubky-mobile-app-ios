@@ -134,7 +134,7 @@ class AccountGraph(
         /**
          * The real one: the crate, the wallets on this device, and every record in its own place. It makes no request until
          * its engine is started and finds something saved, or the user signs in. [inbox] is the one the activity fills.
-         * Only a test against another relay than the public one passes [wallets] and [policy].
+         * Only a test against another relay than the public one passes [wallets], [policy] and [client], which watches the crate's.
          */
         fun on(
             context: Context,
@@ -143,9 +143,10 @@ class AccountGraph(
             publicReads: PublicReads,
             wallets: WalletOpener = WalletOpener(AndroidWalletPlatform(context)),
             policy: SignInPolicy = SignInPolicy(),
+            client: GrantClient = RustGrantClient(),
         ) = AccountGraph(
             scope = scope,
-            client = RustGrantClient(),
+            client = client,
             sessions = EncryptedSessionStore(context),
             pendingFlows = EncryptedPendingFlowStore(context),
             wallets = wallets,

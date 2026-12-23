@@ -227,6 +227,8 @@ TESTNET_STEPS=(
   pendingBeforeKill +approvedAfterKill
   signerRefuses
   signIn +publishAndReply +lostAnswerThenRetry +editKeepsTheRest +deleteLeavesNothing
+    +shownBeforeNexusHasIt +shownOnceAfterAKill +composerRetriesALostAnswer +offlineIsTakenBack
+    +deletedPostsLeaveTheCounts +deletedPostsLeaveTombstones +signOutWhileWriting +revokedWhileWriting
   signIn +signOut
 )
 

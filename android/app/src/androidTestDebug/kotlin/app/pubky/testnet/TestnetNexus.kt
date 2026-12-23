@@ -1,0 +1,274 @@
+package app.pubky.testnet
+
+import app.pubky.nexus.NexusTransport
+import app.pubky.nexus.OkHttpNexusTransport
+import app.pubky.nexus.SocialUri
+import app.pubky.rustadapter.PublicReadException
+import app.pubky.rustadapter.PublicReads
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import okhttp3.HttpUrl
+import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import java.io.File
+
+/** What the homeserver has, asked past the app: by the crate's public reads, which need no login. */
+class TestnetHomeserver(private val reads: PublicReads = PublicReads()) {
+    @Serializable
+    data class StoredPost(
+        val content: String,
+        val kind: String,
+        val parent: String? = null,
+        val embed: String? = null,
+        val attachments: List<StoredFile> = emptyList(),
+    )
+
+    @Serializable
+    data class StoredFile(val uri: String)
+
+    @Serializable
+    data class StoredTag(val uri: String, val label: String)
+
+    @Serializable
+    private class StoredProfile(val name: String)
+
+    /** Null when there is none. */
+    suspend fun text(url: String): String? = try {
+        reads.get(url)
+    } catch (_: PublicReadException.NotFound) {
+        null
+    }
+
+    private suspend fun list(directory: String): List<String> {
+        val entries = try {
+            reads.list(directory)
+        } catch (_: PublicReadException.NotFound) {
+            emptyList()
+        }
+        check(entries.size < PAGE) { "more than one page, which this does not read" }
+        return entries
+    }
+
+    /** The addresses of the versions of each post of [pubky], oldest first, by the post's id. */
+    suspend fun posts(pubky: String): Map<String, List<String>> =
+        list("pubky://$pubky/pub/social/v1/posts/").sorted().groupBy { checkNotNull(SocialUri.post(it)).id }
+
+    suspend fun post(version: String): StoredPost = JSON.decodeFromString(checkNotNull(text(version)))
+
+    suspend fun tags(pubky: String): List<StoredTag> =
+        list("pubky://$pubky/pub/social/v1/tags/").map { JSON.decodeFromString(checkNotNull(text(it))) }
+
+    suspend fun name(pubky: String): String =
+        JSON.decodeFromString<StoredProfile>(checkNotNull(text("pubky://$pubky/pub/social/v1/profile.json"))).name
+
+    private companion object {
+        /** The homeserver's default page. */
+        const val PAGE = 100
+        val JSON = Json { ignoreUnknownKeys = true }
+    }
+}
+
+/**
+ * Stands in for Nexus, which no test may ask. It learns nothing by itself: only [catchUp] has it read the homeserver, so what it knows
+ * is what is stored there, and as of when the test says. It answers in Nexus's JSON, written out here and not by the app's models, inside
+ * the app's own HTTP client, before any connection is made. Its index is in [file], as a Nexus outlives the app's process.
+ *
+ * Of Nexus it has the streams, posts and people Home, a thread and a profile's lists ask for; anything else is a 404 or a 400. Its rules
+ * are what the app expects of Nexus (docs/architecture.md, "Deleting"): a deleted post stays as a tombstone while a reply, a repost or a tag points at it and goes
+ * otherwise, and an edit is stamped anew. Whom an account knows is only itself here, so its network is its own posts.
+ */
+class TestnetNexus(private val file: File, private val homeserver: TestnetHomeserver) {
+    @Serializable
+    private data class Post(
+        val author: String,
+        val id: String,
+        /** The address of the version it has. */
+        val version: String,
+        val stored: TestnetHomeserver.StoredPost,
+        val indexedAt: Long,
+        val isDeleted: Boolean = false,
+    ) {
+        val uri get() = uriOf(author, id)
+
+        fun pointsAt(uri: String) = stored.parent == uri || stored.embed == uri
+    }
+
+    @Serializable
+    private data class Tag(val tagger: String, val uri: String, val label: String)
+
+    @Serializable
+    private data class Index(val posts: List<Post> = emptyList(), val tags: List<Tag> = emptyList(), val names: Map<String, String> = emptyMap())
+
+    @Volatile
+    private var index: Index = if (file.exists()) Json.decodeFromString(file.readText()) else Index()
+
+    /** The app's own transport and client, which gets every answer here. */
+    val transport: NexusTransport =
+        OkHttpNexusTransport(OkHttpNexusTransport.defaultClient().newBuilder().addInterceptor(Interceptor { answer(it.request()) }).build())
+
+    /** Has everything [pubky]'s homeserver has by now, and nothing it does not. */
+    suspend fun catchUp(pubky: String) {
+        val stored = homeserver.posts(pubky)
+        val known = index.posts.associateByTo(LinkedHashMap()) { it.uri }
+        var now = maxOf(System.currentTimeMillis(), known.values.maxOfOrNull { it.indexedAt + 1 } ?: 0)
+        for ((id, versions) in stored.toSortedMap()) {
+            val uri = uriOf(pubky, id)
+            val newest = versions.last()
+            if (known[uri]?.version != newest) known[uri] = Post(pubky, id, newest, homeserver.post(newest), indexedAt = now++)
+        }
+        val tags = index.tags.filter { it.tagger != pubky } + homeserver.tags(pubky).map { Tag(pubky, it.uri, it.label) }
+        // The newest first: what pointed at an older one may be gone too.
+        for (post in known.values.filter { it.author == pubky && !it.isDeleted && it.id !in stored }.sortedByDescending { it.id }) {
+            val isLinked = known.values.any { it.pointsAt(post.uri) } || tags.any { it.uri == post.uri }
+            if (isLinked) {
+                known[post.uri] = post.copy(stored = post.stored.copy(content = "", attachments = emptyList()), isDeleted = true)
+            } else {
+                known -= post.uri
+            }
+        }
+        index = Index(known.values.toList(), tags, index.names + (pubky to homeserver.name(pubky)))
+        file.writeText(Json.encodeToString(Index.serializer(), index))
+    }
+
+    /** The composite ids of the posts of [pubky] that it lacks, or has in an older version, in the order they were made. */
+    suspend fun lacks(pubky: String): List<String> {
+        val known = index.posts.associate { it.uri to it.version }
+        return homeserver.posts(pubky).toSortedMap().filter { (id, versions) -> known[uriOf(pubky, id)] != versions.last() }.map { "$pubky:${it.key}" }
+    }
+
+    // Answers
+
+    private fun answer(request: Request): Response {
+        val (status, body) = answerTo(request, index)
+        return Response.Builder()
+            .request(request)
+            .protocol(Protocol.HTTP_1_1)
+            .code(status)
+            .message("")
+            .body(body.toString().toResponseBody("application/json".toMediaType()))
+            .build()
+    }
+
+    private fun answerTo(request: Request, index: Index): Pair<Int, JsonElement> {
+        val url = request.url
+        val path = url.pathSegments
+        val route = path.joinToString("/")
+        val found: JsonElement? = when {
+            route == "v1/stream/posts" -> return stream(url, index)?.let { 200 to it } ?: (400 to JsonNull)
+            route == "v1/stream/posts/by_ids" ->
+                request.strings("post_ids").mapNotNull { id -> index.posts.firstOrNull { "${it.author}:${it.id}" == id } }.let { posts -> JsonArray(posts.map { index.view(it) }) }
+            route == "v1/stream/users/by_ids" -> JsonArray(request.strings("user_ids").filter { it in index.names }.map { index.user(it) })
+            route.startsWith("v1/post/") && path.size == 4 -> index.posts.firstOrNull { it.author == path[2] && it.id == path[3] }?.let { index.view(it) }
+            route.startsWith("v1/user/") && path.size == 3 -> path[2].takeIf { it in index.names }?.let { index.user(it) }
+            else -> null
+        }
+        return if (found == null) 404 to JsonNull else 200 to found
+    }
+
+    /** Null for a stream it does not have. */
+    private fun stream(url: HttpUrl, index: Index): JsonArray? {
+        val author = url.queryParameter("author_id")
+        val belongs: (Post) -> Boolean = when (url.queryParameter("source")) {
+            "post_replies" -> uriOf(author.orEmpty(), url.queryParameter("post_id").orEmpty()).let { parent -> { it.stored.parent == parent } }
+            "author_replies" -> { post -> post.author == author && post.stored.parent != null }
+            "author" -> { post -> post.author == author && post.stored.parent == null }
+            "wot" -> { post -> post.author == url.queryParameter("observer_id") && post.stored.parent == null }
+            else -> return null
+        }
+        if (url.queryParameter("sorting") != "timeline" || url.queryParameter("skip") != null || url.queryParameter("tags") != null) return null
+        val kind = url.queryParameter("kind")
+        val start = url.queryParameter("start")?.toLong() ?: Long.MAX_VALUE
+        val end = url.queryParameter("end")?.toLong() ?: 0
+        val newestFirst = index.posts
+            .filter { belongs(it) && (kind == null || it.stored.kind == kind) && it.indexedAt in end..start }
+            .sortedByDescending { it.indexedAt }
+        val ordered = if (url.queryParameter("order") == "ascending") newestFirst.asReversed() else newestFirst
+        return JsonArray(ordered.take(checkNotNull(url.queryParameter("limit")).toInt()).map { index.view(it) })
+    }
+
+    private fun Index.view(post: Post): JsonObject = buildJsonObject {
+        val own = tags.filter { it.uri == post.uri }.groupBy({ it.label }, { it.tagger })
+        putJsonObject("details") {
+            put("id", post.id)
+            put("content", post.stored.content)
+            put("indexed_at", post.indexedAt)
+            put("author", post.author)
+            put("kind", post.stored.kind)
+            put("uri", post.uri)
+            putJsonArray("attachments") { post.stored.attachments.forEach { add(JsonPrimitive(it.uri)) } }
+            if (post.isDeleted) put("deleted", true)
+        }
+        putJsonObject("counts") {
+            put("tags", own.values.sumOf { it.size })
+            put("unique_tags", own.size)
+            put("replies", posts.count { it.stored.parent == post.uri })
+            put("reposts", posts.count { it.stored.embed == post.uri })
+        }
+        putJsonArray("tags") {
+            for ((label, taggers) in own) {
+                add(
+                    buildJsonObject {
+                        put("label", label)
+                        putJsonArray("taggers") { taggers.forEach { add(JsonPrimitive(it)) } }
+                        put("taggers_count", taggers.size)
+                    },
+                )
+            }
+        }
+        putJsonObject("relationships") {
+            put("replied", post.stored.parent)
+            put("reposted", post.stored.embed)
+            putJsonArray("mentioned") {}
+        }
+        put("bookmark", JsonNull)
+    }
+
+    private fun Index.user(pubky: String): JsonObject = buildJsonObject {
+        putJsonObject("details") {
+            put("id", pubky)
+            put("name", names[pubky])
+            put("bio", JsonNull)
+            put("image", JsonNull)
+            put("links", JsonNull)
+            put("status", JsonNull)
+            put("indexed_at", 1)
+        }
+        putJsonObject("counts") {
+            val (replies, own) = posts.filter { it.author == pubky }.partition { it.stored.parent != null }
+            put("posts", own.size)
+            put("replies", replies.size)
+            for (none in listOf("tagged", "tags", "unique_tags", "collections", "following", "followers", "friends")) put(none, 0)
+        }
+        putJsonArray("tags") {}
+        putJsonObject("relationship") {
+            put("following", false)
+            put("followed_by", false)
+        }
+    }
+
+    private fun Request.strings(field: String): List<String> {
+        val sent = Buffer().also { checkNotNull(body).writeTo(it) }.readUtf8()
+        return Json.parseToJsonElement(sent).jsonObject.getValue(field).jsonArray.map { it.jsonPrimitive.content }
+    }
+
+    private companion object {
+        fun uriOf(author: String, id: String) = "pubky://$author/pub/social/v1/posts/$id"
+    }
+}
