@@ -20,6 +20,7 @@ import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantFlow
 import app.pubky.rustadapter.GrantSession
 import app.pubky.rustadapter.SignInRequest
+import app.pubky.rustadapter.SignUpTarget
 import app.pubky.session.PendingFlowRead
 import app.pubky.session.PendingFlowRecord
 import app.pubky.session.PendingFlowStore
@@ -30,6 +31,10 @@ import app.pubky.session.SessionRead
 import app.pubky.session.SessionStore
 import app.pubky.session.SessionStoreException
 import app.pubky.session.StoredSession
+import app.pubky.signup.PendingInvite
+import app.pubky.signup.PendingInviteRead
+import app.pubky.signup.PendingInviteStore
+import app.pubky.signup.SignupInvite
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -43,6 +48,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.security.MessageDigest
 import java.util.UUID
 import kotlin.time.Duration.Companion.seconds
 
@@ -67,7 +73,7 @@ interface AccountData {
 }
 
 /**
- * Sign-in, restore and sign-out: iOS `AppSessionModel` and `PubkyAuthService`. One per process; a screen draws [state] and
+ * Sign-in, sign-up, restore and sign-out: iOS `AppSessionModel` and `PubkyAuthService`. One per process; a screen draws [state] and
  * calls the actions, which return at once and do nothing in a state they do not apply to.
  *
  * Every step runs in [scope], whose dispatcher must run one thing at a time (the main thread): between two suspensions
@@ -81,6 +87,8 @@ class AccountEngine(
     private val client: GrantClient,
     private val sessions: SessionStore,
     private val pendingFlows: PendingFlowStore,
+    /** The code a sign-up is resumed with, removed once any session has started and at no other time. */
+    private val invites: PendingInviteStore,
     private val holder: SessionHolder,
     private val wallets: WalletOpener,
     private val inbox: AuthCallbackInbox,
@@ -93,7 +101,7 @@ class AccountEngine(
     /** The cached feed's, beside [accountData]; null without one. */
     private val feedData: () -> AccountData? = { null },
 ) {
-    private class Attempt(val id: UUID, val flow: GrantFlow, val deadline: Long) {
+    private class Attempt(val id: UUID, val isSignUp: Boolean, val flow: GrantFlow, val deadline: Long) {
         var timer: Job? = null
 
         /** The relay's approval is in: the deadline and callbacks no longer matter, the user's cancel still does. */
@@ -212,7 +220,9 @@ class AccountEngine(
         }
         val age = clock.wallMillis() - record.createdAt
         val deadline = clock.elapsedMillis() + policy.resumeWindowMillis - age
-        val flow = if (age in 0 until policy.resumeWindowMillis && isForThisEnvironment(record)) {
+        val isUsable = age in 0 until policy.resumeWindowMillis && isForThisEnvironment(record) &&
+            (!record.isSignUp || (isForTheSavedInvite(record) ?: return pendingSignInUnavailable()))
+        val flow = if (isUsable) {
             try {
                 client.restoreFlow(record.flowState)
             } catch (error: GrantException) {
@@ -230,7 +240,7 @@ class AccountEngine(
             null
         }
         if (flow == null) return forgetPendingThenSignedOut()
-        begin(Attempt(record.attemptId, flow, deadline), signer = null, finishing = true)
+        begin(Attempt(record.attemptId, record.isSignUp, flow, deadline), signer = null, finishing = true)
     }
 
     /**
@@ -247,27 +257,53 @@ class AccountEngine(
         _state.value = AccountState.RestoreFailed(RestoreFailure.PENDING_SIGN_IN_UNAVAILABLE)
     }
 
-    /** No Android build saves a sign-up yet, so one is not this build's either. */
     private fun isForThisEnvironment(record: PendingFlowRecord): Boolean =
-        !record.isSignUp &&
-            record.clientId == policy.clientId &&
+        record.clientId == policy.clientId &&
             record.homeserver == policy.homeserver &&
             record.relay == policy.relay
+
+    /** Whether the sign-up in [record] uses the code that is still saved. Null when that cannot be read right now. */
+    private suspend fun isForTheSavedInvite(record: PendingFlowRecord): Boolean? = when (val read = invites.read()) {
+        is PendingInviteRead.Found ->
+            read.invite.isUsable(policy.homeserver, clock.wallMillis()) && record.inviteCodeHash == hashOf(read.invite.code)
+        PendingInviteRead.Absent -> false
+        is PendingInviteRead.Unavailable -> null
+    }
+
+    private fun hashOf(inviteCode: String): String =
+        MessageDigest.getInstance("SHA-256").digest(inviteCode.encodeToByteArray()).toHexString()
 
     // Sign-in
 
     /** From [AccountState.SignedOut] only, so a second start while one runs does nothing. */
-    fun signIn(signer: AuthSigner) = act {
-        if (_state.value !is AccountState.SignedOut) return@act
+    fun signIn(signer: AuthSigner) = act { start(signer, invite = null, unsaved = null) }
+
+    /**
+     * As [signIn], and [signer] makes a pubky and signs it up with [invite] first. However it ends, the saved code stays until a
+     * session starts: the wallet may not have used it. [unsaved] is the code's record while it is not known to be saved: it is
+     * written before anything else, or no wallet opens.
+     */
+    fun signUp(signer: AuthSigner, invite: SignupInvite, unsaved: PendingInvite?) = act { start(signer, invite, unsaved) }
+
+    private suspend fun start(signer: AuthSigner, invite: SignupInvite?, unsaved: PendingInvite?) {
+        if (_state.value !is AccountState.SignedOut) return
         _state.value = AccountState.Starting
         cleanUp?.join()
 
+        try {
+            // As the flow's record below: without its code, a sign-up the app was killed during is dropped, and the code lost.
+            unsaved?.let { invites.write(it) }
+        } catch (_: SessionStoreException) {
+            _state.value = AccountState.SignedOut(SignInNotice.Failed)
+            return
+        }
+
         val id = UUID.randomUUID()
         val flow = try {
-            client.startSignIn(request(id))
+            client.startSignIn(request(id, invite))
         } catch (_: GrantException) {
             _state.value = AccountState.SignedOut(SignInNotice.Failed)
-            return@act
+            return
         }
         val link: String
         try {
@@ -276,14 +312,14 @@ class AccountEngine(
             pendingFlows.write(
                 PendingFlowRecord(
                     attemptId = id,
-                    isSignUp = false,
+                    isSignUp = invite != null,
                     createdAt = clock.wallMillis(),
                     authorizationUrl = link,
                     flowState = flow.save(),
                     clientId = policy.clientId,
                     homeserver = policy.homeserver,
                     relay = policy.relay,
-                    inviteCodeHash = null,
+                    inviteCodeHash = invite?.let { hashOf(it.code) },
                 ),
             )
         } catch (error: Exception) {
@@ -292,10 +328,10 @@ class AccountEngine(
             flow.close()
             // A write can fail after its file is in place.
             forgetPendingThenSignedOut(SignInNotice.Failed)
-            return@act
+            return
         }
 
-        val attempt = Attempt(id, flow, clock.elapsedMillis() + policy.attemptTimeoutMillis)
+        val attempt = Attempt(id, invite != null, flow, clock.elapsedMillis() + policy.attemptTimeoutMillis)
         begin(attempt, signer, finishing = false)
         val outcome = wallets.open(signer, link)
         if (outcome != WalletOpenOutcome.OPENED && live === attempt) {
@@ -303,7 +339,7 @@ class AccountEngine(
         }
     }
 
-    private fun request(attempt: UUID) = SignInRequest(
+    private fun request(attempt: UUID, invite: SignupInvite?) = SignInRequest(
         capabilities = policy.capabilities,
         clientId = policy.clientId,
         relay = policy.relay,
@@ -311,7 +347,11 @@ class AccountEngine(
         successLink = AuthCallbackLinks.link(AuthCallbackKind.SUCCESS, attempt),
         errorLink = AuthCallbackLinks.link(AuthCallbackKind.ERROR, attempt),
         cancelLink = AuthCallbackLinks.link(AuthCallbackKind.CANCEL, attempt),
+        signUp = invite?.let { SignUpTarget(it.homeserver, it.code) },
     )
+
+    /** The user has gone on to something else, and what the last attempt left to say no longer applies. */
+    fun dismissNotice() = act { if (_state.value is AccountState.SignedOut) _state.value = AccountState.SignedOut() }
 
     fun cancelSignIn() = act { live?.let { end(it, SignInNotice.Cancelled) } }
 
@@ -327,7 +367,7 @@ class AccountEngine(
 
     private fun begin(attempt: Attempt, signer: AuthSigner?, finishing: Boolean) {
         live = attempt
-        _state.value = AccountState.WaitingForWallet(attempt.id, signer, finishing)
+        _state.value = AccountState.WaitingForWallet(attempt.id, signer, finishing, attempt.isSignUp)
         // May end the attempt at once, when its callback already waits: what follows allows for that.
         inbox.setPending(attempt.id)
         attempt.timer = scope.launch {
@@ -525,14 +565,18 @@ class AccountEngine(
             if (presence != null) checked.read = null
             when (presence) {
                 ProfilePresence.EXISTS -> profileMarks.mark(pubky)
-                ProfilePresence.MISSING -> _state.value = AccountState.ProfileMissing(pubky)
+                ProfilePresence.MISSING -> {
+                    bestEffort { invites.remove() }
+                    if (account === checked) _state.value = AccountState.ProfileMissing(pubky)
+                }
                 ProfilePresence.UNKNOWN ->
                     _state.value = AccountState.RestoreFailed(RestoreFailure.PROFILE_NOT_CHECKED)
                 null -> _state.value = AccountState.RestoreFailed(RestoreFailure.PROFILE_CHECK_TIMED_OUT)
             }
             if (account !== checked || presence != ProfilePresence.EXISTS) return
         }
-        _state.value = AccountState.SignedIn(checked.login)
+        bestEffort { invites.remove() }
+        if (account === checked) _state.value = AccountState.SignedIn(checked.login)
     }
 
     private fun read(of: Account): Deferred<ProfilePresence> {

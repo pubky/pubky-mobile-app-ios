@@ -270,7 +270,9 @@ data class NexusUsersByIdsBody(
 @Serializable
 data class NexusFilesByIdsBody(
     val uris: List<String>,
-)
+) {
+    override fun toString(): String = "NexusFilesByIdsBody(<redacted>)"
+}
 
 /** Serializers the repository passes to [NexusClient], named once. */
 internal object NexusSerializers {

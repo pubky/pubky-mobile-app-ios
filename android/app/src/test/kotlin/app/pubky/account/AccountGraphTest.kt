@@ -21,6 +21,7 @@ import app.pubky.session.InMemorySessionStore
 import app.pubky.session.PUBKY
 import app.pubky.session.SessionRead
 import app.pubky.session.StoredSession
+import app.pubky.signup.InMemoryPendingInviteStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -68,6 +69,7 @@ class AccountGraphTest(private val isImmediate: Boolean) {
             client = client,
             sessions = sessions,
             pendingFlows = InMemoryPendingFlowStore(),
+            invites = InMemoryPendingInviteStore(),
             wallets = WalletOpener(FakeWallets()),
             inbox = AuthCallbackInbox(),
             migrationRecords = MigrationRecordStore(disk.root.resolve("migration"), io),

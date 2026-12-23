@@ -39,7 +39,8 @@ internal class FakeGrantClient : GrantClient {
         startGate?.await()
         startFailure?.let { throw it }
         requests += request
-        return FakeFlow().also(configureFlow).also(flows::add)
+        val link = request.signUp?.let { "pubkyauth://signup_grant?secret=$SECRET&hs=${it.homeserver}&st=${it.inviteCode}" }
+        return (if (link == null) FakeFlow() else FakeFlow(link)).also(configureFlow).also(flows::add)
     }
 
     override suspend fun restoreFlow(state: String): GrantFlow {
@@ -60,7 +61,7 @@ internal class FakeGrantClient : GrantClient {
     override fun migrationRevision(): Long = REVISION
 }
 
-internal class FakeFlow : GrantFlow {
+internal class FakeFlow(private val link: String = "pubkyauth://signin_grant?secret=$SECRET") : GrantFlow {
     private val answer = CompletableDeferred<Result<GrantSession>>()
     var saveFailure: GrantException? = null
 
@@ -79,7 +80,7 @@ internal class FakeFlow : GrantFlow {
         answer.complete(Result.failure(error))
     }
 
-    override suspend fun authorizationLink(): String = "pubkyauth://signin_grant?secret=$SECRET"
+    override suspend fun authorizationLink(): String = link
 
     override suspend fun save(): String {
         saveFailure?.let { throw it }
@@ -109,12 +110,16 @@ internal class FakeWallets : WalletPlatform {
     var onOpen: () -> Unit = {}
     val opened = mutableListOf<String>()
 
+    /** Which app each of [opened] went to. */
+    val packages = mutableListOf<String?>()
+
     override fun isInstalled(packageName: String) = installed
     override fun handles(packageName: String, link: String) = handles
     override fun open(link: String, packageName: String?): Boolean {
         if (!opens) return false
         onOpen()
         opened += link
+        packages += packageName
         return true
     }
 }

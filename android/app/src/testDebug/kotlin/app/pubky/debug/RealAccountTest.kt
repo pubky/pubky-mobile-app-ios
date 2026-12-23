@@ -26,6 +26,7 @@ import app.pubky.session.RecordPurpose
 import app.pubky.session.SessionRead
 import app.pubky.session.StoredSession
 import app.pubky.session.testPendingFlow
+import app.pubky.signup.EncryptedPendingInviteStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -111,6 +112,7 @@ class RealAccountTest {
         private val session = File(disk.root, "session")
         val sessions = EncryptedSessionStore(EncryptedRecordFile(session, RecordPurpose.SESSION, keys, io))
         val flows = EncryptedPendingFlowStore(EncryptedRecordFile(session, RecordPurpose.PENDING_FLOW, keys, io))
+        val invites = EncryptedPendingInviteStore(EncryptedRecordFile(session, RecordPurpose.PENDING_INVITE, keys, io))
         val migrations = MigrationRecordStore(File(disk.root, "migration"), io)
         val marks = ProfileMarkStore(File(disk.root, "profile-exists"), io)
         val preferences = ViewerPreferencesStore(File(disk.root, "viewer-preferences"), io)
@@ -125,6 +127,7 @@ class RealAccountTest {
             client = client,
             sessions = records.sessions,
             pendingFlows = records.flows,
+            invites = records.invites,
             wallets = WalletOpener(FakeWallets()),
             inbox = AuthCallbackInbox(),
             migrationRecords = records.migrations,

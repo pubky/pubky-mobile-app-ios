@@ -22,7 +22,7 @@ class RustGrantClient : GrantClient {
         RustGrantFlow(
             startGrantFlow(
                 capabilities = request.capabilities,
-                kind = FlowKind.Signin,
+                kind = request.flowKind(),
                 clientId = request.clientId,
                 relay = request.relay,
                 xCallback = XCallback(
@@ -53,6 +53,9 @@ class RustGrantClient : GrantClient {
 
     override fun migrationRevision(): Long = v1TransformRev().toLong()
 }
+
+internal fun SignInRequest.flowKind(): FlowKind =
+    signUp?.let { FlowKind.Signup(homeserver = it.homeserver, invite = it.inviteCode) } ?: FlowKind.Signin
 
 private class RustGrantFlow(flow: GrantAuthFlow) : GrantFlow {
     private val owner = RustObjectOwner(flow, "GrantFlow")

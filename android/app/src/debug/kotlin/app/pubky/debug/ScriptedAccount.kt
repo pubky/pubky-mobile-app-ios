@@ -42,6 +42,8 @@ import app.pubky.session.SessionRead
 import app.pubky.session.SessionStore
 import app.pubky.session.StoreFailure
 import app.pubky.session.StoredSession
+import app.pubky.signup.EncryptedPendingInviteStore
+import app.pubky.signup.PendingInviteStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -73,6 +75,7 @@ class ScriptedAccount(
     private val directory: File,
     sessionStore: SessionStore,
     pendingFlowStore: PendingFlowStore,
+    private val inviteStore: PendingInviteStore,
     clock: AttemptClock = SystemAttemptClock,
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     var pace: Duration = 600.milliseconds,
@@ -113,6 +116,7 @@ class ScriptedAccount(
                     savedFlows.read()
                 }
         },
+        invites = inviteStore,
         holder = SessionHolder(),
         wallets = wallets,
         inbox = inbox,
@@ -136,6 +140,7 @@ class ScriptedAccount(
             if (fresh) {
                 savedSessions.delete()
                 savedFlows.delete()
+                inviteStore.remove()
                 migrationRecords.removeAll()
                 profileMarks.removeAll()
                 when (script.record) {
@@ -349,6 +354,7 @@ class ScriptedAccount(
                 directory = directory,
                 sessionStore = EncryptedSessionStore(record(RecordPurpose.SESSION)),
                 pendingFlowStore = EncryptedPendingFlowStore(record(RecordPurpose.PENDING_FLOW)),
+                inviteStore = EncryptedPendingInviteStore(record(RecordPurpose.PENDING_INVITE)),
                 clock = clock,
                 ioDispatcher = ioDispatcher,
             )

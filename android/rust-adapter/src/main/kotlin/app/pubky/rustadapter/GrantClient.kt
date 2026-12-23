@@ -42,6 +42,15 @@ sealed class GrantException : Exception() {
 }
 
 /**
+ * Has the wallet make a pubky, sign it up on [homeserver] (a bare z-base-32 key) with [inviteCode], and approve with it. The
+ * code makes an account: this prints as redacted. The binding's `FlowKind.Signup` made from it does not, being generated code:
+ * it is only ever the argument of the call that starts the flow, never kept, printed or logged.
+ */
+data class SignUpTarget(val homeserver: String, val inviteCode: String) {
+    override fun toString(): String = "SignUpTarget(<redacted>)"
+}
+
+/**
  * What a sign-in asks of the wallet, and the links it opens to come back (`XCallback` in the crate). It prints as
  * redacted: the links hold the attempt's id, and whoever knows that can cancel the attempt.
  */
@@ -55,6 +64,8 @@ data class SignInRequest(
     val successLink: String,
     val errorLink: String,
     val cancelLink: String,
+    /** Null to sign in with a pubky the wallet already has. */
+    val signUp: SignUpTarget? = null,
 ) {
     override fun toString(): String = "SignInRequest(<redacted>)"
 }
@@ -65,7 +76,7 @@ data class SignInRequest(
  * [RustGrantClient].
  */
 interface GrantClient {
-    /** Starts a sign-in. Its relay listener runs from now until the flow is cancelled or closed. */
+    /** Starts a sign-in, or a sign-up when the request has a target for one. Its relay listener runs from now until the flow is cancelled or closed. */
     suspend fun startSignIn(request: SignInRequest): GrantFlow
 
     /** The flow [GrantFlow.save] gave [state] for. */

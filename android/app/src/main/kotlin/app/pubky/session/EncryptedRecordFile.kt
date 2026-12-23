@@ -25,6 +25,7 @@ import javax.crypto.spec.GCMParameterSpec
 internal enum class RecordPurpose(val id: Byte, val fileName: String, val keyPrefix: String) {
     SESSION(1, "session", "app.pubky.session."),
     PENDING_FLOW(2, "pending-flow", "app.pubky.pending-flow."),
+    PENDING_INVITE(3, "pending-invite", "app.pubky.pending-invite."),
 }
 
 /** AES keys by name: the Android Keystore ([AndroidKeystoreKeys]), or a fake in the JVM tests. Any call may throw. */

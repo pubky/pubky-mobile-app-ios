@@ -126,6 +126,14 @@ android {
         }
     }
 
+    packaging {
+        // libphonenumber's rules for short numbers and for finding numbers in text, which the app does not use.
+        resources.excludes += listOf(
+            "com/google/i18n/phonenumbers/data/ShortNumberMetadataProto_*",
+            "com/google/i18n/phonenumbers/data/PhoneNumberAlternateFormatsProto_*",
+        )
+    }
+
     lint {
         // Lint covers the library modules the app depends on, and any warning fails the build.
         checkDependencies = true
@@ -156,6 +164,7 @@ dependencies {
     implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.coil.core)
     implementation(libs.coil.network.okhttp)
+    implementation(libs.libphonenumber)
 
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)

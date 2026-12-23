@@ -75,6 +75,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   callback links. Only the debug build's real account opens a wallet (see [Wallet hand-off](#wallet-hand-off)).
 - The account engine (`app.pubky.account`): sign-in, restore and sign-out over the parts above, as one observable state.
   Only the debug build constructs it (see [Account engine](#account-engine)).
+- The rules of signing up (`app.pubky.signup`): the phone number, the SMS code and the invite code they earn, which the account engine
+  takes to a wallet. No screen yet, and no build constructs them (see [Signing up](#signing-up)).
 - The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and changed
   there from [Settings](#settings) and, for a mute, a profile (see [Viewer preferences](#viewer-preferences)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
@@ -701,6 +703,7 @@ given.
 | Coil (`coil-core`, `coil-network-okhttp`) | 3.7.0 | Maven Central (`io.coil-kt.coil3`), the newest release. Decodes, scales and caches pictures. Its Compose and `ImageView` modules are not used. It moves Okio to 3.18.2 and adds AndroidX ExifInterface 1.4.2. |
 | Media3 (`media3-exoplayer`, `media3-datasource-okhttp`) | 1.11.2 | Google Maven (`androidx.media3`), the newest stable (1.12.0-rc02 is a release candidate), looked up on 23 December 2026. Plays videos and audio, over the OkHttp above; its UI and session modules are not used. It adds Guava 33.3.1, and 1.0 MB to the benchmark APK, the minified build that has a feed (0.5 MB compressed). |
 | Macrobenchmark (`benchmark-macro-junit4`), UI Automator (`:macrobenchmark` only, never in the app) | 1.5.0; 2.4.1 | Google Maven (`androidx.benchmark`, `androidx.test.uiautomator`), the newest stable of each, looked up on 22 December 2026. |
+| libphonenumber | 9.0.46 | Maven Central (`com.googlecode.libphonenumber:libphonenumber`), the newest release, looked up on 23 December 2026. Google's own phone number rules, for [signing up](#signing-up); no dependencies. Its data for short numbers and for finding numbers in text is left out of the APK. It adds about 115 KB to the minified APK: 87 KB of number formats and 27 KB of code once a screen calls it. |
 | MockWebServer (tests only) | 5.5.1 (`mockwebserver3`) | Maven Central; OkHttp's own test server, at OkHttp's version. |
 
 ## Dependency verification
@@ -1445,7 +1448,7 @@ minified and release builds. It needs no R8 rule: the JSON is read and written b
 
 - `SessionStore` / `EncryptedSessionStore`: one `StoredSession` (schema, strategy, pubky, session secret), in the JSON iOS
   writes. `PendingFlowStore` / `EncryptedPendingFlowStore`: one `PendingFlowRecord`, iOS's fields; `createdAt` is epoch
-  milliseconds. Both records print as redacted.
+  milliseconds. Both records print as redacted. A third store of the same kind is [sign-up's](#signing-up): the unused invite code.
 - Each store is one file in `noBackupFilesDir/session/`, encrypted with AES-256-GCM under a key generated in the Android
   Keystore. The layout is in `EncryptedRecordFile`; the header, which names the file's purpose and its key, is
   authenticated, so one file cannot stand in for the other.
@@ -1500,8 +1503,8 @@ the [write service](#writing-posts) calls, `exists` and `putFile` for the [uploa
 never returns part of a listing: a later page that is a 404, or a cursor that comes back, is a failure. `RustGrantClient` is the real one, over `withCancelToken` and `RustObjectOwner`; tests stand in for the
 interface. Every failure is a `GrantException`, one case per crate error, with no message, cause or suppressed error.
 As on iOS, anything unexpected from the bindings is `Network`. `Closed` is Android's own: a call on an object already
-closed, which Swift's reference counting never meets. Only a sign-in can be started; a sign-up adds a request of its
-own when it is built. A migration's report and progress become typed Kotlin values (`SocialMigration.kt`), without the
+closed, which Swift's reference counting never meets. A request with a `SignUpTarget` (homeserver and invite code) starts a
+sign-up, the crate's `FlowKind.Signup`; without one it is a sign-in. The app's own types that carry the code print as redacted; that generated one does not, and exists only as the argument of the call. A migration's report and progress become typed Kotlin values (`SocialMigration.kt`), without the
 crate's message, which can hold a path. `MigrationProgressRelay` swallows whatever the progress callback throws,
 because an exception that reached the bindings would abort the process.
 
@@ -1588,7 +1591,7 @@ callback inbox and every record in its own place. It is in `src/main/` for the o
 fail.
 
 A screen draws `state` (`AccountState`, typed cases with no copy, link or secret) and calls `start`, `retryRestore`,
-`signIn`, `cancelSignIn`, `onForeground` and `signOut`. Each returns at once and does nothing in a state it does not apply
+`signIn`, `signUp`, `cancelSignIn`, `dismissNotice`, `onForeground` and `signOut`. Each returns at once and does nothing in a state it does not apply
 to. The engine must be given a scope on the main thread, one per process.
 
 - **Sign-in.** One at a time. The record is saved before the wallet opens, and a failed save fails the attempt. Only
@@ -1596,6 +1599,10 @@ to. The engine must be given a scope on the main thread, one per process.
   checked, its session saved, then taken through the [migration gate](#migration-gate), then installed, then its
   [profile checked](#profile-check). A cancel wins until the save begins. A session that arrives after its attempt ended
   is revoked and never saved.
+- **Sign-up.** The same attempt with an invite code in its link, for either wallet, and with every rule here. Its record holds the
+  code's SHA-256, and it is picked up again only while that very code is still [saved](#signing-up): a code that cannot be read for now is
+  `RestoreFailed(PENDING_SIGN_IN_UNAVAILABLE)`. The saved code is removed right before `SignedIn` or `ProfileMissing`, whatever
+  sign-in led there, and at no other time here.
 - **The end of an attempt.** No approval counts from that moment, but the state says signed out only after the deletion of
   its record was attempted, as on iOS: an app killed in between must not resume what the user was told had ended. Until
   then actions and callbacks do nothing. A deletion that fails does not hold it up.
@@ -1674,6 +1681,35 @@ in-memory stores, a fake grant client and virtual time, and runs twice: with res
 `AccountEngineProfileTest` covers the profile check the same way: every answer, the deadline, the shared read, late answers,
 refusals, the mark, sign-out and process death. `AuthCallbackInboxTest` covers the filter. They make no request:
 [the testnet run](#the-account-against-a-testnet) has the engine against a homeserver. Nothing here has met a real wallet.
+
+## Signing up
+
+`app.pubky.signup` is iOS's Fair Access (`PubkyApp/Signup/`; `../docs/architecture.md`, "Sign-up and onboarding"): a phone number, the
+code texted to it, and the invite code Homegate hands out for it, which a wallet then makes a pubky with. **No build constructs it
+yet**: the screens are the next piece.
+
+- **`Signup`** is `FairAccessModel` with the part of `RootView` that keeps it. One per process beside the engine, so a rotation finds
+  a request in flight, and every action changes the state before it suspends, so a second tap finds the first one's. Its state holds
+  the number and the SMS code, prints as redacted and is never put in saved state; the invite code is not in it. It closes once the engine says
+  `SignedIn` or `ProfileMissing`. When a sign-up is picked up after a process death it opens itself at the last step, so that an
+  attempt which then fails finds the code offered again.
+- **`HomegateService`** makes one request per call. A send may text the phone again and a check uses up one of five tries, so
+  neither is ever repeated: `OkHttpHomegateTransport` also turns off everything with which OkHttp would do it unasked (its retry after a
+  lost connection, redirects, and, with a body that can be written only once, its answers to a 408, a 421 and a 503). Only the availability check
+  is asked again, after 1, 2 and 4 s. What an error says is not read, shown or logged. No cookies.
+- **`PhoneNumberRules`** is iOS's rule over Google's libphonenumber.
+- **`PendingInviteStore`** keeps the one unused code: from the valid check until a session starts, for at most seven days, and only for
+  the configured homeserver. It is a file and a Keystore key of its own beside the session's ([Session storage](#session-storage)),
+  encrypted and out of every backup, where iOS has it unencrypted in `UserDefaults`. A sign-out leaves it, as on iOS. A code that cannot be read
+  right now is kept, and the phone step opens; one that never can be read counts as none. One that
+  could not be saved is offered all the same, and every "Continue" writes it first: until that works no wallet opens, and the notice is the one of
+  a sign-in that failed to start. When the removal of a spent code fails and the user signs out at once, it is offered once more;
+  the next start with a session removes it, and so does Back on the last step.
+
+Tests (`src/test/`), all against scripted answers or a server in the test's own process: `HomegateServiceTest`, `OkHttpHomegateTransportTest`
+(what really leaves the device when an answer goes wrong), `PhoneNumberRulesTest`, `PendingInviteStoreTest`, `SignupTest`, and
+`AccountEngineSignUpTest` (each wallet's link, and what keeps and what spends the code). **No test and no CI job may call the real
+Homegate: it would text somebody.**
 
 ## Account screens
 

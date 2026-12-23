@@ -54,6 +54,9 @@ media3 = "1.11.2"
 # screen's lifecycle. 2.11.0 is the version activity-compose and navigation-compose already resolve; declared because the
 # app now calls them directly.
 lifecycle = "2.11.0"
+# Which phone numbers a code may be sent to (app.pubky.signup): Google's libphonenumber, whose rules web and iOS go by too. No
+# dependencies of its own. The newest release.
+libphonenumber = "9.0.46"
 # :macrobenchmark only, never in the app: Macrobenchmark starts and measures the installed app, UI Automator drives it. Newest stable releases.
 benchmark = "1.5.0"
 uiautomator = "2.4.1"
@@ -86,6 +89,7 @@ androidx-lifecycle-runtime-compose = { module = "androidx.lifecycle:lifecycle-ru
 # Test dispatchers and virtual time for the JVM tests of coroutine code, at the coroutines version above.
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinxCoroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlinxSerialization" }
+libphonenumber = { module = "com.googlecode.libphonenumber:libphonenumber", version.ref = "libphonenumber" }
 rustls-platform-verifier = { module = "rustls:rustls-platform-verifier", version.ref = "rustlsPlatformVerifier" }
 
 [plugins]
