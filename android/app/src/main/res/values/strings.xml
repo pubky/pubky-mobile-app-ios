@@ -236,4 +236,71 @@
         <item quantity="one">and %d more</item>
         <item quantity="other">and %d more</item>
     </plurals>
+
+    <!-- The composer (iOS ComposerView, ComposerModel): its title and what its text field asks for, by what it writes. -->
+    <string name="composer_title_post">New post</string>
+    <string name="composer_title_reply">Reply</string>
+    <string name="composer_title_repost">Repost</string>
+    <string name="composer_title_edit">Edit Post</string>
+    <string name="composer_placeholder_post">What\'s on your mind?</string>
+    <string name="composer_placeholder_reply">Post your reply</string>
+    <string name="composer_placeholder_repost">Optional comment</string>
+    <string name="composer_placeholder_edit">Edit post</string>
+    <string name="composer_cancel">Cancel</string>
+    <!-- The button that publishes: a post or a reply, a repost, an edit; and what TalkBack says for it while it does. -->
+    <string name="composer_publish_post">Post</string>
+    <string name="composer_publish_repost">Repost</string>
+    <string name="composer_publish_edit">Edit</string>
+    <string name="composer_publishing_post">Posting</string>
+    <string name="composer_publishing_repost">Reposting</string>
+    <string name="composer_publishing_edit">Saving</string>
+    <!-- "Post, 3 characters over the limit". -->
+    <string name="composer_a11y_publish_over">%1$s, %2$s</string>
+    <string name="composer_counter">%1$d/%2$d</string>
+    <plurals name="composer_a11y_over">
+        <item quantity="one">%d character over the limit</item>
+        <item quantity="other">%d characters over the limit</item>
+    </plurals>
+    <plurals name="composer_a11y_remaining">
+        <item quantity="one">%d character remaining</item>
+        <item quantity="other">%d characters remaining</item>
+    </plurals>
+    <string name="composer_mention">Mention someone</string>
+    <!-- What choosing a suggested person does. -->
+    <string name="composer_a11y_mentions">Mention this user</string>
+    <string name="composer_tag_hint">add tag</string>
+    <string name="composer_a11y_add_tag">Add tag</string>
+    <string name="composer_a11y_tag">Tag %1$s</string>
+    <string name="composer_a11y_remove_tag">Remove</string>
+    <string name="composer_derived_tag">#%1$s</string>
+    <string name="composer_a11y_derived_tag">Tag %1$s, from a hashtag in your text</string>
+    <plurals name="composer_tag_invalid">
+        <item quantity="one">That tag can\'t be used. Use up to %d character, no spaces.</item>
+        <item quantity="other">That tag can\'t be used. Use up to %d characters, no spaces.</item>
+    </plurals>
+    <plurals name="composer_tag_too_many">
+        <item quantity="one">You can add up to %d tag.</item>
+        <item quantity="other">You can add up to %d tags.</item>
+    </plurals>
+    <!-- Asked before a composer with something in it closes. -->
+    <string name="composer_discard_post">Discard post?</string>
+    <string name="composer_discard_reply">Discard reply?</string>
+    <string name="composer_discard_repost">Discard repost?</string>
+    <string name="composer_discard_edit">Discard changes?</string>
+    <string name="composer_discard">Discard</string>
+    <string name="composer_keep_editing">Keep editing</string>
+    <!-- What a failed publish says (iOS ComposeFailure). -->
+    <string name="composer_failed_session">Session expired. Please sign in.</string>
+    <string name="composer_failed_storage">You have reached your storage limit. Contact support to request more space.</string>
+    <string name="composer_failed_post">Could not create post. Try again.</string>
+    <string name="composer_failed_reply">Could not post reply. Try again.</string>
+    <string name="composer_failed_repost">Could not repost. Try again.</string>
+    <string name="composer_failed_edit">Could not update post. Try again.</string>
+    <!-- What TalkBack says for the post that is answered or reposted: who wrote it and what is in it (iOS ComposerParentContent). -->
+    <string name="composer_a11y_replying">Replying to %1$s: %2$s</string>
+    <string name="composer_a11y_reposting">Reposting %1$s: %2$s</string>
+    <string name="composer_a11y_article">Article: %1$s</string>
+    <string name="composer_a11y_collection">Collection: %1$s</string>
+    <string name="composer_parent_repost">Reposted a post</string>
+    <string name="composer_a11y_attached">Attached: %1$s</string>
 </resources>

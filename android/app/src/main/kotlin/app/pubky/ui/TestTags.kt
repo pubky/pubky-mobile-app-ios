@@ -153,6 +153,31 @@ object TestTags {
     /** How many more applied it. */
     fun moreTaggers(label: String): String = "profile.moreTaggers.$label"
 
+    // The composer, by iOS's identifiers.
+    const val SCREEN_COMPOSER = "screen.composer"
+    const val COMPOSER_TEXT = "composer.text"
+    const val COMPOSER_POST = "composer.post"
+    const val COMPOSER_CANCEL = "composer.cancel"
+    const val COMPOSER_COUNTER = "composer.counter"
+    const val COMPOSER_ERROR = "composer.error"
+    const val COMPOSER_MENTION = "composer.mentionButton"
+    const val COMPOSER_TAG_FIELD = "composer.tagField"
+    const val COMPOSER_TAG_MESSAGE = "composer.tagMessage"
+    const val COMPOSER_DISCARD = "composer.discard"
+    const val COMPOSER_KEEP_EDITING = "composer.keepEditing"
+    const val COMPOSER_PARENT = "composer.parent"
+    const val COMPOSER_REPOST_PREVIEW = "composer.repostPreview"
+    const val COMPOSER_EDIT_ATTACHMENTS = "composer.editAttachments"
+
+    fun composerTag(label: String): String = "composer.tag.$label"
+
+    fun composerDerivedTag(label: String): String = "composer.derivedTag.$label"
+
+    /** The people suggested for a mention, and one of them. */
+    const val MENTION_SUGGESTIONS = "mention.suggestions"
+
+    fun mentionSuggestion(pubky: String): String = "mention.suggestion.$pubky"
+
     // The social v1 migration, by iOS's identifiers.
     const val SCREEN_MIGRATION = "screen.migration"
     const val MIGRATION_LOGO = "migration.logo"

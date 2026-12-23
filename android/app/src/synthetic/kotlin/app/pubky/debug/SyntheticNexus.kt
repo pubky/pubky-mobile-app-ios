@@ -22,6 +22,7 @@ import app.pubky.nexus.NexusUserRelationship
 import app.pubky.nexus.StreamSource
 import kotlinx.coroutines.delay
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
@@ -29,12 +30,13 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.io.IOException
 import java.net.URI
+import java.net.URLDecoder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A made-up Nexus inside the debug build: it answers the requests the app's repository sends (`v1/stream/posts`,
- * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
+ * `v1/post/…`, `v1/user/…`, `v1/stream/users`, `v1/stream/users/by_ids`, `v1/stream/posts/by_ids`, `v1/search/users/…`, `v0/files/by_ids`) from synthetic posts and users, through the same [NexusTransport]
  * the real client uses, so the repository, the cache and Home run exactly as they will on real data. It never opens a
  * connection: every request is answered here, and [CONFIGURATION]'s host is under `.invalid`, which never resolves.
  *
@@ -220,6 +222,8 @@ class SyntheticNexus(
             else -> when {
                 path.startsWith(POST_PATH) -> view(path.removePrefix(POST_PATH).replace('/', ':'))
                 path.startsWith(USER_PATH) -> profile(path.removePrefix(USER_PATH), query(url))
+                path.startsWith(NAME_SEARCH_PATH) -> search(path.removePrefix(NAME_SEARCH_PATH), query(url)) { it.name.orEmpty() }
+                path.startsWith(ID_SEARCH_PATH) -> search(path.removePrefix(ID_SEARCH_PATH), query(url)) { it.id }
                 else -> NOT_FOUND
             }
         }
@@ -265,6 +269,13 @@ class SyntheticNexus(
         }
         if (script.profilesToFail.failsNext()) throw IOException("synthetic profile failure")
         return person?.let { ok(NexusUser.serializer(), user(it)) } ?: NOT_FOUND
+    }
+
+    /** The ids of the people whose [key] starts with what was typed, in any case, in the order of [key]. */
+    private fun search(typed: String, query: Map<String, String>, key: (Author) -> String): NexusHttpResponse {
+        val prefix = URLDecoder.decode(typed, "UTF-8")
+        val found = people.values.filter { key(it).startsWith(prefix, ignoreCase = true) }.sortedBy { key(it).lowercase(Locale.ROOT) }
+        return ok(ListSerializer(String.serializer()), found.take(query["limit"]?.toIntOrNull() ?: PAGE).map { it.id })
     }
 
     private fun userStream(query: Map<String, String>): NexusHttpResponse {
@@ -820,6 +831,8 @@ class SyntheticNexus(
         private const val REPLY_STEP_MILLIS = 1000L
         private const val POST_PATH = "v1/post/"
         private const val USER_PATH = "v1/user/"
+        private const val NAME_SEARCH_PATH = "v1/search/users/by_name/"
+        private const val ID_SEARCH_PATH = "v1/search/users/by_id/"
         private const val NOTE = "note"
         private const val COLLECTION = "collection"
         private const val ARTICLE = "article"

@@ -186,7 +186,7 @@ private fun MoreBadge(hidden: Int, modifier: Modifier) {
  * when a tap opens it.
  */
 @Composable
-private fun FileRow(file: NexusFileDetails, icon: Int, iconSize: Dp, nameColour: Color, size: String?, open: (() -> Unit)?) {
+internal fun FileRow(file: NexusFileDetails, icon: Int, iconSize: Dp, nameColour: Color, size: String?, open: (() -> Unit)?) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.s3),
@@ -217,7 +217,11 @@ private fun Glyph(icon: Int, size: Dp, modifier: Modifier = Modifier) =
 
 /** "1.2 MB"; null when the size is unknown, as it is for every v1 file. */
 @Composable
-private fun sizeLabel(bytes: Long): String? = if (bytes > 0) Formatter.formatShortFileSize(LocalContext.current, bytes) else null
+internal fun sizeLabel(bytes: Long): String? = if (bytes > 0) Formatter.formatShortFileSize(LocalContext.current, bytes) else null
+
+/** What a listener hears for all of [files]; empty for none. */
+@Composable
+internal fun mediaPhrase(files: List<NexusFileDetails>): String = spoken(remember(files) { PostMediaLayout(files, showsAll = true) })
 
 /** "2 pictures: a.png, b.png", then the videos, how many of both are left out, the audio files and the other files. */
 @Composable

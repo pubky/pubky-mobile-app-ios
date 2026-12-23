@@ -74,8 +74,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   Only the debug build constructs it (see [Account engine](#account-engine)).
 - The viewer's mutes and blur setting (`app.pubky.preferences`), read from their homeserver before the shell appears (see
   [Viewer preferences](#viewer-preferences)).
-- The write core and the composer's state (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, without a screen. No build
-  constructs it (see [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows
+- The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
+  one in. No build constructs either (see [Writing posts](#writing-posts)). Beside it, what the viewer just published, edited or deleted until Nexus knows
   it, and one draft per account; nothing records or saves either yet.
 - The real account in the debug build, on request, up to an empty Home (see [Real account](#real-account-debug)). It has not
   met a real wallet, the public relay or a public homeserver yet.
@@ -1141,6 +1141,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   moderation account flagged, a repost of it with words, a flagged post with two pictures and a file by "Flagged Gil", whose own picture is
   flagged too, another post of theirs that is not, a repost of their flagged collection, which the Collections filter lists, and a flagged article. After post 12:
   14 posts in a row by "Muted Mo", more than a page, which Home leaves out, then Bo's repost of one of them, which it shows.
+- Searching for people by name or id finds all of the above, muted and flagged ones too.
 - Answers take 600 ms, so loading states can be seen. The third older page fails once (Try again loads it), and each
   first-page request after the first finds one new post on top. Those new posts live only as long as the process.
 - `adb shell am start -n app.pubky.mobile.debug/app.pubky.MainActivity --ei pubky.synthetic.failFirstPages 1` makes the
@@ -1162,7 +1163,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest` and `OwnPostsJourneyTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `OwnPostsJourneyTest`, `ComposerInputTest` and `ComposerScreenTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1707,8 +1708,8 @@ device, the minified build, arm64-v8a, a real wallet, or a real network and its 
 
 ## Writing posts
 
-`app.pubky.compose` is the part of iOS's `PubkyApp/Compose/` that needs no screen, for posts made of text. No build constructs
-`PostWriteService`, so no build can write a post.
+`app.pubky.compose` is iOS's `PubkyApp/Compose/`, for posts made of text. No build constructs `PostWriteService` or opens the composer, so
+no build can write a post.
 
 **`ComposeRules`** are iOS's: a composer counts UTF-16 units of the text as typed and takes the part of an insertion that fits,
 cut between characters, while the write path checks what the specs count, code points of the trimmed text. The first link of a
@@ -1742,7 +1743,7 @@ Tests: `ComposeRulesTest` and `PostWriteServiceTest` (JVM, the second over a scr
 
 `ComposerModel` is one composer from the first letter until the homeserver has the post: iOS's `ComposerModel`, for posts made of
 text, in its four contexts (a post, a reply, a repost or quote, an edit). It belongs to one login and runs in a scope that outlives
-the activity. No screen shows one yet.
+the activity.
 
 - **The text is the field's alone** (`TextFieldState`). The keyboard and the model change it there, and no state is copied back into it, so
   what an input method is still composing (Japanese, a dead key, a word that may yet be corrected) is never replaced by an older text.
@@ -1772,6 +1773,27 @@ the activity. No screen shows one yet.
 
 Tests (JVM): `ComposerModelTest` over the real write path and a scripted session, with the composing done as the input connection does it;
 `MentionRulesTest`; `MentionSearchTest` on a controlled clock; `AccountFeedTest` for a draft saved at any moment of a sign-out.
+
+### The composer's screen
+
+`Composer` is iOS's `ComposerView` in a window of its own over the app, as the media viewer is: Cancel, the title and Post; the post a reply
+answers, the text beside the viewer's avatar, what is reposted, and the tags, which scroll; and above the keyboard the last failure, then the
+people suggested or the toolbar with `@` and the counter. Photos, files and articles are later work, so their controls are not there.
+
+- **Leaving.** Cancel and system back do the same: they ask when something would be lost, close when nothing would, and do nothing while a publish runs.
+- **What is answered, reposted or already attached is to look at only** (`ReadOnly`): one item for a listener, without links, buttons or
+  focus. A moderated post is covered exactly as in a card, also from a listener, its pictures are not requested, and there is nothing to
+  reveal it with. The post a reply answers is short: three lines, four thumbnails and two files. A link in it has no card, as Android's posts have none yet.
+- **Suggested people**: four rows at a time and never more than half of the room above the keyboard. A flagged person's picture is blurred there
+  as everywhere.
+- `@` and a person chosen go back to the text from the tag field, as on iOS.
+- What a tag cannot hold is never part of it, and leaves the field once the keyboard no longer composes it. Done adds the tag and goes back
+  to the text; with the field empty it only goes back.
+
+Tests (CI's emulator): `ComposerInputTest` is the keyboard itself, over the field's own `InputConnection`: composing at the limit and
+across emoji, deleting around what is composed, a mention chosen and Post tapped while a word is composed, a tag composed, `@` tapped
+from the tag field, and what the field says an edit replaced. `ComposerScreenTest` has the
+question, a failure and its line, the tags, 320 dp with twice the text size, and a moderated post above a reply and under a quote.
 
 ### What Nexus does not know yet
 

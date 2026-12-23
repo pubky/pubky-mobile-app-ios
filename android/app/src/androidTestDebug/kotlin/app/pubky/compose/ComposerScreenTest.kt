@@ -1,0 +1,191 @@
+package app.pubky.compose
+
+import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.DeviceConfigurationOverride
+import androidx.compose.ui.test.FontScale
+import androidx.compose.ui.test.ForcedSize
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.junit4.v2.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.then
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.pubky.R
+import app.pubky.debug.SyntheticNexus
+import app.pubky.nexus.TimelinePost
+import app.pubky.ui.TestTags
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** The composer's screen by itself: no build opens it yet. */
+@RunWith(AndroidJUnit4::class)
+class ComposerScreenTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private lateinit var rig: ComposerRig
+    private var isOpen by mutableStateOf(true)
+
+    @After
+    fun cleanUp() = rig.close()
+
+    @Test
+    fun leavingAsksOnlyWhenSomethingWouldBeLostAndNotWhilePublishing() {
+        show(ComposerRig())
+        node(TestTags.COMPOSER_TEXT).assertIsFocused()
+        node(TestTags.COMPOSER_POST).assertIsNotEnabled()
+        node(TestTags.COMPOSER_TEXT).performTextInput("Hello")
+        pressBack()
+        // The first one closes the keyboard, where the device shows one.
+        if (runCatching { compose.waitUntil(2_000) { exists(TestTags.COMPOSER_KEEP_EDITING) } }.isFailure) pressBack()
+        waitFor { exists(TestTags.COMPOSER_KEEP_EDITING) }
+        node(TestTags.COMPOSER_KEEP_EDITING).performClick()
+        waitFor { !exists(TestTags.COMPOSER_KEEP_EDITING) }
+        assertEquals("Hello", rig.text)
+
+        val answer = CompletableDeferred<Unit>()
+        rig.writes.gate = answer
+        rig.writes.failures = 1
+        node(TestTags.COMPOSER_POST).performClick()
+        waitFor { rig.model.isPublishing }
+        node(TestTags.COMPOSER_CANCEL).assertIsNotEnabled()
+        assertEquals(string(R.string.composer_publishing_post), described(TestTags.COMPOSER_POST))
+        pressBack()
+        compose.waitForIdle()
+        assertTrue(isOpen)
+        assertFalse(exists(TestTags.COMPOSER_KEEP_EDITING))
+
+        // It failed: the words are those of the one table, the text is there, and Post is ready again.
+        answer.complete(Unit)
+        waitFor { exists(TestTags.COMPOSER_ERROR) }
+        assertEquals(listOf(string(R.string.composer_failed_post)), spoken(TestTags.COMPOSER_ERROR))
+        assertEquals("Hello", rig.text)
+        node(TestTags.COMPOSER_POST).assertIsEnabled()
+
+        node(TestTags.COMPOSER_CANCEL).performClick()
+        waitFor { exists(TestTags.COMPOSER_DISCARD) }
+        node(TestTags.COMPOSER_DISCARD).performClick()
+        waitFor { !isOpen }
+    }
+
+    @Test
+    fun anEmptyComposerClosesWithoutAQuestion() {
+        show(ComposerRig())
+        node(TestTags.COMPOSER_CANCEL).performClick()
+        waitFor { !isOpen }
+    }
+
+    @Test
+    fun tagsAreAddedWithDoneAndRemovedWithATap() {
+        show(ComposerRig())
+        node(TestTags.COMPOSER_TEXT).performTextInput("Hello #world")
+        waitFor { exists(TestTags.composerDerivedTag("world")) }
+        node(TestTags.COMPOSER_TAG_FIELD).performScrollTo().performClick()
+        node(TestTags.COMPOSER_TAG_FIELD).performTextInput("Art, x")
+        node(TestTags.COMPOSER_TAG_FIELD).performImeAction()
+        waitFor { exists(TestTags.composerTag("artx")) }
+        node(TestTags.COMPOSER_TEXT).assertIsFocused()
+        assertEquals("", node(TestTags.COMPOSER_TAG_FIELD).fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+        node(TestTags.composerTag("artx")).performScrollTo().performClick()
+        waitFor { !exists(TestTags.composerTag("artx")) }
+        assertTrue(exists(TestTags.composerDerivedTag("world")))
+    }
+
+    @Test
+    fun everythingIsInReachOnANarrowScreenWithTwiceTheTextSize() {
+        show(ComposerRig(), DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)) then DeviceConfigurationOverride.FontScale(2f))
+        node(TestTags.COMPOSER_TEXT).performTextInput("Hello")
+        val fixed = listOf(TestTags.COMPOSER_CANCEL, TestTags.COMPOSER_POST, TestTags.COMPOSER_MENTION, TestTags.COMPOSER_COUNTER)
+        val bounds = fixed.map { node(it).assertIsDisplayed().getBoundsInRoot() }
+        bounds.forEach { assertTrue("$it", it.left >= 0.dp && it.right <= 320.dp && it.bottom <= 480.dp) }
+        assertTrue("Cancel and Post lie apart", bounds[0].right <= bounds[1].left)
+        assertTrue("so do @ and the counter", bounds[2].right <= bounds[3].left)
+        node(TestTags.COMPOSER_TAG_FIELD).performScrollTo().assertIsDisplayed()
+        node(TestTags.COMPOSER_TEXT).performScrollTo().assertIsDisplayed()
+        // The people suggested leave the rest its half of what the device's keyboard leaves.
+        node(TestTags.COMPOSER_TEXT).performTextInput(" @Synthetic")
+        waitFor { exists(TestTags.MENTION_SUGGESTIONS) }
+        compose.waitForIdle()
+        val top = node(TestTags.COMPOSER_CANCEL).getBoundsInRoot().top
+        val people = node(TestTags.MENTION_SUGGESTIONS).assertIsDisplayed().getBoundsInRoot()
+        assertTrue("$people", people.bottom > people.top)
+        assertTrue("$top $people", people.bottom - people.top <= (people.bottom - top) / 2 + 8.dp)
+    }
+
+    @Test
+    fun aModeratedPostStaysCoveredAboveAReply() = assertCovered(TestTags.COMPOSER_PARENT) { ComposeContext.Reply(it) }
+
+    @Test
+    fun aModeratedPostStaysCoveredUnderAQuote() = assertCovered(TestTags.COMPOSER_REPOST_PREVIEW) { ComposeContext.Repost(it) }
+
+    private fun assertCovered(preview: String, answering: (TimelinePost) -> ComposeContext) {
+        val moderated = SyntheticNexus.compositeId(SyntheticNexus.GIL, SyntheticNexus.MODERATED_MEDIA)
+        show(ComposerRig { answering(post(moderated)) })
+        val said = described(preview)
+        assertTrue(said, string(R.string.post_moderated) in said && SyntheticNexus.HIDDEN_TEXT !in said)
+        // The author's picture has been asked for, so the post's would have been by now.
+        waitFor { requests().any { "avatar/${SyntheticNexus.GIL.id}" in it } }
+        compose.waitForIdle()
+        val hidden = rig.nexus.filesOf(moderated).map { it.path }
+        assertEquals(3, hidden.size)
+        assertEquals(emptyList<String>(), requests().filter { path -> hidden.any { it in path } })
+        // A tap on it shows nothing either.
+        node(preview).performClick()
+        compose.waitForIdle()
+        assertEquals(said, described(preview))
+    }
+
+    private fun requests(): List<String> = rig.nexus.pictures.requests.let { synchronized(it) { it.toList() } }
+
+    private fun pressBack() = InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+
+    private fun show(shown: ComposerRig, size: DeviceConfigurationOverride? = null) {
+        rig = shown
+        compose.setContent {
+            rig.Around {
+                // A window of its own does not take the size of what is around it.
+                if (size != null) {
+                    DeviceConfigurationOverride(size) { ComposerContent(rig.model, cancel = {}) }
+                } else if (isOpen) {
+                    Composer(rig.model, close = { isOpen = false })
+                }
+            }
+        }
+        waitFor { exists(TestTags.COMPOSER_TEXT) }
+    }
+
+    private fun string(id: Int) = rig.target.getString(id)
+
+    private fun node(tag: String): SemanticsNodeInteraction = compose.onNodeWithTag(tag)
+
+    private fun described(tag: String) = node(tag).fetchSemanticsNode().config[SemanticsProperties.ContentDescription].first()
+
+    private fun spoken(tag: String) = node(tag).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
+
+    private fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(timeoutMillis = 10_000L, condition = condition)
+}

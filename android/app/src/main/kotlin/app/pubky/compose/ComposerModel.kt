@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
+import app.pubky.home.MentionNames
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
@@ -90,6 +91,9 @@ class ComposerModel(
     }
 
     val mentions = MentionSearch(reader, scope)
+
+    /** Of the people the post that is answered or reposted mentions. */
+    val mentionNames = MentionNames(reader, scope)
 
     var phase: Phase by mutableStateOf(Phase.Editing)
         private set
@@ -210,28 +214,29 @@ class ComposerModel(
 
     // Mentions
 
-    /** Writes [user] over the mention being typed. One that would run over the limit changes nothing, as on web and iOS. */
-    fun choose(user: NexusUserDetails) {
-        if (!isEditable) return
+    /** Writes [user] over the mention being typed. One that would run over the limit changes nothing, as on web and iOS. Whether it landed. */
+    fun choose(user: NexusUserDetails): Boolean {
+        if (!isEditable) return false
         val edited = MentionRules.complete(user.id, textField.text.toString(), textField.selection.end)
         mentions.dismiss()
-        insert(edited)
+        return insert(edited)
     }
 
-    /** The toolbar's `@`, in place of what is selected, and apart from a word before it. */
-    fun startMention() {
-        if (!isEditable) return
+    /** The toolbar's `@`, in place of what is selected, and apart from a word before it. Whether it landed. */
+    fun startMention(): Boolean {
+        if (!isEditable) return false
         val text = textField.text.toString()
         val at = textField.selection.min
         val inserted = if (MentionRules.needsSpace(text, at)) " @" else "@"
-        insert(ComposeRules.Edited(text.replaceRange(at, textField.selection.max, inserted), at + inserted.length))
+        return insert(ComposeRules.Edited(text.replaceRange(at, textField.selection.max, inserted), at + inserted.length))
     }
 
     /** All of it or nothing. */
-    private fun insert(edited: ComposeRules.Edited) {
-        if (ComposeRules.length(edited.text) > limits.postLength) return
+    private fun insert(edited: ComposeRules.Edited): Boolean {
+        if (ComposeRules.length(edited.text) > limits.postLength) return false
         put(edited)
         textChanged()
+        return true
     }
 
     // Tags

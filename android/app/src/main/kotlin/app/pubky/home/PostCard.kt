@@ -478,6 +478,22 @@ internal fun ParentPreview(
     }
 }
 
+/**
+ * The card a repost of [original] has it in, to look at only (iOS's `RepostPreviewCard` in the composer): nothing in it is to be tapped, so
+ * it needs [app.pubky.compose.ReadOnly] around it. What is moderated and was not shown yet stays covered, and its pictures are not requested.
+ */
+@Composable
+internal fun RepostedPost(original: TimelinePost, mentionNames: MentionNames?, textCache: PostTextCache = PostTextCache.shared) {
+    val now = remember(original) { System.currentTimeMillis() }
+    val blurred = LocalProtections.current.isBlurred(original.id, original.post.tags)
+    val body = if (blurred) null else shownBody(original.details, textCache)
+    val embedded = remember(original) { EmbeddedPost(original.post, original.author, original.attachments) }
+    RepostPreview(embedded, now, open = null, reveal = if (blurred) ({}) else null) { PreviewBody(it, body, now, media = null, openOwner = null, mentionNames, INERT_LINKS) }
+}
+
+/** Draws links as links that lead nowhere. */
+internal val INERT_LINKS = PostLinkHandler(openPost = {}, openProfile = {}, openWeb = {})
+
 /** What a preview shows under its author's row: the text and attachments of [post], or its article or collection. */
 @Composable
 private fun PreviewBody(
@@ -565,7 +581,7 @@ private fun PreviewContent(original: EmbeddedPost?, now: Long, reveal: (() -> Un
 
 /** iOS's line for attachments Nexus has no details for, so that there is nothing to draw: Lucide paperclip and the count. */
 @Composable
-private fun AttachmentCount(count: Int) {
+internal fun AttachmentCount(count: Int) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.s2)) {
         Icon(painterResource(R.drawable.ic_paperclip), contentDescription = null, tint = PubkyColors.MutedForeground, modifier = Modifier.size(16.dp))
         Text(pluralStringResource(R.plurals.post_attachments, count, count), style = CaptionStyle, color = PubkyColors.MutedForeground)
@@ -673,7 +689,7 @@ internal fun Modifier.spokenText(phrase: String): Modifier = clearAndSetSemantic
 @Composable
 private fun currentLocale(): Locale = LocalLocale.current.platformLocale
 
-private fun tagColour(label: String): Color = Color(("FF" + TagColor.hex(label).removePrefix("#")).toLong(16))
+internal fun tagColour(label: String): Color = Color(("FF" + TagColor.hex(label).removePrefix("#")).toLong(16))
 
 /** iOS's feed card shows up to 12 lines of text, a reposted post 8. */
 private const val CARD_LINES = 12
@@ -683,7 +699,7 @@ private const val PREVIEW_LINES = 8
 internal const val REFLOW_FONT_SCALE = 1.5f
 
 internal val CardShape = RoundedCornerShape(8.dp)
-private val TagShape = RoundedCornerShape(8.dp)
+internal val TagShape = RoundedCornerShape(8.dp)
 
 /** `text-base/bold`: names and the repost line. */
 internal val NameStyle = TextStyle(fontFamily = InterTight, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 24.sp)

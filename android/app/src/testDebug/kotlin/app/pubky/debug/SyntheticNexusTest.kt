@@ -367,6 +367,16 @@ class SyntheticNexusTest {
     }
 
     @Test
+    fun peopleAreFoundByTheStartOfTheirNameOrPubky() = runTest(timeout = 10.seconds) {
+        val repository = repository(source())
+        val gil = SyntheticNexus.GIL
+        assertEquals(listOf(gil.id), repository.searchUserIdsByName("flagged g", 10))
+        assertEquals(listOf(gil.id), repository.searchUserIdsById(gil.id.take(51), 10))
+        assertEquals(10, repository.searchUserIdsByName("synthetic", 10).size)
+        assertEquals(emptyList<String>(), repository.searchUserIdsByName("nobody", 10))
+    }
+
+    @Test
     fun everyRequestIsAnsweredWithoutLeavingTheSource() = runTest(timeout = 10.seconds) {
         val nexus = source()
         repository(nexus).fetchTimeline(FeedFilter(), SyntheticNexus.VIEWER.id)
