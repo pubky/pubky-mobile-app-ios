@@ -143,6 +143,9 @@ class SyntheticNexus(
     /** Where the pictures of posts and people come from. */
     val pictures = SyntheticPictures(latencyMillis, ::pictureAt)
 
+    /** Where the videos and audio files of posts come from. */
+    val media = SyntheticMedia(latencyMillis, { isOffline }) { path -> fileAt(path)?.extension }
+
     private val feed: List<NexusPost> = buildFeed().let { posts ->
         val more = (if (withProtected) protectedPosts() else emptyList()) + if (withLongArticles) longArticles() else emptyList()
         if (more.isEmpty()) posts else (posts + more).sortedByDescending { it.details.indexedAt }
@@ -198,7 +201,7 @@ class SyntheticNexus(
     /** Every request answered, in order. Read it under its own lock: requests are added from other threads. */
     val requests: MutableList<NexusHttpRequest> = java.util.Collections.synchronizedList(mutableListOf())
 
-    /** Without a network: every request fails, those for pictures too, and none is counted as answered. */
+    /** Without a network: every request fails, those for pictures, videos and audio files too, and none is counted as answered. */
     var isOffline: Boolean
         get() = pictures.isOffline
         set(value) {
@@ -238,9 +241,14 @@ class SyntheticNexus(
     private fun pictureAt(path: String): SyntheticPicture? {
         val avatar = path.removePrefix("/static/avatar/")
         if (avatar != path) return people[avatar]?.avatar
+        return fileAt(path)?.picture
+    }
+
+    /** The attachment at a path of the CDN, whatever the variant. */
+    private fun fileAt(path: String): SyntheticFile? {
         val isLegacy = path.startsWith("/static/files/")
         val file = path.substringAfter("/static/files/").substringBeforeLast('/')
-        return files.values.firstOrNull { it.isLegacy == isLegacy && it.path == file }?.picture
+        return files.values.firstOrNull { it.isLegacy == isLegacy && it.path == file }
     }
 
     private fun view(compositeId: String): NexusHttpResponse {

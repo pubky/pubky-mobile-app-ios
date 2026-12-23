@@ -152,6 +152,8 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.serialization.json)
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.datasource.okhttp)
     implementation(libs.coil.core)
     implementation(libs.coil.network.okhttp)
 
@@ -172,7 +174,7 @@ dependencies {
  * APK: every dex file and the manifest of each minified and release APK is searched for strings only that code holds,
  * and the build fails if any is there. The benchmark build is the one exception, by its name: it must hold the feed's
  * own markers and none of the debug build's others. The markers are the feed's `.invalid` Nexus host, its cache
- * directory name and a fixture author's name (content, which R8 does not rename); then the package, the debug build's
+ * directory name, a fixture author's name and its clips' (content, which R8 does not rename); then the package, the debug build's
  * application class, the scripted account's directory and secret, and, as no other build runs the account engine yet,
  * the relay it signs in through and the directory of the real feed's pictures. The debug APK is searched too and must
  * hold all of them, so the search is shown to find what it looks for; a variant with no APK to search fails. Runs with
@@ -238,7 +240,7 @@ abstract class SyntheticFeedCheck : DefaultTask() {
 
     companion object {
         /** The synthetic feed's own, which the benchmark build holds too: kept in step with SyntheticNexus. */
-        val FEED_MARKERS = listOf("synthetic-nexus.invalid", "nexus-cache-synthetic", "Fixture Ada")
+        val FEED_MARKERS = listOf("synthetic-nexus.invalid", "nexus-cache-synthetic", "Fixture Ada", "synthetic-media")
 
         /** The package of the feed and of the debug build's code. */
         const val PACKAGE_MARKER = "app/pubky/debug/"

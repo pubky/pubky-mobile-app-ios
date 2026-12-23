@@ -1,0 +1,100 @@
+package app.pubky.media
+
+import android.content.Context
+import android.view.TextureView
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.Log
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.BandwidthMeter
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import okhttp3.Call
+
+/**
+ * The real player: Media3's ExoPlayer for the one file at [url]. It reads that file and nothing it may name (no playlists), keeps
+ * nothing on disk, and logs nothing: Media3's messages can hold the address. Audio focus is [PlaybackCoordinator]'s, because
+ * ExoPlayer keeps it while paused.
+ */
+@OptIn(UnstableApi::class)
+internal class ExoEngine(context: Context, url: String, source: Call.Factory, startAt: Long) : PlaybackEngine {
+    override var events: PlaybackEngine.Events? = null
+    private val player: ExoPlayer
+
+    init {
+        Log.setLogLevel(Log.LOG_LEVEL_OFF)
+        val files = ProgressiveMediaSource.Factory(OkHttpDataSource.Factory(source)).setLoadErrorHandlingPolicy(Retries)
+        player = ExoPlayer.Builder(context, DefaultRenderersFactory(context), files)
+            // There is one quality. The default meter also watches the kind of network, which takes a permission.
+            .setBandwidthMeter(BandwidthMeter.NO_OP)
+            .setUsePlatformDiagnostics(false)
+            .setHandleAudioBecomingNoisy(true)
+            .setAudioAttributes(
+                AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                /* handleAudioFocus = */ false,
+            )
+            .build()
+        player.addListener(Listener())
+        player.setMediaItem(MediaItem.fromUri(url), startAt)
+    }
+
+    override val position: Long get() = player.currentPosition
+    override val duration: Long? get() = player.duration.takeIf { it != C.TIME_UNSET && it > 0 }
+
+    override fun play() {
+        // The first request is made here.
+        if (player.playbackState == Player.STATE_IDLE) player.prepare()
+        player.play()
+    }
+
+    override fun pause() = player.pause()
+
+    override fun rewind() {
+        player.pause()
+        player.seekTo(0)
+    }
+
+    override fun seekTo(position: Long) = player.seekTo(position)
+
+    override fun release() = player.release()
+
+    fun showOn(view: TextureView) = player.setVideoTextureView(view)
+
+    fun hideFrom(view: TextureView) = player.clearVideoTextureView(view)
+
+    private inner class Listener : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            events?.playingChanged(playWhenReady)
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            events?.waitingChanged(playbackState == Player.STATE_BUFFERING)
+            if (playbackState == Player.STATE_ENDED) events?.ended()
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            val shape = videoSize.width * videoSize.pixelWidthHeightRatio / videoSize.height
+            if (videoSize.width > 0 && videoSize.height > 0 && shape > 0) events?.shapeChanged(shape)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            events?.failed()
+        }
+    }
+
+    /** Media3's few retries for a network that fails, and none for an answer that says no. */
+    private object Retries : DefaultLoadErrorHandlingPolicy() {
+        override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long =
+            if (loadErrorInfo.exception is HttpDataSource.InvalidResponseCodeException) C.TIME_UNSET else super.getRetryDelayMsFor(loadErrorInfo)
+    }
+}

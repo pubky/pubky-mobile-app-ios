@@ -8,6 +8,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertTouchWidthIsEqualTo
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -203,20 +205,22 @@ class MediaViewerJourneyTest {
         assertTrue("the post is not opened as well", exists(TestTags.SCREEN_HOME))
     }
 
-    /** Neither can be played yet, so a tap on one is a tap on the card, and a listener is offered nothing that does not work. */
+    /** Beside the button that plays it (`PlaybackJourneyTest`), a tap on either is a tap on the card. */
     @Test
-    fun aVideoAndAnAudioFileOpenThePost() {
+    fun aTapBesideThePlayButtonOfAVideoOrAnAudioFileOpensThePost() {
         show()
         for (id in listOf(SyntheticNexus.compositeId(SyntheticNexus.ADA, 21), SyntheticNexus.compositeId(SyntheticNexus.ADA, 30))) {
             scrollTo(id)
-            assertEquals(listOf(profileAction(SyntheticNexus.ADA.name)), actions(id).map { it.label })
-            inCard(TestTags.media(nexus.filesOf(id).first().uri), id).performClick()
+            val play = nexus.filesOf(id).map { context.getString(if (it.extension == "mp4") R.string.media_play_video else R.string.media_play, it.name) }
+            assertEquals(listOf(profileAction(SyntheticNexus.ADA.name)) + play, actions(id).map { it.label })
+            inCard(TestTags.media(nexus.filesOf(id).first().uri), id).performTouchInput { click(topRight + Offset(-20f, 20f)) }
             waitFor { exists(TestTags.SCREEN_POST) && !exists(TestTags.SCREEN_HOME) }
             assertFalse(exists(TestTags.MEDIA_VIEWER))
             compose.onNodeWithTag(TestTags.POST_DETAIL_BACK).performClick()
             waitFor { exists(TestTags.SCREEN_HOME) && !exists(TestTags.SCREEN_POST) }
         }
         assertEquals(emptyList<Intent>(), started.toList())
+        assertEquals("nothing was played", emptyList<String>(), nexus.media.requests.toList())
     }
 
     @Test

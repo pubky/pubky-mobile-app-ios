@@ -43,7 +43,7 @@ class SyntheticFile(
     owner: SyntheticNexus.Author,
     number: Int,
     val extension: String,
-    /** What the file is a picture of; null for a video, an audio file or a document, whose content is never served. */
+    /** What the file is a picture of; null for a video or an audio file, whose content is [SyntheticMedia]'s, or a document, whose content is never served. */
     val picture: SyntheticPicture?,
     /** A 0.x file, which Nexus keeps a name and a size for; else a v1 file, which is only an address. */
     val isLegacy: Boolean,

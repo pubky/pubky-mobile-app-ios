@@ -195,6 +195,19 @@
     <string name="media_viewer_close">Close</string>
     <string name="media_viewer_video">Video %1$s</string>
 
+    <!-- Playing a post's videos and audio files (iOS VideoAttachment, AudioAttachmentRow): the buttons by the file's name, how far along
+         a video is, and what stands under a file that could not be fetched or played. -->
+    <string name="media_play_video">Play video %1$s</string>
+    <string name="media_play">Play %1$s</string>
+    <string name="media_pause">Pause %1$s</string>
+    <string name="media_position">Position</string>
+    <string name="media_position_of">%1$s of %2$s</string>
+    <string name="media_failed">Couldn\'t play this file.</string>
+    <string name="media_a11y_failed">Couldn\'t play %1$s</string>
+    <!-- Actions of a card while its video is shown, for TalkBack. -->
+    <string name="media_a11y_forward">Skip %1$s forward 10 seconds</string>
+    <string name="media_a11y_back">Skip %1$s back 10 seconds</string>
+
     <!-- Another user's profile (iOS UserProfileView, ProfileTab). -->
     <string name="profile_title">Profile</string>
     <string name="profile_tab_posts">Posts</string>

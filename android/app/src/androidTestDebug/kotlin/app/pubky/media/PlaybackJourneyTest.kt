@@ -1,0 +1,423 @@
+package app.pubky.media
+
+import android.content.Context
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.junit4.v2.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToKey
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.pubky.AppContainer
+import app.pubky.R
+import app.pubky.debug.SyntheticFile
+import app.pubky.debug.SyntheticNexus
+import app.pubky.debug.syntheticHomeFeed
+import app.pubky.home.PostCard
+import app.pubky.navigation.PubkyApp
+import app.pubky.nexus.NexusConfiguration
+import app.pubky.nexus.NexusPost
+import app.pubky.nexus.NexusPostCounts
+import app.pubky.nexus.NexusPostDetails
+import app.pubky.nexus.NexusPostRelationships
+import app.pubky.nexus.TimelinePost
+import app.pubky.pictures.LocalPictures
+import app.pubky.pictures.PictureUrls
+import app.pubky.posttext.PostLink
+import app.pubky.ui.TestTags
+import app.pubky.ui.theme.PubkyTheme
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.io.File
+import java.util.UUID
+
+/**
+ * Videos and audio played by the real player from the synthetic Nexus's clip and tone, four seconds each (`SyntheticMedia`; no
+ * network). The rules by themselves are `MediaPlaybackTest`'s. Whether anything is heard is not checked.
+ */
+@RunWith(AndroidJUnit4::class)
+class PlaybackJourneyTest {
+    @get:Rule
+    val compose = createEmptyComposeRule()
+
+    private val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private val cacheRoot = File(context.cacheDir, "playback-${UUID.randomUUID()}")
+    private val nexus = SyntheticNexus(
+        latencyMillis = 0,
+        script = SyntheticNexus.Script(newPostsPerRefresh = 0, failOlderPages = emptySet(), failReplyPages = emptySet()),
+    )
+    private val container by lazy { AppContainer(syntheticHomeFeed(cacheRoot, nexus)) }
+    private val opened = mutableListOf<PostLink.Post>()
+    private lateinit var scenario: ActivityScenario<ComponentActivity>
+
+    private val film = files(42).single()
+    private val otherFilm = files(28).first { it.extension == "mp4" }
+    private val song = files(30).first { it.isLegacy }
+
+    @Before
+    fun launch() {
+        scenario = ActivityScenario.launch(ComponentActivity::class.java)
+    }
+
+    @After
+    fun cleanUp() {
+        scenario.close()
+        cacheRoot.deleteRecursively()
+    }
+
+    @Test
+    fun aVideoPlaysInItsCardToItsEndAndNothingIsRequestedBefore() {
+        showCard(film)
+        waitFor { exists(TestTags.mediaPlay(film.uri)) }
+        assertEquals("nothing before Play", emptyList<String>(), requests())
+        node(TestTags.mediaPlay(film.uri)).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+
+        waitFor { progress(film) > 0.1f }
+        assertTrue(isPlaying())
+        assertEquals(listOf(mainPath(film)), requests().distinct())
+        node(TestTags.mediaPause(film.uri)).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        waitFor { !isPlaying() }
+        val paused = progress(film)
+        assertTrue("$paused", paused > 0.1f && paused < 1f)
+
+        // On the video itself, on its controls, and a jump: none of them opens the post.
+        node(TestTags.media(film.uri)).performTouchInput { click(topCenter + Offset(0f, 20f)) }
+        onMain { checkNotNull(node(TestTags.mediaSeek(film.uri)).fetchSemanticsNode().config[SemanticsActions.SetProgress].action)(0.75f) }
+        waitFor { progress(film) in 0.7f..0.8f }
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { !isPlaying() && progress(film) == 0f }
+        assertTrue(exists(TestTags.mediaPlay(film.uri)))
+        assertEquals(emptyList<PostLink.Post>(), opened)
+
+        // And again, from the start.
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { progress(film) in 0.05f..0.6f }
+        assertTrue(isPlaying())
+    }
+
+    @Test
+    fun anAudioFilePlaysAndPausesAndStartingAnotherPausesIt() {
+        showCard(film, song)
+        node(TestTags.mediaPlay(song.uri)).assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        waitFor { exists(TestTags.mediaPause(song.uri)) && mainPath(song) in requests() }
+        node(TestTags.mediaPause(song.uri)).performClick()
+        waitFor { exists(TestTags.mediaPlay(song.uri)) && !isPlaying() }
+
+        node(TestTags.mediaPlay(song.uri)).performClick()
+        waitFor { exists(TestTags.mediaPause(song.uri)) }
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { exists(TestTags.mediaPause(film.uri)) && exists(TestTags.mediaPlay(song.uri)) }
+        waitFor { progress(film) > 0f }
+
+        node(TestTags.mediaPlay(song.uri)).performClick()
+        waitFor { exists(TestTags.mediaPause(song.uri)) && exists(TestTags.mediaPlay(film.uri)) }
+        // To its end, by itself.
+        waitFor { exists(TestTags.mediaPlay(song.uri)) }
+        assertFalse(isPlaying())
+        assertEquals(emptyList<PostLink.Post>(), opened)
+    }
+
+    /** What TalkBack is offered, which finds one item in the whole card. */
+    @Test
+    fun theCardsActionsPlayPauseAndJump() {
+        showCard(film, song)
+        fun named(label: Int, file: SyntheticFile) = context.getString(label, file.name)
+        fun act(label: Int, file: SyntheticFile) {
+            val action = actions().single { it.label == named(label, file) }
+            onMain { action.action() }
+            compose.waitForIdle()
+        }
+        assertEquals(listOf(named(R.string.media_play_video, film), named(R.string.media_play, song)), actions().map { it.label })
+        act(R.string.media_play_video, film)
+        waitFor { progress(film) > 0f }
+        val whilePlaying = listOf(
+            named(R.string.media_pause, film),
+            named(R.string.media_play, song),
+            named(R.string.media_a11y_forward, film),
+            named(R.string.media_a11y_back, film),
+        )
+        assertEquals(whilePlaying, actions().map { it.label })
+        act(R.string.media_pause, film)
+        waitFor { !isPlaying() && progress(film) > 0f }
+        act(R.string.media_a11y_back, film)
+        waitFor { progress(film) == 0f }
+        act(R.string.media_play, song)
+        waitFor { exists(TestTags.mediaPause(song.uri)) }
+        act(R.string.media_pause, song)
+        waitFor { !isPlaying() }
+    }
+
+    @Test
+    fun theBackgroundPausesAndComingBackStaysPaused() {
+        showCard(film)
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { progress(film) > 0.1f }
+        scenario.moveToState(Lifecycle.State.CREATED)
+        assertFalse("nothing plays in the background", isPlaying())
+        scenario.moveToState(Lifecycle.State.RESUMED)
+        waitFor { exists(TestTags.mediaPlay(film.uri)) }
+        val paused = progress(film)
+        assertTrue("where it was", paused > 0.1f)
+        Thread.sleep(500)
+        assertFalse(isPlaying())
+        assertEquals(paused, progress(film), 0.01f)
+    }
+
+    /** What a rotation does, and a restore after process death: the activity is built from its saved state. */
+    @Test
+    fun aRebuiltActivityIsPausedAndPlaysOnFromWhereItWas() {
+        showCard(film)
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { progress(film) > 0.5f }
+        scenario.recreate()
+        assertFalse(isPlaying())
+        showCard(film)
+        waitFor { exists(TestTags.mediaPlay(film.uri)) }
+        assertFalse("no player until Play", exists(TestTags.mediaSeek(film.uri)))
+        assertFalse(isPlaying())
+
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { isPlaying() && progress(film) > 0f }
+        assertTrue("${progress(film)}", progress(film) >= 0.45f)
+    }
+
+    @Test
+    fun aFileThatIsBrokenOrRefusedSaysSoAndIsTriedAgainOnlyByPlay() {
+        showCard(film, song)
+        nexus.media.corrupt += mainPath(film)
+        nexus.media.failing += mainPath(song)
+        for (file in listOf(film, song)) {
+            node(TestTags.mediaPlay(file.uri)).performClick()
+            waitFor { exists(TestTags.mediaFailed(file.uri)) }
+            assertTrue(exists(TestTags.mediaPlay(file.uri)))
+            assertFalse(isPlaying())
+            assertTrue(said().any { context.getString(R.string.media_a11y_failed, file.name) in it })
+        }
+        val asked = requests()
+        assertEquals("a refusal is not asked again", 1, asked.count { it == mainPath(song) })
+        Thread.sleep(1_500)
+        assertEquals("nothing tries by itself", asked, requests())
+
+        nexus.media.corrupt.clear()
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { progress(film) > 0f }
+        assertFalse(exists(TestTags.mediaFailed(film.uri)))
+    }
+
+    @Test
+    fun anotherAppTakingTheSoundPauses() {
+        showCard(song)
+        node(TestTags.mediaPlay(song.uri)).performClick()
+        waitFor { exists(TestTags.mediaPause(song.uri)) }
+        val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val taken = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setOnAudioFocusChangeListener {}.build()
+        assertEquals(AudioManager.AUDIOFOCUS_REQUEST_GRANTED, manager.requestAudioFocus(taken))
+        try {
+            waitFor { exists(TestTags.mediaPlay(song.uri)) && !isPlaying() }
+        } finally {
+            manager.abandonAudioFocusRequest(taken)
+        }
+        Thread.sleep(500)
+        assertFalse("and does not go on by itself", isPlaying())
+    }
+
+    /** In a long post on its own screen the item stays while the video in it is out of sight. */
+    @Test
+    fun whatIsScrolledOutOfSightInACardThatStaysIsLetGo() {
+        show {
+            Column(Modifier.testTag(PAGE).verticalScroll(rememberScrollState())) {
+                Card(film)
+                Spacer(Modifier.height(3_000.dp))
+            }
+        }
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { progress(film) > 0f }
+        node(PAGE).performTouchInput { swipeUp() }
+        waitFor { !isPlaying() && !exists(TestTags.mediaSeek(film.uri)) }
+    }
+
+    @Test
+    fun homeRequestsNoVideoAndScrollingAwayLetsOneGo() {
+        show { PubkyApp(container) }
+        val post = SyntheticNexus.compositeId(author(42), 42)
+        scrollTo(post)
+        assertEquals("they scrolled past", emptyList<String>(), requests())
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { progress(film) > 0f }
+        compose.onNodeWithTag(TestTags.HOME_LIST).performScrollToKey(nexus.compositeIds.first())
+        waitFor { !isPlaying() && !exists(TestTags.postCard(post)) }
+        scrollTo(post)
+        assertTrue(exists(TestTags.mediaPlay(film.uri)))
+        assertFalse("no player", exists(TestTags.mediaSeek(film.uri)))
+
+        // Leaving the screen, too.
+        node(TestTags.mediaPlay(film.uri)).performClick()
+        waitFor { isPlaying() }
+        compose.onNodeWithTag(TestTags.TAB_SEARCH).performClick()
+        waitFor { !isPlaying() }
+    }
+
+    @Test
+    fun aVideoPlaysOnItsPageOfTheViewerAndTurningThePageLetsItGo() {
+        show { PubkyApp(container) }
+        val post = SyntheticNexus.compositeId(author(28), 28)
+        val picture = files(28).first { it.extension == "png" }
+        scrollTo(post)
+        node(TestTags.mediaPlay(otherFilm.uri)).performClick()
+        waitFor { isPlaying() }
+        node(TestTags.media(picture.uri)).performClick()
+        waitFor { exists(TestTags.MEDIA_VIEWER) && !isPlaying() }
+
+        node(TestTags.MEDIA_VIEWER).performTouchInput { swipeRight() }
+        val page = TestTags.viewerPage(otherFilm.uri)
+        waitFor { exists(page) && !exists(TestTags.viewerPage(picture.uri)) }
+        // The card under the viewer keeps its paused player, with the same tags.
+        fun onPage(tag: String) = compose.onNode(hasTestTag(tag) and hasAnyAncestor(hasTestTag(page)), useUnmergedTree = true)
+        onPage(TestTags.mediaPlay(otherFilm.uri)).performClick()
+        waitFor { isPlaying() }
+        waitFor { fraction(onPage(TestTags.mediaSeek(otherFilm.uri))) > 0.1f }
+        waitFor { !isPlaying() && fraction(onPage(TestTags.mediaSeek(otherFilm.uri))) == 0f }
+
+        onPage(TestTags.mediaPlay(otherFilm.uri)).performClick()
+        waitFor { isPlaying() }
+        node(TestTags.MEDIA_VIEWER).performTouchInput { swipeLeft() }
+        waitFor { !isPlaying() && exists(TestTags.viewerPage(picture.uri)) && !exists(page) }
+        node(TestTags.MEDIA_VIEWER).performTouchInput { swipeRight() }
+        waitFor { exists(page) && !exists(TestTags.viewerPage(picture.uri)) }
+        onPage(TestTags.mediaPlay(otherFilm.uri)).performClick()
+        waitFor { isPlaying() }
+        compose.onNodeWithTag(TestTags.MEDIA_VIEWER_CLOSE).performClick()
+        waitFor { !exists(TestTags.MEDIA_VIEWER) && !isPlaying() }
+    }
+
+    @Test
+    fun onlyAnEncryptedAddressOfTheCdnIsPlayed() {
+        val details = checkNotNull(film.details)
+        fun playback(cdn: String): MediaPlayback? =
+            MediaPlayers(context, PictureUrls(NexusConfiguration("https://nexus.example", cdn)), MediaHttp.client()).playback(details)
+        assertNull(playback("http://cdn.example/static"))
+        val allowed = checkNotNull(playback("https://cdn.example/static"))
+        assertFalse("it does not name the file", "example" in allowed.toString() || details.name in allowed.toString())
+    }
+
+    // The screen
+
+    @Composable
+    private fun Card(vararg files: SyntheticFile) = CompositionLocalProvider(LocalPictures provides container.pictures(context)) {
+        PostCard(post = post(files.toList()), viewer = null, now = 0, openPost = { opened += it })
+    }
+
+    private fun showCard(vararg files: SyntheticFile) = show { Card(*files) }
+
+    private fun show(content: @Composable () -> Unit) {
+        scenario.onActivity { it.setContent { PubkyTheme(content) } }
+        compose.waitForIdle()
+    }
+
+    private fun post(files: List<SyntheticFile>) = TimelinePost(
+        post = NexusPost(
+            details = NexusPostDetails(
+                id = ID,
+                content = "Synthetic words.",
+                indexedAt = 0,
+                author = SyntheticNexus.ADA.id,
+                kind = "note",
+                uri = "pubky://${SyntheticNexus.ADA.id}/pub/pubky.app/posts/$ID",
+            ),
+            counts = NexusPostCounts(tags = 0, uniqueTags = 0, replies = 0, reposts = 0),
+            tags = emptyList(),
+            relationships = NexusPostRelationships(mentioned = emptyList()),
+        ),
+        author = null,
+        attachments = files.map { checkNotNull(it.details) },
+        original = null,
+    )
+
+    private fun author(number: Int) = listOf(SyntheticNexus.ADA, SyntheticNexus.BO, SyntheticNexus.CY)
+        .single { SyntheticNexus.compositeId(it, number) in nexus.compositeIds }
+
+    private fun files(number: Int): List<SyntheticFile> = nexus.filesOf(SyntheticNexus.compositeId(author(number), number))
+
+    private fun mainPath(file: SyntheticFile): String = (if (file.isLegacy) "" else "/v1") + "/static/files/${file.path}/main"
+
+    /** Under the list's own lock: requests are added from other threads. */
+    private fun requests(): List<String> = synchronized(nexus.media.requests) { nexus.media.requests.toList() }
+
+    private fun isPlaying(): Boolean = onMain { checkNotNull(container.pictures(context)).players.coordinator.isPlaying }
+
+    private fun <T> onMain(block: () -> T): T = compose.runOnUiThread(block)
+
+    private fun node(tag: String): SemanticsNodeInteraction = compose.onNodeWithTag(tag, useUnmergedTree = true)
+
+    private fun exists(tag: String): Boolean = compose.onAllNodesWithTag(tag, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** How far the video is, by its slider; below 0 without one. */
+    private fun progress(file: SyntheticFile): Float = if (exists(TestTags.mediaSeek(file.uri))) fraction(node(TestTags.mediaSeek(file.uri))) else -1f
+
+    private fun fraction(slider: SemanticsNodeInteraction): Float =
+        slider.fetchSemanticsNode().config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)?.current ?: -1f
+
+    private fun card() = compose.onNodeWithTag(TestTags.postCard("${SyntheticNexus.ADA.id}:$ID")).fetchSemanticsNode().config
+
+    private fun actions(): List<CustomAccessibilityAction> = card().getOrNull(SemanticsActions.CustomActions).orEmpty()
+
+    private fun said(): List<String> = card()[SemanticsProperties.Text].map { it.text }
+
+    /** Down Home's list, page by page, to the post [id]. */
+    private fun scrollTo(id: String) {
+        for (listed in nexus.compositeIds) {
+            waitFor { hasKey(listed) }
+            compose.onNodeWithTag(TestTags.HOME_LIST).performScrollToKey(listed)
+            if (listed == id) break
+        }
+        compose.waitForIdle()
+    }
+
+    private fun hasKey(key: Any): Boolean = compose.onAllNodesWithTag(TestTags.HOME_LIST).fetchSemanticsNodes()
+        .singleOrNull()?.config?.get(SemanticsProperties.IndexForKey)?.invoke(key)?.let { it >= 0 } == true
+
+    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(timeoutMillis = 20_000L, condition = condition)
+
+    private companion object {
+        const val ID = "0000PLAYBACK"
+        const val PAGE = "test.page"
+    }
+}

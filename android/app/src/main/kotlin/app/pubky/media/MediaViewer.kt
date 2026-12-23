@@ -82,7 +82,7 @@ import kotlinx.coroutines.CoroutineScope
 /**
  * A post's pictures and videos over the whole screen, one to a page (iOS `MediaViewer`): each picture whole and as large as
  * it was uploaded, zoomed by [zoomGestures], with a "2/3" counter and a close button. Pulling a picture down lets the screen
- * under it through and, far enough, closes. A video says what it is; it cannot be played yet.
+ * under it through and, far enough, closes. A video plays on its page as in a card, with a player of its own.
  *
  * A dialog, so a window of its own, as the filter drawer is: system back closes it, and nothing behind it can be reached.
  */
@@ -98,6 +98,9 @@ internal fun MediaViewer(media: ViewedMedia, close: () -> Unit, turnedTo: (Nexus
     val files by rememberUpdatedState(media.files)
     val turned by rememberUpdatedState(turnedTo)
     LaunchedEffect(pager) { snapshotFlow { files.getOrNull(pager.currentPage) }.collect { if (it != null) turned(it) } }
+    // What plays in the card would sound on behind the viewer, with no control in sight.
+    val coordinator = LocalPictures.current?.players?.coordinator
+    LaunchedEffect(coordinator) { coordinator?.pause() }
     val pulled = remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
     Dialog(
@@ -249,9 +252,17 @@ private fun rememberFullPicture(file: NexusFileDetails): PicturePhase {
     return phase
 }
 
-/** A video's place: its icon and name. */
+/** A video, let go when the page is turned; one that cannot be played says what it is. */
 @Composable
 private fun VideoPage(file: NexusFileDetails) {
+    val players = LocalPictures.current?.players
+    val playback = remember(players, file) { players?.playback(file) }
+    if (playback != null) {
+        Box(Modifier.fillMaxSize().testTag(TestTags.viewerPage(file.uri)), contentAlignment = Alignment.Center) {
+            VideoAttachment(file, playback, Modifier.aspectRatio(PLACEHOLDER_SHAPE).clip(CardShape).background(PubkyColors.Secondary))
+        }
+        return
+    }
     val spoken = stringResource(R.string.media_viewer_video, file.name)
     Box(
         contentAlignment = Alignment.Center,

@@ -93,6 +93,7 @@ fun PostCard(
  * regular post, Figma "Pubky / Post": the repost line, the author row, the text, the reposted post, the attachments
  * ([PostMedia]), then the tags and counts. With [openPost] the card is a button that opens its post ([openedPost]); the reposted post
  * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), a picture and a file ([MediaOpener]),
+ * the buttons that play a video or audio file,
  * and with [openProfile] the author opens their profile. Where the viewer can write ([LocalPostActions]) the counts of replies and reposts are pills
  * that open the composer, and the card has the "More" menu ([PostMenu]); the count of tags is a plain figure, and all three are elsewhere. The collect
  * pill is left out.
@@ -111,8 +112,8 @@ fun PostCard(
  * counts. The parts drawn as figures and icons (the age, a tag, the counts) give that list a phrase ([spokenText]) rather
  * than a content description: a merged item keeps descriptions and text in two lists, and the descriptions would be read
  * first, out of order. The short keys are left out, and the compact age is said as the full date and time, as iOS's card
- * label says it. Activating the item opens the post. The author, the reposted post, the pictures of both posts, and each link and
- * file of both, up to [MAX_LINK_ACTIONS] at a time ([rememberLinkActions]), the pills and the menu are actions of the item and not controls inside it, so TalkBack
+ * label says it. Activating the item opens the post. The author, the reposted post, the pictures of both posts, and each link,
+ * file, video and audio file of both, up to [MAX_LINK_ACTIONS] at a time ([rememberLinkActions]), the pills and the menu are actions of the item and not controls inside it, so TalkBack
  * offers each once.
  */
 @Composable
@@ -171,11 +172,13 @@ private fun ShownPostCard(
     val revealLabel = stringResource(R.string.post_moderated_show)
     val revealOriginalLabel = stringResource(R.string.post_moderated_show_original)
     val files = remember(media, originalMedia) { fileActions(listOfNotNull(media, originalMedia)) }
+    val playables = remember(media, originalMedia, isExpanded) { playables(media, originalMedia, isExpanded) }
+    val linkLimit = MAX_LINK_ACTIONS - files.size - playables.mostActions
     val texts = listOfNotNull(body?.text, originalBody?.text)
-    val linkActions = rememberLinkActions(texts, links, mentionNames, author, MAX_LINK_ACTIONS - files.size, reachesAll = isExpanded)
-    val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded)
-    val offered = remember(texts, links, author, files.size) {
-        setOf(author.pubky) + linkActions(texts, links, author = author, limit = MAX_LINK_ACTIONS - files.size).mapNotNull { (it.link as? PostLink.Profile)?.pubky }
+    val linkActions = rememberLinkActions(texts, links, mentionNames, author, linkLimit, reachesAll = isExpanded)
+    val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded) + playbackActions(playables)
+    val offered = remember(texts, links, author, linkLimit) {
+        setOf(author.pubky) + linkActions(texts, links, author = author, limit = linkLimit).mapNotNull { (it.link as? PostLink.Profile)?.pubky }
     }
     val resources = LocalResources.current
     // Of a repost of the viewer's own whose original is gone, only the card and its menu are left.
@@ -460,8 +463,10 @@ internal fun ParentPreview(
     val body = if (reveal != null) null else shown?.let { shownBody(it.details, textCache) }
     val media = rememberMediaOpener(parent?.asTimelinePost(), hidesMedia = shown == null || reveal != null || body.isEnvelope)
     val files = remember(media) { fileActions(listOfNotNull(media)) }
-    val linkActions = rememberLinkActions(listOfNotNull(body?.text), links, mentionNames, limit = MAX_LINK_ACTIONS - files.size)
-    val mediaActions = rememberMediaActions(media, original = null, files, isExpanded = false)
+    val playables = remember(media) { playables(media, original = null, isExpanded = false) }
+    val linkLimit = MAX_LINK_ACTIONS - files.size - playables.mostActions
+    val linkActions = rememberLinkActions(listOfNotNull(body?.text), links, mentionNames, limit = linkLimit)
+    val mediaActions = rememberMediaActions(media, original = null, files, isExpanded = false) + playbackActions(playables)
     val openOwner = shown?.let { ownerOf(it, openProfile) }
     val resources = LocalResources.current
     val ownerActions = buildList { if (shown != null && body is ShownBody.Collection) ownerAction(shown, openOwner, emptySet(), resources, this) }
