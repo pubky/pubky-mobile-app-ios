@@ -1822,6 +1822,7 @@ Homegate: it would text somebody.**
   What was typed is put over it only if it is known to be the onboarding's own; else it may be another client's and is shown as it is.
   Until that profile was read the onboarding waits at the profile's step, which loads or offers a retry, so Home does not open before. A second process death
   meanwhile changes nothing: the next snapshot says what the last one did.
+  When more than 10,000 characters were typed into the profile, none of them is kept: Android ends an app whose saved state is too large.
 - **Nexus** is asked to index the pubky again when the onboarding goes on after a process death and whenever the viewer's own profile is not found
   (`ProfileViewModel`), since the app may have been killed before the first request.
 

@@ -28,7 +28,6 @@ import app.pubky.debug.DebugPubkyApplication
 import app.pubky.debug.ScriptedAccount
 import app.pubky.debug.SyntheticNexus
 import app.pubky.ui.TestTags
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,6 +48,7 @@ class OnboardingJourneyTest {
     private val application =
         InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as DebugPubkyApplication
     private var scenario: ActivityScenario<MainActivity>? = null
+    private val askedBefore = mutableListOf<String>()
     private val account: ScriptedAccount get() = application.scriptedAccount!!
 
     @After
@@ -174,8 +174,8 @@ class OnboardingJourneyTest {
         waitFor(TestTags.SCREEN_WELCOME)
         scenario!!.recreate()
         waitFor(TestTags.SCREEN_WELCOME)
-        val profiles = runBlocking { account.homeserver.list("pubky://${ScriptedAccount.NEW_PUBKY}/pub/social/v1/profile.json") }
-        assertEquals(1, profiles.size)
+        val written = askedBefore + account.homeserver.asked
+        assertEquals("$written", 1, written.count { "/profile.json" in it })
     }
 
     private fun rebuilt(screen: String, check: () -> Unit) {
@@ -204,6 +204,8 @@ class OnboardingJourneyTest {
     /** The account goes between the activity's saving its state and the next one's reading it, as with a process that is killed. */
     private fun dieAndReturn() {
         val before = account
+        // Each process counts its own.
+        askedBefore += before.homeserver.asked
         val death = OnceDestroyed { application.dropScriptedAccount() }
         application.registerActivityLifecycleCallbacks(death)
         scenario!!.recreate()

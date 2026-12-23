@@ -83,6 +83,10 @@ class EditProfileModel internal constructor(
         val links: List<Pair<String, String>>? = null,
         val removesAvatar: Boolean = false,
     ) {
+        /** In UTF-16 units. */
+        internal val length: Int
+            get() = (name?.length ?: 0) + (bio?.length ?: 0) + links.orEmpty().sumOf { (title, url) -> title.length + url.length }
+
         override fun toString(): String = "Typed(<redacted>)"
     }
 

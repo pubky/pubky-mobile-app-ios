@@ -358,11 +358,18 @@ class AccountRootTest {
         )
         for (tag in signIn) compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
 
-        val status = listOf(TestTags.STATUS_TITLE, TestTags.STATUS_BODY, TestTags.STATUS_NOTE)
-        val buttons = listOf(StatusAction.RETRY, StatusAction.SIGN_OUT).map { TestTags.statusButton(it.name) }
-        for (at in listOf(AccountState.RestoreFailed(RestoreFailure.PROFILE_CHECK_TIMED_OUT), AccountState.ProfileMissing(SessionLogin("pubky", 1)))) {
+        compose.runOnIdle { preferences = ViewerPreferencesState.Unavailable }
+        val statuses = listOf(
+            AccountState.RestoreFailed(RestoreFailure.PROFILE_CHECK_TIMED_OUT) to copyOf(RestoreFailure.PROFILE_CHECK_TIMED_OUT),
+            AccountState.RestoreFailed(RestoreFailure.PENDING_SIGN_IN_UNAVAILABLE) to copyOf(RestoreFailure.PENDING_SIGN_IN_UNAVAILABLE),
+            AccountState.UnusableSession(UnusableReason.KEY_LOST) to copyOf(UnusableReason.KEY_LOST),
+            AccountState.SignedIn(SessionLogin("pubky", 1)) to preferencesUnavailableCopy,
+        )
+        for ((at, copy) in statuses) {
             go(at)
-            for (tag in status) {
+            compose.onNodeWithTag(copy.tag).assertIsDisplayed()
+            val buttons = copy.buttons.map { TestTags.statusButton(it.action.name) }
+            for (tag in listOfNotNull(TestTags.STATUS_TITLE, TestTags.STATUS_BODY, TestTags.STATUS_NOTE.takeIf { copy.note != null })) {
                 compose.onNodeWithTag(tag).performScrollTo().assertIsDisplayed()
                 assertNotCutOff(tag)
             }

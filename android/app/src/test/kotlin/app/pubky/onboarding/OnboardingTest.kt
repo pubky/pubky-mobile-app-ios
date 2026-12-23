@@ -341,7 +341,7 @@ class OnboardingTest {
     fun aProfileFromElsewhereIsShownAlsoWhenALaterStepWasReached() = onRig { _, before ->
         before.openSuggestions()
         val next = OnboardingRig(this, disk.newFolder())
-        val after = next.onboarding(before.snapshot(), hasProfile = true)
+        val after = next.onboarding(before.snapshot(process = "one"), hasProfile = true)
         assertTrue(after.step == Step.PROFILE && after.profile.isCreating)
         next.session.stored[PROFILE_URL] = PUBLISHED.replace("Satoshi", "Hal")
         after.continueFromProfile()
@@ -350,6 +350,22 @@ class OnboardingTest {
         after.continueFromProfile()
         assertEquals(Step.INTERESTS to 0, after.step to next.profileWrites)
         next.scope.cancel()
+    }
+
+    /** Android ends an app whose saved state is too large. */
+    @Test
+    fun aSnapshotStaysSmallWhateverWasPasted() = onRig { _, onboarding ->
+        onboarding.interests.toggle("music")
+        val pastes = listOf<EditProfileModel.(String) -> Unit>({ typeName(it) }, { typeBio(it) }, { typeLink(links.first().id, it) })
+        for (paste in pastes) {
+            onboarding.profile.paste("x".repeat(9_000))
+            assertTrue("x".repeat(9_000) in onboarding.snapshot(process = "one").encoded())
+            onboarding.profile.paste("x".repeat(1_000_000))
+            val saved = onboarding.snapshot(process = "one")
+            assertTrue(saved.encoded().length < 1_000)
+            assertEquals("the rest is kept", listOf("music"), saved.interests)
+            onboarding.profile.paste("")
+        }
     }
 
     @Test

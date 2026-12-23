@@ -71,6 +71,12 @@ internal data class OnboardingSnapshot(
     override fun toString(): String = "OnboardingSnapshot(<redacted>)"
 
     companion object {
+        /**
+         * Of what was typed, in UTF-16 units: several times what a profile can hold. The fields take more, but Android ends an app whose
+         * saved state is too large, so beyond this nothing of it is kept.
+         */
+        const val MAX_TYPED = 10_000
+
         fun decoded(text: String): OnboardingSnapshot? = try {
             Json.decodeFromString(serializer(), text)
         } catch (_: IllegalArgumentException) {
@@ -232,7 +238,7 @@ class Onboarding internal constructor(
         // Killed again before the profile was read: all of it is as open as it was.
         if (profile.unresolved == null) step else reached,
         profile.unresolved?.wasCreated ?: hasCreatedProfile,
-        profile.typed,
+        profile.typed.takeIf { it.length <= OnboardingSnapshot.MAX_TYPED } ?: EditProfileModel.Typed(),
         interests.selected,
         interests.draft,
         follows.followed,
