@@ -58,18 +58,20 @@ class PostWriteService(
     private val holder: SessionHolder,
     private val login: SessionLogin,
     private val objects: SocialObjects,
-) {
-    private val limits = ComposeLimits.from(objects.validationLimitsJson())
+) : PostWrites {
+    override val limits = ComposeLimits.from(objects.validationLimitsJson())
+
+    override fun storedLabel(label: String): String? = objects.tagLabel(label)
 
     /**
      * Makes a post; nothing is sent. [parent] makes it a reply and [original] a repost, which alone may have no text.
      * [WriteException.Rejected] for a text that is empty or too long, a tag that is no valid label, or too many tags.
      */
-    fun prepare(
+    override fun prepare(
         content: String,
-        parent: PostRef? = null,
-        original: PostRef? = null,
-        explicitTags: List<String> = emptyList(),
+        parent: PostRef?,
+        original: PostRef?,
+        explicitTags: List<String>,
     ): PreparedPost {
         checkLength(content, mayBeEmpty = original != null)
         val explicit = explicitTags.map { objects.tagLabel(it) ?: throw WriteException.Rejected() }.distinct()
@@ -89,7 +91,7 @@ class PostWriteService(
      * stored version has it, its kind included, and no tags are written. Only a post that has files may be left without text.
      * [WriteException.Rejected] for another user's post, and for an article or a collection, which have edits of their own.
      */
-    suspend fun prepareEdit(post: PostRef, content: String): PreparedPost {
+    override suspend fun prepareEdit(post: PostRef, content: String): PreparedPost {
         if (post.author != login.owner) throw WriteException.Rejected()
         checkLength(content, mayBeEmpty = true)
         val versions = send { it.listAll(publicVersions(post.id)) }.mapNotNull { url -> objects.editId(url, post.id)?.let { it to url } }
@@ -108,7 +110,7 @@ class PostWriteService(
      * Sends [post]. After any failure it can be sent again as it is, whether or not the first one arrived.
      * [WriteException.NotSignedIn] for a post made in another login, also one of the same pubky.
      */
-    suspend fun publish(post: PreparedPost) {
+    override suspend fun publish(post: PreparedPost) {
         checkLogin(post)
         send { it.putText(post.version.versionUrl, post.version.json) }
     }
@@ -117,7 +119,7 @@ class PostWriteService(
      * Writes the tags of a [post] that was accepted, one after the other. One that fails is reported, and the next is tried.
      * [WriteException.NotSignedIn] as for [publish]; when the login ends on the way, the tags not written yet have failed.
      */
-    suspend fun writeTags(post: PreparedPost): TagOutcome {
+    override suspend fun writeTags(post: PreparedPost): TagOutcome {
         checkLogin(post)
         val (written, failed) = post.tagLabels.partition { label ->
             try {

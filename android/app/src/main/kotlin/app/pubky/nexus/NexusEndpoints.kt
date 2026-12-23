@@ -82,11 +82,13 @@ data class PostStreamQuery(
  * (`&`, `=`, `#`, space and non-ASCII escaped; `+`, `,`, `/`, `?`, `:` and `@` left as they are).
  */
 class NexusEndpoints(val configuration: NexusConfiguration) {
-    private fun nexus(path: String, query: List<Pair<String, String>> = emptyList()): String {
+    /** [segment] is text somebody typed, and exactly one part of the path whatever is in it. */
+    private fun nexus(path: String, query: List<Pair<String, String>> = emptyList(), segment: String? = null): String {
         val url = StringBuilder(configuration.nexusUrl.trimEnd('/'))
         for (part in path.split('/').filter { it.isNotEmpty() }) {
             url.append('/').append(encode(part, PATH_ALLOWED))
         }
+        if (segment != null) url.append('/').append(encodeTyped(segment))
         if (query.isNotEmpty()) {
             url.append('?').append(query.joinToString("&") { (name, value) -> "${encode(name, QUERY_ALLOWED)}=${encode(value, QUERY_ALLOWED)}" })
         }
@@ -128,6 +130,16 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
     fun userTags(pubky: String, viewerId: String?, skip: Int, limit: Int): String =
         nexus("v1/user/$pubky/tags", listOf("skip_tags" to skip.toString(), "limit_tags" to limit.toString()) + viewerQuery(viewerId))
 
+    // Search
+
+    /** The ids of the people whose name starts with [prefix], as typed: it can hold spaces and any script. */
+    fun searchUsersByName(prefix: String, limit: Int): String =
+        nexus("v1/search/users/by_name", listOf("limit" to limit.toString()), segment = prefix)
+
+    /** The ids that start with [prefix]. */
+    fun searchUsersById(prefix: String, limit: Int): String =
+        nexus("v1/search/users/by_id", listOf("limit" to limit.toString()), segment = prefix)
+
     // CDN
 
     /** `{cdn}/avatar/{pubky}?v={indexed_at}`. */
@@ -165,6 +177,13 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
 
         /** Foundation's `urlQueryAllowed` without `&` and `=`: what `URLComponents.queryItems` leaves as it is. */
         private val QUERY_ALLOWED = (UNRESERVED + "!$'()*+,;:@/?").toSet()
+
+        /** What JavaScript's `encodeURIComponent` leaves as it is, as web and iOS encode typed text. */
+        private val TYPED_ALLOWED = (UNRESERVED + "!*'()").toSet()
+
+        /** One of dots alone would be read as a step up the path. */
+        private fun encodeTyped(text: String): String =
+            if (text.isNotEmpty() && text.all { it == '.' }) "%2E".repeat(text.length) else encode(text, TYPED_ALLOWED)
 
         private fun encode(text: String, allowed: Set<Char>): String {
             val out = StringBuilder()

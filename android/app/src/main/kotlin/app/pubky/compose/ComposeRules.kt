@@ -24,13 +24,19 @@ data class ComposeLimits(
     val postLength: Int,
     /** Tags written with one post, those of its hashtags included. */
     val tags: Int,
+    /** Characters of one tag. */
+    val tagLength: Int = 20,
 ) {
     companion object {
         /** A limit the list lacks is today's, as on iOS. */
         fun from(validationLimitsJson: String): ComposeLimits {
             val limits = Json.parseToJsonElement(validationLimitsJson).jsonObject
             fun limit(name: String) = limits[name]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 }
-            return ComposeLimits(postLength = limit("postNoteContentMaxLength") ?: 2_000, tags = limit("feedTagsMaxCount") ?: 5)
+            return ComposeLimits(
+                postLength = limit("postNoteContentMaxLength") ?: 2_000,
+                tags = limit("feedTagsMaxCount") ?: 5,
+                tagLength = limit("tagLabelMaxLength") ?: 20,
+            )
         }
     }
 }
@@ -45,25 +51,81 @@ object ComposeRules {
      * its longest start that fits, cut between characters (grapheme clusters), so that no emoji loses its skin tone and no
      * letter its accent. A deletion always lands. Null when nothing of it fits: the edit is refused, and what it would have
      * replaced stays.
+     *
+     * [leading] and [trailing] are what stays before and after it, where that is known: they can be parts of the same characters.
      */
-    fun fittingReplacement(replacement: String, replaced: Int, text: String, limit: Int): String? {
+    fun fittingReplacement(replacement: String, replaced: Int, text: String, limit: Int, leading: String = "", trailing: String = ""): String? {
         val room = limit - (length(text) - replaced)
         if (replacement.isEmpty() || length(replacement) <= room) return replacement
-        val characters = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(replacement) }
-        var end = 0
-        while (true) {
-            val next = characters.next()
-            if (next == BreakIterator.DONE || next > room) break
-            end = next
-        }
-        return if (end == 0) null else replacement.substring(0, end)
+        if (room <= 0) return null
+        val characters = characters(leading + replacement + trailing)
+        val last = leading.length + room
+        val end = (if (characters.isBoundary(last)) last else characters.preceding(last)) - leading.length
+        return if (end <= 0) null else replacement.substring(0, end)
+    }
+
+    /** A field's text and where its caret is. */
+    data class Edited(val text: String, val caret: Int) {
+        override fun toString(): String = "Edited(<redacted>)"
+    }
+
+    /**
+     * What stays of an edit that made [after], with its [caret], out of [before] in a field that holds [limit]: all of it, or of
+     * what it put in as much as [fittingReplacement] lets land. What it did not replace always stays, and a text over the limit only gets
+     * shorter.
+     *
+     * [replaced] is what of [before] the field says was replaced. When it says nothing, or something the two texts rule out, they are
+     * compared, and they do not always tell: `cb` over a selected `b` looks like a `c` put in before it.
+     */
+    fun fittingEdit(before: String, after: String, caret: Int, limit: Int, replaced: IntRange? = null): Edited {
+        if (length(after) <= limit) return Edited(after, caret)
+        var (start, end) = replaced?.let { unchangedAround(before, after, it) } ?: unchangedAroundChange(before, after, caret)
+        // The keyboard's edits are reported without what both texts share there, which can be half of an emoji.
+        if (before.hasPairAround(start)) start--
+        if (before.hasPairAround(before.length - end)) end--
+        val leading = before.substring(0, start)
+        val trailing = before.substring(before.length - end)
+        val replacement = after.substring(start, after.length - end)
+        if (replacement.isEmpty()) return Edited(after, caret)
+        val landed = fittingReplacement(replacement, before.length - end - start, before, limit, leading, trailing)
+        if (landed != null) return Edited(leading + landed + trailing, start + landed.length)
+        // Refused: the caret is where the edit ended, past an emoji that it joined.
+        val characters = characters(after)
+        val edited = after.length - end
+        val shown = if (characters.isBoundary(edited)) edited else characters.following(edited)
+        return Edited(before, before.length - (after.length - shown))
+    }
+
+    private fun characters(text: String): BreakIterator = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
+
+    private fun String.hasPairAround(index: Int) = index in 1 until length && this[index - 1].isHighSurrogate() && this[index].isLowSurrogate()
+
+    /** How much is before and after [replaced]; null when that is not the same in both texts. */
+    private fun unchangedAround(before: String, after: String, replaced: IntRange): Pair<Int, Int>? {
+        val start = replaced.first
+        val end = before.length - (replaced.last + 1)
+        val isSame = start >= 0 && end >= 0 && start + end <= minOf(before.length, after.length) &&
+            after.startsWith(before.substring(0, start)) && after.endsWith(before.substring(before.length - end))
+        return if (isSame) start to end else null
+    }
+
+    /** How much before and after the change is the same in both texts, as far as they and the [caret] tell. */
+    private fun unchangedAroundChange(before: String, after: String, caret: Int): Pair<Int, Int> {
+        // What was put in ends at the caret, as after typing and pasting; unless that would make more of the change than it is, as
+        // when the keyboard corrects a word further up.
+        fun startFor(end: Int) = before.substring(0, before.length - end).commonPrefixWith(after.substring(0, after.length - end)).length
+        val shared = before.commonSuffixWith(after).length
+        val end = (after.length - caret).takeIf { it <= shared && it + startFor(it) >= shared + startFor(shared) } ?: shared
+        return startFor(end) to end
     }
 
     /** What the specs count and the write path checks: code points of the trimmed text. Never more than [length]. */
     fun specsLength(text: String): Int = trimmed(text).let { it.codePointCount(0, it.length) }
 
     /** [text] as the specs trim it. Their list is Unicode's `White_Space`, which Kotlin's own `trim` is not. */
-    fun trimmed(text: String): String = text.trim { it in WHITE_SPACE }
+    fun trimmed(text: String): String = text.trim(::isWhiteSpace)
+
+    internal fun isWhiteSpace(char: Char): Boolean = char in WHITE_SPACE
 
     private const val WHITE_SPACE = "\t\n\u000B\u000C\r \u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006" +
         "\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000"
