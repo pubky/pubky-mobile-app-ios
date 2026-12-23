@@ -113,8 +113,10 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
 
         private val LoadErrorHandlingPolicy.LoadErrorInfo.wouldStartOver: Boolean
             get() {
-                // Without headers there was no answer, which says nothing about the file.
-                val headers = loadEventInfo.responseHeaders.ifEmpty { return false }
+                // No answer came, which says nothing about the file; the bytes counted are then those of the tries before. That there are
+                // no headers does not mean this: an answer can come without any.
+                if ((exception as? HttpDataSource.HttpDataSourceException)?.type == HttpDataSource.HttpDataSourceException.TYPE_OPEN) return false
+                val headers = loadEventInfo.responseHeaders
                 // As the data source reads it.
                 val length = HttpUtil.getContentLength(
                     headers[HttpHeaders.CONTENT_LENGTH]?.lastOrNull(),

@@ -299,13 +299,21 @@ class PlaybackJourneyTest {
 
     /** A chunked answer that breaks off each time. Media3 takes such a file for a live stream, and would start it over for ever. */
     @Test
-    fun aFileOfUnknownLengthThatKeepsBreakingOffFails() {
+    fun aFileOfUnknownLengthThatKeepsBreakingOffFails() =
+        assertThatBreakingOffOnceItIsHeardFails("tone") { answer(200).addHeader("Transfer-Encoding", "chunked") }
+
+    /** As over HTTP/2, where the status is all an answer must have. The name then says what the file is. */
+    @Test
+    fun aFileThatComesWithoutAnyHeaderAndBreaksOffFails() =
+        assertThatBreakingOffOnceItIsHeardFails("tone.mp3") { Response.Builder().protocol(Protocol.HTTP_2).code(200).message("") }
+
+    private fun assertThatBreakingOffOnceItIsHeardFails(name: String, answer: () -> Response.Builder) {
         val answers = AtomicInteger()
         val isHeard = CountDownLatch(1)
-        val playback = playing { _ ->
+        val playback = playing(name) { _ ->
             answers.incrementAndGet()
             val half = bareTone.copyOf(bareTone.size / 2)
-            answer(200).addHeader("Transfer-Encoding", "chunked").body(CutOff(half, length = -1) { isHeard.await(20, TimeUnit.SECONDS) })
+            answer().body(CutOff(half, length = -1) { isHeard.await(20, TimeUnit.SECONDS) })
         }
         // One that breaks off before it could start fails without a sound.
         waitFor { onMain { playback.position > 0 } }
@@ -316,6 +324,38 @@ class PlaybackJourneyTest {
             assertTrue("what had arrived was played: ${playback.position}", playback.position > 500)
         }
         assertEquals("it was not started over", 1, answers.get())
+    }
+
+    /** Before the start of the file has been read, when Media3 gives its duration as 0, and after that. */
+    @Test
+    fun aFileOfUnknownLengthThatBreaksOffBeforeItCouldStartFails() {
+        for (size in listOf(LESS_THAN_A_FRAME, bareTone.size / 2)) {
+            val answers = AtomicInteger()
+            val playback = playing { _ ->
+                answers.incrementAndGet()
+                answer(200).addHeader("Transfer-Encoding", "chunked").body(CutOff(bareTone.copyOf(size), length = -1))
+            }
+            waitFor { onMain { playback.hasFailed } }
+            onMain { assertTrue(playback.engine == null && !playback.isPlaying) }
+            assertEquals("after $size bytes it was not started over", 1, answers.get())
+        }
+    }
+
+    /** Media3 goes on counting the bytes of the first try, while a try without an answer tells no length. */
+    @Test
+    fun aFileOfKnownLengthThatBreaksOffAtItsStartIsAskedForAgainWhileNoAnswerComes() {
+        val requests = AtomicInteger()
+        val playback = playing { request ->
+            when (requests.incrementAndGet()) {
+                1 -> toneFrom(firstByte(request), atMost = LESS_THAN_A_FRAME)
+                2, 3 -> throw IOException("no connection")
+                else -> toneFrom(firstByte(request))
+            }
+        }
+        waitFor { onMain { !playback.isPlaying } }
+        onMain { assertFalse(playback.hasFailed) }
+        assertEquals(4, requests.get())
+        onMain { playback.release() }
     }
 
     /** More breaks than there are retries in a row: each part that arrives starts the count again. */
@@ -595,12 +635,12 @@ class PlaybackJourneyTest {
         tone.copyOfRange(second, tone.size)
     }
 
-    /** A file that plays, each request for it answered by [answer]. */
-    private fun playing(answer: (Request) -> Response.Builder): MediaPlayback {
+    /** The file [name] that plays, each request for it answered by [answer]. */
+    private fun playing(name: String = "tone", answer: (Request) -> Response.Builder): MediaPlayback {
         val client = MediaHttp.client().newBuilder().addInterceptor { answer(it.request()).request(it.request()).build() }.build()
         return onMain {
             MediaPlayback(checkNotNull(container.pictures(context)).players.coordinator) { startAt ->
-                ExoEngine(context, "https://${SyntheticPictures.HOST}/tone", client, startAt)
+                ExoEngine(context, "https://${SyntheticPictures.HOST}/$name", client, startAt)
             }.also { it.play() }
         }
     }
@@ -678,5 +718,8 @@ class PlaybackJourneyTest {
     private companion object {
         const val ID = "0000PLAYBACK"
         const val PAGE = "test.page"
+
+        /** Of the tone's frames of 36 bytes. */
+        const val LESS_THAN_A_FRAME = 20
     }
 }
