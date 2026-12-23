@@ -2,6 +2,7 @@ package app.pubky.nexus
 
 import app.pubky.moderation.ModeratedUsers
 import app.pubky.moderation.ModerationRules
+import app.pubky.notifications.NexusNotification
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -164,6 +165,8 @@ class NexusRepository(
         fun searchHotTags(viewer: String): String = "search:hotTags:$viewer"
 
         fun hotUsers(filter: HotFilter, viewer: String): String = "hot:users:${filter.cacheKeyComponent}:$viewer"
+
+        fun notifications(viewer: String): String = "notifications:$viewer"
     }
 
     /**
@@ -425,6 +428,25 @@ class NexusRepository(
         return OffsetPage(entries.filterNotNull().distinctBy { it.label }, returned = entries.size)
     }
 
+    // Notifications
+
+    suspend fun cachedNotifications(viewer: String): LocalFirstRead<OffsetPage<NexusNotification>> =
+        cache.localFirst(Key.notifications(viewer), notificationsPage, NexusPolicy.HOT_TTL)
+
+    /**
+     * [viewer]'s newest notifications, stored under [epoch] as [fetchTimeline] stores, or, not stored, the page [before] that `timestamp`. As in the other
+     * lists the page has what Nexus returned, so that one malformed entry does not make a full page look like the last, as it does on iOS.
+     */
+    suspend fun fetchNotifications(viewer: String, before: Long? = null, epoch: Long? = null): OffsetPage<NexusNotification> {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
+        val url = endpoints.notifications(viewer, NexusPolicy.NOTIFICATIONS_PER_PAGE, start = before?.minus(1))
+        val entries = client.getLossyEntries(NexusNotification.serializer(), url)
+        val page = OffsetPage(entries.filterNotNull().distinctBy { it.id }, returned = entries.size)
+        if (before == null) pending.store(Key.notifications(viewer), notificationsPage, page)
+        pending.commit()
+        return page
+    }
+
     /**
      * `v1/user/{id}/details`: the profile alone, the same for every viewer. Not cached: iOS reads it only for the
      * signed-in profile (`ProfileService`), uncached.
@@ -646,6 +668,7 @@ class NexusRepository(
         private val hotTags = ListSerializer(NexusHotTag.serializer())
         private val userList = ListSerializer(NexusSerializers.user)
         private val usersPage = OffsetPage.serializer(NexusSerializers.user)
+        private val notificationsPage = OffsetPage.serializer(NexusNotification.serializer())
 
         /**
          * Post URIs of either layout to `author:id`, dropping malformed URIs and repeats and keeping the order (iOS

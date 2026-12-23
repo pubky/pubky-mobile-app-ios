@@ -14,6 +14,9 @@ import app.pubky.compose.Composers
 import app.pubky.compose.PostWriteService
 import app.pubky.migration.MigrationRecordStore
 import app.pubky.moderation.ViewerPolicy
+import app.pubky.notifications.LastReadService
+import app.pubky.notifications.LastReadStore
+import app.pubky.notifications.Notifications
 import app.pubky.preferences.PreferencesPolicy
 import app.pubky.preferences.ViewerPreferences
 import app.pubky.preferences.ViewerPreferencesReader
@@ -71,9 +74,11 @@ class AccountGraph(
     /** The process's one, which others of its parts may hold too. */
     private val attachments: AttachmentScratch,
     /** [PublicReads.get], or a test's stand-in for it. */
-    getPublic: suspend (url: String) -> String,
+    private val getPublic: suspend (url: String) -> String,
     /** What each account searched for; null where nothing is remembered. */
     val recentSearches: RecentSearchStore? = null,
+    /** Until when each account has read its notifications; null shows none. */
+    private val lastReads: LastReadStore? = null,
     clock: AttemptClock = SystemAttemptClock,
     policy: SignInPolicy = SignInPolicy(),
     /** Where the [attachments] are deleted. */
@@ -171,6 +176,11 @@ class AccountGraph(
         )
     }
 
+    /** The notifications of the feeds of [feed], each of its feed's login as [composers] are. */
+    fun notifications(): Notifications.Factory? = lastReads?.let { store ->
+        Notifications.Factory { reader, login -> Notifications(reader, LastReadService(holder, login, getPublic), store.of(login.owner), scope) }
+    }
+
     /** The app is in front again after the user was elsewhere: iOS's `scenePhase` becoming active. */
     fun onReturn() {
         engine.onForeground()
@@ -186,6 +196,8 @@ class AccountGraph(
     private fun followAccount(state: AccountState) {
         if (state is AccountState.SignedIn) preferences.load(state.login) else preferences.forget()
         followWithFeed()
+        // iOS's rule for them: gone with the session, whether it was signed out of, refused or not there at the start. The homeserver has the mark.
+        if (state is AccountState.SignedOut) scope.launch(start = CoroutineStart.UNDISPATCHED) { lastReads?.removeAll() }
     }
 
     private fun followWithFeed() {
@@ -222,6 +234,7 @@ class AccountGraph(
             attachments = AttachmentScratch.of(context),
             getPublic = publicReads::get,
             recentSearches = RecentSearchStore(context),
+            lastReads = LastReadStore(context),
             policy = policy,
         )
     }

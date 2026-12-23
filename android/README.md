@@ -79,6 +79,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   makes the pubky. Only the debug build shows it (see [Signing up](#signing-up)).
 - The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and changed
   there from [Settings](#settings) and, for a mute, a profile (see [Viewer preferences](#viewer-preferences)).
+- The viewer's notifications and their read mark (`app.pubky.notifications`), without a screen: no build makes them yet (see
+  [Notifications](#notifications)).
 - The write core and the composer (`app.pubky.compose`): publishing, retrying, tagging, editing and deleting a post, and the screen to write
   one in, or an article with a cover. Only the debug build has it: over the synthetic feed, with a homeserver in the app's own process, and on an explicit launch for the
   [real account](#real-account-debug), which writes to its own homeserver and has not met one yet (see
@@ -100,6 +102,7 @@ Not yet: signing and a launcher icon.
 | `app/src/main/kotlin/app/pubky/media/` | The full-screen viewer of a post's pictures and videos, and its zoom as plain state; playing videos and audio: the rules, and the player over Media3. |
 | `app/src/main/kotlin/app/pubky/moderation/` | What is blurred and hidden: the moderation rules, whom they flagged, and the viewer's policy. |
 | `app/src/main/kotlin/app/pubky/nexus/` | The read-only Nexus client. Its fixtures are in `app/src/test/resources/nexus/`, indexed by their README. |
+| `app/src/main/kotlin/app/pubky/notifications/` | The viewer's notifications and the read mark they share with web and the iPhone. |
 | `app/src/main/kotlin/app/pubky/pictures/` | Pictures: where they may come from, the client that fetches them, and their loading and caches over Coil. |
 | `app/src/main/kotlin/app/pubky/posttext/` | Post text as data: the parser, its links and its cache. Plain Kotlin, no Android class. |
 | `app/src/main/kotlin/app/pubky/ui/TestTags.kt` | Every test tag a UI test queries. Tests never query visible copy. |
@@ -1347,7 +1350,7 @@ app's activity).
 ([Nexus cache](#nexus-cache)). Only the debug build builds it: `AppContainer` over the synthetic
 transport ([Home feed](#home-feed)), and `RealNexus` over the real one for the [real account](#real-account-debug), the only thing that
 makes a Nexus request.
-The bootstrap, bookmarks and notifications come in later slices.
+The bootstrap and bookmarks come in later slices.
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A
@@ -1438,6 +1441,38 @@ Where Android departs from iOS, and why:
   next account's cache, under the previous viewer's keys.
 - An entry stored after the current time (the clock was set back) is stale, so it is shown and refreshed. iOS counts it
   as fresh until the clock passes its lifetime again.
+
+## Notifications
+
+`Notifications` (`app.pubky.notifications`) is iOS's `NotificationsModel`: one login's notifications and until when they are read. It is
+made with the login's `Feed` and over with it; an answer that comes later is neither shown, saved nor written.
+
+- **Reading.** `v1/user/{pubky}/notifications`, 20 a page, the first one cached as iOS caches it. A malformed entry is left out and the
+  rest of its page kept; a type the app does not know is kept too. After each page one request asks who the people of the rows shown are,
+  each of them once.
+- **Paging.** Only a short page is the end. A page that failed can be asked for again. Under a type filter it pages on until a
+  row lands, and stops at the end, at a failure and at a page that brings nothing new.
+- **The read mark** is `/priv/app.pubky/v1/last_read.json`, `{"timestamp":<Unix ms>}`, which web and iOS share; where there is none, the
+  0.x `/pub/pubky.app/last_read` is read instead. The later of this device's and the homeserver's counts, and it only ever moves forward,
+  whatever order answers come in. Showing the list writes the newest notification's time, one write after the other, each only after the
+  homeserver's mark was read and is older. When that read or the write fails, this device keeps its mark and the next one carries it.
+- **This device's mark** (`LastReadStore`) is a JSON file per account in `noBackupFilesDir/notifications-last-seen/`. The end of a session, by
+  a sign-out or a refused grant, and a launch without one remove every account's.
+- Between the read of the homeserver's mark and the write, another client can write a later one, which is then replaced: the homeserver
+  offers no conditional write here. iOS and web have the same gap.
+
+It differs from iOS in these points:
+
+| Android | iOS | Why |
+|---------|-----|-----|
+| An older page is asked for with `start` = the oldest time - 1, as web does. | `end` with the same value. | Nexus answers `end` with the first page again (checked by hand on 23 December 2026), so iOS shows no notification older than its first page. |
+| A 0.x mark that cannot be read is a failure, and nothing is written. | It counts as none. | An older mark could be written over it. |
+| Whether a page was full counts what Nexus returned. | It counts the entries kept. | One malformed entry would end the list. |
+| A page asked for before a refresh is dropped. | It is added to the new list. | As in Android's other lists. |
+| An actor that is no pubky is not asked for. | It is. | Nexus refuses the whole request for one. |
+
+Tests (`src/test/`): `NotificationsLastReadTest` (the mark, two devices in turn, late answers, the end of the login),
+`NotificationsPagingTest`, and `NotificationsAccountTest` (the mark on the device over sign-out and a refused grant).
 
 ## Session storage
 
