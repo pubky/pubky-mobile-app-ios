@@ -1736,7 +1736,8 @@ the login it was made in, and the service of any other login refuses it and its 
 4. `prepareEdit` reads the newest stored version and has the crate put another text into it; everything else in it stays.
    `publish` writes it as a new version file beside the older ones.
 5. `delete` lists the post's versions and deletes them in the crate's order. What is already gone counts as deleted, so the same
-   call goes on after a failure. The files the post showed stay on the homeserver, as on iOS: no request to delete one is made. Web deletes them.
+   call goes on after a failure. The files the post showed stay on the homeserver: no request to delete one is made yet (M5).
+   iOS and web delete them once the deletion of a post nothing pointed at was accepted.
 
 Failures are `WriteException`s, by what the user can do: sign in again, try again, free some space, or change the post.
 
@@ -1848,15 +1849,17 @@ undoes it; it is there also when that original is gone. A deleted post and a col
   its first format, so no copy in it lacks one. Not there: "Report post", which has no form yet, and the edit of an article, which has no editor.
 - **After a copy** the pill shows a check for a moment, and accessibility services are told (`Announcer`). The text of a covered post is marked as
   sensitive, so that the system does not show it in its own preview.
-- **An edit** opens the composer with the text as it is now. It keeps the post's files and has no tags and no draft.
+- **An edit** opens the composer with the text as it is now. It keeps the post's files and has no tags and no draft. As on iOS it shows the text of
+  the viewer's own post also while the card covers it: "Edit post" is a deliberate step, and it needs the text.
 - **A deletion** is asked about first. The post is gone, or its placeholder there, before the request starts, and back when it fails, with iOS's line
   at the top of the screen for five seconds. The post's own screen closes when it is deleted there. Success is felt and said, not shown.
 - **It belongs to the login**, not to the screen: `Composers.delete` runs in the scope the composers live in, so going elsewhere or rotating
   does not stop it. A login that ends sends no further request of it.
-- **An edit and a deletion of one post** never meet within a login. `Composers` opens no edit of a post that is being deleted or was deleted since
+- **An edit and a deletion of one post** are never both sent by the app within a login, as far as it knows their answers. `Composers` opens no edit of a post that is being deleted or was deleted since
   the login began, also from an old copy in a list, and deletes no post whose edit is open. The composer covers every card and cannot be left
   while it saves, so the second is never met on screen. A deletion that failed may have deleted some of the versions; an edit after it is made of what is left,
-  or refused when that is nothing. iOS keeps the two apart by its screens alone; web queues them.
+  or refused when that is nothing. After a lost answer the app cannot know what the homeserver did with the request, so an edit carried out very
+  late could still land after a deletion, as on iOS. iOS keeps the two apart by its screens alone; web queues them.
 
 Tests: `PostMenuTest`, `PostActionsTest` and `ComposersTest` (JVM); `CardActionsJourneyTest` and `ComposerRecreationTest` (CI's emulator).
 

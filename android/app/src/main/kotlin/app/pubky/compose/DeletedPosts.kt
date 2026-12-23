@@ -52,7 +52,8 @@ class DeletedPosts internal constructor(
 
     /**
      * Whether the post is being deleted or was deleted in this login. An edit sent now could be stored after the deletion and bring the post
-     * back, also one made of an old copy that a list still shows once [isDeleted] has ended.
+     * back, also one made of an old copy that a list still shows once [isDeleted] has ended. An earlier edit whose answer was lost is not
+     * known here: the homeserver could still carry it out after the deletion, as on iOS.
      */
     fun takesNoEdit(compositeId: String): Boolean = compositeId in pending || compositeId in accepted
 

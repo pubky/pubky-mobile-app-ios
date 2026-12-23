@@ -108,6 +108,7 @@ class Composers(
      *
      * Not while the post's own edit is open: that may be on its way, and stored after the deletion it would bring the post back. The composer
      * covers every card and stays until its answer is in, so nobody meets this. The other way round, [open] opens no edit of a deleted post.
+     * Neither knows of a request whose answer was lost, which the homeserver may carry out late.
      */
     fun delete(post: TimelinePost): Boolean {
         val edited = (open?.context as? ComposeContext.Edit)?.post?.id
