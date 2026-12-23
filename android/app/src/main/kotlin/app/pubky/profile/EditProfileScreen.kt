@@ -402,6 +402,7 @@ private fun AvatarSection(model: EditProfileModel, choose: (() -> Unit)?) = Sect
             name = name,
             size = AVATAR,
             user = model.seed.takeIf { model.hasPicture },
+            file = (model.avatar as? EditProfileModel.Avatar.Picked)?.picture?.file,
             modifier = if (choose == null) Modifier else Modifier.chooses(choose, enabled = !model.isSaving),
         )
         if (!model.hasPicture && choose != null) {

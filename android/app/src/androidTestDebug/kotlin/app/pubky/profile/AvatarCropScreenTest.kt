@@ -6,8 +6,8 @@ import androidx.compose.ui.test.DeviceConfigurationOverride
 import androidx.compose.ui.test.FontScale
 import androidx.compose.ui.test.ForcedSize
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -18,7 +18,6 @@ import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.height
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.R
@@ -85,7 +84,7 @@ class AvatarCropScreenTest {
             }
         }
         for (tag in listOf(TestTags.AVATAR_CROP_PICTURE, TestTags.AVATAR_CROP_CANCEL, TestTags.AVATAR_CROP_DONE)) {
-            assertTrue(tag, node(tag).assertIsDisplayed().getUnclippedBoundsInRoot().height >= 48.dp)
+            node(tag).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
         }
         node(TestTags.AVATAR_CROP_DONE).performClick()
         assertEquals(1, done.size)

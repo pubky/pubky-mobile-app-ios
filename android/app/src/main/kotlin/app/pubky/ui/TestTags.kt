@@ -154,6 +154,7 @@ object TestTags {
     const val SCREEN_USER_PROFILE = "screen.userProfile"
     const val PROFILE_BACK = "profile.back"
     const val PROFILE_OVERVIEW = "profile.overview"
+    const val PROFILE_AVATAR = "profile.avatar"
     const val PROFILE_NAME = "profile.name"
     const val PROFILE_BIO = "profile.bio"
 

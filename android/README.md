@@ -1204,7 +1204,7 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
 - Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
   failOnce` makes the next post, deletion, or change of a follow or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files, `failUpload`
-  refuses the next file, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. What was
+  refuses the next file, also a new avatar, `refusePost` the next post after its files were taken, and `loseAnswer` stores the next post and loses the answer. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so (`index`, and `indexProfile` for a profile).
   The map starts with the viewer's `profile.json`, which a test can change or delete as another client would (`ScriptedWrites.profileJson`).
 
@@ -1742,6 +1742,8 @@ where `force-stop` and `-S` do not.
 | Edit | Profile, Edit profile: change the bio, add a link, Save Profile | "Profile updated" and the profile with both at once; the same after a refresh a minute later and on web, where the name, status and picture are as before | not run |
 | Edit beside another client | Open the form here, set a status on web, change the bio here and save | Both, here a minute later and on web | not run |
 | Edit offline | Change the name, `airplane-mode enable`, save; `disable`, save again | "Could not update profile" and "Try again!" with the name still typed; then the new name, also on the viewer's cards in Home | not run |
+| Avatar | Edit profile, tap the picture, pick a photo taken with the camera's location on, move it, Done, Save Profile | The new picture at once in the header and on your posts in Home; on web a few minutes later, and the file there, downloaded, has no place in it (`exiftool`) | not run |
+| Avatar and another account | After that sign out, and sign in with another account | Nowhere the first account's picture; `noBackupFilesDir/attachments` is empty | not run |
 | Retry after offline | Write a post, `airplane-mode enable`, Post; `disable`, Post again. Offline, delete a post | "Could not create post. Try again.", then one post, not two; the deleted post comes back with "Couldn't reach your homeserver…" | not run |
 | Kill with a draft | Write half a reply, go to the background, kill the app, open it | The composer with the text and the post it answers; after Discard and another kill, none | not run |
 | Sign-out with the composer open | Write half a post, go to the background, `realSignOut`; sign in again | The sign-in screen without the composer; after the sign-in Home without a draft | not run |
@@ -2020,8 +2022,7 @@ Tests: `ProfileWriteServiceTest`, `ProfileStatusModelTest`, `ProfileStatusTest` 
 ### Edit profile
 
 iOS's Edit profile in its `.edit` mode (`EditProfileModel`, `ProfileFormRules`, `LocalProfileModel`), opened by "Edit profile" in the viewer's own header and by "Add Link" in
-its Links: the name, the bio, the links with "Add link", and the avatar. Where nothing can be written there is neither. A new picture cannot be picked yet; the one there is can be
-removed.
+its Links: the name, the bio, the links with "Add link", and the avatar. Where nothing can be written there is neither.
 
 - **The form** (`EditProfileModel`) is filled in once, from the cached profile while that is fresh and else from Nexus, with what this login last saved over it. The
   rules and words are iOS's, the limits the crate's (`ProfileLimits`). A field is checked as it is typed and all of them again by Save, which puts an error under each row that has one.
@@ -2032,15 +2033,17 @@ removed.
   the login, while Nexus keeps its say on the status. The viewer's two cached pages go in one step and only in this login's epoch.
 - **Leaving** is iOS's: Cancel and back drop what was typed without a question, and Cancel is off while a save is under way. A rotation keeps the form and the "Add link" sheet with what is in them; after
   process death the form starts anew.
-
-- **A new avatar** is built and tested, but no build constructs its `DeviceAvatarTools` yet, so the form offers no picker. It will be one picture from the system's photo picker, taken in as an
-  [attachment](#attachments) is: copied, decoded once at up to 2048 pixels and upright, and the copy deleted. `AvatarCropScreen` cuts a square out of it behind a circle: dragged, spread up to three
-  times, or with Done alone the largest square in the middle. The square goes through `PicturePreparer`, so what is uploaded has no metadata. iOS takes a picture of any size and any format it
-  can decode; this takes attachments' pictures, up to 20 MB.
+- **A new avatar** is one picture from the system's photo picker, taken in as an [attachment](#attachments) is: copied, decoded once at up to 2048 pixels and upright, and the copy
+  deleted. `AvatarCropScreen` cuts a square out of it behind a circle: dragged, spread up to three times, or with Done alone the largest square in the middle. The square goes through
+  `PicturePreparer`, so what is uploaded has no metadata, and up it goes through `AttachmentUploadService` before the profile that names it. A refused save keeps the crop for the next try.
+- **Its file** (in `AttachmentScratch`) is what the form, the header and the viewer's cards draw until the login ends, as Nexus's address of an avatar is the same until it has the new one. It is
+  deleted when another replaces it, it is removed, the form is left without saving, or the login ends, and by the purges at the process's start and a sign-out. In memory it is kept under its
+  random name, so it is never drawn for another picture or another account.
 
 Known limit, on iOS too: the form takes `mailto:` and `tel:` links, as the web's rules do, and the specs refuse them, so such a save says "Could not update profile".
 
-Where it departs from iOS: errors are said by TalkBack as they appear, and Cancel and Save, and the two buttons of the header, stand under each other at the large font sizes.
+Where it departs from iOS: a picture for the avatar can have 20 MB at most and has to be a PNG, JPEG, GIF, WebP or HEIC, as an attachment's, where iOS takes any it can decode; the crop is
+deleted as soon as the form is left, where iOS leaves it to the next launch or sign-out; errors are said by TalkBack as they appear, and Cancel and Save, and the two buttons of the header, stand under each other at the large font sizes.
 
 Tests: `ProfileFormRulesTest`, `EditProfileModelTest`, `SavedProfileTest` and `CropFrameTest` (JVM), and `EditProfileJourneyTest`, `AvatarCropScreenTest` and
 `DeviceAvatarToolsTest` (CI's emulator).

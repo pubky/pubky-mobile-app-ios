@@ -45,7 +45,7 @@ sealed interface AvatarPick {
     data object NotLoaded : AvatarPick
 }
 
-/** What the form makes and uploads an avatar with. [DeviceAvatarTools] in the app, which no build constructs yet. */
+/** What the form makes and uploads an avatar with. [DeviceAvatarTools] in the app. */
 interface AvatarTools {
     /** Copies the picked picture, opens it and deletes the copy, whatever came of it. */
     suspend fun open(content: PickedContent): AvatarPick

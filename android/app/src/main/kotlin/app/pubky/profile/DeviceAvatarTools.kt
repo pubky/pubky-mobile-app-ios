@@ -18,6 +18,9 @@ import app.pubky.attachments.PicturePreparer
 import app.pubky.attachments.PictureType
 import app.pubky.attachments.PreparationException
 import app.pubky.attachments.PreparedAttachment
+import app.pubky.rustadapter.MediaFiles
+import app.pubky.session.SessionHolder
+import app.pubky.session.SessionLogin
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -127,11 +130,15 @@ class DeviceAvatarTools(
 
     override fun remove(picture: PreparedAttachment) = scratch.remove(picture.file)
 
-    private companion object {
+    companion object {
+        /** Those of [login]. */
+        fun of(holder: SessionHolder, login: SessionLogin, files: MediaFiles, scratch: AttachmentScratch) =
+            DeviceAvatarTools(scratch, AttachmentUploadService(holder, login, files))
+
         /** iOS `AvatarCrop.maxPixelSize`. */
-        const val MAX_EDGE = 2048
+        private const val MAX_EDGE = 2048
 
         /** iOS `AvatarCrop.jpegQuality`, of what [PicturePreparer] then encodes. */
-        const val JPEG_QUALITY = 92
+        private const val JPEG_QUALITY = 92
     }
 }
