@@ -126,6 +126,19 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
         return nexus("v1/stream/users", if (skip == null) query else query + ("skip" to skip.toString()))
     }
 
+    /** The most active people of [filter] for [viewerId] (`source=influencers`). */
+    fun activeUsers(filter: HotFilter, viewerId: String, limit: Int): String {
+        val query = listOf("source" to "influencers", "user_id" to viewerId) + viewerQuery(viewerId)
+        val reach = filter.reach.hotReach?.let { listOf("reach" to it) }.orEmpty()
+        return nexus("v1/stream/users", query + reach + listOf("timeframe" to filter.timeframe.wire, "limit" to limit.toString()))
+    }
+
+    /** The most used tags of [filter], each with up to [taggersLimit] of the people who applied it. A reach is one around [viewerId]. */
+    fun hotTags(filter: HotFilter, viewerId: String, limit: Int, taggersLimit: Int): String {
+        val query = listOf("limit" to limit.toString(), "taggers_limit" to taggersLimit.toString(), "timeframe" to filter.timeframe.wire)
+        return nexus("v1/tags/hot", query + filter.reach.hotReach?.let { listOf("reach" to it, "user_id" to viewerId) }.orEmpty())
+    }
+
     /** A page of the profile's tags, most tagged first; the user view carries only the first five. */
     fun userTags(pubky: String, viewerId: String?, skip: Int, limit: Int): String =
         nexus("v1/user/$pubky/tags", listOf("skip_tags" to skip.toString(), "limit_tags" to limit.toString()) + viewerQuery(viewerId))
@@ -223,11 +236,26 @@ object NexusPolicy {
     /** As iOS: web asks for 3, but a first page takes the place of the five the post view carries. */
     const val POST_TAGS_PER_PAGE = 20
 
+    /** The most `v1/tags/hot` answers with. */
+    const val HOT_TAGS = 40
+
+    /** Those of Hot with a card of their own, before the cloud. */
+    const val HOT_FEATURED_TAGS = 3
+
+    /** The people drawn on such a card. */
+    const val HOT_TAGGERS_PER_TAG = 3
+
+    /** Web `DEFAULT_USERS_LIMIT`. */
+    const val HOT_USERS = 10
+
     /** Ids per `by_ids` request when resolving repost originals. */
     const val BY_IDS_CHUNK = 20
 
     /** `ttlPostMs`: how long a cached post or post stream is fresh. */
     val POST_TTL: Duration = 300.seconds
+
+    /** How long cached hot tags and active users are fresh. */
+    val HOT_TTL: Duration = 300.seconds
 
     /** `ttlUserMs`: how long a cached user is fresh. */
     val USER_TTL: Duration = 600.seconds

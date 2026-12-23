@@ -12,7 +12,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - The app's shell: the iPhone app's six bottom bar destinations (Home, Search, Hot, Collections, Settings, Profile) in
   Material 3's navigation bar, whose labels grow with the font size as far as all six still fit whole, one `NavHost` with a saved back stack per destination, system back and state restored
   after rotation and process death (`app.pubky.navigation`). Home shows a feed in the debug build only (next item) and
-  the app's name in the minified and release builds; the others show one shared "Coming soon" screen. Only the debug build
+  the app's name in the minified and release builds; [Hot](#hot) and [Profile](#own-profile-and-status) have their screens in the debug build only; the others,
+  and these two elsewhere, show one shared "Coming soon" screen. Only the debug build
   signs in, on request (see [Real account](#real-account-debug)), and only that account reads the real Nexus.
 - The account's screens (`app.pubky.account`, see [Account screens](#account-screens)): signing in, waiting for the wallet,
   restoring, and what can go wrong. Only the debug build shows them, on request, over a scripted account or the real one.
@@ -26,6 +27,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   feed of a [real account](#real-account-debug), under its own mutes and blur setting. Saved feeds and
   link previews are missing. The reader chooses the reach, sort and content in the filter drawer (see
   [Filters](#filters)).
+- Hot, in the debug build only, on the same data (see [Hot](#hot)): the hot tags, the active users and the trending posts.
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
   reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
   [Moderation and mutes](#moderation-and-mutes)). For the synthetic feed the setting and the mutes are fixed values.
@@ -955,6 +957,40 @@ Where it departs from iOS:
 Covered by `ProfileViewModelsTest`, `ProfileTabTest`, `ProfileLinksTest`, `ProfileStatusTest` and `SyntheticNexusTest` (JVM)
 and by `ProfileJourneyTest`, `ProfileListsTest`, `PostTextJourneyTest` and `PostCardSemanticsTest` (emulator).
 
+### Hot
+
+`app.pubky.hot` is the iPhone app's `HotView` with `HotModel` (`HotViewModel`) and `HotFilterDrawerView`: three tabs under one
+filter. Only the debug build can reach it, and it only reads.
+
+- Tags: the first three hot tags as cards, with their place, up to three of the people who applied them and how many posts carry
+  them, then the rest, up to 40 in all, as chips with their counts. Users: ten people, on the cards of a profile's lists. Posts: the most
+  popular ones, in Home's list, so they page, and hide what Home's hides ([Moderation and mutes](#moderation-and-mutes)).
+- The drawer is Home's, with Reach (All, My network, Following, Friends) and Timeframe (Today, This week, This month, All time);
+  Hot starts from All and This month. The posts follow the reach only, as on iOS.
+- Everything loads together when Hot is first shown, each list cache first (tags and people stay fresh for five minutes) and with its own
+  loading, empty and error state. Retry, and a pull on Tags or Users, load all three again; a refresh that fails under a list says nothing.
+  Who the people on the cards are is asked for after the tags; until it is known, or when that fails, a card shows the first letter of their pubky.
+- Only the newest answer is shown. `HotViewModel.load` ends the load before it for the same list, so an older filter's or an older
+  refresh's answer or failure, however late, changes nothing. Posts have Home's rule for it.
+- A login's end drops everything still out: `NexusReader` neither shows nor stores it, and it is not told as a failure.
+- Navigation: a post or a person opens on Hot's own back stack, by [Home's rules](#post-detail) (`OPENERS`). Coming back, another destination and
+  rotation keep the tab, the filter, an open drawer and each tab's place, and ask for nothing. After process death they come back too, over the
+  lists read again. A normal launch starts from the default.
+- Accessibility: a card says its place, its tag and its count; each person on it is a button of their own ("Open profile of …");
+  tabs say whether they are selected. Everything that can be touched is at least 48 dp. From 1.5 times the font size a tab's name goes under its icon.
+
+Where it departs from iOS:
+
+- A tag leads nowhere until Search exists, so it is a label, not a button.
+- The people on a card stand beside each other, each in a 48 dp target, not overlapped, and go under the name where they do not
+  fit beside it. The whole card of a user opens them, as in a profile's lists.
+- Each tab keeps its place when another is chosen; iOS starts it from the top.
+- iOS lets the request of a filter that was left finish, stores its answer and does not show it. Here it is ended, so nothing of it is stored.
+- The logo, the discovery button and the drawer's width are as on [Home](#filters).
+- The web leaves muted people out of the active users and the cards. iOS does not, and neither does this.
+
+Covered by `HotViewModelTest` and `SyntheticNexusTest` (JVM) and by `HotJourneyTest` (emulator).
+
 ### Pictures and attachments
 
 Avatars and post attachments show their pictures (`app.pubky.pictures`, `PostMedia`, `Avatar`), as the iPhone app's
@@ -1200,7 +1236,9 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   one the failed refresh. `pubky.synthetic.failPosts` and `pubky.synthetic.failReplies` do the same for the requests for
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
-  filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
+  filter than the default, except Me. `pubky.synthetic.failHot` does it for Hot's tags and people, one request each. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
+- Hot (`SyntheticHot`): tags and people for each reach and timeframe, 45 tags among everybody, fewer the nearer the reach, and none among
+  friends today. What is asked for all time takes five times as long, so that a choice made after it is answered first.
 - Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu, the Follow buttons, the tags and the viewer's status and profile write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
   failOnce` makes the next post, deletion, or change of a follow or the profile fail, `loseOnce` stores it but loses the answer, `slow` lets each request take 5 seconds, `failTags` refuses every tag, added or removed, and `success` is as without it. For a post with files, `failUpload`
@@ -1220,7 +1258,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `HotJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `TagJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1231,7 +1269,7 @@ app's activity).
 ([Nexus cache](#nexus-cache)). Only the debug build builds it: `AppContainer` over the synthetic
 transport ([Home feed](#home-feed)), and `RealNexus` over the real one for the [real account](#real-account-debug), the only thing that
 makes a Nexus request.
-The bootstrap, bookmarks, hot, search and notifications come in later slices.
+The bootstrap, bookmarks, search and notifications come in later slices.
 
 - The transport sends `Accept: application/json` (and `Content-Type` on POST), with 20 s connect, read and write
   timeouts, as iOS's `timeoutInterval = 20`. Failures are `NexusException`s, iOS's `NexusError` case for case. A

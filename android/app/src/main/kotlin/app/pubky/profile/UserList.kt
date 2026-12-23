@@ -103,7 +103,7 @@ private fun People(holder: UserListViewModel, state: UserListState, tags: ListTa
  * profile, where on iOS only the person's row is; Follow lies on it and is a button of its own.
  */
 @Composable
-private fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) {
+internal fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) {
     val details = user.details
     val name = shownName(details)
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE

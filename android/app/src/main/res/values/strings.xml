@@ -349,6 +349,37 @@
     <string name="avatar_crop_picture">Picture. The part inside the circle becomes your avatar.</string>
     <string name="avatar_crop_cancel">Cancel</string>
     <string name="avatar_crop_done">Done</string>
+    <!-- Hot (iOS HotView, HotModel.Section, HotTimeframe). A count is "posts" also when it is one, as on iOS. -->
+    <string name="hot_tab_tags">Tags</string>
+    <string name="hot_tab_users">Users</string>
+    <string name="hot_tab_posts">Posts</string>
+    <string name="hot_tags_empty">No hot tags for this reach and timeframe.</string>
+    <string name="hot_users_empty">No active users for this reach and timeframe.</string>
+    <string name="hot_posts_empty_title">Nothing trending</string>
+    <string name="hot_posts_empty">Popular posts will show up here.</string>
+    <string name="filter_timeframe">Timeframe</string>
+    <string name="filter_timeframe_today">Today</string>
+    <string name="filter_timeframe_this_week">This week</string>
+    <string name="filter_timeframe_this_month">This month</string>
+    <string name="filter_timeframe_all_time">All time</string>
+    <plurals name="hot_posts_today">
+        <item quantity="one">%d posts today.</item>
+        <item quantity="other">%d posts today.</item>
+    </plurals>
+    <plurals name="hot_posts_this_week">
+        <item quantity="one">%d posts this week.</item>
+        <item quantity="other">%d posts this week.</item>
+    </plurals>
+    <plurals name="hot_posts_this_month">
+        <item quantity="one">%d posts this month.</item>
+        <item quantity="other">%d posts this month.</item>
+    </plurals>
+    <plurals name="hot_posts_all_time">
+        <item quantity="one">%d posts.</item>
+        <item quantity="other">%d posts.</item>
+    </plurals>
+    <!-- A featured tag for TalkBack: its place, the tag and one of the counts above. -->
+    <string name="hot_a11y_tag_card">%1$d. %2$s, %3$s</string>
     <!-- Someone in a list of people: two figures (iOS UserCardView). -->
     <string name="user_card_tags">Tags</string>
     <string name="user_card_posts">Posts</string>

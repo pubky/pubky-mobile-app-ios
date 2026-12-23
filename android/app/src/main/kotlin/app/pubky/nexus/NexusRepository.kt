@@ -156,6 +156,10 @@ class NexusRepository(
         fun userView(pubky: String, viewer: String?): String = "userview:$pubky:${scope(viewer)}"
 
         fun users(source: UserStreamSource, pubky: String, viewer: String): String = "users:${source.wire}:$pubky:$viewer"
+
+        fun hotTags(filter: HotFilter, viewer: String): String = "hot:tags:${filter.cacheKeyComponent}:$viewer"
+
+        fun hotUsers(filter: HotFilter, viewer: String): String = "hot:users:${filter.cacheKeyComponent}:$viewer"
     }
 
     /**
@@ -243,6 +247,35 @@ class NexusRepository(
     private suspend fun streamPage(query: PostStreamQuery, viewer: String?, pending: Pending): TimelinePage {
         val entries = client.getLossyEntries(NexusSerializers.post, endpoints.postStream(query))
         return TimelinePage(hydrate(entries.filterNotNull(), viewer, pending), returned = entries.size)
+    }
+
+    // Hot
+
+    suspend fun cachedHotTags(filter: HotFilter, viewer: String): LocalFirstRead<List<NexusHotTag>> =
+        cache.localFirst(Key.hotTags(filter, viewer), hotTags, NexusPolicy.HOT_TTL)
+
+    /** The tags most used within [filter], each once, stored under [epoch] as [fetchTimeline] stores. */
+    suspend fun fetchHotTags(filter: HotFilter, viewer: String, epoch: Long? = null): List<NexusHotTag> {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
+        val url = endpoints.hotTags(filter, viewer, NexusPolicy.HOT_TAGS, NexusPolicy.HOT_TAGGERS_PER_TAG)
+        val tags = client.getLossyEntries(NexusHotTag.serializer(), url).filterNotNull().distinctBy { it.label }
+        pending.store(Key.hotTags(filter, viewer), hotTags, tags)
+        pending.commit()
+        return tags
+    }
+
+    suspend fun cachedHotUsers(filter: HotFilter, viewer: String): LocalFirstRead<List<NexusUser>> =
+        cache.localFirst(Key.hotUsers(filter, viewer), userList, NexusPolicy.HOT_TTL)
+
+    /** The people most active within [filter], stored under [epoch] as [fetchTimeline] stores. */
+    suspend fun fetchHotUsers(filter: HotFilter, viewer: String, epoch: Long? = null): List<NexusUser> {
+        val pending = epoch?.let { Pending(it) } ?: Pending()
+        val url = endpoints.activeUsers(filter, viewer, NexusPolicy.HOT_USERS)
+        val users = client.getLossyEntries(NexusSerializers.user, url).filterNotNull().distinctBy { it.details.id }
+        pending.store(Key.hotUsers(filter, viewer), userList, users)
+        pending.rememberUsers(users)
+        pending.commit()
+        return users
     }
 
     // Posts
@@ -565,6 +598,8 @@ class NexusRepository(
     companion object {
         private val userIds = ListSerializer(String.serializer())
         private val flaggedSet = SetSerializer(String.serializer())
+        private val hotTags = ListSerializer(NexusHotTag.serializer())
+        private val userList = ListSerializer(NexusSerializers.user)
         private val usersPage = OffsetPage.serializer(NexusSerializers.user)
 
         /**

@@ -46,6 +46,7 @@ import app.pubky.home.HomeUiState
 import app.pubky.home.LocalPostActions
 import app.pubky.home.homeTimelineHolder
 import app.pubky.home.link
+import app.pubky.hot.HotRoute
 import app.pubky.media.LocalMediaViewer
 import app.pubky.media.MediaViewer
 import app.pubky.media.MediaViewerHolder
@@ -153,6 +154,8 @@ fun PubkyApp(
                                     destination == TopLevelDestination.Home && reader == null -> HomeScreen(state = withoutFeed)
                                     destination == TopLevelDestination.Home && reader != null ->
                                         HomeTimelineRoute(reader, openPost, openProfile, compose = composers?.let { { it.start(ComposeContext.Post) } })
+                                    destination == TopLevelDestination.Hot && reader != null ->
+                                        HotRoute(reader, openPost, openProfile, openTag = null)
                                     destination == TopLevelDestination.Profile && reader != null ->
                                         UserProfileRoute(reader, reader.viewer, openPost, openProfile, back = null, signOut = signOut, edit = editProfile)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
