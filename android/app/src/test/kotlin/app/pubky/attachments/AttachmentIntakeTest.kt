@@ -344,6 +344,15 @@ class AttachmentIntakeTest {
         assertRefused(FILE_LOAD_FAILED, during)
         // And while the provider has not even said what it is.
         assertRefused(FILE_LOAD_FAILED, Picked("e.txt", ByteArray(9)).apply { declare = { scratch.purge(); DeclaredFile("e.txt", 9) } })
+        // And when the copy is whole, but the provider's stream is not closed yet.
+        for ((origin, reason) in listOf(DOCUMENTS to FILE_LOAD_FAILED, PHOTO_LIBRARY to PHOTO_LOAD_FAILED)) {
+            val closing = Picked("f.jpg") {
+                object : ByteArrayInputStream(AttachmentTypesTest.JPEG) {
+                    override fun close() = scratch.purge()
+                }
+            }
+            assertRefused(reason, closing, origin)
+        }
         assertTrue("what comes after it is kept", taken(accept(Picked("d.txt", ByteArray(9)))).file.exists())
     }
 }

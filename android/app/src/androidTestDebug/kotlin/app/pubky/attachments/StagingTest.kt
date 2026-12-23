@@ -97,6 +97,26 @@ class StagingTest {
     }
 
     @Test
+    fun aPartOfAFileIsTakenWholeOrNotAtAll() {
+        val bytes = ByteArray(50_000) { (it % 251).toByte() }
+        // Not in the private storage, which is refused.
+        val shared = File(app.externalCacheDir, "staging-part-test").apply { writeBytes(bytes) }
+        try {
+            provider.name = "Report.pdf"
+            provider.open = { ParcelFileDescriptor.open(shared, ParcelFileDescriptor.MODE_READ_ONLY) }
+            provider.part = 0L to 100_000L
+            assertRefused(FILE_LOAD_FAILED, accept())
+            for ((start, length) in listOf(0L to 50_000L, 10_000L to 30_000L)) {
+                provider.part = start to length
+                val taken = (accept() as IntakeResult.Taken).attachment
+                assertArrayEquals(bytes.copyOfRange(start.toInt(), (start + length).toInt()), taken.file.readBytes())
+            }
+        } finally {
+            shared.delete()
+        }
+    }
+
+    @Test
     fun aProviderThatHangsHoldsNoCancelledCaller() = runBlocking {
         provider.name = "Report.pdf"
         // Before it opens anything, and in the middle of the bytes with the pipe left open.

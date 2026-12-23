@@ -46,10 +46,15 @@ class AttachmentIntake(
     suspend fun accept(content: PickedContent, origin: PickOrigin): IntakeResult {
         // Before the provider is asked anything: a purge while it thinks is one of this pick too.
         val generation = scratch.generation
-        return when (origin) {
+        val result = when (origin) {
             PickOrigin.PHOTO_LIBRARY -> photo(content, generation)
             PickOrigin.DOCUMENTS -> document(content, generation)
         }
+        // A provider can also hold up the end, once the copy is whole. The purge has deleted it.
+        if (scratch.generation != generation) {
+            return IntakeResult.Refused(if (origin == PickOrigin.PHOTO_LIBRARY) PHOTO_LOAD_FAILED else FILE_LOAD_FAILED)
+        }
+        return result
     }
 
     private suspend fun photo(content: PickedContent, generation: Int): IntakeResult {
