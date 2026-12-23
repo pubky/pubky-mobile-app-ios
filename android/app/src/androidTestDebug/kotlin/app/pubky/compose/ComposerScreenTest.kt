@@ -31,6 +31,7 @@ import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -56,6 +57,8 @@ import app.pubky.attachments.TestProvider
 import app.pubky.debug.SyntheticNexus
 import app.pubky.nexus.TimelinePost
 import app.pubky.ui.TestTags
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -64,8 +67,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /** The composer's screen by itself; `ComposerJourneyTest` has the app around it. */
 @RunWith(AndroidJUnit4::class)
@@ -88,6 +89,7 @@ class ComposerScreenTest {
         show(ComposerRig())
         node(TestTags.COMPOSER_TEXT).assertIsFocused()
         node(TestTags.COMPOSER_POST).assertIsNotEnabled()
+        assertSaidOnce(R.string.composer_publish_post)
         node(TestTags.COMPOSER_TEXT).performTextInput("Hello")
         pressBack()
         // The first one closes the keyboard, where the device shows one.
@@ -147,16 +149,20 @@ class ComposerScreenTest {
 
     @Test
     fun everythingIsInReachOnANarrowScreenWithTwiceTheTextSize() {
-        show(ComposerRig(), DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)) then DeviceConfigurationOverride.FontScale(2f))
+        show(ComposerRig(), largeText(480.dp), hasOwnInsets = true)
         node(TestTags.COMPOSER_TEXT).performTextInput("Hello")
         val fixed = listOf(TestTags.COMPOSER_CANCEL, TestTags.COMPOSER_POST, TestTags.COMPOSER_MENTION, TestTags.COMPOSER_COUNTER)
         val bounds = fixed.map { node(it).assertIsDisplayed().getBoundsInRoot() }
         bounds.forEach { assertTrue("$it", it.left >= 0.dp && it.right <= 320.dp && it.bottom <= 480.dp) }
         assertTrue("Cancel and Post lie apart", bounds[0].right <= bounds[1].left)
         assertTrue("so do @ and the counter", bounds[2].right <= bounds[3].left)
+        assertTitleIsWhole(R.string.composer_title_post)
         node(TestTags.COMPOSER_TAG_FIELD).performScrollTo().assertIsDisplayed()
+        val frame = node(TestTags.COMPOSER_TAG_FIELD).fetchSemanticsNode().size.height
+        val letters = textLayout(node(TestTags.COMPOSER_TAG_FIELD)).size.height
+        assertTrue("$letters px of letters in $frame", frame - letters >= with(compose.density) { 8.dp.roundToPx() })
         node(TestTags.COMPOSER_TEXT).performScrollTo().assertIsDisplayed()
-        // The people suggested leave the rest its half of what the device's keyboard leaves.
+        // The people suggested leave the rest its half.
         node(TestTags.COMPOSER_TEXT).performTextInput(" @Synthetic")
         waitFor { exists(TestTags.MENTION_SUGGESTIONS) }
         compose.waitForIdle()
@@ -168,7 +174,7 @@ class ComposerScreenTest {
 
     @Test
     fun attachmentsAreNamedAndInReachOnANarrowScreenWithTwiceTheTextSize() {
-        show(ComposerRig(), DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)) then DeviceConfigurationOverride.FontScale(2f))
+        show(ComposerRig(), largeText(480.dp), hasOwnInsets = true)
         val app = InstrumentationRegistry.getInstrumentation().targetContext
         val named = TestProvider(app).serve(ByteArray(3)).apply { name = "A song with a long name.mp3" }
         val refused = TestProvider(app).apply { name = "drawing.svg" }
@@ -205,7 +211,7 @@ class ComposerScreenTest {
 
     @Test
     fun addArticleIsInReachInLargeText() {
-        show(ComposerRig(), largeText(480.dp))
+        show(ComposerRig(), largeText(480.dp), hasOwnInsets = true)
         val row = listOf(TestTags.COMPOSER_MENTION, TestTags.COMPOSER_ADD_IMAGE, TestTags.COMPOSER_ADD_ARTICLE, TestTags.COMPOSER_COUNTER)
             .map { node(it).assertIsDisplayed().getBoundsInRoot() }
         row.zipWithNext { left, right -> assertTrue("$left $right", left.right <= right.left) }
@@ -225,7 +231,48 @@ class ComposerScreenTest {
             val fixed = listOf(TestTags.COMPOSER_CANCEL, TestTags.COMPOSER_POST).map { node(it).assertIsDisplayed().getBoundsInRoot() }
             assertTrue("$part $fixed", fixed[0].left >= 0.dp && fixed[0].right <= fixed[1].left && fixed[1].right <= 320.dp)
         }
-        assertEquals(string(R.string.composer_publish_article), described(TestTags.COMPOSER_POST))
+        assertSaidOnce(R.string.composer_publish_article)
+    }
+
+    @Test
+    fun anArticlesTitleIsWholeOnANarrowScreen() {
+        show(ComposerRig(), DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 480.dp)) then DeviceConfigurationOverride.FontScale(1f), hasOwnInsets = true)
+        assertTitleIsWhole(R.string.composer_title_post)
+        compose.runOnUiThread { rig.model.startArticle() }
+        waitFor { exists(TestTags.COMPOSER_ARTICLE_BODY) }
+        assertTitleIsWhole(R.string.composer_title_article)
+    }
+
+    /** What a phone on its side has over its keyboard: the line being typed is seen, with people suggested too, and the toolbar can be scrolled to. */
+    @Test
+    fun aPostKeepsItsCaretsLineOverTheKeyboardOnALowScreen() {
+        val low = DeviceConfigurationOverride.ForcedSize(DpSize(400.dp, STATUS_BAR + KEYBOARD + 122.dp))
+        show(ComposerRig(), low then DeviceConfigurationOverride.FontScale(1f), hasOwnInsets = true)
+        val text = TestTags.COMPOSER_TEXT
+        node(text).performTextInput("a ".repeat(200))
+        keyboard = KEYBOARD
+        waitFor { isCaretInSight(text) }
+        node(text).performTextInput("@Synthetic")
+        waitFor { exists(TestTags.MENTION_SUGGESTIONS) }
+        waitFor { isCaretInSight(text) }
+        val people = node(TestTags.MENTION_SUGGESTIONS).assertIsDisplayed().getBoundsInRoot()
+        assertTrue("$people", people.bottom - people.top >= 24.dp)
+        reach(TestTags.COMPOSER_MENTION)
+        keyboard = 0.dp
+        compose.waitForIdle()
+        node(text).assertIsFocused()
+        node(TestTags.COMPOSER_CANCEL).assertIsDisplayed()
+    }
+
+    private fun assertTitleIsWhole(title: Int) {
+        val shown = compose.onNodeWithText(string(title)).assertIsDisplayed()
+        assertFalse(string(title), textLayout(shown).hasVisualOverflow)
+    }
+
+    /** TalkBack reads a description and the label both, so one that repeats the label is said twice. */
+    private fun assertSaidOnce(label: Int) {
+        val config = node(TestTags.COMPOSER_POST).fetchSemanticsNode().config
+        assertEquals(listOf(string(label)), config[SemanticsProperties.Text].map { it.text } + config.getOrNull(SemanticsProperties.ContentDescription).orEmpty())
     }
 
     @Test
@@ -332,12 +379,17 @@ class ComposerScreenTest {
         keyboard = KEYBOARD
     }
 
+    private fun textLayout(text: SemanticsNodeInteraction): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        val config = text.fetchSemanticsNode().config
+        compose.runOnUiThread { checkNotNull(config[SemanticsActions.GetTextLayoutResult].action)(layouts) }
+        return layouts.single()
+    }
+
     /** Where the caret's line is, and what is seen of the field. */
     private fun caretLine(field: String): Pair<Rect, Rect> {
         val node = node(field).fetchSemanticsNode()
-        val layouts = mutableListOf<TextLayoutResult>()
-        compose.runOnUiThread { checkNotNull(node.config[SemanticsActions.GetTextLayoutResult].action)(layouts) }
-        val caret = layouts.single().getCursorRect(node.config[SemanticsProperties.TextSelectionRange].end)
+        val caret = textLayout(node(field)).getCursorRect(node.config[SemanticsProperties.TextSelectionRange].end)
         val top = node.positionInRoot.y + caret.top
         return Rect(0f, top, 1f, top + caret.height) to node.boundsInRoot
     }
@@ -417,7 +469,7 @@ class ComposerScreenTest {
 
     private fun largeText(height: Dp) = DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, height)) then DeviceConfigurationOverride.FontScale(2f)
 
-    /** The insets of a status bar and of [keyboard], in the place of the device's. */
+    /** The insets of a status bar and of [keyboard], in the place of the device's, whose own keyboard would leave these forced sizes hardly a line. */
     private fun insets(): WindowInsetsCompat = with(compose.density) {
         WindowInsetsCompat.Builder()
             .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, STATUS_BAR.roundToPx(), 0, 0))

@@ -48,10 +48,10 @@ import java.util.Locale
 /**
  * What rides above the keyboard (iOS `ComposerAccessoryBar`): the last failure or what
  * was not attached, then the people suggested for the mention being typed, or
- * else the toolbar with `@`, "Add image", "Add article" and the counter, none of which an article has. A person chosen and `@` go back to the text ([toText]).
+ * else the toolbar. An article has none, and on a low screen ([isLow]) it scrolls with the text. A person chosen and `@` go back to the text ([toText]).
  */
 @Composable
-internal fun ComposerBar(model: ComposerModel, pickers: ComposerPickers, modifier: Modifier, toText: () -> Unit) {
+internal fun ComposerBar(model: ComposerModel, pickers: ComposerPickers, isLow: Boolean, modifier: Modifier, toText: () -> Unit) {
     Column(modifier.fillMaxWidth()) {
         HorizontalDivider(thickness = Dp.Hairline, color = PubkyColors.Border)
         val suggested = model.mentions.suggestions
@@ -70,14 +70,15 @@ internal fun ComposerBar(model: ComposerModel, pickers: ComposerPickers, modifie
             )
         }
         when {
-            suggested.isNotEmpty() -> Suggestions(suggested) { if (model.choose(it)) toText() }
-            !model.isArticle -> Toolbar(model, pickers, toText)
+            suggested.isNotEmpty() -> Suggestions(suggested, isLow) { if (model.choose(it)) toText() }
+            !model.isArticle && !isLow -> ComposerToolbar(model, pickers, toText)
         }
     }
 }
 
+/** `@`, "Add image", "Add article" and the counter, none of which an article has. */
 @Composable
-private fun Toolbar(model: ComposerModel, pickers: ComposerPickers, toText: () -> Unit) {
+internal fun ComposerToolbar(model: ComposerModel, pickers: ComposerPickers, toText: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = Spacing.s2),
@@ -126,8 +127,9 @@ private fun Toolbar(model: ComposerModel, pickers: ComposerPickers, toText: () -
 
 /** The people suggested, up to four at once (iOS `MentionSuggestionsView`). A flagged person's picture is covered here too. */
 @Composable
-private fun Suggestions(people: List<NexusUserDetails>, choose: (NexusUserDetails) -> Unit) {
-    val rowHeight = 48.dp * maxOf(1f, LocalDensity.current.fontScale)
+private fun Suggestions(people: List<NexusUserDetails>, isLow: Boolean, choose: (NexusUserDetails) -> Unit) {
+    // Where there is room for hardly one of them, the name is at its top.
+    val rowHeight = if (isLow) 48.dp else 48.dp * maxOf(1f, LocalDensity.current.fontScale)
     val action = stringResource(R.string.composer_a11y_mentions)
     LazyColumn(Modifier.fillMaxWidth().heightIn(max = rowHeight * VISIBLE_ROWS).testTag(TestTags.MENTION_SUGGESTIONS)) {
         items(people, key = { it.id }) { user ->
