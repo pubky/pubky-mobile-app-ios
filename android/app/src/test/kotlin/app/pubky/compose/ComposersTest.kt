@@ -161,6 +161,10 @@ class ComposersTest {
     }
 
     @Test
+    fun aNoticeIsNotPrinted() =
+        assertEquals("PublishNotice(<redacted>)", PublishNotice(Kind.POST, someTagsFailed = false, target = PostLink.Post(VIEWER, "P")).toString())
+
+    @Test
     fun aNoticeOffersWhatIsNotThereAlready() {
         val answered = nexusPost("P", FRIEND)
         val new = PostLink.Post(VIEWER, "N")

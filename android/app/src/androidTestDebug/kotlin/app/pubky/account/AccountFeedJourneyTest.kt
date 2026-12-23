@@ -70,6 +70,7 @@ class AccountFeedJourneyTest {
 
     /** Not snapshot state: another one stands for another process, which the old screens never see. */
     private lateinit var feeds: AccountFeed
+    private val writes = ScriptedWrites(latencyMillis = 0, ScriptedWrites.Script.SLOW)
     private val scope = MainScope()
     private val restoration = StateRestorationTester(compose)
 
@@ -90,7 +91,7 @@ class AccountFeedJourneyTest {
         repository,
         SyntheticNexus.CONFIGURATION.moderation,
         pictures,
-        composers = ScriptedWrites(latencyMillis = 0, ScriptedWrites.Script.SLOW).composers(ComposerDraftStore(File(cacheRoot, "drafts")), scope),
+        composers = writes.composers(ComposerDraftStore(File(cacheRoot, "drafts")), scope),
     )
 
     private fun AccountFeed.signedIn(epoch: Long) = follow(
@@ -119,6 +120,7 @@ class AccountFeedJourneyTest {
                 waitFor { exists(TestTags.COMPOSER_TEXT) }
                 compose.onNodeWithTag(TestTags.COMPOSER_TEXT).performTextInput("Hello")
                 compose.onNodeWithTag(TestTags.COMPOSER_POST).performClick()
+                waitFor { writes.sent.isNotEmpty() }
             },
             TestTags.LEAVE to {
                 scrollTo(link)

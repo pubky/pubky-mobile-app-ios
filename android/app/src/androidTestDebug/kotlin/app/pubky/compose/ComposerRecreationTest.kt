@@ -16,6 +16,8 @@ import app.pubky.debug.ScriptedWrites
 import app.pubky.ui.TestTags
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -45,10 +47,7 @@ class ComposerRecreationTest {
     @Test
     fun aRebuiltActivityHasTheSameComposerAndAFailedPostIsTriedAgainFromIt() {
         val sentBefore = application.scriptedWrites.sent.size
-        val opened = ActivityScenario.launch<MainActivity>(Intent(application, MainActivity::class.java).putExtra(ScriptedWrites.EXTRA, "failOnce")).also { scenario = it }
-        waitFor { exists(TestTags.HOME_COMPOSE) }
-        compose.onNodeWithTag(TestTags.HOME_COMPOSE).performClick()
-        waitFor { exists(TestTags.COMPOSER_TEXT) }
+        val opened = open(ScriptedWrites.Script.FAIL_ONCE)
         compose.onNodeWithTag(TestTags.COMPOSER_TEXT).performTextInput("Half a tho")
         opened.recreate()
         waitFor { exists(TestTags.COMPOSER_TEXT) }
@@ -66,6 +65,50 @@ class ComposerRecreationTest {
         val sent = application.scriptedWrites.sent.drop(sentBefore)
         assertEquals(2, sent.size)
         assertEquals(1, sent.distinct().size)
+    }
+
+    @Test
+    fun aPublishOutlivesTheActivityItWasStartedIn() {
+        val sentBefore = application.scriptedWrites.sent.size
+        val opened = open(ScriptedWrites.Script.SLOW)
+        compose.onNodeWithTag(TestTags.COMPOSER_TEXT).performTextInput("On its way")
+        compose.onNodeWithTag(TestTags.COMPOSER_POST).performClick()
+        waitFor { application.scriptedWrites.sent.size > sentBefore }
+        opened.recreate()
+        waitFor { exists(TestTags.SCREEN_COMPOSER) }
+        assertTrue("still on its way", isPublishing())
+        assertFalse(exists(TestTags.PUBLISH_NOTICE))
+
+        waitFor { exists(TestTags.PUBLISH_NOTICE) }
+        assertEquals("one notice", 1, compose.onAllNodesWithTag(TestTags.PUBLISH_NOTICE).fetchSemanticsNodes().size)
+        waitFor { !exists(TestTags.SCREEN_COMPOSER) }
+        assertEquals("one request", 1, application.scriptedWrites.sent.size - sentBefore)
+        // It goes by itself, and neither it nor the composer is there for the next activity.
+        waitFor { !exists(TestTags.PUBLISH_NOTICE) }
+        opened.recreate()
+        waitFor { exists(TestTags.HOME_COMPOSE) }
+        compose.waitForIdle()
+        assertFalse(exists(TestTags.PUBLISH_NOTICE))
+        assertFalse(exists(TestTags.SCREEN_COMPOSER))
+        assertEquals(1, application.scriptedWrites.sent.size - sentBefore)
+    }
+
+    /** The debug app with an empty composer, whose post meets [script]. */
+    private fun open(script: ScriptedWrites.Script): ActivityScenario<MainActivity> {
+        val intent = Intent(application, MainActivity::class.java).putExtra(ScriptedWrites.EXTRA, script.value)
+        val opened = ActivityScenario.launch<MainActivity>(intent).also { scenario = it }
+        waitFor { exists(TestTags.HOME_COMPOSE) }
+        compose.onNodeWithTag(TestTags.HOME_COMPOSE).performClick()
+        waitFor { exists(TestTags.COMPOSER_TEXT) }
+        return opened
+    }
+
+    private fun isPublishing(): Boolean {
+        var isPublishing = false
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            isPublishing = application.container.feed(application)?.composers?.open?.isPublishing == true
+        }
+        return isPublishing
     }
 
     private fun typed() = compose.onNodeWithTag(TestTags.COMPOSER_TEXT).fetchSemanticsNode().config[SemanticsProperties.EditableText].text

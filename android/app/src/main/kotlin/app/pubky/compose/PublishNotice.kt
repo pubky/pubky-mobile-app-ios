@@ -67,6 +67,8 @@ data class PublishNotice(
         else -> copy(target = null)
     }
 
+    override fun toString(): String = "PublishNotice(<redacted>)"
+
     companion object {
         fun of(published: ComposerModel.Published, context: ComposeContext): PublishNotice {
             val (kind, target) = when (context) {

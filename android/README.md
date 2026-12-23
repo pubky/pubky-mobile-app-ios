@@ -1814,8 +1814,8 @@ closes, a publish sends nothing more, and an answer that comes late records noth
   the draft has been read. So there is one place for each case, and an older text cannot replace a newer one. A process killed in the
   foreground loses what was typed since the last save, as on iOS.
 
-Tests: `ComposersTest` (JVM); `ComposerJourneyTest`, `ComposerRecreationTest` in the debug app itself, and `AccountFeedJourneyTest` for a login that ends
-while a post is on its way (CI's emulator).
+Tests: `ComposersTest` (JVM); `ComposerJourneyTest`, `ComposerRecreationTest` in the debug app itself, also while a post is on its way, and
+`AccountFeedJourneyTest` for a login that ends meanwhile (CI's emulator).
 
 ### What Nexus does not know yet
 
