@@ -84,18 +84,21 @@ class Bookmarks(
         }
     }
 
-    /** The addresses of what is saved, read anew, for a list of them ([NexusRepository.fetchBookmarked]). */
+    /**
+     * The addresses of what is saved, read anew, for a list of them ([NexusRepository.fetchBookmarked]). Once the login has ended nobody gets
+     * them, however late the homeserver answers: whoever asks for posts by them would tell Nexus after the sign-out.
+     */
     suspend fun addresses(): List<String> {
         val addresses = try {
             store.saved()
         } catch (_: WriteException) {
-            throw NexusException.Network()
+            throw if (reader.isOpen) NexusException.Network() else NexusException.Cancelled()
         }
-        if (reader.isOpen) {
-            // A choice made in this login wins over the list, which may have been read before it was written.
-            val (saved, removed) = entries.filterKeys { it !in pending }.entries.partition { it.value.isSaved }
-            listed = NexusRepository.compositeIds(addresses).toSet() - removed.map { it.key }.toSet() + saved.map { it.key }
-        }
+        if (!reader.isOpen) throw NexusException.Cancelled()
+        // A choice made in this login wins over the list, which may have been read before it was written. One still on its way is settled by
+        // its answer ([toggle]).
+        val (saved, removed) = entries.filterKeys { it !in pending }.entries.partition { it.value.isSaved }
+        listed = NexusRepository.compositeIds(addresses).toSet() - removed.map { it.key }.toSet() + saved.map { it.key }
         return addresses
     }
 
@@ -139,7 +142,8 @@ class Bookmarks(
      * How many posts the viewer has saved: as many as their homeserver lists, with the presses still on their way. Until that was read it is
      * what Nexus [reported], and while presses are recent the count from before them with those. Null while none is known.
      *
-     * iOS lays its presses over Nexus's count also when the list is known. Nexus keeps no count of private bookmarks any more and says 0.
+     * iOS, too, counts what the homeserver lists once it has read that, but for the time of a hold with a base shows the cached count of Nexus
+     * from before it with the presses. Nexus keeps no count of private bookmarks any more and says 0.
      */
     fun count(reported: Long?): Long? {
         if (!reader.isOpen) return null
@@ -203,13 +207,19 @@ class Bookmarks(
                 // Once the login has ended nothing comes back ([end]).
                 if (!isAccepted && reader.isOpen) {
                     entries = if (previous == null) entries - id else entries + (id to previous)
+                    // A list that was read meanwhile left this post as it found it, and may be from before the earlier choice.
+                    if (previous != null) list(id, previous.isSaved)
                     if (counted?.hold == holds) hold = hold?.let { it.copy(delta = it.delta - counted.change) }
                 }
             }
-            if (isAccepted) listed = listed?.let { if (adds) it + id else it - id }
+            if (isAccepted) list(id, adds)
             if (opened?.id == id) told = notice(adds, isAccepted)
             if (isAccepted) reader.forget(bookmarkKeys(id, reader.viewer))
         }
+    }
+
+    private fun list(id: String, isSaved: Boolean) {
+        listed = listed?.let { if (isSaved) it + id else it - id }
     }
 
     private fun notice(adds: Boolean, isAccepted: Boolean) = BookmarkNotice(

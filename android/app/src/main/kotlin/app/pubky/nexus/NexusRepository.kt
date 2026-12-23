@@ -197,6 +197,11 @@ class NexusRepository(
             }
         }
 
+        /** Ends the fetch once the cache has moved on from [epoch]. */
+        fun requireOwner() {
+            if (cache.epoch() != epoch) throw NexusException.Cancelled()
+        }
+
         /**
          * Stores everything in one step of the cache ([NexusCache.writeAll]). A fetch cancelled before this starts
          * stores nothing; once it has started, it stores everything, never a part, even if the caller is cancelled
@@ -268,10 +273,15 @@ class NexusRepository(
      * Nexus is asked for the posts alone, by id, and for all of them each time, as only they say when they were indexed. The first page is
      * stored under [epoch] as [fetchTimeline] stores. [TimelinePage.returned] is counted after what Nexus does not know, answers malformed
      * or repeats is out, so none of that makes a page short, which would end the list.
+     *
+     * The ids say what the viewer saved: once their login has ended ([epoch]), no more of them is sent, and it ends with
+     * [NexusException.Cancelled].
      */
     suspend fun fetchBookmarked(filter: FeedFilter, uris: List<String>, viewer: String, skip: Int = 0, epoch: Long? = null): TimelinePage {
         val pending = epoch?.let { Pending(it) } ?: Pending()
-        val listed = postsByIds(compositeIds(uris), viewer)
+        val saved = postsByIds(compositeIds(uris), viewer, pending)
+        pending.requireOwner()
+        val listed = saved
             .distinctBy { it.details.compositeId }
             .filter { (it.details.kind == FeedKind.COLLECTIONS.kind) == (filter.kind == FeedKind.COLLECTIONS) }
             .sortedByDescending { it.details.indexedAt }
@@ -706,10 +716,11 @@ class NexusRepository(
             NexusUsersByIdsBody(userIds = ids, viewerId = viewer, depth = 0),
         ).distinctBy { it.details.id }
 
-    /** `posts/by_ids` in chunks; within the result the first of a repeated post wins. */
-    private suspend fun postsByIds(ids: List<String>, viewer: String?): List<NexusPost> {
+    /** `posts/by_ids` in chunks, with [owner] each only while the cache is still its; within the result the first of a repeated post wins. */
+    private suspend fun postsByIds(ids: List<String>, viewer: String?, owner: Pending? = null): List<NexusPost> {
         val posts = mutableListOf<NexusPost>()
         for (chunk in ids.chunked(NexusPolicy.BY_IDS_CHUNK)) {
+            owner?.requireOwner()
             posts += client.postLossy(
                 NexusSerializers.post,
                 endpoints.postsByIds,

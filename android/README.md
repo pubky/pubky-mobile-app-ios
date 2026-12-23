@@ -2509,8 +2509,9 @@ collections in the Collections destination come in later slices. A shell that ca
 Where it departs from iOS:
 
 - iOS reads every file of the directory. Here only the names are, but for hashes.
-- iOS adds the viewer's presses to the count Nexus keeps, which does not count private bookmarks: with 5 saved, one more shows 1. Here the homeserver's list is counted once
-  it is known. As on iOS that includes followed collections, which the list leaves out.
+- **The count after a press.** Both apps count the homeserver's list once it is known, followed collections included, which the list of bookmarks leaves out. For 15 minutes
+  after a press iOS shows the cached count of Nexus from before it plus the presses instead, when it has one; Nexus does not count private bookmarks, so with 5 saved and a
+  cached count of 0, one more shows 1. Here the homeserver's list counts then too.
 - The homeserver's list, read once for the pills, is read again whenever the Bookmarks list loads.
 - Nothing is shown, sent or dropped once the login has ended.
 

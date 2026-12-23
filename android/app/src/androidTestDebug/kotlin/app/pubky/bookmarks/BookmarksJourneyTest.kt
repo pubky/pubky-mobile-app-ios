@@ -23,8 +23,6 @@ import androidx.compose.ui.test.performScrollToKey
 import androidx.compose.ui.test.then
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.height
-import androidx.compose.ui.unit.width
 import androidx.navigation.compose.rememberNavController
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -170,9 +168,13 @@ class BookmarksJourneyTest {
     private fun spoken(): List<String> =
         node(TestTags.postCard(post)).fetchSemanticsNode().config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
 
+    /** In 48 dp to touch: Material draws its icon buttons in 40 and takes touches around them. */
     private fun assertLargeEnough(tag: String, within: Float? = null) {
+        val control = node(tag).fetchSemanticsNode()
+        val least = with(control.layoutInfo.density) { 48.dp.toPx() } - 1f
+        val touched = control.touchBoundsInRoot
+        assertTrue("$tag $touched, at least $least", touched.width >= least && touched.height >= least)
         val bounds = node(tag).getUnclippedBoundsInRoot()
-        assertTrue("$tag $bounds", bounds.width >= 48.dp && bounds.height >= 48.dp)
         if (within != null) assertTrue("$tag $bounds", bounds.left >= 0.dp && bounds.right <= within.dp)
     }
 

@@ -40,6 +40,7 @@ import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
 import app.pubky.nexus.NexusEndpoints
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusPolicy
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTag
 import app.pubky.nexus.NexusUser
@@ -339,6 +340,44 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         assertFalse(bookmarks.isSaved(post))
         assertNull(bookmarks.count(reported = 1))
         assertEquals(emptyList<TimelinePost>(), bookmarks.onTop(Bookmarks.bookmarksFilter(), emptyList()))
+    }
+
+    /** The sign-out comes while the homeserver still lists what is saved, or while Nexus answers for the first ids of many. */
+    @Test
+    fun noBookmarkIsAskedOfNexusAfterASignOut() {
+        for (isListed in listOf(false, true)) {
+            onProcess { process ->
+                val session = restore(process, session())
+                val urls = (1..NexusPolicy.BY_IDS_CHUNK + 1).map { FakeSocialObjects().bookmarkUrl(PUBKY, "pubky://$AUTHOR/pub/social/v1/posts/SAVED$it") }
+                val listing = CompletableDeferred<Unit>()
+                session.listing = { directory -> listing.await().let { urls.filter { it.startsWith(directory) } } }
+                nexus.postsById = { asked -> Answer.Body(asked.joinToString(",", "[", "]") { Fixtures.postJson(AUTHOR, it.substringAfter(':'), indexedAt = 1) }) }
+                val feed = checkNotNull(process.feed)
+                val bookmarks = checkNotNull(feed.composers?.bookmarks)
+                val late = process.scope.async {
+                    runCatching {
+                        feed.reader.read { repository, epoch ->
+                            repository.fetchBookmarked(Bookmarks.bookmarksFilter(), bookmarks.addresses(), PUBKY, epoch = epoch)
+                        }
+                    }
+                }
+                runCurrent()
+                nexus.hold { true }
+                if (isListed) listing.complete(Unit)
+                runCurrent()
+                val before = nexus.requests.size
+                assertEquals(if (isListed) 1 else 0, nexus.requests.count { "posts/by_ids" in it.url })
+
+                process.graph.engine.signOut()
+                runCurrent()
+                listing.complete(Unit)
+                nexus.releaseHeld()
+                runCurrent()
+                assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
+                assertEquals("nothing more is asked", emptyList<String>(), nexus.requests.drop(before).map { it.url })
+                nexus.requests.clear()
+            }
+        }
     }
 
     /** After a refused grant, so that nothing but the end of the login separates the two: the cache stays the account's. */

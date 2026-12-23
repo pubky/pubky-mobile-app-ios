@@ -8,12 +8,14 @@ import app.pubky.compose.VIEWER
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.FeedKind
 import app.pubky.nexus.FeedReach
+import app.pubky.nexus.NexusException
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository.Key
 import app.pubky.nexus.TimelinePost
 import app.pubky.rustadapter.GrantException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.builtins.serializer
@@ -152,6 +154,35 @@ class BookmarksTest {
         val reads = rig.session.reads.size
         rig.bookmarks.sync()
         assertEquals("once for the login", reads, rig.session.reads.size)
+    }
+
+    /** A list from before a choice of this login comes back while the opposite press is on its way, which is then refused. */
+    @Test
+    fun aRefusedPressLeavesTheCountAtTheEarlierChoiceWhateverWasListedMeanwhile() {
+        for (savedFirst in listOf(true, false)) {
+            bookmarksTest(disk.newFolder()) { rig ->
+                if (!savedFirst) rig.store(post.id)
+                val shown = if (savedFirst) post else post.savedAccordingToNexus()
+                val listing = CompletableDeferred<Unit>()
+                val before = rig.session.stored.keys.toList()
+                rig.session.listing = { listing.await().let { before } }
+                rig.bookmarks.sync()
+                rig.bookmarks.toggle(shown)
+                assertTrue(rig.bookmarks.isSaved(shown) == savedFirst && !rig.bookmarks.isPending(shown))
+
+                val answer = CompletableDeferred<Unit>()
+                rig.session.beforeWrite = { answer.await().let { throw GrantException.Server(500) } }
+                rig.bookmarks.toggle(shown)
+                listing.complete(Unit)
+                runCurrent()
+                assertTrue(rig.bookmarks.isPending(shown))
+                assertEquals("with the press on its way", if (savedFirst) 0L else 1L, rig.bookmarks.count(reported = 0))
+                answer.complete(Unit)
+                runCurrent()
+                assertEquals(savedFirst, rig.bookmarks.isSaved(shown))
+                assertEquals("as many as are saved", if (savedFirst) 1L else 0L, rig.bookmarks.count(reported = 0))
+            }
+        }
     }
 
     @Test
@@ -342,6 +373,25 @@ class BookmarksTest {
                 rig.bookmarks.openSheet(post)
                 assertNull(rig.bookmarks.sheet)
                 assertEquals(sent, rig.sent.size)
+            }
+        }
+    }
+
+    /** Whoever asked would send them to Nexus. */
+    @Test
+    fun aListThatIsLateForItsLoginIsGivenToNobody() {
+        for (isRefused in listOf(false, true)) {
+            bookmarksTest(disk.newFolder()) { rig ->
+                rig.store(post.id)
+                val listing = CompletableDeferred<Unit>()
+                val stored = rig.session.stored.keys.toList()
+                rig.session.listing = { listing.await().let { if (isRefused) throw GrantException.Network() else stored } }
+                val late = async { runCatching { rig.bookmarks.addresses() } }
+                runCurrent()
+                rig.own.reader.close()
+                rig.bookmarks.end()
+                listing.complete(Unit)
+                assertTrue("${late.await()}", late.await().exceptionOrNull() is NexusException.Cancelled)
             }
         }
     }
