@@ -61,7 +61,7 @@ class SocialObjectsContractTest {
     fun aPostNamesItsFilesInOrderAndThenNeedsNoText() {
         val files = listOf(PostFile(OTHER_MEDIA, "b.bin"), PostFile(MEDIA, "a.png"))
         val stored = mintedNow({ listOf(it.id, it.editId) }) { objects.createPost(AUTHOR, "", "image", null, null, files) }.json
-        val attachments = files.joinToString(",") { """{"uri":"${it.url}","alt":null,"name":"${it.name}"}""" }
+        val attachments = files.joinToString(",") { """{"uri":"${it.url}","name":"${it.name}"}""" }
         assertEquals("""{"content":"","kind":"image","parent":null,"embed":null,"attachments":[$attachments]}""", stored)
         assertInvalid("a post of eleven files") { objects.createPost(AUTHOR, "", "file", null, null, List(11) { files[0] }) }
         assertFalse("no file is printed", "a.png" in files.toString())
