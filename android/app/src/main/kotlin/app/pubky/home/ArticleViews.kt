@@ -66,6 +66,7 @@ import app.pubky.ui.rememberPicture
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
 import app.pubky.ui.theme.Spacing
+import java.io.File
 
 /**
  * An article in a list, in a repost and above a reply (iOS `ArticleCardView`, web `PostArticle`): the newspaper icon and the
@@ -96,7 +97,10 @@ internal fun ArticleCard(
         if (excerpt != null) {
             PostText(excerpt, mentionNames, links, maxLines = EXCERPT_LINES, modifier = Modifier.testTag(TestTags.ARTICLE_EXCERPT))
         }
-        if (cover != null) ArticlePicture(cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).spokenText(spokenCover))
+        if (cover != null) {
+            val file = localFile(remember(article, details) { PostCovers.coverAddress(article, details) })
+            ArticlePicture(cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).spokenText(spokenCover), file)
+        }
     }
 }
 
@@ -159,7 +163,9 @@ internal fun ArticleTop(post: TimelinePost, article: OpenArticle, now: Long, ope
             color = PubkyColors.Foreground,
             modifier = Modifier.testTag(TestTags.ARTICLE_TITLE).semantics(mergeDescendants = true) { heading() },
         )
-        if (article.cover != null) ArticlePicture(article.cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).picture(spokenCover))
+        if (article.cover != null) {
+            ArticlePicture(article.cover, COVER_SHAPE, Modifier.testTag(TestTags.ARTICLE_COVER).picture(spokenCover), localFile(article.coverAddress))
+        }
     }
 }
 
@@ -271,10 +277,10 @@ private fun BlockText(
     ) { around { PostText(text, mentionNames, links, maxLines = Int.MAX_VALUE, style = style, color = color) } }
 }
 
-/** A picture cropped to [shape]; its place stays while it loads and when it fails. */
+/** A picture cropped to [shape], from [file] if the device has it; its place stays while it loads and when it fails. */
 @Composable
-private fun ArticlePicture(url: String, shape: Float, modifier: Modifier) =
-    Picture(rememberPicture(url, PICTURE_POINTS), ContentScale.Crop, modifier.fillMaxWidth().aspectRatio(shape).clip(CardShape).background(PubkyColors.Secondary))
+private fun ArticlePicture(url: String, shape: Float, modifier: Modifier, file: File? = null) =
+    Picture(rememberPicture(url, PICTURE_POINTS, file), ContentScale.Crop, modifier.fillMaxWidth().aspectRatio(shape).clip(CardShape).background(PubkyColors.Secondary))
 
 private fun Modifier.quoteBar(): Modifier = drawBehind {
     val width = 2.dp.toPx()

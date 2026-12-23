@@ -60,6 +60,19 @@ object ArticleMarkdown {
             .flatMap { raw -> InlineMarkdown.parse(raw.text, Labels(parser.definitions)).mapNotNull { it.image } }
     }
 
+    /**
+     * The plain text in [body], a piece for each run of it, in order: of paragraphs, list items and quotes, without what is emphasized, code,
+     * HTML, a link's or an image's.
+     */
+    fun plainTexts(body: String): List<String> {
+        if (isTooLong(body)) return emptyList()
+        val parser = Parser().apply { parse(lines(body), Kind.Text, depth = 0) }
+        return parser.raws.filter { it.kind.holdsText && it.kind !is Kind.Heading }
+            .flatMap { raw -> InlineMarkdown.parse(raw.text, Labels(parser.definitions)) }
+            .filter { it.marks.isEmpty() && it.address == null && it.image == null && !it.isHtml }
+            .map { it.text }
+    }
+
     private fun isTooLong(body: String): Boolean =
         body.length > 2 * MAX_BODY_CODE_POINTS || body.codePointCount(0, body.length) > MAX_BODY_CODE_POINTS
 

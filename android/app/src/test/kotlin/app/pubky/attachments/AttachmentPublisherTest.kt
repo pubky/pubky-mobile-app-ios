@@ -6,6 +6,7 @@ import app.pubky.compose.PostWriteService
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.TagOutcome
 import app.pubky.compose.WriteException
+import app.pubky.posttext.ArticleContent
 import app.pubky.rustadapter.GrantException
 import app.pubky.session.FakeSession
 import app.pubky.session.PUBKY
@@ -173,6 +174,61 @@ class AttachmentPublisherTest {
         assertEquals(403, (again.failure as WriteException.TryAgain).status)
         assertEquals(emptyList<String>(), session.deletes())
         assertTrue(url("a") in session.stored)
+    }
+
+    // An article's cover
+
+    private suspend fun publishArticle(cover: Attachment = file("cover", "image/jpeg")) =
+        publisher.publish(listOf(cover)) { posts.prepareArticle("Title", "Body #tag", it.single()) }
+
+    private fun coverOf(post: PreparedPost) = ArticleContent.parse(post.content)?.coverImage
+
+    @Test
+    fun aCoverIsPreparedAndUploadedBeforeTheArticleThatNamesIt() = runTest {
+        val published = publishArticle(OriginalPicture(File("raw")))
+        val post = published.post
+        assertEquals(listOf(url("clean"), post.version.versionUrl, objects.tagUrl(PUBKY, post.version.url, "tag")), session.puts())
+        assertEquals(url("clean"), coverOf(post))
+        assertEquals("the original is never uploaded", listOf("raw"), sanitized)
+        assertEquals(emptyList<String>(), post.attachments)
+        assertEquals(PostKind.ARTICLE, post.kind)
+    }
+
+    @Test
+    fun aRefusedArticleTakesItsCoverBack() = runTest {
+        answerPostsWith(GrantException.Server(400))
+        assertFails<WriteException.TryAgain> { publishArticle() }
+        assertEquals(listOf(url("cover")), session.deletes())
+        assertTrue(session.stored.isEmpty())
+        answerAgain()
+        val post = publishArticle().post
+        assertEquals(setOf(url("cover"), post.version.versionUrl, objects.tagUrl(PUBKY, post.version.url, "tag")), session.stored.keys)
+    }
+
+    @Test
+    fun anArticleWhoseAnswerIsLostIsSentAgainAndItsCoverIsNot() = runTest {
+        answerPostsWith(GrantException.Network(), isStored = true)
+        val kept = assertFails<PostOutcomeUnknownException> { publishArticle() }
+        answerAgain()
+        assertEquals(kept.post, publisher.resend(kept).post)
+        assertEquals("one upload", 1, session.puts().count { it == url("cover") })
+        assertEquals("one article", 1, session.stored.keys.count(::isPost))
+        assertEquals(emptyList<String>(), session.deletes())
+    }
+
+    @Test
+    fun aLoginThatEndsWhileACoverIsUploadedSendsNoArticle() = runTest {
+        val next = FakeSession(PUBKY)
+        session.afterWrite = { holder.install(next) }
+        assertFails<WriteException.NotSignedIn> { publishArticle() }
+        assertEquals(listOf(url("cover")), session.writes.map { it.url })
+        assertTrue(next.writes.isEmpty() && next.probes.isEmpty())
+    }
+
+    @Test
+    fun anArticleThatCannotBePublishedUploadsNoCover() = runTest {
+        assertFails<WriteException.Rejected> { publisher.publish(listOf(file("cover"))) { posts.prepareArticle("Title", " ", it.single()) } }
+        assertTrue(session.probes.isEmpty() && session.writes.isEmpty())
     }
 
     // Two posts with one file

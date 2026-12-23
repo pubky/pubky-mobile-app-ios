@@ -9,17 +9,18 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.text.BreakIterator
 import java.util.Locale
 
-/** The kind of a post made of text, or of one whose text can be edited, as social v1 names it. */
+/** The kind of a post the app writes, as social v1 names it. */
 enum class PostKind(val wire: String) {
     NOTE("note"),
     LINK("link"),
     VIDEO("video"),
     IMAGE("image"),
     FILE("file"),
+    ARTICLE("article"),
 }
 
-/** Whether the composer writes posts of the kind Nexus calls [kind], and so can edit one. */
-internal fun isComposerKind(kind: String): Boolean = PostKind.entries.any { it.wire == v1Kind(kind) }
+/** Whether the composer writes posts of the kind Nexus calls [kind], and so can edit one. An article has no editor yet. */
+internal fun isComposerKind(kind: String): Boolean = PostKind.entries.any { it != PostKind.ARTICLE && it.wire == v1Kind(kind) }
 
 /** The specs' limits a composer needs, from the crate's own list ([from]), so that a specs bump is followed. */
 data class ComposeLimits(
@@ -31,6 +32,10 @@ data class ComposeLimits(
     val tagLength: Int = 20,
     /** Files of one post. */
     val attachments: Int = 10,
+    /** Of an article's title: [ComposeRules.length], which is never less than what the specs count. */
+    val articleTitle: Int = 100,
+    /** Of its body, in the same way. */
+    val articleBody: Int = 50_000,
 ) {
     companion object {
         /** A limit the list lacks is today's, as on iOS. */
@@ -42,6 +47,8 @@ data class ComposeLimits(
                 tags = limit("feedTagsMaxCount") ?: 5,
                 tagLength = limit("tagLabelMaxLength") ?: 20,
                 attachments = limit("postAttachmentsMaxCount") ?: 10,
+                articleTitle = limit("articleTitleMaxLength") ?: 100,
+                articleBody = limit("articleBodyMaxLength") ?: 50_000,
             )
         }
     }

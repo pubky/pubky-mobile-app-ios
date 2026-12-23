@@ -92,14 +92,15 @@ object PostContentParser {
      * The hashtags typed in [content], without their `#`, in order and as written: exactly those [parse] shows as hashtags
      * (iOS `hashtagLabels(in:)`). A link into the app's search, which is also shown as `#tag`, is not one.
      */
-    fun hashtagLabels(content: String): List<String> {
-        if (isTooLong(content)) return emptyList()
-        return InlineMarkdown.parse(unfoldLinks(content))
+    fun hashtagLabels(content: String): List<String> = if (isTooLong(content)) emptyList() else readHashtagLabels(content)
+
+    /** [hashtagLabels] whatever the length, for a part of an article, which has a limit of its own. */
+    internal fun readHashtagLabels(content: String): List<String> =
+        InlineMarkdown.parse(unfoldLinks(content))
             .filter { it.address == null && TextStyleMark.CODE !in it.marks }
             .flatMap { run -> shownTokens(run.text, InAppLinkResolver.PRODUCTION, hashtags = true) }
             .filter { it.isHashtag }
             .map { it.run.text.drop(1) }
-    }
 
     /** [parse] whatever the length, for a part of an article, which has a limit of its own. */
     internal fun read(content: String, resolver: InAppLinkResolver = InAppLinkResolver.PRODUCTION): RichText {

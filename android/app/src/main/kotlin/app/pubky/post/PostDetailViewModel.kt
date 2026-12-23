@@ -71,6 +71,8 @@ class PostDetailViewModel(
     private val reading: CoroutineDispatcher = Dispatchers.Default,
     /** Whether [seed] is the app's own copy of what the viewer has just published. */
     private var seedIsLocal: Boolean = false,
+    /** A post as Nexus gave it, with the text the viewer's own edit gave it since: what an article is read from. */
+    private val edited: (TimelinePost) -> TimelinePost = { it },
 ) : ViewModel() {
     internal val compositeId = "${link.author}:${link.id}"
 
@@ -131,6 +133,22 @@ class PostDetailViewModel(
         return ScrollAnchor(row, savedState.get<Int>(KEY_OFFSET) ?: 0)
     }
 
+    /**
+     * Reads the article again when it now has another text than the one that was read: the viewer has edited it, or Nexus's text counts again.
+     * The screen asks when the text changes, and every load once it shows what it read, which can be the text from before an edit.
+     */
+    suspend fun followEdit() {
+        while (true) {
+            val post = state.value.post ?: return
+            val text = edited(post).details.content
+            if (!isArticle(post.details) || state.value.article?.source == text) return
+            val article = read(post)
+            // Only what is still shown, and as it still reads: else once more.
+            if (state.value.post !== post || edited(post).details.content != text) continue
+            return mutableState.update { it.copy(article = article) }
+        }
+    }
+
     // Loading
 
     private fun load(force: Boolean): Job {
@@ -145,6 +163,7 @@ class PostDetailViewModel(
             try {
                 val article = reader.read { _, _ -> read(seed) }
                 mutableState.update { it.showing(seed, article) }
+                followEdit()
             } catch (error: NexusException) {
                 currentCoroutineContext().ensureActive()
                 if (error is NexusException.Cancelled) {
@@ -187,6 +206,7 @@ class PostDetailViewModel(
                 else -> it
             }
         }
+        if (post != null) followEdit()
         return cached is LocalFirstRead.Fresh
     }
 
@@ -199,6 +219,7 @@ class PostDetailViewModel(
             currentCoroutineContext().ensureActive()
             seedIsLocal = false
             mutableState.update { it.showing(post, article) }
+            followEdit()
         } catch (error: NexusException) {
             currentCoroutineContext().ensureActive()
             if (error is NexusException.Cancelled) {
@@ -213,8 +234,11 @@ class PostDetailViewModel(
     private val repliedUri: String? get() = state.value.post?.repliedUri
 
     /** The article [post] holds, if any; any other post is not worth a change of thread. */
-    private suspend fun read(post: TimelinePost): OpenArticle? =
-        if (isArticle(post.details)) withContext(reading) { openArticle(post, pictureUrls, PostTextCache.shared) } else null
+    private suspend fun read(post: TimelinePost): OpenArticle? {
+        if (!isArticle(post.details)) return null
+        val shown = edited(post)
+        return withContext(reading) { openArticle(shown, pictureUrls, PostTextCache.shared) }
+    }
 
     /** With [post] in place; a parent that is not the one it names goes with the post that named it. */
     private fun PostDetailState.showing(post: TimelinePost, article: OpenArticle?): PostDetailState = copy(
@@ -347,12 +371,13 @@ class PostDetailViewModel(
             link: PostLink.Post,
             pictureUrls: PictureUrls?,
             seed: () -> TimelinePost?,
+            edited: (TimelinePost) -> TimelinePost,
             local: () -> TimelinePost?,
         ): ViewModelProvider.Factory = viewModelFactory {
             initializer {
                 val loaded = seed()
                 val own = if (loaded == null) local() else null
-                PostDetailViewModel(reader, link, createSavedStateHandle(), loaded ?: own, pictureUrls, seedIsLocal = own != null)
+                PostDetailViewModel(reader, link, createSavedStateHandle(), loaded ?: own, pictureUrls, seedIsLocal = own != null, edited = edited)
             }
         }
     }

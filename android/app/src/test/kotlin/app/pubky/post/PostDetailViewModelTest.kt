@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -152,7 +153,9 @@ class PostDetailViewModelTest {
         reading: CoroutineDispatcher = StandardTestDispatcher(testScheduler),
         reader: NexusReader = reader(nexus, cache, viewer),
         seedIsLocal: Boolean = false,
-    ): PostDetailViewModel = PostDetailViewModel(reader, PostLink.Post(AUTHOR, POST), saved, seed, reading = reading, seedIsLocal = seedIsLocal)
+        edited: (TimelinePost) -> TimelinePost = { it },
+    ): PostDetailViewModel =
+        PostDetailViewModel(reader, PostLink.Post(AUTHOR, POST), saved, seed, reading = reading, seedIsLocal = seedIsLocal, edited = edited)
 
     private fun TestScope.reader(nexus: FakeThread, cache: NexusCache, viewer: String): NexusReader {
         val client = NexusClient(nexus, StandardTestDispatcher(testScheduler))
@@ -376,6 +379,58 @@ class PostDetailViewModelTest {
         advanceUntilIdle()
         assertEquals("the new title", title())
         assertEquals(0, reading.heldCount)
+    }
+
+    @Test
+    fun anArticleIsReadAsTheViewerEditedItAlsoWhileItIsOpen() = test {
+        var text: String? = null
+        val holder = holder(FakeThread(post = article("before")), edited = { post ->
+            text?.let { post.copy(post = post.post.copy(details = post.details.copy(content = it))) } ?: post
+        })
+        suspend fun title(): String? {
+            holder.followEdit()
+            return holder.now.article?.content?.title
+        }
+        holder.onAppear()
+        advanceUntilIdle()
+        assertEquals("before", title())
+        text = """{"title":"after","body":"Two."}"""
+        assertEquals("after", title())
+        assertTrue("the post stays as Nexus gave it", "before" in checkNotNull(holder.content))
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals("Nexus still has the old one", "after", holder.now.article?.content?.title)
+        text = null
+        assertEquals("before", title())
+    }
+
+    @Test
+    fun anEditAcceptedWhileARefreshReadsTheOldArticleIsShownInTheEnd() = test {
+        var text: String? = null
+        val reading = HeldThread(StandardTestDispatcher(testScheduler))
+        val holder = holder(FakeThread(post = article("before")), reading = reading, edited = { post ->
+            text?.let { post.copy(post = post.post.copy(details = post.details.copy(content = it))) } ?: post
+        })
+        holder.onAppear()
+        advanceUntilIdle()
+        reading.release()
+        advanceUntilIdle()
+        val first = holder.now.post
+        holder.refresh()
+        advanceUntilIdle()
+        assertEquals("the refresh reads the old text", 1, reading.heldCount)
+
+        text = """{"title":"after","body":"Two."}"""
+        // As the screen asks for it, once for the new text.
+        launch { holder.followEdit() }
+        advanceUntilIdle()
+        assertEquals(2, reading.heldCount)
+        repeat(3) {
+            reading.release()
+            advanceUntilIdle()
+        }
+        assertEquals("Nexus's answer is the same post again, so nothing on the screen changes that would ask once more", first, holder.now.post)
+        assertEquals("after", holder.now.article?.content?.title)
     }
 
     @Test

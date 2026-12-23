@@ -1,6 +1,8 @@
 package app.pubky.compose
 
+import app.pubky.nexus.CrateRulesV1MediaNames
 import app.pubky.nexus.SocialUri.PostRef
+import app.pubky.posttext.ArticleContent
 import app.pubky.rustadapter.GrantException
 import app.pubky.session.FakeSession
 import app.pubky.session.PUBKY
@@ -296,6 +298,92 @@ class PostWriteServiceTest {
             store(json)
             assertFails<WriteException.Rejected> { service.prepareEdit(mine, "x") }
         }
+    }
+
+    // Articles
+
+    private val cover = PostAttachment("cover", "cover.jpg", "image/jpeg")
+
+    /** An article as it is stored, with members of both objects that the app does not know. */
+    private fun storedArticle(title: String = "Old", body: String = "Old body", cover: String = ""","cover_image":"cover"""", kind: String = "article"): String {
+        val envelope = """{"title":"$title","body":"$body"$cover,"later":{"a":[1]}}"""
+        return stored(envelope.replace("\"", "\\\""), kind = kind)
+    }
+
+    private fun PreparedPost.article() = checkNotNull(ArticleContent.parse(content))
+
+    @Test
+    fun anArticleHasItsCoverInItsEnvelopeAndTheTagsOfItsBody() = runTest {
+        val post = service.prepareArticle("  About #titletag ", "\n Intro #swift and #Bitcoin\n\n# Heading #nope\n\n- #listed \n", cover, listOf("Explicit", "bitcoin"))
+        val article = post.article()
+        assertEquals("About #titletag", article.title)
+        assertEquals("the body stays as typed", "\n Intro #swift and #Bitcoin\n\n# Heading #nope\n\n- #listed \n", article.body)
+        assertEquals("cover", article.coverImage)
+        assertEquals(PostKind.ARTICLE, post.kind)
+        assertEquals("the cover is none of its files", emptyList<String>(), post.attachments)
+        assertEquals(null to null, post.parentUrl to post.repostedUrl)
+        assertEquals(listOf("explicit", "bitcoin", "swift", "listed"), post.tagLabels)
+        assertEquals("its tags are its own", post.version.url, post.tagTarget)
+        assertFalse("nothing of it is printed", "swift" in post.toString())
+        assertEquals(listOf("a", "b", "c", "d", "e"), service.prepareArticle("T", "#c #d #e #f", explicitTags = listOf("a", "b", "c")).tagLabels)
+        assertFalse(service.prepareArticle("T", "B").article().hasCoverImageField)
+        assertTrue("nothing is sent", session.writes.isEmpty() && session.reads.isEmpty())
+    }
+
+    @Test
+    fun anArticleThatCannotBePublishedIsNotMade() = runTest {
+        for ((title, body) in listOf("" to "B", " \n " to "B", "T" to "", "T" to "  ", "t".repeat(101) to "B", "T" to "b".repeat(50_001))) {
+            assertFails<WriteException.Rejected> { service.prepareArticle(title, body) }
+            assertFails<WriteException.Rejected> { service.prepareArticleEdit(mine, title, body) }
+        }
+        assertFails<WriteException.Rejected> { service.prepareArticle("T", "B", explicitTags = listOf("two words")) }
+        assertFails<WriteException.Rejected> { service.prepareArticle("T", "B", explicitTags = "a b c d e f".split(" ")) }
+        assertTrue(session.reads.isEmpty())
+    }
+
+    @Test
+    fun anArticlesEditKeepsItsCoverItsFilesAndWhatTheAppDoesNotKnow() = runTest {
+        store(storedArticle("First", cover = ""))
+        store(storedArticle("Second"), "2")
+        val edit = service.prepareArticleEdit(mine, " New ", "New body\n")
+        assertTrue("over the newest", edit.version.editId.startsWith("2+"))
+        assertEquals("New" to "New body\n", edit.article().let { it.title to it.body })
+        assertEquals("the cover", "cover", edit.article().coverImage)
+        assertTrue("the envelope's own", """"later":{"a":[1]}""" in edit.content)
+        assertTrue("the post's own", """"extra":[1]""" in edit.version.json)
+        assertEquals(listOf("file"), edit.attachments)
+        assertEquals(PostKind.ARTICLE, edit.kind)
+        assertEquals("an edit writes no tags", emptyList<String>(), service.prepareArticleEdit(mine, "T", "#tag").tagLabels)
+
+        store(storedArticle(cover = ""), "3")
+        assertFalse("none stays none", service.prepareArticleEdit(mine, "T", "B").article().hasCoverImageField)
+        assertTrue(session.writes.isEmpty())
+    }
+
+    @Test
+    fun onlyAWholeArticleOfTheUsersIsEditedAsOne() = runTest {
+        assertFails<WriteException.Rejected> { service.prepareArticleEdit(other, "T", "B") }
+        assertEquals("never stored", 404, assertFails<WriteException.TryAgain> { service.prepareArticleEdit(mine, "T", "B") }.status)
+        for (json in listOf(storedArticle(kind = "note"), storedArticle(kind = "collection"), stored("words", kind = "article"), "{")) {
+            store(json)
+            assertFails<WriteException.Rejected> { service.prepareArticleEdit(mine, "T", "B") }
+        }
+    }
+
+    /** As on iOS, whose editor opens a malformed article as text: the specs then take nothing but an envelope. */
+    @Test
+    fun aMalformedArticleIsEditedAsTextOfAnyLengthThatTheSpecsTake() = runTest {
+        store(stored("words", kind = "article"))
+        val envelope = """{"title":"T","body":"${"b".repeat(3_000)}"}"""
+        assertEquals(envelope, service.prepareEdit(mine, envelope).content)
+        assertFails<WriteException.Rejected> { service.prepareEdit(mine, "other words") }
+    }
+
+    @Test
+    fun whatABodyShowsIsCheckedForItsAuthor() = runTest {
+        val names = PostWriteService(holder, login, objects, CrateRulesV1MediaNames)
+        assertEquals(ArticleRules.Blocker.FOREIGN_FILE, names.articleBlocker("![](pubky://$PUBKY/pub/pubky.app/files/1)"))
+        assertEquals(null, names.articleBlocker("![](pubky://someone/pub/pubky.app/files/1) ![](attachment:0)", keptSlots = 1))
     }
 
     // Deleting

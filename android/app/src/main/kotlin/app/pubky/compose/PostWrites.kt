@@ -26,6 +26,15 @@ interface PostWrites {
     /** [PostWriteService.prepareEdit]. */
     suspend fun prepareEdit(post: PostRef, content: String): PreparedPost
 
+    /** [PostWriteService.articleBlocker]. */
+    suspend fun articleBlocker(body: String, keptSlots: Int = 0): ArticleRules.Blocker?
+
+    /** [PostWriteService.prepareArticle]. */
+    suspend fun prepareArticle(title: String, body: String, cover: PostAttachment? = null, explicitTags: List<String> = emptyList()): PreparedPost
+
+    /** [PostWriteService.prepareArticleEdit]. */
+    suspend fun prepareArticleEdit(post: PostRef, title: String, body: String): PreparedPost
+
     /** [PostWriteService.publish]. */
     suspend fun publish(post: PreparedPost)
 

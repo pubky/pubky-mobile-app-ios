@@ -206,7 +206,8 @@ class PublishedPosts internal constructor(
                 relationships = NexusPostRelationships(replied = post.parentUrl, reposted = post.repostedUrl, mentioned = emptyList()),
             ),
             author = author,
-            attachments = files,
+            // An article's cover is a file of its own, named in its envelope: Nexus does not list it among the post's.
+            attachments = files.filter { it.uri in post.attachments },
             original = original,
         )
     }
