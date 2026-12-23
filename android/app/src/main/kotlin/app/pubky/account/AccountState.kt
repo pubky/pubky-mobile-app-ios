@@ -26,8 +26,14 @@ sealed interface AccountState {
     /**
      * A wallet has the request. [finishing] is true once Ring is back (its callback, or the user returning by hand) and
      * for a sign-in picked up after the app was killed. [signer] is null for that one: the saved record does not say.
+     * [isSignUp]: the wallet was asked to make the pubky first.
      */
-    data class WaitingForWallet(val attempt: UUID, val signer: AuthSigner?, val finishing: Boolean) : AccountState
+    data class WaitingForWallet(
+        val attempt: UUID,
+        val signer: AuthSigner?,
+        val finishing: Boolean,
+        val isSignUp: Boolean = false,
+    ) : AccountState
 
     /** Nothing was deleted. [AccountEngine.retryRestore] and [AccountEngine.signOut] are possible. */
     data class RestoreFailed(val reason: RestoreFailure) : AccountState

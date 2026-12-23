@@ -12,6 +12,7 @@ import app.pubky.auth.WalletOpener
 import app.pubky.migration.MigrationStage
 import app.pubky.session.InMemoryPendingFlowStore
 import app.pubky.session.InMemorySessionStore
+import app.pubky.signup.InMemoryPendingInviteStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
@@ -35,6 +36,7 @@ class ScriptedAccountTest {
     val disk = TemporaryFolder()
     private val sessions = InMemorySessionStore()
     private val flows = InMemoryPendingFlowStore()
+    private val invites = InMemoryPendingInviteStore()
 
     private fun TestScope.account(script: AccountScript): ScriptedAccount {
         val dispatcher = StandardTestDispatcher(testScheduler)
@@ -44,6 +46,7 @@ class ScriptedAccountTest {
             directory = disk.root,
             sessionStore = sessions,
             pendingFlowStore = flows,
+            inviteStore = invites,
             clock = FakeClock { currentTime },
             ioDispatcher = dispatcher,
         )

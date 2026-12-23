@@ -34,6 +34,8 @@ import app.pubky.session.EncryptedSessionStore
 import app.pubky.session.PendingFlowStore
 import app.pubky.session.SessionHolder
 import app.pubky.session.SessionStore
+import app.pubky.signup.EncryptedPendingInviteStore
+import app.pubky.signup.PendingInviteStore
 import app.pubky.social.SocialWriteService
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -55,6 +57,7 @@ class AccountGraph(
     client: GrantClient,
     sessions: SessionStore,
     pendingFlows: PendingFlowStore,
+    invites: PendingInviteStore,
     val wallets: WalletOpener,
     inbox: AuthCallbackInbox,
     migrationRecords: MigrationRecordStore,
@@ -91,6 +94,7 @@ class AccountGraph(
         client = client,
         sessions = sessions,
         pendingFlows = pendingFlows,
+        invites = invites,
         holder = holder,
         wallets = wallets,
         inbox = inbox,
@@ -191,6 +195,7 @@ class AccountGraph(
             client = client,
             sessions = EncryptedSessionStore(context),
             pendingFlows = EncryptedPendingFlowStore(context),
+            invites = EncryptedPendingInviteStore(context),
             wallets = wallets,
             inbox = inbox,
             migrationRecords = MigrationRecordStore(context),

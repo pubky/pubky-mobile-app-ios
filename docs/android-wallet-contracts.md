@@ -248,6 +248,22 @@ The maintainer decided these on 21 December 2026. M3 builds sign-in from them.
    homeserver and relay the debug app uses. If it does, debug builds use `to.bitkit.dev`. If it does not, the result
    goes back to the maintainer before anything else is built on it. Decided 21 December 2026.
 
+The maintainer decided on 23 December 2026:
+
+5. **Sign-up is the iPhone's.** The invite code (`st`) comes from Homegate's phone step, and the homeserver (`hs`) is the configured
+   one, not the one Homegate names, as on iOS and web. The user then chooses Ring or Bitkit. This answers the earlier
+   question whether an Android sign-up needs a token and which homeserver it names. Invite links, a typed code, the
+   Lightning payment and Pubky Passport stay out (21 December 2026, A1).
+
+What follows for each wallet:
+
+| | Ring | Bitkit |
+|---|---|---|
+| Link | The SDK's `pubkyauth://signup_grant?…&hs=…&st=…`, unchanged, in an explicit intent | The same |
+| Already has a pubky | Makes a new one, except that it reuses the one it saved under the same `st`, so trying again with the same code is safe | Approves with the pubky it has and makes none. No link says otherwise, and the app cannot tell beforehand |
+| Cannot do it | It always declares its handler | No handler with Paykit off, or with a pubky whose key is in Ring: `CANNOT_SIGN_IN`, and the message suggests Ring (decision 3) |
+| Afterwards | Comes back through the callbacks; its sign-up errors all read as "ran into an error" | Never comes back: the user has to |
+
 ## What the Android app needs (input to M3)
 
 These follow from the facts above and the decisions. Where a step carries a decision, it says which; the rest are M3's
@@ -326,9 +342,6 @@ to settle. The emulator checks under "Not verified" confirm them.
 - **The missing-wallet link for regtest Bitkit.** If debug builds end up using `to.bitkit.dev` (decision 4), decision 2's
   Play link has no page to open: that listing answered HTTP 404 on 21 December 2026. What the link does there affects
   debug builds only; M3 proposes the answer in its PR.
-- **Sign-up without an invite.** Both wallets accept `signup_grant` with `hs` and an optional `st`. Homegate and invite
-  links are not built (decided 21 December 2026, A1), so it is open which homeserver an Android sign-up names and
-  whether it needs a token. Decision owner: Orlando (product, A1), before M5.
 
 ## Not verified
 
@@ -390,7 +403,7 @@ MacBook with an ARM64 image. This Linux server has no KVM. Record each result in
   and through Back both reach the waiting screen. The approval then arrives from the relay, including after the app's
   process was killed while it waited.
 - **Sign-up.** A `signup_grant` from the app is accepted by Ring, and by a Bitkit with no pubky, with the homeserver
-  and token M5 settles on.
+  and invite code of decision 5. Nobody has run this yet: Android's sign-up has met no real wallet, Homegate or homeserver.
 
 An emulator cannot show the wallets on real hardware: the hardware-backed Keystore, biometric approval, or how a
 phone's own launcher handles the switch back. Those stay unverified until a phone exists (there is none for Android

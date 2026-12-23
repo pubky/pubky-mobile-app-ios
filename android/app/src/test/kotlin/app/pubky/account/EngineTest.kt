@@ -17,6 +17,7 @@ import app.pubky.session.SessionRead
 import app.pubky.session.SessionStore
 import app.pubky.session.StoreFailure
 import app.pubky.session.StoredSession
+import app.pubky.signup.InMemoryPendingInviteStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -52,6 +53,7 @@ abstract class EngineTest(private val dispatching: String) {
     val disk = TemporaryFolder()
     internal val sessions = InMemorySessionStore()
     internal val pendingFlows = InMemoryPendingFlowStore()
+    internal val invites = InMemoryPendingInviteStore()
 
     internal inner class Process(
         test: TestScope,
@@ -87,6 +89,7 @@ abstract class EngineTest(private val dispatching: String) {
             client = client,
             sessions = sessionStore,
             pendingFlows = pending,
+            invites = invites,
             holder = holder,
             wallets = WalletOpener(wallets),
             inbox = inbox,
