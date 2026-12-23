@@ -3,6 +3,7 @@ package app.pubky.testnet
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.account.AccountGraph
@@ -18,13 +19,23 @@ import app.pubky.auth.RingErrorCode
 import app.pubky.auth.SignInPolicy
 import app.pubky.auth.WalletOpener
 import app.pubky.auth.WalletPlatform
+import app.pubky.compose.ComposeContext
+import app.pubky.compose.ComposeFailure
+import app.pubky.compose.ComposerDraftStore
+import app.pubky.compose.ComposerModel
+import app.pubky.compose.ComposerModel.Phase
 import app.pubky.compose.PostWriteService
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.TagOutcome
 import app.pubky.compose.WriteException
+import app.pubky.debug.RealNexus
 import app.pubky.migration.MigrationRecord
 import app.pubky.migration.MigrationRecordStore
+import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.NexusCache
+import app.pubky.nexus.SocialUri
 import app.pubky.nexus.SocialUri.PostRef
+import app.pubky.nexus.TimelinePost
 import app.pubky.preferences.SavedPreferences
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.preferences.ViewerPreferencesStore
@@ -43,6 +54,7 @@ import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
 import app.pubky.session.SessionRead
 import app.pubky.session.StoredSession
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -56,6 +68,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -75,9 +88,10 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * The account code as the app runs it, [AccountGraph.on], against a real homeserver that exists only for the run: the engine, the
- * encrypted stores, the Keystore, the holder, the preferences, [RustGrantClient] and the crate. Only the wallet is a stand-in, and
- * the link it is given goes to the testnet's signer.
+ * The real account as the debug build runs it, [AccountGraph.on] with [RealNexus]'s feed, against a real homeserver that exists only for
+ * the run: the engine, the encrypted stores, the Keystore, the holder, the preferences, the feed, the composers, the drafts,
+ * [RustGrantClient] and the crate. Two things are stand-ins: the wallet, whose link goes to the testnet's signer, and Nexus ([TestnetNexus]).
+ * [TestnetWire] sees what is written and can keep the homeserver's answers from the app.
  *
  * Each method is one process: `scripts/ci-android-emulator.sh testnet` runs them one by one, in an order its table gives, under
  * [TestnetRunner]. A method that restores goes on from what the one before it left on the device. Under the ordinary runner they
@@ -98,6 +112,10 @@ class TestnetAccountTest {
 
     private val inbox = AuthCallbackInbox()
 
+    private val homeserver = TestnetHomeserver()
+    private val nexus by lazy { TestnetNexus(File(context.filesDir, "testnet-nexus.json"), homeserver) }
+    private val wire = TestnetWire()
+
     // As DebugPubkyApplication builds it. Never cancelled: the process ends with the method.
     private val graph by lazy {
         AccountGraph.on(
@@ -107,7 +125,8 @@ class TestnetAccountTest {
             PublicReads(),
             WalletOpener(wallet),
             SignInPolicy(relay = runner.inbox),
-        )
+            wire,
+        ).also { it.feed = RealNexus(context, nexus.transport).accountFeed(it.composers(RustSocialObjects)) }
     }
     private val engine get() = graph.engine
 
@@ -458,6 +477,531 @@ class TestnetAccountTest {
         }
     }
 
+    // The whole stack: Home, threads and composers as the debug build joins them, over the homeserver and a Nexus that lags as it is told
+
+    /** A post, a reply, a plain repost, a quote and an edit, each once: before Nexus has them, as well as after. */
+    @Test
+    fun shownBeforeNexusHasIt() = step {
+        val me = currentAccount().pubky
+        nexus.catchUp(me)
+        val screens = signedIn(me)
+        onMain { screens.home.refresh() }
+        val before = onMain { screens.home.shown.map { it.id } }
+        val counted = ownCounts(screens)
+
+        val post = screens.publish("Synthetic, first") { composers.start(ComposeContext.Post) }
+        val reply = screens.publish("Synthetic answer") { actions.reply(home.card(post)) }
+        val repost = screens.publish("") { actions.repost(home.card(post)) }
+        val quote = screens.publish("Synthetic quote") { actions.repost(home.card(post)) }
+        assertEquals(post, screens.publish("Synthetic, first, edited") { actions.edit(home.card(post)) })
+
+        suspend fun assertEachOnce() {
+            val shown = onMain { screens.home.shown }
+            assertEquals("each once, beside what was there", (before + listOf(post, repost, quote)).sorted(), shown.map { it.id }.sorted())
+            for (id in listOf(post, repost, quote)) assertAsStored(shown.single { it.id == id })
+            val edited = shown.single { it.id == post }
+            assertEquals("Synthetic, first, edited", edited.details.content)
+            assertEquals("replies and reposts", 1L to 2L, edited.counted)
+            for (id in listOf(repost, quote)) {
+                val original = shown.single { it.id == id }.original!!.post
+                assertEquals("the new text under a repost too", "Synthetic, first, edited", original.details.content)
+                assertEquals(1L to 2L, original.counts.replies to original.counts.reposts)
+            }
+            onMain { screens.ownReplies.refresh() }
+            assertAsStored(onMain { screens.ownReplies.shown }.single { it.id == reply })
+            val thread = onMain { screens.open(post) }
+            assertAsStored(thread.post!!)
+            assertEquals(1L to 2L, thread.post.counted)
+            assertAsStored(thread.shownReplies.single())
+            assertEquals(reply, thread.shownReplies.single().id)
+            assertEquals("the reply's own screen", "Synthetic, first, edited", onMain { screens.open(reply) }.parent!!.post.details.content)
+            assertEquals("the viewer's own posts and replies", counted.first + 3 to counted.second + 1, ownCounts(screens))
+        }
+        assertEquals("the new ones on top at once", listOf(quote, repost, post) + before, onMain { screens.home.shown.map { it.id } })
+        assertEachOnce()
+        onMain { screens.home.refresh() }
+        assertEquals("Nexus has none of them", listOf(post, reply, repost, quote), nexus.lacks(me))
+        assertEachOnce()
+
+        nexus.catchUp(me)
+        // Home still has the page from before; the thread and the profile bring Nexus's.
+        assertEachOnce()
+        onMain { screens.home.refresh() }
+        assertEachOnce()
+        assertEquals("they are Nexus's now", emptyList<TimelinePost>(), onMain { screens.feed.ownPosts.published.onTop(FeedFilter(), emptyList()) })
+
+        // For the next step: Nexus never hears of these while this process lives.
+        val second = screens.publish("Synthetic, second", isLeftOnce = true) { composers.start(ComposeContext.Post) }
+        val answer = screens.publish("Synthetic answer, second") { actions.reply(home.card(post)) }
+        screens.publish("Synthetic quote, edited") { actions.edit(home.card(quote)) }
+        assertEquals(second, onMain { screens.home.shown.first().id })
+        assertEquals(listOf(reply, answer), onMain { screens.open(post) }.shownReplies.map { it.id })
+        assertAsStored(onMain { screens.home.shown.single { it.id == quote } })
+    }
+
+    /** What the viewer did is kept in memory alone (android/README.md, "What Nexus does not know yet"): a new process shows what Nexus has. */
+    @Test
+    fun shownOnceAfterAKill() = step {
+        val me = currentAccount().pubky
+        val (quote, second, answer) = nexus.lacks(me)
+        val screens = signedIn(me)
+        onMain { screens.home.refresh() }
+        val before = onMain { screens.home.shown }
+        assertEquals("not shown, though stored", 0, before.count { it.id == second })
+        assertEquals("the text Nexus has", "Synthetic quote", before.single { it.id == quote }.details.content)
+        val parent = before.single { it.id == quote }.original!!.post.details.compositeId
+        assertEquals(1L to 2L, before.single { it.id == parent }.counted)
+        assertEquals("an accepted post leaves no draft", "", screens.openedEmpty())
+
+        nexus.catchUp(me)
+        onMain { screens.home.refresh() }
+        val after = onMain { screens.home.shown }
+        assertEquals((before.map { it.id } + second).sorted(), after.map { it.id }.sorted())
+        for (id in listOf(second, quote)) assertAsStored(after.single { it.id == id })
+        assertEquals("Synthetic quote, edited", after.single { it.id == quote }.details.content)
+        assertEquals(2L to 2L, after.single { it.id == parent }.counted)
+        assertAsStored(onMain { screens.open(parent) }.shownReplies.single { it.id == answer })
+    }
+
+    /** Twice: once Nexus lags until the end, once it has the post before the app knows that it was stored. */
+    @Test
+    fun composerRetriesALostAnswer() = step {
+        val me = currentAccount().pubky
+        val screens = signedIn(me)
+        onMain { screens.home.refresh() }
+        val parent = onMain { screens.home.shown }.single { it.details.content == "Synthetic, second" }
+        assertEquals(0L, parent.counted.first)
+
+        for (nexusIsQuick in listOf(false, true)) {
+            val text = "Synthetic, answer lost, $nexusIsQuick"
+            val before = homeserver.posts(me)
+            val sentBefore = wire.posts.size
+            val model = screens.compose(text) { if (nexusIsQuick) actions.reply(home.card(parent.id)) else composers.start(ComposeContext.Post) }
+            wire.onAnswer = {
+                wire.onAnswer = {}
+                throw GrantException.Network()
+            }
+            assertEquals(Phase.Failed(if (nexusIsQuick) ComposeFailure.REPLY else ComposeFailure.POST), model.send())
+            assertEquals("the text is still there", text, onMain { model.textField.text.toString() })
+            val sent = wire.posts.last()
+            val id = compositeId(sent.url)
+            assertEquals("though the homeserver has it", sent.text, homeserver.text(sent.url))
+            assertTrue("and nothing says so", onMain { screens.home.cards.none { it.id == id } && screens.composers.notice == null })
+            if (nexusIsQuick) {
+                nexus.catchUp(me)
+                assertEquals(listOf(id), onMain { screens.open(parent.id) }.shownReplies.map { it.id })
+            }
+
+            assertEquals(Phase.Published, model.send())
+            val attempts = wire.posts.drop(sentBefore)
+            assertEquals("the same post twice", listOf(sent.url to sent.text, sent.url to sent.text), attempts.map { it.url to it.text })
+            assertEquals("one post more, of one version", before + (id.substringAfter(':') to listOf(sent.url)), homeserver.posts(me))
+            assertEquals(sent.text, homeserver.text(sent.url))
+            repeat(2) {
+                if (nexusIsQuick) {
+                    val thread = onMain { screens.open(parent.id) }
+                    assertEquals(listOf(id), thread.shownReplies.map { it.id })
+                    assertAsStored(thread.shownReplies.single())
+                    assertEquals("counted once", 1L, thread.post!!.counted.first)
+                } else {
+                    assertAsStored(onMain { screens.home.shown }.single { it.id == id })
+                }
+                nexus.catchUp(me)
+                onMain { screens.home.refresh() }
+            }
+        }
+    }
+
+    /** The homeserver is out of reach, so that it takes neither the reply nor the deletion; then it is back. */
+    @Test
+    fun offlineIsTakenBack() = step {
+        val me = currentAccount().pubky
+        val screens = signedIn(me)
+        onMain { screens.home.refresh() }
+        val shown = onMain { screens.home.shown }
+        val parent = shown.single { it.details.content == "Synthetic, second" }
+        val lone = shown.single { it.details.content == "Synthetic, answer lost, false" }.id
+        val before = homeserver.posts(me)
+
+        val model = screens.compose("Synthetic, offline") { actions.reply(home.card(parent.id)) }
+        offline {
+            assertEquals(Phase.Failed(ComposeFailure.REPLY), model.send())
+            assertEquals("Synthetic, offline", onMain { model.textField.text.toString() })
+            onMain {
+                screens.actions.delete(screens.home.card(lone))
+                assertTrue("gone at once", screens.home.cards.none { it.id == lone })
+            }
+            eventually("the deletion failed") { onMain { screens.feed.ownPosts.deleted.lastError } is WriteException.TryAgain }
+            assertEquals("all is back as it was", shown, onMain { screens.home.shown })
+            assertEquals(null, onMain { screens.composers.deletion })
+        }
+        assertEquals("the homeserver took neither", before, homeserver.posts(me))
+        val unsent = wire.posts.single()
+        assertEquals(parent.counted, onMain { screens.open(parent.id) }.post!!.counted)
+
+        assertEquals(Phase.Published, model.send())
+        assertEquals(listOf(unsent.url to unsent.text, unsent.url to unsent.text), wire.posts.map { it.url to it.text })
+        assertEquals(unsent.text, homeserver.text(unsent.url))
+        val thread = onMain { screens.open(parent.id) }
+        assertAsStored(thread.shownReplies.single { it.id == compositeId(unsent.url) })
+        assertEquals(parent.counted.first + 1, thread.post!!.counted.first)
+        screens.delete { home.card(lone) }
+        repeat(2) {
+            assertTrue(onMain { screens.home.cards.none { it.id == lone } })
+            assertFalse(lone.substringAfter(':') in homeserver.posts(me))
+            nexus.catchUp(me)
+            onMain { screens.home.refresh() }
+        }
+        assertEquals("Nexus has dropped it", null, onMain { screens.open(lone) }.post)
+
+        // For the next step: a quote that was not sent either, left with the app.
+        offline {
+            val quote = screens.compose(KEPT) { actions.repost(home.card(parent.id)) }
+            assertEquals(Phase.Failed(ComposeFailure.REPOST), quote.send())
+            screens.leaveApp(KEPT)
+        }
+    }
+
+    /** The draft of the process before is sent now. Then a reply and a repost nothing points at are deleted. */
+    @Test
+    fun deletedPostsLeaveTheCounts() = step {
+        val me = currentAccount().pubky
+        val screens = signedIn(me)
+        onMain { screens.home.refresh() }
+        val before = homeserver.posts(me)
+        onMain { screens.composers.restore() }
+        eventually("the draft is open") { onMain { screens.composers.open } != null }
+        val reopened = onMain { screens.composers.open!! }
+        assertEquals(KEPT, onMain { reopened.textField.text.toString() })
+        val original = (reopened.context as ComposeContext.Repost).original
+        assertEquals("Synthetic, second", original.details.content)
+        assertEquals(Phase.Published, reopened.send())
+        val quote = onMain { screens.home.shown.first() }
+        assertEquals(KEPT to original.details.uri, quote.details.content to quote.post.relationships.reposted)
+        assertAsStored(quote)
+        assertEquals(before.keys + quote.details.id, homeserver.posts(me).keys)
+        eventually("the draft is gone") { draft(me) == null }
+
+        val post = screens.publish(PARENT) { composers.start(ComposeContext.Post) }
+        val alone = screens.publish("Synthetic answer, alone") { actions.reply(home.card(post)) }
+        val answered = screens.publish(ANSWERED) { actions.reply(home.card(post)) }
+        nexus.catchUp(me)
+        onMain { screens.home.refresh() }
+        val replies = onMain { screens.open(post) }.replies
+        assertEquals(listOf(alone, answered), replies.map { it.id })
+        screens.publish("Synthetic answer to an answer") { actions.reply(replies.last()) }
+        val repost = screens.publish("") { actions.repost(home.card(post)) }
+        nexus.catchUp(me)
+        onMain { screens.home.refresh() }
+        assertEquals(2L to 1L, onMain { screens.home.shown.single { it.id == post } }.counted)
+
+        screens.delete { home.card(repost) }
+        screens.delete { replies.first() }
+        for (id in listOf(repost, alone)) assertFalse(id.substringAfter(':') in homeserver.posts(me))
+        suspend fun assertGone(replyCount: Long, repostCount: Long) {
+            onMain { screens.home.refresh() }
+            assertTrue(onMain { screens.home.cards.none { it.id == repost } })
+            val thread = onMain { screens.open(post) }
+            assertEquals(listOf(answered), thread.shownReplies.map { it.id })
+            assertEquals(replyCount to repostCount, thread.post!!.counted)
+            assertEquals(replyCount to repostCount, onMain { screens.home.shown.single { it.id == post } }.counted)
+        }
+        // As on iOS (docs/architecture.md): a repost Nexus had counted stays in the count until Nexus has followed.
+        assertGone(replyCount = 1, repostCount = 1)
+        nexus.catchUp(me)
+        // Also as there: a reply Nexus had counted is taken off once more, until its entry's fifteen minutes are over. The next process has none.
+        assertGone(replyCount = 0, repostCount = 0)
+        for (id in listOf(repost, alone)) assertEquals(null, onMain { screens.open(id) }.post)
+    }
+
+    /** Posts that others point at are deleted, and one that Nexus never heard of. */
+    @Test
+    fun deletedPostsLeaveTombstones() = step {
+        val me = currentAccount().pubky
+        val screens = signedIn(me)
+        onMain { screens.home.refresh() }
+        val post = onMain { screens.home.shown.single { it.details.content == PARENT } }
+        assertEquals("what is left of its replies and reposts", 1L to 0L, post.counted)
+        val answered = onMain { screens.open(post.id) }.replies.single()
+        val answer = onMain { screens.open(answered.id) }.replies.single()
+        val unknown = screens.publish("Synthetic, never indexed") { composers.start(ComposeContext.Post) }
+        val before = onMain { screens.home.shown.map { it.id } }
+
+        screens.delete { home.card(unknown) }
+        screens.delete { home.card(post.id) }
+        assertTrue("on the reply's screen", onMain { screens.open(answered.id) }.parent!!.isTombstone)
+        screens.delete { answered }
+        val stored = homeserver.posts(me).keys
+        for (id in listOf(unknown, post.id, answered.id)) assertFalse(id.substringAfter(':') in stored)
+        suspend fun assertTombstones() {
+            val shown = onMain { screens.home.shown }
+            assertEquals("in its place", before - unknown, shown.map { it.id })
+            assertTrue(shown.single { it.id == post.id }.isTombstone)
+            assertEquals("", shown.single { it.id == post.id }.details.content)
+            val thread = onMain { screens.open(post.id) }
+            assertTrue(thread.post!!.isTombstone)
+            assertEquals(1L to 0L, thread.post.counted)
+            assertEquals(listOf(answered.id to true), thread.shownReplies.map { it.id to it.isTombstone })
+            val last = onMain { screens.open(answer.id) }
+            assertTrue(last.parent!!.isTombstone)
+            assertAsStored(last.post!!)
+        }
+        assertTombstones()
+        nexus.catchUp(me)
+        assertTombstones()
+        onMain { screens.home.refresh() }
+        assertTombstones()
+    }
+
+    // An account that changes while something is written
+
+    /** A sign-out, then another account. */
+    @Test
+    fun signOutWhileWriting() = step {
+        val first = currentAccount().pubky
+        val screens = signedIn(first)
+        val underWay = startWriting(screens)
+
+        onMain { engine.signOut() }
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        assertNothingOpen(screens)
+        eventually("the draft is gone") { drafts().isEmpty() }
+        eventually("the homeserver ended the grant") { ask("grants") == "0" }
+
+        val second = newAccount().pubky
+        val next = signInAs(second)
+        underWay.answerLate()
+        assertNothingOf(first, next)
+        next.publish("Synthetic, second account") { composers.start(ComposeContext.Post) }
+        underWay.assertNothingFollowed(posted = 1)
+        assertNothingOpen(screens)
+        nexus.catchUp(first)
+        nexus.catchUp(second)
+        onMain { next.home.refresh() }
+        assertEquals(listOf("Synthetic, second account"), onMain { next.home.shown.map { it.details.content } })
+        assertNothingKept(first)
+    }
+
+    /** A grant that is revoked: the same account signs in again and finds its draft, then another one, which does not. */
+    @Test
+    fun revokedWhileWriting() = step {
+        val first = currentAccount().pubky
+        val screens = signedIn(first)
+        val underWay = startWriting(screens)
+
+        assertEquals("1", ask("revoke"))
+        onMain { graph.onReturn() }
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        assertNothingOpen(screens)
+        eventually("the session is gone") { sessions.read() == SessionRead.Absent }
+
+        val again = signInAs(first)
+        underWay.answerLate()
+        onMain { again.composers.restore() }
+        eventually("the draft is open") { onMain { again.composers.open } != null }
+        assertEquals(LATE, onMain { again.composers.open!!.textField.text.toString() })
+        onMain { again.composers.close() }
+        again.publish("Synthetic, the same account again") { composers.start(ComposeContext.Post) }
+        underWay.assertNothingFollowed(posted = 1)
+        assertNothingOpen(screens)
+        assertEquals("nothing of the login before", listOf("Synthetic, the same account again"), onMain { again.home.cards.map { it.details.content } })
+        onMain { again.home.refresh() }
+
+        again.compose(KEPT) { composers.start(ComposeContext.Post) }
+        again.leaveApp(KEPT)
+        assertEquals("1", ask("revoke"))
+        onMain { graph.onReturn() }
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        assertEquals("it stays for the same account", KEPT, draft(first)?.text)
+        val next = signInAs(newAccount().pubky)
+        assertNothingOf(first, next)
+        underWay.assertNothingFollowed(posted = 1)
+        assertNothingKept(first)
+    }
+
+    /** A post with a tag and the deletion of a post of two versions, each with its first write done and no answer to it yet. */
+    private inner class UnderWay(val screens: TestnetScreens, val post: TestnetWire.Write, val deleted: String, val answers: CompletableDeferred<Unit>) {
+        private val owner = screens.feed.reader.viewer
+        private val sent = wire.writes.size
+
+        /** The answers come now, and what waited for them is over. */
+        suspend fun answerLate() {
+            answers.complete(Unit)
+            eventually("the deletion has ended") { onMain { !screens.feed.ownPosts.deleted.isPending(deleted) } }
+        }
+
+        /** The tag and the second version were to follow. Since then other logins have sent [posted] posts, and that is all that was sent. */
+        suspend fun assertNothingFollowed(posted: Int) {
+            val since = wire.writes.drop(sent)
+            assertEquals(List(posted) { true }, since.map { it.text != null && it.url !in setOf(post.url) && "/posts/" in it.url })
+            assertEquals("the post had arrived", post.text, homeserver.text(post.url))
+            assertTrue("without its tag", homeserver.tags(owner).none { compositeId(it.uri) == compositeId(post.url) })
+            assertEquals("one version of two is left", 1, homeserver.posts(owner).getValue(deleted.substringAfter(':')).size)
+        }
+    }
+
+    private suspend fun startWriting(screens: TestnetScreens): UnderWay {
+        onMain { screens.home.refresh() }
+        val deleted = screens.publish("Synthetic, to be deleted") { composers.start(ComposeContext.Post) }
+        screens.publish("Synthetic, to be deleted, edited") { actions.edit(home.card(deleted)) }
+        val model = screens.compose(LATE) { composers.start(ComposeContext.Post) }
+        screens.leaveApp(LATE)
+
+        val stored = CompletableDeferred<TestnetWire.Write>()
+        val removed = CompletableDeferred<TestnetWire.Write>()
+        val answers = CompletableDeferred<Unit>()
+        wire.onAnswer = { write ->
+            (if (write.text == null) removed else stored).complete(write)
+            answers.await()
+        }
+        onMain {
+            model.publish()
+            screens.actions.delete(screens.home.card(deleted))
+        }
+        val post = withTimeoutOrNull(TIMEOUT) { removed.await().let { stored.await() } } ?: throw AssertionError("the homeserver was not asked for both")
+        assertTrue(onMain { model.isPublishing && screens.feed.ownPosts.deleted.isPending(deleted) })
+        return UnderWay(screens, post, deleted, answers)
+    }
+
+    /** The feed of a login that has ended shows nothing of its own any more, and opens nothing. */
+    private suspend fun assertNothingOpen(ended: TestnetScreens) = onMain {
+        ended.composers.start(ComposeContext.Post)
+        assertEquals(null, ended.composers.open)
+        assertEquals(null, ended.composers.notice)
+        assertEquals(null, ended.composers.deletion)
+        assertEquals(emptyList<TimelinePost>(), ended.feed.ownPosts.published.onTop(FeedFilter(), emptyList()))
+    }
+
+    /** [next] starts empty after [before], whose posts Nexus has. */
+    private suspend fun assertNothingOf(before: String, next: TestnetScreens) {
+        nexus.catchUp(before)
+        onMain { next.home.refresh() }
+        assertEquals(emptyList<TimelinePost>(), onMain { next.home.cards })
+        assertEquals("no draft", "", next.openedEmpty())
+        assertNothingKept(before)
+    }
+
+    private fun assertNothingKept(pubky: String) {
+        assertEquals("drafts", emptyList<String>(), drafts())
+        val cached = File(context.cacheDir, NexusCache.DIRECTORY_NAME).walk().filter { it.isFile }.toList()
+        assertTrue("the next account's own are there", cached.isNotEmpty())
+        assertEquals("cached pages that name it", 0, cached.count { pubky in it.readText() })
+    }
+
+    // The screens' steps
+
+    /** The account an earlier process signed in, once its feed is there. */
+    private suspend fun signedIn(pubky: String): TestnetScreens {
+        start()
+        assertEquals(pubky, state<AccountState.SignedIn>().login.owner)
+        return screens(pubky)
+    }
+
+    /** From the sign-in screen, as [signIn]. */
+    private suspend fun signInAs(pubky: String): TestnetScreens {
+        nexus.catchUp(pubky)
+        onMain { engine.signIn(AuthSigner.RING) }
+        ask("approve ${openedLink()}")
+        assertEquals(pubky, state<AccountState.SignedIn>(SIGN_IN_TIMEOUT).login.owner)
+        return screens(pubky)
+    }
+
+    private suspend fun screens(pubky: String): TestnetScreens {
+        val feed = withTimeoutOrNull(TIMEOUT) { graph.feed!!.state.first { it.feed?.reader?.viewer == pubky } }?.feed
+        return onMain { TestnetScreens(feed ?: throw AssertionError("no feed")) }
+    }
+
+    /** The composer [open] opens, with [text] typed. */
+    private suspend fun TestnetScreens.compose(text: String, open: TestnetScreens.() -> Unit): ComposerModel {
+        onMain {
+            composers.notice?.let(composers::dismiss)
+            open()
+        }
+        eventually("the composer is open") { onMain { composers.open } != null }
+        return onMain {
+            composers.open!!.also {
+                it.textField.setTextAndPlaceCursorAtEnd(text)
+                it.textChanged()
+            }
+        }
+    }
+
+    /** Taps Post and waits for what comes of it. */
+    private suspend fun ComposerModel.send(): Phase {
+        onMain { publish() }
+        eventually("the publish has ended") { onMain { !isPublishing } }
+        return onMain { phase }
+    }
+
+    /**
+     * Publishes [text] from the composer [open] opens, and says which post that is. The homeserver has the bytes that were sent. With
+     * [isLeftOnce] the app is left before, so that there is a draft of it to forget.
+     */
+    private suspend fun TestnetScreens.publish(text: String, isLeftOnce: Boolean = false, open: TestnetScreens.() -> Unit): String {
+        val model = compose(text, open)
+        if (isLeftOnce) leaveApp(text)
+        assertEquals(Phase.Published, model.send())
+        val sent = wire.posts.last()
+        assertEquals("the bytes on the homeserver", sent.text, homeserver.text(sent.url))
+        return compositeId(sent.url)
+    }
+
+    /** Deletes the post of [card], until the homeserver has accepted it. */
+    private suspend fun TestnetScreens.delete(card: TestnetScreens.() -> TimelinePost) {
+        onMain {
+            composers.deletion?.let(composers::dismissDeletion)
+            actions.delete(card())
+        }
+        eventually("the deletion was accepted") { onMain { composers.deletion } != null }
+    }
+
+    /** What `ON_STOP` does. [text] is the draft then. */
+    private suspend fun TestnetScreens.leaveApp(text: String) {
+        onMain { composers.saveDraft() }
+        eventually("the draft is saved") { draft(feed.reader.viewer)?.text == text }
+    }
+
+    /** The text a new composer opens with, which is a draft's if one is left. It is closed again. */
+    private suspend fun TestnetScreens.openedEmpty(): String {
+        onMain { composers.start(ComposeContext.Post) }
+        eventually("the composer is open") { onMain { composers.open } != null }
+        return onMain { composers.open!!.textField.text.toString().also { composers.close() } }
+    }
+
+    /** The viewer's posts and replies, as their profile counts them. */
+    private suspend fun ownCounts(screens: TestnetScreens): Pair<Long, Long> = onMain {
+        val reader = screens.feed.reader
+        val user = reader.read { repository, epoch -> repository.fetchUser(reader.viewer, reader.viewer, epoch) }
+        screens.feed.ownPosts.shown(user).counts.let { it.posts to it.replies }
+    }
+
+    private suspend fun offline(body: suspend () -> Unit) {
+        ask("offline")
+        try {
+            body()
+        } finally {
+            ask("online")
+        }
+    }
+
+    /** [post], as it is shown, is the newest version the homeserver has. */
+    private suspend fun assertAsStored(post: TimelinePost) {
+        val stored = homeserver.post(homeserver.posts(post.details.author).getValue(post.details.id).last())
+        assertEquals(stored.content, post.details.content)
+        assertEquals(stored.kind, post.details.kind)
+        assertEquals(stored.parent to stored.embed, post.post.relationships.replied to post.post.relationships.reposted)
+    }
+
+    /** Its replies and reposts. */
+    private val TimelinePost.counted: Pair<Long, Long> get() = post.counts.replies to post.counts.reposts
+
+    private fun compositeId(url: String): String = SocialUri.compositeId(url, SocialUri.Domain.POSTS)!!
+
+    // A store of the test's own, which only reads.
+    private suspend fun draft(pubky: String) = ComposerDraftStore(context).read(pubky)
+
+    private fun drafts(): List<String> = File(context.noBackupFilesDir, "composer-drafts").list().orEmpty().toList()
+
     // The testnet
 
     /** [pubky] has a profile, settings that do not blur, and one muted account. */
@@ -541,7 +1085,7 @@ class TestnetAccountTest {
 
     private fun step(body: suspend CoroutineScope.() -> Unit) = runBlocking(block = body)
 
-    private suspend fun <T> onMain(action: () -> T): T = withContext(Dispatchers.Main) { action() }
+    private suspend fun <T> onMain(action: suspend () -> T): T = withContext(Dispatchers.Main) { action() }
 
     private suspend fun start() = onMain { engine.start() }
 
@@ -567,6 +1111,11 @@ class TestnetAccountTest {
         const val CONCURRENT_READS = 8
         const val SESSION_KEYS = "app.pubky.session."
         const val PENDING_KEYS = "app.pubky.pending-flow."
+
+        const val PARENT = "Synthetic, answered and reposted"
+        const val ANSWERED = "Synthetic answer, answered"
+        const val KEPT = "Synthetic, kept as a draft"
+        const val LATE = "Synthetic, on its way #late"
 
         /** What the testnet writes for every account (`SETTINGS` in device.rs). */
         const val SETTINGS = """{"privacy":{"blurCensored":false},"updatedAt":1,"version":1}"""
