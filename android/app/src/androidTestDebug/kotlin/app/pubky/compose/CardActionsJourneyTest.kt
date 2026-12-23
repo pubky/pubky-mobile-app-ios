@@ -486,6 +486,8 @@ class CardActionsJourneyTest {
     /** All but the restored draft, which is `ComposerJourneyTest`'s. */
     @Test
     fun everyWayIntoTheComposerPausesWhatPlays() {
+        val own = "${SyntheticNexus.VIEWER.id}:SYNTHETICOWN"
+        nexus.index(post(own, "Words to edit.", emptyList()))
         show()
         val playback = endlessPlayback(coordinator)
         fun check(way: String, typed: String = "", asksToDiscard: Boolean = typed.isNotEmpty(), open: () -> Unit) {
@@ -507,7 +509,7 @@ class CardActionsJourneyTest {
         check("a reply") { tap(answered, TestTags.POST_REPLY) }
         check("a repost") { tap(answered, TestTags.POST_REPOST) }
         check("a quote, which is a repost with text", typed = "What I say to it.") { tap(answered, TestTags.POST_REPOST) }
-        check("an edit", asksToDiscard = true) { choose(SyntheticNexus.compositeId(SyntheticNexus.VIEWER, 3), TestTags.POST_MENU_EDIT) }
+        check("an edit", asksToDiscard = true) { choose(own, TestTags.POST_MENU_EDIT) }
         open(answered)
         waitFor { exists(TestTags.POST_DETAIL_REPLY_BAR) }
         check("the reply bar") { node(TestTags.POST_DETAIL_REPLY_BAR).performClick() }
@@ -515,8 +517,10 @@ class CardActionsJourneyTest {
 
     @Test
     fun playThePillsTheMenuAndTheCardEachTakeOnlyTheirOwnTap() {
-        val id = numbered(42)
-        val play = TestTags.mediaPlay(nexus.filesOf(id).single().uri)
+        val film = nexus.filesOf(numbered(42)).single().uri
+        val id = "${SyntheticNexus.BO.id}:SYNTHETICPLAYS"
+        nexus.index(post(id, "It plays a video.", listOf(film)))
+        val play = TestTags.mediaPlay(film)
         fun opened() = listOf(TestTags.SCREEN_COMPOSER, TestTags.POST_MENU_COPY_LINK, TestTags.SCREEN_POST, TestTags.MEDIA_VIEWER).filter(::exists)
         show()
         tap(id, TestTags.POST_REPLY)
