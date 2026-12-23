@@ -2,6 +2,7 @@ package app.pubky.testnet
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -12,7 +13,10 @@ import app.pubky.account.ProfileMarkStore
 import app.pubky.account.RestoreFailure
 import app.pubky.account.SignInNotice
 import app.pubky.attachments.AttachmentUploadService
+import app.pubky.attachments.PickOrigin
 import app.pubky.attachments.PreparedAttachment
+import app.pubky.attachments.TestPictures
+import app.pubky.attachments.TestProvider
 import app.pubky.auth.AuthCallbackInbox
 import app.pubky.auth.AuthSigner
 import app.pubky.auth.RingErrorCode
@@ -35,6 +39,7 @@ import app.pubky.migration.MigrationRecordStore
 import app.pubky.nexus.FeedFilter
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusException
+import app.pubky.nexus.NexusTag
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.nexus.TimelinePost
@@ -56,6 +61,8 @@ import app.pubky.session.SessionHolder
 import app.pubky.session.SessionLogin
 import app.pubky.session.SessionRead
 import app.pubky.session.StoredSession
+import app.pubky.social.TagFailure
+import app.pubky.social.TagTarget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +92,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.security.KeyStore
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -928,6 +936,344 @@ class TestnetAccountTest {
         assertEquals("cached pages that name it", 0, cached.count { pubky in it.readText() })
     }
 
+    // Follows, tags and files, each in the screens' models, on the homeserver, and once Nexus has followed
+
+    /** The first account leaves a tagged post; the second one, which stays signed in for the steps after this, follows the first. */
+    @Test
+    fun followAndUnfollow() = step {
+        val other = currentAccount().pubky
+        signedIn(other).publish("Synthetic, for others to tag #$SHARED_LABEL") { composers.start(ComposeContext.Post) }
+        onMain { engine.signOut() }
+        assertEquals(AccountState.SignedOut(), state<AccountState.SignedOut>())
+        eventually("the homeserver ended the grant") { ask("grants") == "0" }
+        val me = newAccount().pubky
+        nexus.catchUp(other)
+        val screens = signInAs(me)
+        val url = "pubky://$me/pub/social/v1/follows/$other.json"
+        val old = "pubky://$me/pub/pubky.app/follows/$other"
+        val before = wire.writes.size
+
+        // Each is done twice: its answer is lost, so the app takes back what it showed, and the user presses again.
+        loseAnswer { !it.isFile }
+        screens.toggleFollow(other, shows = true)
+        assertFalse("taken back", onMain { screens.isFollowing(screens.profile(other)) })
+        assertTrue(onMain { screens.composers.follows.lastError } is WriteException.TryAgain)
+        assertNotNull("though the homeserver has it", homeserver.text(url))
+        screens.toggleFollow(other, shows = true)
+        assertEquals(null, onMain { screens.composers.follows.lastError })
+        val sent = wire.writes.drop(before)
+        assertEquals("one file, twice", listOf(url, url), sent.map { it.url })
+        assertEquals("the bytes on the homeserver", sent.last().text, homeserver.text(url))
+        assertTrue("as the specs have it: ${sent.last().text}", Regex("""\{"created_at":[0-9]+\}""").matches(sent.last().text!!))
+        assertEquals(listOf(other), homeserver.follows(me))
+
+        suspend fun assertFollowing(expected: Boolean, nexusHas: Boolean) {
+            val profile = onMain { screens.profile(other) }
+            assertEquals("what Nexus says", nexusHas, profile.relationship.following)
+            assertEquals("what the button says", expected, onMain { screens.isFollowing(profile) })
+            assertEquals("the list, which is Nexus's", if (nexusHas) listOf(other) else emptyList(), onMain { screens.following() }.map { it.details.id })
+        }
+        assertFollowing(expected = true, nexusHas = false)
+        nexus.catchUp(me)
+        assertFollowing(expected = true, nexusHas = true)
+
+        val followed = wire.writes.size
+        loseAnswer { !it.isFile }
+        screens.toggleFollow(other, shows = false)
+        assertTrue("taken back", onMain { screens.isFollowing(screens.profile(other)) })
+        assertTrue(onMain { screens.composers.follows.lastError } is WriteException.TryAgain)
+        assertEquals("though the homeserver has deleted it", null, homeserver.text(url))
+        screens.toggleFollow(other, shows = false)
+        assertEquals("what is gone already is no failure", null, onMain { screens.composers.follows.lastError })
+        assertEquals("the 0.x file first", listOf(old, url, old, url), wire.writes.drop(followed).map { it.url })
+        assertEquals(emptyList<String>(), homeserver.follows(me))
+        assertFollowing(expected = false, nexusHas = true)
+        nexus.catchUp(me)
+        assertFollowing(expected = false, nexusHas = false)
+    }
+
+    /** Presses the Follow button of [pubky]'s profile, which [shows] the change at once, and waits for the answer. */
+    private suspend fun TestnetScreens.toggleFollow(pubky: String, shows: Boolean) {
+        onMain {
+            val profile = profile(pubky)
+            composers.follows.toggle(pubky, profile.relationship.following)
+            assertTrue(composers.follows.isPending(pubky))
+            assertEquals("at once", shows, isFollowing(profile))
+        }
+        eventually("the homeserver has answered") { onMain { !composers.follows.isPending(pubky) } }
+    }
+
+    /** A label the post has from its author, one it does not have, and one on a profile. */
+    @Test
+    fun tagAndUntag() = step {
+        val me = currentAccount().pubky
+        val other = (nexus.people - me).single()
+        val screens = signedIn(me)
+        val post = homeserver.posts(other).keys.single()
+        val ofPost: suspend () -> List<NexusTag> = { onMain { screens.open("$other:$post") }.post!!.post.tags }
+        val ofProfile: suspend () -> List<NexusTag> = { onMain { screens.profile(other) }.tags }
+
+        val target = TagTarget(other, post)
+        val (v1, old) = "pubky://$other/pub/social/v1" to "pubky://$other/pub/pubky.app"
+        assertTagAndUntag(screens, target, SHARED_LABEL, listOf(other), "$v1/posts/$post", "$old/posts/$post", ofPost)
+        assertTagAndUntag(screens, target, "own", emptyList(), "$v1/posts/$post", "$old/posts/$post", ofPost)
+        assertTagAndUntag(screens, TagTarget(other), "kind", emptyList(), "$v1/profile.json", "$old/profile.json", ofProfile)
+        assertEquals(emptyList<TestnetHomeserver.StoredTag>(), homeserver.tags(me))
+        assertEquals("the author's own", listOf(SHARED_LABEL), homeserver.tags(other).map { it.label })
+    }
+
+    /**
+     * Tags [target], whose address is [uri] and in the 0.x layout [oldUri], with [label], which it has from [others], and takes the tag back.
+     * [read] is what Nexus gives for its tags.
+     */
+    private suspend fun assertTagAndUntag(
+        screens: TestnetScreens,
+        target: TagTarget,
+        label: String,
+        others: List<String>,
+        uri: String,
+        oldUri: String,
+        read: suspend () -> List<NexusTag>,
+    ) {
+        val me = screens.feed.reader.viewer
+        val tagging = screens.composers.tagging
+        suspend fun assertTaggers(expected: List<String>, nexusHas: List<String>) {
+            val given = read()
+            assertEquals("what Nexus says", nexusHas, given.filter { it.label == label }.flatMap { it.taggers })
+            val shown = onMain { tagging.own.shown(target, given) }.filter { it.label == label }
+            // A tag of the viewer's alone that they took back stays a chip, with nobody and 0, until Nexus has it gone, as on iOS.
+            assertEquals("one chip, or none", if (expected.isEmpty() && nexusHas.isEmpty()) 0 else 1, shown.size)
+            for (tag in shown) assertEquals("who applied it, and how many", expected to expected.size.toLong(), tag.taggers to tag.taggersCount)
+        }
+        suspend fun change(press: (List<NexusTag>) -> Unit) {
+            val given = read()
+            onMain {
+                press(given)
+                assertTrue(tagging.own.isPending(target, label))
+            }
+            eventually("the homeserver has answered") { onMain { !tagging.own.isPending(target, label) } }
+        }
+        val add: (List<NexusTag>) -> Unit = { tagging.add(target, " ${label.uppercase()} ", it) }
+        val remove: (List<NexusTag>) -> Unit = { tagging.toggle(target, label, it) }
+        suspend fun assertLost() = assertTrue((onMain { tagging.own.lastError } as TagFailure.Refused).error is WriteException.TryAgain)
+
+        val url = RustSocialObjects.createTag(me, uri, label).url
+        val before = wire.writes.size
+        loseAnswer { !it.isFile }
+        change(add)
+        assertLost()
+        assertTaggers(others, nexusHas = others)
+        assertNotNull("though the homeserver has it", homeserver.text(url))
+        change(add)
+        assertEquals(null, onMain { tagging.own.lastError })
+        val sent = wire.writes.drop(before)
+        assertEquals("one file, twice", listOf(url, url), sent.map { it.url })
+        val stored = homeserver.text(url)!!
+        assertEquals("the bytes on the homeserver", sent.last().text, stored)
+        val specs = Regex("""\{"uri":"${Regex.escape(uri)}","label":"$label","created_at":[0-9]+\}""")
+        assertTrue("as the specs have it: $stored", specs.matches(stored))
+        assertTaggers(others + me, nexusHas = others)
+        nexus.catchUp(me)
+        assertTaggers(others + me, nexusHas = others + me)
+
+        // The same tag as 0.x stored it, under the target's address of either layout. The migration leaves such files where they are.
+        // The addresses are from the helper untagging uses, as the crate's own 0.x builder is internal to rust-adapter: that they are
+        // the right ones is SocialObjectsContractTest's to say, and here only that the files at them are deleted.
+        val old = RustSocialObjects.tagDeletion(me, target.pubky, target.postId, label) - url
+        assertEquals(2, old.count { it.startsWith("pubky://$me/pub/pubky.app/tags/") })
+        for ((file, address) in old.zip(listOf(oldUri, uri))) wire.putPastTheApp(file, """{"uri":"$address","label":"$label","created_at":1}""")
+        for (file in old) assertNotNull(homeserver.text(file))
+
+        val tagged = wire.writes.size
+        loseAnswer { it.url == url }
+        change(remove)
+        assertLost()
+        assertTaggers(others + me, nexusHas = others + me)
+        for (file in old + url) assertEquals("though the homeserver has deleted it", null, homeserver.text(file))
+        change(remove)
+        assertEquals("what is gone already is no failure", null, onMain { tagging.own.lastError })
+        assertEquals("the 0.x files first", old + url + old + url, wire.writes.drop(tagged).map { it.url })
+        assertTaggers(others, nexusHas = others + me)
+        nexus.catchUp(me)
+        assertTaggers(others, nexusHas = others)
+    }
+
+    /** A photo with its place and camera in it, and a document. */
+    @Test
+    fun postWithFiles() = step {
+        val me = currentAccount().pubky
+        nexus.catchUp(me)
+        val screens = signedIn(me)
+        onMain { screens.home.refresh() }
+        assertEquals(emptySet<String>(), homeserver.files(me))
+        val photo = photo(Color.RED)
+        assertTrue("the photo says where it was taken", TestPictures.metadata(photo).isNotEmpty())
+
+        val model = screens.compose(WITH_FILES) { composers.start(ComposeContext.Post) }
+        model.attach(photo, DOCUMENT)
+        assertEquals(Phase.Published, model.send())
+        val post = wire.posts.single()
+        assertEquals("the bytes on the homeserver", post.text, homeserver.text(post.url))
+        assertEquals("the files first, then the post", listOf(true, true, false), wire.writes.map { it.isFile })
+        val stored = homeserver.post(post.url).attachments
+        val (picture, document) = stored.map { it.uri }
+        assertEquals("the files the post names, and no other", setOf(picture, document), homeserver.files(me))
+        assertEquals("in the order picked", DOCUMENT_NAME, stored.last().name)
+
+        val pictureBytes = homeserver.bytes(picture)!!
+        assertBytes("the document as it was picked", DOCUMENT, homeserver.bytes(document))
+        assertBytes("the picture as the app prepared it", onMain { screens.feed.ownPosts.localFile(picture)!! }.readBytes(), pictureBytes)
+        assertFalse("and not as it was picked", photo.contentEquals(pictureBytes))
+        assertEquals("nothing but the picture", emptyList<String>(), TestPictures.metadata(pictureBytes))
+        for (sent in wire.files) assertBytes("what was sent", sent.bytes!!, homeserver.bytes(sent.url))
+        assertEquals("by what it holds", picture, contentAddress(me, pictureBytes, "image/jpeg"))
+        assertEquals("by what it holds", document, contentAddress(me, DOCUMENT, "application/pdf"))
+
+        val id = compositeId(post.url)
+        assertFilesShown(screens, id, picture, document)
+        onMain { screens.home.refresh() }
+        assertEquals(listOf(id), nexus.lacks(me))
+        assertFilesShown(screens, id, picture, document)
+        nexus.catchUp(me)
+        onMain { screens.home.refresh() }
+        assertFilesShown(screens, id, picture, document)
+    }
+
+    /** First the answer to an upload is lost, then that to the post. */
+    @Test
+    fun lostAnswersWithFiles() = step {
+        val me = currentAccount().pubky
+        val screens = signedIn(me)
+        onMain { screens.home.refresh() }
+        // The post of the step before, of which this process knows only what Nexus has.
+        val earlier = onMain { screens.home.shown }.single { it.details.content == WITH_FILES }
+        val named = homeserver.post(homeserver.posts(me).getValue(earlier.details.id).single()).attachments.map { it.uri }
+        assertFilesShown(screens, earlier.id, named.first(), named.last())
+        val (postsBefore, filesBefore) = homeserver.posts(me) to homeserver.files(me)
+
+        val text = "Synthetic, files, answers lost"
+        val model = screens.compose(text) { composers.start(ComposeContext.Post) }
+        model.attach(photo(Color.GREEN), "Synthetic, another document".encodeToByteArray())
+        val lost = loseAnswer { it.isFile }
+        assertEquals(Phase.Failed(ComposeFailure.POST), model.send())
+        assertEquals("no post without all of its files", emptyList<String>(), wire.posts.map { it.url })
+        val first = wire.files.toList()
+        // Its sibling may be there too, so the very file whose answer was lost is asked for.
+        val stored = checkNotNull(lost.get()) { "no upload's answer was lost" }
+        assertFalse("a new file", stored.url in filesBefore)
+        assertBytes("though the homeserver has the file", stored.bytes!!, homeserver.bytes(stored.url))
+
+        loseAnswer { "/posts/" in it.url }
+        assertEquals(Phase.Failed(ComposeFailure.POST), model.send())
+        val second = wire.files.drop(first.size)
+        assertEquals("both files", 2, second.map { it.url }.distinct().size)
+        for (sent in first) assertBytes("the same again", sent.bytes!!, second.single { it.url == sent.url }.bytes)
+        val post = wire.posts.single()
+        assertEquals("the homeserver has the post", post.text, homeserver.text(post.url))
+        assertEquals("the text is still there", text, onMain { model.textField.text.toString() })
+        assertEquals("and so are the files", 2, onMain { model.attachments.items.size })
+        val sentBefore = wire.writes.size
+
+        assertEquals(Phase.Published, model.send())
+        val again = wire.writes.drop(sentBefore)
+        assertEquals("the same post, and no file", listOf(post.url to post.text), again.map { it.url to it.text })
+        val id = compositeId(post.url)
+        assertEquals("one post more, of one version", postsBefore + (id.substringAfter(':') to listOf(post.url)), homeserver.posts(me))
+        assertEquals("and its two files", filesBefore + second.map { it.url }, homeserver.files(me))
+        for (sent in second) assertBytes("the bytes on the homeserver", sent.bytes!!, homeserver.bytes(sent.url))
+        val (picture, document) = homeserver.post(post.url).attachments.map { it.uri }
+        assertFilesShown(screens, id, picture, document)
+        nexus.catchUp(me)
+        onMain { screens.home.refresh() }
+        assertFilesShown(screens, id, picture, document)
+    }
+
+    /** A post with a new picture and the document that [postWithFiles] published. */
+    @Test
+    fun refusedPostTakesItsFilesBack() = step {
+        val me = currentAccount().pubky
+        val screens = signedIn(me)
+        onMain { screens.home.refresh() }
+        val (postsBefore, filesBefore) = homeserver.posts(me) to homeserver.files(me)
+        val shared = contentAddress(me, DOCUMENT, "application/pdf")
+        assertTrue("another post has it", shared in filesBefore)
+        val shownBefore = onMain { screens.home.shown.map { it.id } }
+
+        val text = "Synthetic, refused"
+        val model = screens.compose(text) { composers.start(ComposeContext.Post) }
+        model.attach(photo(Color.BLUE), DOCUMENT)
+        var wereUp = false
+        wire.refusesPosts = true
+        wire.onAnswer = { if (it.isFile && homeserver.files(me).size == filesBefore.size + 1) wereUp = true }
+        assertEquals(Phase.Failed(ComposeFailure.POST), model.send())
+        wire.onAnswer = {}
+        assertTrue("the homeserver's own 403, not ${wire.refusal}", wire.refusal is GrantException.Forbidden)
+        val refused = wire.posts.single()
+        val picture = wire.files.single { it.url != shared }
+        assertTrue("the files were up", wereUp && shared in wire.files.map { it.url })
+        assertEquals("the post is nowhere", postsBefore, homeserver.posts(me))
+        assertEquals("its picture is gone, the shared document is not", filesBefore, homeserver.files(me))
+        assertBytes("nor changed", DOCUMENT, homeserver.bytes(shared))
+        assertEquals("only what was new is deleted", listOf(picture.url), wire.writes.filter { it.text == null && !it.isFile }.map { it.url })
+        assertEquals("nothing says it was published", shownBefore, onMain { screens.home.shown.map { it.id } })
+        assertEquals("the text is still there", text, onMain { model.textField.text.toString() })
+        val kept = onMain { model.attachments.items.map { it.attachment as PreparedAttachment } }
+        assertEquals("and so are the files", listOf("image/jpeg", "application/pdf"), kept.map { it.mimeType })
+        assertBytes("as they were", picture.bytes!!, kept.first().file.readBytes())
+
+        // The homeserver takes posts again.
+        wire.refusesPosts = false
+        assertEquals(Phase.Published, model.send())
+        val post = wire.posts.last()
+        assertTrue("another post", post.url != refused.url)
+        assertEquals(postsBefore.keys + compositeId(post.url).substringAfter(':'), homeserver.posts(me).keys)
+        assertEquals(listOf(picture.url, shared), homeserver.post(post.url).attachments.map { it.uri })
+        assertBytes("uploaded again", picture.bytes, homeserver.bytes(picture.url))
+        assertFilesShown(screens, compositeId(post.url), picture.url, shared)
+    }
+
+    /** The next write that [matches] is carried out, and its answer lost. The result holds that write from then on. */
+    private fun loseAnswer(matches: (TestnetWire.Write) -> Boolean): AtomicReference<TestnetWire.Write?> {
+        val lost = AtomicReference<TestnetWire.Write?>()
+        wire.onAnswer = { if (matches(it) && lost.compareAndSet(null, it)) throw GrantException.Network() }
+        return lost
+    }
+
+    /** Picks [photo] from the photo library and [document] from the files, and waits until both are in the draft. */
+    private suspend fun ComposerModel.attach(photo: ByteArray, document: ByteArray) {
+        val name = if (document.contentEquals(DOCUMENT)) DOCUMENT_NAME else "Synthetic.txt"
+        val app = this@TestnetAccountTest.context
+        onMain {
+            attach(listOf(TestProvider(app).serve(photo).content()), PickOrigin.PHOTO_LIBRARY_WITH_VIDEOS)
+            attach(listOf(TestProvider(app).apply { this.name = name }.serve(document).content()), PickOrigin.DOCUMENTS)
+        }
+        eventually("the files are attached") { onMain { !attachments.isLoading } }
+        assertEquals("both", 2 to 0, onMain { attachments.items.size to attachments.refused.size })
+    }
+
+    private fun photo(color: Int): ByteArray = TestPictures.taggedJpeg(TestPictures.jpeg(TestPictures.solid(color)))
+
+    /** The address of a file of [pubky] that holds [bytes]. */
+    private suspend fun contentAddress(pubky: String, bytes: ByteArray, mimeType: String): String {
+        val file = File.createTempFile("synthetic", null, context.cacheDir).apply { writeBytes(bytes) }
+        try {
+            return RustMediaFiles.describe(pubky, file.path, mimeType).url
+        } finally {
+            file.delete()
+        }
+    }
+
+    private fun assertBytes(what: String, expected: ByteArray, found: ByteArray?) =
+        assertTrue("$what: ${expected.size} bytes, found ${found?.size}", expected.contentEquals(found))
+
+    /** Home shows the post [id] once, as it is stored, with [picture] and [document]. */
+    private suspend fun assertFilesShown(screens: TestnetScreens, id: String, picture: String, document: String) {
+        val shown = onMain { screens.home.shown }.single { it.id == id }
+        assertAsStored(shown)
+        assertEquals(listOf(picture, document), shown.attachments.map { it.uri })
+        assertTrue(shown.attachments.first().contentType.startsWith("image/") && !shown.attachments.last().contentType.startsWith("image/"))
+    }
+
     // The screens' steps
 
     /** The account an earlier process signed in, once its feed is there. */
@@ -1179,6 +1525,12 @@ class TestnetAccountTest {
         const val PARENT = "Synthetic, answered and reposted"
         const val ANSWERED = "Synthetic answer, answered"
         const val KEPT = "Synthetic, kept as a draft"
+        const val WITH_FILES = "Synthetic, with a photo and a document"
+        const val SHARED_LABEL = "shared"
+
+        /** No text, so that nothing on the way may take it for one. */
+        val DOCUMENT = "%PDF-1.4\n".encodeToByteArray() + ByteArray(2_048) { it.toByte() } + "\n%%EOF\n".encodeToByteArray()
+        const val DOCUMENT_NAME = "Synthetic.pdf"
         const val LATE = "Synthetic, on its way #late"
 
         /** What the testnet writes for every account (`SETTINGS` in device.rs). */

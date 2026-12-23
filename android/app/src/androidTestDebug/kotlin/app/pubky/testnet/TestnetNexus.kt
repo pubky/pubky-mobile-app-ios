@@ -13,6 +13,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -28,6 +29,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
 import java.io.File
+import java.util.Base64
 
 /** What the homeserver has, asked past the app: by the crate's public reads, which need no login. */
 class TestnetHomeserver(private val reads: PublicReads = PublicReads()) {
@@ -41,7 +43,7 @@ class TestnetHomeserver(private val reads: PublicReads = PublicReads()) {
     )
 
     @Serializable
-    data class StoredFile(val uri: String)
+    data class StoredFile(val uri: String, val name: String? = null)
 
     @Serializable
     data class StoredTag(val uri: String, val label: String)
@@ -54,6 +56,11 @@ class TestnetHomeserver(private val reads: PublicReads = PublicReads()) {
         reads.get(url)
     } catch (_: PublicReadException.NotFound) {
         null
+    }
+
+    /** As [text], of a file that is none. */
+    suspend fun bytes(url: String): ByteArray? = text(url)?.let {
+        if (it.startsWith(BASE64)) Base64.getDecoder().decode(it.removePrefix(BASE64)) else it.encodeToByteArray()
     }
 
     private suspend fun list(directory: String): List<String> {
@@ -75,12 +82,22 @@ class TestnetHomeserver(private val reads: PublicReads = PublicReads()) {
     suspend fun tags(pubky: String): List<StoredTag> =
         list("pubky://$pubky/pub/social/v1/tags/").map { JSON.decodeFromString(checkNotNull(text(it))) }
 
+    /** Whom [pubky] follows. */
+    suspend fun follows(pubky: String): List<String> =
+        list("pubky://$pubky/pub/social/v1/follows/").map { it.substringAfterLast('/').removeSuffix(".json") }
+
+    /** The addresses of the files of [pubky]'s posts, whichever post has them. */
+    suspend fun files(pubky: String): Set<String> = list("pubky://$pubky/pub/social/v1/files/").toSet()
+
     suspend fun name(pubky: String): String =
         JSON.decodeFromString<StoredProfile>(checkNotNull(text("pubky://$pubky/pub/social/v1/profile.json"))).name
 
     private companion object {
         /** The homeserver's default page. */
         const val PAGE = 100
+
+        /** How the crate's public reads give what is no text. */
+        const val BASE64 = "base64:"
         val JSON = Json { ignoreUnknownKeys = true }
     }
 }
@@ -92,7 +109,7 @@ class TestnetHomeserver(private val reads: PublicReads = PublicReads()) {
  *
  * Of Nexus it has the streams, posts and people Home, a thread and a profile's lists ask for; anything else is a 404 or a 400. Its rules
  * are what the app expects of Nexus (docs/architecture.md, "Deleting"): a deleted post stays as a tombstone while a reply, a repost or a tag points at it and goes
- * otherwise, and an edit is stamped anew. Whom an account knows is only itself here, so its network is its own posts.
+ * otherwise, and an edit is stamped anew. An account's network is its own posts here, also once it follows somebody.
  */
 class TestnetNexus(private val file: File, private val homeserver: TestnetHomeserver) {
     @Serializable
@@ -114,7 +131,15 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
     private data class Tag(val tagger: String, val uri: String, val label: String)
 
     @Serializable
-    private data class Index(val posts: List<Post> = emptyList(), val tags: List<Tag> = emptyList(), val names: Map<String, String> = emptyMap())
+    private data class Follow(val follower: String, val followee: String)
+
+    @Serializable
+    private data class Index(
+        val posts: List<Post> = emptyList(),
+        val tags: List<Tag> = emptyList(),
+        val names: Map<String, String> = emptyMap(),
+        val follows: List<Follow> = emptyList(),
+    )
 
     @Volatile
     private var index: Index = if (file.exists()) Json.decodeFromString(file.readText()) else Index()
@@ -122,6 +147,9 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
     /** The app's own transport and client, which gets every answer here. */
     val transport: NexusTransport =
         OkHttpNexusTransport(OkHttpNexusTransport.defaultClient().newBuilder().addInterceptor(Interceptor { answer(it.request()) }).build())
+
+    /** Everybody it has read. */
+    val people: Set<String> get() = index.names.keys
 
     /** Has everything [pubky]'s homeserver has by now, and nothing it does not. */
     suspend fun catchUp(pubky: String) {
@@ -143,7 +171,8 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
                 known -= post.uri
             }
         }
-        index = Index(known.values.toList(), tags, index.names + (pubky to homeserver.name(pubky)))
+        val follows = index.follows.filter { it.follower != pubky } + homeserver.follows(pubky).map { Follow(pubky, it) }
+        index = Index(known.values.toList(), tags, index.names + (pubky to homeserver.name(pubky)), follows)
         file.writeText(Json.encodeToString(Index.serializer(), index))
     }
 
@@ -174,12 +203,21 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
             route == "v1/stream/posts" -> return stream(url, index)?.let { 200 to it } ?: (400 to JsonNull)
             route == "v1/stream/posts/by_ids" ->
                 request.strings("post_ids").mapNotNull { id -> index.posts.firstOrNull { "${it.author}:${it.id}" == id } }.let { posts -> JsonArray(posts.map { index.view(it) }) }
-            route == "v1/stream/users/by_ids" -> JsonArray(request.strings("user_ids").filter { it in index.names }.map { index.user(it) })
+            route == "v1/stream/users/by_ids" ->
+                JsonArray(request.strings("user_ids").filter { it in index.names }.map { index.user(it, request.string("viewer_id")) })
+            route == "v1/stream/users" -> return following(url, index)?.let { 200 to it } ?: (400 to JsonNull)
             route.startsWith("v1/post/") && path.size == 4 -> index.posts.firstOrNull { it.author == path[2] && it.id == path[3] }?.let { index.view(it) }
-            route.startsWith("v1/user/") && path.size == 3 -> path[2].takeIf { it in index.names }?.let { index.user(it) }
+            route.startsWith("v1/user/") && path.size == 3 -> path[2].takeIf { it in index.names }?.let { index.user(it, url.queryParameter("viewer_id")) }
             else -> null
         }
         return if (found == null) 404 to JsonNull else 200 to found
+    }
+
+    /** Whom somebody follows; null for another list of people. */
+    private fun following(url: HttpUrl, index: Index): JsonArray? {
+        if (url.queryParameter("source") != "following" || url.queryParameter("skip") != null) return null
+        val followees = index.follows.filter { it.follower == url.queryParameter("user_id") }.map { it.followee }
+        return JsonArray(followees.filter { it in index.names }.map { index.user(it, url.queryParameter("viewer_id")) })
     }
 
     /** Null for a stream it does not have. */
@@ -203,8 +241,21 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
         return JsonArray(ordered.take(checkNotNull(url.queryParameter("limit")).toInt()).map { index.view(it) })
     }
 
+    /** Who applied each tag of the post or profile at [uri]. */
+    private fun Index.taggers(uri: String): Map<String, List<String>> = tags.filter { it.uri == uri }.groupBy({ it.label }, { it.tagger })
+
+    private fun views(taggersOf: Map<String, List<String>>) = JsonArray(
+        taggersOf.map { (label, taggers) ->
+            buildJsonObject {
+                put("label", label)
+                putJsonArray("taggers") { taggers.forEach { add(JsonPrimitive(it)) } }
+                put("taggers_count", taggers.size)
+            }
+        },
+    )
+
     private fun Index.view(post: Post): JsonObject = buildJsonObject {
-        val own = tags.filter { it.uri == post.uri }.groupBy({ it.label }, { it.tagger })
+        val own = taggers(post.uri)
         putJsonObject("details") {
             put("id", post.id)
             put("content", post.stored.content)
@@ -221,17 +272,7 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
             put("replies", posts.count { it.stored.parent == post.uri })
             put("reposts", posts.count { it.stored.embed == post.uri })
         }
-        putJsonArray("tags") {
-            for ((label, taggers) in own) {
-                add(
-                    buildJsonObject {
-                        put("label", label)
-                        putJsonArray("taggers") { taggers.forEach { add(JsonPrimitive(it)) } }
-                        put("taggers_count", taggers.size)
-                    },
-                )
-            }
-        }
+        put("tags", views(own))
         putJsonObject("relationships") {
             put("replied", post.stored.parent)
             put("reposted", post.stored.embed)
@@ -240,7 +281,8 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
         put("bookmark", JsonNull)
     }
 
-    private fun Index.user(pubky: String): JsonObject = buildJsonObject {
+    private fun Index.user(pubky: String, viewer: String?): JsonObject = buildJsonObject {
+        val applied = taggers("pubky://$pubky/pub/social/v1/profile.json")
         putJsonObject("details") {
             put("id", pubky)
             put("name", names[pubky])
@@ -254,19 +296,27 @@ class TestnetNexus(private val file: File, private val homeserver: TestnetHomese
             val (replies, own) = posts.filter { it.author == pubky }.partition { it.stored.parent != null }
             put("posts", own.size)
             put("replies", replies.size)
-            for (none in listOf("tagged", "tags", "unique_tags", "collections", "following", "followers", "friends")) put(none, 0)
+            put("tagged", applied.values.sumOf { it.size })
+            put("unique_tags", applied.size)
+            put("tags", tags.count { it.tagger == pubky })
+            put("following", follows.count { it.follower == pubky })
+            put("followers", follows.count { it.followee == pubky })
+            put("friends", follows.count { it.follower == pubky && Follow(it.followee, pubky) in follows })
+            put("collections", 0)
         }
-        putJsonArray("tags") {}
+        put("tags", views(applied))
         putJsonObject("relationship") {
-            put("following", false)
-            put("followed_by", false)
+            put("following", follows.any { it.follower == viewer && it.followee == pubky })
+            put("followed_by", follows.any { it.follower == pubky && it.followee == viewer })
         }
     }
 
-    private fun Request.strings(field: String): List<String> {
-        val sent = Buffer().also { checkNotNull(body).writeTo(it) }.readUtf8()
-        return Json.parseToJsonElement(sent).jsonObject.getValue(field).jsonArray.map { it.jsonPrimitive.content }
-    }
+    private fun Request.sent(): JsonObject =
+        Json.parseToJsonElement(Buffer().also { checkNotNull(body).writeTo(it) }.readUtf8()).jsonObject
+
+    private fun Request.string(field: String): String? = sent()[field]?.jsonPrimitive?.contentOrNull
+
+    private fun Request.strings(field: String): List<String> = sent().getValue(field).jsonArray.map { it.jsonPrimitive.content }
 
     private companion object {
         fun uriOf(author: String, id: String) = "pubky://$author/pub/social/v1/posts/$id"

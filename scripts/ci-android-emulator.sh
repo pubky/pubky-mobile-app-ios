@@ -229,6 +229,7 @@ TESTNET_STEPS=(
   signIn +publishAndReply +lostAnswerThenRetry +editKeepsTheRest +deleteLeavesNothing
     +shownBeforeNexusHasIt +shownOnceAfterAKill +composerRetriesALostAnswer +offlineIsTakenBack
     +deletedPostsLeaveTheCounts +deletedPostsLeaveTombstones +signOutWhileWriting +revokedWhileWriting
+  signIn +followAndUnfollow +tagAndUntag +postWithFiles +lostAnswersWithFiles +refusedPostTakesItsFilesBack
   signIn +signOut
 )
 

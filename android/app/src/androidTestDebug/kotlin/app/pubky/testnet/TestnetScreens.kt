@@ -9,12 +9,16 @@ import app.pubky.home.LoadPhase
 import app.pubky.home.VisibleFeed
 import app.pubky.nexus.EmbeddedPost
 import app.pubky.nexus.FeedFilter
+import app.pubky.nexus.NexusUser
 import app.pubky.nexus.TimelinePost
+import app.pubky.nexus.UserStreamSource
 import app.pubky.post.ParentState
 import app.pubky.post.PostDetailViewModel
 import app.pubky.post.asEmbedded
 import app.pubky.post.repliedUri
 import app.pubky.posttext.PostLink
+import app.pubky.profile.ProfileViewModel
+import app.pubky.profile.UserListViewModel
 import org.junit.Assert.assertEquals
 
 /**
@@ -84,6 +88,25 @@ class TestnetScreens(val feed: Feed) {
         val replies: List<TimelinePost>,
         val shownReplies: List<TimelinePost>,
     )
+
+    /** The profile of [pubky], opened anew and loaded from Nexus. */
+    suspend fun profile(pubky: String): NexusUser {
+        val holder = ProfileViewModel(feed.reader, pubky, SavedStateHandle())
+        holder.refresh().join()
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+        return holder.state.value.user!!
+    }
+
+    /** What the Follow button of [user] says. */
+    fun isFollowing(user: NexusUser): Boolean = composers.follows.isFollowing(user.details.id, user.relationship.following)
+
+    /** The viewer's list of whom they follow, as Nexus has it. */
+    suspend fun following(): List<NexusUser> {
+        val holder = UserListViewModel(feed.reader, UserStreamSource.FOLLOWING, feed.reader.viewer)
+        holder.refresh().join()
+        assertEquals(LoadPhase.Loaded, holder.state.value.phase)
+        return holder.state.value.users
+    }
 
     /** The screen of the post [id], opened anew and loaded from Nexus. */
     suspend fun open(id: String): Thread {
