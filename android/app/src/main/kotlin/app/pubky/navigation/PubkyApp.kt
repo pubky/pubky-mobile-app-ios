@@ -33,9 +33,11 @@ import app.pubky.compose.Composer
 import app.pubky.compose.Composers
 import app.pubky.compose.LocalOwnPosts
 import app.pubky.compose.PublishNoticeBanner
+import app.pubky.home.ComposerActions
 import app.pubky.home.HomeScreen
 import app.pubky.home.HomeTimelineRoute
 import app.pubky.home.HomeUiState
+import app.pubky.home.LocalPostActions
 import app.pubky.home.homeTimelineHolder
 import app.pubky.home.link
 import app.pubky.media.LocalMediaViewer
@@ -89,11 +91,13 @@ fun PubkyApp(
     val reader = feed?.reader
     // One account's pictures never stay open over another's feed.
     val mediaViewer = viewModel(key = "mediaViewer:${reader?.viewer}") { MediaViewerHolder() }
+    val postActions = remember(feed, composers) { if (feed == null || composers == null) null else ComposerActions(composers, feed.ownPosts, feed.reader) }
     CompositionLocalProvider(
         LocalPictures provides feed?.pictures,
         LocalProtections provides (feed?.protections ?: LocalProtections.current),
         LocalMediaViewer provides mediaViewer,
         LocalOwnPosts provides feed?.ownPosts,
+        LocalPostActions provides postActions,
     ) {
         composers?.let { ComposerHost(it) }
         mediaViewer.shown?.let { MediaViewer(it, close = mediaViewer::close, turnedTo = mediaViewer::turnedTo) }

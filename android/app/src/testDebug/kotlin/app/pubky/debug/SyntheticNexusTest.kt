@@ -230,10 +230,13 @@ class SyntheticNexusTest {
         )
     }
 
-    /** The crate builds a post only for an author whose pubky could be a key's: z-base-32, with the last four bits empty. */
+    /** The crate builds a post only for, and in answer to, an author whose pubky could be a key's: z-base-32, with the last four bits empty. */
     @Test
-    fun theViewerHasAPubkyPostsCanBeWrittenFor() {
-        assertTrue(Regex("[ybndrfg8ejkmcpqxot1uwisza345h769]{51}[yo]").matches(SyntheticNexus.VIEWER.id))
+    fun theViewerCanWriteAndEveryPostCanBeAnsweredAndReposted() {
+        val key = Regex("[ybndrfg8ejkmcpqxot1uwisza345h769]{51}[yo]")
+        val authors = SyntheticNexus(now, latencyMillis = 0, withProtected = true, withLongArticles = true).compositeIds.map { it.substringBefore(':') }.toSet()
+        assertTrue(authors.containsAll(listOf(SyntheticNexus.NAMELESS.id, SyntheticNexus.UNINDEXED.id)))
+        assertEquals(emptyList<String>(), (authors + SyntheticNexus.VIEWER.id + SyntheticNexus.OUTSIDER.id).filterNot(key::matches))
     }
 
     @Test

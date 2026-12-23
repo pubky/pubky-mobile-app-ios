@@ -148,6 +148,12 @@
         <item quantity="one">%d repost</item>
         <item quantity="other">%d reposts</item>
     </plurals>
+    <string name="post_a11y_reply">Reply to this post</string>
+    <string name="post_a11y_repost">Repost this post</string>
+    <string name="post_a11y_reply_to">Reply to %1$s</string>
+    <string name="post_reply_to">Reply to %1$s…</string>
+    <!-- In place of the name of someone who has none. -->
+    <string name="post_reply_nameless">this post</string>
 
     <!-- An article's cover and the pictures in it that say nothing of themselves (iOS ArticleCardView, MarkdownBlocksView). -->
     <string name="article_cover">Cover image</string>

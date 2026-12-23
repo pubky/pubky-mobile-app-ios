@@ -78,8 +78,9 @@ class ComposerModel(
      *
      * Pasting from the menu and a hardware keyboard replace what they say. Of the keyboard's edits Compose reports only what differs: where its
      * text starts or ends like the selection it replaces, the part they share counts as untouched. That shows only when the result would run
-     * over the limit: the shared end stays, and what was put in is cut before it. What the user did not replace is never lost; of edits in several
-     * places before the text has settled, all from the first place to the last counts as replaced. Undo, redo and [TextFieldState.edit] are not
+     * over the limit: the shared end stays, and what was put in is cut before it. After one edit nothing the user did not replace is lost. Of edits
+     * in several places before the text has settled, all from the first place to the last counts as replaced: when the result runs over the
+     * limit, untouched text between them can be cut too. Undo, redo and [TextFieldState.edit] are not
      * seen here; [ComposeRules.fittingEdit] then compares the texts.
      */
     val inputTransformation = InputTransformation {
@@ -124,7 +125,7 @@ class ComposerModel(
 
     init {
         deriveTags()
-        scope.launch { author = loadedAuthor() }
+        scope.launch { author = reader.viewerDetails() }
     }
 
     val isEdit: Boolean get() = context is ComposeContext.Edit
@@ -380,12 +381,6 @@ class ComposerModel(
         mentions.dismiss()
     }
 
-    private suspend fun loadedAuthor(): NexusUserDetails? = try {
-        reader.read { nexus, epoch -> nexus.fetchUserDetails(listOf(reader.viewer), reader.viewer, epoch)[reader.viewer] }
-    } catch (_: NexusException) {
-        null
-    }
-
     private fun tidiedTag(text: String): String {
         val tidied = text.lowercase(Locale.ROOT).filterNot { ComposeRules.isWhiteSpace(it) || it == ',' || it == ':' }
         val length = tidied.codePointCount(0, tidied.length)
@@ -397,4 +392,11 @@ class ComposerModel(
         fun initialTextOf(context: ComposeContext, draft: ComposerDraft?): String =
             if (context is ComposeContext.Edit) context.post.details.content else draft?.text.orEmpty()
     }
+}
+
+/** The viewer's own profile; null when Nexus has none or cannot be reached. */
+internal suspend fun NexusReader.viewerDetails(): NexusUserDetails? = try {
+    read { nexus, epoch -> nexus.fetchUserDetails(listOf(viewer), viewer, epoch)[viewer] }
+} catch (_: NexusException) {
+    null
 }
