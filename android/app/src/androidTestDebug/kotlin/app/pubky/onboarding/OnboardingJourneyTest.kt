@@ -5,6 +5,7 @@ import android.app.Application
 import android.content.Intent
 import android.os.Bundle
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
@@ -32,6 +33,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -61,6 +63,11 @@ class OnboardingJourneyTest {
     fun aNewAccountCreatesItsProfileFollowsPeopleAndIsWelcomedAtHome() {
         launch(AccountScript.NO_PROFILE)
         compose.onNodeWithTag(TestTags.ONBOARDING_BACK).assertIsNotEnabled()
+        // A name is suggested, so the user can go on at once, but not without one.
+        val suggested = compose.onNodeWithTag(TestTags.EDIT_PROFILE_NAME).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+        assertTrue(suggested.isNotEmpty())
+        compose.onNodeWithTag(TestTags.EDIT_PROFILE_SAVE).assertIsEnabled()
+        type(TestTags.EDIT_PROFILE_NAME, "")
         compose.onNodeWithTag(TestTags.EDIT_PROFILE_SAVE).assertIsNotEnabled()
         createProfile()
 
