@@ -23,13 +23,27 @@ class ProfileGoneException : Exception()
 data class ProfileLimits(
     /** Of a status, in UTF-16 units while it is typed, as on web and iOS. */
     val statusLength: Int = 50,
+    val nameMinLength: Int = 3,
+    val nameMaxLength: Int = 50,
+    val bioMaxLength: Int = 160,
+    val linksMaxCount: Int = 5,
+    val linkTitleMaxLength: Int = 100,
+    val linkUrlMaxLength: Int = 300,
 ) {
     companion object {
         /** A limit the list lacks is today's, as on iOS. */
         fun from(validationLimitsJson: String): ProfileLimits {
             val limits = Json.parseToJsonElement(validationLimitsJson).jsonObject
             fun limit(name: String, today: Int) = limits[name]?.jsonPrimitive?.intOrNull?.takeIf { it > 0 } ?: today
-            return ProfileLimits(statusLength = limit("userStatusMaxLength", 50))
+            return ProfileLimits(
+                statusLength = limit("userStatusMaxLength", 50),
+                nameMinLength = limit("userNameMinLength", 3),
+                nameMaxLength = limit("userNameMaxLength", 50),
+                bioMaxLength = limit("userBioMaxLength", 160),
+                linksMaxCount = limit("userLinksMaxCount", 5),
+                linkTitleMaxLength = limit("userLinkTitleMaxLength", 100),
+                linkUrlMaxLength = limit("userLinkUrlMaxLength", 300),
+            )
         }
     }
 }

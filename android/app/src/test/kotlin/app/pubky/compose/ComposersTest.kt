@@ -3,6 +3,7 @@ package app.pubky.compose
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import app.pubky.compose.PublishNotice.Kind
 import app.pubky.nexus.CrateRulesV1MediaNames
+import app.pubky.nexus.Fixtures
 import app.pubky.nexus.NexusCache
 import app.pubky.nexus.NexusClient
 import app.pubky.nexus.NexusConfiguration
@@ -12,6 +13,7 @@ import app.pubky.nexus.NexusHttpResponse
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTransport
+import app.pubky.nexus.NexusUser
 import app.pubky.posttext.PostLink
 import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantException
@@ -60,6 +62,14 @@ class ComposersTest {
             CrateRulesV1MediaNames,
             NexusCache(disk.root.resolve("nexus"), ioDispatcher = io),
         )
+
+        suspend fun cacheViewer(epoch: Long) = repository.cache.write(
+            NexusRepository.Key.userView(VIEWER, VIEWER),
+            NexusUser.serializer(),
+            NexusClient.json.decodeFromString(NexusUser.serializer(), Fixtures.userJson(VIEWER, "Satoshi")),
+            epoch,
+        )
+
         val store = ComposerDraftStore(disk.root.resolve("drafts"), io)
         lateinit var reader: NexusReader
         lateinit var ownPosts: OwnPosts
@@ -332,5 +342,25 @@ class ComposersTest {
         val untagged = notice(ComposeContext.Reply(answered), tagsFailed = true).shown(top = old)
         assertTrue(untagged != null && untagged.target == null)
         assertNull(notice(ComposeContext.Post).shown(top = new)?.target)
+    }
+
+    @Test
+    fun aSavedProfileIsToldUntilTheLoginEnds() = composing { rig ->
+        val composers = rig.process()
+        rig.session.text = { """{"name":"Satoshi"}""" }
+        val form = composers.profile.edit()
+        composers.profile.status.set("away", indexedAt = 0)
+        runCurrent()
+        assertNull("a status shows by itself", composers.notice)
+        rig.reader.read { _, epoch -> rig.cacheViewer(epoch) }
+        form.load()
+        runCurrent()
+        assertTrue(form.save())
+        runCurrent()
+        assertEquals(Kind.PROFILE, composers.notice?.kind)
+        assertFalse(rig.ownPosts.profile.isEmpty)
+        composers.end()
+        assertNull(composers.notice)
+        assertTrue(rig.ownPosts.profile.isEmpty)
     }
 }

@@ -115,8 +115,11 @@ internal fun ProfileOverview(
     openProfile: (PostLink.Profile) -> Unit,
     /** Null where nobody is signed in to sign out. */
     signOut: (() -> Unit)?,
+    /** Null where the profile cannot be changed. */
+    edit: (() -> Unit)?,
 ) {
     val isOwn = holder.pubky == viewer
+    val editOwn = edit.takeIf { isOwn }
     val loaded by posts.state.collectAsStateWithLifecycle()
     LaunchedEffect(posts) { posts.onAppear() }
     val own = LocalOwnPosts.current
@@ -152,9 +155,9 @@ internal fun ProfileOverview(
             val phase = state.phase
             when {
                 user != null -> {
-                    item(key = "header") { ProfileHeader(user, isOwn, posts.mentionNames, openPost, openProfile, signOut) }
+                    item(key = "header") { ProfileHeader(user, isOwn, posts.mentionNames, openPost, openProfile, signOut, editOwn) }
                     item(key = "tagged") { TaggedAs(user) { holder.select(ProfileTab.TAGGED) } }
-                    item(key = "links") { Links(user, openPost, openProfile) }
+                    item(key = "links") { Links(user, openPost, openProfile, editOwn) }
                     latestPosts(user, isOwn, timeline, now, seeAll = { holder.select(ProfileTab.POSTS) }) { post ->
                         PostCard(post, viewer, now, mentionNames = posts.mentionNames, openPost = openPost, openProfile = openProfile)
                     }
@@ -203,9 +206,9 @@ private fun FailedProfile(error: NexusException, signOut: (() -> Unit)?, retry: 
 }
 
 /**
- * iOS `ProfileHeaderView` without Mute and the coming edits: the avatar, the name, the short pubky and the follower count,
+ * iOS `ProfileHeaderView` without Mute: the avatar, the name, the short pubky and the follower count,
  * whether they follow the viewer, the bio, the pills that copy the pubky, share the profile and follow them, and the
- * status. The viewer's own has Sign out in the place of Follow, and a button for the status where it can be changed.
+ * status. The viewer's own has Edit profile and Sign out in the place of Follow, and a button for the status where it can be changed.
  */
 @Composable
 private fun ProfileHeader(
@@ -215,12 +218,13 @@ private fun ProfileHeader(
     openPost: (PostLink.Post) -> Unit,
     openProfile: (PostLink.Profile) -> Unit,
     signOut: (() -> Unit)?,
+    edit: (() -> Unit)?,
 ) {
     val details = user.details
     val large = LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3)) {
         Sharing(large, Spacing.s4) {
-            Avatar(name = details.name.trim().ifEmpty { null }, size = 64.dp, user = details)
+            Avatar(name = details.name.trim().ifEmpty { null }, size = 64.dp, user = details, modifier = Modifier.testTag(TestTags.PROFILE_AVATAR))
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.s1)) {
                 Text(
                     text = shownName(details),
@@ -255,8 +259,11 @@ private fun ProfileHeader(
         Pills(details.id, large)
         if (!isOwn) {
             FollowPill(user)
-        } else if (signOut != null) {
-            HeaderPill(R.string.profile_sign_out, R.drawable.ic_log_out, signOut, Modifier.testTag(TestTags.PROFILE_SIGN_OUT))
+        } else if (edit != null || signOut != null) {
+            Sharing(large, Spacing.s3) { pill ->
+                if (edit != null) HeaderPill(R.string.edit_profile_title, R.drawable.ic_pencil, edit, pill.testTag(TestTags.PROFILE_EDIT))
+                if (signOut != null) HeaderPill(R.string.profile_sign_out, R.drawable.ic_log_out, signOut, pill.testTag(TestTags.PROFILE_SIGN_OUT))
+            }
         }
         val own = LocalOwnProfile.current
         if (isOwn && own != null) StatusPicker(own.status, details) else StatusLine(details.status)
@@ -309,31 +316,9 @@ private fun Bio(
 @Composable
 private fun Pills(pubky: String, large: Boolean) {
     val context = LocalContext.current
-    val clipboard = LocalClipboard.current
-    val scope = rememberCoroutineScope()
-    var copied by remember { mutableStateOf(false) }
-    val copy = stringResource(if (copied) R.string.profile_copied else R.string.profile_copy_pubky)
     val share = stringResource(R.string.profile_share_link)
     Sharing(large, Spacing.s2) { pill ->
-        PubkyButton(
-            text = if (copied) stringResource(R.string.profile_copied) else shortPubky(pubky).uppercase(Locale.ROOT),
-            onClick = {
-                scope.launch {
-                    clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, "pubky$pubky")))
-                    copied = true
-                    delay(COPIED_MILLIS)
-                    copied = false
-                }
-            },
-            variant = PubkyButtonVariant.Secondary,
-            size = PubkyButtonSize.Small,
-            icon = R.drawable.ic_key_round,
-            labelStyle = PillLabel,
-            modifier = pill.testTag(TestTags.PROFILE_COPY).semantics {
-                contentDescription = copy
-                liveRegion = LiveRegionMode.Polite
-            },
-        )
+        CopyPubkyPill(pubky, pill.testTag(TestTags.PROFILE_COPY))
         PubkyButton(
             text = stringResource(R.string.profile_link),
             onClick = { context.share("https://pubky.app/profile/$pubky") },
@@ -346,9 +331,38 @@ private fun Pills(pubky: String, large: Boolean) {
     }
 }
 
+/** The short pubky, which copies the whole one and says so for a moment. */
+@Composable
+internal fun CopyPubkyPill(pubky: String, modifier: Modifier, fullWidth: Boolean = true) {
+    val clipboard = LocalClipboard.current
+    val scope = rememberCoroutineScope()
+    var copied by remember { mutableStateOf(false) }
+    val copy = stringResource(if (copied) R.string.profile_copied else R.string.profile_copy_pubky)
+    PubkyButton(
+        text = if (copied) stringResource(R.string.profile_copied) else shortPubky(pubky).uppercase(Locale.ROOT),
+        onClick = {
+            scope.launch {
+                clipboard.setClipEntry(ClipEntry(ClipData.newPlainText(null, "pubky$pubky")))
+                copied = true
+                delay(COPIED_MILLIS)
+                copied = false
+            }
+        },
+        variant = PubkyButtonVariant.Secondary,
+        size = PubkyButtonSize.Small,
+        fullWidth = fullWidth,
+        icon = R.drawable.ic_key_round,
+        labelStyle = PillLabel,
+        modifier = modifier.semantics {
+            contentDescription = copy
+            liveRegion = LiveRegionMode.Polite
+        },
+    )
+}
+
 /** iOS `AdaptiveStack`: side by side, or one under the other at the large font sizes. [content] gets a child's equal share. */
 @Composable
-private fun Sharing(stacked: Boolean, spacing: Dp, content: @Composable (share: Modifier) -> Unit) {
+internal fun Sharing(stacked: Boolean, spacing: Dp, content: @Composable (share: Modifier) -> Unit) {
     if (stacked) {
         Column(verticalArrangement = Arrangement.spacedBy(spacing)) { content(Modifier) }
     } else {
@@ -385,7 +399,7 @@ private fun TaggedAs(user: NexusUser, seeAll: () -> Unit) {
 }
 
 @Composable
-private fun Links(user: NexusUser, openPost: (PostLink.Post) -> Unit, openProfile: (PostLink.Profile) -> Unit) {
+private fun Links(user: NexusUser, openPost: (PostLink.Post) -> Unit, openProfile: (PostLink.Profile) -> Unit, add: (() -> Unit)?) {
     val context = LocalContext.current
     val external = LocalExternalLinks.current
     val links = remember(user.details.links) { ProfileLink.of(user.details.links) }
@@ -412,6 +426,16 @@ private fun Links(user: NexusUser, openPost: (PostLink.Post) -> Unit, openProfil
                     is ProfileLink.Target.Phone -> context.startOrSay(Intent(Intent.ACTION_DIAL, target.address.toUri()))
                 }
             }
+        }
+        if (add != null) {
+            PubkyButton(
+                text = stringResource(R.string.profile_add_link),
+                onClick = add,
+                variant = PubkyButtonVariant.Outline,
+                size = PubkyButtonSize.Small,
+                icon = R.drawable.ic_link,
+                modifier = Modifier.padding(top = Spacing.s2).testTag(TestTags.PROFILE_ADD_LINK),
+            )
         }
     }
 }

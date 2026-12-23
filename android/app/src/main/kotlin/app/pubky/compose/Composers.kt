@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import app.pubky.attachments.AttachmentTools
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
+import app.pubky.profile.AvatarTools
 import app.pubky.profile.OwnProfile
 import app.pubky.profile.ProfileWrites
 import app.pubky.session.SessionLogin
@@ -38,6 +39,8 @@ class Composers(
     profileWrites: ProfileWrites,
     /** Null attaches nothing. */
     private val tools: AttachmentTools? = null,
+    /** Null leaves the viewer's picture as it is. */
+    avatars: AvatarTools? = null,
 ) {
     /** Makes those of a feed, of which there is one for each login. */
     fun interface Factory {
@@ -51,7 +54,9 @@ class Composers(
     val tagging = Tagging(ownPosts.tags, reader, social, scope, writes::storedLabel)
 
     /** What the viewer changes in their own profile. */
-    val profile = OwnProfile(profileWrites, reader, scope)
+    val profile = OwnProfile(profileWrites, reader, ownPosts.profile, scope, avatars) {
+        if (!hasEnded) notice = PublishNotice(PublishNotice.Kind.PROFILE, someTagsFailed = false, target = null)
+    }
 
     private val drafts = ComposerDrafts(store, reader, scope)
 
@@ -151,6 +156,8 @@ class Composers(
         close()
         notice = null
         deletion = null
+        profile.end()
         ownPosts.deleteFiles()
+        ownPosts.profile.end()
     }
 }

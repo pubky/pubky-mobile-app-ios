@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.home.CaptionStyle
 import app.pubky.home.PostActions
 import app.pubky.home.displayName
@@ -40,7 +41,8 @@ import app.pubky.ui.theme.Spacing
  */
 @Composable
 internal fun ReplyBar(post: TimelinePost, actions: PostActions, modifier: Modifier = Modifier) {
-    val viewer by produceState<NexusUserDetails?>(null, actions) { value = actions.viewer() }
+    val loaded by produceState<NexusUserDetails?>(null, actions) { value = actions.viewer() }
+    val viewer = loaded?.let { LocalOwnPosts.current?.profile?.shown(it) ?: it }
     val name = displayName(post) ?: stringResource(R.string.post_reply_nameless)
     val label = stringResource(R.string.post_a11y_reply_to, name)
     Row(

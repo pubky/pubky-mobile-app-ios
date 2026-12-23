@@ -80,6 +80,8 @@ fun UserProfileRoute(
     modifier: Modifier = Modifier,
     /** Null where nobody is signed in to sign out. */
     signOut: (() -> Unit)? = null,
+    /** Opens the viewer's Edit profile; null where the profile cannot be changed. */
+    edit: (() -> Unit)? = null,
 ) {
     key(reader.viewer) {
         val holder: ProfileViewModel =
@@ -103,7 +105,7 @@ fun UserProfileRoute(
             // Each tab keeps its scroll position while another is open.
             tabs.SaveableStateProvider(state.tab.rawValue) {
                 if (state.tab == ProfileTab.OVERVIEW) {
-                    ProfileOverview(state, holder, timelineHolder(reader, pubky, ProfileTab.POSTS), reader.viewer, openPost, openProfile, signOut)
+                    ProfileOverview(state, holder, timelineHolder(reader, pubky, ProfileTab.POSTS), reader.viewer, openPost, openProfile, signOut, edit)
                 } else {
                     TitledTab(state.tab, user) { TabList(state.tab, user, reader, pubky, openPost, openProfile) }
                 }

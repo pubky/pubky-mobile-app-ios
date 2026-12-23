@@ -125,9 +125,10 @@ class ComposerModel(
     var tagProblem: TagProblem? by mutableStateOf(null)
         private set
 
-    /** The viewer, once known: nothing waits for it. */
-    var author: NexusUserDetails? by mutableStateOf(null)
-        private set
+    private var loadedAuthor: NexusUserDetails? by mutableStateOf(null)
+
+    /** The viewer, once known, as they last saved themselves: nothing waits for it. */
+    val author: NexusUserDetails? get() = loadedAuthor?.let(ownPosts.profile::shown)
 
     private var prepared: PreparedPost? = null
     private var publishing: Job? = null
@@ -149,7 +150,7 @@ class ComposerModel(
 
     init {
         deriveTags()
-        scope.launch { author = reader.viewerDetails() }
+        scope.launch { loadedAuthor = reader.viewerDetails() }
     }
 
     val isEdit: Boolean get() = context is ComposeContext.Edit

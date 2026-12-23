@@ -53,6 +53,7 @@ import app.pubky.moderation.LocalProtections
 import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
+import app.pubky.profile.EditProfileRoute as EditProfileScreen
 import app.pubky.profile.LocalOwnProfile
 import app.pubky.profile.UserProfileRoute
 import app.pubky.social.LocalFollows
@@ -108,6 +109,8 @@ fun PubkyApp(
     val mediaViewer = viewModel(key = "mediaViewer:${reader?.viewer}") { MediaViewerHolder() }
     val postActions = remember(feed, composers) { if (feed == null || composers == null) null else ComposerActions(composers, feed.ownPosts, feed.reader, leave = navController::closePost) }
     val announcer = remember { Announcer() }
+    val ownProfile = composers?.profile
+    val editProfile: (() -> Unit)? = remember(navController, ownProfile) { if (ownProfile == null) null else ({ navController.openEditProfile() }) }
     CompositionLocalProvider(
         LocalPictures provides feed?.pictures,
         LocalProtections provides (feed?.protections ?: LocalProtections.current),
@@ -151,7 +154,7 @@ fun PubkyApp(
                                     destination == TopLevelDestination.Home && reader != null ->
                                         HomeTimelineRoute(reader, openPost, openProfile, compose = composers?.let { { it.start(ComposeContext.Post) } })
                                     destination == TopLevelDestination.Profile && reader != null ->
-                                        UserProfileRoute(reader, reader.viewer, openPost, openProfile, back = null, signOut = signOut)
+                                        UserProfileRoute(reader, reader.viewer, openPost, openProfile, back = null, signOut = signOut, edit = editProfile)
                                     else -> PlaceholderScreen(titleRes = destination.labelRes, testTag = destination.screenTag)
                                 }
                             }
@@ -179,21 +182,32 @@ fun PubkyApp(
                                         openProfile = openProfile,
                                         back = { navController.back(entry) },
                                         signOut = signOut,
+                                        edit = editProfile,
                                     )
+                                }
+                                composable(EditProfileRoute.of(destination)) { entry ->
+                                    if (ownProfile != null) EditProfileScreen(ownProfile, reader.viewer, back = { navController.back(entry) })
                                 }
                             }
                         }
                     }
                 }
                 Box(Modifier.padding(padding)) { Announcements(announcer) }
+                if (ownProfile != null) {
+                    LaunchedEffect(ownProfile, ownProfile.showsSaved) {
+                        if (ownProfile.showsSaved) {
+                            navController.showOwnProfile()
+                            ownProfile.hasBeenShown()
+                        }
+                    }
+                }
                 val follows = composers?.follows
                 val tags = composers?.tagging?.own
                 val deleted = feed?.ownPosts?.deleted
                 val unfollowed = follows?.lastError
                 val untagged = tags?.lastError
                 val undeleted = deleted?.lastError
-                val profile = composers?.profile
-                val unchanged = profile?.lastError
+                val unchanged = ownProfile?.lastError
                 // One at a time, in iOS's order: the next has its time after it, and the notice last.
                 if (unfollowed != null) {
                     WriteErrorBanner(unfollowed, follows::dismissError, Modifier.padding(padding))
@@ -202,7 +216,7 @@ fun PubkyApp(
                 } else if (undeleted != null) {
                     WriteErrorBanner(undeleted, deleted::dismissError, Modifier.padding(padding))
                 } else if (unchanged != null) {
-                    ProfileErrorBanner(unchanged, profile::dismissError, Modifier.padding(padding))
+                    ProfileErrorBanner(unchanged, ownProfile::dismissError, Modifier.padding(padding))
                 } else {
                     composers?.notice?.let { notice ->
                         PublishNoticeBanner(notice, backStackEntry?.openPost, view = openPost, dismiss = { composers.dismiss(notice) }, Modifier.padding(padding))
@@ -228,7 +242,7 @@ private fun ComposerHost(composers: Composers) {
     }
 }
 
-private fun NavHostController.select(destination: TopLevelDestination, alreadySelected: Boolean) {
+internal fun NavHostController.select(destination: TopLevelDestination, alreadySelected: Boolean) {
     if (alreadySelected) {
         popBackStack(destination.startRoute, inclusive = false)
         return

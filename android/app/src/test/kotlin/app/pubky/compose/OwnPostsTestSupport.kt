@@ -12,6 +12,7 @@ import app.pubky.nexus.NexusPost
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.nexus.NexusTag
+import app.pubky.nexus.NexusTransport
 import app.pubky.nexus.NexusUser
 import app.pubky.nexus.SocialUri
 import app.pubky.nexus.TimelinePost
@@ -26,11 +27,11 @@ internal const val FRIEND = Fixtures.AUTHOR_A
 internal const val MINUTE = 60_000L
 
 /** One login's [OwnPosts] over the real cache in [directory], with the test's clock. */
-internal class OwnPostsRig(directory: File, io: CoroutineDispatcher) {
+internal class OwnPostsRig(directory: File, io: CoroutineDispatcher, transport: NexusTransport = FakeNexus()) {
     var time = 1_800_000_000_000L
     val cache = NexusCache(directory, now = { time }, ioDispatcher = io)
     val repository = NexusRepository(
-        NexusClient(FakeNexus(), io),
+        NexusClient(transport, io),
         NexusEndpoints(NexusConfiguration.PRODUCTION),
         CrateRulesV1MediaNames,
         cache,

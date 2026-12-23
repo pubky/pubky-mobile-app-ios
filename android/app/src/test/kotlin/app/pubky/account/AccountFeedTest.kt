@@ -44,6 +44,9 @@ import app.pubky.preferences.ViewerPreferencesStore
 import app.pubky.preferences.ViewerSettings
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.PostVersion
+import app.pubky.profile.SavedProfile
+import app.pubky.profile.StalledPick
+import app.pubky.rustadapter.ProfileValue
 import app.pubky.rustadapter.PublicReadException
 import app.pubky.session.FakeSession
 import app.pubky.session.InMemoryPendingFlowStore
@@ -799,6 +802,51 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             process.composers.profile.status.set("sick", details.indexedAt)
             runCurrent()
             assertEquals(name, 1, next.writes.size)
+        }
+    }
+
+    /** The next login is another account's: nothing of the picture is left for it, in memory or on the device. */
+    @Test
+    fun aSavedAvatarGoesWithItsLogin() = endings.forEach { (name, end) ->
+        onProcess { process ->
+            val session = restore(process, session())
+            val before = checkNotNull(process.feed).ownPosts.profile
+            val folder = disk.root.resolve("attachments").apply { mkdirs() }
+            val (shown, late) = listOf("shown", "late").map { folder.resolve(it).apply { writeText(name) } }
+            val stored = ProfileValue("Viewer", null, "pubky://$PUBKY/pub/social/v1/files/A.jpg", null, null)
+            before.record(stored, SavedProfile.Picture.Replaced(shown))
+            assertEquals(name, SavedProfile.Picture.Replaced(shown), before.picture(PUBKY))
+
+            end(process, session)
+            assertNull(name, before.picture(PUBKY))
+            assertFalse(name, shown.exists())
+            // A save that was on its way.
+            before.record(stored, SavedProfile.Picture.Replaced(late))
+            assertNull(name, before.picture(PUBKY))
+            assertFalse(name, late.exists())
+
+            signIn(process, session(OTHER))
+            val next = checkNotNull(process.feed).ownPosts.profile
+            assertTrue(name, next.isEmpty)
+            assertNull(name, next.picture(PUBKY))
+            assertEquals(name, emptyList<String>(), folder.list().orEmpty().toList())
+        }
+    }
+
+    /** A refused grant purges nothing, so the pick itself has to end. */
+    @Test
+    fun anAvatarStillBeingPickedGoesWithItsLogin() = endings.forEach { (name, end) ->
+        onProcess { process ->
+            val session = restore(process, session())
+            val folder = disk.root.resolve("attachments")
+            StalledPick().use { stalled ->
+                process.composers.profile.edit().pick(stalled)
+                runCurrent()
+                stalled.awaitStall(folder)
+                end(process, session)
+                assertTrue(name, stalled.isCancelled)
+                assertEquals(name, emptyList<String>(), folder.list().orEmpty().toList())
+            }
         }
     }
 

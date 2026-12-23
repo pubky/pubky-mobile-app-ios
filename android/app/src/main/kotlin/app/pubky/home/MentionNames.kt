@@ -20,8 +20,8 @@ import kotlinx.coroutines.launch
  * looked-up pubky, named or not, is asked for again only after [NexusPolicy.USER_TTL]; after a failure, the next time it
  * is shown.
  *
- * It belongs to one account ([reader]) and is used on the main thread, where [scope] runs. iOS also puts the viewer's own
- * saved name over Nexus's; there is no saved profile on Android until sign-in (M3).
+ * It belongs to one account ([reader]) and is used on the main thread, where [scope] runs. The name the viewer
+ * saved for themselves goes over Nexus's where the text is drawn ([app.pubky.profile.SavedProfile]).
  */
 class MentionNames(
     private val reader: NexusReader,

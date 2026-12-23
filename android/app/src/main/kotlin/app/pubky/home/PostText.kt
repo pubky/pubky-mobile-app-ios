@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.navigation.LocalExternalLinks
 import app.pubky.posttext.InAppLinkResolver
 import app.pubky.posttext.PostLink
@@ -134,7 +135,7 @@ internal fun rememberLinkActions(
     reachesAll: Boolean = false,
 ): List<CustomAccessibilityAction> {
     val resources = LocalResources.current
-    val names = mentionNames?.names?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val names = mentionNames?.let { shownNames(it) }.orEmpty()
     var page by remember(texts, limit) { mutableIntStateOf(0) }
     return remember(texts, links, resources, names, author, limit, reachesAll, page) {
         val all = linkActions(texts, links, names, author, limit = if (reachesAll) Int.MAX_VALUE else limit)
@@ -207,8 +208,15 @@ private fun withNames(text: RichText, mentionNames: MentionNames): RichText {
     val mentioned = remember(text) { text.mentionedPubkys }
     if (mentioned.isEmpty()) return text
     LaunchedEffect(mentionNames, mentioned) { mentionNames.request(mentioned) }
-    val names by mentionNames.names.collectAsStateWithLifecycle()
+    val names = shownNames(mentionNames)
     return remember(text, names) { text.withMentionNames(names) }
+}
+
+/** The names known by now, the viewer's own as they last saved it. */
+@Composable
+private fun shownNames(mentionNames: MentionNames): Map<String, String> {
+    val names by mentionNames.names.collectAsStateWithLifecycle()
+    return LocalOwnPosts.current?.profile?.shown(names) ?: names
 }
 
 /** [text] to draw, its usable links ending at [shownEnd]. */

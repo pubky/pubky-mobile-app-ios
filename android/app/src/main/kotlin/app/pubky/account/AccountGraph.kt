@@ -18,6 +18,7 @@ import app.pubky.preferences.PreferencesPolicy
 import app.pubky.preferences.ViewerPreferences
 import app.pubky.preferences.ViewerPreferencesReader
 import app.pubky.preferences.ViewerPreferencesStore
+import app.pubky.profile.DeviceAvatarTools
 import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantClient
 import app.pubky.rustadapter.MediaFiles
@@ -132,6 +133,7 @@ class AccountGraph(
         Composers(
             posts, reader, ownPosts, drafts, scope,
             SocialWriteService(holder, login, objects), ProfileWriteService(holder, login, objects), tools,
+            DeviceAvatarTools.of(holder, login, files, attachments),
         )
     }
 

@@ -27,11 +27,14 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.pubky.R
+import app.pubky.compose.LocalOwnPosts
 import app.pubky.moderation.LocalProtections
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.pictures.LocalPictures
+import app.pubky.profile.SavedProfile
 import app.pubky.ui.theme.InterTight
 import app.pubky.ui.theme.PubkyColors
+import java.io.File
 import java.text.BreakIterator
 import java.util.Locale
 
@@ -46,10 +49,24 @@ import java.util.Locale
  * stands in for the picture under that icon, so none of the picture is drawn.
  */
 @Composable
-fun Avatar(name: String?, size: Dp, user: NexusUserDetails?, modifier: Modifier = Modifier, canBlur: Boolean = CAN_BLUR) {
+fun Avatar(
+    name: String?,
+    size: Dp,
+    user: NexusUserDetails?,
+    modifier: Modifier = Modifier,
+    canBlur: Boolean = CAN_BLUR,
+    /** A picture on the device that is drawn in place of [user]'s: one the viewer just cropped. */
+    file: File? = null,
+) {
     val protections = LocalProtections.current
-    val initial = name?.let(::initialOf)
-    val picture = rememberPicture(LocalPictures.current?.urls?.avatar(user), size)
+    // The viewer's own, everywhere: their name and picture as they last saved them.
+    val saved = if (user == null) null else LocalOwnPosts.current?.profile
+    val shown = if (user == null) null else saved?.shown(user) ?: user
+    val initial = (if (shown === user) name else shown?.name)?.let(::initialOf)
+    // Nexus does not know a picture that was just saved, nor is its address another until it does: the uploaded file is drawn. Its random name
+    // is what it is kept in memory under, so it is never taken for another picture, or for another login's.
+    val own = file ?: (user?.let { saved?.picture(it.id) } as? SavedProfile.Picture.Replaced)?.file
+    val picture = rememberPicture(own?.name ?: LocalPictures.current?.urls?.avatar(shown), size, own)
     Box(
         modifier = modifier
             .size(size)

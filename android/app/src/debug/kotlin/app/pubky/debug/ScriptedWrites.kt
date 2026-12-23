@@ -11,6 +11,7 @@ import app.pubky.compose.PostWrites
 import app.pubky.compose.PreparedPost
 import app.pubky.compose.WriteException
 import app.pubky.nexus.SocialUri.PostRef
+import app.pubky.profile.DeviceAvatarTools
 import app.pubky.profile.ProfileWriteService
 import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.GrantSession
@@ -50,7 +51,7 @@ class ScriptedWrites(
         /** The post is taken and none of its tags. */
         FAIL_TAGS("failTags"),
 
-        /** The next file of a post is refused. */
+        /** The next file, of a post or an avatar, is refused. */
         FAIL_UPLOAD("failUpload"),
 
         /** The next post is refused for certain, after its files were taken. */
@@ -75,13 +76,14 @@ class ScriptedWrites(
     /** For tests: sees each file as it is uploaded. */
     @Volatile var onUpload: (url: String, file: File) -> Unit = { _, _ -> }
 
-    /** For a feed of [login]: what is published in another is not shown. Without [scratch] nothing can be attached. */
+    /** For a feed of [login]: what is published in another is not shown. Without [scratch] nothing can be attached, nor an avatar picked. */
     fun composers(drafts: ComposerDraftStore, scope: CoroutineScope, scratch: AttachmentScratch? = null) = Composers.Factory { reader, ownPosts, _ ->
         val posts = SyntheticPosts(PostWriteService(holder, login, RustSocialObjects))
         val tools = scratch?.let { AttachmentTools.of(holder, login, posts, RustMediaFiles, it) }
         Composers(
             posts, reader, ownPosts, drafts, scope,
             SocialWriteService(holder, login, RustSocialObjects), ProfileWriteService(holder, login, RustSocialObjects), tools,
+            scratch?.let { DeviceAvatarTools.of(holder, login, RustMediaFiles, it) },
         )
     }
 
