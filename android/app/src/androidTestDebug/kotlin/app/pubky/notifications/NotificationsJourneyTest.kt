@@ -82,6 +82,8 @@ class NotificationsJourneyTest {
         openTab()
         waitFor { spoken(TestTags.TAB_PROFILE) == null }
         assertEquals(List(new) { true } + List(2) { false }, items().take(new + 2).map { says(it).endsWith(NEW_ENDING) })
+        // The rows above were scrolled to, which can take the heading off the screen.
+        node(TestTags.NOTIFICATIONS.list).performScrollToIndex(0)
         node(TestTags.PROFILE_TAB_TITLE).assertTextEquals(
             context.getString(R.string.profile_heading_with_count, context.getString(R.string.notifications_title), SyntheticNotifications.FIRST_PAGE),
         )
