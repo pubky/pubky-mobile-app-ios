@@ -46,6 +46,9 @@ class LongArticleComposerTest {
     @Test
     fun theMostLinesCanBeTypedInAndPreviewed() = check("lines", "a\n".repeat(LENGTH / 2).dropLast(10))
 
+    @Test
+    fun theLongestParagraphCanBeTypedInAndPreviewed() = check("paragraph", "word ".repeat(LENGTH / 5).dropLast(10))
+
     private fun check(name: String, body: String) {
         val model = rig.model
         compose.setContent { rig.Around { Composer(model, close = {}) } }

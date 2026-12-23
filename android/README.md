@@ -2048,7 +2048,9 @@ that is shown; the body is its text and the cover its one attachment. So everyth
 **Long bodies.** On the JVM of a development machine a letter typed into 50,000 characters usually costs the model under a millisecond, and 7 ms at most when the result
 has to be cut; what takes longer (hashtags, the check before a publish and the preview, up to 50 ms) runs in the background. The field itself lays its whole text out again for
 each letter, as Compose's fields do. `LongArticleComposerTest` logs how long that keeps the main thread of CI's emulator (tag `LongArticleComposer`) and fails at the
-5 seconds at which Android calls an app unresponsive. No phone has been measured.
+5 seconds at which Android calls an app unresponsive. The debug build there, on 23 December 2026: 46 to 63 ms for a letter in 50,000 characters of short paragraphs, but 246 to 278 ms
+in 12,500 lines and 519 to 558 ms in 25,000, so typing in a body of very many lines lags. Pasting such a body took 130, 354 and 983 ms, going to the preview under 90 ms
+and back to the text 90, 397 and 455 ms. No phone has been measured.
 
 Where Android departs from iOS, and why:
 

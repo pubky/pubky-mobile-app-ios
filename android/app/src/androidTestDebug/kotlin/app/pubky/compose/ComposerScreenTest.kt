@@ -201,12 +201,12 @@ class ComposerScreenTest {
         node(TestTags.COMPOSER_ARTICLE_TITLE).assertIsDisplayed().performTextInput("A title that is wider than the screen")
         node(TestTags.COMPOSER_TAG_FIELD).performScrollTo().assertIsDisplayed()
         open("header")
-        node(TestTags.COMPOSER_COVER_ADD).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        assertTakesTouches(node(TestTags.COMPOSER_COVER_ADD).performScrollTo().assertIsDisplayed())
         compose.runOnUiThread {
             rig.model.attach(listOf(TestProvider(app).serve(TestPictures.jpeg(TestPictures.marked(40, 30))).content()), PickOrigin.PHOTO_LIBRARY)
         }
         waitFor { exists(TestTags.COMPOSER_COVER) && !rig.model.attachments.isLoading }
-        node(TestTags.COMPOSER_COVER_REMOVE).performScrollTo().assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        assertTakesTouches(node(TestTags.COMPOSER_COVER_REMOVE).performScrollTo().assertIsDisplayed())
         open("preview")
         waitFor { exists(TestTags.articleBlock(0)) }
         node(TestTags.COMPOSER_ARTICLE_PREVIEW).performScrollToKey("tags")
@@ -263,6 +263,14 @@ class ComposerScreenTest {
             }
         }
         waitFor { exists(TestTags.COMPOSER_TEXT) }
+    }
+
+    /** In 48 dp, where a button is drawn lower than that. */
+    private fun assertTakesTouches(button: SemanticsNodeInteraction) {
+        val node = button.fetchSemanticsNode()
+        val least = with(node.layoutInfo.density) { 48.dp.toPx() } - 1f
+        val area = node.touchBoundsInRoot
+        assertTrue("$area, at least $least", area.height >= least && area.width >= least)
     }
 
     private fun string(id: Int) = rig.target.getString(id)
