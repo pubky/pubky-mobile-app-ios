@@ -227,7 +227,7 @@ class PicturePreparer(private val scratch: AttachmentScratch, private val dispat
             throw IOException()
         }
 
-        /** The most a decoder that holds the whole picture may take for it. */
+        /** About the most a decoder that holds the whole picture may take for it: a JPEG's is rounded up to whole blocks. */
         private const val MAX_BYTES_HELD = 256L * 1024 * 1024
 
         /** At 4 bytes a pixel, which is what WebP takes. */

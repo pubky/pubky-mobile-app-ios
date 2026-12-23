@@ -82,7 +82,8 @@ internal fun isPrivatePath(path: String, packageName: String): Boolean =
 
 /**
  * The bytes of [descriptor]. A read of a pipe whose writer says nothing would last until it does, and closing the pipe does not end it, so
- * this waits for data in short turns and looks at [signal] between them. A provider that reports a failure instead of the end is a failure.
+ * this waits for data in short turns and looks at [signal] between them. A provider that reports a failure instead of the end is a failure,
+ * and so is the end of a part of a file before the length its descriptor declares.
  */
 private class CancellableStream(private val descriptor: AssetFileDescriptor, private val signal: CancellationSignal) : InputStream() {
     private val input = descriptor.createInputStream()
@@ -105,7 +106,12 @@ private class CancellableStream(private val descriptor: AssetFileDescriptor, pri
         if (length != AssetFileDescriptor.UNKNOWN_LENGTH && total >= length) return -1
         awaitData()
         val read = input.read(buffer, offset, count)
-        if (read < 0) descriptor.parcelFileDescriptor.run { if (canDetectErrors()) checkError() } else total += read
+        if (read < 0) {
+            descriptor.parcelFileDescriptor.run { if (canDetectErrors()) checkError() }
+            if (length != AssetFileDescriptor.UNKNOWN_LENGTH && total < length) throw IOException()
+        } else {
+            total += read
+        }
         return read
     }
 

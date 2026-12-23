@@ -6,6 +6,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ProviderInfo
+import android.content.res.AssetFileDescriptor
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
@@ -28,6 +29,9 @@ internal class TestProvider(private val app: Context, val authority: String = "a
     /** What is opened. A pipe of [write] unless told otherwise. */
     var open: () -> ParcelFileDescriptor? = { pipe() }
     var write: (OutputStream) -> Unit = {}
+
+    /** The part of what is opened that is the item: where it starts and how long it is. All of it unless told otherwise. */
+    var part = 0L to AssetFileDescriptor.UNKNOWN_LENGTH
 
     /** Reported to the reader once [write] has ended, instead of the end. */
     var failure: String? = null
@@ -72,6 +76,9 @@ internal class TestProvider(private val app: Context, val authority: String = "a
         MatrixCursor(arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE)).apply { addRow(arrayOf<Any?>(name, size)) }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? = open()
+    override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? =
+        openFile(uri, mode)?.let { AssetFileDescriptor(it, part.first, part.second) }
+
     override fun getType(uri: Uri): String? = null
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null
     override fun delete(uri: Uri, selection: String?, arguments: Array<String>?) = 0

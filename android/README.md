@@ -1827,7 +1827,7 @@ sanitized file exists.
 - A JPEG, WebP or HEIC comes out upright. A PNG with an orientation of its own (`eXIf`, rare) comes out as it is stored, as the platform's
   decoder ignores that and every app that uses it shows the picture so.
 - The decoder samples a large picture down while it reads it, up to 256 Mi pixels, by the size it declares. One it would hold whole may take
-  256 MiB: 64 Mi pixels for WebP, HEIC and most interlaced PNGs, 32 Mi for an interlaced PNG with 16-bit colour, and for a progressive JPEG (or
+  about 256 MiB: 64 Mi pixels for WebP, HEIC and most interlaced PNGs, 32 Mi for an interlaced PNG with 16-bit colour, and for a progressive JPEG (or
   one with its components in separate scans) 64 Mi at 4:2:0 and 42 Mi at 4:4:4. More is refused, and so is one there is no memory for.
 
 **A video from the photo library is not taken.** iOS exports it as an MP4 without its place and device (`VideoRemuxer`). Android's
