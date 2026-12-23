@@ -117,7 +117,9 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
                     headers[HttpHeaders.CONTENT_LENGTH]?.lastOrNull(),
                     headers[HttpHeaders.CONTENT_RANGE]?.lastOrNull(),
                 )
-                return loadEventInfo.bytesLoaded > 0 && length == C.LENGTH_UNSET.toLong() && mediaLoadData.mediaEndTimeMs == C.TIME_UNSET
+                // The end is 0 until the start of the file has been read, and then `TIME_UNSET`, which is below 0.
+                val isDurationKnown = mediaLoadData.mediaEndTimeMs > 0
+                return loadEventInfo.bytesLoaded > 0 && length == C.LENGTH_UNSET.toLong() && !isDurationKnown
             }
     }
 }

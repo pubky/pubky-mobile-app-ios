@@ -302,7 +302,10 @@ class PlaybackJourneyTest {
             answer(200).addHeader("Transfer-Encoding", "chunked").body(CutOff(half, length = -1))
         }
         waitFor { onMain { playback.hasFailed } }
-        onMain { assertTrue(playback.engine == null && !playback.isPlaying) }
+        onMain {
+            assertTrue(playback.engine == null && !playback.isPlaying)
+            assertTrue("what had arrived was played: ${playback.position}", playback.position > 500)
+        }
         assertEquals("it was not started over", 1, answers.get())
     }
 
@@ -549,7 +552,9 @@ class PlaybackJourneyTest {
         }
     }
 
-    private fun answer(code: Int) = Response.Builder().protocol(Protocol.HTTP_1_1).code(code).message("test")
+    /** With its type, so that Media3 does not first look for other formats, further into the file than it may get. */
+    private fun answer(code: Int) =
+        Response.Builder().protocol(Protocol.HTTP_1_1).code(code).message("test").addHeader("Content-Type", "audio/mpeg")
 
     /** [bytes], and then the connection breaks, unless they are all of [length]. */
     private class CutOff(private val bytes: ByteArray, private val length: Long) : ResponseBody() {
