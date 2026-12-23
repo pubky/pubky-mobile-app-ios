@@ -296,6 +296,32 @@ class NexusRepository(
         return users
     }
 
+    // The onboarding (iOS `OnboardingNexus`). Its lists are not cached, as on iOS; whom the moderation account flagged is remembered.
+
+    /** The month's most used tags, in Nexus's order. */
+    suspend fun interestTags(limit: Int): List<NexusHotTag> =
+        client.getLossyEntries(NexusHotTag.serializer(), endpoints.interestTags(limit)).filterNotNull()
+
+    /** The people to follow for [tags], in the starter pack's order. Those Nexus has no profile for are left out. */
+    suspend fun starterPack(tags: List<String>, viewer: String, limit: Int, epoch: Long): List<NexusUser> {
+        val ids = client.get(userIds, endpoints.starterPackIds(tags, viewer, limit)).distinct()
+        if (ids.isEmpty()) return emptyList()
+        val users = usersByIds(ids, viewer).also { remember(it, epoch) }.associateBy { it.details.id }
+        return ids.mapNotNull { users[it] }
+    }
+
+    /** The people most active this month. */
+    suspend fun mostActiveUsers(viewer: String, limit: Int, epoch: Long): List<NexusUser> =
+        client.getLossy(NexusSerializers.user, endpoints.mostActiveUsers(viewer, limit)).distinctBy { it.details.id }.also { remember(it, epoch) }
+
+    private suspend fun remember(users: List<NexusUser>, epoch: Long) = Pending(epoch).run {
+        rememberUsers(users)
+        commit()
+    }
+
+    /** Asks Nexus to index [pubky]. Whatever comes of it, it is not told. */
+    suspend fun ingest(pubky: String) = client.put(endpoints.ingest(pubky))
+
     // Posts
 
     suspend fun cachedPost(compositeId: String, viewer: String?): LocalFirstRead<TimelinePost> =

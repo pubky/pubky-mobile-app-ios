@@ -54,6 +54,17 @@ class NexusClient(
     suspend fun <B, T> postLossy(element: KSerializer<T>, url: String, bodySerializer: KSerializer<B>, body: B): List<T> =
         post(LossyListSerializer(element), url, bodySerializer, body)
 
+    /** A PUT without a body, for which no answer matters: not a failure either (iOS `ingest(at:)`). */
+    suspend fun put(url: String) {
+        try {
+            transport.execute(NexusHttpRequest(PUT, url, emptyMap(), ByteArray(0)))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Nobody waits for it.
+        }
+    }
+
     private suspend fun <T> send(request: NexusHttpRequest, deserializer: KSerializer<T>): T {
         val response = try {
             transport.execute(request)
@@ -87,6 +98,7 @@ class NexusClient(
     companion object {
         private const val GET = "GET"
         private const val POST = "POST"
+        private const val PUT = "PUT"
         private const val ACCEPT = "Accept"
         private const val CONTENT_TYPE = "Content-Type"
         private const val JSON_TYPE = "application/json"

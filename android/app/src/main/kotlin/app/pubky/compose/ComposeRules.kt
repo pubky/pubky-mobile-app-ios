@@ -199,6 +199,16 @@ object ComposeRules {
     fun hashtagLabels(content: String, stored: (String) -> String?): List<String> =
         PostContentParser.hashtagLabels(content).mapNotNull(stored).distinct()
 
+    /** What is typed as a tag without what no tag can hold: in lower case and of at most [max] code points. */
+    fun tidiedTag(text: String, max: Int): String {
+        val tidied = text.lowercase(Locale.ROOT).filterNot { isWhiteSpace(it) || it == ',' || it == ':' }
+        val length = tidied.codePointCount(0, tidied.length)
+        return if (length <= max) tidied else tidied.substring(0, tidied.offsetByCodePoints(0, max))
+    }
+
+    /** [label] as labels are compared: trimmed and in ASCII lower case (iOS `canonicalLabel`). */
+    fun canonicalLabel(label: String): String = trimmed(label).map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
+
     /** The tags of a post: the [explicit] ones, none dropped, then those of its hashtags up to [max] in all. All as stored. */
     fun mergeTagLabels(explicit: List<String>, hashtags: List<String>, max: Int): List<String> {
         val chosen = explicit.distinct()

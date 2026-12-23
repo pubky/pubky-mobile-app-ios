@@ -31,7 +31,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.util.Locale
 import java.util.UUID
 
 /**
@@ -544,11 +543,7 @@ class ComposerModel(
         if (phase != Phase.Published) attachments.deleteAll()
     }
 
-    private fun tidiedTag(text: String): String {
-        val tidied = text.lowercase(Locale.ROOT).filterNot { ComposeRules.isWhiteSpace(it) || it == ',' || it == ':' }
-        val length = tidied.codePointCount(0, tidied.length)
-        return if (length <= limits.tagLength) tidied else tidied.substring(0, tidied.offsetByCodePoints(0, limits.tagLength))
-    }
+    private fun tidiedTag(text: String): String = ComposeRules.tidiedTag(text, limits.tagLength)
 
     /** A draft's or an edited post's text is kept whole, over the limit or not. The caret starts at its end. */
     private fun initialText(draft: ComposerDraft?): String =

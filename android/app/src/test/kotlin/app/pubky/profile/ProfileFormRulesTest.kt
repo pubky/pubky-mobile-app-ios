@@ -7,9 +7,11 @@ import app.pubky.nexus.NexusUserLink
 import app.pubky.rustadapter.ProfileLinkValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.random.Random
 
 /** iOS `ProfileFormRulesTests`, less the random names, which are the onboarding's. */
 class ProfileFormRulesTest {
@@ -133,5 +135,16 @@ class ProfileFormRulesTest {
         assertEquals("a".repeat(98) + "😀", ProfileFormRules.capped("a".repeat(98) + "😀", 100))
         assertEquals("  spaced  ", ProfileFormRules.capped("  spaced  ", 100))
         assertEquals("  sp", ProfileFormRules.capped("  spaced  ", 4))
+    }
+
+    @Test
+    fun aRandomNameIsAnAdjectiveAndTwoNounsAndFitsTheRules() {
+        for (seed in 0..200) {
+            val name = ProfileFormRules.randomName(Random(seed))
+            val (adjective, first, second) = name.split('-').also { assertEquals(name, 3, it.size) }
+            assertTrue(name, adjective in ProfileFormRules.NAME_ADJECTIVES && first in ProfileFormRules.NAME_NOUNS && second in ProfileFormRules.NAME_NOUNS)
+            assertNotEquals(name, first, second)
+            assertNull(name, rules.nameError(name))
+        }
     }
 }

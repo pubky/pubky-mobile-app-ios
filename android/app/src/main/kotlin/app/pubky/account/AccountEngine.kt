@@ -567,7 +567,7 @@ class AccountEngine(
                 ProfilePresence.EXISTS -> profileMarks.mark(pubky)
                 ProfilePresence.MISSING -> {
                     bestEffort { invites.remove() }
-                    if (account === checked) _state.value = AccountState.ProfileMissing(pubky)
+                    if (account === checked) _state.value = AccountState.ProfileMissing(checked.login)
                 }
                 ProfilePresence.UNKNOWN ->
                     _state.value = AccountState.RestoreFailed(RestoreFailure.PROFILE_NOT_CHECKED)
@@ -577,6 +577,14 @@ class AccountEngine(
         }
         bestEffort { invites.remove() }
         if (account === checked) _state.value = AccountState.SignedIn(checked.login)
+    }
+
+    /** The onboarding of [login] is done, so there is a profile: iOS `finishOnboarding`. Only from [AccountState.ProfileMissing], for that very login. */
+    fun finishOnboarding(login: SessionLogin) = act {
+        val finished = account?.takeIf { it.login == login } ?: return@act
+        if (_state.value != AccountState.ProfileMissing(login)) return@act
+        profileMarks.mark(login.owner)
+        if (account === finished && _state.value == AccountState.ProfileMissing(login)) _state.value = AccountState.SignedIn(login)
     }
 
     private fun read(of: Account): Deferred<ProfilePresence> {

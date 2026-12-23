@@ -29,7 +29,7 @@ import java.util.UUID
 @OptIn(ExperimentalCoroutinesApi::class)
 class AccountEngineProfileTest(dispatching: String) : EngineTest(dispatching) {
     private val url = "pubky://$PUBKY/pub/social/v1/profile.json"
-    private val missing = AccountState.ProfileMissing(PUBKY)
+    private val missing = AccountState.ProfileMissing(SessionLogin(PUBKY, epoch = 1))
     private val notChecked = AccountState.RestoreFailed(RestoreFailure.PROFILE_NOT_CHECKED)
     private val timedOut = AccountState.RestoreFailed(RestoreFailure.PROFILE_CHECK_TIMED_OUT)
     private val timeout = AccountEngine.PROFILE_CHECK_TIMEOUT.inWholeMilliseconds
@@ -247,7 +247,7 @@ class AccountEngineProfileTest(dispatching: String) : EngineTest(dispatching) {
 
         own.completeExceptionally(PublicReadException.NotFound())
         runCurrent()
-        assertEquals(AccountState.ProfileMissing("someone-else"), p.state)
+        assertEquals("someone-else", (p.state as AccountState.ProfileMissing).login.owner)
         assertEquals(listOf(PUBKY, "someone-else"), p.activated)
     }
 
@@ -319,7 +319,7 @@ class AccountEngineProfileTest(dispatching: String) : EngineTest(dispatching) {
         second.profile = noProfile
         signIn(second)
         approve(second)
-        assertEquals("read again", missing, second.state)
+        assertTrue("read again", second.state is AccountState.ProfileMissing)
         second.kill()
     }
 

@@ -13,6 +13,7 @@ import app.pubky.nexus.NexusRepository.Key
 import app.pubky.nexus.UserStreamSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -46,15 +47,29 @@ class Follows(
 
     fun isPending(pubky: String): Boolean = pubky in pending
 
-    /** Follows [pubky], or stops: the other of what [isFollowing] says. Nothing while their last write is on its way. */
-    fun toggle(pubky: String, nexus: Boolean) {
-        if (!reader.isOpen || !canFollow(pubky) || isPending(pubky)) return
+    /** Whether any write is on its way: until then [followed] is not settled. */
+    val isAnyPending: Boolean get() = pending.isNotEmpty()
+
+    /** Whom the viewer has followed in this login and not left again, as the homeserver has accepted it. */
+    val followed: Set<String> get() = if (reader.isOpen) chosen.filter { (pubky, follows) -> follows && pubky !in pending }.keys else emptySet()
+
+    /** Those of [followed] a process before this one kept, which Nexus may not know yet. */
+    fun restore(followed: Collection<String>) {
+        chosen = followed.filter(::canFollow).associateWith { true } + chosen
+    }
+
+    /**
+     * Follows [pubky], or stops: the other of what [isFollowing] says. Nothing while their last write is on its way. The write, for who
+     * waits for its end, or null without one.
+     */
+    fun toggle(pubky: String, nexus: Boolean): Job? {
+        if (!reader.isOpen || !canFollow(pubky) || isPending(pubky)) return null
         val was = isFollowing(pubky, nexus)
         failure = null
         pending += pubky
         chosen += pubky to !was
         // Undispatched: two presses in one frame are one write.
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+        return scope.launch(start = CoroutineStart.UNDISPATCHED) {
             var isAccepted = false
             try {
                 if (was) writes.unfollow(pubky) else writes.follow(pubky)

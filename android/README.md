@@ -77,6 +77,8 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   Only the debug build constructs it (see [Account engine](#account-engine)).
 - Signing up (`app.pubky.signup`): "New here?", the phone number, the SMS code and the invite code they earn, with which Ring or Bitkit
   makes the pubky. Only the debug build shows it (see [Signing up](#signing-up)).
+- The onboarding of an account without a profile (`app.pubky.onboarding`): its rules, services and state, without a screen yet (see
+  [Onboarding](#onboarding)).
 - The viewer's mutes and settings (`app.pubky.preferences`), read from their homeserver before the shell appears, and changed
   there from [Settings](#settings) and, for a mute, a profile (see [Viewer preferences](#viewer-preferences)).
 - The viewer's notifications (`app.pubky.notifications`), in the debug build only: a tab on their own profile, a badge in the bottom bar and the
@@ -1717,7 +1719,7 @@ Once the gate has passed and the session is in the holder, iOS's `becomeAuthenti
 | Answer | Then |
 |--------|------|
 | The file is there | Marked, `SignedIn`. |
-| 404 | `ProfileMissing(pubky)`: retry looks again, sign-out leaves. Creating a profile is M5. |
+| 404 | `ProfileMissing(login)`: retry looks again, sign-out leaves, and `finishOnboarding` marks the account and signs it in, without another read. |
 | Anything else | `RestoreFailed(PROFILE_NOT_CHECKED)`. |
 | None within 12 s | `RestoreFailed(PROFILE_CHECK_TIMED_OUT)`. The read goes on. |
 
@@ -1735,7 +1737,7 @@ cancels, deadlines and late approvals against slow steps, and relaunches after a
 in-memory stores, a fake grant client and virtual time, and runs twice: with resumptions queued, and run in place as
 `Dispatchers.Main.immediate` does.
 `AccountEngineProfileTest` covers the profile check the same way: every answer, the deadline, the shared read, late answers,
-refusals, the mark, sign-out and process death. `AuthCallbackInboxTest` covers the filter. They make no request:
+refusals, the mark, sign-out, process death and the end of an onboarding. `AuthCallbackInboxTest` covers the filter. They make no request:
 [the testnet run](#the-account-against-a-testnet) has the engine against a homeserver. Nothing here has met a real wallet.
 
 ## Signing up
@@ -1781,6 +1783,50 @@ rotation and process death in every step). The rules (`src/test/`): `HomegateSer
 (what really leaves the device when an answer goes wrong), `PhoneNumberRulesTest`, `PendingInviteStoreTest`, `SignupTest`, and
 `AccountEngineSignUpTest` (each wallet's link, and what keeps and what spends the code). **No test and no CI job may call the real
 Homegate: it would text somebody.**
+
+## Onboarding
+
+`app.pubky.onboarding` is iOS's (`PubkyApp/Onboarding/`; `../docs/architecture.md`, "Sign-up and onboarding"): an account without a
+`profile.json` creates one, picks up to five tags of interest, follows suggested people and lands on Home. It is state and rules without a
+screen so far: `AccountRoot` still shows such an account that it has no profile, and "Check again" still lets it in once it has one.
+
+- **`Onboarding`** is `OnboardingModel`: the three steps, all in one object, so Back and Continue find each as it was left. There is one per login,
+  made by [`AccountFeed`](#real-account-debug) at `ProfileMissing` with that login's one `Feed`, whose reader, overlays and follows it uses. The feed is
+  published when the onboarding has finished and the preferences are known. So nothing is handed over: the profile as saved, and the follows
+  Nexus does not have yet, are the feed's already. `Feed.arrival` holds the rest of iOS's `SessionCarryOver`: All in place of My network
+  when nobody was followed, and the welcome. A sign-out, a refused grant and another login end it with the feed: nothing more is written, shown or told.
+- **The profile** is the [Edit profile](#edit-profile) form, begun with a random name (`EditProfileModel.Start.Create`). Its first save
+  goes through `ProfileWriteService.create`, which looks first and **never writes over a profile**:
+
+  | On the homeserver | Then |
+  |---|---|
+  | Nothing (404) | One PUT, and Nexus is asked to index the pubky, whatever comes of that |
+  | What an earlier try sent, whose answer was lost | It is the account's own: updated if the form has changed since, else done |
+  | Any other profile | Nothing is written. The form shows that one, says so, and goes on as an edit of it |
+  | One that cannot be read, or no answer | Nothing is written: "Could not refresh profile", and the form keeps what was typed |
+
+  A picked avatar goes up before; when that fails no profile is written, and the next try sends the same file. From then on the step is a revisit: "Continue" saves what
+  differs, as Edit profile does, or only goes on when nothing does, and Back leads to the interests.
+- **The interests** (`InterestsModel`) are the month's 21 most used tags less Nexus's reserved labels, and the user's own, by the composer's tag
+  rules. They are written nowhere. A failure is asked again when the step is next shown.
+- **The suggestions** (`SuggestionsModel`) are up to ten people: Nexus's starter pack for the interests in the order they were picked, or the most
+  active people without any. The viewer, and whom they follow already, are left out. "Follow all" goes one by one and ends in one summary, and a refusal is only counted.
+  Back and Finish wait for the load, for "Follow all" and for every single follow: what Home opens with goes by them.
+- **After a process death** `OnboardingSnapshot`, which the activity is to keep in its saved state, brings back the step, what was typed and picked, and whom
+  the user followed. It counts for the same account, only while its saved session goes on, and an app
+  that is opened anew has none: it goes where the profile check sends it, to the profile's step or Home. An account that got its profile in between goes on over that profile, read from the homeserver.
+  What was typed is put over it only if it is known to be the onboarding's own; else it may be another client's and is shown as it is.
+- **Nexus** is asked to index the pubky again when the onboarding goes on after a process death and whenever the viewer's own profile is not found
+  (`ProfileViewModel`), since the app may have been killed before the first request.
+
+Where it departs from iOS: iOS creates the profile without looking, so one that another client wrote since the check would be lost; hence also "This pubky already has a
+profile. Yours was not saved.", which iOS has no case for. A client that writes between the look and the PUT is still overwritten: the homeserver
+has no conditional PUT. iOS starts over after its process was killed, and asks for the index again at each session's start, where Android waits for a
+404. A picked avatar does not survive a process death, as no [attachment](#attachments) does. There is no sign-out in the onboarding, as on iOS and web.
+
+Tests (`src/test/`): `CreateProfileTest` (the table above), `OnboardingTest` (steps, revisits, Finish, resuming), `InterestsModelTest`, `SuggestionsModelTest`, and
+`OnboardingAccountTest` (over the engine and `AccountFeed`: one profile also after relaunches, process death at each step, and a login that ends in the middle of each). They ask
+a fake Nexus and a fake homeserver.
 
 ## Account screens
 
@@ -2357,7 +2403,7 @@ Tests: `ProfileWriteServiceTest`, `ProfileStatusModelTest`, `ProfileStatusTest` 
 
 ### Edit profile
 
-iOS's Edit profile in its `.edit` mode (`EditProfileModel`, `ProfileFormRules`, `LocalProfileModel`), opened by "Edit profile" in the viewer's own header and by "Add Link" in
+iOS's Edit profile in its `.edit` mode (the other is the [onboarding](#onboarding)'s; `EditProfileModel`, `ProfileFormRules`, `LocalProfileModel`), opened by "Edit profile" in the viewer's own header and by "Add Link" in
 its Links: the name, the bio, the links with "Add link", and the avatar. Where nothing can be written there is neither.
 
 - **The form** (`EditProfileModel`) is filled in once, from the cached profile while that is fresh and else from Nexus, with what this login last saved over it. The

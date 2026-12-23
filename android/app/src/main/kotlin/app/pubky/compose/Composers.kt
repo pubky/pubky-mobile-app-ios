@@ -7,6 +7,10 @@ import app.pubky.attachments.AttachmentTools
 import app.pubky.attachments.LegacyFileDeletion
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.TimelinePost
+import app.pubky.onboarding.Arrival
+import app.pubky.onboarding.InterestsModel
+import app.pubky.onboarding.Onboarding
+import app.pubky.onboarding.OnboardingSnapshot
 import app.pubky.profile.AvatarTools
 import app.pubky.profile.OwnProfile
 import app.pubky.profile.ProfileWrites
@@ -60,6 +64,10 @@ class Composers(
     val profile = OwnProfile(profileWrites, reader, ownPosts.profile, scope, avatars) {
         if (!hasEnded) notice = PublishNotice(PublishNotice.Kind.PROFILE, someTagsFailed = false, target = null)
     }
+
+    /** The onboarding of the login's account, which has no profile, or had none when the app was killed ([saved]). */
+    internal fun onboarding(arrival: Arrival, saved: OnboardingSnapshot?, hasProfile: Boolean, onFinish: () -> Unit) =
+        Onboarding(reader, follows, profile, InterestsModel(reader, scope, writes.limits.tagLength, writes::storedLabel), arrival, scope, saved, hasProfile, onFinish)
 
     private val drafts = ComposerDrafts(store, reader, scope)
 

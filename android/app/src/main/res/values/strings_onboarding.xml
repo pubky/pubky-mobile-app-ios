@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The onboarding of a new account. -->
+<resources>
+    <string name="onboarding_continue">Continue</string>
+    <string name="onboarding_profile_failed">Could not refresh profile</string>
+    <!-- Another app or the web gave this pubky its profile while the form was open here. -->
+    <string name="onboarding_profile_exists">This pubky already has a profile. Yours was not saved.</string>
+</resources>

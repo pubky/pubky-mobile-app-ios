@@ -208,7 +208,7 @@ class AccountGraph(
     }
 
     private fun followWithFeed() {
-        feed?.follow(engine.state.value, preferences.state.value, viewerPolicy, preferences)
+        feed?.follow(engine.state.value, preferences.state.value, viewerPolicy, preferences, engine::finishOnboarding)
     }
 
     companion object {

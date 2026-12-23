@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-/** One HTTP request as [NexusClient] builds it. [body] is the encoded JSON of a POST, null for a GET. */
+/** One HTTP request as [NexusClient] builds it. [body] is the encoded JSON of a POST, empty for a PUT, null for a GET. */
 class NexusHttpRequest(
     val method: String,
     val url: String,

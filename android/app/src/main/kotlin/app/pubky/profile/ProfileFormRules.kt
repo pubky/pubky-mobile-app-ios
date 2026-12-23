@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream
 import java.net.IDN
 import java.nio.charset.CharacterCodingException
 import java.util.Locale
+import kotlin.random.Random
 
 /** What is wrong with a field, in the words under it, with the limit those name. */
 data class FieldError(@param:StringRes val message: Int, val limit: Int? = null)
@@ -66,6 +67,25 @@ class ProfileFormRules(private val limits: ProfileLimits) {
 
         /** The rows of a profile that has no links. */
         val DEFAULT_LINKS = listOf(ProfileLinkValue("WEBSITE", ""), ProfileLinkValue("X (TWITTER)", ""))
+
+        /** iOS's and web's words for the name a new account is offered, in their order. */
+        val NAME_ADJECTIVES = listOf(
+            "Blue", "Red", "Green", "Golden", "Silver", "Purple", "Orange", "Pink", "Cosmic", "Bright",
+            "Swift", "Noble", "Brave", "Calm", "Bold", "Wild", "Wise", "Lucky", "Happy", "Sunny",
+            "Misty", "Rusty", "Dusty", "Frosty", "Mighty", "Gentle", "Clever", "Silent", "Ancient", "Mystic",
+        )
+        val NAME_NOUNS = listOf(
+            "Rabbit", "Fox", "Wolf", "Bear", "Eagle", "Hawk", "Owl", "Tiger", "Lion", "Panda",
+            "Koala", "Dolphin", "Falcon", "Phoenix", "Dragon", "Raven", "Sparrow", "Otter", "Badger", "Lynx",
+            "Hat", "Star", "Moon", "Sun", "Cloud", "Storm", "Wave", "Stone", "Crystal", "Flame",
+            "Frost", "Wind", "Thunder", "Shadow", "Light", "Blade", "Shield", "Crown", "Tower", "Garden",
+        )
+
+        /** "Adjective-Noun-Noun", with two nouns. */
+        fun randomName(random: Random = Random): String {
+            val first = NAME_NOUNS.random(random)
+            return "${NAME_ADJECTIVES.random(random)}-$first-${(NAME_NOUNS - first).random(random)}"
+        }
 
         private val HANDLE = Regex("@?([A-Za-z0-9_]{1,15})")
 

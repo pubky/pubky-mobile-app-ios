@@ -150,6 +150,20 @@ class ProfileViewModelsTest {
     }
 
     @Test
+    fun anOwnProfileNexusDoesNotKnowIsAskedToBeIndexed() = test {
+        val nexus = FakeProfileNexus { notFound }
+        val reader = app(nexus).reader
+        val own = ProfileViewModel(reader, reader.viewer, SavedStateHandle()).also { it.onAppear() }
+        advanceUntilIdle()
+        assertEquals(listOf("/v1/user/${reader.viewer}", "/v1/ingest/${reader.viewer}"), nexus.requests.map { it.path })
+        assertTrue(own.state.value.phase is LoadPhase.Failed)
+
+        ProfileViewModel(reader, pubky, SavedStateHandle()).onAppear()
+        advanceUntilIdle()
+        assertEquals("nobody else's", 1, nexus.requests.count { "ingest" in it.path })
+    }
+
+    @Test
     fun aFailedRefreshKeepsTheUser() = test {
         val nexus = FakeProfileNexus { user("Here") }
         val holder = ProfileViewModel(app(nexus).reader, pubky, SavedStateHandle())

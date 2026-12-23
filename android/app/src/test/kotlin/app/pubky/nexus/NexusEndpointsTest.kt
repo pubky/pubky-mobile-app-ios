@@ -88,6 +88,18 @@ class NexusEndpointsTest {
         assertEquals("https://nexus.pubky.app/v1/tags/hot?limit=3", endpoints.hotTags(3))
     }
 
+    /** iOS's own queries, parameter by parameter: the order of the tags is the user's. */
+    @Test
+    fun onboardingUrls() {
+        assertEquals("https://nexus.pubky.app/v1/tags/hot?limit=21&timeframe=this_month", endpoints.interestTags(21))
+        assertEquals(
+            "https://nexus.pubky.app/v1/stream/users/ids?source=starter_pack&tags=music,bitcoin&viewer_id=v&limit=10",
+            endpoints.starterPackIds(listOf("music", "bitcoin"), "v", 10),
+        )
+        assertEquals("https://nexus.pubky.app/v1/stream/users?source=influencers&timeframe=this_month&viewer_id=v&limit=10", endpoints.mostActiveUsers("v", 10))
+        assertEquals("https://nexus.pubky.app/v1/ingest/v", endpoints.ingest("v"))
+    }
+
     @Test
     fun postUserAndCdnUrls() {
         assertEquals("https://nexus.pubky.app/v1/post/a/p?viewer_id=v", endpoints.postView("a", "p", "v"))

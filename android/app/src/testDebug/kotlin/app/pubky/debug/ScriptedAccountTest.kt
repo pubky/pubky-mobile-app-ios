@@ -193,7 +193,7 @@ class ScriptedAccountTest {
             settle(it)
             assertEquals(SignupStep.JOIN, it.signup.state.value?.step)
             it.signup.continueWith(AuthSigner.BITKIT)
-            assertEquals(AccountState.ProfileMissing(ScriptedAccount.NEW_PUBKY), settle(it))
+            assertEquals(ScriptedAccount.NEW_PUBKY, (settle(it) as AccountState.ProfileMissing).login.owner)
             assertEquals(listOf("info", "send_code", "validate_code", "validate_code"), it.homegate.calls)
             assertNull("spent", invites.saved)
         }

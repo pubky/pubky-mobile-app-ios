@@ -8,6 +8,8 @@ import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
 import app.pubky.notifications.Notifications
+import app.pubky.onboarding.Onboarding
+import app.pubky.onboarding.OnboardingSnapshot
 import app.pubky.pictures.PictureStore
 import app.pubky.pictures.Pictures
 import app.pubky.preferences.ViewerPreferences
@@ -21,7 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * The signed-in account's feed over the one [repository] (and the one cache and [pictures]) of the process.
  *
- * A [Feed] belongs to one login. It is there once that login's preferences are known, and gone as soon as the login has ended,
+ * A [Feed] belongs to one login. It is there once that login's preferences are known and its [Onboarding], if it needs one, is done, and gone as soon as the login has ended,
  * however it did: its reader is closed and the cache's epoch moves on ([app.pubky.nexus.NexusCache.endReads]), so an answer of
  * Nexus still out is neither shown nor stored. The next login, of the same account too, gets another reader and other protections. Nothing
  * asks Nexus before there is a feed.
@@ -46,41 +48,109 @@ class AccountFeed(
 ) : AccountData {
     /**
      * [feed] is null while no account may be shown. [isContinued] as long as every login so far was one this process found saved: its
-     * screens go on where the process before left them. After a sign-in or a login's end they start anew.
+     * screens go on where the process before left them. After a sign-in or a login's end they start anew. [onboarding] is there from the moment
+     * the account is known to have no profile until its feed is.
      */
-    data class State(val feed: Feed? = null, val isContinued: Boolean = true)
+    data class State(val feed: Feed? = null, val isContinued: Boolean = true, val onboarding: Onboarding? = null)
 
     private val _state = MutableStateFlow(State())
     val state: StateFlow<State> = _state.asStateFlow()
 
-    /** Whose [State.feed] is. */
+    /** Whose [current] is. */
     private var login: SessionLogin? = null
 
-    /** The account's state, or what is known of its preferences, is another. [policy] answers for the account signed in, which changes [editable]. */
-    internal fun follow(account: AccountState, preferences: ViewerPreferencesState, policy: ViewerPolicy, editable: ViewerPreferences? = null) {
+    /** The login's feed, which is [State.feed] once its onboarding, if it has one, is done and its preferences are known. */
+    private var current: Feed? = null
+
+    /** Left by the process before, for the first login of this one. */
+    private var interrupted: OnboardingSnapshot? = null
+
+    /** Whether [login] is signed in: until then its account has no profile. */
+    private var isSignedIn = false
+    private var signIn: (SessionLogin) -> Unit = {}
+
+    /**
+     * The account's state, or what is known of its preferences, is another. [policy] answers for the account signed in, which changes
+     * [editable]. [finishOnboarding] signs a login in whose onboarding is done.
+     */
+    internal fun follow(
+        account: AccountState,
+        preferences: ViewerPreferencesState,
+        policy: ViewerPolicy,
+        editable: ViewerPreferences? = null,
+        finishOnboarding: (SessionLogin) -> Unit = {},
+    ) {
         val signedIn = (account as? AccountState.SignedIn)?.login
-        if (login != null && login != signedIn) end()
+        val next = signedIn ?: (account as? AccountState.ProfileMissing)?.login
+        if (login != null && login != next) end()
         when (account) {
-            is AccountState.SignedOut, AccountState.Starting, is AccountState.WaitingForWallet ->
+            is AccountState.SignedOut, AccountState.Starting, is AccountState.WaitingForWallet -> {
+                interrupted = null
                 if (_state.value.isContinued) _state.value = State(isContinued = false)
+            }
             else -> Unit
         }
-        if (signedIn == null || login != null) return
-        if (preferences !is ViewerPreferencesState.Known || preferences.pubky != signedIn.owner) return
-        login = signedIn
-        val protections = Protections(rules, policy, repository.moderatedUsers)
-        val feed = Feed(NexusReader(signedIn.owner, repository), protections, pictures, signedIn, composers, recentSearches, editable, notifications)
-        _state.value = _state.value.copy(feed = feed)
+        if (next == null) return
+        val isKnown = preferences is ViewerPreferencesState.Known && preferences.pubky == next.owner
+        signIn = finishOnboarding
+        if (login == null) {
+            // Without a profile only the onboarding writes, and that needs no preferences.
+            if (signedIn != null && !isKnown) return
+            login = next
+            val protections = Protections(rules, policy, repository.moderatedUsers)
+            current = Feed(NexusReader(next.owner, repository), protections, pictures, next, composers, recentSearches, editable, notifications)
+            isSignedIn = signedIn != null
+            onboard()
+        }
+        isSignedIn = signedIn != null
+        val isOnboarding = _state.value.onboarding?.isFinishing == false
+        if (isSignedIn && isKnown && !isOnboarding) publish()
+    }
+
+    /** Begins the login's onboarding when its account has no profile, and goes on with the one the process before was at. */
+    private fun onboard() {
+        val feed = current ?: return
+        val saved = interrupted?.takeIf { it.pubky == feed.reader.viewer }
+        interrupted = null
+        if (isSignedIn && saved == null) return
+        val onboarding = feed.composers?.onboarding(feed.arrival, saved, isSignedIn, ::onboarded) ?: return
+        _state.value = _state.value.copy(feed = null, onboarding = onboarding)
+    }
+
+    private fun onboarded() {
+        if (isSignedIn) publish() else login?.let(signIn)
+    }
+
+    private fun publish() {
+        if (_state.value.feed != null) return
+        _state.value.onboarding?.end()
+        _state.value = _state.value.copy(feed = current, onboarding = null)
+    }
+
+    /**
+     * An activity comes back after its process was killed during an onboarding. That goes on for the same account while its saved session
+     * does, whether or not that is restored yet.
+     */
+    internal fun resume(from: OnboardingSnapshot) {
+        val now = _state.value
+        if (from.isOfThisProcess || !now.isContinued) return
+        interrupted = from
+        if (login == null || now.onboarding?.isFinishing == true) return
+        // The account was faster than the screen.
+        now.onboarding?.end()
+        onboard()
     }
 
     /** The feed's login has ended, or nobody follows it any more. */
     internal fun end() {
         login = null
-        _state.value.feed?.let {
+        _state.value.onboarding?.end()
+        current?.let {
             it.reader.close()
             it.composers?.end()
             it.notifications?.end()
         }
+        current = null
         repository.cache.endReads()
         _state.value = State(isContinued = false)
     }

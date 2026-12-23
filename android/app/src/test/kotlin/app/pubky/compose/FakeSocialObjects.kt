@@ -133,6 +133,8 @@ internal class FakeSocialObjects : SocialObjects {
         return listOf("fake://$author/old/mute/$mutee", "fake://$author/mute/$mutee")
     }
 
+    override fun createProfile(author: String, profile: ProfileValue): ProfileObject = editProfile(author, "{}", profile)
+
     /** As the crate does: the known members are written, and what else the stored file has stays. */
     override fun editProfile(author: String, storedJson: String, profile: ProfileValue): ProfileObject {
         if (ComposeRules.trimmed(profile.name).isEmpty()) throw InvalidObjectException()
