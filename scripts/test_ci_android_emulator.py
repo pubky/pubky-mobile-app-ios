@@ -266,7 +266,7 @@ class TestnetTests(unittest.TestCase):
         completed, calls = self.run_testnet()
         self.assertEqual(completed.returncode, 0, completed.stderr)
         steps = self.steps(completed)
-        self.assertEqual(len(steps), 25)
+        self.assertEqual(len(steps), 31)
         self.assertTrue(all(step.startswith("PASS ") for step in steps), steps)
         self.assertEqual([call for call in calls if not call.startswith("-s emulator-5554 ")], ["devices", "ended"])
         order = ["clear" if "pm clear" in call else call.split("TestnetAccountTest#")[1].split()[0]
@@ -279,6 +279,8 @@ class TestnetTests(unittest.TestCase):
             "clear", "signIn", "publishAndReply", "lostAnswerThenRetry", "editKeepsTheRest", "deleteLeavesNothing",
             "shownBeforeNexusHasIt", "shownOnceAfterAKill", "composerRetriesALostAnswer", "offlineIsTakenBack",
             "deletedPostsLeaveTheCounts", "deletedPostsLeaveTombstones", "signOutWhileWriting", "revokedWhileWriting",
+            "clear", "signIn", "followAndUnfollow", "tagAndUntag", "postWithFiles", "lostAnswersWithFiles",
+            "refusedPostTakesItsFilesBack",
             "clear", "signIn", "signOut",
         ])
         ran = [step for step in order if step != "clear"]
@@ -297,7 +299,9 @@ class TestnetTests(unittest.TestCase):
             "PASS editKeepsTheRest", "PASS deleteLeavesNothing", "PASS shownBeforeNexusHasIt",
             "PASS shownOnceAfterAKill", "PASS composerRetriesALostAnswer", "PASS offlineIsTakenBack",
             "PASS deletedPostsLeaveTheCounts", "PASS deletedPostsLeaveTombstones", "PASS signOutWhileWriting",
-            "PASS revokedWhileWriting", "PASS signIn", "PASS signOut",
+            "PASS revokedWhileWriting", "PASS signIn", "PASS followAndUnfollow", "PASS tagAndUntag",
+            "PASS postWithFiles", "PASS lostAnswersWithFiles", "PASS refusedPostTakesItsFilesBack",
+            "PASS signIn", "PASS signOut",
         ])
 
     def test_a_passing_result_from_an_adb_that_failed_is_no_pass(self) -> None:

@@ -2013,7 +2013,7 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
   decides when Nexus has a post, an edit or a deletion. What it does with them is what this file and `../docs/architecture.md` say Nexus
   does: an edited post takes a new place in time, a deleted one that something points at stays as a tombstone, any other is gone.
 - **The answers.** `TestnetWire` wraps `RustGrantClient`, notes each write, and can lose or hold back an answer after the homeserver has carried
-  the write out. `AccountGraph.on` takes the client as a parameter for this; the app passes none. The steps wait for events, not for time.
+  the write out. To have a post refused it sends the post's bytes to a path the app's grant does not cover: the 403 is the homeserver's own. `AccountGraph.on` takes the client as a parameter for this; the app passes none. The steps wait for events, not for time.
 - **One process per method.** Android kills the app's process when an instrumentation ends, without telling the app, and the script
   force-stops it as well: the next method finds only what is on disk and in the Keystore. It is not a kill in the middle of a write;
   the JVM tests have those.
@@ -2040,6 +2040,11 @@ scripts/ci-android-emulator.sh testnet app-debug.apk app-debug-androidTest.apk  
 | … `deletedPostsLeaveTombstones` | A deleted post with a reply, and that reply, which has one too, become tombstones in Home and the threads before Nexus follows and stay so after; a post Nexus never had is just gone |
 | … `signOutWhileWriting` | Sign-out while a post with a tag and the deletion of a post of two versions wait for their first answer: neither the tag nor the second deletion is sent, not after another account signed in and published either. That account sees no post, draft or cached page of the first |
 | … `revokedWhileWriting` | The same when the grant is revoked. The same account signs in again, finds its draft and nothing else of the earlier login; another account that signs in removes the draft |
+| `signIn`, `followAndUnfollow` | A second account follows the first: one file, with the path and members the specs give. The button says so before Nexus knows it, and the list of Following has the person once afterwards. Unfollowing deletes the file. Either is taken back when its answer is lost, and pressing again goes through though it was already done |
+| … `tagAndUntag` | The same for a label the post has from its author, one of the viewer's own and one on a profile: one chip with the right people and count before and after Nexus knows it. A tag only the viewer gave, taken back, stays a chip with nobody and 0 until Nexus has it gone, as on iOS. Taking a tag back also deletes the files 0.x would have it in, which the step put there |
+| … `postWithFiles` | A photo and a document go up before their post, which names them by their content's address. The photo's bytes on the homeserver are the ones the app prepared, without the picked one's metadata; the document's are the ones picked. Home shows the post once with both, before and after Nexus has it |
+| … `lostAnswersWithFiles` | The answer to an upload is lost: no post is sent, and Post uploads the same bytes again. Then the post's own is lost: Post sends the same id and bytes and no file. There is one post more and its two files |
+| … `refusedPostTakesItsFilesBack` | The files are up and the post is refused: its new picture is gone from the homeserver, the document an earlier post has is still there, and the composer keeps text and files. Post then makes another post and uploads the picture again |
 | `signIn`, `signOut` | The grant is ended at the homeserver, which refuses the old session; every record and Keystore key is gone |
 
 It proves the app's Kotlin and the crate's source together, against homeserver 0.20.0. Everything about Nexus in it is simulated, the
@@ -2048,6 +2053,9 @@ homeserver is a testnet, and no real wallet and no real network took part. It do
 - what the real Nexus does: when it has a post, the order and times it gives, or its counts and tombstones;
 - the screens: the steps call the models behind Home, the thread, the profile and the composers, and press nothing. The Compose tests
   do that, over synthetic data;
+- files beyond a small photo and two small documents, which a provider in the test's own process hands over: no picker, video or large
+  upload, and nothing that Nexus's CDN does with them;
+- a post refused for another reason than that 403, such as a full storage (507), or an answer lost below the crate;
 - the shipped library file (the test library is built beside it from the same source and profile), the DHT, `https://` relays or the
   domain fallback on a device, the minified build, arm64-v8a, or a real network and its loss.
 
