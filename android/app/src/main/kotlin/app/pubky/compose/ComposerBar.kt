@@ -45,10 +45,10 @@ import java.util.Locale
 
 /**
  * What rides above the keyboard (iOS `ComposerAccessoryBar`): the last failure, then the people suggested for the mention being typed, or
- * else the toolbar with `@` and the counter.
+ * else the toolbar with `@` and the counter. A person chosen and `@` go back to the text ([toText]).
  */
 @Composable
-internal fun ComposerBar(model: ComposerModel, modifier: Modifier) {
+internal fun ComposerBar(model: ComposerModel, modifier: Modifier, toText: () -> Unit) {
     Column(modifier.fillMaxWidth()) {
         HorizontalDivider(thickness = Dp.Hairline, color = PubkyColors.Border)
         (model.phase as? ComposerModel.Phase.Failed)?.let { failed ->
@@ -64,17 +64,21 @@ internal fun ComposerBar(model: ComposerModel, modifier: Modifier) {
             )
         }
         val suggested = model.mentions.suggestions
-        if (suggested.isEmpty()) Toolbar(model) else Suggestions(suggested, model::choose)
+        if (suggested.isEmpty()) Toolbar(model, toText) else Suggestions(suggested) { if (model.choose(it)) toText() }
     }
 }
 
 @Composable
-private fun Toolbar(model: ComposerModel) {
+private fun Toolbar(model: ComposerModel, toText: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = Spacing.s2),
     ) {
-        IconButton(onClick = model::startMention, enabled = model.isEditable, modifier = Modifier.testTag(TestTags.COMPOSER_MENTION)) {
+        IconButton(
+            onClick = { if (model.startMention()) toText() },
+            enabled = model.isEditable,
+            modifier = Modifier.testTag(TestTags.COMPOSER_MENTION),
+        ) {
             Icon(
                 painterResource(R.drawable.ic_at_sign),
                 contentDescription = stringResource(R.string.composer_mention),

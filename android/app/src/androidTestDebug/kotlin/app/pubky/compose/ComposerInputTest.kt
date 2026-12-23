@@ -5,10 +5,13 @@ import android.view.inputmethod.InputConnection
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.platform.InterceptPlatformTextInput
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.text.TextRange
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import app.pubky.debug.SyntheticNexus
@@ -124,12 +127,65 @@ class ComposerInputTest {
         assertNull(rig.model.textField.composition)
     }
 
+    @Test
+    fun aTagStaysAsItIsComposedAndIsTidiedOnceItIsCommitted() {
+        show()
+        focusTheTagField()
+        for (typed in listOf("A", "Ar", "Art")) {
+            type { setComposingText(typed, 1) }
+            assertEquals(typed, tagField())
+            assertEquals("without what no tag can hold", typed.lowercase(), rig.model.tagDraft)
+        }
+        type { finishComposingText() }
+        assertEquals("art", tagField())
+        type { commitText(", x", 1) }
+        assertEquals("artx", tagField())
+        // Done takes a word that is still composed, tidied too.
+        type { setComposingText(" Y", 1) }
+        type { performEditorAction(EditorInfo.IME_ACTION_DONE) }
+        assertEquals(listOf("artxy"), rig.model.explicitTags)
+        assertEquals("", tagField())
+    }
+
+    @Test
+    fun theAtButtonAndAPersonChosenGoBackToTheTextFromTheTagField() {
+        show()
+        type { commitText("hi", 1) }
+        focusTheTagField()
+        compose.onNodeWithTag(TestTags.COMPOSER_MENTION).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(TestTags.COMPOSER_TEXT).assertIsFocused()
+        type { commitText("fix", 1) }
+        assertEquals("hi @fix", rig.text)
+        assertEquals("", tagField())
+
+        val ada = SyntheticNexus.ADA.id
+        compose.waitUntil(10_000) { exists(TestTags.mentionSuggestion(ada)) }
+        focusTheTagField()
+        compose.onNodeWithTag(TestTags.mentionSuggestion(ada)).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithTag(TestTags.COMPOSER_TEXT).assertIsFocused()
+        type { commitText("!", 1) }
+        assertEquals("hi pubky$ada !", rig.text)
+    }
+
+    /** The keyboard is then the tag field's. */
+    private fun focusTheTagField() {
+        val before = request
+        compose.onNodeWithTag(TestTags.COMPOSER_TAG_FIELD).performScrollTo().performClick()
+        compose.waitUntil(10_000) { request !== before }
+        compose.onNodeWithTag(TestTags.COMPOSER_TAG_FIELD).assertIsFocused()
+    }
+
+    private fun tagField() = compose.onNodeWithTag(TestTags.COMPOSER_TAG_FIELD).fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+
     /** The composer, whose keyboard the test is, once the text has the focus. */
     private fun show() {
         compose.setContent {
             rig.Around {
                 InterceptPlatformTextInput(
                     interceptor = { asked, _ ->
+                        connection = asked.createInputConnection(EditorInfo())
                         request = asked
                         awaitCancellation()
                     },
@@ -146,7 +202,8 @@ class ComposerInputTest {
         compose.waitForIdle()
     }
 
-    private val connection: InputConnection by lazy { checkNotNull(request).createInputConnection(EditorInfo()) }
+    /** The focused field's. */
+    private lateinit var connection: InputConnection
 
     private fun exists(tag: String) = compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
 

@@ -119,7 +119,10 @@ private fun DerivedTag(label: String) {
     }
 }
 
-/** Figma "Pubky / Post / Tags / New Tag". What no tag can hold is gone as soon as it is typed: [ComposerModel.tagDraft] has the rest. */
+/**
+ * Figma "Pubky / Post / Tags / New Tag". [ComposerModel.tagDraft] never has what no tag can hold. In the field that goes once the keyboard
+ * no longer composes it: written over any earlier, the word would break off.
+ */
 @Composable
 private fun TagField(model: ComposerModel, toText: () -> Unit) {
     val label = stringResource(R.string.composer_a11y_add_tag)
@@ -127,9 +130,9 @@ private fun TagField(model: ComposerModel, toText: () -> Unit) {
     val take = {
         val text = typed.text.toString()
         model.tagDraft = text
-        if (model.tagDraft != text) typed.setTextAndPlaceCursorAtEnd(model.tagDraft)
+        if (typed.composition == null && model.tagDraft != text) typed.setTextAndPlaceCursorAtEnd(model.tagDraft)
     }
-    LaunchedEffect(typed) { snapshotFlow { typed.text.toString() }.collect { take() } }
+    LaunchedEffect(typed) { snapshotFlow { typed.text.toString() to typed.composition }.collect { take() } }
     BasicTextField(
         state = typed,
         readOnly = !model.isEditable,

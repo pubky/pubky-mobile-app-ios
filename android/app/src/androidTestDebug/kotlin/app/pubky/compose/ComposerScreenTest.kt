@@ -130,7 +130,8 @@ class ComposerScreenTest {
         waitFor { exists(TestTags.MENTION_SUGGESTIONS) }
         compose.waitForIdle()
         val top = node(TestTags.COMPOSER_CANCEL).getBoundsInRoot().top
-        val people = node(TestTags.MENTION_SUGGESTIONS).getBoundsInRoot()
+        val people = node(TestTags.MENTION_SUGGESTIONS).assertIsDisplayed().getBoundsInRoot()
+        assertTrue("$people", people.bottom > people.top)
         assertTrue("$top $people", people.bottom - people.top <= (people.bottom - top) / 2 + 8.dp)
     }
 

@@ -1786,10 +1786,13 @@ people suggested or the toolbar with `@` and the counter. Photos, files and arti
   reveal it with. The post a reply answers is short: three lines, four thumbnails and two files. A link in it has no card, as Android's posts have none yet.
 - **Suggested people**: four rows at a time and never more than half of the room above the keyboard. A flagged person's picture is blurred there
   as everywhere.
-- What a tag cannot hold goes as soon as it is typed. Done adds the tag and goes back to the text; with the field empty it only goes back.
+- `@` and a person chosen go back to the text from the tag field, as on iOS.
+- What a tag cannot hold is never part of it, and leaves the field once the keyboard no longer composes it. Done adds the tag and goes back
+  to the text; with the field empty it only goes back.
 
 Tests (CI's emulator): `ComposerInputTest` is the keyboard itself, over the field's own `InputConnection`: composing at the limit and
-across emoji, deleting around what is composed, a mention chosen and Post tapped while a word is composed. `ComposerScreenTest` has the
+across emoji, deleting around what is composed, a mention chosen and Post tapped while a word is composed, a tag composed, and `@` tapped
+from the tag field. `ComposerScreenTest` has the
 question, a failure and its line, the tags, 320 dp with twice the text size, and a moderated post above a reply and under a quote.
 
 ### What Nexus does not know yet

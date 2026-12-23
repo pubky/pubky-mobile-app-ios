@@ -152,7 +152,7 @@ internal fun ComposerContent(model: ComposerModel, cancel: () -> Unit) {
                     .padding(start = Spacing.s4, end = Spacing.s4, top = Spacing.s4, bottom = Spacing.s6)
                     .heightIn(min = 240.dp),
             ) { ComposerBody(model, text) }
-            ComposerBar(model, Modifier.heightIn(max = barHeight))
+            ComposerBar(model, Modifier.heightIn(max = barHeight)) { text.requestFocus() }
         }
     }
 }

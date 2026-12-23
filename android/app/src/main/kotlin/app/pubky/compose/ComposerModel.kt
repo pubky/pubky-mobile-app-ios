@@ -214,28 +214,29 @@ class ComposerModel(
 
     // Mentions
 
-    /** Writes [user] over the mention being typed. One that would run over the limit changes nothing, as on web and iOS. */
-    fun choose(user: NexusUserDetails) {
-        if (!isEditable) return
+    /** Writes [user] over the mention being typed. One that would run over the limit changes nothing, as on web and iOS. Whether it landed. */
+    fun choose(user: NexusUserDetails): Boolean {
+        if (!isEditable) return false
         val edited = MentionRules.complete(user.id, textField.text.toString(), textField.selection.end)
         mentions.dismiss()
-        insert(edited)
+        return insert(edited)
     }
 
-    /** The toolbar's `@`, in place of what is selected, and apart from a word before it. */
-    fun startMention() {
-        if (!isEditable) return
+    /** The toolbar's `@`, in place of what is selected, and apart from a word before it. Whether it landed. */
+    fun startMention(): Boolean {
+        if (!isEditable) return false
         val text = textField.text.toString()
         val at = textField.selection.min
         val inserted = if (MentionRules.needsSpace(text, at)) " @" else "@"
-        insert(ComposeRules.Edited(text.replaceRange(at, textField.selection.max, inserted), at + inserted.length))
+        return insert(ComposeRules.Edited(text.replaceRange(at, textField.selection.max, inserted), at + inserted.length))
     }
 
     /** All of it or nothing. */
-    private fun insert(edited: ComposeRules.Edited) {
-        if (ComposeRules.length(edited.text) > limits.postLength) return
+    private fun insert(edited: ComposeRules.Edited): Boolean {
+        if (ComposeRules.length(edited.text) > limits.postLength) return false
         put(edited)
         textChanged()
+        return true
     }
 
     // Tags
