@@ -65,6 +65,15 @@ object TestTags {
     // The pills of a card, by iOS's identifiers.
     const val POST_REPLY = "post.reply"
     const val POST_REPOST = "post.repost"
+    const val POST_TAGS = "post.tags"
+
+    // Changing the tags of a post or profile (iOS's identifiers): a chip, the "+" and its field, and the list of a card's panel.
+    fun tagChip(label: String): String = "tag.$label"
+
+    const val TAG_ADD = "tag.add"
+    const val TAG_FIELD = "tag.addField"
+    const val TAG_CANCEL = "tag.cancel"
+    val TAG_LIST = ListTags("tag.panel")
 
     // The "More" menu of a card, its pill by iOS's identifier, and the question before a deletion.
     const val POST_MENU = "post.menu"

@@ -19,11 +19,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** What the Tagged tab adds to the tags the user view carries. */
+/** What the Tagged tab, or the tag panel of a post's card, adds to the tags the user view or the post view carries. */
 @Immutable
 data class ProfileTagsState(
     val tags: List<NexusTag> = emptyList(),
-    /** Whether the first page has arrived; until then the tab shows the user view's tags. */
+    /** Whether the first page has arrived; until then the view's tags are shown. */
     val hasLoaded: Boolean = false,
     val isLoadingMore: Boolean = false,
     /** There are no further tags to ask for ([PagingEnd]). */
@@ -40,12 +40,14 @@ data class ProfileTagsState(
  * The Tagged tab: the iPhone app's `ProfileTagsModel`, a page at a time by offset and not cached, and its `TaggersModel`,
  * who applied them. As on iOS the tab does not refresh. Unlike there, a lookup of taggers that failed is made again the
  * next time they are asked for.
+ *
+ * With [postId] the tags are those of that post of [pubky] and not of their profile: the panel of its card (iOS `PostTagsPanelModel`).
  */
-class ProfileTagsViewModel(private val reader: NexusReader, private val pubky: String) : ViewModel() {
+class ProfileTagsViewModel(private val reader: NexusReader, private val pubky: String, private val postId: String? = null) : ViewModel() {
     private val mutableState = MutableStateFlow(ProfileTagsState())
     val state: StateFlow<ProfileTagsState> = mutableState.asStateFlow()
 
-    private val end = PagingEnd(NexusPolicy.USER_TAGS_PER_PAGE, byOffset = true)
+    private val end = PagingEnd(if (postId == null) NexusPolicy.USER_TAGS_PER_PAGE else NexusPolicy.POST_TAGS_PER_PAGE, byOffset = true)
 
     /** Taggers looked up, or being looked up. */
     private val requested = HashSet<String>()
@@ -65,7 +67,9 @@ class ProfileTagsViewModel(private val reader: NexusReader, private val pubky: S
 
     private suspend fun loadNextPage(skip: Int) {
         try {
-            val page = reader.read { repository, _ -> repository.fetchUserTags(pubky, reader.viewer, skip) }
+            val page = reader.read { repository, _ ->
+                if (postId == null) repository.fetchUserTags(pubky, reader.viewer, skip) else repository.fetchPostTags(pubky, postId, reader.viewer, skip)
+            }
             val known = state.value.tags.mapTo(HashSet()) { it.label }
             val new = page.items.filter { it.label !in known }
             val isEnd = end.isEnd(page.returned, added = new.size)
@@ -94,7 +98,7 @@ class ProfileTagsViewModel(private val reader: NexusReader, private val pubky: S
     }
 
     companion object {
-        fun factory(reader: NexusReader, pubky: String): ViewModelProvider.Factory =
-            viewModelFactory { initializer { ProfileTagsViewModel(reader, pubky) } }
+        fun factory(reader: NexusReader, pubky: String, postId: String? = null): ViewModelProvider.Factory =
+            viewModelFactory { initializer { ProfileTagsViewModel(reader, pubky, postId) } }
     }
 }

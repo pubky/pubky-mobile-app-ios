@@ -38,6 +38,7 @@ import app.pubky.home.EmptyList
 import app.pubky.home.FailedFirstLoad
 import app.pubky.home.LabelStyle
 import app.pubky.home.LoadMoreAtEnd
+import app.pubky.home.TagChip
 import app.pubky.home.TagLabel
 import app.pubky.home.pagingRow
 import app.pubky.home.shortPubky
@@ -45,6 +46,9 @@ import app.pubky.nexus.NexusTag
 import app.pubky.nexus.NexusUser
 import app.pubky.nexus.NexusUserDetails
 import app.pubky.posttext.PostLink
+import app.pubky.social.LocalTagging
+import app.pubky.social.TagTarget
+import app.pubky.social.Tagging
 import app.pubky.ui.Avatar
 import app.pubky.ui.ListTags
 import app.pubky.ui.TestTags
@@ -61,7 +65,10 @@ internal fun TaggedList(holder: ProfileTagsViewModel, user: NexusUser?, tags: Li
     val state by holder.state.collectAsStateWithLifecycle()
     val known = user != null
     LaunchedEffect(holder, known) { if (known) holder.onAppear() }
-    val shown = if (state.hasLoaded) state.tags else user?.tags.orEmpty()
+    val nexus = if (state.hasLoaded) state.tags else user?.tags.orEmpty()
+    val target = remember(user?.details?.id) { TagTarget(user?.details?.id.orEmpty()) }
+    val tagging = LocalTagging.current
+    val shown = tagging?.own?.shown(target, nexus) ?: nexus
     // As the other lists' positions, kept through process death: the first page's rows must be there to return to.
     val listState = rememberLazyListState()
     val restoring = remember { listState.firstVisibleItemIndex > 0 }
@@ -79,7 +86,7 @@ internal fun TaggedList(holder: ProfileTagsViewModel, user: NexusUser?, tags: Li
             val taggers = remember(shown) { shown.flatMapTo(LinkedHashSet()) { it.taggers.take(TAGGERS_SHOWN) } }
             LaunchedEffect(holder, taggers) { holder.loadTaggers(taggers) }
             // The list is not Nexus's until the first page is in, which is asked for already.
-            val last = if (state.hasLoaded) shown.last().label else null
+            val last = if (state.hasLoaded) nexus.lastOrNull()?.label else null
             LoadMoreAtEnd(listState, generation = 0, lastKey = last, progress = state.consumed) { holder.loadMore() }
             LazyColumn(
                 state = listState,
@@ -87,7 +94,7 @@ internal fun TaggedList(holder: ProfileTagsViewModel, user: NexusUser?, tags: Li
                 verticalArrangement = Arrangement.spacedBy(Spacing.s2),
                 modifier = Modifier.fillMaxSize().testTag(tags.list),
             ) {
-                items(shown, key = { it.label }, contentType = { "tag" }) { TaggedRow(it, state.taggers, openProfile) }
+                items(shown, key = { it.label }, contentType = { "tag" }) { TaggedRow(it, state.taggers, openProfile, tagging, target, nexus) }
                 pagingRow(state.isLoadingMore && state.hasLoaded, state.pagingError != null, tags) { holder.loadMore() }
             }
         }
@@ -95,15 +102,28 @@ internal fun TaggedList(holder: ProfileTagsViewModel, user: NexusUser?, tags: Li
 }
 
 /**
- * iOS `TaggedTagRow`: the tag, up to five of the people who applied it, each opening their profile, and how many more. The
+ * iOS `TaggedTagRow`: the tag, which with [tagging] adds or removes the viewer's own, up to five of the people who applied it, each opening their profile, and how many more. The
  * people go under the tag, still at the end, where they do not fit beside it.
  */
 @Composable
-private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, openProfile: (PostLink.Profile) -> Unit) {
+internal fun TaggedRow(
+    tag: NexusTag,
+    taggers: Map<String, NexusUserDetails>,
+    /** Null leaves the people without a way to open them. */
+    openProfile: ((PostLink.Profile) -> Unit)?,
+    /** Null where nothing can be written: the tag is a label then. */
+    tagging: Tagging?,
+    target: TagTarget,
+    /** The tags of [target] as Nexus gave them. */
+    nexus: List<NexusTag>,
+) {
     val people = tag.taggers.distinct().take(TAGGERS_SHOWN)
     val more = tag.taggersCount - TAGGERS_SHOWN
     TagAndPeople(
-        tag = { TagLabel(tag, Modifier.testTag(TestTags.profileTagLabel(tag.label))) },
+        tag = {
+            val name = TestTags.profileTagLabel(tag.label)
+            if (tagging == null) TagLabel(tag, Modifier.testTag(name)) else TagChip(tagging, target, tag, nexus, name)
+        },
         pictures = people.size,
         modifier = Modifier.fillMaxWidth().testTag(TestTags.profileTag(tag.label)),
     ) {
@@ -118,8 +138,9 @@ private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, ope
                     .testTag(TestTags.tagger(tag.label, pubky))
                     .size(TAGGER_TARGET)
                     .clip(CircleShape)
-                    .clickable(role = Role.Button) { openProfile(PostLink.Profile(pubky)) }
-                    .semantics { contentDescription = spoken },
+                    .then(if (openProfile == null) Modifier else Modifier.clickable(role = Role.Button) { openProfile(PostLink.Profile(pubky)) })
+                    // An item of its own also in a card's panel.
+                    .semantics(mergeDescendants = true) { contentDescription = spoken },
             ) {
                 Avatar(name = if (details == null) pubky else details.name.trim().ifEmpty { null }, size = TAGGER_PICTURE, user = details)
             }
@@ -133,7 +154,7 @@ private fun TaggedRow(tag: NexusTag, taggers: Map<String, NexusUserDetails>, ope
                 modifier = Modifier
                     .padding(start = Spacing.s1)
                     .testTag(TestTags.moreTaggers(tag.label))
-                    .semantics { contentDescription = spoken },
+                    .semantics(mergeDescendants = true) { contentDescription = spoken },
             )
         }
     }
@@ -181,4 +202,4 @@ private fun TagAndPeople(tag: @Composable () -> Unit, pictures: Int, modifier: M
 
 private val TAGGER_TARGET = 48.dp
 private val TAGGER_PICTURE = 28.dp
-private const val TAGGERS_SHOWN = 5
+internal const val TAGGERS_SHOWN = 5

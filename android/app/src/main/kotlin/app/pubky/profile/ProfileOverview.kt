@@ -72,6 +72,7 @@ import app.pubky.home.PostText
 import app.pubky.home.REFLOW_FONT_SCALE
 import app.pubky.home.RefreshableList
 import app.pubky.home.SpinnerRow
+import app.pubky.home.TagChips
 import app.pubky.home.Tags
 import app.pubky.home.messageFor
 import app.pubky.home.rememberLinkActions
@@ -83,6 +84,8 @@ import app.pubky.nexus.NexusUser
 import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostLink
 import app.pubky.posttext.PostTextCache
+import app.pubky.social.LocalTagging
+import app.pubky.social.TagTarget
 import app.pubky.ui.Avatar
 import app.pubky.ui.PubkyButton
 import app.pubky.ui.PubkyButtonSize
@@ -322,10 +325,15 @@ private fun Sharing(stacked: Boolean, spacing: Dp, content: @Composable (share: 
 private fun TaggedAs(user: NexusUser, seeAll: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(Spacing.s3), modifier = Modifier.padding(top = Spacing.s6)) {
         SectionTitle(stringResource(R.string.profile_tagged_as))
-        if (user.tags.isEmpty()) {
+        val tagging = LocalTagging.current
+        if (tagging != null) {
+            TagChips(tagging, TagTarget(user.details.id), user.tags, isPartOfCard = false, limit = TAGS_SHOWN)
+        } else if (user.tags.isEmpty()) {
             Text(stringResource(R.string.profile_tagged_empty_title), style = MediumBody, color = PubkyColors.MutedForeground)
         } else {
             Tags(user.tags.take(TAGS_SHOWN))
+        }
+        if (user.tags.isNotEmpty()) {
             PubkyButton(
                 text = stringResource(R.string.profile_see_all),
                 onClick = seeAll,

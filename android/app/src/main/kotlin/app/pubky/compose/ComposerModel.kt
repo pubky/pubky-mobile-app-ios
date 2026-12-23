@@ -14,6 +14,7 @@ import app.pubky.nexus.NexusUserDetails
 import app.pubky.nexus.SocialUri.PostRef
 import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostLink
+import app.pubky.social.TagTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -345,6 +346,8 @@ class ComposerModel(
     }
 
     private suspend fun record(post: PreparedPost, tags: TagOutcome) {
+        // A post of its own is recorded with its tags.
+        if (post.isPlainRepost) TagTarget.ofPost(post.tagTarget)?.let { ownPosts.tags.showWritten(tags.written, it) }
         when (context) {
             is ComposeContext.Edit -> ownPosts.edited.record(post, context.post)
             else -> ownPosts.published.record(

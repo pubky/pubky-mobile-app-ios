@@ -2,6 +2,7 @@ package app.pubky.home
 
 import android.content.res.Resources
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,8 +24,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -34,8 +35,8 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -95,7 +96,7 @@ fun PostCard(
  * in it opens itself, as do the links in the text that lead somewhere ([PostLinkHandler]), a picture and a file ([MediaOpener]),
  * the buttons that play a video or audio file,
  * and with [openProfile] the author opens their profile. Where the viewer can write ([LocalPostActions]) the counts of replies and reposts are pills
- * that open the composer, and the card has the "More" menu ([PostMenu]); the count of tags is a plain figure, and all three are elsewhere. The collect
+ * that open the composer, and the card has the "More" menu ([PostMenu]); the count of tags opens and closes their panel ([PostTags]). Elsewhere all three are plain figures. The collect
  * pill is left out.
  *
  * An article shows [ArticleCard] in place of its text, attachments and reposted post (its own screen draws it with [ArticleTop] instead); a
@@ -173,7 +174,10 @@ private fun ShownPostCard(
     val revealOriginalLabel = stringResource(R.string.post_moderated_show_original)
     val files = remember(media, originalMedia) { fileActions(listOfNotNull(media, originalMedia)) }
     val playables = remember(media, originalMedia, isExpanded) { playables(media, originalMedia, isExpanded) }
-    val linkLimit = MAX_LINK_ACTIONS - files.size - playables.mostActions
+    // Of a repost of the viewer's own whose original is gone, only the card and its menu are left.
+    val target = if (deleted) null else actionTarget(post, viewer, textCache)
+    val tagging = rememberPostTagging(target)
+    val linkLimit = MAX_LINK_ACTIONS - files.size - playables.mostActions - tagging.actionCount
     val texts = listOfNotNull(body?.text, originalBody?.text)
     val linkActions = rememberLinkActions(texts, links, mentionNames, author, linkLimit, reachesAll = isExpanded)
     val mediaActions = rememberMediaActions(media, originalMedia, files, isExpanded) + playbackActions(playables)
@@ -181,9 +185,7 @@ private fun ShownPostCard(
         setOf(author.pubky) + linkActions(texts, links, author = author, limit = linkLimit).mapNotNull { (it.link as? PostLink.Profile)?.pubky }
     }
     val resources = LocalResources.current
-    // Of a repost of the viewer's own whose original is gone, only the card and its menu are left.
-    val target = if (deleted) null else actionTarget(post, viewer, textCache)
-    val pillActions = pillActions(pills.takeIf { target != null }) + menuAction(menu.takeUnless { deleted })
+    val pillActions = pillActions(pills.takeIf { target != null }, tagging) + menuAction(menu.takeUnless { deleted })
     val actions = buildList {
         if (openAuthor != null) add(CustomAccessibilityAction(openAuthorLabel) { openAuthor(); true })
         if (openOriginal != null && original != opened) add(CustomAccessibilityAction(openOriginalLabel) { openOriginal(); true })
@@ -249,8 +251,8 @@ private fun ShownPostCard(
         }
         if (isExpanded) Text(accessibleDateTime(post.details.indexedAt), style = LabelStyle, color = PubkyColors.MutedForeground)
         if (target != null) {
-            if (target.post.tags.isNotEmpty()) Tags(target.post.tags)
-            Counts(target.post.counts, pills, menu, isCovered = blurred)
+            PostTags(target, tagging, openProfile)
+            Counts(target.post.counts, pills, menu, isCovered = blurred, tagging)
         } else if (menu != null && !deleted) {
             MorePill(menu, isCovered = blurred)
         }
@@ -601,7 +603,7 @@ internal fun AttachmentCount(count: Int) {
 
 /**
  * The post's tags, Figma "Pubky / Post / Tag": the label and its count on the tag's colour under a 70% background wash.
- * Labels, not chips: tapping one does nothing yet, so it has no ripple, border or other button cue.
+ * Labels, not chips ([TagChip]): tapping one does nothing, so it has no ripple, border or other button cue.
  */
 @Composable
 internal fun Tags(tags: List<NexusTag>) {
@@ -610,9 +612,9 @@ internal fun Tags(tags: List<NexusTag>) {
     }
 }
 
-/** One tag and its count, as [Tags] draws it. */
+/** One tag and its count, as [Tags] draws it; with a border when it [isOwn], the viewer's too. */
 @Composable
-internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier) {
+internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier, isOwn: Boolean = false) {
     val spoken = tagPhrase(tag)
     val colour = remember(tag.label) { tagColour(tag.label) }
     Row(
@@ -622,6 +624,7 @@ internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier) {
             .heightIn(min = 32.dp)
             .background(colour, TagShape)
             .background(PubkyColors.Background.copy(alpha = 0.7f), TagShape)
+            .then(if (isOwn) Modifier.border(1.dp, colour, TagShape) else Modifier)
             .padding(horizontal = Spacing.s3, vertical = 6.dp)
             .spokenText(spoken),
     ) {
@@ -636,16 +639,20 @@ internal fun TagLabel(tag: NexusTag, modifier: Modifier = Modifier) {
 @Composable
 internal fun tagPhrase(tag: NexusTag): String = stringResource(R.string.post_a11y_tag, tag.label, tag.taggersCount.toInt())
 
-/** Tags, replies and reposts with their Lucide icons, as plain figures or, with [pills], the last two as buttons and [menu] after them; said as one phrase. */
+/** Tags, replies and reposts with their Lucide icons, as plain figures or, with [pills], the last two as buttons and [menu] after them, and with [tagging] the first too; said as one phrase. */
 @Composable
-internal fun Counts(counts: NexusPostCounts, pills: CardPills?, menu: PostMenu?, isCovered: Boolean = false) {
+internal fun Counts(counts: NexusPostCounts, pills: CardPills?, menu: PostMenu?, isCovered: Boolean = false, tagging: PostTagging? = null) {
     val spoken = countsPhrase(counts)
     if (pills != null) {
         // Each pill brings the space above and below it. They wrap when the text is large, as iOS's.
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Spacing.s2), itemVerticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.spokenText(spoken).padding(end = Spacing.s1)) { Count(R.drawable.ic_tag, counts.uniqueTags) }
-            PostPill(R.drawable.ic_message_circle, counts.replies, TestTags.POST_REPLY, pills.reply)
-            PostPill(R.drawable.ic_repeat, counts.reposts, TestTags.POST_REPOST, pills.repost)
+            if (tagging == null) {
+                Box(Modifier.spokenText(spoken).padding(end = Spacing.s1)) { Count(R.drawable.ic_tag, counts.uniqueTags) }
+            } else {
+                PostPill(R.drawable.ic_tag, counts.uniqueTags, TestTags.POST_TAGS, spoken, tagging.toggle)
+            }
+            PostPill(R.drawable.ic_message_circle, counts.replies, TestTags.POST_REPLY, act = pills.reply)
+            PostPill(R.drawable.ic_repeat, counts.reposts, TestTags.POST_REPOST, act = pills.repost)
             if (menu != null) MorePill(menu, isCovered)
         }
         return

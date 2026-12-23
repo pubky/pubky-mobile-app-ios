@@ -26,6 +26,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import app.pubky.R
 import app.pubky.compose.ComposeContext
@@ -120,24 +122,27 @@ internal fun rememberCardPills(loaded: TimelinePost): CardPills? {
 
 /** The pills as actions of the card's one accessibility item, in iOS's words. */
 @Composable
-internal fun pillActions(pills: CardPills?): List<CustomAccessibilityAction> {
+internal fun pillActions(pills: CardPills?, tagging: PostTagging?): List<CustomAccessibilityAction> {
+    val tags = tagging.actionLabel()
     val reply = stringResource(R.string.post_a11y_reply)
     val repost = stringResource(R.string.post_a11y_repost)
-    if (pills == null) return emptyList()
-    return listOf(
-        CustomAccessibilityAction(reply) { pills.reply(); true },
-        CustomAccessibilityAction(repost) { pills.repost(); true },
-    )
+    return buildList {
+        if (tagging != null && tags != null) add(CustomAccessibilityAction(tags) { tagging.toggle(); true })
+        if (pills != null) {
+            add(CustomAccessibilityAction(reply) { pills.reply(); true })
+            add(CustomAccessibilityAction(repost) { pills.repost(); true })
+        }
+    }
 }
 
 /**
  * A count, or an icon alone, that is a button (iOS `PostActionPill`): 32 dp high to look at, and at least 48 dp each way to touch. Without semantics, as every control
- * inside a card; the card says the count and offers the action ([pillActions]).
+ * inside a card, except what is [spoken] in its place; the card says the count and offers the action ([pillActions]).
  */
 @Composable
-internal fun PostPill(icon: Int, count: Long?, tag: String, act: () -> Unit) {
+internal fun PostPill(icon: Int, count: Long?, tag: String, spoken: String? = null, act: () -> Unit) {
     val interactions = remember { MutableInteractionSource() }
-    Box(Modifier.testTag(tag).clearAndSetSemantics {}) {
+    Box(Modifier.testTag(tag).clearAndSetSemantics { if (spoken != null) text = AnnotatedString(spoken) }) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier

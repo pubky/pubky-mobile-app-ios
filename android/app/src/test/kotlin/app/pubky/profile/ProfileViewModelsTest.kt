@@ -282,6 +282,25 @@ class ProfileViewModelsTest {
         assertEquals(3, tagged.state.value.tags.size)
     }
 
+    /** The panel of a post's card: the same pages from the post's own list, by offset, a repeated tag once. */
+    @Test
+    fun thePanelOfAPostAsksForThatPostsTagsAPageAtATime() = test {
+        val nexus = FakeProfileNexus { if ("skip_tags=0" in it.url) tags(0..19) else tags(19..21) }
+        val panel = ProfileTagsViewModel(app(nexus).reader, pubky, postId = "0035Q4D3H1SF0")
+        panel.onAppear()
+        advanceUntilIdle()
+        assertFalse(panel.state.value.reachedEnd)
+        panel.loadMore()
+        advanceUntilIdle()
+        val address = "https://nexus.pubky.app/v1/post/$pubky/0035Q4D3H1SF0/tags"
+        assertEquals(
+            listOf(0, 20).map { "$address?skip_tags=$it&limit_tags=20&viewer_id=${Fixtures.VIEWER}" },
+            nexus.requests.map { it.url }.filter { "/tags" in it },
+        )
+        assertEquals(22, panel.state.value.tags.size)
+        assertTrue(panel.state.value.reachedEnd)
+    }
+
     // People
 
     @Test

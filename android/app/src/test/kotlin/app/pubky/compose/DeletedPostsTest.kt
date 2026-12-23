@@ -9,6 +9,7 @@ import app.pubky.rustadapter.GrantException
 import app.pubky.session.FakeSession
 import app.pubky.session.SentWrite
 import app.pubky.session.SessionHolder
+import app.pubky.social.TagTarget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -81,6 +82,16 @@ class DeletedPostsTest {
             rig.deleted.delete(shown, accepts)
             assertTrue(rig.deleted.isDeleted(shown) && !rig.deleted.hides(shown))
         }
+    }
+
+    /** iOS asks its `TagModel` the same: also what the viewer took back since, and never someone else's target. */
+    @Test
+    fun aTagOfTheViewersNexusLacksKeepsThePostToo() = onRig { rig ->
+        rig.posts.tags.showWritten(listOf("mine"), TagTarget(VIEWER, "1"))
+        rig.deleted.delete(post, accepts)
+        assertTrue(rig.deleted.isDeleted(post) && !rig.deleted.hides(post))
+        rig.deleted.delete(nexusPost("2"), accepts)
+        assertTrue("another post", rig.deleted.hides(nexusPost("2")))
     }
 
     /** The count of replies can read one low after one was deleted; the last reply must not be missed for it. */

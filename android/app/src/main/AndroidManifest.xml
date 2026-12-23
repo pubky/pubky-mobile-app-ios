@@ -31,11 +31,13 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Pubky">
 
-        <!-- singleTask: a callback link goes to the running activity whichever app sends it, and never opens a second. -->
+        <!-- adjustResize: before Android 11 the keyboard's insets reach only a window that asks to be resized for it.
+             singleTask: a callback link goes to the running activity whichever app sends it, and never opens a second. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

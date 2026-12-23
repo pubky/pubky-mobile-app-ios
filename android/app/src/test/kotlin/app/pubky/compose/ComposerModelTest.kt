@@ -26,6 +26,7 @@ import app.pubky.rustadapter.GrantException
 import app.pubky.rustadapter.SocialObjects
 import app.pubky.session.FakeSession
 import app.pubky.session.SessionHolder
+import app.pubky.social.TagTarget
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -478,6 +479,28 @@ class ComposerModelTest {
         model.saveDraft()
         runCurrent()
         assertNull("nor is it saved again", rig.store.read(VIEWER))
+    }
+
+    /** The repost has nothing of its own to tag; a tag the homeserver refused is not shown. */
+    @Test
+    fun theWrittenTagsOfAPlainRepostShowOnTheOriginalAtOnce() = composing { rig ->
+        rig.session.beforeWrite = { if ("/tag/b/" in it.url) throw GrantException.Network() }
+        val model = rig.composer(ComposeContext.Repost(parent))
+        model.tag("a")
+        model.tag("b")
+        model.publish()
+        runCurrent()
+        assertEquals(Phase.Published, model.phase)
+        assertTrue(rig.published.single().someTagsFailed)
+        assertEquals(listOf("a"), rig.posts.tags.shown(TagTarget.of(parent), parent.post.tags).map { it.label })
+        assertEquals("nothing is sent again", 2, rig.sentTags.size)
+
+        val quote = rig.composer(ComposeContext.Repost(parent))
+        quote.type("Mine")
+        quote.tag("c")
+        quote.publish()
+        runCurrent()
+        assertEquals("those of a quote are its own", listOf("a"), rig.posts.tags.shown(TagTarget.of(parent), parent.post.tags).map { it.label })
     }
 
     @Test

@@ -228,6 +228,7 @@ class SyntheticNexus(
             // Like Nexus, it knows nothing of v1 files.
             "v0/files/by_ids" -> ok(ListSerializer(NexusFileDetails.serializer()), ids(request, "uris").mapNotNull { files[it]?.details })
             else -> when {
+                path.startsWith(POST_PATH) && path.endsWith("/tags") -> postTags(path.removePrefix(POST_PATH).removeSuffix("/tags").replace('/', ':'), query(url))
                 path.startsWith(POST_PATH) -> view(path.removePrefix(POST_PATH).replace('/', ':'))
                 path.startsWith(USER_PATH) -> profile(path.removePrefix(USER_PATH), query(url))
                 path.startsWith(NAME_SEARCH_PATH) -> search(path.removePrefix(NAME_SEARCH_PATH), query(url)) { it.name.orEmpty() }
@@ -256,6 +257,18 @@ class SyntheticNexus(
         return find(compositeId)?.let { ok(NexusPost.serializer(), it) } ?: NOT_FOUND
     }
 
+    private fun postTags(compositeId: String, query: Map<String, String>): NexusHttpResponse {
+        val post = find(compositeId) ?: return NOT_FOUND
+        val tags = if (compositeId == compositeId(CY, MANY_TAGS_POST)) MANY_TAGS else post.tags
+        return tagPage(tags, query)
+    }
+
+    private fun tagPage(tags: List<NexusTag>, query: Map<String, String>): NexusHttpResponse {
+        val skip = query["skip_tags"]?.toIntOrNull() ?: 0
+        if (skip > 0) failListPage()
+        return ok(ListSerializer(NexusTag.serializer()), tags.drop(skip).take(query["limit_tags"]?.toIntOrNull() ?: PAGE))
+    }
+
     private fun replies(query: Map<String, String>): NexusHttpResponse {
         val end = query["end"]?.toLongOrNull()
         if (end != null) {
@@ -275,10 +288,7 @@ class SyntheticNexus(
     private fun profile(path: String, query: Map<String, String>): NexusHttpResponse {
         val person = people[path.substringBefore('/')]
         if (path.endsWith("/tags")) {
-            val skip = query["skip_tags"]?.toIntOrNull() ?: 0
-            if (skip > 0) failListPage()
-            val tags = person?.let(::tagsOf).orEmpty().drop(skip).take(query["limit_tags"]?.toIntOrNull() ?: PAGE)
-            return ok(ListSerializer(NexusTag.serializer()), tags)
+            return tagPage(person?.let(::tagsOf).orEmpty(), query)
         }
         if (script.profilesToFail.failsNext()) throw IOException("synthetic profile failure")
         return person?.let { ok(NexusUser.serializer(), user(it)) } ?: NOT_FOUND
@@ -545,6 +555,11 @@ class SyntheticNexus(
                 replies = number % 3,
                 reposts = number % 2,
             )
+        }
+        // As a post view does, it carries the first tags and counts all.
+        posts[MANY_TAGS_POST - 1] = posts[MANY_TAGS_POST - 1].let { post ->
+            val counts = post.counts.copy(tags = MANY_TAGS.sumOf { it.taggersCount }, uniqueTags = MANY_TAGS.size.toLong())
+            post.copy(tags = MANY_TAGS.take(TAGS_IN_USER_VIEW), counts = counts)
         }
         return posts
     }
@@ -900,6 +915,15 @@ class SyntheticNexus(
         /** Ada's tags: a page of 20 and a short second one. */
         const val ADA_TAGS = 23
         const val ADA_COLLECTIONS = 4
+
+        /** The post of Cy's with more tags than a page has: a page of 20 and a short second one. The first is the viewer's too. */
+        const val MANY_TAGS_POST = 13
+        private val MANY_TAGS by lazy {
+            (1..23).map { number ->
+                val taggers = if (number == 1) AUTHORS.take(3) else (AUTHORS - VIEWER).take(maxOf(1, 4 - number))
+                NexusTag(label = String.format(Locale.ROOT, "theme-%02d", number), taggers = taggers.map { it.id }, taggersCount = taggers.size.toLong())
+            }
+        }
         private val NOT_FOUND = NexusHttpResponse(404, ByteArray(0))
         private const val ARRIVAL_STEP_MILLIS = 1000L
 

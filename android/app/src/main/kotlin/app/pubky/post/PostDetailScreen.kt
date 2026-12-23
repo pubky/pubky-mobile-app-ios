@@ -223,7 +223,7 @@ internal fun LazyListScope.thread(
             ArticlePartRow(parts[it], isFirst = it == 0, mentionNames, links)
         }
         item(key = ROW_ARTICLE_END, contentType = ROW_ARTICLE_END) {
-            ArticleEnd(LocalOwnPosts.current?.shown(post) ?: post, rememberCardPills(post), rememberPostMenu(post))
+            ArticleEnd(LocalOwnPosts.current?.shown(post) ?: post, rememberCardPills(post), rememberPostMenu(post), openProfile)
         }
     }
     item(key = ROW_REPLIES, contentType = ROW_REPLIES) {

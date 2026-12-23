@@ -78,7 +78,7 @@ class TimelinePage(
 private class TimelinePageSurrogate(val posts: List<TimelinePost>, val returned: Int? = null)
 
 /**
- * One page of people ([NexusRepository.fetchUsers]) or of a profile's tags ([NexusRepository.fetchUserTags]), each once.
+ * One page of people ([NexusRepository.fetchUsers]) or of a profile's or post's tags ([NexusRepository.fetchUserTags]), each once.
  * [returned] is how many entries Nexus answered with, malformed and repeated ones included: whether the page was full, and
  * how far the next one skips. iOS counts what it kept, so one bad entry in a full page ends its list.
  */
@@ -379,6 +379,12 @@ class NexusRepository(
     /** The page of the profile's tags after the first [skip]. Not cached, as on iOS. */
     suspend fun fetchUserTags(pubky: String, viewer: String?, skip: Int): OffsetPage<NexusTag> {
         val entries = client.getLossyEntries(NexusSerializers.tag, endpoints.userTags(pubky, viewer, skip, NexusPolicy.USER_TAGS_PER_PAGE))
+        return OffsetPage(entries.filterNotNull().distinctBy { it.label }, returned = entries.size)
+    }
+
+    /** The same for the post [id] of [author]. Not cached, as on iOS. */
+    suspend fun fetchPostTags(author: String, id: String, viewer: String?, skip: Int): OffsetPage<NexusTag> {
+        val entries = client.getLossyEntries(NexusSerializers.tag, endpoints.postTags(author, id, viewer, skip, NexusPolicy.POST_TAGS_PER_PAGE))
         return OffsetPage(entries.filterNotNull().distinctBy { it.label }, returned = entries.size)
     }
 
