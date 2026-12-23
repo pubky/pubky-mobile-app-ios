@@ -1920,7 +1920,8 @@ undoes it; it is there also when that original is gone. A deleted post and a col
   at the top of the screen for five seconds. The post's own screen closes when it is deleted there. Success is felt and said, not shown.
 - **It belongs to the login**, not to the screen: `Composers.delete` runs in the scope the composers live in, so going elsewhere or rotating
   does not stop it. A login that ends sends no further request of it.
-- **An edit and a deletion of one post** are never both sent by the app within a login, as far as it knows their answers. `Composers` opens no edit of a post that is being deleted or was deleted since
+- **An edit and a deletion of one post.** The app never starts a deletion while that post's edit is open, nor an edit while its deletion is
+  pending or after its deletion was accepted. `Composers` opens no edit of a post that is being deleted or was deleted since
   the login began, also from an old copy in a list, and deletes no post whose edit is open. The composer covers every card and cannot be left
   while it saves, so the second is never met on screen. A deletion that failed may have deleted some of the versions; an edit after it is made of what is left,
   or refused when that is nothing. After a lost answer the app cannot know what the homeserver did with the request, so an edit carried out very
