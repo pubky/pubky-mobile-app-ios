@@ -49,6 +49,7 @@ import app.pubky.posttext.PostLink
 import app.pubky.preferences.PreferencesPolicy
 import app.pubky.preferences.ViewerPreferencesState
 import app.pubky.preferences.ViewerSetting
+import app.pubky.preferences.ViewerSettings
 import app.pubky.ui.TestTags
 import app.pubky.ui.theme.PubkyTheme
 import kotlinx.coroutines.MainScope
@@ -133,10 +134,10 @@ class SettingsJourneyTest {
             row.performClick()
             toggle(setting).assertIsOff()
         }
-        fun off() = writes.settingsJson.orEmpty().split("false").size - 1
-        waitFor { off() == ViewerSetting.notifications.size }
+        fun off() = ViewerSettings.parse(writes.settingsJson.orEmpty())?.notificationsOff
+        waitFor { off() == ViewerSetting.notifications.toSet() }
         toggle(ViewerSetting.REPLY).performClick().assertIsOn()
-        waitFor { off() == ViewerSetting.notifications.size - 1 }
+        waitFor { off() == ViewerSetting.notifications.toSet() - ViewerSetting.REPLY }
         assertFalse(exists(TestTags.WRITE_ERROR))
     }
 
