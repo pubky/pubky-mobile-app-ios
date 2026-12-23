@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -43,8 +45,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -141,12 +146,19 @@ internal fun ProfileSheet(isOpen: Boolean, close: () -> Unit, content: @Composab
 /** What the sheet holds. Split from it so a test can size it: a sheet is a window of its own and ignores a test's size. */
 @Composable
 internal fun StatusChoices(current: String, typed: TextFieldState, maxLength: Int, choose: (String) -> Unit) {
+    // By itself the field shows no more than its line over a keyboard that opens: its frame would be cut off.
+    val field = remember { BringIntoViewRequester() }
+    var isTyping by remember { mutableStateOf(false) }
+    // Counted, as the room can change and be the same again before this is composed.
+    var resizes by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isTyping, resizes) { if (isTyping) field.bringIntoView() }
     Column(
         verticalArrangement = Arrangement.spacedBy(Spacing.s2),
         modifier = Modifier
             .testTag(TestTags.STATUS_PICKER)
             .fillMaxWidth()
             .imePadding()
+            .onSizeChanged { resizes++ }
             .verticalScroll(rememberScrollState())
             .padding(start = Spacing.s4, end = Spacing.s4, bottom = Spacing.s6),
     ) {
@@ -160,7 +172,7 @@ internal fun StatusChoices(current: String, typed: TextFieldState, maxLength: In
         }
         val label = stringResource(R.string.profile_status_custom)
         SectionLabel(label, Modifier.padding(top = Spacing.s1))
-        CustomStatus(typed, label, maxLength, choose)
+        CustomStatus(typed, label, maxLength, choose, Modifier.bringIntoViewRequester(field).onFocusChanged { isTyping = it.isFocused })
     }
 }
 
@@ -175,10 +187,12 @@ private fun StatusOption(option: ProfileStatus.Option, isSelected: Boolean, choo
             .selectable(isSelected, role = Role.RadioButton, onClick = choose)
             .heightIn(min = 48.dp),
     ) {
-        if (option.line.emoji.isEmpty()) {
-            Box(Modifier.size(16.dp).border(1.dp, PubkyColors.Border, CircleShape))
-        } else {
-            Text(option.line.emoji, style = MediumBody, modifier = Modifier.clearAndSetSemantics {})
+        val emoji = option.line.emoji
+        Box(contentAlignment = Alignment.Center) {
+            // Without one, that of another keeps its place, so that all the words begin in one line.
+            val place = emoji.ifEmpty { ProfileStatus.OPTIONS.first { it.line.emoji.isNotEmpty() }.line.emoji }
+            Text(place, style = MediumBody, modifier = Modifier.alpha(if (emoji.isEmpty()) 0f else 1f).clearAndSetSemantics {})
+            if (emoji.isEmpty()) Box(Modifier.size(16.dp).border(1.dp, PubkyColors.Border, CircleShape))
         }
         Text(
             text = option.line.words(),
@@ -192,7 +206,7 @@ private fun StatusOption(option: ProfileStatus.Option, isSelected: Boolean, choo
 
 /** The viewer's own words, stored with the keyboard's Done. An emoji among them is typed on the keyboard, as on iOS. */
 @Composable
-private fun CustomStatus(typed: TextFieldState, label: String, maxLength: Int, choose: (String) -> Unit) {
+private fun CustomStatus(typed: TextFieldState, label: String, maxLength: Int, choose: (String) -> Unit, modifier: Modifier) {
     val cut = remember(maxLength) { cutTo(maxLength) }
     BasicTextField(
         state = typed,
@@ -203,7 +217,7 @@ private fun CustomStatus(typed: TextFieldState, label: String, maxLength: Int, c
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
         // Without words the keyboard closes, as it does for any field.
         onKeyboardAction = { default -> ProfileStatus.submission(typed.text.toString())?.let(choose) ?: default() },
-        modifier = Modifier.fillMaxWidth().testTag(TestTags.STATUS_CUSTOM).semantics { contentDescription = label },
+        modifier = modifier.fillMaxWidth().testTag(TestTags.STATUS_CUSTOM).semantics { contentDescription = label },
         decorator = { field ->
             Box(
                 contentAlignment = Alignment.CenterStart,

@@ -27,6 +27,7 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -66,8 +68,10 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -165,26 +169,44 @@ internal fun ComposerContent(model: ComposerModel, pickers: ComposerPickers, can
             // The keyboard is one of them.
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        // With a keyboard on a low screen, or in large text, what stands over an article's part would leave no line of it: there it scrolls with the part.
-        val isLow = article != null && maxHeight < LOW_HEIGHT * LocalDensity.current.fontScale
+        // With a keyboard on a low screen, or in large text, what stands over an article's part or a post would leave no line of it: there it scrolls
+        // with the text, and so does a post's toolbar.
+        val hasTitleLine = hasTitleLine(model, maxWidth)
+        val isLow = maxHeight < lowHeight(model, hasTitleLine)
+        val message = inlineMessage(model)
+        // The bar of a low screen has no room for it and the people suggested both.
+        val hasPeople = model.mentions.suggestions.isNotEmpty()
+        val hasMessageInText = isLow && message != null && hasPeople
+        val messagePlace = remember { BringIntoViewRequester() }
+        // The same one in both layouts: its menu closes the keyboard, which changes the layout under the open menu.
+        val toolbar = remember(model) {
+            movableContentOf { itsPickers: ComposerPickers, back: () -> Unit -> ComposerToolbar(model, itsPickers, back) }
+        }
         val header: @Composable () -> Unit = {
-            if (hasTitleLine(model)) ComposerTitle(model, Modifier.fillMaxWidth().padding(horizontal = Spacing.s4))
-            if (article != null) ArticleSections(article, model::show)
+            if (hasTitleLine) ComposerTitle(model, Modifier.fillMaxWidth().padding(horizontal = Spacing.s4))
+            if (article != null) ArticleSections(article, model::show) else if (isLow) toolbar(pickers, toText)
+            if (hasMessageInText) InlineMessage(message.orEmpty(), Modifier.bringIntoViewRequester(messagePlace))
         }
         val caret = remember { CaretPlace() }
         var room by remember { mutableStateOf(IntSize.Zero) }
-        LaunchedEffect(isLow, room) { if (isLow) caret.bringIntoView() }
-        var wasLow by remember { mutableStateOf(isLow) }
-        LaunchedEffect(isLow) {
-            if (wasLow == isLow) return@LaunchedEffect
-            wasLow = isLow
-            // The header has left the scrolling column or come into it, which moved the text under the same offset. Known once that is laid out.
-            withFrameNanos {}
-            caret.bringIntoView()
-        }
+        // The people come after the letter they are suggested for, and take room from its line.
+        LaunchedEffect(isLow, room) { if (isLow || hasPeople) caret.bringIntoView() }
         val barHeight = maxHeight / if (isLow) 4 else 2
+        val scrolled = Scrolled(isLow, hasMessageInText)
+        var lastScrolled by remember { mutableStateOf(scrolled) }
+        var lastMessage by remember { mutableStateOf(message) }
+        LaunchedEffect(scrolled, message) {
+            val isNew = message != lastMessage
+            val hasMoved = scrolled != lastScrolled
+            lastMessage = message
+            lastScrolled = scrolled
+            // What is in the scrolling column over the text has changed, which moved the text under the same offset. Known once that is laid out.
+            if (isNew || hasMoved) withFrameNanos {}
+            // A new message is shown, and so said. One that was in the bar has been.
+            if (isNew && hasMessageInText) messagePlace.bringIntoView() else if (hasMoved) caret.bringIntoView()
+        }
         Column(Modifier.fillMaxSize()) {
-            ComposerTopBar(model, cancel)
+            ComposerTopBar(model, hasTitleLine, cancel)
             if (!isLow) header()
             if (article != null && section == ArticleSection.PREVIEW) {
                 ArticlePreview(model, article, Modifier.weight(1f), header.takeIf { isLow })
@@ -202,16 +224,16 @@ internal fun ComposerContent(model: ComposerModel, pickers: ComposerPickers, can
                                 .pointerInput(text) { detectTapGestures { toText() } }
                                 .padding(start = Spacing.s4, end = Spacing.s4, top = Spacing.s4, bottom = Spacing.s6)
                                 .heightIn(min = 240.dp),
-                        ) { if (article == null) ComposerBody(model, text) else ArticleEditor(model, article, pickers, text, caret, toText) }
+                        ) { if (article == null) ComposerBody(model, text, caret) else ArticleEditor(model, article, pickers, text, caret, toText) }
                     }
                 }
             }
-            ComposerBar(model, pickers, Modifier.heightIn(max = barHeight), toText)
+            ComposerBar(model, { toolbar(pickers, toText) }, message.takeUnless { hasMessageInText }, isLow, barHeight, toText)
         }
     }
 }
 
-/** Where the caret of an article's field is, for the layout of a low screen to show its line. */
+/** Where the caret of the text, or of an article's title, is, for the layout of a low screen to show its line. */
 internal class CaretPlace {
     private val requester = BringIntoViewRequester()
     private var layout: () -> TextLayoutResult? = { null }
@@ -234,14 +256,42 @@ internal class CaretPlace {
     }
 }
 
-/** "Publish Article" in large text leaves no room for the title beside it. */
+/** What scrolls with the text, over it: the header where the screen [isLow], and with it the message if it [hasMessage]. */
+private data class Scrolled(val isLow: Boolean, val hasMessage: Boolean)
+
+/**
+ * Less than this over the keyboard is low. A post's is told by what has to fit into the half that the bar leaves at most: the buttons, the title's own
+ * line and a line of the text. Not by whether people are suggested, so that the layout does not change as they come and go.
+ */
 @Composable
-private fun hasTitleLine(model: ComposerModel): Boolean = model.isArticle && LocalDensity.current.fontScale >= REFLOW_FONT_SCALE
+private fun lowHeight(model: ComposerModel, hasTitleLine: Boolean): Dp = with(LocalDensity.current) {
+    if (model.isArticle) return LOW_HEIGHT * fontScale
+    val title = if (hasTitleLine) titleStyle().lineHeight.toDp() else 0.dp
+    val line = TextFieldStyle.lineHeight
+    LOW_HEIGHT + (title + line.toDp() - line.value.dp) * 2
+}
+
+/** Whether the title has a line of its own: "Publish Article" in large text leaves no room for it, nor do two buttons on a narrow screen [width] wide. */
+@Composable
+private fun hasTitleLine(model: ComposerModel, width: Dp): Boolean {
+    val density = LocalDensity.current
+    val copy = ComposerCopy.of(model)
+    val words = rememberTextMeasurer()
+    val label = MaterialTheme.typography.labelLarge
+    fun wide(text: String, style: TextStyle): Dp = with(density) { words.measure(text, style, softWrap = false, maxLines = 1).size.width.toDp() }
+    fun button(text: String): Dp = maxOf(wide(text, label) + PubkyButtonSize.Small.horizontalPadding * 2, ButtonDefaults.MinWidth)
+    val buttons = button(stringResource(R.string.composer_cancel)) + button(stringResource(copy.publish))
+    val room = width - Spacing.s4 * 2 - Spacing.s2 * 2 - buttons
+    return model.isArticle && density.fontScale >= REFLOW_FONT_SCALE || wide(stringResource(copy.title), titleStyle()) > room
+}
+
+@Composable
+private fun titleStyle(): TextStyle = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
 
 @Composable
 private fun ComposerTitle(model: ComposerModel, modifier: Modifier) = Text(
     text = stringResource(ComposerCopy.of(model).title),
-    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+    style = titleStyle(),
     color = PubkyColors.Foreground,
     textAlign = TextAlign.Center,
     maxLines = 1,
@@ -250,7 +300,7 @@ private fun ComposerTitle(model: ComposerModel, modifier: Modifier) = Text(
 )
 
 @Composable
-private fun ComposerTopBar(model: ComposerModel, cancel: () -> Unit) {
+private fun ComposerTopBar(model: ComposerModel, hasTitleLine: Boolean, cancel: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.s2),
@@ -265,7 +315,7 @@ private fun ComposerTopBar(model: ComposerModel, cancel: () -> Unit) {
             enabled = !model.isPublishing,
             modifier = Modifier.testTag(TestTags.COMPOSER_CANCEL),
         )
-        if (hasTitleLine(model)) Spacer(Modifier.weight(1f)) else ComposerTitle(model, Modifier.weight(1f))
+        if (hasTitleLine) Spacer(Modifier.weight(1f)) else ComposerTitle(model, Modifier.weight(1f))
         PublishButton(model)
     }
 }
@@ -273,18 +323,20 @@ private fun ComposerTopBar(model: ComposerModel, cancel: () -> Unit) {
 /** While publishing a spinner takes the label's place and the button keeps its full colour: the spinner says why it does nothing. */
 @Composable
 private fun PublishButton(model: ComposerModel) {
+    val name = stringResource(ComposerCopy.of(model).publish)
     val spoken = publishPhrase(model)
     val label = MaterialTheme.typography.labelLarge
     Box(contentAlignment = Alignment.Center) {
         PubkyButton(
-            stringResource(ComposerCopy.of(model).publish),
+            name,
             onClick = model::publish,
             variant = PubkyButtonVariant.Action,
             size = PubkyButtonSize.Small,
             fullWidth = false,
             enabled = model.canPublish || model.isPublishing,
             labelStyle = if (model.isPublishing) label.copy(color = Color.Transparent) else label,
-            modifier = Modifier.testTag(TestTags.COMPOSER_POST).semantics { contentDescription = spoken },
+            // The label is its name, which TalkBack would say twice with the same words beside it.
+            modifier = Modifier.testTag(TestTags.COMPOSER_POST).semantics { if (spoken != name) contentDescription = spoken },
         )
         if (model.isPublishing) {
             CircularProgressIndicator(
@@ -297,13 +349,13 @@ private fun PublishButton(model: ComposerModel) {
 }
 
 @Composable
-private fun ComposerBody(model: ComposerModel, focus: FocusRequester) {
+private fun ComposerBody(model: ComposerModel, focus: FocusRequester, caret: CaretPlace) {
     val context = model.context
     if (context is ComposeContext.Reply) ComposerParent(context.parent, model.mentionNames)
     val beside = Modifier.padding(top = Spacing.s4, start = AVATAR + Spacing.s3)
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s3)) {
         Avatar(name = model.author?.name, size = AVATAR, user = model.author)
-        ComposerTextField(model, focus, Modifier.weight(1f).padding(top = 10.dp))
+        ComposerTextField(model, focus, Modifier.weight(1f).padding(top = 10.dp), caret)
     }
     ComposerAttachments(model, beside)
     when (context) {
@@ -316,7 +368,7 @@ private fun ComposerBody(model: ComposerModel, focus: FocusRequester) {
 
 /** The text, which is the body of an article. The keyboard and [model] change it in one place, [ComposerModel.textField]. */
 @Composable
-internal fun ComposerTextField(model: ComposerModel, focus: FocusRequester, modifier: Modifier, caret: CaretPlace? = null) = ComposerField(
+internal fun ComposerTextField(model: ComposerModel, focus: FocusRequester, modifier: Modifier, caret: CaretPlace) = ComposerField(
     model.textField,
     model.inputTransformation,
     stringResource(ComposerCopy.of(model).placeholder),

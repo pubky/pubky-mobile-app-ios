@@ -153,7 +153,8 @@ private fun TagField(model: ComposerModel, toText: () -> Unit) {
         decorator = { field ->
             Box(
                 contentAlignment = Alignment.CenterStart,
-                modifier = Modifier.border(1.dp, PubkyColors.Border, TagShape).heightIn(min = 32.dp).padding(horizontal = Spacing.s3),
+                // The chips' own, without which the frame lies on the letters in large text.
+                modifier = Modifier.border(1.dp, PubkyColors.Border, TagShape).heightIn(min = 32.dp).padding(horizontal = Spacing.s3, vertical = 6.dp),
             ) {
                 if (typed.text.isEmpty()) {
                     Text(stringResource(R.string.composer_tag_hint), style = TagStyle, color = PubkyColors.MutedForeground, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})

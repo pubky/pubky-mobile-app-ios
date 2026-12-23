@@ -5,7 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -43,6 +45,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -58,6 +61,7 @@ import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.window.Dialog
@@ -118,7 +122,7 @@ internal fun MediaViewer(media: ViewedMedia, close: () -> Unit, turnedTo: (Nexus
         ViewerContent(pulled, position = minOf(pager.currentPage + 1, media.files.size), count = media.files.size, close) {
             HorizontalPager(pager, Modifier.fillMaxSize(), key = keys::get) { page ->
                 val file = media.files[page]
-                if (file.isVideo) VideoPage(file) else PicturePage(file, pulled, scope, close)
+                if (file.isVideo) VideoPage(file, hasCounter = media.files.size > 1) else PicturePage(file, pulled, scope, close)
             }
         }
     }
@@ -254,15 +258,43 @@ private fun rememberFullPicture(file: NexusFileDetails): PicturePhase {
     return phase
 }
 
+/**
+ * How far from its edges the controls of a video stay, on a page of this size, for what is taken of the page at its [left], [right] and [bottom]:
+ * nothing where the video ends before that.
+ */
+internal fun controlsInset(width: Dp, height: Dp, left: Dp, right: Dp, bottom: Dp): PaddingValues {
+    val beside = (width - minOf(width, height * PLACEHOLDER_SHAPE)) / 2
+    val under = (height - minOf(height, width / PLACEHOLDER_SHAPE)) / 2
+    return PaddingValues.Absolute(left = maxOf(0.dp, left - beside), right = maxOf(0.dp, right - beside), bottom = maxOf(0.dp, bottom - under))
+}
+
 /** A video, let go when the page is turned; one that cannot be played says what it is. */
 @Composable
-private fun VideoPage(file: NexusFileDetails) {
+private fun VideoPage(file: NexusFileDetails, hasCounter: Boolean) {
     val players = LocalPictures.current?.players
     val local = localFile(file)
     val playback = remember(players, file, local) { players?.playback(file, local) }
     if (playback != null) {
-        Box(Modifier.fillMaxSize().testTag(TestTags.viewerPage(file.uri)), contentAlignment = Alignment.Center) {
-            VideoAttachment(file, playback, Modifier.aspectRatio(PLACEHOLDER_SHAPE).clip(CardShape).background(PubkyColors.Secondary))
+        BoxWithConstraints(Modifier.fillMaxSize().testTag(TestTags.viewerPage(file.uri)), contentAlignment = Alignment.Center) {
+            // On a phone on its side the video reaches down to the system's bar and the counter, and on one that is not long also to a bar or a cutout
+            // at the side. Its controls stay clear of them all.
+            val taken = WindowInsets.safeDrawing
+            val direction = LocalLayoutDirection.current
+            val inset = with(LocalDensity.current) {
+                controlsInset(
+                    maxWidth,
+                    maxHeight,
+                    left = taken.getLeft(this, direction).toDp(),
+                    right = taken.getRight(this, direction).toDp(),
+                    bottom = taken.getBottom(this).toDp() + if (hasCounter) Spacing.s4 + CaptionStyle.lineHeight.toDp() + Spacing.s2 else 0.dp,
+                )
+            }
+            VideoAttachment(
+                file,
+                playback,
+                Modifier.aspectRatio(PLACEHOLDER_SHAPE).clip(CardShape).background(PubkyColors.Secondary),
+                controlsInset = inset,
+            )
         }
         return
     }

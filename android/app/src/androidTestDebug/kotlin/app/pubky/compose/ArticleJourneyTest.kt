@@ -125,7 +125,7 @@ class ArticleJourneyTest {
         node(TestTags.COMPOSER_TEXT).performTextInput("A paragraph with [a link](https://example.com/a).")
         startArticle()
         assertEquals("what was typed is the body", "A paragraph with [a link](https://example.com/a).", typed(TestTags.COMPOSER_ARTICLE_BODY))
-        assertEquals(string(R.string.composer_publish_article), described(TestTags.COMPOSER_POST))
+        assertEquals(string(R.string.composer_publish_article), text(TestTags.COMPOSER_POST))
         assertFalse("no toolbar", listOf(TestTags.COMPOSER_MENTION, TestTags.COMPOSER_ADD_IMAGE, TestTags.COMPOSER_ADD_ARTICLE).any(::exists))
         node(TestTags.COMPOSER_POST).assertIsNotEnabled()
         node(TestTags.COMPOSER_TAG_FIELD).performScrollTo().performTextInput("kept")

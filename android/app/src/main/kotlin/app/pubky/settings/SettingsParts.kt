@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -28,6 +29,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.pubky.home.CardShape
@@ -56,10 +58,10 @@ internal fun SettingsCard(section: SettingsSection, @StringRes description: Int,
     }
 }
 
-/** `text-2xl/bold` after its icon. */
+/** `text-2xl/bold` after its icon, or under it where the longest word would break beside it: on a narrow screen in large text. */
 @Composable
-internal fun IconHeading(@StringRes text: Int, @DrawableRes icon: Int) {
-    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s3), verticalAlignment = Alignment.CenterVertically) {
+internal fun IconHeading(@StringRes text: Int, @DrawableRes icon: Int) = Layout(
+    content = {
         Icon(painterResource(icon), contentDescription = null, tint = PubkyColors.Foreground, modifier = Modifier.size(24.dp))
         Text(
             text = stringResource(text),
@@ -67,6 +69,24 @@ internal fun IconHeading(@StringRes text: Int, @DrawableRes icon: Int) {
             color = PubkyColors.Foreground,
             modifier = Modifier.semantics { heading() },
         )
+    },
+) { (image, words), constraints ->
+    val drawn = image.measure(Constraints())
+    val before = drawn.width + Spacing.s3.roundToPx()
+    val isBeside = before + words.minIntrinsicWidth(Constraints.Infinity) <= constraints.maxWidth
+    val title = words.measure(Constraints(maxWidth = if (isBeside) constraints.maxWidth - before else constraints.maxWidth))
+    if (isBeside) {
+        val height = maxOf(drawn.height, title.height)
+        layout(before + title.width, height) {
+            drawn.placeRelative(0, (height - drawn.height) / 2)
+            title.placeRelative(before, (height - title.height) / 2)
+        }
+    } else {
+        val over = drawn.height + Spacing.s2.roundToPx()
+        layout(maxOf(drawn.width, title.width), over + title.height) {
+            drawn.placeRelative(0, 0)
+            title.placeRelative(0, over)
+        }
     }
 }
 
@@ -100,7 +120,9 @@ internal fun ToggleRow(@StringRes label: Int, isOn: Boolean, tag: String, change
             .fillMaxWidth()
             .testTag(tag)
             .toggleable(value = isOn, role = Role.Switch, onValueChange = change)
-            .heightIn(min = 48.dp),
+            .heightIn(min = 48.dp)
+            // Between labels of several lines. One line leaves the row its 48 dp, in large text too.
+            .padding(vertical = 6.dp),
     ) {
         Text(stringResource(label), style = CaptionStyle, color = PubkyColors.Foreground, modifier = Modifier.weight(1f))
         Box(

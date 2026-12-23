@@ -63,7 +63,11 @@ internal fun AddImageButton(model: ComposerModel, pickers: ComposerPickers) {
     var isOpen by remember { mutableStateOf(false) }
     Box {
         IconButton(
-            onClick = { isOpen = true },
+            onClick = {
+                // Without a keyboard the people would take the toolbar's place, and the menu would go with it.
+                model.mentions.dismiss()
+                isOpen = true
+            },
             enabled = model.canAttach,
             modifier = Modifier.size(48.dp).testTag(TestTags.COMPOSER_ADD_IMAGE),
         ) {

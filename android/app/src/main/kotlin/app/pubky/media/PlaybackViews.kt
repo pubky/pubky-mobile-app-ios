@@ -10,6 +10,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -82,8 +83,8 @@ internal fun VideoAttachment(
     file: NexusFileDetails,
     playback: MediaPlayback,
     modifier: Modifier = Modifier,
-    /** Kept free under the controls, for what is drawn over the video. */
-    controlsInset: Dp = 0.dp,
+    /** Kept free around the controls, for what is drawn over the video. */
+    controlsInset: PaddingValues = PaddingValues(0.dp),
 ) {
     Box(modifier.follows(playback, file.uri), contentAlignment = Alignment.Center) {
         val engine = playback.engine
@@ -95,7 +96,7 @@ internal fun VideoAttachment(
             if (playback.isWaiting && playback.isPlaying) {
                 CircularProgressIndicator(color = PubkyColors.MutedForeground, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
             }
-            VideoControls(file, playback, engine, Modifier.align(Alignment.BottomCenter).padding(bottom = controlsInset))
+            VideoControls(file, playback, engine, Modifier.align(Alignment.BottomCenter).padding(controlsInset))
         }
     }
 }
@@ -158,6 +159,11 @@ private fun VideoControls(file: NexusFileDetails, playback: MediaPlayback, engin
     var held by remember(engine) { mutableStateOf<Float?>(null) }
     val shown = held ?: if (length == null) 0f else (position.toFloat() / length).coerceIn(0f, 1f)
     val slider = remember(engine) { SliderState() }
+    val colours = SliderDefaults.colors(
+        thumbColor = PubkyColors.Foreground,
+        activeTrackColor = PubkyColors.Foreground,
+        inactiveTrackColor = PubkyColors.MutedForeground,
+    )
     slider.value = shown
     val label = stringResource(R.string.media_position)
     val spoken = if (length == null) "" else stringResource(R.string.media_position_of, clock((shown * length).toLong()), clock(length))
@@ -175,11 +181,18 @@ private fun VideoControls(file: NexusFileDetails, playback: MediaPlayback, engin
                 held = null
             },
             enabled = length != null,
-            colors = SliderDefaults.colors(
-                thumbColor = PubkyColors.Foreground,
-                activeTrackColor = PubkyColors.Foreground,
-                inactiveTrackColor = PubkyColors.MutedForeground,
-            ),
+            colors = colours,
+            // A plain one, as on iOS: Material would leave a gap around the thumb and draw a dot at the end.
+            track = {
+                SliderDefaults.Track(
+                    it,
+                    enabled = length != null,
+                    colors = colours,
+                    drawStopIndicator = null,
+                    thumbTrackGapSize = 0.dp,
+                    trackInsideCornerSize = 0.dp,
+                )
+            },
             modifier = Modifier.weight(1f).testTag(TestTags.mediaSeek(file.uri)).semantics {
                 contentDescription = label
                 stateDescription = spoken

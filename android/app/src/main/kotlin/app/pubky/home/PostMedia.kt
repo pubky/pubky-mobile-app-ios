@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
@@ -146,7 +147,7 @@ private fun Tile(file: NexusFileDetails, hidden: Int, open: (() -> Unit)?, playb
     val place = modifier.testTag(TestTags.media(file.uri)).clip(CardShape).background(PubkyColors.Secondary)
     Box(if (file.isVideo) place else place.opens(open)) {
         if (playback != null) {
-            VideoAttachment(file, playback, Modifier.fillMaxSize(), controlsInset = if (hidden > 0) 64.dp else 0.dp)
+            VideoAttachment(file, playback, Modifier.fillMaxSize(), controlsInset = PaddingValues(bottom = if (hidden > 0) 64.dp else 0.dp))
         } else if (file.isVideo) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
