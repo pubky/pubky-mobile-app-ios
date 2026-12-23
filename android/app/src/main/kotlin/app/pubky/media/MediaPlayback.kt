@@ -18,7 +18,7 @@ interface PlaybackEngine {
     fun play()
     fun pause()
 
-    /** Stops, at the start. */
+    /** Stops, at the start, and requests nothing more until it plays again. */
     fun rewind()
     fun seekTo(position: Long)
 

@@ -1024,7 +1024,9 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 `PlaybackEngine`; `ExoEngine` is the player, Media3's ExoPlayer with controls of our own; `VideoAttachment` and `AudioAttachment` draw it.
 
 - No player exists and nothing is requested before Play. One thing plays at a time in the whole app: starting one pauses the one before, and so does
-  opening the viewer or the composer. At its end a file is back at the start, showing Play. What a player that was let go still reports changes nothing.
+  opening the viewer or the composer. At its end a file is back at the start, showing Play, and
+  the player is stopped: Media3 has dropped what it played and would otherwise fetch the beginning again at once. The next Play fetches it; a jump before that
+  only moves the position. What a player that was let go still reports changes nothing.
 - The player is let go when its tile, row or page leaves the composition, and also when it is scrolled out of sight in an item that stays, as in a long
   post on its own screen: once the whole tile or row is out of sight, as on iOS, not when only its controls are. One started from a card's action
   while out of sight is scrolled to, and let go when that scroll does not bring it into sight.
@@ -1047,7 +1049,8 @@ reply, on the post's own screen and, for videos, on their page of the viewer. `M
 - Media3 brings two permissions, which the manifest removes: `ACCESS_NETWORK_STATE` and `WAKE_LOCK`.
 
 Where Android departs from iOS: the controls are our own and stay in sight, without a time or a full-screen button; a failure is said in words, where iOS's video
-player draws a crossed-out glyph and its audio row goes back to Play; rotation pauses, where iOS plays on; opening the viewer or the composer pauses the card's video.
+player draws a crossed-out glyph and its audio row goes back to Play; rotation pauses, where iOS plays on; opening the viewer or the composer pauses the card's video;
+after its end a video keeps its last picture until the next Play, also when the slider is moved, where iOS goes back to the first one.
 A file the viewer has just published does not play from the device yet: `MediaPlayers.playback` is where its address will be chosen.
 
 Covered by `MediaPlaybackTest`, `MediaHttpTest` and `MediaOpenerTest` (JVM) and `PlaybackJourneyTest` (emulator, with real decoding), and, beside a card's pills and menu and for each way into the composer, by `CardActionsJourneyTest`. No test hears the sound or

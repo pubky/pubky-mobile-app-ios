@@ -63,6 +63,9 @@ internal class ExoEngine(context: Context, url: String, source: Call.Factory, st
 
     override fun rewind() {
         player.pause()
+        // Media3 has dropped what it played, and would fetch the beginning again at once. Stopped, it keeps its place and the file's
+        // length, and requests nothing, for a jump either, until [play] prepares it again.
+        player.stop()
         player.seekTo(0)
     }
 

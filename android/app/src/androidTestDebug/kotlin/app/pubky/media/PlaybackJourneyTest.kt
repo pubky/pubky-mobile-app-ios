@@ -94,6 +94,7 @@ import java.io.IOException
 import java.util.Collections
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -157,6 +158,7 @@ class PlaybackJourneyTest {
         node(TestTags.mediaPlay(film.uri)).performClick()
         waitFor { !isPlaying() && progress(film) == 0f }
         assertTrue(exists(TestTags.mediaPlay(film.uri)))
+        assertFalse("its length is still known", isDisabled(TestTags.mediaSeek(film.uri)))
         assertEquals(emptyList<PostLink.Post>(), opened)
 
         // And again, from the start.
@@ -324,20 +326,58 @@ class PlaybackJourneyTest {
         assertEquals(0, bareTone.size % 6 + part % 36)
         val starts = Collections.synchronizedList(mutableListOf<Int>())
         val playback = playing { request ->
-            val from = request.header("Range")?.substringAfter("bytes=")?.substringBefore("-")?.toInt() ?: 0
-            starts += from
-            val rest = bareTone.size - from
-            answer(if (from == 0) 200 else 206)
-                .addHeader("Content-Length", "$rest")
-                .addHeader("Content-Range", "bytes $from-${bareTone.size - 1}/${bareTone.size}")
-                .body(CutOff(bareTone.copyOfRange(from, from + minOf(rest, part)), length = rest.toLong()))
+            starts += firstByte(request)
+            toneFrom(firstByte(request), atMost = part)
         }
         waitFor { onMain { !playback.isPlaying } }
         onMain { assertFalse(playback.hasFailed) }
-        // Back at the start after its end, the player may ask for the beginning again, and goes on in the same way.
-        val asked = synchronized(starts) { starts.toList() }
-        assertEquals(List(asked.size) { it % 6 * part }, asked)
-        assertTrue("$asked", asked.size >= 6)
+        assertEquals(List(6) { it * part }, synchronized(starts) { starts.toList() })
+        onMain { playback.release() }
+    }
+
+    /** Back at the start, the player has nothing left of the file, and must not fetch it for a play that may never come. */
+    @Test
+    fun afterItsEndAFileIsRequestedAgainOnlyByPlay() {
+        val starts = LinkedBlockingQueue<Int>()
+        val gate = Any()
+        val playback = playing { request ->
+            starts += firstByte(request)
+            synchronized(gate) { toneFrom(firstByte(request)) }
+        }
+        fun assertNothingIsRequested() {
+            assertFalse("it waits for nothing", onMain { playback.isWaiting })
+            assertNull(starts.poll(2, TimeUnit.SECONDS))
+        }
+        fun waitForTheEnd() {
+            waitFor { onMain { !playback.isPlaying } }
+            onMain {
+                assertFalse(playback.hasFailed)
+                assertEquals(0L, playback.position)
+            }
+            assertNothingIsRequested()
+        }
+        /** The first request of this play is held until it was seen where the play starts. */
+        fun playFrom(position: Long) {
+            synchronized(gate) {
+                onMain { playback.play() }
+                assertEquals("the file is read from its first byte", 0, starts.poll(20, TimeUnit.SECONDS))
+                onMain {
+                    assertTrue(playback.isPlaying)
+                    assertEquals(position, playback.position)
+                }
+            }
+            waitFor { onMain { playback.position > position } }
+        }
+        assertEquals(0, starts.poll(20, TimeUnit.SECONDS))
+        waitForTheEnd()
+        playFrom(0)
+        waitForTheEnd()
+
+        // A jump needs the length, which is still known, and moves the position alone.
+        onMain { playback.seekTo(1_000) }
+        assertEquals(1_000L, onMain { playback.position })
+        assertNothingIsRequested()
+        playFrom(1_000)
         onMain { playback.release() }
     }
 
@@ -568,6 +608,17 @@ class PlaybackJourneyTest {
     /** With its type, so that Media3 does not first look for other formats, further into the file than it may get. */
     private fun answer(code: Int) =
         Response.Builder().protocol(Protocol.HTTP_1_1).code(code).message("test").addHeader("Content-Type", "audio/mpeg")
+
+    private fun firstByte(request: Request): Int = request.header("Range")?.substringAfter("bytes=")?.substringBefore("-")?.toInt() ?: 0
+
+    /** The tone from its byte [from] on, breaking off after [atMost] bytes. */
+    private fun toneFrom(from: Int, atMost: Int = bareTone.size): Response.Builder {
+        val rest = bareTone.size - from
+        return answer(if (from == 0) 200 else 206)
+            .addHeader("Content-Length", "$rest")
+            .addHeader("Content-Range", "bytes $from-${bareTone.size - 1}/${bareTone.size}")
+            .body(CutOff(bareTone.copyOfRange(from, from + minOf(rest, atMost)), length = rest.toLong()))
+    }
 
     /** [bytes], and then, after [beforeBreak], the connection breaks, unless they are all of [length]. */
     private class CutOff(private val bytes: ByteArray, private val length: Long, private val beforeBreak: () -> Unit = {}) : ResponseBody() {
