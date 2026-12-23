@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -168,26 +169,42 @@ internal fun ComposerContent(model: ComposerModel, pickers: ComposerPickers, can
             // The keyboard is one of them.
             .windowInsetsPadding(WindowInsets.safeDrawing),
     ) {
-        // With a keyboard on a low screen, or in large text, what stands over an article's part would leave no line of it: there it scrolls with the
-        // part. A post has less around it, so for it only the screen is low, a phone's on its side; there its toolbar scrolls with it.
-        val isLow = maxHeight < if (article == null) LOW_HEIGHT else LOW_HEIGHT * LocalDensity.current.fontScale
+        // With a keyboard on a low screen, or in large text, what stands over an article's part or a post would leave no line of it: there it scrolls
+        // with the text, and so does a post's toolbar.
         val hasTitleLine = hasTitleLine(model, maxWidth)
+        val isLow = maxHeight < lowHeight(model, hasTitleLine)
+        val message = inlineMessage(model)
+        // The bar of a low screen has no room for it and the people suggested both.
+        val hasPeople = model.mentions.suggestions.isNotEmpty()
+        val hasMessageInText = isLow && message != null && hasPeople
+        val messagePlace = remember { BringIntoViewRequester() }
+        // The same one in both layouts: its menu closes the keyboard, which changes the layout under the open menu.
+        val toolbar = remember(model) {
+            movableContentOf { itsPickers: ComposerPickers, back: () -> Unit -> ComposerToolbar(model, itsPickers, back) }
+        }
         val header: @Composable () -> Unit = {
             if (hasTitleLine) ComposerTitle(model, Modifier.fillMaxWidth().padding(horizontal = Spacing.s4))
-            if (article != null) ArticleSections(article, model::show) else if (isLow) ComposerToolbar(model, pickers, toText)
+            if (article != null) ArticleSections(article, model::show) else if (isLow) toolbar(pickers, toText)
+            if (hasMessageInText) InlineMessage(message.orEmpty(), Modifier.bringIntoViewRequester(messagePlace))
         }
         val caret = remember { CaretPlace() }
         var room by remember { mutableStateOf(IntSize.Zero) }
-        LaunchedEffect(isLow, room) { if (isLow) caret.bringIntoView() }
-        var wasLow by remember { mutableStateOf(isLow) }
-        LaunchedEffect(isLow) {
-            if (wasLow == isLow) return@LaunchedEffect
-            wasLow = isLow
-            // The header has left the scrolling column or come into it, which moved the text under the same offset. Known once that is laid out.
-            withFrameNanos {}
-            caret.bringIntoView()
-        }
+        // The people come after the letter they are suggested for, and take room from its line.
+        LaunchedEffect(isLow, room) { if (isLow || hasPeople) caret.bringIntoView() }
         val barHeight = maxHeight / if (isLow) 4 else 2
+        val scrolled = Scrolled(isLow, hasMessageInText)
+        var lastScrolled by remember { mutableStateOf(scrolled) }
+        var lastMessage by remember { mutableStateOf(message) }
+        LaunchedEffect(scrolled, message) {
+            val isNew = message != lastMessage
+            val hasMoved = scrolled != lastScrolled
+            lastMessage = message
+            lastScrolled = scrolled
+            // What is in the scrolling column over the text has changed, which moved the text under the same offset. Known once that is laid out.
+            if (isNew || hasMoved) withFrameNanos {}
+            // A new message is shown, and so said. One that was in the bar has been.
+            if (isNew && hasMessageInText) messagePlace.bringIntoView() else if (hasMoved) caret.bringIntoView()
+        }
         Column(Modifier.fillMaxSize()) {
             ComposerTopBar(model, hasTitleLine, cancel)
             if (!isLow) header()
@@ -211,7 +228,7 @@ internal fun ComposerContent(model: ComposerModel, pickers: ComposerPickers, can
                     }
                 }
             }
-            ComposerBar(model, pickers, isLow, Modifier.heightIn(max = barHeight), toText)
+            ComposerBar(model, { toolbar(pickers, toText) }, message.takeUnless { hasMessageInText }, isLow, barHeight, toText)
         }
     }
 }
@@ -237,6 +254,21 @@ internal class CaretPlace {
         // A title scrolls along its line by itself.
         requester.bringIntoView(Rect(0f, line.top, 1f, line.bottom))
     }
+}
+
+/** What scrolls with the text, over it: the header where the screen [isLow], and with it the message if it [hasMessage]. */
+private data class Scrolled(val isLow: Boolean, val hasMessage: Boolean)
+
+/**
+ * Less than this over the keyboard is low. A post's is told by what has to fit into the half that the bar leaves at most: the buttons, the title's own
+ * line and a line of the text. Not by whether people are suggested, so that the layout does not change as they come and go.
+ */
+@Composable
+private fun lowHeight(model: ComposerModel, hasTitleLine: Boolean): Dp = with(LocalDensity.current) {
+    if (model.isArticle) return LOW_HEIGHT * fontScale
+    val title = if (hasTitleLine) titleStyle().lineHeight.toDp() else 0.dp
+    val line = TextFieldStyle.lineHeight
+    LOW_HEIGHT + (title + line.toDp() - line.value.dp) * 2
 }
 
 /** Whether the title has a line of its own: "Publish Article" in large text leaves no room for it, nor do two buttons on a narrow screen [width] wide. */

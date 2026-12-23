@@ -51,6 +51,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.R
+import app.pubky.attachments.AttachmentRefusal
 import app.pubky.attachments.PickOrigin
 import app.pubky.attachments.TestPictures
 import app.pubky.attachments.TestProvider
@@ -262,6 +263,80 @@ class ComposerScreenTest {
         compose.waitForIdle()
         node(text).assertIsFocused()
         node(TestTags.COMPOSER_CANCEL).assertIsDisplayed()
+
+        // The menu takes the focus, which closes the keyboard and so changes the layout under it.
+        keyboard = KEYBOARD
+        waitFor { exists(TestTags.MENTION_SUGGESTIONS) && isCaretInSight(text) }
+        reach(TestTags.COMPOSER_ADD_IMAGE).performClick()
+        node(TestTags.COMPOSER_PICK_FILES).assertIsDisplayed()
+        keyboard = 0.dp
+        compose.waitForIdle()
+        node(TestTags.COMPOSER_PICK_FILES).assertIsDisplayed()
+    }
+
+    /** From what is left over the keyboard of a usual phone to that of a small one, so also just above and just below where the layout changes. */
+    @Test
+    fun aPostInLargeTextKeepsItsCaretsLineWithPeopleSuggestedOnEitherSideOfTheLowLayout() {
+        val heights = 360 downTo 200 step 8
+        show(ComposerRig(), largeText(STATUS_BAR + heights.first.dp), hasOwnInsets = true)
+        val text = TestTags.COMPOSER_TEXT
+        node(text).performTextInput("a ".repeat(100) + "@Synthetic")
+        waitFor { exists(TestTags.MENTION_SUGGESTIONS) }
+        // Only the low layout has the toolbar beside the people, in the scrolling column.
+        val isLow = heights.map { height ->
+            keyboard = (heights.first - height).dp
+            compose.waitForIdle()
+            assertTrue("$height: ${caretLine(text)}", isCaretInSight(text))
+            assertPeopleInSight()
+            exists(TestTags.COMPOSER_MENTION)
+        }
+        assertEquals("$isLow changes once", listOf(false, true), isLow.zipWithNext().filter { it.first != it.second }.flatMap { it.toList() })
+
+        // Several lines of a message leave the people their part.
+        keyboard = 0.dp
+        refuseAnAttachment()
+        node(TestTags.COMPOSER_ERROR).assertIsDisplayed()
+        assertPeopleInSight()
+    }
+
+    @Test
+    fun aMessageLeavesRoomForThePeopleSuggestedOnALowScreen() {
+        val low = DeviceConfigurationOverride.ForcedSize(DpSize(400.dp, STATUS_BAR + KEYBOARD + 122.dp))
+        show(ComposerRig(), low then DeviceConfigurationOverride.FontScale(1f), hasOwnInsets = true)
+        val text = TestTags.COMPOSER_TEXT
+        keyboard = KEYBOARD
+        refuseAnAttachment()
+        node(TestTags.COMPOSER_ERROR).assertIsDisplayed()
+        node(text).performTextInput("a ".repeat(200) + "@Synthetic")
+        waitFor { exists(TestTags.MENTION_SUGGESTIONS) && isCaretInSight(text) }
+        compose.waitForIdle()
+        assertTrue("${caretLine(text)}", isCaretInSight(text))
+        assertPeopleInSight()
+        reach(TestTags.COMPOSER_ERROR)
+
+        // One that comes while people are suggested is shown, for TalkBack too, which says only what is in sight.
+        // A keyboard of another height leads back to the caret's line.
+        keyboard = KEYBOARD - 2.dp
+        waitFor { isCaretInSight(text) && !node(TestTags.COMPOSER_ERROR).isDisplayed() }
+        refuseAnAttachment(isEmpty = true)
+        waitFor { node(TestTags.COMPOSER_ERROR).isDisplayed() }
+        assertEquals(LiveRegionMode.Polite, node(TestTags.COMPOSER_ERROR).fetchSemanticsNode().config[SemanticsProperties.LiveRegion])
+        assertPeopleInSight()
+    }
+
+    private fun assertPeopleInSight() {
+        val people = node(TestTags.MENTION_SUGGESTIONS).assertIsDisplayed().getBoundsInRoot()
+        assertTrue("$people", people.bottom - people.top >= 24.dp)
+    }
+
+    /** For its type, or as [isEmpty]. */
+    private fun refuseAnAttachment(isEmpty: Boolean = false) {
+        val file = TestProvider(InstrumentationRegistry.getInstrumentation().targetContext)
+        if (isEmpty) file.serve(ByteArray(0)).name = "song.mp3" else file.name = "drawing.svg"
+        val reason = if (isEmpty) AttachmentRefusal.EMPTY else AttachmentRefusal.UNSUPPORTED_TYPE
+        compose.runOnUiThread { rig.model.attach(listOf(file.content()), PickOrigin.DOCUMENTS) }
+        waitFor { rig.model.attachments.refused.singleOrNull()?.reason == reason }
+        compose.waitForIdle()
     }
 
     private fun assertTitleIsWhole(title: Int) {

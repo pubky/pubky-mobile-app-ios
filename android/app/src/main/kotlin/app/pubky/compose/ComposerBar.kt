@@ -48,33 +48,38 @@ import java.util.Locale
 /**
  * What rides above the keyboard (iOS `ComposerAccessoryBar`): the last failure or what
  * was not attached, then the people suggested for the mention being typed, or
- * else the toolbar. An article has none, and on a low screen ([isLow]) it scrolls with the text. A person chosen and `@` go back to the text ([toText]).
+ * else the [toolbar]. An article has none, and on a low screen ([isLow]) it scrolls with the text. All that in [height] at most. A person chosen and
+ * `@` go back to the text ([toText]).
  */
 @Composable
-internal fun ComposerBar(model: ComposerModel, pickers: ComposerPickers, isLow: Boolean, modifier: Modifier, toText: () -> Unit) {
-    Column(modifier.fillMaxWidth()) {
+internal fun ComposerBar(model: ComposerModel, toolbar: @Composable () -> Unit, message: String?, isLow: Boolean, height: Dp, toText: () -> Unit) {
+    Column(Modifier.fillMaxWidth().heightIn(max = height)) {
         HorizontalDivider(thickness = Dp.Hairline, color = PubkyColors.Border)
         val suggested = model.mentions.suggestions
-        inlineMessage(model)?.let { message ->
-            Text(
-                text = message,
-                style = CaptionStyle,
-                color = PubkyColors.Destructive,
-                modifier = Modifier
-                    // Several lines of large text take what the toolbar leaves, and scroll.
-                    .then(if (suggested.isEmpty()) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier)
-                    .fillMaxWidth()
-                    .padding(horizontal = Spacing.s4, vertical = Spacing.s2)
-                    .testTag(TestTags.COMPOSER_ERROR)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            )
+        if (message != null) {
+            // Several lines of large text take what the toolbar leaves, or half beside the people suggested, and scroll.
+            val most = if (suggested.isEmpty()) Modifier.weight(1f, fill = false) else Modifier.heightIn(max = height / 2)
+            InlineMessage(message, most.verticalScroll(rememberScrollState()))
         }
         when {
             suggested.isNotEmpty() -> Suggestions(suggested, isLow) { if (model.choose(it)) toText() }
-            !model.isArticle && !isLow -> ComposerToolbar(model, pickers, toText)
+            !model.isArticle && !isLow -> toolbar()
         }
     }
 }
+
+/** What [inlineMessage] says. */
+@Composable
+internal fun InlineMessage(message: String, modifier: Modifier) = Text(
+    text = message,
+    style = CaptionStyle,
+    color = PubkyColors.Destructive,
+    modifier = modifier
+        .fillMaxWidth()
+        .padding(horizontal = Spacing.s4, vertical = Spacing.s2)
+        .testTag(TestTags.COMPOSER_ERROR)
+        .semantics { liveRegion = LiveRegionMode.Polite },
+)
 
 /** `@`, "Add image", "Add article" and the counter, none of which an article has. */
 @Composable
