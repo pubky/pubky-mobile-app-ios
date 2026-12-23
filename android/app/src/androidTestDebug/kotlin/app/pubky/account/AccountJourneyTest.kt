@@ -113,6 +113,8 @@ class AccountJourneyTest {
 
     @Test
     fun aPlainLaunchShowsTheFeedAndNoAccount() {
+        // One remembered from other use of the device would be shown.
+        InstrumentationRegistry.getInstrumentation().runOnMainSync { application.dropRealAccount() }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         waitFor(TestTags.SCREEN_HOME)
         assertEquals(null, application.scriptedAccount)

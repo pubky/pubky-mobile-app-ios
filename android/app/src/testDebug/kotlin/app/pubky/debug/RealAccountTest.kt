@@ -54,7 +54,7 @@ class RealAccountTest {
     private val keys = FakeKeys()
 
     /** A new process each time: only the disk is shared. */
-    private fun launch(asked: String?, fromAdb: Boolean = false) = AccountLaunches(marker).choose(asked, fromAdb)
+    private fun launch(asked: String?, fromAdb: Boolean = false, vararg extras: String) = AccountLaunches(marker).choose(asked, fromAdb, extras.toSet())
 
     @Test
     fun aLaunchWithoutTheExtraOpensTheRealAccountOnceItWasAskedFor() {
@@ -80,6 +80,22 @@ class RealAccountTest {
             assertEquals(shown, launch(asked))
             assertEquals("after $asked", AccountLaunch.Feed(), launch(null))
         }
+    }
+
+    /** What is scripted for the synthetic feed must not happen for real. */
+    @Test
+    fun anExtraForTheSyntheticFeedShowsItUnlessAnAccountIsAskedFor() {
+        val write = ScriptedWrites.EXTRA
+        for (extra in listOf(write, DebugPubkyApplication.EXTRA_FAIL_FIRST_PAGES, "pubky.synthetic.later")) {
+            launch("real")
+            assertEquals(extra, AccountLaunch.Feed(), launch(null, extras = arrayOf(extra)))
+            assertEquals("as after feed", AccountLaunch.Feed(), launch(null))
+        }
+        launch("real")
+        assertEquals("a callback, or any other extra", AccountLaunch.Real(), launch(null, extras = arrayOf("android.intent.extra.REFERRER")))
+        assertEquals(AccountLaunch.Real(), launch("real", extras = arrayOf(write)))
+        assertEquals("still remembered", AccountLaunch.Real(), launch(null))
+        assertEquals(AccountLaunch.Script(AccountScript.SIGN_IN), launch("signIn", extras = arrayOf(write)))
     }
 
     @Test

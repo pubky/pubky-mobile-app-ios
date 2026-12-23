@@ -33,6 +33,7 @@ import java.io.File
  * the same for the requests for a single post and for a post's first replies, and `pubky.synthetic.failProfiles` for a
  * profile. `pubky.synthetic.failFilters` makes the next N changes to another filter than the default fail. See android/README.md, "Synthetic feed".
  * `--es pubky.synthetic.write <script>` says what becomes of a post that is published ([ScriptedWrites]).
+ * A launch with any of these and without `pubky.account` shows the synthetic feed, also when the real account is remembered.
  *
  * `--es pubky.account <script>` shows the account's screens over a [ScriptedAccount] instead, with the feed once signed in.
  * `--es pubky.account real` opens the real account, which later launches remember ([AccountLaunches]). What is posted, edited or deleted there
@@ -147,7 +148,7 @@ class DebugPubkyApplication : PubkyApplication() {
             if (fresh) dropScriptedAccount()
             showsRealAccount = false
             val fromAdb = intent?.component?.className == AccountLaunches.ADB_ACTIVITY
-            when (val launch = launches.choose(intent?.getStringExtra(AccountScript.EXTRA), fromAdb)) {
+            when (val launch = launches.choose(intent?.getStringExtra(AccountScript.EXTRA), fromAdb, intent?.extras?.keySet().orEmpty())) {
                 is AccountLaunch.Real -> {
                     // Opened from Recents it still has the intent of its first launch, whose sign-out is done.
                     val isRepeat = !fresh || (intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0

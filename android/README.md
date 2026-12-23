@@ -1594,7 +1594,8 @@ adb shell am start -S -n app.pubky.mobile.debug/app.pubky.debug.AdbActivity --es
 
 **The real account is remembered** on disk (`noBackupFilesDir/debug-real-account`), because Ring's callback can start the app
 after its process was killed and brings no extra. While it is, every launch without the extra opens the real account: a
-callback, the launcher icon, a plain `am start`. A launch that asks for anything else (`feed`, a script, an unknown name)
+callback, the launcher icon, a plain `am start`. An extra for the [synthetic feed](#synthetic-feed-debug) (any `pubky.synthetic.*`) without `pubky.account` asks
+for that feed, as `feed` does, so what is meant for scripted writes is never published; with both, `pubky.account` decides. A launch that asks for anything else (`feed`, a script, an unknown name)
 forgets it and leaves its records alone, so `real` finds the session again. The extra is read when the activity starts fresh,
 so stop the app first (`-S`).
 

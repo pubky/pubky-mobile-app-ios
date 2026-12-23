@@ -10,6 +10,7 @@ import app.pubky.compose.ComposerDraft
 import app.pubky.compose.ComposerDraftStore
 import app.pubky.compose.ComposerDrafts
 import app.pubky.compose.ComposerModel
+import app.pubky.compose.Composers
 import app.pubky.compose.FakeSocialObjects
 import app.pubky.compose.PostKind
 import app.pubky.compose.PreparedPost
@@ -123,6 +124,9 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         private val io = StandardTestDispatcher(test.testScheduler)
         val scope = CoroutineScope(SupervisorJob() + if (isImmediate) MainLikeDispatcher(io) else io)
         val client = FakeGrantClient()
+
+        /** What reading the account's profile gives. */
+        var profile: suspend () -> String = { "{}" }
         val pictures = Pictures(picturesOnDisk)
         val cacheDisk = Disk(io)
         val copies = ViewerPreferencesStore(disk.root.resolve("viewer-preferences"), io)
@@ -144,12 +148,22 @@ class AccountFeedTest(private val isImmediate: Boolean) {
             profileMarks = ProfileMarkStore(disk.root.resolve("profile-exists"), io),
             preferencesStore = copies,
             drafts = drafts,
-            getPublic = { if (it.endsWith("profile.json")) "{}" else throw PublicReadException.NotFound() },
+            getPublic = { if (it.endsWith("profile.json")) profile() else throw PublicReadException.NotFound() },
             clock = FakeClock { test.currentTime },
         )
-        val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures, composers = graph.composers(FakeSocialObjects()))
+        val feeds = AccountFeed(repository, ModerationRules.PRODUCTION, pictures = null, stored = pictures, composers = countedComposers())
             .also { graph.feed = it }
         val feed: Feed? get() = feeds.state.value.feed
+
+        /** How many logins got composers, which are what can write. */
+        var composersMade = 0
+            private set
+
+        private fun countedComposers(): Composers.Factory {
+            val factory = graph.composers(FakeSocialObjects())
+            return Composers.Factory { reader, ownPosts, login -> factory.composers(reader, ownPosts, login).also { composersMade++ } }
+        }
+
         val isContinued get() = feeds.state.value.isContinued
     }
 
@@ -523,6 +537,38 @@ class AccountFeedTest(private val isImmediate: Boolean) {
         assertEquals(1, session.writes.size)
         assertTrue(session.writes.single().url.startsWith("fake://$PUBKY/post/"))
         assertNull(process.drafts.read(PUBKY))
+    }
+
+    /** All else is there at once, so only the profile can hold the account back. */
+    @Test
+    fun nothingCanWriteWhileTheProfileIsStillRead() = onProcess { process ->
+        val answer = CompletableDeferred<String>()
+        process.profile = { answer.await() }
+        val session = restore(process, session())
+        assertEquals(AccountState.Restoring, process.graph.engine.state.value)
+        assertNothingCanWrite(process, session)
+
+        answer.complete("{}")
+        runCurrent()
+        assertEquals(1, process.composersMade)
+        compose(process, "Hello").publish()
+        runCurrent()
+        assertEquals(1, session.writes.size)
+    }
+
+    @Test
+    fun nothingCanWriteWithoutAProfile() = onProcess { process ->
+        process.profile = { throw PublicReadException.NotFound() }
+        val session = restore(process, session())
+        assertEquals(AccountState.ProfileMissing(PUBKY), process.graph.engine.state.value)
+        assertNothingCanWrite(process, session)
+    }
+
+    private fun assertNothingCanWrite(process: Process, session: FakeSession) {
+        assertNull(process.feed)
+        assertEquals("no composer was made", 0, process.composersMade)
+        assertEquals(emptyList<SentWrite>(), session.writes)
+        assertTrue(nexus.requests.isEmpty())
     }
 
     private val endings: Map<String, suspend TestScope.(Process, FakeSession) -> Unit> = mapOf(

@@ -17,6 +17,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.pubky.MainActivity
 import app.pubky.R
+import app.pubky.debug.AccountLaunches
+import app.pubky.debug.AccountScript
 import app.pubky.debug.DebugPubkyApplication
 import app.pubky.debug.ScriptedWrites
 import app.pubky.nexus.FeedFilter
@@ -160,7 +162,9 @@ class ComposerRecreationTest {
 
     /** The debug app with an empty composer, whose post meets [script]. */
     private fun open(script: ScriptedWrites.Script): ActivityScenario<MainActivity> {
-        val intent = Intent(application, MainActivity::class.java).putExtra(ScriptedWrites.EXTRA, script.value)
+        val intent = Intent(application, MainActivity::class.java)
+            .putExtra(AccountScript.EXTRA, AccountLaunches.FEED)
+            .putExtra(ScriptedWrites.EXTRA, script.value)
         val opened = ActivityScenario.launch<MainActivity>(intent).also { scenario = it }
         waitFor { exists(TestTags.HOME_COMPOSE) }
         compose.onNodeWithTag(TestTags.HOME_COMPOSE).performClick()
