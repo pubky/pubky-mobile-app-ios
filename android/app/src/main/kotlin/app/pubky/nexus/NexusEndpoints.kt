@@ -122,6 +122,13 @@ class NexusEndpoints(val configuration: NexusConfiguration) {
 
     fun userDetails(pubky: String): String = nexus("v1/user/$pubky/details")
 
+    /**
+     * [pubky]'s notifications, newest first; [start] is the newest `timestamp` to return (inclusive), as web's `userApi.notifications` pages.
+     * iOS pages by `end`, which is the oldest to return: Nexus answers that with the first page again.
+     */
+    fun notifications(pubky: String, limit: Int, start: Long? = null): String =
+        nexus("v1/user/$pubky/notifications", listOfNotNull("limit" to limit.toString(), start?.let { "start" to it.toString() }))
+
     /** A page of the people who follow [userId], whom they follow, or their friends; [skip] is left out of the first. */
     fun userStream(source: UserStreamSource, userId: String, viewerId: String?, limit: Int, skip: Int? = null): String {
         val query = listOf("source" to source.wire, "user_id" to userId) + viewerQuery(viewerId) + ("limit" to limit.toString())
@@ -273,6 +280,9 @@ object NexusPolicy {
 
     /** Searches remembered for each account. */
     const val RECENT_SEARCHES = 8
+
+    /** iOS `notificationsPerPage`. */
+    const val NOTIFICATIONS_PER_PAGE = 20
 
     /** Ids per `by_ids` request when resolving repost originals. */
     const val BY_IDS_CHUNK = 20

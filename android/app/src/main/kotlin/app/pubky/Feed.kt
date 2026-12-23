@@ -4,6 +4,7 @@ import app.pubky.compose.Composers
 import app.pubky.compose.OwnPosts
 import app.pubky.moderation.Protections
 import app.pubky.nexus.NexusReader
+import app.pubky.notifications.Notifications
 import app.pubky.pictures.Pictures
 import app.pubky.preferences.ViewerPreferences
 import app.pubky.search.RecentSearchStore
@@ -24,6 +25,8 @@ class Feed(
     recentSearches: RecentSearchStore? = null,
     /** What the viewer sets and whom they mute, where they can change it. */
     val preferences: ViewerPreferences? = null,
+    /** Null where the viewer's notifications are not shown. */
+    notifications: Notifications.Factory? = null,
 ) {
     /** What the viewer did in this login that Nexus does not know yet. */
     val ownPosts = OwnPosts(reader, login)
@@ -33,6 +36,9 @@ class Feed(
 
     /** What its viewer searched for. */
     val recentSearches: RecentSearches = recentSearches?.of(reader.viewer) ?: RecentSearches()
+
+    /** What others did that concerns its viewer, for the badge and the list. */
+    val notifications: Notifications? = notifications?.notifications(reader, login)
 
     /** No two feeds share it, in this process or another. */
     val id: String = UUID.randomUUID().toString()

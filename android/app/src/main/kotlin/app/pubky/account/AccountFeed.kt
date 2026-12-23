@@ -7,6 +7,7 @@ import app.pubky.moderation.Protections
 import app.pubky.moderation.ViewerPolicy
 import app.pubky.nexus.NexusReader
 import app.pubky.nexus.NexusRepository
+import app.pubky.notifications.Notifications
 import app.pubky.pictures.PictureStore
 import app.pubky.pictures.Pictures
 import app.pubky.preferences.ViewerPreferences
@@ -40,6 +41,8 @@ class AccountFeed(
     private val composers: Composers.Factory? = null,
     /** The one [AccountGraph] empties at a sign-out. */
     private val recentSearches: RecentSearchStore? = null,
+    /** [AccountGraph.notifications]; null shows none. */
+    private val notifications: Notifications.Factory? = null,
 ) : AccountData {
     /**
      * [feed] is null while no account may be shown. [isContinued] as long as every login so far was one this process found saved: its
@@ -66,7 +69,7 @@ class AccountFeed(
         if (preferences !is ViewerPreferencesState.Known || preferences.pubky != signedIn.owner) return
         login = signedIn
         val protections = Protections(rules, policy, repository.moderatedUsers)
-        val feed = Feed(NexusReader(signedIn.owner, repository), protections, pictures, signedIn, composers, recentSearches, editable)
+        val feed = Feed(NexusReader(signedIn.owner, repository), protections, pictures, signedIn, composers, recentSearches, editable, notifications)
         _state.value = _state.value.copy(feed = feed)
     }
 
@@ -76,6 +79,7 @@ class AccountFeed(
         _state.value.feed?.let {
             it.reader.close()
             it.composers?.end()
+            it.notifications?.end()
         }
         repository.cache.endReads()
         _state.value = State(isContinued = false)

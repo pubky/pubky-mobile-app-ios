@@ -38,6 +38,12 @@ class NexusEndpointsTest {
     }
 
     @Test
+    fun olderNotificationsAreAskedForByTheNewestToAnswerWith() {
+        assertEquals("https://nexus.pubky.app/v1/user/abc/notifications?limit=20", endpoints.notifications("abc", limit = 20))
+        assertEquals("https://nexus.pubky.app/v1/user/abc/notifications?limit=20&start=99", endpoints.notifications("abc", limit = 20, start = 99))
+    }
+
+    @Test
     fun repliesCarryAuthorPostAndOrder() {
         val url = endpoints.postStream(PostStreamQuery(StreamSource.POST_REPLIES, authorId = "a", postId = "p", order = StreamOrder.ASCENDING))
         assertEquals("https://nexus.pubky.app/v1/stream/posts?source=post_replies&author_id=a&post_id=p&sorting=timeline&order=ascending&limit=10", url)
