@@ -13,16 +13,17 @@ import kotlin.coroutines.CoroutineContext
  */
 @OptIn(InternalCoroutinesApi::class)
 internal class MainLikeDispatcher(private val looper: TestDispatcher) : CoroutineDispatcher(), Delay by looper {
-    private var onMainThread = false
+    /** The thread that runs a block of the looper, while it does. Whoever resumes a coroutine asks, from any thread. */
+    @Volatile private var mainThread: Thread? = null
 
-    override fun isDispatchNeeded(context: CoroutineContext): Boolean = !onMainThread
+    override fun isDispatchNeeded(context: CoroutineContext): Boolean = mainThread !== Thread.currentThread()
 
     override fun dispatch(context: CoroutineContext, block: Runnable) = looper.dispatch(context) {
-        onMainThread = true
+        mainThread = Thread.currentThread()
         try {
             block.run()
         } finally {
-            onMainThread = false
+            mainThread = null
         }
     }
 }
