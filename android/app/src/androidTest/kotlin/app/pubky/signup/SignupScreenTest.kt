@@ -138,6 +138,19 @@ class SignupScreenTest {
         for (tag in listOf(TestTags.SIGN_UP_SEND_CODE, TestTags.SIGN_UP_BACK)) compose.onNodeWithTag(tag).assertIsNotEnabled()
     }
 
+    /** As when a rotation comes right after the last key: the field is gone before its change was told. */
+    @Test
+    fun whatWasTypedLastIsToldEvenIfTheFieldGoesAwayAtOnce() {
+        show()
+        go(SignupState(SignupStep.PHONE))
+        compose.onNodeWithTag(TestTags.SIGN_UP_PHONE).assertIsFocused()
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag(TestTags.SIGN_UP_PHONE).performTextInput("+1201")
+        compose.runOnUiThread { state = SignupState(SignupStep.SELECTION) }
+        compose.mainClock.autoAdvance = true
+        compose.runOnIdle { assertEquals(listOf("phone +1201"), done) }
+    }
+
     @Test
     fun everyMessageIsSaidUnderTheFieldAndToAListener() {
         show()
@@ -159,7 +172,7 @@ class SignupScreenTest {
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.ContentType, ContentType.SmsOtpCode))
         field.performTextInput("12")
         field.performTextReplacement("123-456 7")
-        assertEquals(listOf("code 12", "code 123456"), done)
+        compose.runOnIdle { assertEquals(listOf("code 12", "code 123456"), done) }
 
         compose.onNodeWithTag(TestTags.SIGN_UP_RESEND).assertIsNotEnabled().assertTextEquals(text(R.string.sign_up_resend_in, 42))
         compose.onNodeWithTag(TestTags.SIGN_UP_VERIFY).assertIsNotEnabled()

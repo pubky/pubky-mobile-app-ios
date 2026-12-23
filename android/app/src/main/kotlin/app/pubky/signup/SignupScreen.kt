@@ -31,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -413,19 +414,24 @@ private val OnlyCodeDigits = InputTransformation {
     }
 }
 
-/** Tells [type] every change of [typed], which began as [before]. */
+/**
+ * Tells [type] every change of [typed], which began as [before]. A change is told a moment after it is made, so the last one may still
+ * be untold when a rotation takes the field away: it is told then.
+ */
 @Composable
 private fun OnTyped(typed: TextFieldState, before: String, type: (String) -> Unit) {
     val current by rememberUpdatedState(type)
-    LaunchedEffect(typed) {
+    val tell = remember(typed) {
         var told = before
-        snapshotFlow { typed.text.toString() }.collect { text ->
+        { text: String ->
             if (text != told) {
                 told = text
                 current(text)
             }
         }
     }
+    LaunchedEffect(typed) { snapshotFlow { typed.text.toString() }.collect { tell(it) } }
+    DisposableEffect(typed) { onDispose { tell(typed.text.toString()) } }
 }
 
 /** They grow with the text size, and wrap where six do not fit. */
