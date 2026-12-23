@@ -29,9 +29,9 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
 - What a feed needs before it may show real people's posts: moderated posts and flagged people's pictures are blurred until the
   reader shows them, and posts by muted authors are left out (`app.pubky.moderation`, see
   [Moderation and mutes](#moderation-and-mutes)). For the synthetic feed the setting and the mutes are fixed values.
-- Another user's profile, read only, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
+- Another user's profile, on the same synthetic data (`app.pubky.profile`, see [Profile](#profile)): the overview
   and the tabs for posts, replies, followers, following, friends, tags and collections, opened from cards, mentions,
-  links and lists of people.
+  links and lists of people. Where the viewer can write, people can be followed there and in the lists ([Following](#following)).
 - A post's own screen, on the same synthetic data (`app.pubky.post`, see [Post detail](#post-detail)): the post, the
   post it answers and its replies with paging, opened from a card, a reply, a reposted post or a link in text.
 - The theme (`app.pubky.ui.theme`): the iPhone app's Pubky SHADCN colours, dark only as on iOS, and Inter Tight
@@ -49,7 +49,7 @@ the repository-wide ones in [`../AGENTS.md`](../AGENTS.md).
   public API so far is `PubkyCore` (initialisation), `PublicReads` (the crate's public reads), `V1MediaRules` (which
   v1 URIs name media, and their type), `GrantClient` (sign-in, session restore and sign-out; see
   [Grant client and session holder](#grant-client-and-session-holder)), which only the debug build's real account uses, and
-  `SocialObjects` (the crate's builders of posts and tags; see [Writing posts](#writing-posts)), which only the debug build uses.
+  `SocialObjects` (the crate's builders of posts, tags and follows; see [Writing posts](#writing-posts)), which only the debug build uses.
 - JVM unit tests (the app container, the destinations, the Nexus client, Home's state holder, its card rules and the
   synthetic feed; the adapter's error mapping), Compose UI tests (the navigation journey, the bottom bar at twice the
   font size, and, debug only, Home's journeys), the Nexus tests on the device (`app.pubky.nexus`) and the Rust smoke test
@@ -908,7 +908,7 @@ and `PostCardSemanticsTest` (emulator).
 
 ### Profile
 
-`app.pubky.profile` is another user's profile, read only: the iPhone app's `UserProfileView` with `UserProfileModel` and
+`app.pubky.profile` is another user's profile, where only [following](#following) them writes: the iPhone app's `UserProfileView` with `UserProfileModel` and
 `ProfileScreenModel` (`ProfileViewModel`, `ProfileTab`), `UserListModel` (`UserListViewModel`: followers, following and
 friends) and `ProfileTagsModel` with `TaggersModel` (`ProfileTagsViewModel`). The Posts, Replies and Collections tabs reuse
 Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and its list. Only the debug build can reach it.
@@ -932,11 +932,11 @@ Home's `HomeTimelineViewModel` with the author's `FeedFilter`, as iOS does, and 
   The route holds the pubky only. Coming back, a destination switch and rotation keep the open tab and each tab's list and
   position, and ask for nothing. After process death the profile and its tab come back and the lists are read again from the
   cache or Nexus; a position past the first page is not kept.
-- Accessibility: each tab says its title, its count and whether it is selected. A person's card is one button.
+- Accessibility: each tab says its title, its count and whether it is selected. A person's card is one button, and Follow on it another.
 
 Where it departs from iOS:
 
-- No Follow, Mute, Edit profile, Sign out, status picker or tag editing: they write. Tags are labels and have no search
+- No Mute, Edit profile, Sign out, status picker or tag editing: they write. Tags are labels and have no search
   button. The avatar does not enlarge yet.
 - The viewer's own profile is shown as anyone's, without "You", its own empty texts or Notifications.
 - "Tagged as" without tags says "No tags yet", where iOS shows only its "+". A nameless profile's title is "Unnamed", where
@@ -1200,9 +1200,9 @@ is "Synthetic Viewer" and its authors "Fixture Ada", "Sample Bo" and "Placeholde
   a single post (a detail or a parent) and for a post's first replies; a reply not opened before shows the errors, as Home
   does not have it. `pubky.synthetic.failProfiles` does it for a profile, and `pubky.synthetic.failFilters` for the change to another
   filter than the default, except Me. The extras are read when the activity starts fresh, so stop the app first (`am start -S`).
-- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar and the "More" menu write to a map in the process, through the app's own write path; only an
+- Writing (only in the debug app, `ScriptedWrites`): the "+", the pills, the reply bar, the "More" menu and the Follow buttons write to a map in the process, through the app's own write path; only an
   edit or a deletion of the viewer's post 3, whose made-up id the specs refuse, is answered beside it. `--es pubky.synthetic.write
-  failOnce` makes the next post or deletion fail, `slow` lets each request take 5 seconds, `failTags` refuses the tags and `success` is as without it. What was
+  failOnce` makes the next post, deletion or change of a follow fail, `slow` lets each request take 5 seconds, `failTags` refuses the tags and `success` is as without it. What was
   published shows as long as `OwnPosts` keeps it; the synthetic Nexus lists it only when a test says so.
 
 Where Android departs from iOS, and why:
@@ -1217,7 +1217,7 @@ Where Android departs from iOS, and why:
 
 Covered by JVM tests (`HomeTimelineViewModelTest`, `NexusReaderTest`, `PostPresentationTest`, `PostContentParserTest`,
 `MentionNamesTest`, `PostLinkHandlerTest`, `SyntheticNexusTest`, `AppContainerTest`) and by Compose tests that CI's `android-emulator` job runs on the debug build
-(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
+(`HomeFeedJourneyTest`, `OfflineJourneyTest`, `HomeFiltersJourneyTest`, `EnvelopeJourneyTest`, `LongArticleJourneyTest`, `ProtectionsJourneyTest`, `PostTextJourneyTest`, `PostDetailJourneyTest`, `ProfileJourneyTest`, `FollowJourneyTest`, `OwnPostsJourneyTest`, `CardActionsJourneyTest`, `ComposerInputTest`, `ComposerScreenTest`, `ComposerJourneyTest` and `ComposerRecreationTest`, in `app/src/androidTestDebug/`; `PostCardSemanticsTest`; `AppNavigationTest` recreates the debug
 app's activity).
 
 ## Nexus
@@ -1723,6 +1723,9 @@ where `force-stop` and `-S` do not.
 | Repost and quote | The repost pill, Repost without words; again with words | "Reposted", then a post of its own over the original; the original counts both; the same on web | not run |
 | Edit | "More", "Edit post" on one of these, change the text, Edit | "Post updated"; the new text in Home, on its screen and in the profile, and on web | not run |
 | Delete | "More", "Delete post": a post nobody answered, then one with a reply, from its own screen | The first is gone; the second's screen closes and it stays as a placeholder; the same on web a minute later | not run |
+| Follow | Follow someone from their profile; open a list they are in | "Following" at once in both, and after a refresh a minute later; on web they are among the people the viewer follows, and their posts are in Home under Following | not run |
+| Unfollow | Unfollow them from that list, then open their profile | "Follow" in both, also a minute later; on web they are gone from the list | not run |
+| Follow offline | `airplane-mode enable`, press Follow; `disable`, press again | "Follow" again with "Couldn't reach your homeserver…"; then "Following", and one follow on web | not run |
 | Retry after offline | Write a post, `airplane-mode enable`, Post; `disable`, Post again. Offline, delete a post | "Could not create post. Try again.", then one post, not two; the deleted post comes back with "Couldn't reach your homeserver…" | not run |
 | Kill with a draft | Write half a reply, go to the background, kill the app, open it | The composer with the text and the post it answers; after Discard and another kill, none | not run |
 | Sign-out with the composer open | Write half a post, go to the background, `realSignOut`; sign in again | The sign-in screen without the composer; after the sign-in Home without a draft | not run |
@@ -1948,6 +1951,26 @@ undoes it; it is there also when that original is gone. A deleted post and a col
   late could still land after a deletion, as on iOS. iOS keeps the two apart by its screens alone; web queues them.
 
 Tests: `PostMenuTest`, `PostActionsTest` and `ComposersTest` (JVM); `CardActionsJourneyTest` and `ComposerRecreationTest` (CI's emulator).
+
+### Following
+
+A pill in a profile's header, under the ones that copy and share, and a circle at the end of a person's card in Followers, Following and Friends:
+iOS's `FollowButton`, with its words, half opacity while its write is on its way, and no button for the viewer. A shell that cannot write has none.
+
+- **`SocialWriteService`** (`app.pubky.social`) is that part of iOS's: a follow is one PUT of the crate's object, and its end deletes the 0.x file and then the
+  v1 one, where what is already gone counts as deleted. It belongs to one login and sends through `SessionHolder.perform`, as `PostWriteService` does.
+- **`Follows`** is iOS's `FollowModel`, part of the login's `Composers`: every button of a person asks it (`LocalFollows`), so they agree. A press shows at once,
+  one write per person is on its way at a time, a refused one is taken back, and an accepted one holds against Nexus's word for the rest of the login.
+  The write goes on when the screen is left or rotated, and ends with the login: then nothing more is sent, shown or dropped.
+- An accepted write drops the cached pages iOS drops: both profiles, the first pages of Home under My network, Following and Friends, the viewer's own
+  Following and Friends and the other's Followers. In one step and only within the login's epoch, as [what is recorded](#what-nexus-does-not-know-yet).
+- **A refused write** says so in the banner of a failed deletion, which comes after it when both failed, as on iOS. A lost answer counts as refused; pressing
+  again is safe, as the same file is written or deleted again.
+- **For TalkBack** both are buttons of their own, "Follow" or "Following", said to be selected when following, whose double tap is said to "follow" or
+  "unfollow". The circle is 32 dp to look at and 48 dp to touch, over the card, which is one button.
+- As on iOS the counts of followers and following stay Nexus's; web changes them with the press.
+
+Tests: `FollowsTest` and `AccountFeedTest` (JVM), `SocialObjectsContractTest`, and `FollowJourneyTest` (CI's emulator).
 
 ### What Nexus does not know yet
 

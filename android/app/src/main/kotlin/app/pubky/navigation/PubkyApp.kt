@@ -51,6 +51,7 @@ import app.pubky.pictures.LocalPictures
 import app.pubky.post.PostDetailRoute
 import app.pubky.posttext.PostLink
 import app.pubky.profile.UserProfileRoute
+import app.pubky.social.LocalFollows
 import app.pubky.ui.Announcements
 import app.pubky.ui.Announcer
 import app.pubky.ui.LocalAnnouncer
@@ -105,6 +106,7 @@ fun PubkyApp(
         LocalMediaViewer provides mediaViewer,
         LocalOwnPosts provides feed?.ownPosts,
         LocalPostActions provides postActions,
+        LocalFollows provides composers?.follows,
         LocalAnnouncer provides announcer,
     ) {
         composers?.let {
@@ -174,13 +176,20 @@ fun PubkyApp(
                     }
                 }
                 Box(Modifier.padding(padding)) { Announcements(announcer) }
+                val follows = composers?.follows
                 val deleted = feed?.ownPosts?.deleted
-                val failure = deleted?.lastError
-                // The failure first, as on iOS: the notice has its time after it.
-                if (failure != null) WriteErrorBanner(failure, deleted::dismissError, Modifier.padding(padding))
-                composers?.notice?.takeIf { failure == null }?.let { notice ->
-                    val top = backStackEntry?.takeIf { it.destination.route == PostRoute.pattern }?.let { PostRoute.post(it.arguments) }
-                    PublishNoticeBanner(notice, top, view = openPost, dismiss = { composers.dismiss(notice) }, Modifier.padding(padding))
+                val unfollowed = follows?.lastError
+                val undeleted = deleted?.lastError
+                // One at a time, in iOS's order: the next has its time after it, and the notice last.
+                if (unfollowed != null) {
+                    WriteErrorBanner(unfollowed, follows::dismissError, Modifier.padding(padding))
+                } else if (undeleted != null) {
+                    WriteErrorBanner(undeleted, deleted::dismissError, Modifier.padding(padding))
+                } else {
+                    composers?.notice?.let { notice ->
+                        val top = backStackEntry?.takeIf { it.destination.route == PostRoute.pattern }?.let { PostRoute.post(it.arguments) }
+                        PublishNoticeBanner(notice, top, view = openPost, dismiss = { composers.dismiss(notice) }, Modifier.padding(padding))
+                    }
                 }
             }
         }

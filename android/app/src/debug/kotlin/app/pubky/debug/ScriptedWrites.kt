@@ -16,13 +16,14 @@ import app.pubky.rustadapter.MigrationReport
 import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.RustSocialObjects
 import app.pubky.session.SessionHolder
+import app.pubky.social.SocialWriteService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import java.util.Collections
 
 /**
- * Where the composer over the synthetic feed publishes to: the app's own [PostWriteService], and in place of a homeserver a map in this
+ * What is written over the synthetic feed goes here: through the app's own [PostWriteService] and [SocialWriteService], and in place of a homeserver a map in this
  * process, which does as [script] says. Nothing is sent. The debug build's alone, as every build that has it can write.
  */
 class ScriptedWrites(
@@ -35,7 +36,7 @@ class ScriptedWrites(
         SUCCESS("success"),
         SLOW("slow"),
 
-        /** The next post or deletion is not taken, and the one after it is. */
+        /** The next post, deletion or change of a follow is not taken, and the one after it is. */
         FAIL_ONCE("failOnce"),
 
         /** The post is taken and none of its tags. */
@@ -56,7 +57,8 @@ class ScriptedWrites(
 
     /** For a feed of [login]: what is published in another is not shown. */
     fun composers(drafts: ComposerDraftStore, scope: CoroutineScope) = Composers.Factory { reader, ownPosts, _ ->
-        Composers(SyntheticPosts(PostWriteService(holder, login, RustSocialObjects)), reader, ownPosts, drafts, scope)
+        val posts = SyntheticPosts(PostWriteService(holder, login, RustSocialObjects))
+        Composers(posts, reader, ownPosts, drafts, scope, SocialWriteService(holder, login, RustSocialObjects))
     }
 
     /** For tests: while it is there and not completed, nothing is answered. */

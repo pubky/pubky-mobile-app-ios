@@ -818,8 +818,8 @@ class SyntheticNexus(
         NexusTag(label = label, taggers = taggers.map { it.id }, taggersCount = taggers.size.toLong())
 
     /**
-     * An invented account: [id] is shaped like a pubky (52 characters) and reads as made up even shortened. Those who attach
-     * files have one the data model accepts as a key's text form: 52 characters of z-base32, the last one `y` or `o`.
+     * An invented account: [id] reads as made up even shortened, and is one the data model accepts as a key's text form, so that it
+     * can be followed: 52 characters of z-base32, the last one `y` or `o`.
      */
     class Author(
         val id: String,
@@ -983,7 +983,7 @@ class SyntheticNexus(
         val CY = Author(pubky("cycy"), "Placeholder Cy", avatar = SyntheticPicture.MISSING)
 
         /** Mentioned, never an author: the name is known only once it is looked up. */
-        val DEE = Author(pubky("dee4"), "Mentioned Dee")
+        val DEE = Author(pubky("deey"), "Mentioned Dee")
 
         /** Nobody follows them: their posts are in the reach All only. */
         val OUTSIDER = Author(pubky("fayo"), "Outsider Fay", avatar = SyntheticPicture.SLOW)
@@ -999,7 +999,7 @@ class SyntheticNexus(
 
         private val AUTHORS = listOf(VIEWER, ADA, BO, CY, NAMELESS, DEE)
         /** They follow and tag Ada, and nothing else. */
-        private val FANS = (1..20).map { Author(pubky(String.format(Locale.ROOT, "f%03d", it)), "Synthetic Follower $it") }
+        private val FANS = "abcdefghijkmnopqrstu".mapIndexed { index, letter -> Author(pubky("fa${letter}y"), "Synthetic Follower ${index + 1}") }
 
         /** Everyone with a profile. */
         val PEOPLE = AUTHORS + OUTSIDER + GIL + MO + FANS

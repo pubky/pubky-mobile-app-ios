@@ -3,6 +3,7 @@ package app.pubky.profile
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
@@ -97,8 +99,8 @@ private fun People(holder: UserListViewModel, state: UserListState, tags: ListTa
 }
 
 /**
- * iOS `UserCardView` without Follow: who they are, two figures and their two top tags. The whole card is one button that
- * opens their profile; on iOS only the person's row is.
+ * iOS `UserCardView`: who they are, two figures, their two top tags and Follow. The whole card is one button that opens their
+ * profile, where on iOS only the person's row is; Follow lies on it and is a button of its own.
  */
 @Composable
 private fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) {
@@ -146,7 +148,10 @@ private fun UserCard(user: NexusUser, openProfile: (PostLink.Profile) -> Unit) {
             if (!large) stats()
         }
         if (large) stats()
-        if (user.tags.isNotEmpty()) Tags(user.tags.take(2))
+        Row(horizontalArrangement = Arrangement.spacedBy(Spacing.s3), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { if (user.tags.isNotEmpty()) Tags(user.tags.take(2)) }
+            FollowCircle(user)
+        }
     }
 }
 

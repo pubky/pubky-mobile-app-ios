@@ -143,6 +143,17 @@ class SocialObjectsContractTest {
         assertInvalid("no post") { objects.postDeletion(AUTHOR, "", emptyList(), emptyList()) }
     }
 
+    @Test
+    fun aFollowIsOneFilePerPersonAndIsDeletedFromTheOldLayoutFirst() {
+        val follow = objects.createFollow(AUTHOR, OTHER)
+        val url = "pubky://$AUTHOR/pub/social/v1/follows/$OTHER.json"
+        assertEquals(url, follow.url)
+        assertTrue("another follow than expected", Regex("""\{"created_at":[0-9]+\}""").matches(follow.json))
+        assertEquals(listOf("pubky://$AUTHOR/pub/pubky.app/follows/$OTHER", url), objects.followDeletion(AUTHOR, OTHER))
+        assertInvalid("a follow of nobody") { objects.createFollow(AUTHOR, "not-a-pubky") }
+        assertInvalid("the end of a follow of nobody") { objects.followDeletion(AUTHOR, "not-a-pubky") }
+    }
+
     /** That the limits hold is [ValidationLimitsContractTest]'s. */
     @Test
     fun theLimitsAreTheCrates() = assertEquals(v1ValidationLimitsJson(), objects.validationLimitsJson())

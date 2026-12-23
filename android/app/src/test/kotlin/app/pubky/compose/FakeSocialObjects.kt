@@ -1,5 +1,6 @@
 package app.pubky.compose
 
+import app.pubky.rustadapter.FollowObject
 import app.pubky.rustadapter.InvalidObjectException
 import app.pubky.rustadapter.PostVersion
 import app.pubky.rustadapter.SocialObjects
@@ -56,11 +57,26 @@ internal class FakeSocialObjects : SocialObjects {
         .map { if (it in 'A'..'Z') it.lowercaseChar() else it }.joinToString("")
         .takeIf { it.isNotEmpty() && it.codePointCount(0, it.length) <= 20 && it.none { c -> c in ",: \t\n" } }
 
+    override fun createFollow(author: String, followee: String): FollowObject {
+        if (followee == NO_PUBKY) throw InvalidObjectException()
+        return FollowObject("fake://$author/follow/$followee", """{"made":${++built}}""")
+    }
+
+    override fun followDeletion(author: String, followee: String): List<String> {
+        if (followee == NO_PUBKY) throw InvalidObjectException()
+        return listOf("fake://$author/old/follow/$followee", "fake://$author/follow/$followee")
+    }
+
     override fun editId(url: String, id: String): String? =
         Regex("fake://[^/]+/(?:post|hidden)/\\Q$id\\E/([^/]+)").matchEntire(url)?.groupValues?.get(1)
 
     override fun postDeletion(author: String, id: String, publicUrls: List<String>, privateUrls: List<String>): List<String> {
         if (publicUrls.any { editId(it, id) == null }) throw InvalidObjectException()
         return listOf("fake://$author/old/$id") + publicUrls.sorted() + privateUrls.sorted()
+    }
+
+    companion object {
+        /** What the crate would refuse to follow. */
+        const val NO_PUBKY = "not-a-pubky"
     }
 }

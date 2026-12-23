@@ -5,6 +5,7 @@ import app.pubky.nexus.TimelinePost
 import app.pubky.posttext.PostLink
 import app.pubky.session.FakeSession
 import app.pubky.session.SessionHolder
+import app.pubky.social.SocialWriteService
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -34,6 +35,7 @@ class PostActionsTest {
             own.posts,
             ComposerDraftStore(disk.root.resolve("drafts"), io),
             test.backgroundScope,
+            SocialWriteService(holder, own.login, FakeSocialObjects()),
         )
         val left = mutableListOf<PostLink.Post>()
         val actions = ComposerActions(composers, own.posts, own.reader, left::add)
